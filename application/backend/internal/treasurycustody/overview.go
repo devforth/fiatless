@@ -135,8 +135,9 @@ type overviewRow struct {
 	RecoveryHeld bool `gorm:"column:recovery_held"`
 }
 
-// An asset is listed once it is active, read, or on the ledger. Deposits sum our other addresses' recorded
-// effects and credited deposit gaps at the reading's position; the gate inputs are each payout gate's own sources.
+// An asset is listed once it is active, read, or on the ledger. Deposits are our other addresses' kept custody less
+// what they gained above the reading, and credited deposit gaps at its position; the gate inputs are each payout
+// gate's own sources.
 var overviewSQL = `
 	SELECT meta.blockchain_id AS network_id, chain.name, COALESCE(runtime.namespace, '') AS namespace,
 	       asset.id AS asset_id, coin.symbol, asset.decimals,
@@ -147,18 +148,44 @@ var overviewSQL = `
 	       custody.unsettled_reason,
 	       custody.treasury_counted::text AS treasury_counted,
 	       trim_scale(COALESCE((
-	           SELECT sum(effect.amount)
-	             FROM wallets AS ours
-	             JOIN chain_effects AS effect
-	               ON effect.chain_asset_id = asset.id
-	              AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(ours.address)
-	                                        ELSE ours.address END
-	             JOIN chain_events AS event
-	               ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-	            WHERE ours.meta_id = meta.id AND ours."index" <> 0
-	              AND effect.kind IN ('balance_delta', 'fee')
-	              AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-	              AND event.block_position <= custody.position), 0)
+	           WITH ours AS MATERIALIZED (
+	               SELECT DISTINCT CASE WHEN fold.lowered THEN lower(ours.address) ELSE ours.address END AS address
+	                 FROM wallets AS ours WHERE ours.meta_id = meta.id AND ours."index" <> 0)
+	           -- Each address's kept custody by key alone (OFFSET 0): joined, stale statistics hash every address of the
+	           -- network. Less what they gained above the reading: each event's effects by its key alone, summed per
+	           -- address, each address found in ours by its index (joined, stale statistics scan ours once per effect).
+	           SELECT COALESCE(sum(balance.confirmed), 0) - COALESCE((
+	                      SELECT sum(moved.amount)
+	                        FROM (SELECT effect.address, sum(effect.amount) AS amount
+	                                FROM chain_events AS event
+	                               CROSS JOIN LATERAL (
+	                                     SELECT effect.amount, effect.address, effect.blockchain_id, effect.chain_asset_id,
+	                                            effect.kind
+	                                       FROM chain_effects AS effect WHERE effect.event_id = event.id
+	                                     OFFSET 0) AS effect
+	                               WHERE event.blockchain_id = meta.blockchain_id AND event.block_position > custody.position
+	                                 AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	                                 AND effect.blockchain_id = event.blockchain_id AND effect.chain_asset_id = asset.id
+	                                 AND effect.kind IN ('balance_delta', 'fee')
+	                               GROUP BY effect.address) AS moved
+	                       WHERE EXISTS (
+	                                 SELECT 1
+	                                   FROM (SELECT mine."index" FROM wallets AS mine
+	                                          WHERE mine.meta_id = meta.id AND mine.address = moved.address
+	                                         OFFSET 0) AS mine
+	                                  WHERE mine."index" <> 0 AND NOT fold.lowered)
+	                          OR EXISTS (
+	                                 SELECT 1
+	                                   FROM (SELECT mine."index", mine.meta_id FROM wallets AS mine
+	                                          WHERE lower(mine.address) = moved.address
+	                                         OFFSET 0) AS mine
+	                                  WHERE mine.meta_id = meta.id AND mine."index" <> 0 AND fold.lowered)), 0)
+	             FROM ours
+	            CROSS JOIN LATERAL (
+	                  SELECT balance.confirmed FROM chain_address_balances AS balance
+	                   WHERE balance.blockchain_id = meta.blockchain_id AND balance.chain_asset_id = asset.id
+	                     AND balance.address = ours.address
+	                  OFFSET 0) AS balance), 0)
 	        + COALESCE((
 	           SELECT sum(gap.delta) FROM deposit_gap_incidents AS gap
 	            WHERE gap.blockchain_id = meta.blockchain_id AND gap.chain_asset_id = asset.id
@@ -219,6 +246,8 @@ var overviewSQL = `
 	  FROM wallet_meta AS meta
 	  JOIN blockchains AS chain ON chain.id = meta.blockchain_id
 	  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = meta.blockchain_id
+	  -- EVM effects store addresses lowercase; the wallets keep their EIP-55 spelling.
+	  CROSS JOIN LATERAL (SELECT COALESCE(runtime.namespace = 'eip155', false) AS lowered) AS fold
 	  LEFT JOIN chain_signer_bindings AS signer ON signer.blockchain_id = meta.blockchain_id
 	  JOIN chain_assets AS asset ON asset.blockchain_id = meta.blockchain_id
 	  JOIN coins AS coin ON coin.id = asset.coin_id
@@ -243,8 +272,8 @@ var overviewSQL = `
 func takenAbove(position string) string {
 	return `LEAST(0, COALESCE((
 	                    SELECT sum(posted.amount)
-	                      FROM (` + treasuryPostings("asset.blockchain_id", "asset.id", treasuryAddress) + `) AS posted
-	                     WHERE posted.position > ` + position + `), 0))`
+	                      FROM (` + treasuryPostingsAbove("asset.blockchain_id", "asset.id", treasuryAddress, position) +
+		`) AS posted), 0))`
 }
 
 // The coins the Bitcoin gate would select, largest first. Each creator by key alone (OFFSET 0), as the selection reads
@@ -273,7 +302,13 @@ func Overview(
 	ctx context.Context, db *gorm.DB, ceilings map[uuid.UUID]PayoutCeiling,
 ) ([]NetworkOverview, error) {
 	var rows []overviewRow
-	if err := db.WithContext(ctx).Raw(overviewSQL).Scan(&rows).Error; err != nil {
+	// JIT off: young statistics price this plan past the JIT thresholds, and compiling it took 3.2 s of a 30 ms read.
+	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
+			return err
+		}
+		return tx.Raw(overviewSQL).Scan(&rows).Error
+	}); err != nil {
 		return nil, fmt.Errorf("read the treasuries: %w", err)
 	}
 	networks := make([]NetworkOverview, 0)

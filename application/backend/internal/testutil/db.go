@@ -330,6 +330,7 @@ func newDatabaseFrom(t *testing.T, s *sharedState, template string) *gorm.DB {
 			CheckWebhookEvents(t, db)
 			CheckPayoutEvents(t, db)
 			CheckOwnSpendVerdicts(t, db)
+			CheckCustodyTotals(t, db)
 		}
 		closeGorm(db)
 		if err := s.admin.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name)).Error; err != nil {

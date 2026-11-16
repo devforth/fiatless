@@ -654,22 +654,101 @@ and its failures still reach `task_health` and **LaneFailingEveryCycle**.
 While its runs are cut, Home shows the asset's treasury as still being
 evaluated. No money waits on it: confirmations, payouts and sweeps never read
 it, and **Count** on Home evaluates its reading itself before it credits
-anything. What grows with history here is the ledger's sum of the treasury's
-postings (on Bitcoin also the sum of the treasury's recorded effects); on a
-loaded test database, 306,000 posted effects evaluated in 3 to 7 s. A run that
-runs out is waiting for the database:
+anything. The run does not read the treasury's history. What the ledger counts
+for each treasury is kept in `treasury_posted_balances`, and what each address
+holds on chain in `chain_address_balances` (Bitcoin's recorded reading and the
+treasury page's deposits read it). The statements that post and that write
+effects and events keep both. A run reads only what moved above the reading's
+block. A run that runs out is waiting for the database:
 
 1. Look for a transaction holding rows the run needs (the query in the section
    above) and end the one that should not be there.
-2. Statistics that predate most of the history slow the sums: run
-   `ANALYZE project_asset_postings, chain_effects, chain_events;` (autovacuum
-   normally keeps them).
+2. A reading far behind the chain makes the run read every block since it:
+   check that the network's custody reader runs (**LaneFailingEveryCycle**).
 3. Otherwise the database is overloaded; relieve it. The lane passes again at
    its next run that fits.
 
-If it still runs out, the treasury's history has outgrown the run: count the
-treasury with **Count** on Home, which needs nothing from this lane, and keep
-the error for the engineers. No setting raises the run's time.
+If it still runs out, keep the error for the engineers and count the treasury
+with **Count** on Home, which needs nothing from this lane. No setting raises
+the run's time.
+
+Home's figure, a Count and the treasury page are only as right as those totals.
+These checks list every total that differs from the history it sums, and list
+none unless something wrote past the schema's triggers (a table whose triggers
+were disabled, or a restore of only some tables):
+
+```sql
+-- Addresses whose kept custody is not the sum of their counted effects
+SELECT blockchain_id, chain_asset_id, address, kept.confirmed AS kept, summed.confirmed AS effects
+  FROM (SELECT effect.blockchain_id, effect.chain_asset_id, effect.address, sum(effect.amount) AS confirmed
+          FROM public.chain_effects AS effect
+          JOIN public.chain_events AS event
+            ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+         WHERE effect.kind IN ('balance_delta', 'fee') AND event.status = 'canonical'
+           AND event.finality IN ('confirmed', 'finalized') AND event.block_position IS NOT NULL
+         GROUP BY 1, 2, 3) AS summed
+  FULL JOIN public.chain_address_balances AS kept USING (blockchain_id, chain_asset_id, address)
+ WHERE COALESCE(kept.confirmed, 0) <> COALESCE(summed.confirmed, 0);
+```
+
+```sql
+-- Treasuries whose kept count is not the sum of their postings
+WITH RECURSIVE roots AS (
+    SELECT root.id, root.blockchain_id, root.chain_asset_id
+      FROM public.project_asset_postings AS root
+      LEFT JOIN public.chain_effects AS effect ON effect.id = root.chain_effect_id
+      LEFT JOIN public.wallet_meta AS meta ON meta.blockchain_id = root.blockchain_id
+      LEFT JOIN public.chain_runtime_identities AS runtime ON runtime.blockchain_id = root.blockchain_id
+     WHERE root.reverses_posting_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM public.deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
+       AND (root.source_type <> 'chain_effect'
+            OR (runtime.blockchain_id IS NOT NULL
+                AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(meta.main_wallet)
+                                          ELSE meta.main_wallet END))
+), chain AS (
+    SELECT roots.blockchain_id, roots.chain_asset_id, posting.id, posting.direction, posting.amount
+      FROM roots JOIN public.project_asset_postings AS posting ON posting.id = roots.id
+    UNION ALL
+    SELECT chain.blockchain_id, chain.chain_asset_id, reversal.id, reversal.direction, reversal.amount
+      FROM chain JOIN public.project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id
+), summed AS (
+    SELECT blockchain_id, chain_asset_id,
+           sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END) AS posted
+      FROM chain GROUP BY 1, 2
+)
+SELECT blockchain_id, chain_asset_id, kept.posted AS kept, summed.posted AS postings
+  FROM summed FULL JOIN public.treasury_posted_balances AS kept USING (blockchain_id, chain_asset_id)
+ WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0);
+```
+
+A row is a defect: save the output and report it. Then rebuild the totals from
+the history as the schema owner (the role migrations run as). It holds every
+effect, event and posting write until it commits, which takes about as long as
+migration 138 took (nothing else writes a total):
+
+```sql
+BEGIN;
+LOCK TABLE public.chain_events, public.chain_effects, public.project_asset_postings,
+           public.deposit_gap_incidents, public.wallet_meta, public.chain_runtime_identities
+    IN SHARE ROW EXCLUSIVE MODE;
+ALTER TABLE public.chain_address_balances DISABLE TRIGGER chain_address_balances_follow_effects;
+ALTER TABLE public.treasury_posted_balances DISABLE TRIGGER treasury_posted_balances_follow_postings;
+UPDATE public.chain_address_balances SET confirmed = 0 WHERE confirmed <> 0;
+INSERT INTO public.chain_address_balances AS balance (blockchain_id, chain_asset_id, address, confirmed)
+SELECT effect.blockchain_id, effect.chain_asset_id, effect.address, sum(effect.amount)
+  FROM public.chain_effects AS effect
+  JOIN public.chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+ WHERE effect.kind IN ('balance_delta', 'fee') AND event.status = 'canonical'
+   AND event.finality IN ('confirmed', 'finalized') AND event.block_position IS NOT NULL
+ GROUP BY 1, 2, 3
+    ON CONFLICT (blockchain_id, chain_asset_id, address) DO UPDATE SET confirmed = EXCLUDED.confirmed;
+SELECT public.recount_treasury_posted_balances(id) FROM public.blockchains;
+ALTER TABLE public.treasury_posted_balances ENABLE TRIGGER treasury_posted_balances_follow_postings;
+ALTER TABLE public.chain_address_balances ENABLE TRIGGER chain_address_balances_follow_effects;
+COMMIT;
+```
+
+The checks then list none, and the next evaluation settles on the totals.
 
 ### LaneRunWedged
 
@@ -2058,14 +2137,80 @@ starve them later.
 The gauge reads deposits from the last 7 days only: an older one drops out, so
 an alert that clears after a week with no new deposit is not resolved.
 
-The scrape does not wait for that read, which grows with the week's deposits:
-each replica reads them beside the scrape, at most every 30 seconds and for at
-most 2 minutes, and a scrape serves the newest read with its ages carried
-forward. Only a replica's first scrape waits for its first read. Once no read
-has finished for 10 minutes, every scrape of that replica fails, so
-**FiatlessScrapeFailing** or **FiatlessTargetDown** pages, and the replica's log
-names why: `the unswept deposits read failed`, with the database's error (a
-read cut at its 2 minutes by a deposit storm, or a refused query).
+The deposits no sweep has handled are kept in `unswept_deposit_credits` by the
+statements that write the credits, their transactions, the sweeps and the
+policies, so the gauge reads each asset's oldest by index, not the week's
+deposits. Bitcoin's coins, below, are still read from the week's history. The
+scrape does not wait for that read: each replica reads beside the scrape, at
+most every 30 seconds and for at most 2 minutes, and a scrape serves the newest
+read with its ages carried forward. Only a replica's first scrape waits for its
+first read. Once no read has finished for 10 minutes, every scrape of that
+replica fails, so **FiatlessScrapeFailing** or **FiatlessTargetDown** pages, and
+the replica's log names why: `the unswept deposits read failed`, with the
+database's error (a read cut at its 2 minutes by a storm of Bitcoin deposit
+coins, or a refused query).
+
+A deposit the gauge ages that a sweep has already settled, or one it does not
+age though nothing swept it, means the kept list parted from the history (a
+table whose triggers were disabled, or a restore of only some tables). This
+lists the credits the history owes that the list misses, and those the list
+holds that the history does not owe; both are empty:
+
+```sql
+-- Deposit credits the kept list and the history disagree on
+WITH owed AS (
+    SELECT credit.id
+      FROM public.chain_effects AS credit
+      JOIN public.chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
+      JOIN public.deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
+      JOIN public.chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
+      JOIN public.chain_transactions AS chain_tx ON chain_tx.id = event.chain_transaction_id
+     WHERE credit.created_at > now() - interval '7 days'
+       AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
+       AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+       AND chain_tx.blockchain_id = event.blockchain_id AND chain_tx.state = 'confirmed'
+       AND NOT EXISTS (
+           SELECT 1 FROM public.evm_sweep_items AS item
+            WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
+              AND item.created_at > chain_tx.confirmed_at
+              AND (item.status = 'settled' AND NOT EXISTS (
+                       SELECT 1 FROM public.evm_sweep_leg_executions AS failed
+                        WHERE failed.evm_sweep_item_id = item.id
+                          AND failed.attention_reason_code = 'protocol_execution_failed')
+                   OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
+), kept AS (
+    SELECT chain_effect_id AS id FROM public.unswept_deposit_credits
+     WHERE credited_at > now() - interval '7 days'
+)
+SELECT 'missed' AS kind, id FROM (SELECT id FROM owed EXCEPT SELECT id FROM kept) AS missed
+UNION ALL
+SELECT 'extra', id FROM (SELECT id FROM kept EXCEPT SELECT id FROM owed) AS extra;
+```
+
+A row is a defect: save the output and report it. Then set the week's credits
+again as the schema owner, which holds credit, transaction and sweep writes
+until it commits:
+
+```sql
+BEGIN;
+LOCK TABLE public.chain_transactions, public.chain_events, public.chain_effects, public.deposit_wallets,
+           public.chain_sweep_policies, public.evm_sweep_items, public.evm_sweep_leg_executions
+    IN SHARE ROW EXCLUSIVE MODE;
+ALTER TABLE public.unswept_deposit_credits DISABLE TRIGGER unswept_deposit_credits_follow_credits;
+SELECT public.refresh_unswept_deposit_credits(ARRAY(
+    SELECT credit.id FROM public.chain_effects AS credit
+     WHERE credit.created_at > now() - interval '7 days' AND credit.wallet_id IS NOT NULL
+       AND credit.kind = 'balance_delta' AND credit.amount > 0
+    UNION
+    SELECT chain_effect_id FROM public.unswept_deposit_credits));
+ALTER TABLE public.unswept_deposit_credits ENABLE TRIGGER unswept_deposit_credits_follow_credits;
+COMMIT;
+```
+
+An `extra` credit can also come from a sweep's planning that ran while that
+credit's confirmation was still being written: the planning could not see the
+deposit, so its verdict does not cover it, and the next verdict on that wallet
+clears it. Only one that outlives the wallet's next sweep is a defect.
 
 Bitcoin has no sweep policies. There a deposit is a coin, owed once the
 network's consolidation lane has opened a run, while it is `available` at a

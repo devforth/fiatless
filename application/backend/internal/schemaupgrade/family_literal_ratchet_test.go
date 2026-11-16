@@ -93,6 +93,7 @@ var (
 		"protect_withdrawal_identity_and_lifecycle()":     1,
 		"protect_withdrawal_lease_fence()":                1,
 		"queue_late_work_of_gate()":                       1,
+		"treasury_takes_root(text,uuid)":                  1, // treasurycustody's treasury spelling, kept in the total
 		"validate_new_outbound_broadcast_attempt()":       1,
 		"validate_project_asset_posting_reference()":      18,
 		"validate_signed_transaction_intent()":            1,

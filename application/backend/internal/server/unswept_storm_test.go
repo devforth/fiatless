@@ -121,6 +121,9 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 		SELECT md5(? || ':dust-event:' || i)::uuid, ?, md5(? || ':dust-tx:' || i)::uuid, 'dust:' || i, 'dust:' || i,
 		       'transfer', 'indexer', 'canonical', 'confirmed', ?, now() - interval '1 hour'
 		  FROM generate_series(1, 20000) AS i`, seed, n.blockchainID, seed, n.revision)
+	// The credits' write keeps the gauge's list: each credit read by key, never every sweep item of the network per credit
+	// (8 minutes here as an anti-join) nor every confirmed transaction of it (over 2 minutes); about 1 s.
+	written := time.Now()
 	mustSeed(t, db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
@@ -129,8 +132,13 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 		SELECT md5(? || ':dust-effect:' || i)::uuid, ?, md5(? || ':dust-event:' || i)::uuid, 'dust:' || i || ':0', 0, ?,
 		       ?, ?, 0.000001, '1', 'balance_delta', now() - interval '1 hour'
 		  FROM generate_series(1, 20000) AS i`, seed, n.blockchainID, seed, n.assetID, wallet.walletID, wallet.address)
+	t.Logf("the 20,000 credits were written in %s", time.Since(written))
+	if took := time.Since(written); took > time.Minute {
+		t.Fatalf("writing 20,000 credits took %s: keeping the gauge's list reads more than each credit's own rows", took)
+	}
 
-	// Whatever plan the statistics choose, a credit's transaction is read by its key (the Bitcoin arm has its own test).
+	// Whatever plan the statistics choose, the arm reads the kept credits by index and never the week's history (the
+	// Bitcoin arm has its own test).
 	evm, _, _ := strings.Cut(unsweptDepositsQuery, "\nUNION ALL")
 	var plan string
 	if err := db.Raw(`EXPLAIN (FORMAT JSON) ` + evm).Row().Scan(&plan); err != nil {
@@ -140,18 +148,20 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	if err := json.Unmarshal([]byte(plan), &nodes); err != nil {
 		t.Fatal(err)
 	}
-	reads := 0
+	kept := 0
 	walkPlan(nodes[0]["Plan"].(map[string]any), "", func(node map[string]any, _ string) {
-		if node["Relation Name"] != "chain_transactions" {
-			return
-		}
-		reads++
-		if cond, _ := node["Index Cond"].(string); !strings.HasPrefix(cond, "(id = ") {
-			t.Fatalf("the unswept deposits read chain_transactions by %q, not a credit's key:\n%s", cond, plan)
+		switch node["Relation Name"] {
+		case "chain_effects", "chain_events", "chain_transactions", "evm_sweep_items", "evm_sweep_leg_executions":
+			t.Fatalf("the unswept deposits read %s, the history:\n%s", node["Relation Name"], plan)
+		case "unswept_deposit_credits":
+			kept++
+			if index, _ := node["Index Name"].(string); index != "idx_unswept_deposit_credits_oldest" {
+				t.Fatalf("the unswept deposits read the kept credits by %q, not each asset's oldest:\n%s", index, plan)
+			}
 		}
 	})
-	if reads == 0 {
-		t.Fatalf("the plan reads no chain_transactions; the check would pass vacuously:\n%s", plan)
+	if kept == 0 {
+		t.Fatalf("the plan reads no kept credit; the check would pass vacuously:\n%s", plan)
 	}
 
 	started := time.Now()

@@ -300,6 +300,36 @@ nothing of it applied: it runs in one transaction. Only the stream is wrong,
 [A refused rollback](#a-refused-rollback) shows (`force 131`) and run the job
 again.
 
+Migration 138 (`138_custody_and_the_treasury_count_keep_running_totals`) sums,
+from the history, every address's custody, every treasury's ledger count and
+the week's deposits no sweep has handled. It installs the triggers that keep
+them from then on, all in one transaction. From its start until it commits,
+every write to the chain transactions, events and effects, the postings, the
+deposit gap incidents, the wallets' meta, the runtime identities, the deposit
+wallets, the sweep policies and the sweep items and legs waits: the scanners,
+confirmations, payouts, sweeps and the console's doors. Reads go on. On a test
+server the sums took about 25 s per 1,000,000 postings, under a second per
+1,000,000 effects, and one to two minutes per 1,000,000 deposit credits of the
+past week; the writes wait that long. Count those rows before the job.
+Stop the `api` before the job (step 5 does) so nothing queues behind it. A write in flight
+can make the job a deadlock's victim (`deadlock detected`, SQLSTATE 40P01).
+Then nothing of it applied: it runs in one transaction. Only the stream is
+wrong, `138` and dirty: set it back to `137` as
+[A refused rollback](#a-refused-rollback) shows (`force 137`) and run the job
+again. After it, `docs/runbooks/lane-backlog-alerts.md` (**A custody evaluation
+run cut by its deadline**, **DepositsNotSwept**) lists the checks that compare
+the totals with the history, and their repairs.
+
+Migration 139 (`139_a_payouts_broadcast_attempts_are_found_by_index`) builds
+an index on the payouts' broadcast attempts without blocking their writes
+(`CREATE INDEX CONCURRENTLY`, one statement outside any transaction). It
+finishes only after every transaction older than it has ended, so a
+long-running transaction holds the job. A job that fails or is stopped while
+it builds leaves the stream at `139` and dirty, and an unusable index of that
+name behind. Drop it as the schema owner:
+`DROP INDEX CONCURRENTLY public.idx_outbound_broadcast_attempts_withdrawal;`
+then set the stream back to `138` (`force 138`) and run the job again.
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check

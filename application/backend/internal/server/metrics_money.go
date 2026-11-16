@@ -91,34 +91,19 @@ func (c *metricsCollector) readUnswept(running chan struct{}) {
 }
 
 // A credit is handled once a sweep enrolled after it confirmed settled, unless the chain failed it, or found the wallet
-// below its policy. Bitcoin, which has no sweep policies, follows as its own arm.
+// below its policy: unswept_deposit_credits (migration 138) keeps the ones that are not, so each asset's oldest is read by
+// index. Bitcoin, which has no sweep policies, follows as its own arm.
 const unsweptDepositsQuery = `
 SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
-       extract(epoch FROM clock_timestamp() - min(chain_tx.confirmed_at)) AS seconds
-  FROM chain_effects AS credit
-  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
-  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
-  JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
-  -- Fenced, by key alone: stale statistics otherwise read every confirmed transaction of the network once per credit.
-  CROSS JOIN LATERAL (
-      SELECT chain_tx.blockchain_id, chain_tx.confirmed_at, chain_tx.state FROM chain_transactions AS chain_tx
-       WHERE chain_tx.id = event.chain_transaction_id
-      OFFSET 0) AS chain_tx
-  CROSS JOIN LATERAL (
-      SELECT max(item.created_at) AS at
-        FROM evm_sweep_items AS item
-       WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-         AND (item.status = 'settled' AND NOT EXISTS (
-                  SELECT 1 FROM evm_sweep_leg_executions AS failed
-                   WHERE failed.evm_sweep_item_id = item.id AND failed.attention_reason_code = 'protocol_execution_failed')
-              OR item.skip_reason_code IN ('zero_balance', 'below_threshold'))) AS verdict
- -- now(), not clock_timestamp(): a volatile bound cannot be an index condition.
- WHERE credit.created_at > now() - interval '` + unsweptCreditWindow + `'
-   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
-   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-   AND chain_tx.blockchain_id = event.blockchain_id AND chain_tx.state = 'confirmed'
-   AND (verdict.at IS NULL OR verdict.at <= chain_tx.confirmed_at)
- GROUP BY policy.blockchain_id, policy.chain_asset_id
+       extract(epoch FROM clock_timestamp() - oldest.confirmed_at) AS seconds
+  FROM chain_sweep_policies AS policy
+ CROSS JOIN LATERAL (
+      SELECT credit.confirmed_at FROM unswept_deposit_credits AS credit
+       -- now(), not clock_timestamp(): a volatile bound cannot be an index condition.
+       WHERE credit.chain_asset_id = policy.chain_asset_id
+         AND credit.credited_at > now() - interval '` + unsweptCreditWindow + `'
+       ORDER BY credit.confirmed_at
+       LIMIT 1) AS oldest
 UNION ALL` + sqlfrag.BitcoinUnsweptDeposits + `
  LIMIT %d`
 

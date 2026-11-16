@@ -164,6 +164,9 @@ func deleteWithheld() map[string]string {
 	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window, and its trigger refuses
 	// any other delete.
 	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"
+	// Migration 138: a kept total follows its history through triggers; a row is set to zero, never removed.
+	withheld["chain_address_balances"] = "a kept custody total; only its triggers write it"
+	withheld["treasury_posted_balances"] = "a kept treasury count; only its triggers write it"
 	return withheld
 }
 
