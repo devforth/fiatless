@@ -331,6 +331,25 @@ endpoint, the opted-out ones too, lets no outcome supersede it, and leaves a
 delivery whose lease expired on its last attempt pending; the new lane
 dead-letters that one.
 
+Migration 137
+(`137_final_webhook_deliveries_are_counted_as_they_end_and_expire_after_the_replay_window`)
+creates `webhook_delivery_totals` and the trigger that counts a delivery as it
+ends `failed` or `superseded`, seeds the totals with one count over the
+deliveries, builds `idx_webhook_deliveries_ended` over every ended delivery and
+`idx_webhook_deliveries_replayed_from` (plain builds, not `CONCURRENTLY`),
+lets `protect_webhook_delivery()` admit a delete only of a delivery that ended
+more than 30 days ago, and grants `fiatless_runtime` DELETE on the deliveries,
+in one transaction. From its first statement until it commits it holds SHARE
+ROW EXCLUSIVE on `webhook_deliveries`: every delivery write waits, reads do
+not. It sets no `lock_timeout`, so it first waits out every transaction that
+writes deliveries. On a test server it took 534 ms at 1,001,000 deliveries,
+the ended index 280 ms of it. Stop the `api` before the job (step 5 does). From
+the first run after it, each run of the webhook lane deletes up to 1,000
+deliveries that ended more than 30 days ago, oldest first, and keeps one that a
+replay still names: 70 to 321 ms a batch at a million on that server. An older
+replica never deletes, and the totals still count what it ends, because the
+trigger is in the database.
+
 Migration 138 (`138_custody_and_the_treasury_count_keep_running_totals`) sums,
 from the history, every address's custody, every treasury's ledger count and
 the week's deposits no sweep has handled. It installs the triggers that keep
@@ -531,6 +550,20 @@ An image from before migration 136 writes no `transaction.detected`, delivers
 any it finds to every endpoint, the opted-out ones too, lets no outcome
 supersede one, and leaves a delivery whose lease expired on its last attempt
 pending, where nothing claims it until a roll forward dead-letters it.
+
+An image from before migration 137 never deletes a delivery, and its
+`fiatless_webhook_deliveries` counts every delivery in the table again,
+`delivered` included. The totals table keeps counting what any image ends.
+
+An image from before migration 138 reads custody, the treasury count and the
+unswept deposits from the history again: correct, as before, and as slow as
+before at scale. The triggers keep the totals while it runs, for the roll
+forward.
+
+An image from before this release's `evm-untraceable-pass -blocks` reads only
+the first block's pass of a run. After a rollback inside a passed run, the
+scanner waits again at the run's next block: pass it with the older door, one
+block at a time.
 
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its
