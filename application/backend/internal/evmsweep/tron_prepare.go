@@ -58,6 +58,7 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 	var resolved ResolvedTronSourceSigner
 	var reference tronoutbound.ReferenceBlock
 	var prices TronFeePrices
+	var tokenCall tronTokenLegCall
 	if !signedAlready {
 		preIdentity, err = s.loadCustodyIdentity(ctx, lease)
 		if err != nil {
@@ -70,6 +71,10 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 		// The token leg's fee limit is its ceiling less the bandwidth burned outside it, at today's price.
 		if lease.Kind == string(models.EVMSweepERC20PlanLegKindTokenTransfer) {
 			prices, err = network.node.FeePricesAtHead(ctx)
+			if err != nil {
+				return nil, normalizeExecutionError(err)
+			}
+			tokenCall, err = s.quoteTronTokenLeg(ctx, lease, network, prices)
 			if err != nil {
 				return nil, normalizeExecutionError(err)
 			}
@@ -125,6 +130,9 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 		}
 		// BroadcastInitial re-runs this proof; skipping it signs bytes the broadcast will refuse.
 		if err := validateFreshPreparationPlan(tx, session, authority, now); err != nil {
+			return err
+		}
+		if err := tokenCall.stillPriced(authority.Evidence.erc20Leg); err != nil {
 			return err
 		}
 		request, err := tronSweepRequest(authority, resolved, reference, prices.BandwidthPerByte, now)
@@ -363,6 +371,57 @@ func tronTRC20SweepRequest(
 		)
 	}
 	return request, nil
+}
+
+// A token leg's call as read before the locks, and its ceiling at today's prices.
+type tronTokenLegCall struct {
+	calldata []byte
+	quote    int64
+}
+
+// Read unlocked so the node is asked outside the transaction; stillPriced re-proves the call against the locked leg.
+func (s *ExecutionStore) quoteTronTokenLeg(
+	ctx context.Context, lease PreparationLease, network TronPlanningNetwork, prices TronFeePrices,
+) (tronTokenLegCall, error) {
+	var leg struct {
+		Contract string `gorm:"column:contract"`
+		Calldata []byte `gorm:"column:calldata"`
+	}
+	result := s.db.WithContext(ctx).Raw(`
+		SELECT plan.token_contract_address AS contract, leg.calldata
+		  FROM evm_sweep_erc20_plan_legs AS leg
+		  JOIN evm_sweep_erc20_plans AS plan ON plan.id = leg.erc20_plan_id
+		 WHERE leg.id = ? AND leg.blockchain_id = ?
+	`, lease.PlanLegID, lease.BlockchainID).Scan(&leg)
+	if result.Error != nil {
+		return tronTokenLegCall{}, fmt.Errorf("read the TRC-20 sweep leg's call: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return tronTokenLegCall{}, ErrExecutionConflict
+	}
+	quote, err := quoteTronTRC20Transfer(ctx, network.node, prices, lease.SourceAddress, leg.Contract, leg.Calldata)
+	if err != nil {
+		return tronTokenLegCall{}, err
+	}
+	return tronTokenLegCall{calldata: leg.Calldata, quote: quote}, nil
+}
+
+// Past its ceiling the leg would run out of energy and burn its whole fee limit. A first leg re-plans at today's
+// price; one behind its top-up, which the schema keeps from ending, waits the rise out.
+func (call tronTokenLegCall) stillPriced(leg *models.EVMSweepERC20PlanLeg) error {
+	if leg == nil || leg.Kind != models.EVMSweepERC20PlanLegKindTokenTransfer {
+		return nil
+	}
+	if !bytes.Equal(leg.Calldata, call.calldata) {
+		return ErrExecutionConflict
+	}
+	if big.NewInt(call.quote).Cmp(leg.MaximumFeeAtomic.Coefficient()) <= 0 {
+		return nil
+	}
+	if leg.DependsOnLegID != nil {
+		return ErrExecutionConflict
+	}
+	return ErrStalePlanEvidence
 }
 
 // The sidecar supplies the full reference block number: the signed bytes carry only its low two bytes.

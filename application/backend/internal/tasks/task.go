@@ -18,8 +18,9 @@ const RecurringLaneTag = "recurring-lane"
 
 type TaskFunc func(ctx context.Context) error
 
-// A run that found another replica holding the lane's lease: a heartbeat, neither a clean cycle nor a failure.
-var ErrContended = errors.New("another replica holds this lane")
+// A run that found the lane's lease or row held, by another replica or another task here: a heartbeat, neither a clean
+// cycle nor a failure.
+var ErrContended = errors.New("another replica or task holds this lane")
 
 // A run that waited out its lane's pause before asking again what failed: a heartbeat too.
 var ErrBackingOff = errors.New("the lane waits out its pause")

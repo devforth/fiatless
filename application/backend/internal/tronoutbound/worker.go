@@ -221,15 +221,19 @@ func (w *Worker) tokenFeeLimit(ctx context.Context, execution Execution) (int64,
 					"(PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
 		}
 		err := w.deferClaim(ctx, execution.Lease, outbound.FeeAboveLimitCode)
-		// The token's other due payouts need as much: they wait as long, so the payouts behind them go first.
+		// The token's other due payouts need as much: they wait, so the payouts behind them go first.
 		if anyPayout != nil && anyPayout.Cmp(limit) > 0 {
-			err = errors.Join(err, w.store.holdBackOverTheFeeLimit(ctx, execution.Lease, w.config.RetryDelay))
+			err = errors.Join(err, w.store.holdBackOverTheFeeLimit(ctx, execution.Lease))
 		}
 		return 0, false, err
 	}
 	if _, waited := w.feeLimitWaits.LoadAndDelete(asset); waited {
 		applog.L().Info("a Tron token payout fits its fee limit again: its payouts go out",
 			"network_id", execution.Lease.BlockchainID, "asset_id", asset)
+	}
+	if err := w.store.endFeeLimitHold(ctx, execution.Lease, w.config.RetryDelay); err != nil {
+		applog.L().Warn("the Tron token's payouts held over the fee limit were not brought forward: each comes due "+
+			"when its hold ends", "network_id", execution.Lease.BlockchainID, "asset_id", asset, "error", err)
 	}
 	return feeLimit.Int64(), true, nil
 }

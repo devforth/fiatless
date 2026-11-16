@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 
 	"fiatless/internal/models"
 
@@ -57,9 +58,8 @@ func EstimateTransferFee(
 		return TransferFeeEstimate{}, errors.New("invalid EVM fee-estimation request")
 	}
 	estimatedGas, err := node.EstimateGas(ctx, call)
-	// A JSON-RPC error is the node's answer; a 429 or a timeout never reaches one.
-	var answer gethrpc.Error
-	if errors.As(err, &answer) {
+	// A JSON-RPC error is the node's answer, unless it is its provider's rate limit; a 429 or a timeout never reaches one.
+	if refusedEstimate(err) {
 		return TransferFeeEstimate{}, fmt.Errorf("%w: %w", ErrTransferRefused, err)
 	}
 	if err != nil {
@@ -74,13 +74,33 @@ func EstimateTransferFee(
 			policy = policy.ForTokenTransfer(newHolderGas)
 		// A token that refuses a new holder keeps the allowance alone.
 		case IsTokenRefusal(err):
-		case errors.As(err, &answer):
+		case refusedEstimate(err):
 			return TransferFeeEstimate{}, fmt.Errorf("%w: %w", ErrTransferRefused, err)
 		default:
 			return TransferFeeEstimate{}, err
 		}
 	}
 	return PriceTransferFee(ctx, node, policy, feePolicy, estimatedGas, header)
+}
+
+// A provider limiting its rate answers in JSON-RPC too (EIP-1474's -32005, QuickNode's -32007, Alchemy's 429); a
+// revert that names a rate limit is still the token's refusal.
+func refusedEstimate(err error) bool {
+	var answer gethrpc.Error
+	if !errors.As(err, &answer) {
+		return false
+	}
+	if IsTokenRefusal(err) {
+		return true
+	}
+	message := strings.ToLower(answer.Error())
+	switch {
+	case answer.ErrorCode() == -32005 || answer.ErrorCode() == -32007 || answer.ErrorCode() == 429,
+		strings.Contains(message, "rate limit"), strings.Contains(message, "too many requests"),
+		strings.Contains(message, "request limit"):
+		return false
+	}
+	return true
 }
 
 // NewHolderTransferData is a transfer(address,uint256) call's data sent to a fresh address instead, which is how a

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"fiatless/internal/dbclock"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -26,6 +28,8 @@ var (
 )
 
 const (
+	// The most contradictory payouts one cycle passes over.
+	preparedRecoveryPasses            = 32
 	recoveryMaxSignedTransactionBytes = 1 << 20
 	recoveryExpiredSafeCode           = "prepared_attempt_lease_expired"
 	recoveryInvalidSafeCode           = "prepared_evidence_invalid"
@@ -44,23 +48,39 @@ func (s *Store) RecoverExpiredPreparedAttemptForNetworks(
 	if err != nil {
 		return ErrInvalidPreparedRecovery
 	}
-	return s.recoverExpiredPreparedAttempt(ctx, recoveredBy, allowed)
+	// A payout whose rows contradict each other is named every cycle and passed over, so the payouts behind it recover.
+	var invalid []error
+	var passed []uuid.UUID
+	for {
+		withdrawalID, err := s.recoverExpiredPreparedAttempt(ctx, recoveredBy, allowed, passed)
+		if !errors.Is(err, ErrInvalidPreparedRecoveryEvidence) || withdrawalID == uuid.Nil {
+			return errors.Join(append(invalid, err)...)
+		}
+		invalid = append(invalid, fmt.Errorf("%w: withdrawal %s", err, withdrawalID))
+		if passed = append(passed, withdrawalID); len(passed) >= preparedRecoveryPasses {
+			return errors.Join(invalid...)
+		}
+	}
 }
 
+// The withdrawal comes back only with ErrInvalidPreparedRecoveryEvidence: the one whose evidence contradicts itself.
 func (s *Store) recoverExpiredPreparedAttempt(
 	ctx context.Context,
 	recoveredBy string,
 	networkIDs []uuid.UUID,
-) error {
+	passed []uuid.UUID,
+) (uuid.UUID, error) {
 	recoveredBy = strings.TrimSpace(recoveredBy)
 	if s == nil || s.db == nil || ctx == nil || recoveredBy == "" || len(recoveredBy) > 255 {
-		return ErrInvalidPreparedRecovery
+		return uuid.Nil, ErrInvalidPreparedRecovery
 	}
+	var invalid uuid.UUID
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		candidate, found, err := recoveryLockCandidate(tx, networkIDs)
+		candidate, found, err := recoveryLockCandidate(tx, networkIDs, passed)
 		if err != nil || !found {
 			return err
 		}
+		invalid = candidate.WithdrawalID
 		allocation, err := recoveryLockAllocation(tx, candidate)
 		if err != nil {
 			return err
@@ -94,13 +114,13 @@ func (s *Store) recoverExpiredPreparedAttempt(
 		}
 		return nil
 	})
-	if err == nil || errors.Is(err, ErrInvalidPreparedRecoveryEvidence) {
-		return err
+	if errors.Is(err, ErrInvalidPreparedRecoveryEvidence) {
+		return invalid, err
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return uuid.Nil, err
 	}
-	return ErrPreparedRecoveryFailed
+	return uuid.Nil, ErrPreparedRecoveryFailed
 }
 
 type recoveryCandidate struct {
@@ -136,8 +156,13 @@ type recoveryCandidate struct {
 func recoveryLockCandidate(
 	tx *gorm.DB,
 	networkIDs []uuid.UUID,
+	passed []uuid.UUID,
 ) (recoveryCandidate, bool, error) {
 	var candidate recoveryCandidate
+	skipped := make([]string, 0, len(passed))
+	for _, id := range passed {
+		skipped = append(skipped, id.String())
+	}
 	result := tx.Raw(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT attempt.id AS attempt_id,
@@ -188,10 +213,11 @@ func recoveryLockCandidate(
 		   AND withdrawal.lease_expires_at <= db_time.now
 		   AND intent.protocol = 'evm'
 		   AND withdrawal.blockchain_id IN ?
+		   AND withdrawal.id <> ALL(?::uuid[])
 		 ORDER BY withdrawal.lease_expires_at, attempt.created_at, attempt.id
 		 FOR UPDATE OF attempt, intent, withdrawal SKIP LOCKED
 		 LIMIT 1
-	`, broadcastAttemptInitialSafeContext, networkIDs).Scan(&candidate)
+	`, broadcastAttemptInitialSafeContext, networkIDs, sqlfrag.TextArray(skipped)).Scan(&candidate)
 	if result.Error != nil {
 		return recoveryCandidate{}, false, result.Error
 	}

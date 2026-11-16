@@ -79,35 +79,8 @@ func priceTronTRC20Plan(
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-	// Also proves the transfer moves: a revert errors, and so does a return but true with no Transfer logged.
-	energy, err := network.node.EstimateEnergyAtHead(
-		ctx, claim.Item.SourceAddress, claim.Item.TokenContractAddress, transferData,
-	)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	if energy < 0 {
-		return erc20PlanEvidence{}, ErrTronTRC20PlanNode
-	}
-	// A treasury a payout empties first is written as a new holder, at about twice a holder's energy on USDT.
-	newHolderEnergy, err := network.node.EstimateEnergyAtHead(
-		ctx, claim.Item.SourceAddress, claim.Item.TokenContractAddress,
-		evmoutbound.NewHolderTransferData(transferData),
-	)
-	switch {
-	case err == nil:
-		energy = max(energy, newHolderEnergy)
-	// A token that refuses a new holder: the treasury's estimate plus one write from zero at the highest factor.
-	case errors.Is(err, tronoutbound.ErrTransferRefused):
-		allowance, err := tronPaddedEnergy(tronoutbound.WriteFromZeroEnergy, prices.EnergyMaxFactor)
-		if err != nil {
-			return erc20PlanEvidence{}, err
-		}
-		energy += allowance
-	default:
-		return erc20PlanEvidence{}, err
-	}
-	tokenFeeSun, err := tronMaximumFeeSun(TronTRC20TransferRequirement(energy), prices)
+	tokenFeeSun, err := quoteTronTRC20Transfer(
+		ctx, network.node, prices, claim.Item.SourceAddress, claim.Item.TokenContractAddress, transferData)
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
@@ -158,6 +131,38 @@ func priceTronTRC20Plan(
 	))
 	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(aggregate)
 	return proposed, nil
+}
+
+// A token leg's ceiling in sun at prices, as planning holds it and signing checks it again.
+func quoteTronTRC20Transfer(
+	ctx context.Context, node TronSweepRPC, prices TronFeePrices, source, contract string, transferData []byte,
+) (int64, error) {
+	// Also proves the transfer moves: a revert errors, and so does a return but true with no Transfer logged.
+	energy, err := node.EstimateEnergyAtHead(ctx, source, contract, transferData)
+	if err != nil {
+		return 0, err
+	}
+	if energy < 0 {
+		return 0, ErrTronTRC20PlanNode
+	}
+	// A treasury a payout empties first is written as a new holder, at about twice a holder's energy on USDT.
+	newHolderEnergy, err := node.EstimateEnergyAtHead(
+		ctx, source, contract, evmoutbound.NewHolderTransferData(transferData),
+	)
+	switch {
+	case err == nil:
+		energy = max(energy, newHolderEnergy)
+	// A token that refuses a new holder: the treasury's estimate plus one write from zero at the highest factor.
+	case errors.Is(err, tronoutbound.ErrTransferRefused):
+		allowance, err := tronPaddedEnergy(tronoutbound.WriteFromZeroEnergy, prices.EnergyMaxFactor)
+		if err != nil {
+			return 0, err
+		}
+		energy += allowance
+	default:
+		return 0, err
+	}
+	return tronMaximumFeeSun(TronTRC20TransferRequirement(energy), prices)
 }
 
 func buildTronTRC20PlanLeg(

@@ -54,12 +54,39 @@ func NewWatchdog(db *gorm.DB, blockchainID uuid.UUID, stream string, staleAfter 
 type checkpointSnapshot struct {
 	ID              uuid.UUID `gorm:"column:id"`
 	ShouldMarkStale bool      `gorm:"column:should_mark_stale"`
+	NeedsWrite      bool      `gorm:"column:needs_write"`
 }
 
-// Uses PostgreSQL's clock and runs under the checkpoint lock.
+// Uses PostgreSQL's clock and writes under the checkpoint lock, taken only when there is something to write: the
+// scanner's claim skips a locked checkpoint, so a watchdog that locked it every tick took the scanner's runs.
 func (w *Watchdog) RunOnce(ctx context.Context) (Result, error) {
 	if w == nil || w.db == nil || ctx == nil {
 		return Result{}, errors.New("invalid checkpoint health watchdog request")
+	}
+	var probe checkpointSnapshot
+	read := w.db.WithContext(ctx).Raw(`
+		SELECT checkpoint.id, stale.now AS should_mark_stale,
+		       stale.now AND (checkpoint.scanner_stale IS NOT TRUE OR EXISTS (
+		           SELECT 1 FROM chain_transactions AS transaction
+		            WHERE transaction.blockchain_id = checkpoint.blockchain_id
+		              AND transaction.state IN ('detected', 'confirming')
+		              AND transaction.scanner_stale IS DISTINCT FROM TRUE)) AS needs_write
+		  FROM chain_sync_checkpoints AS checkpoint
+		 CROSS JOIN LATERAL (SELECT checkpoint.scanner_stale OR
+		       checkpoint.halted_at IS NOT NULL OR
+		       checkpoint.last_successful_scan_at IS NULL OR
+		       checkpoint.last_successful_scan_at <= clock_timestamp() -
+		           (?::bigint * INTERVAL '1 microsecond') AS now) AS stale
+		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ?
+	`, w.staleAfterMicros, w.blockchainID, w.stream).Scan(&probe)
+	if read.Error != nil {
+		return Result{}, fmt.Errorf("read scanner health checkpoint: %w", read.Error)
+	}
+	if read.RowsAffected != 1 || probe.ID == uuid.Nil {
+		return Result{}, fmt.Errorf("%w: blockchain %s stream %q", ErrCheckpointUnavailable, w.blockchainID, w.stream)
+	}
+	if !probe.NeedsWrite {
+		return Result{Stale: probe.ShouldMarkStale}, nil
 	}
 
 	var result Result

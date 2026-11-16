@@ -333,11 +333,10 @@ func (w *Worker) SettleNext(ctx context.Context) error {
 	return err
 }
 
+// Both every cycle: a prepared attempt's failure must not stop the unsigned recovery.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
-	if err := w.store.RecoverExpiredPreparedAttemptForNetworks(ctx, w.owner, w.networkIDs); err != nil {
-		return err
-	}
-	return w.store.RecoverExpiredUnsignedClaimForNetworks(ctx, w.owner, w.networkIDs)
+	return errors.Join(w.store.RecoverExpiredPreparedAttemptForNetworks(ctx, w.owner, w.networkIDs),
+		w.store.RecoverExpiredUnsignedClaimForNetworks(ctx, w.owner, w.networkIDs))
 }
 
 // The scanner's record first: it answers a case the node cannot, and one already escalated.

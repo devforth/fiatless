@@ -314,7 +314,7 @@ URLs are `https://`: mainnet leaves out a network whose node URL is plain
 `http://` to anything but a literal loopback or private address, naming the
 setting.
 
-## 4. Deploy, bind each treasury, restart
+## 4. Deploy, bind each treasury, recreate the api
 
 1. **Deploy** as [production-deploy-and-rollback.md](production-deploy-and-rollback.md)
    describes. On a fresh database this first start writes the network catalog
@@ -376,10 +376,10 @@ setting.
    seed derives it: before the deployment takes any deposit, recreate the
    launch database and bind with the command; never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
-3. **Restart** the `api`:
+3. **Recreate** the `api`:
 
    ```sh
-   docker compose --env-file /path/to/operator.env -f compose.yml restart api
+   docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
    ```
 
    Left alone, the process composes the bound networks again within five
@@ -447,13 +447,13 @@ sweep lane (Tron's, or Ethereum and BSC's) has its first, each start logs a
 `WARN` that nothing will be consolidated, naming the command below. Set each
 native coin's first, since it pays the token transfers' fees, then each
 token's, with the minimum a deposit address must hold before it is swept, and
-restart, because the sweep lanes read policies when they start:
+recreate the `api`, because the sweep lanes read policies when they start:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml exec api \
   /app/fiatless set-sweep-policy -asset <chain_asset_id> -minimum <minimum> -retain 0 \
   -operator <you> -reason "<why this asset is swept>"
-docker compose --env-file /path/to/operator.env -f compose.yml restart api
+docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
 ```
 
 `-minimum` and `-retain` are decimals in whole units of the asset, not in its

@@ -214,9 +214,48 @@ func TestRecoverExpiredPreparedAttemptStructuralCorruptionReturnsSafeErrorWithou
 	assertRecoveryInitialState(t, fixture)
 }
 
+// One payout whose prepared rows contradict each other is named every cycle, but the prepared attempt on another of the
+// worker's networks and its unsigned claims still recover behind it.
+func TestAContradictoryPreparedAttemptHoldsNoRecoveryBehindIt(t *testing.T) {
+	corrupt := seedRecoveryPreparedFixture(t, recoveryTestLease)
+	other := prepareRecoveryFixture(t, seedPreparationNetwork(t, corrupt.db, "10"), recoveryTestLease)
+	setRecoveryTrigger(t, corrupt.db, "outbound_broadcast_attempts_identity_guard", false)
+	if err := corrupt.db.Exec(`UPDATE outbound_broadcast_attempts SET safe_context = '{"torn":true}'::jsonb
+		WHERE id = ?`, corrupt.prepared.BroadcastAttemptID).Error; err != nil {
+		t.Fatalf("corrupt the first payout's attempt: %v", err)
+	}
+	setRecoveryTrigger(t, corrupt.db, "outbound_broadcast_attempts_identity_guard", true)
+	third := seedPreparationNetwork(t, corrupt.db, "137")
+	fundPreparationAccount(t, third, third.nativeAssetID, "2")
+	unsignedID := createPreparationWithdrawal(t, third, third.nativeAssetID, "0.5")
+	unsigned := claimPreparationWithdrawal(t, third, unsignedID, recoveryTestLease)
+	waitForRecoveryLeaseExpiry(t, corrupt.db, unsigned.Lease.WithdrawalID)
+
+	worker := newNetworkScopedWorker(t, corrupt.store, corrupt.blockchainID, "two-network-recoverer")
+	worker.networkIDs = []uuid.UUID{corrupt.blockchainID, other.blockchainID, third.blockchainID}
+	err := worker.RecoverExpired(t.Context())
+	if !errors.Is(err, ErrInvalidPreparedRecoveryEvidence) ||
+		!strings.Contains(err.Error(), corrupt.prepared.WithdrawalID.String()) {
+		t.Fatalf("recovery = %v, want the contradictory payout named", err)
+	}
+	assertRecoveryInitialState(t, corrupt)
+	assertRecoveryDurableState(t, other, "two-network-recoverer", false)
+	var got string
+	if err := corrupt.db.Raw(`SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		unsignedID).Scan(&got).Error; err != nil || got != "queued/1" {
+		t.Fatalf("the unsigned claim behind it is %s, %v, want requeued", got, err)
+	}
+}
+
 func seedRecoveryPreparedFixture(t *testing.T, leaseDuration time.Duration) recoveryPreparedFixture {
 	t.Helper()
-	fixture := seedPreparationFixture(t)
+	return prepareRecoveryFixture(t, seedPreparationFixture(t), leaseDuration)
+}
+
+func prepareRecoveryFixture(
+	t *testing.T, fixture preparationFixture, leaseDuration time.Duration,
+) recoveryPreparedFixture {
+	t.Helper()
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")

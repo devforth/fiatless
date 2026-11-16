@@ -273,6 +273,29 @@ func TestEstimateTransferFeePropagatesNodeErrors(t *testing.T) {
 	}
 }
 
+// A provider's rate limit is back-pressure even answered in JSON-RPC; the node's own answer, a revert naming a rate
+// limit included, refuses the transfer.
+func TestARateLimitedEstimateIsNoRefusal(t *testing.T) {
+	for _, test := range []struct {
+		answer  rpcAnswer
+		refused bool
+	}{
+		{rpcAnswer{-32005, "daily request count exceeded, request rate limited"}, false},
+		{rpcAnswer{-32007, "500/second request limit reached - reduce calls per second"}, false},
+		{rpcAnswer{429, "Your app has exceeded its compute units per second capacity"}, false},
+		{rpcAnswer{-32000, "Too Many Requests"}, false},
+		{rpcAnswer{-32000, "gas required exceeds allowance (40000)"}, true},
+		{rpcAnswer{3, "execution reverted: transfer rate limit"}, true},
+	} {
+		_, err := EstimateTransferFee(t.Context(), &transferFeeNodeStub{estimateErr: test.answer},
+			transferFeePolicy(), models.WithdrawalFeePolicyNormal, ethereum.CallMsg{},
+			&types.Header{Number: big.NewInt(1)})
+		if !errors.Is(err, test.answer) || errors.Is(err, ErrTransferRefused) != test.refused {
+			t.Fatalf("%d %q gave %v, want refused %t", test.answer.code, test.answer.message, err, test.refused)
+		}
+	}
+}
+
 func TestTransferFeeQuoteCanPriceMultipleLegsWithOneProviderRead(t *testing.T) {
 	header := &types.Header{Number: big.NewInt(42), BaseFee: big.NewInt(100)}
 	node := &transferFeeNodeStub{gasTip: big.NewInt(3)}

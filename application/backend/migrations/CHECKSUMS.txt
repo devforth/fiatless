@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 139 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 140 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 140.
+# NEXT repair starts at version 141.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -169,6 +169,8 @@ e78795356606f76af4cdc423c6a64e036cf718eaf19ac7d73f496bf8db87a3d4  137_final_webh
 afbc8269b2d9acf912ea50572cc7ffef3887320fa7f22093bfc9b7ce505b7788  139_a_payouts_broadcast_attempts_are_found_by_index.up.sql
 09939d356630dfd316fbfb82603bce4cd712cb70de408500b1ecfcb19bcdd054  13_market_rates_with_shared_polling.down.sql
 efa0094b2bcf4e7153f99686d4d3e524e24741e7a1c8c9110267ad1347406e15  13_market_rates_with_shared_polling.up.sql
+448ff46f54aad37f8ed1193601f952ef25012908ac7afddeaad2286dbc3b65f0  140_the_shared_spend_rule_names_the_legacy_evm_networks.down.sql
+4b91f1f85155a026fffe3693e6c208ca6c04753f19e0b3ca4e2c39c3a6afd1d2  140_the_shared_spend_rule_names_the_legacy_evm_networks.up.sql
 36d2084ae312912775c2dd1bf0c3622f11b67065e6368c596bb2a41b3586aea5  14_market_rate_sources_record_their_suspension.down.sql
 ebbfbf12078efa287a27dbba629d7616b8430dcbe610245dc9e6b76182300eeb  14_market_rate_sources_record_their_suspension.up.sql
 9247a10efa50613b7c54350989acf7528938615ccc8deaccb3f56acfc11ed631  15_wallet_balances_carry_their_coin_code.down.sql

@@ -283,16 +283,55 @@ func insertTronIntent(
 	return nil
 }
 
-// Unclaimed, so no attempt is spent: a due payout of the token waits out the retry as the claimed one does.
-func (s *Store) holdBackOverTheFeeLimit(ctx context.Context, lease Lease, retryDelay time.Duration) error {
+// Far past one retry, so a wait writes each payout once; the claimed payout alone asks the price every retry.
+const feeLimitHold = 10 * time.Minute
+
+// One cycle's share of a hold-back; the rows left are held with the token's next payout deferred.
+const feeLimitHoldBudget = 30 * time.Second
+
+// Rows per statement, so replicas skip each other's rows instead of waiting; a var only so a test can cross a batch.
+var feeLimitBatch = 10_000
+
+// Unclaimed, so no attempt is spent. A spent payout stays due for the reaper, and a treasury wait keeps its reason.
+func (s *Store) holdBackOverTheFeeLimit(ctx context.Context, lease Lease) error {
+	for started := time.Now(); time.Since(started) < feeLimitHoldBudget; {
+		held := s.db.WithContext(ctx).Exec(`
+			WITH due AS (
+				SELECT id FROM withdrawals
+				 WHERE blockchain_id = ? AND chain_asset_id = ? AND status = 'queued'
+				   AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
+				   AND attempt_count < max_attempts AND last_error IS DISTINCT FROM ?
+				 LIMIT ? FOR UPDATE SKIP LOCKED)
+			UPDATE withdrawals AS payout
+			   SET next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+			       last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+			  FROM due WHERE payout.id = due.id
+		`, lease.BlockchainID, lease.ChainAssetID, treasuryHeldBackCode, feeLimitBatch,
+			feeLimitHold.Microseconds(), outbound.FeeAboveLimitCode)
+		if held.Error != nil {
+			return fmt.Errorf("hold back the Tron token's payouts over the fee limit: %w", held.Error)
+		}
+		if held.RowsAffected < int64(feeLimitBatch) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// A payout of the token fits again: a batch of the payouts the hold-back held comes due now, not when the hold ends.
+func (s *Store) endFeeLimitHold(ctx context.Context, lease Lease, retryDelay time.Duration) error {
 	if err := s.db.WithContext(ctx).Exec(`
-		UPDATE withdrawals
-		   SET next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-		       last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE blockchain_id = ? AND chain_asset_id = ? AND status = 'queued'
-		   AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-	`, retryDelay.Microseconds(), outbound.FeeAboveLimitCode, lease.BlockchainID, lease.ChainAssetID).Error; err != nil {
-		return fmt.Errorf("hold back the Tron token's payouts over the fee limit: %w", err)
+		WITH held AS (
+			SELECT id FROM withdrawals
+			 WHERE blockchain_id = ? AND chain_asset_id = ? AND status = 'queued' AND last_error = ?
+			   -- past one retry: only the hold-back holds a payout this long
+			   AND next_attempt_at > clock_timestamp() + make_interval(secs => ? / 1000000.0)
+			 LIMIT ? FOR UPDATE SKIP LOCKED)
+		UPDATE withdrawals AS payout SET next_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+		  FROM held WHERE payout.id = held.id
+	`, lease.BlockchainID, lease.ChainAssetID, outbound.FeeAboveLimitCode, retryDelay.Microseconds(),
+		feeLimitBatch).Error; err != nil {
+		return fmt.Errorf("bring forward the Tron token's payouts held over the fee limit: %w", err)
 	}
 	return nil
 }

@@ -300,6 +300,37 @@ nothing of it applied: it runs in one transaction. Only the stream is wrong,
 [A refused rollback](#a-refused-rollback) shows (`force 131`) and run the job
 again.
 
+Migrations 134 (`134_a_payout_keeps_its_last_attempt_while_a_recovery_is_open`)
+and 135 (`135_a_tron_payout_over_its_fee_limit_spends_no_attempt`) each replace
+one trigger function and lock nothing beyond reads, so replicas of the release
+before them and of this one may overlap. In the overlap, while a recovery is
+open, an older replica's exits that fail a payout on its spent attempts are
+refused (SQLSTATE 55000, `keeps its last attempt while a point-in-time recovery
+is open`): its recovery tasks fail each cycle until it is replaced, and no money
+moves. An older replica's Tron lane signs the fixed
+`TRON_OUTBOUND_FEE_LIMIT_SUN` for every TRC-20 payout: at an energy price above
+what that covers, a payout to a new holder runs out of energy and burns its
+whole fee limit. Where Tron TRC-20 payouts run, stop every old replica before
+the first new one starts.
+
+Migration 136
+(`136_a_detected_payment_gives_way_to_its_outcome_and_a_stranded_delivery_dead_letters`)
+adds the endpoints' `transaction_detected` column, swaps two checks on the
+webhook deliveries, builds an index on them and dead-letters the deliveries an
+older build left at their last attempt, in one transaction. Until it commits,
+every read and write of the webhook endpoints waits from its first statement,
+and every read and write of the deliveries from the check swap, which validates
+both checks over every delivery under that lock: about 160 ms per million
+deliveries on a test host, 974 ms in all at 6 million. It sets no
+`lock_timeout`, so it first waits out every transaction that reads the
+deliveries, and all webhook work queues behind it meanwhile. Stop the `api`
+before step 4 (`docker compose --env-file /path/to/operator.env -f compose.yml
+stop api`), then run steps 4 and 5; the console reads no webhook table. Beside a new
+replica, an older one's webhook lane delivers `transaction.detected` to every
+endpoint, the opted-out ones too, lets no outcome supersede it, and leaves a
+delivery whose lease expired on its last attempt pending; the new lane
+dead-letters that one.
+
 Migration 138 (`138_custody_and_the_treasury_count_keep_running_totals`) sums,
 from the history, every address's custody, every treasury's ledger count and
 the week's deposits no sweep has handled. It installs the triggers that keep
@@ -329,6 +360,11 @@ it builds leaves the stream at `139` and dirty, and an unusable index of that
 name behind. Drop it as the schema owner:
 `DROP INDEX CONCURRENTLY public.idx_outbound_broadcast_attempts_withdrawal;`
 then set the stream back to `138` (`force 138`) and run the job again.
+
+Migration 140 (`140_the_shared_spend_rule_names_the_legacy_evm_networks`)
+replaces `canonical_checkpoint_admits_spend` with the same rule, its EVM arm
+moved into `evm_network_predates_identities`, and locks nothing beyond reads:
+replicas of the release before it and of this one may overlap.
 
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
@@ -477,6 +513,24 @@ database, as this one does, but its confirmation lane locks each wallet a
 payment pays: a payment to more than about 14,000 customer addresses then fills
 PostgreSQL's lock table again
 ([out of shared memory](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory)).
+
+An image from before migration 134, while a recovery is open, has its exits
+that fail a payout on its spent attempts refused (SQLSTATE 55000): its recovery
+tasks fail every cycle until you roll forward. No money moves.
+
+An image from before migration 135 signs the fixed `TRON_OUTBOUND_FEE_LIMIT_SUN`
+for every TRC-20 payout again: at an energy price above what that covers, a
+payout to a new holder runs out of energy and burns its whole fee limit. Before
+rolling back across 135 where Tron TRC-20 payouts run, either raise
+`TRON_OUTBOUND_FEE_LIMIT_SUN` to what a new holder burns at today's price (the
+`fee_limit_sun` the lane logged, or for mainnet USDT 132,499 energy times
+`getEnergyFee`) and `TRON_OUTBOUND_MAX_FEE_SUN` to at least that plus 400000, or
+keep Tron TRC-20 payouts off until you roll forward.
+
+An image from before migration 136 writes no `transaction.detected`, delivers
+any it finds to every endpoint, the opted-out ones too, lets no outcome
+supersede one, and leaves a delivery whose lease expired on its last attempt
+pending, where nothing claims it until a roll forward dead-letters it.
 
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its

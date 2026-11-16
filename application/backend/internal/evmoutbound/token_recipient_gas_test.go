@@ -130,6 +130,15 @@ type limitAnswer struct{}
 func (limitAnswer) Error() string  { return "limit exceeded" }
 func (limitAnswer) ErrorCode() int { return -32005 }
 
+// Any other JSON-RPC answer, as geth gives a call its gas cannot cover.
+type rpcAnswer struct {
+	code    int
+	message string
+}
+
+func (a rpcAnswer) Error() string  { return a.message }
+func (a rpcAnswer) ErrorCode() int { return a.code }
+
 func TestERC20PayoutIsPricedForARecipientThatHoldsNone(t *testing.T) {
 	destination := common.HexToAddress("0x2222222222222222222222222222222222222222")
 	contract := storeContract
@@ -157,8 +166,11 @@ func TestERC20PayoutIsPricedForARecipientThatHoldsNone(t *testing.T) {
 			wantGas: 76_838, wantCalls: 2},
 		{name: "a token that refuses a new holder keeps the allowance", execution: token, holder: 43_322,
 			newHolderErr: revertedCall{}, wantGas: 65_422, wantCalls: 2},
+		{name: "a rate limit waits", execution: token, holder: 43_322,
+			newHolderErr: limitAnswer{}, wantCalls: 2, wantErr: limitAnswer{}},
 		{name: "another answer spends an attempt as the payout's own would", execution: token, holder: 43_322,
-			newHolderErr: limitAnswer{}, wantCalls: 2, wantErr: limitAnswer{}, wantRefused: true},
+			newHolderErr: rpcAnswer{-32000, "gas required exceeds allowance (40000)"}, wantCalls: 2,
+			wantErr: rpcAnswer{-32000, "gas required exceeds allowance (40000)"}, wantRefused: true},
 		{name: "an unanswered estimate waits", execution: token, holder: 43_322, newHolderErr: transport,
 			wantCalls: 2, wantErr: transport},
 		{name: "a native payout has no token write", execution: &native, holder: 21_000, wantGas: 25_200,

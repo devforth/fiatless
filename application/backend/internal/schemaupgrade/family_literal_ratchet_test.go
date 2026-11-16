@@ -88,7 +88,6 @@ var (
 
 	sharedSQLFamilyLiterals = map[string]int{
 		"assert_sweep_chain_identity_pairing()":           1,
-		"canonical_checkpoint_admits_spend(uuid,bigint)":  3,
 		"name_requested_effect_at_insert()":               2,
 		"protect_withdrawal_identity_and_lifecycle()":     1,
 		"protect_withdrawal_lease_fence()":                1,

@@ -36,18 +36,11 @@ const (
 	feeLimitTestCeilingSun = (65_000+13_000)*420 + 400*1000
 )
 
-func (f *tronTRC20SweepFixture) sun(t *testing.T, query string, args ...any) int64 {
+// A wallet that holds the TRX its fee needs plans the token transfer alone, at 65,000 energy and a 20% rise.
+func (f *tronTRC20SweepFixture) reserveTokenLegAlone(t *testing.T) {
 	t.Helper()
-	return decimal.RequireFromString(f.text(t, query, args...)).Shift(6).IntPart()
-}
-
-// fee_limit caps only energy and Tron burns the bandwidth beside it: a leg signed at its whole ceiling could be
-// charged above its hold, and settlement then refused it on every pass.
-func TestATronTokenLegSignsTheEnergyShareOfItsHold(t *testing.T) {
-	f := newTronTRC20SweepFixture(t)
 	f.node.prices.EnergyIncreaseFactor = feeLimitTestIncrease
 	f.worker.planning.node = &feeLimitEnergyNode{tronLedgerNode: f.node, energy: feeLimitTestEnergy}
-	// Holds the TRX its fee needs, so the plan is the token transfer alone.
 	f.creditDeposit(t, f.nativeAsset, "40")
 	f.node.trx[f.deposit.Address()] = big.NewInt(40_000_000)
 	ctx := context.Background()
@@ -70,6 +63,18 @@ func TestATronTokenLegSignsTheEnergyShareOfItsHold(t *testing.T) {
 		f.blockchainID); got != 1 {
 		t.Fatalf("the plan has %d legs, want the token transfer alone", got)
 	}
+}
+
+func (f *tronTRC20SweepFixture) sun(t *testing.T, query string, args ...any) int64 {
+	t.Helper()
+	return decimal.RequireFromString(f.text(t, query, args...)).Shift(6).IntPart()
+}
+
+// fee_limit caps only energy and Tron burns the bandwidth beside it: a leg signed at its whole ceiling could be
+// charged above its hold, and settlement then refused it on every pass.
+func TestATronTokenLegSignsTheEnergyShareOfItsHold(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	f.reserveTokenLegAlone(t)
 	ceiling := f.sun(t, `SELECT (maximum_fee_atomic / 1000000)::text FROM evm_sweep_erc20_plan_legs
 		WHERE blockchain_id = ?`, f.blockchainID)
 	hold := f.sun(t, `SELECT amount::text FROM evm_sweep_fee_reservations
@@ -105,6 +110,61 @@ func TestATronTokenLegSignsTheEnergyShareOfItsHold(t *testing.T) {
 		WHERE blockchain_id = ?) FROM evm_sweep_fee_reservations WHERE blockchain_id = ?`,
 		f.blockchainID, f.blockchainID); got != "consumed/1" {
 		t.Fatalf("hold/links = %s, want consumed/1", got)
+	}
+}
+
+// A vote that raised the energy price since planning would run the leg out of energy at its old ceiling, burning the
+// whole fee limit: the leg signs nothing and its plan ends, so the next session plans it at today's price.
+func TestATronTokenLegPricedPastItsCeilingAtSigningIsPlannedAgain(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	f.reserveTokenLegAlone(t)
+	f.node.prices.EnergyPerUnit = 421
+
+	if err := f.worker.ProcessNext(context.Background()); !errors.Is(err, ErrStalePlanEvidence) {
+		t.Fatalf("the token leg at a price above its plan's = %v, want its plan's evidence stale", err)
+	}
+	if got := f.scalar(t, `SELECT count(*) FROM evm_sweep_signed_transaction_intents WHERE blockchain_id = ?`,
+		f.blockchainID); got != 0 || f.broadcaster.calls != 0 {
+		t.Fatalf("%d legs signed and %d sent at a price above the plan's, want none", got, f.broadcaster.calls)
+	}
+	if got := f.text(t, `SELECT item.status || '/' || COALESCE(item.skip_reason_code, '-') || '/' || hold.status
+		FROM evm_sweep_items AS item JOIN evm_sweep_fee_reservations AS hold ON hold.evm_sweep_item_id = item.id
+		WHERE item.blockchain_id = ? AND item.chain_asset_id = ?`, f.blockchainID, f.tokenAsset); got !=
+		"skipped/plan_expired_unsigned/released" {
+		t.Fatalf("item/hold = %s, want the plan ended unsigned for the next session", got)
+	}
+}
+
+// Behind its top-up the plan cannot end, so a price past the token leg's ceiling leaves it unsigned and open until the
+// price is back within it.
+func TestATronTokenLegBehindItsTopUpWaitsOutAPriceRise(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	f.reserve(t)
+	gasHash := f.broadcastNext(t, "gas_top_up")
+	f.topUpLands(t, gasHash)
+	f.settle(t)
+	ctx := context.Background()
+	if _, _, err := f.store.ObserveTronTRC20Balances(ctx, f.itemID(t), f.worker.observation); err != nil {
+		t.Fatalf("observe after the top-up: %v", err)
+	}
+	lease, err := f.executions.ClaimPreparation(ctx, tronSweepFixtureOwner, 2*time.Minute, []uuid.UUID{f.blockchainID})
+	if err != nil || lease == nil || lease.Kind != "token_transfer" {
+		t.Fatalf("claim the token leg: lease=%+v err=%v", lease, err)
+	}
+	planned := f.node.prices
+	f.node.prices.EnergyPerUnit++
+	if _, err := f.executions.PrepareTronSignedAttempt(ctx, *lease, f.worker.planning); !errors.Is(err,
+		ErrExecutionConflict) || errors.Is(err, ErrStalePlanEvidence) {
+		t.Fatalf("the token leg behind its top-up at a higher price = %v, want it to wait", err)
+	}
+	if got := f.scalar(t, `SELECT count(*) FROM evm_sweep_signed_transaction_intents
+		WHERE evm_sweep_leg_execution_id = ?`, lease.ExecutionID); got != 0 {
+		t.Fatal("the token leg was signed at a price past its ceiling")
+	}
+	f.node.prices = planned
+	if prepared, err := f.executions.PrepareTronSignedAttempt(ctx, *lease, f.worker.planning); err != nil ||
+		prepared == nil {
+		t.Fatalf("back at its planned price the token leg = %v, %v, want it signed", prepared, err)
 	}
 }
 
@@ -196,5 +256,28 @@ func TestTronFeePricesCarryTheDynamicEnergyIncreaseFactor(t *testing.T) {
 	if _, err := sweepNode.FeePricesAtHead(context.Background()); err == nil ||
 		!strings.Contains(err.Error(), "Tron dynamic energy increase factor is negative: -1") {
 		t.Fatalf("a negative increase factor gave %v, want the refusal", err)
+	}
+}
+
+// Under dynamic energy a factor the node leaves out would read zero and price no rise: that is no answer, not a price.
+func TestTronFeePricesUnderDynamicEnergyRefuseAFactorLeftOut(t *testing.T) {
+	answer := func(allowed int64, leftOut string) map[string]int64 {
+		parameters := map[string]int64{"getTransactionFee": 1000, "getEnergyFee": 210,
+			"getDynamicEnergyIncreaseFactor": 2_000, "getDynamicEnergyMaxFactor": 34_000, "getAllowDynamicEnergy": allowed}
+		delete(parameters, leftOut)
+		return parameters
+	}
+	for _, leftOut := range []string{"getDynamicEnergyIncreaseFactor", "getDynamicEnergyMaxFactor"} {
+		_, err := serveTronNode(t, &chainParametersNode{parameters: answer(1, leftOut)}).
+			FeePricesAtHead(context.Background())
+		var unanswered *TronSweepRPCError
+		if !errors.As(err, &unanswered) || !strings.Contains(errors.Unwrap(err).Error(), "factors are not usable") {
+			t.Fatalf("dynamic energy without %s gave %v, want an unanswered read", leftOut, err)
+		}
+	}
+	prices, err := serveTronNode(t, &chainParametersNode{parameters: answer(0, "getDynamicEnergyMaxFactor")}).
+		FeePricesAtHead(context.Background())
+	if err != nil || prices.EnergyMaxFactor != 0 || prices.EnergyIncreaseFactor != 2_000 {
+		t.Fatalf("without dynamic energy the prices are %+v, %v, want the chain's own zero", prices, err)
 	}
 }

@@ -400,6 +400,37 @@ func TestRunOnceProjectsAlreadyStaleCheckpoint(t *testing.T) {
 	assertStaleFlags(t, fixture, true, map[uuid.UUID]bool{txID: true})
 }
 
+// The scanner's claim skips a locked checkpoint and its run reads as another replica's: a watchdog with nothing to
+// write, healthy or already projected, must take no lock, or every aligned tick costs the scanner a run.
+func TestRunOnceWithNothingToWriteTakesNoCheckpointLock(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := newHealthFixture(t, db, "idle")
+	txID := fixture.seedTransaction(t, models.ChainTransactionStateDetected)
+	fixture.setFresh(t)
+	besideTheScannersClaim := func(want checkpointhealth.Result) {
+		t.Helper()
+		claim := db.Begin()
+		defer claim.Rollback()
+		if err := claim.Exec(`SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR NO KEY UPDATE`,
+			fixture.checkpointID).Error; err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if result, err := newWatchdog(t, fixture).RunOnce(ctx); err != nil || result != want {
+			t.Fatalf("beside the scanner's claim the watchdog gave %#v, %v, want %#v at once", result, err, want)
+		}
+	}
+	besideTheScannersClaim(checkpointhealth.Result{})
+
+	fixture.setExpired(t)
+	if _, err := newWatchdog(t, fixture).RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertStaleFlags(t, fixture, true, map[uuid.UUID]bool{txID: true})
+	besideTheScannersClaim(checkpointhealth.Result{Stale: true})
+}
+
 func TestRunOnceMarksHaltedCheckpointStale(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := newHealthFixture(t, db, "halted")

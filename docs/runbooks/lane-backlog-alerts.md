@@ -432,6 +432,11 @@ asks for that trace again only after a pause once it failed twice in a row,
 and the runs between record a heartbeat, so its count grows once per try:
 follow "A block its node cannot trace" in
 [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md).
+An EVM withdrawal-recovery lane failing with `invalid durable EVM
+prepared-attempt evidence: withdrawal <id>` holds a payout whose signed attempt,
+nonce and holds contradict each other: it changes none of them and passes over
+that payout, so every other payout still recovers. Keep that payout for an
+engineer.
 
 The count is the same with any number of replicas. A scanner's live lane runs
 on every replica, and the run that finds another replica holding the stream's
@@ -1079,9 +1084,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    destination with no account
    (`trust_line_account_not_found`), an EVM transfer the node refuses to run
    other than by a token's revert, or whose gas passes the gas ceiling
-   (`rpc_estimate_refused`). Any JSON-RPC error
-   body from `eth_estimateGas` counts as such an answer, so a provider that
-   rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
+   (`rpc_estimate_refused`). A JSON-RPC error body from `eth_estimateGas`
+   counts as such an answer unless it is a rate limit (code -32005, -32007 or
+   429, or a message naming a rate or request limit or too many requests),
+   which waits as `rpc_estimate_failed`, refunded; a revert naming a rate limit
+   is still the token's refusal.
    Back-pressure that arrives after the claim, before the payout is signed,
    spends no attempt either: on every network the scanner falling as many
    blocks behind as the confirmation count or opening its reorg fence
@@ -1325,14 +1332,23 @@ can be charged before the payout expires, a 64th more for a nested call, times
 `/wallet/getcontractinfo`, absent when 0) after one maintenance period's rise
 (`getDynamicEnergyIncreaseFactor`), at most the chain's highest
 (`getDynamicEnergyMaxFactor`); a transfer that calls another contract is priced
-at the highest. Above `TRON_OUTBOUND_FEE_LIMIT_SUN`, or above
+at the highest. A node that reports dynamic energy on (`getAllowDynamicEnergy`
+1) but either factor as 0 or not at all is no answer: the payout waits as
+`rpc_estimate_failed`, refunded, as it does when the node is down. Above
+`TRON_OUTBOUND_FEE_LIMIT_SUN`, or above
 `TRON_OUTBOUND_MAX_FEE_SUN` less 400 bytes of bandwidth at today's price, it is
 not signed: signed short, it would run out of energy, burn its whole limit and
 fail. It waits in `queued` with `last_error` `network_fee_above_limit`, spending
 no attempt and burning nothing, and is priced again at each retry, about every
 30 seconds. When even a new holder's figure is past the limit, the token's other
-due payouts wait beside it the same way, unclaimed, so payouts of other assets go
-out meanwhile. The merchant sees `waiting_reason` `network_unavailable`. The log
+due payouts are held too, unclaimed, with the same `last_error`, for 10 minutes
+at a time, so payouts of other assets go out meanwhile and only the claimed one
+asks the price each retry. Once a payout of the token fits again, the held ones
+come due 10,000 at a time, one batch with each payout that fits; otherwise each
+when its 10 minutes end. A payout with every attempt spent is not held (it stays
+due, so the reaper fails it), and neither is one waiting on the treasury
+(`treasury_funds_insufficient`), which keeps that reason. The merchant sees
+`waiting_reason` `network_unavailable`. The log
 says once per token, at WARN, "a Tron token payout needs a fee limit above what
 this deployment may sign at today's energy price" with `fee_limit_sun`,
 `limit_sun`, `energy_price_sun` and `next_step`, and at INFO once one fits
@@ -1343,7 +1359,8 @@ energy price was 210 sun from September 2024 to August 2025 and 420 sun before
 that.
 
 1. Read the price: `getEnergyFee` in the node's `/wallet/getchainparameters`.
-   Once it falls back, the payouts go out at their next retry.
+   Once it falls back, the claimed payout goes out at its next retry and the
+   held ones come due behind it.
 2. To send meanwhile, raise `TRON_OUTBOUND_FEE_LIMIT_SUN` to at least the logged
    `fee_limit_sun`, and `TRON_OUTBOUND_MAX_FEE_SUN` to at least that plus 400000,
    then recreate the `api`
@@ -2675,14 +2692,18 @@ chain time behind the scanner's reference block (where the scanner stored no
 block time, by the policy's block gap: 12 blocks on EVM, 20 on Tron). On any
 network, a leg that signed nothing and cannot sign on fresh evidence ends its
 plan at once: the wallet holds less than the plan moves, a reorg took the
-look's block, the head's base fee passed the leg's fee ceiling, or, on Solana
+look's block, the head's base fee passed the leg's fee ceiling, on Tron today's
+energy and bandwidth prices put the token transfer past its fee ceiling (a
+vote raised them since the plan), or, on Solana
 and XRPL, which do not look again, the look or the fee quote aged out. So does
 a gas top-up whose claim misses twice, so a two-leg plan never holds the
 treasury's lane for more than one lease after a miss. The leg is parked and its
 item skipped as `plan_expired_unsigned` and its fee hold released, nothing is
 charged to the wallet, and the next session plans it again. A token leg behind
 its top-up never ends this way, and no plan does once any of its legs signed
-bytes: the schema refuses it.
+bytes: the schema refuses it. Such a leg on Tron, priced past its ceiling,
+signs nothing and waits for the price to fall, each claim spending one of its
+attempts; when they run out, the exhausted-preparation exit releases its hold.
 
 ### BitcoinConsolidationStalled
 

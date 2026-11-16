@@ -246,8 +246,11 @@ func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, 
 		return TronFeePrices{}, errors.New("Tron chain parameters response was empty")
 	}
 	var prices TronFeePrices
+	var dynamicEnergy int64
 	for _, parameter := range parameters.ChainParameter {
 		switch parameter.Key {
+		case "getAllowDynamicEnergy":
+			dynamicEnergy = parameter.Value
 		case "getTransactionFee":
 			prices.BandwidthPerByte = parameter.Value
 		case "getEnergyFee":
@@ -281,6 +284,13 @@ func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, 
 	}
 	if prices.EnergyMaxFactor < 0 {
 		return TronFeePrices{}, fmt.Errorf("Tron dynamic energy max factor is negative: %d", prices.EnergyMaxFactor)
+	}
+	// A factor left out reads zero, which would price no rise: under dynamic energy that is no answer.
+	if dynamicEnergy != 0 && (prices.EnergyIncreaseFactor == 0 || prices.EnergyMaxFactor == 0) {
+		return TronFeePrices{}, &TronSweepRPCError{cause: fmt.Errorf(
+			"Tron dynamic energy is on but its factors are not usable: increase=%d max=%d",
+			prices.EnergyIncreaseFactor, prices.EnergyMaxFactor,
+		)}
 	}
 	return prices, nil
 }

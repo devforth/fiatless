@@ -164,6 +164,10 @@ func TestAPayoutWhoseDestinationAloneIsPastTheFeeLimitWaitsAlone(t *testing.T) {
 	if got, want := f.text(t, payoutRow, token.withdrawalID), "queued/0/-/"+outbound.FeeAboveLimitCode+"/0"; got != want {
 		t.Fatalf("the dear destination's payout is %s, want %s", got, want)
 	}
+	// The payout that fit brings forward only what a hold-back held, not this one's retry.
+	if waits := f.scalar(t, heldFor, token.withdrawalID); waits <= 0 {
+		t.Fatalf("the dear destination's payout waits %d s after another paid, want its retry", waits)
+	}
 	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`, next); got != "broadcast/1" {
 		t.Fatalf("the token's payout elsewhere is %s, want broadcast/1", got)
 	}
