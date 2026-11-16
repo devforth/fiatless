@@ -33,6 +33,8 @@ type Task struct {
 	Optional bool
 	// Asked after a clean run: true starts the next run at once instead of after CycleDelay.
 	Again func() bool
+	// Again is asked after a failed run too: a lane whose failures are its items', each set aside while the rest goes on.
+	AgainAfterFailure bool
 }
 
 const MaximumPollInterval = 24 * time.Hour
@@ -77,7 +79,7 @@ func Schedule(scheduler gocron.Scheduler, task Task) error {
 
 // Each run keeps its own timeout and heartbeat, so a lane that runs again at once never looks hung.
 func runTask(ctx context.Context, task Task) {
-	for runOnce(ctx, task) && task.Again != nil && ctx.Err() == nil && task.Again() {
+	for (runOnce(ctx, task) || task.AgainAfterFailure) && task.Again != nil && ctx.Err() == nil && task.Again() {
 	}
 }
 

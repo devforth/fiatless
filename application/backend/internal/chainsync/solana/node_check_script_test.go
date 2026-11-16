@@ -3,6 +3,7 @@ package solana_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -14,6 +15,13 @@ import (
 // Runs scripts/nodes/verify-solana-node.sh against a node answering each method as answer says.
 func runNodeCheck(t *testing.T, answer func(method string, r *http.Request, w http.ResponseWriter) any,
 	url func(base string) string) (string, error) {
+	t.Helper()
+	return runNodeCheckIndented(t, "", answer, url)
+}
+
+// indent pretty-prints every answer, as some proxies do.
+func runNodeCheckIndented(t *testing.T, indent string,
+	answer func(method string, r *http.Request, w http.ResponseWriter) any, url func(base string) string) (string, error) {
 	t.Helper()
 	for _, tool := range []string{"bash", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -42,7 +50,9 @@ func runNodeCheck(t *testing.T, answer func(method string, r *http.Request, w ht
 				reply["result"] = body
 			}
 		}
-		_ = json.NewEncoder(w).Encode(reply)
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", indent)
+		_ = encoder.Encode(reply)
 	}))
 	t.Cleanup(node.Close)
 	output, err := exec.Command("bash", filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
@@ -139,6 +149,59 @@ func TestTheNodeCheckScriptPassesOnlyTheResultsTheScannerNeeds(t *testing.T) {
 			}
 			if !test.usable && (err == nil || !strings.Contains(text, "NOT USABLE — 4 of 6 requirements unmet")) {
 				t.Fatalf("a node that %s was judged %v:\n%s", test.name, err, text)
+			}
+		})
+	}
+}
+
+// L26-12: a busy node is judged by its HTTP status or its JSON-RPC code, never its body or message: a 429 or a 503
+// asking to be retried later, whatever it carries, is inconclusive; a capability refusal that mentions a rate limit is
+// a failure; and a pretty-printed answer is read as a compact one.
+func TestTheNodeCheckScriptJudgesRateByStatusAndCodeAlone(t *testing.T) {
+	refuse := func(status int, contentType, body string, retry bool) func(string, *http.Request, http.ResponseWriter) any {
+		return func(_ string, _ *http.Request, w http.ResponseWriter) any {
+			if contentType != "" {
+				w.Header().Set("Content-Type", contentType)
+			}
+			if retry {
+				w.Header().Set("Retry-After", "1")
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return nil
+		}
+	}
+	const inconclusive = "INCONCLUSIVE — 4 of 6 could not be judged"
+	for _, test := range []struct {
+		name, indent, want string
+		answer             func(string, *http.Request, http.ResponseWriter) any
+	}{
+		{"nginx's 429 page", "", inconclusive, refuse(http.StatusTooManyRequests, "text/html",
+			"<html><head><title>429 Too Many Requests</title></head><body><center><h1>429 Too Many Requests</h1>"+
+				"</center><hr><center>nginx</center></body></html>", false)},
+		{"a plain 429", "", inconclusive, refuse(http.StatusTooManyRequests, "text/plain", "Too Many Requests", false)},
+		{"an empty 429", "", inconclusive, refuse(http.StatusTooManyRequests, "", "", false)},
+		{"a 503 to retry later", "", inconclusive, refuse(http.StatusServiceUnavailable, "", "", true)},
+		{"JSON-RPC error 429", "", inconclusive, func(string, *http.Request, http.ResponseWriter) any {
+			return map[string]any{"code": 429, "message": "Too many requests for a specific RPC call"}
+		}},
+		{"a 503 that asks for nothing", "", "FAIL  SN3 getBlocks over 64 slots (skip proof): HTTP 503",
+			refuse(http.StatusServiceUnavailable, "text/plain", "Service Unavailable", false)},
+		{"a capability refusal naming a rate limit", "",
+			"FAIL  SN3 getBlocks over 64 slots (skip proof): JSON-RPC error -32602",
+			func(string, *http.Request, http.ResponseWriter) any {
+				return map[string]any{"code": -32602, "message": "Invalid params: rate limit is 5 slots per request"}
+			}},
+		{"pretty-printed answers", "  ", "USABLE — 6 of 6 requirements met", servesTheLane},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			text, err := runNodeCheckIndented(t, test.indent, test.answer, func(url string) string { return url + "/" })
+			if !strings.Contains(text, test.want) {
+				t.Fatalf("the check read (%v):\n%s\nwant %q", err, text, test.want)
+			}
+			var exit *exec.ExitError
+			if test.want == inconclusive && (!errors.As(err, &exit) || exit.ExitCode() != 3) {
+				t.Fatalf("an inconclusive check exited %v, want 3:\n%s", err, text)
 			}
 		})
 	}

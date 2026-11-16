@@ -3,7 +3,9 @@ package historybackfill
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -48,5 +50,15 @@ func TestACommitFailureReportsWhatCouldNotBeSaved(t *testing.T) {
 	}
 	if persisted == nil || persisted.Code != "history_page_commit_failed" || persisted.Cause != nil {
 		t.Fatalf("persisted failure = %#v, want the redacted code only", persisted)
+	}
+}
+
+// DES-133: a failure joined with another, such as a commit and its rollback, names its first member's type.
+func TestAJoinedCommitFailureNamesItsFirstMembersType(t *testing.T) {
+	t.Parallel()
+	joined := fmt.Errorf("commit history page: %w", errors.Join(
+		fmt.Errorf("write: %w", &net.AddrError{Err: "hunter2", Addr: "db"}), errors.New("rollback")))
+	if got := safeCommitDiagnostic(joined); got != "*net.AddrError" {
+		t.Fatalf("the diagnostic reads %q, want the first member's type", got)
 	}
 }

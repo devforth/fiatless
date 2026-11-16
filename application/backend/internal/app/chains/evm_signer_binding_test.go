@@ -96,6 +96,16 @@ func TestEVMNodeTransportGateRequiresTLSForPublicMainnetNodes(t *testing.T) {
 	if err := evmNodeTransportGate(config.ModeTestnet, "BSC_NODE_URL", "http://bsc-testnet.example.com"); err != nil {
 		t.Fatalf("testnet plaintext was refused: %v", err)
 	}
+	// L26-07: a door's -archive is a flag; recreating the api changes nothing.
+	err := evmNodeTransportGate(config.ModeMainnet, "-archive", "http://archive.example.com/v1/key")
+	if err == nil || !strings.HasSuffix(err.Error(), "run the command again with an https:// -archive") ||
+		strings.Contains(err.Error(), "recreate") {
+		t.Fatalf("a plaintext mainnet -archive: %v, want the command run again with an https:// -archive", err)
+	}
+	if err := evmNodeTransportGate(config.ModeMainnet, "ETHEREUM_NODE_URL", "http://203.0.113.7:8545"); err == nil ||
+		!strings.HasSuffix(err.Error(), "recreate the api with the new environment") {
+		t.Fatalf("a plaintext mainnet node URL: %v, want the api recreated with the new environment", err)
+	}
 }
 
 // Before the first request, on both paths that dial the node: the server's and the CLI's.

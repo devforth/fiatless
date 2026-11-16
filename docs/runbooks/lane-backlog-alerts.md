@@ -881,7 +881,20 @@ Withdrawals are accepted but not claimed. Customer-visible.
 
    ```sql
    -- EVM payouts out of signing that still hold a live nonce
-   SELECT payout.id, payout.status, payout.failure_code, allocation.nonce
+   SELECT payout.id, payout.status, payout.failure_code, allocation.nonce,
+          EXISTS (
+              SELECT 1 FROM outbound_broadcast_attempts AS attempt
+               WHERE attempt.withdrawal_id = payout.id AND attempt.status = 'started'
+                 AND attempt.withdrawal_fencing_token = payout.lease_fencing_token
+                 AND (SELECT count(*) FROM outbound_broadcast_attempts AS started
+                       WHERE started.withdrawal_id = payout.id AND started.status = 'started') = 1
+                 AND (SELECT count(*) FROM withdrawal_reservations AS hold
+                       WHERE hold.withdrawal_id = payout.id AND hold.status = 'active') = 2
+                 AND (SELECT count(DISTINCT hold.purpose) FROM withdrawal_reservations AS hold
+                       WHERE hold.withdrawal_id = payout.id AND hold.status = 'active'
+                         AND hold.purpose IN ('principal', 'network_fee')
+                         AND hold.withdrawal_fencing_token = attempt.withdrawal_fencing_token
+                         AND hold.reserved_by = attempt.worker_id) = 2) AS repairable
      FROM withdrawals AS payout
      JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = payout.id
     WHERE payout.status IN ('queued', 'failed')
@@ -889,14 +902,19 @@ Withdrawals are accepted but not claimed. Customer-visible.
    ```
 
    Nothing was sent: its worker lost the lease before it could send. Put the
-   claim back as the schema owner (the role migrations run as), one payout at
-   a time, and within a cycle the payout lane opens its reconciliation case
-   and sends the bytes it signed (see **OutboundReconciliationNotResolving**
-   if it stays there). A `queued` one is still the merchant's payout: they
-   were sent `withdrawal.retry_scheduled`. A `failed` one was announced as
-   `withdrawal.attempts_exhausted` but kept its holds, and putting it back
-   pays it: ask the merchant first, since one they already paid another way
-   would be paid twice.
+   claim back as the schema owner (the role migrations run as), one
+   `repairable` payout at a time, and within a cycle the payout lane opens its
+   reconciliation case and sends the bytes it signed (see
+   **OutboundReconciliationNotResolving** if it stays there). The repair matches
+   only that shape: the one attempt the claim started, at the payout's fencing
+   token, and its principal and network-fee holds still active. A payout the
+   list shows with `repairable` false, or one the repair answers `UPDATE 0`
+   for, is not that shape: leave it as it is and keep it for an engineer, since
+   the payout lane would refuse it on every pass. A `queued` one is still the
+   merchant's payout: they were sent `withdrawal.retry_scheduled`. A `failed`
+   one was announced as `withdrawal.attempts_exhausted` but kept its holds, and
+   putting it back pays it: ask the merchant first, since one they already paid
+   another way would be paid twice.
 
    ```sql
    -- Put back the claim the earlier release took from the payout
@@ -912,7 +930,16 @@ Withdrawals are accepted but not claimed. Customer-visible.
     WHERE payout.id = '<payout id>' AND payout.status IN ('queued', 'failed')
       AND attempt.withdrawal_id = payout.id AND attempt.status = 'started'
       AND attempt.withdrawal_fencing_token = payout.lease_fencing_token
-      AND public.evm_payout_holds_a_live_nonce(payout.id);
+      AND public.evm_payout_holds_a_live_nonce(payout.id)
+      AND (SELECT count(*) FROM public.outbound_broadcast_attempts AS started
+            WHERE started.withdrawal_id = payout.id AND started.status = 'started') = 1
+      AND (SELECT count(*) FROM public.withdrawal_reservations AS hold
+            WHERE hold.withdrawal_id = payout.id AND hold.status = 'active') = 2
+      AND (SELECT count(DISTINCT hold.purpose) FROM public.withdrawal_reservations AS hold
+            WHERE hold.withdrawal_id = payout.id AND hold.status = 'active'
+              AND hold.purpose IN ('principal', 'network_fee')
+              AND hold.withdrawal_fencing_token = attempt.withdrawal_fencing_token
+              AND hold.reserved_by = attempt.worker_id) = 2;
    SET CONSTRAINTS ALL IMMEDIATE;
    ALTER TABLE public.withdrawals ENABLE TRIGGER withdrawals_lease_fence_guard;
    ALTER TABLE public.withdrawals ENABLE TRIGGER withdrawals_identity_lifecycle_guard;

@@ -275,4 +275,12 @@ func TestALaneBehindItsWorkRunsAgainAtOnce(t *testing.T) {
 	if len(deadlines) != 2 {
 		t.Fatalf("a failed run was followed at once by another: %d runs, want 2", len(deadlines))
 	}
+
+	// A lane that sets its failed items aside asks again after a failed run, and the failure is still recorded.
+	deadlines, task.AgainAfterFailure = nil, true
+	runTask(context.Background(), task)
+	if row, _ := readHealth(t, runtimeDB, lane); len(deadlines) != 4 || row.ConsecutiveFailures != 0 ||
+		row.FailureCount != 2 || row.LastError == nil || *row.LastError != "node refused the request" {
+		t.Fatalf("a lane asking again after a failure ran %d times: %+v", len(deadlines), row)
+	}
 }

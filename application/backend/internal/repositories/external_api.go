@@ -1106,9 +1106,10 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'reorg_in_progress'
 	-- An operator recovering the database after a restore: no network sends until recovery-accept.
 	WHEN (SELECT public.recovery_hold_open()) THEN 'network_unavailable'
-	-- The reservation guard's scanner rule, and no step this long: nothing scans the network, such as one left out at
-	-- startup.
-	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, withdrawal.allowlist_revision) IS NOT TRUE
+	-- The balance's scanner rule, at the newest activated revision as the EVM claim asks, and no step this long:
+	-- nothing scans the network, such as one left out at startup.
+	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, GREATEST(withdrawal.allowlist_revision,
+	       ` + sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "CURRENT_TIMESTAMP") + `)) IS NOT TRUE
 	  OR NOT EXISTS (
 	    SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 	     WHERE checkpoint.blockchain_id = withdrawal.blockchain_id

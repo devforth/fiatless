@@ -17,6 +17,8 @@ import (
 // The chain worker Tron, Solana and XRPL share, with the production schedule: planning pages must not spend the claim budget.
 func TestTheChainSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
 	production := TronSweepTaskConfig{}.WorkerConfig()
+	// One page a claim: only then do the pages outnumber the budget.
+	production.PlanningPagesPerClaim = 1
 	fixture := newTronSweepFixture(t)
 	bulkTronDepositWallets(t, fixture, production.PlanningPageSize*20)
 	wallets := production.PlanningPageSize*20 + 1 // the fixture's funded wallet too
@@ -92,6 +94,88 @@ func TestTheChainSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
 			SELECT count(*) FROM evm_sweep_balance_observations WHERE blockchain_id = ?`,
 			fixture.blockchainID); observed == 0 {
 			t.Fatal("the planned session fed the reservation lane nothing")
+		}
+	})
+}
+
+// R25-SCALE-8: a claim pages on inside its lease. One page per two-minute lease planned 100,000 wallets in about 13 h.
+func TestAChainPlanningClaimPlansPageAfterPageInsideItsLease(t *testing.T) {
+	production := TronSweepTaskConfig{}.WorkerConfig()
+	fixture := newTronSweepFixture(t)
+	wallets := production.PlanningPageSize*20 + 1 // the fixture's funded wallet too
+	bulkTronDepositWallets(t, fixture, wallets-1)
+	session := func() (status string, claims, items int64) {
+		var row struct {
+			Status string `gorm:"column:status"`
+			Claims int64  `gorm:"column:lease_fencing_token"`
+			Items  int64  `gorm:"column:items"`
+		}
+		if err := fixture.db.Raw(`
+			SELECT status, lease_fencing_token,
+			       (SELECT count(*) FROM evm_sweep_items WHERE session_id = session.id) AS items
+			  FROM evm_sweep_sessions AS session
+			 WHERE blockchain_id = ? AND chain_asset_id = ?`, fixture.blockchainID, fixture.nativeAsset).
+			Scan(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row.Status, row.Claims, row.Items
+	}
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		planner := func(pageSize int) *TronSweepWorker {
+			policies := tronSweepPolicies(t)
+			store, err := NewStore(runtime, policies)
+			if err != nil {
+				t.Fatal(err)
+			}
+			executions, err := NewTronExecutionStore(runtime, policies, tronSweepFixtureResolver{key: fixture.deposit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := production
+			config.PlanningPageSize = pageSize
+			worker, err := NewTronSweepWorker(store, executions, fixture.worker.observation,
+				fixture.worker.planning, fixture.broadcaster, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return worker
+		}
+		ctx := context.Background()
+		if err := planner(production.PlanningPageSize).QueueSessions(ctx); err != nil {
+			t.Fatalf("queue sessions: %v", err)
+		}
+
+		// Pages of 10 outlast a run with 2 s to go: it stops at half the run, never on a page its deadline cuts.
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		started := time.Now()
+		if err := planner(10).PlanNext(short); err != nil {
+			t.Fatalf("a planning run with 2 s to go returned %v, want it to stop inside its run", err)
+		}
+		status, claims, items := session()
+		t.Logf("a run with 2 s to go planned %d of %d wallets in %s", items, wallets,
+			time.Since(started).Round(time.Millisecond))
+		if status != "planning" || claims != 1 || items == 0 || items >= int64(wallets) {
+			t.Fatalf("a run with 2 s to go left the session %s after %d claims with %d of %d items", status, claims,
+				items, wallets)
+		}
+		if err := fixture.db.Exec(`
+			UPDATE evm_sweep_sessions SET lease_expires_at = lease_acquired_at + INTERVAL '1 microsecond'
+			 WHERE blockchain_id = ? AND chain_asset_id = ? AND status = 'planning'`,
+			fixture.blockchainID, fixture.nativeAsset).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		started = time.Now()
+		if err := planner(production.PlanningPageSize).PlanNext(ctx); err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		status, claims, items = session()
+		t.Logf("%d wallets: the next claim planned the rest in %s, session %s after %d claims", wallets,
+			time.Since(started).Round(time.Millisecond), status, claims)
+		if status != "planned" || claims != 2 || items != int64(wallets) {
+			t.Fatalf("the next claim left the session %s after %d claims with %d of %d items, want every page in it",
+				status, claims, items, wallets)
 		}
 	})
 }

@@ -365,7 +365,7 @@ func TestTheRunbookPutsBackAClaimAnOlderReleaseMovedOutOfSigning(t *testing.T) {
 		t.Fatal("the repair names no payout to replace")
 	}
 
-	for _, older := range []struct{ status, move string }{
+	moves := []struct{ status, move string }{
 		{"queued", `UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(), lease_owner = NULL,
 			lease_acquired_at = NULL, lease_expires_at = NULL, last_error = 'unsigned_claim_lease_expired',
 			last_error_at = clock_timestamp() WHERE id = ?`},
@@ -374,7 +374,8 @@ func TestTheRunbookPutsBackAClaimAnOlderReleaseMovedOutOfSigning(t *testing.T) {
 			failure_message = 'Withdrawal preparation attempts were exhausted.', failure_retryable = FALSE,
 			completed_at = clock_timestamp(), last_error = 'withdrawal_attempts_exhausted',
 			last_error_at = clock_timestamp() WHERE id = ?`},
-	} {
+	}
+	for _, older := range moves {
 		t.Run(older.status, func(t *testing.T) {
 			fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 			id := fixture.prepared.WithdrawalID
@@ -384,13 +385,14 @@ func TestTheRunbookPutsBackAClaimAnOlderReleaseMovedOutOfSigning(t *testing.T) {
 				testutil.MustExec(t, tx, older.move, id)
 			})
 			var listed []struct {
-				ID uuid.UUID `gorm:"column:id"`
+				ID         uuid.UUID `gorm:"column:id"`
+				Repairable bool      `gorm:"column:repairable"`
 			}
 			if err := fixture.db.Raw(list).Scan(&listed).Error; err != nil {
 				t.Fatalf("the runbook's list: %v", err)
 			}
-			if len(listed) != 1 || listed[0].ID != id {
-				t.Fatalf("the runbook lists %v, want %s", listed, id)
+			if len(listed) != 1 || listed[0].ID != id || !listed[0].Repairable {
+				t.Fatalf("the runbook lists %+v, want %s repairable", listed, id)
 			}
 			if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recoverer"); err != nil {
 				t.Fatal(err)
@@ -416,6 +418,52 @@ func TestTheRunbookPutsBackAClaimAnOlderReleaseMovedOutOfSigning(t *testing.T) {
 				"cases=1"
 			if got := loadRacedPayout(t, fixture.db, id); !strings.HasPrefix(got.String(), want) {
 				t.Fatalf("after the repair: %s, want %s", got, want)
+			}
+		})
+	}
+
+	// L26-09: rows no known writer leaves, which the prepared recovery would refuse on every pass. The list marks
+	// them, and the repair leaves them as they are.
+	for _, odd := range []struct{ name, table, move, change string }{
+		{"two started attempts", "outbound_broadcast_attempts", moves[0].move, `
+			INSERT INTO outbound_broadcast_attempts
+			SELECT (jsonb_populate_record(NULL::outbound_broadcast_attempts, to_jsonb(attempt) ||
+			        jsonb_build_object('id', gen_random_uuid(), 'attempt_token', gen_random_uuid(),
+			                           'attempt_number', attempt.attempt_number + 1, 'worker_id', 'another-worker'))).*
+			  FROM outbound_broadcast_attempts AS attempt WHERE attempt.withdrawal_id = ?`},
+		{"a payout whose holds were given back", "withdrawal_reservations", moves[0].move, `
+			UPDATE withdrawal_reservations SET status = 'released', release_reason_code = 'released_by_hand',
+			       released_by = 'by-hand', terminal_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE withdrawal_id = ? AND status = 'active'`},
+	} {
+		t.Run(odd.name, func(t *testing.T) {
+			fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
+			id := fixture.prepared.WithdrawalID
+			waitForRecoveryLeaseExpiry(t, fixture.db, id)
+			testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, odd.move, id)
+			})
+			testutil.WithTriggersDisabled(t, fixture.db, odd.table, func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, odd.change, id)
+			})
+			before := loadRacedPayout(t, fixture.db, id)
+			var listed []struct {
+				ID         uuid.UUID `gorm:"column:id"`
+				Repairable bool      `gorm:"column:repairable"`
+			}
+			if err := fixture.db.Raw(list).Scan(&listed).Error; err != nil || len(listed) != 1 || listed[0].ID != id ||
+				listed[0].Repairable {
+				t.Fatalf("the runbook lists %+v (%v), want %s not repairable", listed, err, id)
+			}
+			if err := fixture.db.Exec(strings.ReplaceAll(restore, "'<payout id>'", "'"+id.String()+"'")).
+				Error; err != nil {
+				t.Fatalf("the runbook's repair: %v", err)
+			}
+			if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recoverer"); err != nil {
+				t.Fatalf("the prepared recovery after the repair: %v", err)
+			}
+			if after := loadRacedPayout(t, fixture.db, id); after.String() != before.String() {
+				t.Fatalf("the repair moved a payout it was not written for: %s, was %s", after, before)
 			}
 		})
 	}

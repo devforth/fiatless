@@ -75,12 +75,19 @@ func oversizeTransaction(index int) string {
 	return b.String()
 }
 
-// A node answering one ledger of count transactions at the metadata cap, without holding it.
+// A node answering one ledger of count transactions at the metadata cap, without holding it or copying a body.
 func oversizeLedgerNode(t *testing.T, position uint64, count int) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
-	transactions := make([][]byte, 4)
+	type template struct {
+		body                     []byte
+		hashAt, indexAt, indexTo int
+	}
+	transactions := make([]template, 4)
 	for index := range transactions {
-		transactions[index] = []byte(oversizeTransaction(index))
+		body := oversizeTransaction(index)
+		indexAt := strings.Index(body, fmt.Sprintf(`"TransactionIndex":%d,`, index))
+		transactions[index] = template{[]byte(body), strings.Index(body, fmt.Sprintf("%064X", index+1)), indexAt,
+			indexAt + len(fmt.Sprintf(`"TransactionIndex":%d,`, index))}
 	}
 	served := new(atomic.Int64)
 	hash := fmt.Sprintf("%064X", 0xabc)
@@ -97,11 +104,12 @@ func oversizeLedgerNode(t *testing.T, position uint64, count int) (*httptest.Ser
 				write([]byte{','})
 			}
 			// Unique hashes and indexes: the four bodies differ only in them, and the source refuses a repeat.
-			body := strings.Replace(string(transactions[index%4]), fmt.Sprintf("%064X", index%4+1),
-				fmt.Sprintf("%064X", index+1), 1)
-			body = strings.Replace(body, fmt.Sprintf(`"TransactionIndex":%d,`, index%4),
-				fmt.Sprintf(`"TransactionIndex":%d,`, index), 1)
-			write([]byte(body))
+			body := transactions[index%4]
+			write(body.body[:body.hashAt])
+			write([]byte(fmt.Sprintf("%064X", index+1)))
+			write(body.body[body.hashAt+64 : body.indexAt])
+			write([]byte(fmt.Sprintf(`"TransactionIndex":%d,`, index)))
+			write(body.body[body.indexTo:])
 		}
 		write([]byte(fmt.Sprintf(`]},"ledger_hash":%q,"ledger_index":%d,"status":"success","validated":true}}`,
 			hash, position)))
@@ -131,10 +139,18 @@ func TestALedgerOfTransactionsAtTheMetadataCapIsReadInsideTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	decoder, _ := testDecoder(t)
+	// What a collection run here finds reachable: a concurrent mark counts what is allocated during it as live.
 	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-	runtime.GC()
-	metrics.Read(live)
-	base, peak := live[0].Value.Uint64(), live[0].Value.Uint64()
+	var collecting time.Duration
+	retained := func() uint64 {
+		started := time.Now()
+		runtime.GC()
+		collecting += time.Since(started)
+		metrics.Read(live)
+		return live[0].Value.Uint64()
+	}
+	base := retained()
+	peak := base
 	var kept []scan.DecodedTransaction
 	effects := 0
 	started := time.Now()
@@ -147,11 +163,10 @@ func TestALedgerOfTransactionsAtTheMetadataCapIsReadInsideTheRun(t *testing.T) {
 		for _, event := range decoded.Events {
 			effects += len(event.Effects)
 		}
-		metrics.Read(live)
-		peak = max(peak, live[0].Value.Uint64())
+		peak = max(peak, retained())
 		return nil
 	})
-	elapsed := time.Since(started)
+	elapsed := time.Since(started) - collecting
 	if err != nil || header.Position != position || len(kept) != count {
 		t.Fatalf("read %d of %d transactions, header %+v: %v", len(kept), count, header, err)
 	}
@@ -160,8 +175,8 @@ func TestALedgerOfTransactionsAtTheMetadataCapIsReadInsideTheRun(t *testing.T) {
 		"live heap grew %d MiB; %s per transaction against the %s run and the %s a read may take",
 		count, served.Load()>>20, effects, elapsed.Round(time.Millisecond), grown>>20,
 		(elapsed / time.Duration(count)).Round(time.Microsecond), xrplRun, xrplReadBound)
-	// A transaction is about 7 MB answered; what is kept is its 1,733 balance changes, about 300 bytes each.
-	if limit := uint64(effects)*600 + 32<<20; grown > limit {
+	// What is kept is each transaction's 1,733 balance changes, about 300 bytes each, beside the one being read.
+	if limit := uint64(effects)*600 + uint64(served.Load())/uint64(count) + 8<<20; grown > limit {
 		t.Errorf("the live heap grew %d MiB, past %d MiB: the answer, not what is kept, is held", grown>>20, limit>>20)
 	}
 	// No ledger holds 500 of them: fee escalation and rippled's own apply time stop it far short.

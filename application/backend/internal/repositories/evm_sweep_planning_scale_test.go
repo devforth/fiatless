@@ -30,8 +30,11 @@ func TestTheEVMSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
 
 	var session models.EVMSweepSession
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		config := production.WorkerConfig()
+		// One page a claim: only then do the pages outnumber the budget.
+		config.PlanningPagesPerClaim = 1
 		worker := newSweepWorkerWithConfig(
-			t, runtime, asset, &unobservableSweepNode{}, &preparationResolver{}, production.WorkerConfig(),
+			t, runtime, asset, &unobservableSweepNode{}, &preparationResolver{}, config,
 		)
 		ctx := context.Background()
 		if err := worker.QueueSessions(ctx); err != nil {
@@ -91,6 +94,50 @@ func TestTheEVMSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
 	}
 	if items.Total != wallets || items.Queued != wallets {
 		t.Fatalf("the planned session holds %+v, want all %d wallets queued", items, wallets)
+	}
+}
+
+// R25-SCALE-8: one claim pages on inside its lease, as composed for production.
+func TestAnEVMPlanningClaimPlansEveryPageInsideItsLease(t *testing.T) {
+	production := evmsweep.SweepTaskConfig{
+		Owner: "fiatless-evm-sweep", LeaseDuration: 2 * time.Minute,
+		PlanningPageSize: 250, PollInterval: 30 * time.Second,
+	}
+	db := testutil.NewPostgresDB(t)
+	asset := seedOutboundAssetFixture(t, db)
+	ensureSweepFixtureEnabled(t, db, asset)
+	wallets := production.PlanningPageSize*20 + 1
+	bulkSweepDepositWallets(t, db, asset, wallets)
+
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		worker := newSweepWorkerWithConfig(
+			t, runtime, asset, &unobservableSweepNode{}, &preparationResolver{}, production.WorkerConfig(),
+		)
+		ctx := context.Background()
+		if err := worker.QueueSessions(ctx); err != nil {
+			t.Fatalf("queue sessions: %v", err)
+		}
+		// A tick claims one session, native or token first: two take both.
+		for tick := range 2 {
+			if err := worker.PlanNext(ctx); err != nil {
+				t.Fatalf("tick %d: plan: %v", tick, err)
+			}
+		}
+	})
+
+	var session models.EVMSweepSession
+	if err := db.Take(&session, "blockchain_id = ? AND chain_asset_id = ?",
+		asset.BlockchainID, asset.NativeAssetID).Error; err != nil {
+		t.Fatalf("load the native session: %v", err)
+	}
+	var items int64
+	if err := db.Model(&models.EVMSweepItem{}).Where("session_id = ?", session.ID).Count(&items).Error; err != nil {
+		t.Fatal(err)
+	}
+	if session.Status != models.EVMSweepSessionStatusPlanned || session.LeaseFencingToken != 1 ||
+		items != int64(wallets) {
+		t.Fatalf("two ticks left the native session %s after %d claims with %d of %d items, want every page in one claim",
+			session.Status, session.LeaseFencingToken, items, wallets)
 	}
 }
 

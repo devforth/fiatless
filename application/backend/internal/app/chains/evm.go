@@ -1287,9 +1287,14 @@ func evmNodeTransportGate(mode config.Mode, setting, raw string) error {
 		!publicEndpoint(parsed.Host) {
 		return nil
 	}
+	next := "set the node's https:// URL and recreate the api with the new environment"
+	if strings.HasPrefix(setting, "-") {
+		// A door's flag: the command, not the api, takes the new URL.
+		next = "run the command again with an https:// " + setting
+	}
 	return fmt.Errorf("mainnet %s must be an https:// URL: plain http is allowed only to a literal loopback or "+
 		"private address, since over a public network it would carry the provider key in the clear and let any "+
-		"hop alter what is credited; set the node's https:// URL and recreate the api with the new environment", setting)
+		"hop alter what is credited; %s", setting, next)
 }
 
 func (c *evmChain) ethNetwork() models.EthereumNetwork {

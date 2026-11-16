@@ -18,9 +18,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// Agave's 60M CU of the cheapest transfer to a tracked address: one signature (720), the payer's and the
+// Agave's 100M CU (SIMD-0286) of the cheapest transfer to a tracked address: one signature (720), the payer's and the
 // recipient's write locks (600), a compute-budget limit and the transfer (300) and a loaded page (8).
-const solanaDustTransfers = 60_000_000 / 1_632
+const solanaDustTransfers = 100_000_000 / 1_632
 
 // The lanes as the Solana runtime makes them: a 45 s live run on a 90 s lease, 60 s confirmation runs of 1,000.
 const (

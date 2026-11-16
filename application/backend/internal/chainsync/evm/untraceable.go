@@ -142,6 +142,11 @@ func (s *RPCSource) TraceEachTransaction(
 	return envelope, pass, err
 }
 
+// The method that traces one transaction alone on a network whose blocks trace with blockMethod.
+func TransactionTraceMethod(blockMethod string) string {
+	return transactionTraceMethod(traceModeOf(blockMethod))
+}
+
 func transactionTraceMethod(mode traceMode) string {
 	if mode == traceModeParity {
 		return "trace_transaction"

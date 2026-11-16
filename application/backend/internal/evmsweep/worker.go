@@ -404,6 +404,8 @@ type SweepWorkerConfig struct {
 	BroadcastTimeout   time.Duration
 	RetryDelay         time.Duration
 	PlanningPageSize   int
+	// The most pages a planning claim takes; 0 pages on for half its lease or run.
+	PlanningPagesPerClaim int
 	// The deepest reorg the networks' scanner follows (the runtime's MaxReorgDepth); 0 adopts no nonce the gateway did
 	// not allocate: a treasury's then waits for a payout to adopt it.
 	ReorgDepth uint64
@@ -420,6 +422,7 @@ type SweepWorker struct {
 	broadcastTimeout   time.Duration
 	retryDelay         time.Duration
 	planningPageSize   int
+	planningPages      int
 	// reobserveLeg, a field only so the worker's unit tests run without a database.
 	reobserve func(context.Context, SweepWorkerNetwork, PreparationLease) error
 	// Networks whose top-up check at the confirmed block went unread, warned once until it reads again.
@@ -448,7 +451,7 @@ func NewSweepWorker(
 		config.BroadcastTimeout >= scan.ReorgFenceWaitTimeout-sweepWorkerPersistenceMargin ||
 		!validSweepReconciliationRetryDelay(config.RetryDelay) ||
 		config.PlanningPageSize <= 0 || config.PlanningPageSize > maxPlanningPageSize ||
-		config.ReorgDepth > math.MaxInt64 || len(networks) == 0 {
+		config.PlanningPagesPerClaim < 0 || config.ReorgDepth > math.MaxInt64 || len(networks) == 0 {
 		return nil, ErrInvalidSweepWorker
 	}
 
@@ -485,6 +488,7 @@ func NewSweepWorker(
 		broadcastTimeout:   config.BroadcastTimeout,
 		retryDelay:         config.RetryDelay,
 		planningPageSize:   config.PlanningPageSize,
+		planningPages:      config.PlanningPagesPerClaim,
 		unreadConfirmed:    new(sync.Map),
 		unansweredProbes:   new(sync.Map),
 		reorgDepth:         config.ReorgDepth,

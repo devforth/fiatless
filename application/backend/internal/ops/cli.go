@@ -233,7 +233,7 @@ Operator actions (each records an audit_events row):
                holds at least the minimum is swept, leaving the retained amount
                in it. A token needs its network's native asset swept first,
                because the native asset pays the token transfer's fee. The lane
-               reads policies when it starts: restart the server after this.
+               reads policies when it starts: recreate the api after this.
                Mainnet mounts no console door for it; this is the door there.
                -asset <uuid>        chain asset id
                -minimum <amount>    the least a wallet must hold to be swept
@@ -1108,7 +1108,7 @@ func runSetSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, args 
   retain:      %s
   audit event: %s
 
-The lane reads policies when it starts: restart the server for this one to apply.
+The lane reads policies when it starts: recreate the api for this one to apply.
 `, policy.AssetKey, policy.BlockchainID, policy.MinimumSweepAmount, policy.RetainAmount, policy.AuditEventID)
 	return nil
 }

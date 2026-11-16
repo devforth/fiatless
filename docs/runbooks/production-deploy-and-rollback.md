@@ -280,6 +280,18 @@ Only the stream is wrong, `126` and dirty: set it back to `125` as
 [A refused rollback](#a-refused-rollback) shows (`force 125`) and run the job
 again.
 
+Migration 132 (`132_each_webhook_endpoint_claims_its_own_due_deliveries`)
+builds an index on the webhook deliveries and then drops the one it replaces,
+in one transaction. Until it commits, webhook delivery writes wait from its
+start, and every read of the deliveries from the drop on. Replicas of the
+release before it and of this one may overlap. A replay request (`POST
+/api/v1/webhook-deliveries/{id}/replay`) or a delivery write in flight can
+make the job a deadlock's victim (`deadlock detected`, SQLSTATE 40P01); then
+nothing of it applied: it runs in one transaction. Only the stream is wrong,
+`132` and dirty: set it back to `131` as
+[A refused rollback](#a-refused-rollback) shows (`force 131`) and run the job
+again.
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check

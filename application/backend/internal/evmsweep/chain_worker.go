@@ -27,8 +27,10 @@ type WorkerConfig struct {
 	Owner            string
 	LeaseDuration    time.Duration
 	PlanningPageSize int
-	NodeTimeout      time.Duration
-	BroadcastTimeout time.Duration
+	// The most pages a planning claim takes; 0 pages on for half its lease or run.
+	PlanningPagesPerClaim int
+	NodeTimeout           time.Duration
+	BroadcastTimeout      time.Duration
 }
 
 type chainSweepWorker struct {
@@ -41,6 +43,7 @@ type chainSweepWorker struct {
 	owner            string
 	leaseDuration    time.Duration
 	planningPageSize int
+	planningPages    int
 	nodeTimeout      time.Duration
 	broadcastTimeout time.Duration
 }
@@ -59,7 +62,7 @@ func newChainSweepWorker(
 		cfg.LeaseDuration.Microseconds() <= 0 ||
 		cfg.LeaseDuration > maxExecutionLeaseDuration ||
 		cfg.LeaseDuration <= sweepWorkerPersistenceMargin ||
-		cfg.PlanningPageSize <= 0 || cfg.PlanningPageSize > maxPlanningPageSize ||
+		cfg.PlanningPageSize <= 0 || cfg.PlanningPageSize > maxPlanningPageSize || cfg.PlanningPagesPerClaim < 0 ||
 		cfg.NodeTimeout.Microseconds() <= 0 ||
 		cfg.BroadcastTimeout.Microseconds() <= 0 ||
 		cfg.NodeTimeout >= cfg.LeaseDuration-sweepWorkerPersistenceMargin ||
@@ -73,8 +76,8 @@ func newChainSweepWorker(
 		store: store, executions: executions, lane: lane,
 		blockchainID: blockchainID, networkIDs: []uuid.UUID{blockchainID},
 		owner: cfg.Owner, leaseDuration: cfg.LeaseDuration,
-		planningPageSize: cfg.PlanningPageSize,
-		nodeTimeout:      cfg.NodeTimeout, broadcastTimeout: cfg.BroadcastTimeout,
+		planningPageSize: cfg.PlanningPageSize, planningPages: cfg.PlanningPagesPerClaim,
+		nodeTimeout: cfg.NodeTimeout, broadcastTimeout: cfg.BroadcastTimeout,
 	}, nil
 }
 
@@ -126,7 +129,7 @@ func (w *chainSweepWorker) PlanNext(ctx context.Context) error {
 	if lease == nil {
 		return nil
 	}
-	_, err = w.store.AdvancePlanningPage(ctx, *lease, w.planningPageSize)
+	err = w.store.advancePlanning(ctx, *lease, w.planningPageSize, w.planningPages, w.leaseDuration)
 	if errors.Is(err, ErrCheckpointUnavailable) {
 		waits()
 		return nil
@@ -180,6 +183,12 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 	}
 	if errors.Is(err, ErrAddressLaneBusy) || errors.Is(err, ErrTreasuryHold) {
 		// A withdrawal or an earlier sweep holds this address, or the token is held; the next tick picks another item.
+		return nil
+	}
+	if errors.Is(err, ErrCheckpointUnavailable) {
+		// The scanner's back-pressure, uncharged and named, not failed: a real stall shows in the scanner's own checks.
+		applog.L().Info("sweep reservation waits for the scanner; the next tick reserves",
+			"namespace", w.lane.Namespace(), "network_ids", w.networkIDs, "item_id", candidate.ItemID)
 		return nil
 	}
 	if err == nil || sweepBackPressure(ctx, err) {

@@ -229,6 +229,10 @@ func safeCommitDiagnostic(err error) string {
 	leaf := err
 	for {
 		next := errors.Unwrap(leaf)
+		// errors.Unwrap stops at a join: its first member is the failure.
+		if joined, ok := leaf.(interface{ Unwrap() []error }); ok && len(joined.Unwrap()) > 0 {
+			next = joined.Unwrap()[0]
+		}
 		if next == nil {
 			break
 		}

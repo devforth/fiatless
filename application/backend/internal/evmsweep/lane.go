@@ -325,7 +325,7 @@ func (w *SweepWorker) PlanNext(ctx context.Context) error {
 	if lease == nil {
 		return nil
 	}
-	_, err = w.planning.AdvancePlanningPage(ctx, *lease, w.planningPageSize)
+	err = w.planning.advancePlanning(ctx, *lease, w.planningPageSize, w.planningPages, w.leaseDuration)
 	if errors.Is(err, ErrCheckpointUnavailable) {
 		// The page refunded its claim.
 		evmoutbound.LogScannerGate(ctx, w.planning.db, []uuid.UUID{lease.BlockchainID},

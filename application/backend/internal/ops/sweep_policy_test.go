@@ -340,8 +340,9 @@ func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 		if err := terminal("set-sweep-policy", "-asset", nativeID.String(), "-minimum", "10"); err != nil {
 			t.Fatalf("set the native policy: %v", err)
 		}
-		if !strings.Contains(out.String(), "restart") {
-			t.Fatalf("the operator is not told the policy applies at the next start:\n%s", out.String())
+		// L26-24: the verb of the unpoliced refusal and /readyz's sweep line, which print this command.
+		if !strings.Contains(out.String(), "recreate the api for this one to apply") {
+			t.Fatalf("the operator is not told the policy applies once the api is recreated:\n%s", out.String())
 		}
 		if err := terminal("set-sweep-policy", "-asset", tokenID.String(),
 			"-minimum", "1", "-retain", "0.5"); err != nil {

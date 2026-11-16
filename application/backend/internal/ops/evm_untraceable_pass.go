@@ -372,7 +372,8 @@ func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args
 	fmt.Fprintf(output, `passed block %d %s of chain %s (checkpoint %s)
   waited on:     %s
   traced alone:  %d transaction(s) with %s on the configured node
-`, done.Position, done.BlockHash, done.BlockchainID, done.CheckpointID, done.WaitedOn, done.Traced, done.TraceMethod)
+`, done.Position, done.BlockHash, done.BlockchainID, done.CheckpointID, done.WaitedOn, done.Traced,
+		chainevm.TransactionTraceMethod(done.TraceMethod))
 	for _, passed := range done.Untraced {
 		fmt.Fprintf(output, "  untraced:      %s, whose own trace failed: %s\n", passed.Hash, truncate(passed.Failure, 200))
 	}

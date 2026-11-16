@@ -56,10 +56,11 @@
 #
 # WHAT IT DELIBERATELY DOES NOT CHECK
 #
-#   Whether a busy node is a bad node. A check refused with 429 is reported as
-#   INCONCLUSIVE rather than FAIL and the script exits 3: rate says nothing
-#   about capability, and reporting otherwise would send an operator to change
-#   a node that was merely busy.
+#   Whether a busy node is a bad node. A check refused for rate (HTTP 429, a
+#   503 with Retry-After, or JSON-RPC error 429, whatever the body or message
+#   says) is reported as INCONCLUSIVE rather than FAIL and the script exits 3:
+#   rate says nothing about capability, and reporting otherwise would send an
+#   operator to change a node that was merely busy.
 #
 #   Sustained rate. It prints what it saw and calls it an observation, never a
 #   verdict: the public node passes a 50-request burst and still cannot sustain
@@ -73,8 +74,8 @@
 #     expected-network: devnet (default) | mainnet | testnet
 #
 # The URL's key is never printed: output names the scheme and host only, and of
-# the node's answers only a JSON-RPC error code, a slot number or a known
-# cluster's name. A node may echo what it was sent, which curl decodes first, so
+# the node's answers only a JSON-RPC error code, an HTTP status, a slot number or
+# a known cluster's name. A node may echo what it was sent, which curl decodes first, so
 # no redaction of its free text could be trusted.
 set -u
 
@@ -94,17 +95,29 @@ genesis() {
 WANT_GENESIS=$(genesis "$WANT")
 [ -n "$WANT_GENESIS" ] || { echo "unknown network '$WANT' (want devnet, mainnet or testnet)"; exit 2; }
 
-call() { curl -s -m 25 "$URL" -X POST -H 'Content-Type: application/json' --data "$1"; }
+ANSWER=$(mktemp -d) || exit 2
+trap 'rm -rf "$ANSWER"' EXIT
+# Sets BODY (the answer without whitespace, so a pretty-printed one matches as well), STATUS (its HTTP status) and
+# RATE (set when the node refused for rate).
+call() {
+  : >"$ANSWER/body"; : >"$ANSWER/headers"
+  STATUS=$(curl -s -m 25 -D "$ANSWER/headers" -o "$ANSWER/body" -w '%{http_code}' "$URL" -X POST \
+    -H 'Content-Type: application/json' --data "$1")
+  BODY=$(tr -d ' \t\r\n' <"$ANSWER/body")
+  RATE=$(throttled && echo 1)
+}
 pass=0; fail=0; unknown=0
 ok()   { pass=$((pass+1)); printf '  PASS  %s\n' "$1"; }
 bad()  { fail=$((fail+1)); printf '  FAIL  %s\n' "$1"; }
 note() { printf '  note  %s\n' "$1"; }
-# The node's JSON-RPC error code, never its text.
+# The node's JSON-RPC error code or HTTP status, never its text.
 why() {
   local code
-  code=$(printf '%s' "$1" | grep -oE '"code":-?[0-9]+' | head -1 | cut -d: -f2)
-  if [ -z "$1" ]; then echo "no answer"
-  elif [ -n "$code" ]; then echo "JSON-RPC error $code"
+  code=$(printf '%s' "$BODY" | grep -oE '"code":-?[0-9]+' | head -1 | cut -d: -f2)
+  if [ -n "$code" ]; then echo "JSON-RPC error $code"
+  elif [ "${STATUS:-000}" = 000 ]; then echo "no answer"
+  elif [ "$STATUS" != 200 ]; then echo "HTTP $STATUS"
+  elif [ -z "$BODY" ]; then echo "an empty answer"
   else echo "an answer that is not the JSON-RPC result this check needs"; fi
 }
 
@@ -114,15 +127,20 @@ why() {
 # script reported "3 of 6 requirements unmet" for an endpoint that had passed
 # 6 of 6 a minute earlier. A rate refusal says nothing about capability, so it
 # gets its own outcome and the verdict stays honest by refusing to conclude.
-throttled() { printf '%s' "$1" | grep -qE '"code":-?429|Too many requests|rate limit'; }
+# Rate is read from the status and the JSON-RPC code alone: a capability refusal
+# may well mention a rate limit in its message.
+throttled() {
+  [ "$STATUS" = 429 ] || { [ "$STATUS" = 503 ] && grep -qi '^retry-after:' "$ANSWER/headers"; } ||
+    printf '%s' "$BODY" | grep -qE '"code":-?429([^0-9]|$)'
+}
 inconclusive() { unknown=$((unknown+1)); printf '  ????  %s\n' "$1"; }
 # Passes only on the result the scanner needs: no answer, an HTML page or an error is never a pass.
-judge() { # judge <label> <response> <result pattern>
-  if throttled "$2"; then inconclusive "$1: node refused for RATE, capability unknown — retry when idle"
-  elif printf '%s' "$2" | tr -d '\r\n' | grep -qE "$3"; then ok "$1"
-  else bad "$1: $(why "$2")"; fi
+judge() { # judge <label> <result pattern>, on the last call's answer
+  if [ -n "$RATE" ]; then inconclusive "$1: node refused for RATE, capability unknown — retry when idle"
+  elif printf '%s' "$BODY" | grep -qE "$2"; then ok "$1"
+  else bad "$1: $(why)"; fi
 }
-ARRAY='"result":[[:space:]]*\['
+ARRAY='"result":\['
 
 echo "endpoint: $HOST"
 echo "expected: $WANT"
@@ -130,54 +148,55 @@ echo "expected: $WANT"
 # SN1. Every later check needs HEAD, so this one exits early — but it makes the
 # same rate-versus-capability distinction as the rest, because the first thing
 # a hammered node does is refuse this call.
-SN1=$(call '{"jsonrpc":"2.0","id":1,"method":"getSlot","params":[{"commitment":"finalized"}]}')
-HEAD=$(printf '%s' "$SN1" | grep -oE '"result":[0-9]{6,}' | grep -oE '[0-9]{6,}' | head -1)
+call '{"jsonrpc":"2.0","id":1,"method":"getSlot","params":[{"commitment":"finalized"}]}'
+HEAD=$(printf '%s' "$BODY" | grep -oE '"result":[0-9]{6,}' | grep -oE '[0-9]{6,}' | head -1)
 if [ -n "${HEAD:-}" ]; then
   ok "SN1 getSlot at finalized -> $HEAD"
-elif throttled "$SN1"; then
+elif [ -n "$RATE" ]; then
   inconclusive "SN1 getSlot at finalized: node refused for RATE, capability unknown"
   echo
   echo "INCONCLUSIVE — the node was refusing for rate before anything could be judged"
   echo "              run it again when the node is idle"
   exit 3
 else
-  bad "SN1 getSlot at finalized: $(why "$SN1")"
+  bad "SN1 getSlot at finalized: $(why)"
   echo
   echo "NOT USABLE — 1 of 6 requirements unmet"
   exit 1
 fi
 
 # SN2
-GEN=$(call '{"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}' | grep -oE '"result":"[^"]+' | cut -c11-)
+call '{"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}'
+GEN=$(printf '%s' "$BODY" | grep -oE '"result":"[^"]+' | cut -c11-)
 serves="no cluster this script knows"
 for network in devnet mainnet testnet; do [ "$GEN" = "$(genesis "$network")" ] && serves=$network; done
 if [ "$GEN" = "$WANT_GENESIS" ]; then ok "SN2 genesis hash is $WANT"
-elif [ -z "$GEN" ]; then bad "SN2 getGenesisHash: no answer"
+elif [ -n "$RATE" ]; then inconclusive "SN2 getGenesisHash: node refused for RATE, capability unknown — retry when idle"
+elif [ -z "$GEN" ]; then bad "SN2 getGenesisHash: $(why)"
 else bad "SN2 the node serves $serves, not $WANT — the identity row is immutable and would refuse"; fi
 
 # SN3 and SN4: the two spans the scanner requires.
 for span in 64 256; do
   s=$((HEAD-span-20)); e=$((s+span))
-  r=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlocks\",\"params\":[$s,$e,{\"commitment\":\"finalized\"}]}")
+  call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlocks\",\"params\":[$s,$e,{\"commitment\":\"finalized\"}]}"
   label=$([ "$span" = 64 ] && echo "SN3 getBlocks over 64 slots (skip proof)" \
                            || echo "SN4 getBlocks over 256 slots (head lookback)")
-  judge "$label" "$r" "$ARRAY"
+  judge "$label" "$ARRAY"
 done
 
 # SN5
-b=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"json\",\"commitment\":\"finalized\",\"transactionDetails\":\"accounts\",\"maxSupportedTransactionVersion\":1,\"rewards\":false}]}")
-judge "SN5 getBlock as json accounts at maxSupportedTransactionVersion 1" "$b" \
-  '"result":[[:space:]]*\{.*"blockhash":[[:space:]]*"'
+call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"json\",\"commitment\":\"finalized\",\"transactionDetails\":\"accounts\",\"maxSupportedTransactionVersion\":1,\"rewards\":false}]}"
+judge "SN5 getBlock as json accounts at maxSupportedTransactionVersion 1" '"result":\{.*"blockhash":"'
 
 # SN6
-g=$(call '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["So11111111111111111111111111111111111111112",{"limit":1}]}')
-judge "SN6 getSignaturesForAddress" "$g" "$ARRAY"
+call '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["So11111111111111111111111111111111111111112",{"limit":1}]}'
+judge "SN6 getSignaturesForAddress" "$ARRAY"
 
 # Observation, never a verdict. See the header.
 refused=0
 for i in $(seq 0 29); do
-  r=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-300+i)),{\"encoding\":\"base64\",\"commitment\":\"finalized\",\"transactionDetails\":\"none\",\"maxSupportedTransactionVersion\":1}]}")
-  printf '%s' "$r" | grep -q '"code":429' && refused=$((refused+1))
+  call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-300+i)),{\"encoding\":\"base64\",\"commitment\":\"finalized\",\"transactionDetails\":\"none\",\"maxSupportedTransactionVersion\":1}]}"
+  [ -n "$RATE" ] && refused=$((refused+1))
   sleep 0.1
 done
 note "30 reads at 10/s: $refused refused — an observation, not a verdict; only running the lane proves the rate"

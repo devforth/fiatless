@@ -39,8 +39,9 @@ func buildWebhookDeliveryTask(
 	}
 	// Endpoints are attacker input: the restricted transport and refused redirects keep them off internal hosts.
 	transport := httpclient.NewRestrictedTransport(configuration.AllowPrivateEndpoints)
-	// An HTTP/1.1 endpoint keeps a connection for each delivery in flight to it.
-	transport.MaxIdleConnsPerHost = webhooks.EndpointConcurrency
+	// An HTTP/1.1 endpoint keeps a connection for each delivery in flight to it, and the pool is per host: every one of
+	// the schema's 20 active endpoints may sit on the same host.
+	transport.MaxIdleConnsPerHost = webhooks.EndpointConcurrency * 20
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   config.WebhookRequestTimeout,

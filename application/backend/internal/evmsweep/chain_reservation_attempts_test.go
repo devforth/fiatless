@@ -240,10 +240,13 @@ func TestADepositConfirmedMidObservationSpendsNoTronReservationAttempt(t *testin
 		f.creditDeposit(t, f.tokenAsset, "5")
 		f.node.token[f.deposit.Address()] = big.NewInt(105_000_000)
 	}}
+	logs := captureWorkerLog(t)
 	err := f.worker.ReserveNext(ctx)
 	f.worker.observation.node = healthy
-	if !errors.Is(err, ErrCheckpointUnavailable) {
-		t.Fatalf("an observation a confirmation moved returned %v, want %v", err, ErrCheckpointUnavailable)
+	// SHARED-FAIL-CLOSED-LIST (3): named, not a task failure; three in a row took the replica out of readiness.
+	if named := `msg="sweep reservation waits for the scanner; the next tick reserves" namespace=tron`; err != nil ||
+		!strings.Contains(logs.String(), named) {
+		t.Fatalf("an observation a confirmation moved returned %v, want nil and %q:\n%s", err, named, logs.String())
 	}
 	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 {
 		t.Fatalf("the confirmation left the item %s with %d attempts spent, want queued with none",

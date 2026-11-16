@@ -35,6 +35,9 @@ type RPCTransportError struct {
 
 var ErrInvalidRestrictedRPCEndpoint = errors.New("ethereum restricted RPC endpoint is invalid")
 
+// What errors print for the node: the real URL may carry a provider key, and a plausible-looking one reads as wrong.
+const withheldEndpoint = "http://node-url-withheld.invalid"
+
 type RPCRuntimeTransportError struct {
 	cause error
 }
@@ -119,7 +122,7 @@ func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) 
 	}
 	// Only restrictedRPCEndpointTransport holds the real URL, so outer errors format this inert placeholder.
 	rpcClient, err := rpc.DialOptions(
-		context.Background(), "http://restricted-rpc.invalid", rpc.WithHTTPClient(httpClient),
+		context.Background(), withheldEndpoint, rpc.WithHTTPClient(httpClient),
 	)
 	if err != nil {
 		return nil, &RPCTransportError{cause: err}

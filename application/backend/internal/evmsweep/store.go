@@ -646,6 +646,25 @@ type planningCandidate struct {
 // Caps skip-row churn, and bounds how long a node's wrong zero can hide a funded wallet.
 const balanceSkipQuietPeriod = time.Hour
 
+// One page per claim waited out the rest of the lease: 100,000 wallets took about 13 hours to plan. maxPages 0 pages on
+// for half the lease or the run, whichever ends first.
+func (s *Store) advancePlanning(
+	ctx context.Context, lease PlanningLease, pageSize, maxPages int, leaseDuration time.Duration,
+) error {
+	budget := leaseDuration
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline))
+	}
+	until := time.Now().Add(budget / 2)
+	for pages := 1; ; pages++ {
+		page, err := s.AdvancePlanningPage(ctx, lease, pageSize)
+		if err != nil || page.Completed || pages == maxPages || !time.Now().Before(until) ||
+			ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
 func (s *Store) AdvancePlanningPage(
 	ctx context.Context,
 	lease PlanningLease,

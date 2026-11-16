@@ -148,6 +148,7 @@ jobs:
           ./internal/chainsync/scan
           ./internal/chainsync/tron
           ./internal/config
+          ./internal/db
           ./internal/depositrecon
           ./internal/historybackfill
           ./internal/historybackfill/tron

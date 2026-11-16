@@ -35,7 +35,7 @@ func (c *EthereumClient) StreamCall(
 	}
 	// The endpoint transport puts the real URL in; this placeholder is all an error can show.
 	request, err := http.NewRequestWithContext(httpclient.Unbudgeted(ctx), http.MethodPost,
-		"http://restricted-rpc.invalid", bytes.NewReader(body))
+		withheldEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build %s: %w", method, err)
 	}

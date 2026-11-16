@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -13,6 +15,7 @@ import (
 
 	"fiatless/internal/config"
 	"fiatless/internal/testutil"
+	"fiatless/internal/webhooks"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -115,6 +118,59 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 	if seen[answered.String()] != 1 || seen[lost.String()] != 2 {
 		t.Fatalf("the merchant got the answered event %d times and the lost one %d, want 1 and 2",
 			seen[answered.String()], seen[lost.String()])
+	}
+}
+
+// R26-SCALE-CONN: the idle pool is per host, so twenty endpoints on one merchant host keep a connection for each
+// delivery in flight to them instead of redialling.
+func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
+	const endpoints, events = 20, 30
+	db := testutil.NewPostgresDB(t)
+	var dialled atomic.Int64
+	merchant := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		time.Sleep(20 * time.Millisecond)
+		writer.WriteHeader(http.StatusOK)
+	}))
+	merchant.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			dialled.Add(1)
+		}
+	}
+	merchant.StartTLS()
+	t.Cleanup(merchant.Close)
+	for endpoint := range endpoints {
+		testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+			fmt.Sprintf("%s/hook/%d", merchant.URL, endpoint))
+	}
+	testutil.MustExec(t, db, `
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
+		                           payload, occurred_at, available_at, created_at)
+		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), 'transaction.confirmed', 'chain_transaction',
+		       gen_random_uuid()::text, 1, '{"fixture": true}', clock_timestamp(), clock_timestamp(), clock_timestamp()
+		  FROM generate_series(1, ?)`, events)
+	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
+	// A pool, not one role connection: twenty endpoints' statements run at once.
+	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true},
+		"one-host-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for again := true; again; again = task.Again() {
+		ctx, cancel := context.WithTimeout(context.Background(), task.Timeout)
+		err := task.Do(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("a delivery run: %v", err)
+		}
+	}
+	var delivered int64
+	if err := db.Raw(`SELECT count(*) FROM webhook_deliveries WHERE status = 'delivered'`).Scan(&delivered).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d deliveries to %d endpoints on one host over %d connections", delivered, endpoints, dialled.Load())
+	if delivered != endpoints*events || dialled.Load() > endpoints*webhooks.EndpointConcurrency {
+		t.Fatalf("%d of %d deliveries over %d connections, want at most one per delivery in flight (%d)", delivered,
+			endpoints*events, dialled.Load(), endpoints*webhooks.EndpointConcurrency)
 	}
 }
 

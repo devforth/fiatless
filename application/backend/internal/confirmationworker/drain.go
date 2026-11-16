@@ -84,8 +84,8 @@ func Drain(
 	return result, failures
 }
 
-// Runs again at once after a run that filled its limit or its time: claims go oldest first, so a fixed amount per cycle
-// would hold every honest payment behind an outsider's dust.
+// Runs again at once after a run that confirmed something and filled its limit or its time, whatever it parked: claims
+// go oldest first, so a fixed amount per cycle would hold every honest payment behind an outsider's dust.
 func DrainTask(
 	name string,
 	timeout, cycle time.Duration,
@@ -99,10 +99,11 @@ func DrainTask(
 		Name: name, Timeout: timeout, CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
 			result, err := Drain(ctx, runner, blockchainID, checkpointStream, maxTransactions)
-			behind.Store(result.Disposition == DrainLimitReached || result.Disposition == DrainOutOfTime)
+			behind.Store(result.Processed > 0 &&
+				(result.Disposition == DrainLimitReached || result.Disposition == DrainOutOfTime))
 			return err
 		},
-		Again: behind.Load,
+		Again: behind.Load, AgainAfterFailure: true,
 	}
 }
 

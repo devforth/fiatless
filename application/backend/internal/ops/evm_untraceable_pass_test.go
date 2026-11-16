@@ -489,7 +489,7 @@ func TestTheUntraceablePassCommandNamesWhatItDid(t *testing.T) {
 	for _, want := range []string{
 		"passed block 11 " + b.header.Hash().Hex(),
 		"waited on:     evm_node_trace_failed",
-		"traced alone:  1 transaction(s) with debug_traceBlockByNumber on the configured node",
+		"traced alone:  1 transaction(s) with debug_traceTransaction on the configured node",
 		"untraced:      " + b.untraceable.Hex() + ", whose own trace failed: debug_traceTransaction: execution timeout",
 		"proof:         127.0.0.1 replayed each untraced transaction for 2 tracked address(es)",
 		"The scanner reads block 11 from the pass at its next cycle",
