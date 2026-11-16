@@ -1087,11 +1087,13 @@ keeps trying may run out of memory each time.
    try while the door runs may take its node down: start the door right after
    a try, so it has that try's whole pause (`task_health.last_error` names
    when the next one is), or run it against another node of the same client
-   in a one-off container
-   (`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps -e BSC_NODE_URL=https://<other node> api evm-untraceable-pass ...`,
+   in a one-off container that reads that node's URL from a file in the api's
+   secrets directory
+   (`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps -e BSC_NODE_URL= -e BSC_NODE_URL_FILE=/run/secrets/fiatless_api/<file holding the other node's URL> api evm-untraceable-pass ...`,
    or `ETHEREUM_NODE_URL`, or for a dynamic network the variable its node
-   profile names in `rpc_url_env`), or stop the `api` while it runs and start
-   it after.
+   profile names in `rpc_url_env`; a setting and its `_FILE` both set is
+   refused, and a URL on the command line shows its key in the process list),
+   or stop the `api` while it runs and start it after.
 
    The archive endpoint (another host than the configured node; https on
    mainnet) replays each untraced transaction with `debug_traceTransaction` and
