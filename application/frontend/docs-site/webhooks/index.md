@@ -1,10 +1,10 @@
 # Receive events
 
-Register an https URL with `registerWebhookEndpoint`, and the install POSTs a signed JSON event to it for each change. If your server is down, each event is retried for about {{ facts.webhook_last_attempt_after }}, then kept for replay.
+Register an https URL with `registerWebhookEndpoint`, and the install POSTs a signed JSON event to it for each change. If your server is down, each event is retried for about {{ facts.webhook_last_attempt_after }}, then kept {{ facts.webhook_replay_days }} days for replay.
 
 ## What arrives
 
-Each active endpoint gets every event published after it was registered, `transaction.detected` included unless it was registered with `transaction_detected: false`. The URL must resolve to a public address. Answer `2xx` to an event type you do not handle: a later release can add one.
+Each active endpoint gets every event published after it was registered. That includes `transaction.detected`, sent for a payment of any amount, dust included, unless the endpoint was registered with `transaction_detected: false`. The URL must resolve to a public address. Answer `2xx` to an event type you do not handle: a later release can add one.
 
 | Field | Meaning |
 |---|---|
@@ -36,7 +36,7 @@ Store the event, then answer `2xx` within {{ facts.webhook_timeout_s }} s. Do sl
 | `410` | This delivery stops at once and is dead-lettered. Later events still arrive. |
 | Anything else, a redirect included, or no answer in time | Retried |
 
-Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state. A `transaction.detected` not yet sent when its payment's `transaction.confirmed` or `transaction.reverted` exists is never sent, and its delivery ends `superseded`.
+Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state. A `transaction.detected` not yet sent when a later `transaction.confirmed` or `transaction.reverted` of its payment exists is never sent, and its delivery ends `superseded`.
 
 ## Size
 
@@ -56,4 +56,4 @@ Order the events of one customer address, payment or payout by `occurred_at`, ne
 
 The first retry comes {{ facts.webhook_first_retry_s }} s after a failed attempt, and each wait doubles. After {{ facts.webhook_max_attempts }} attempts the delivery is dead-lettered; the last attempt comes about {{ facts.webhook_last_attempt_after }} after the first.
 
-`listWebhookDeliveries` with `status=failed` lists dead letters. `replayWebhookDelivery` sends one again, with the same event `id` and a new `X-Fiatless-Delivery-Id`.
+`listWebhookDeliveries` with `status=failed` lists dead letters. `replayWebhookDelivery` sends one again, with the same event `id` and a new `X-Fiatless-Delivery-Id`. A delivery is removed {{ facts.webhook_replay_days }} days after it ends, so replay a dead letter before then; one whose replay is still kept stays as long as that replay.

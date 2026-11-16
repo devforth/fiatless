@@ -151,7 +151,7 @@ func deleteWithheld() map[string]string {
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",
 		"tron_sweep_transaction_intents", "tron_transaction_intents", "unrequested_arrival_dismissals",
 		"unrequested_arrival_incidents",
-		"webhook_deliveries", "webhook_endpoints", "xrpl_account_reserves",
+		"webhook_endpoints", "xrpl_account_reserves",
 		"xrpl_supported_issuers", "xrpl_sweep_account_reserves",
 		"xrpl_sweep_transaction_intents", "xrpl_transaction_intents", "xrpl_trust_lines",
 		"withdrawal_settlement_rulings",
@@ -161,6 +161,9 @@ func deleteWithheld() map[string]string {
 		withheld[table] = evidence
 	}
 	withheld["own_spend_verdicts"] = "the worker restates a verdict, never erases one"
+	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window, and its trigger refuses
+	// any other delete.
+	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"
 	return withheld
 }
 

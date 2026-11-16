@@ -915,6 +915,10 @@ paths:
         attempt and are never retried on their own. Replay one with
         `replayWebhookDelivery`.
 
+        A delivery is removed 30 days after it ends, so the list holds what is
+        pending, being sent, or ended in the last 30 days. A dead letter whose
+        replay is still listed stays as long as that replay.
+
         Your endpoint's response body is never stored: `last_status_code` and
         `last_error_code` are all that is kept. No signing material appears.
       x-required-scopes: [webhooks:manage]
@@ -968,7 +972,8 @@ paths:
         Only a `failed` delivery can be replayed. A pending, delivered or
         superseded one answers `409`, as does one whose replay was already
         delivered. A disabled endpoint answers `409` too: register a new one
-        instead.
+        instead. A delivery that ended more than 30 days ago is removed, and
+        replaying it answers `404`.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -3186,8 +3191,8 @@ components:
         `delivered`, `failed` and `superseded` are final. `failed` is the
         dead-letter list: those deliveries are never retried on their own.
         `superseded` is a `transaction.detected` that was never sent, because
-        its payment's `transaction.confirmed` or `transaction.reverted` came
-        first and carries its state; it is not replayed.
+        a later `transaction.confirmed` or `transaction.reverted` of its
+        payment came first and carries its state; it is not replayed.
 
     WebhookDelivery:
       type: object
@@ -3325,9 +3330,10 @@ components:
           type: boolean
           description: |
             Whether the endpoint receives `transaction.detected`, which
-            announces a payment before it confirms and never credits it. A new
-            endpoint receives it unless you send `false`. Sent again with the
-            same URL, it sets the choice; left out, it keeps it.
+            announces a payment of any amount, dust included, before it
+            confirms and never credits it. A new endpoint receives it unless
+            you send `false`. Sent again with the same URL, it sets the
+            choice; left out, it keeps it.
 
     DisableWebhookEndpointRequest:
       type: object

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -218,6 +220,124 @@ func TestAConfirmationWaitsForItsDetectionInFlightFromAnotherReplica(t *testing.
 	if want := []string{webhooks.DetectedEvent, "transaction.confirmed"}; !reflect.DeepEqual(answered, want) {
 		t.Fatalf("the endpoint answered %v, want %v", answered, want)
 	}
+}
+
+// A reorg took back a confirmed payment and the next fork included it again: the retried reversal goes out while the
+// next generation's detection is still being answered, never held behind it.
+func TestAnOlderOutcomeIsNotHeldBehindTheNextGenerationsDetection(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	gate, inside := make(chan struct{}), make(chan struct{}, 1)
+	var refuse atomic.Bool
+	var mu sync.Mutex
+	var answered []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		kind := request.Header.Get("X-Fiatless-Event-Type")
+		if kind == "transaction.reverted" && refuse.Load() {
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if kind == webhooks.DetectedEvent {
+			inside <- struct{}{}
+			<-gate
+		}
+		mu.Lock()
+		answered = append(answered, kind)
+		mu.Unlock()
+		writer.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	})
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+		server.URL+"/a")
+	first, _ := newLane(t, db, &merchant{Server: server})
+	second, _ := newLane(t, db, &merchant{Server: server})
+
+	payment := uuid.New()
+	emitPaymentEvent(t, db, payment, "transaction.confirmed")
+	emitPaymentEvent(t, db, payment, "transaction.reverted")
+	refuse.Store(true)
+	runLane(t, first)
+	refuse.Store(false)
+	emitPaymentEvent(t, db, payment, webhooks.DetectedEvent)
+	sending := make(chan error, 1)
+	go func() { sending <- first.ProcessNext(context.Background()) }()
+	<-inside
+	testutil.MustExec(t, db, `UPDATE webhook_deliveries SET next_attempt_at = clock_timestamp() WHERE status = 'pending'`)
+	reverting := make(chan error, 1)
+	go func() { reverting <- second.ProcessNext(context.Background()) }()
+	select {
+	case err := <-reverting:
+		if err != nil {
+			t.Fatalf("the reversal's run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the retried reversal waited for the next generation's detection")
+	}
+	close(gate)
+	if err := <-sending; err != nil {
+		t.Fatalf("the detection's run: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"transaction.confirmed", "transaction.reverted", webhooks.DetectedEvent}; !reflect.DeepEqual(
+		answered, want) {
+		t.Fatalf("the endpoint answered %v, want %v", answered, want)
+	}
+}
+
+// payments.md's credit rule in every arrival order of a payment a reorg took back and the next fork included again:
+// the credit is always what the newest event received says, so a payment that only waits is never left credited.
+func TestTheCreditRuleLeavesNoWaitingPaymentCredited(t *testing.T) {
+	raw, err := os.ReadFile("../../../frontend/docs-site/payments.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule := "On `transaction.detected`, set each amount to 0"; !strings.Contains(
+		strings.Join(strings.Fields(string(raw)), " "), rule) {
+		t.Fatalf("payments.md no longer says %q", rule)
+	}
+	// Generation, then time; the amount is what the install has credited once the event is written.
+	type event struct {
+		kind               string
+		generation, at, of int
+	}
+	events := []event{{"transaction.confirmed", 1, 1, 25}, {"transaction.reverted", 2, 2, 0},
+		{webhooks.DetectedEvent, 3, 3, 0}, {"transaction.confirmed", 3, 4, 25}}
+	var arrive func(order []int, left []int)
+	arrive = func(order []int, left []int) {
+		if len(left) == 0 {
+			credit, last, newest := 0, event{}, 0
+			for received, index := range order {
+				e := events[index]
+				newest = max(newest, index)
+				if e.generation > last.generation || e.generation == last.generation && e.at > last.at {
+					last = e
+					switch e.kind {
+					case "transaction.confirmed":
+						credit = e.of
+					default:
+						credit = 0
+					}
+				}
+				if credit != events[newest].of {
+					t.Errorf("arrival order %v: credit %d after %d events, want %d", order, credit, received+1,
+						events[newest].of)
+					return
+				}
+			}
+			return
+		}
+		for i := range left {
+			arrive(append(slices.Clone(order), left[i]), slices.Delete(slices.Clone(left), i, i+1))
+		}
+	}
+	arrive(nil, []int{0, 1, 2, 3})
 }
 
 // The schema lets only a detection end unsent: a confirmation's delivery refuses it, naming why.

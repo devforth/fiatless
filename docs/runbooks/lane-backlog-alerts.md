@@ -144,7 +144,7 @@ metric named on this page is one this build actually exports.
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
 | Unrequested arrivals | `sum by (network_id) (fiatless_unrequested_arrivals_open)` | Customer addresses holding an asset they did not request; each waits for an operator. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
-| Deliveries | `sum by (status) (fiatless_webhook_deliveries)` and `max(fiatless_webhook_oldest_due_delivery_seconds)` | Receiver-side failures, and how far the delivery lane is behind; a few seconds is healthy. |
+| Deliveries | `sum by (status) (fiatless_webhook_deliveries)` and `max(fiatless_webhook_oldest_due_delivery_seconds)` | Receiver-side failures, and how far the delivery lane is behind; a few seconds is healthy. `failed` and `superseded` count every delivery that ever ended so; `pending` and `delivering` are what waits now. Delivered deliveries are not counted. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
 | Set-aside items | `sum by (lane) (fiatless_lane_items_quarantined)` | Items a lane stopped retrying after the same failure five times; any non-zero value is human work. |
 | Wallets | `sum by (status) (fiatless_deposit_wallets)` | Allocation volume, for context under the rest. |
@@ -3264,6 +3264,14 @@ integrator must not be read as a delivery-lane failure. A failed delivery stays
 `failed` after its replay, so the rule counts new failures: it clears an hour
 after the last one, whether or not you replayed it.
 
+The `failed` count is a running total that `webhook_delivery_totals` keeps as
+each delivery ends, so a scrape never reads the delivery history. Each run of
+the lane removes up to 1000 deliveries that ended more than 30 days ago (a dead
+letter whose replay is still kept stays with it), and the total does not fall
+when they go. The count of what the table still holds is
+`SELECT status, count(*) FROM webhook_deliveries GROUP BY status`; it reads
+every delivery, so expect seconds on a large install.
+
 Replay is supported and is a first-class operation: a replayed delivery is a
 new generation of the same event, not an edit of the old one. A delivery whose
 replica stopped during its last attempt is dead-lettered with
@@ -3281,6 +3289,6 @@ SELECT id, webhook_endpoint_id, outbox_event_id, last_attempt_at
 ```
 
 A `superseded` delivery is no failure and the alert does not count it: a
-`transaction.detected` the lane did not send because its payment's
-`transaction.confirmed` or `transaction.reverted` came first. It is final, and
-replay refuses it.
+`transaction.detected` the lane did not send because a later
+`transaction.confirmed` or `transaction.reverted` of its payment came first.
+It is final, and replay refuses it.

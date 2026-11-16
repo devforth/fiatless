@@ -12,11 +12,13 @@ Nothing is credited before `confirmed`. Each network's `confirmation_policy` set
 
 - `transaction.confirmed` of the same `canonicality_generation` turns the pending entry into the credit.
 - `transaction.reverted` of the same `canonicality_generation` means the payment left the chain before it confirmed: clear the pending entry. It lists no `amounts` and no `wallets`, since nothing was credited.
-- A later `transaction.detected`, at a higher `canonicality_generation`, is the same payment seen again in another block: it is pending again.
+- A later `transaction.detected`, at a higher `canonicality_generation`, is the same payment seen again in another block: it is pending again, and any credit of an earlier generation was taken back, even if its `transaction.reverted` has not reached you yet.
 
-`transaction.detected` is not repeated as confirmations grow; read `getTransaction` for the current count. Your install never sends a `transaction.detected` once its payment's `transaction.confirmed` or `transaction.reverted` exists: the delivery ends `superseded`. One already on its way at that moment can still reach you after the outcome, which the order above sets aside.
+`transaction.detected` is not repeated as confirmations grow; read `getTransaction` for the current count. Your install never sends a `transaction.detected` once a later `transaction.confirmed` or `transaction.reverted` of its payment exists: the delivery ends `superseded`. One already on its way at that moment can still reach you after the outcome, which the order above sets aside.
 
-A payment that already meets its policy at the install's first check sends no `transaction.detected`, and `transaction.confirmed` is its first event. That is every payment on Solana and XRPL, where the scanner reads only final data and the policy asks for one confirmation, and a payment found long after its block on any network. An endpoint registered with `transaction_detected: false` receives no `transaction.detected` at all.
+A payment that already meets its policy at the install's first check sends no `transaction.detected`, and `transaction.confirmed` is its first event. That is every payment on Solana and XRPL under their default policy of one confirmation, since their scanners read only final data, and a payment found long after its block on any network. If the operator raises the policy on Solana or XRPL, each payment there, already final on chain, sends `transaction.detected` until it reaches that policy.
+
+`transaction.detected` is sent for a payment of any amount, dust included: anyone can send one of your customer addresses a tiny amount, and each such payment is announced like any other. Your install filters nothing; ignore small amounts on your side if you want to. An endpoint registered with `transaction_detected: false` receives no `transaction.detected` at all.
 
 ## Handle an event
 
@@ -33,11 +35,11 @@ Sweeps and EVM payouts send these events too. On other networks, follow a payout
 Set a credit, never add to it. Keep the amount you credited per `transaction_id`, `wallet_id` and `asset_id`, and the last event you applied per `transaction_id`. Apply one event per `transaction_id` at a time, under a row lock or a conditional update on what you stored. For each event:
 
 1. Skip it unless it is newer: a higher `canonicality_generation`, or the same one with a later `occurred_at`. It then becomes the last event you applied.
-2. On `transaction.detected`, change no amount: show its `wallets` as pending until a newer event arrives.
+2. On `transaction.detected`, set each amount to 0, then show its `wallets` as pending until a newer event arrives: an event of a newer generation means every earlier credit was taken back.
 3. On `transaction.confirmed`, set each amount to the one its `wallets` lists, and to 0 where it lists none.
 4. On `transaction.reverted`, set each amount to 0.
 
-A customer's balance is the sum of their amounts. Applied this way, it ends where the chain did, whatever order the events arrive in.
+A customer's balance is the sum of their amounts. Applied this way, it ends where the chain did, whatever order the events arrive in, and a payment that only waits is never left credited.
 
 ### Credits by an operator
 

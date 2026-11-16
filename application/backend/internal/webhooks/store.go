@@ -18,7 +18,13 @@ const (
 
 	maxLeaseDuration = 5 * time.Minute
 	maxClaimBatch    = 100
+
+	expireBatch = 1000
 )
+
+// How long a delivery is kept after it ends, so a merchant can replay a dead letter; protect_webhook_delivery()
+// refuses to delete one sooner.
+const ReplayWindow = 30 * 24 * time.Hour
 
 var (
 	ErrDeliveryLost    = errors.New("webhook delivery lease lost")
@@ -147,7 +153,7 @@ type Claim struct {
 	Payload       []byte
 	// A detection its payment's confirmation or revert came after, ended by the claim: never sent.
 	Superseded bool
-	// An outcome whose payment's detection another replica is sending to this endpoint: it waits for that.
+	// An outcome whose payment's older detection another replica is sending to this endpoint: it waits for that.
 	Held bool
 }
 
@@ -182,6 +188,30 @@ func (s *Store) RecoverExpired(ctx context.Context) error {
 		return fmt.Errorf("dead-letter exhausted webhook deliveries: %w", err)
 	}
 	return nil
+}
+
+// Up to a batch of deliveries that ended before the replay window, oldest first; one a replay names stays until
+// that replay goes. The failed and superseded totals keep counting them.
+func (s *Store) Expire(ctx context.Context) (int64, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return 0, ErrInvalidDelivery
+	}
+	// The cutoff is read once, so the index stops at it; compared row by row it walked every younger delivery.
+	result := s.db.WithContext(ctx).Exec(`
+		DELETE FROM webhook_deliveries
+		 WHERE id IN (
+		       SELECT ended.id FROM webhook_deliveries AS ended
+		        WHERE ended.terminal_at < (SELECT clock_timestamp() - (? * INTERVAL '1 microsecond'))
+		          AND NOT EXISTS (SELECT 1 FROM webhook_deliveries AS replay
+		                           WHERE replay.replayed_from_delivery_id = ended.id)
+		        ORDER BY ended.terminal_at
+		        LIMIT `+strconv.Itoa(expireBatch)+`
+		        FOR UPDATE SKIP LOCKED)
+	`, ReplayWindow.Microseconds())
+	if result.Error != nil {
+		return 0, fmt.Errorf("expire webhook deliveries past the replay window: %w", result.Error)
+	}
+	return result.RowsAffected, nil
 }
 
 func (s *Store) ActiveEndpoints(ctx context.Context) ([]uuid.UUID, error) {
@@ -283,16 +313,17 @@ func (s *Store) ClaimDue(
 	return claims, nil
 }
 
-// The payment's detection being sent to the endpoint; event names the outcome and taken.webhook_endpoint_id its
-// endpoint. A claim's own statement sees the rows it claims as they were, pending.
+// The payment's detection older than the outcome, being sent to the endpoint; event names the outcome and
+// taken.webhook_endpoint_id its endpoint. A later generation's detection holds no earlier outcome. A claim's own
+// statement sees the rows it claims as they were, pending.
 const detectionInFlight = `
 	SELECT 1 FROM outbox_events AS detection
 	  JOIN webhook_deliveries AS flight ON flight.outbox_event_id = detection.id
 	 WHERE detection.aggregate_type = event.aggregate_type AND detection.aggregate_id = event.aggregate_id
-	   AND detection.event_type = ? AND flight.webhook_endpoint_id = taken.webhook_endpoint_id
-	   AND flight.status = 'delivering'`
+	   AND detection.event_type = ? AND detection.occurred_at < event.occurred_at
+	   AND flight.webhook_endpoint_id = taken.webhook_endpoint_id AND flight.status = 'delivering'`
 
-// Whether the claimed outcome's payment still has its detection in flight to the same endpoint.
+// Whether the claimed outcome's payment still has an older detection in flight to the same endpoint.
 func (s *Store) DetectionInFlight(ctx context.Context, claim Claim) (bool, error) {
 	if s == nil || s.db == nil || ctx == nil {
 		return false, ErrInvalidDelivery
@@ -300,9 +331,9 @@ func (s *Store) DetectionInFlight(ctx context.Context, claim Claim) (bool, error
 	var flying bool
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (`+detectionInFlight+`)
-		  FROM (SELECT ?::text AS aggregate_type, ?::text AS aggregate_id) AS event,
-		       (SELECT ?::uuid AS webhook_endpoint_id) AS taken
-	`, DetectedEvent, claim.AggregateType, claim.AggregateID, claim.EndpointID).Scan(&flying).Error; err != nil {
+		  FROM outbox_events AS event, (SELECT ?::uuid AS webhook_endpoint_id) AS taken
+		 WHERE event.id = ?
+	`, DetectedEvent, claim.EndpointID, claim.EventID).Scan(&flying).Error; err != nil {
 		return false, fmt.Errorf("look for the payment's detection in flight: %w", err)
 	}
 	return flying, nil

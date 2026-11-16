@@ -9,6 +9,7 @@ const (
 	RetryBaseDelay      = retryBaseDelay
 	RetryMaxDelay       = retryMaxDelay
 	DatabaseConcurrency = databaseConcurrency
+	ExpireBatch         = expireBatch
 )
 
 // Sets a run's windows until the test ends.

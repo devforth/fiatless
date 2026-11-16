@@ -33,6 +33,7 @@ type docsFacts struct {
 	WebhookFirstRetryS      int         `json:"webhook_first_retry_s"`
 	WebhookLastAttemptAfter string      `json:"webhook_last_attempt_after"`
 	WebhookConcurrency      int         `json:"webhook_concurrency"`
+	WebhookReplayDays       int         `json:"webhook_replay_days"`
 	SignatureWindowS        int         `json:"signature_window_s"`
 	IdempotencyTTLH         int         `json:"idempotency_ttl_h"`
 	WalletTransitions       [][2]string `json:"wallet_transitions"`
@@ -68,6 +69,7 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 		WebhookFirstRetryS:      int(webhooks.RetryDelay(1) / time.Second),
 		WebhookLastAttemptAfter: fmt.Sprintf("%d h %d min", int(lastAttempt.Hours()), int(lastAttempt.Minutes())%60),
 		WebhookConcurrency:      webhooks.EndpointConcurrency,
+		WebhookReplayDays:       int(webhooks.ReplayWindow / (24 * time.Hour)),
 		SignatureWindowS:        int(webhooks.FreshnessWindow / time.Second),
 		IdempotencyTTLH:         int(idempotencyTTL / time.Hour),
 		WalletTransitions:       walletTransitions,

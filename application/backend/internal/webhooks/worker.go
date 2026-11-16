@@ -145,6 +145,10 @@ func (w *Worker) Process(ctx context.Context) (more bool, err error) {
 		group.Go(func() { cut[index], failures[index] = w.drainEndpoint(ctx, endpoint, until) })
 	}
 	group.Wait()
+	// After the sends, so a failing expiry delays no delivery.
+	if _, err := w.store.Expire(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	return more || slices.Contains(cut, true), errors.Join(failures...)
 }
 
@@ -221,8 +225,9 @@ func (w *Worker) send(ctx context.Context, claim Claim) func() error {
 	}
 }
 
-// Until the payment's detection another replica sends this endpoint is answered, for at most one request's timeout:
-// a replica that stopped mid-send leaves its claim until the lease runs out. The wait and the send fit in the lease.
+// Until the payment's older detection another replica sends this endpoint is answered, for at most one request's
+// timeout: a replica that stopped mid-send leaves its claim until the lease runs out. The wait and the send fit in the
+// lease.
 func (w *Worker) awaitDetection(ctx context.Context, claim Claim) {
 	for deadline := time.Now().Add(min(w.timeout, w.lease-w.timeout)); time.Now().Before(deadline); {
 		var flying bool

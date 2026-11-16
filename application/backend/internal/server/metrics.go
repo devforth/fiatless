@@ -39,6 +39,12 @@ const webhookDueAgeSQL = `
 	        LIMIT 1) AS head
 	 WHERE endpoint.status = 'active' AND head.next_attempt_at <= clock_timestamp()`
 
+// The live statuses through their partial indexes; failed and superseded are running totals, so no scrape reads them.
+const webhookDeliveriesSQL = `
+	SELECT 'pending', count(*) FROM webhook_deliveries WHERE status = 'pending'
+	UNION ALL SELECT 'delivering', count(*) FROM webhook_deliveries WHERE status = 'delivering'
+	UNION ALL SELECT status, sum(total)::bigint FROM webhook_delivery_totals GROUP BY status`
+
 // Claimed again at every retry, so one mid-claim counts until its claim signs.
 const withdrawalsOverTheFeeLimitSQL = `
 	SELECT payout.blockchain_id::text, count(*) FROM withdrawals AS payout
@@ -146,9 +152,10 @@ var metricsStateQueries = []stateCountQuery{
 	},
 	{
 		metric: "fiatless_webhook_deliveries",
-		help:   "Webhook deliveries by status.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM webhook_deliveries GROUP BY status`,
+		help: "Webhook deliveries by status: pending and delivering as they stand; failed and superseded count every " +
+			"delivery that ever ended so, and removing old deliveries never lowers them. Delivered ones are not counted.",
+		label: "status",
+		sql:   webhookDeliveriesSQL,
 	},
 	{
 		metric: "fiatless_outbound_reconciliation_cases",
