@@ -34,6 +34,9 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// A payment seen before it confirms; an endpoint may leave it out, and its payment's outcome supersedes it.
+const DetectedEvent = "transaction.detected"
+
 // A merchant receives these aggregates' events and no others (treasury, sweeps).
 func Delivered(aggregateType string) bool {
 	switch aggregateType {
@@ -53,6 +56,7 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 		var events []struct {
 			ID            uuid.UUID `gorm:"column:id"`
 			AggregateType string    `gorm:"column:aggregate_type"`
+			EventType     string    `gorm:"column:event_type"`
 		}
 		// Statistics taken before a burst see few unpublished events, and sorting them all made each batch read every one.
 		if err := tx.Exec(`SET LOCAL enable_sort = off`).Error; err != nil {
@@ -60,7 +64,7 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 		}
 		// The ready index's order.
 		if err := tx.Raw(`
-			SELECT id, aggregate_type
+			SELECT id, aggregate_type, event_type
 			  FROM outbox_events
 			 WHERE published_at IS NULL
 			   AND available_at <= clock_timestamp()
@@ -74,10 +78,14 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			return nil
 		}
 		all, delivered := make([]string, 0, len(events)), make([]string, 0, len(events))
+		var detected []string
 		for _, event := range events {
 			all = append(all, event.ID.String())
 			if Delivered(event.AggregateType) {
 				delivered = append(delivered, event.ID.String())
+			}
+			if event.EventType == DetectedEvent {
+				detected = append(detected, event.ID.String())
 			}
 		}
 		// A microsecond apart in the batch's order, so each endpoint's claims still go oldest first.
@@ -94,12 +102,13 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			 CROSS JOIN LATERAL (SELECT db_time.now + event.position * interval '1 microsecond' AS at) AS stamp
 			 CROSS JOIN webhook_endpoints AS endpoint
 			 WHERE endpoint.status = 'active'
+			   AND (endpoint.transaction_detected OR NOT (event.id = ANY (?::uuid[])))
 			-- Fan-out always writes generation 0, so this stays the same
 			-- deduplication it was before manual replay existed
 			-- (migration 78 widened the identity).
 			ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
 			DO NOTHING
-		`, "{"+strings.Join(delivered, ",")+"}").Error; err != nil {
+		`, "{"+strings.Join(delivered, ",")+"}", "{"+strings.Join(detected, ",")+"}").Error; err != nil {
 			return fmt.Errorf("fan out webhook deliveries: %w", err)
 		}
 		if err := tx.Exec(`
@@ -136,6 +145,10 @@ type Claim struct {
 	SchemaVersion int
 	OccurredAt    time.Time
 	Payload       []byte
+	// A detection its payment's confirmation or revert came after, ended by the claim: never sent.
+	Superseded bool
+	// An outcome whose payment's detection another replica is sending to this endpoint: it waits for that.
+	Held bool
 }
 
 // At-least-once delivery prefers a duplicate to a loss. A lease that expired on the last attempt dead-letters, where
@@ -157,6 +170,16 @@ func (s *Store) RecoverExpired(ctx context.Context) error {
 		   AND lease_expires_at <= clock_timestamp()
 	`).Error; err != nil {
 		return fmt.Errorf("recover expired webhook deliveries: %w", err)
+	}
+	// What an older build, still running beside this one, put back to pending at its last attempt.
+	if err := s.db.WithContext(ctx).Exec(`
+		UPDATE webhook_deliveries
+		   SET status = 'failed', next_attempt_at = NULL, terminal_at = clock_timestamp(),
+		       last_error_code = COALESCE(last_error_code, 'delivery_lease_expired'),
+		       updated_at = clock_timestamp()
+		 WHERE status = 'pending' AND attempt_count >= max_attempts
+	`).Error; err != nil {
+		return fmt.Errorf("dead-letter exhausted webhook deliveries: %w", err)
 	}
 	return nil
 }
@@ -207,6 +230,23 @@ func (s *Store) ClaimDue(
 			 ORDER BY delivery.next_attempt_at, delivery.created_at, delivery.id
 			 LIMIT `+strconv.Itoa(limit)+`
 			 FOR UPDATE OF delivery SKIP LOCKED
+		), judged AS MATERIALIZED (
+			-- A detection its payment's confirmation or revert came after ends here, unsent and spending no attempt.
+			SELECT due.id, event.event_type = ? AND EXISTS (
+			           SELECT 1 FROM outbox_events AS outcome
+			            WHERE outcome.aggregate_type = event.aggregate_type AND outcome.aggregate_id = event.aggregate_id
+			              AND outcome.occurred_at > event.occurred_at
+			              AND outcome.event_type IN ('transaction.confirmed', 'transaction.reverted')) AS superseded
+			  FROM due
+			  JOIN webhook_deliveries AS delivery ON delivery.id = due.id
+			  JOIN outbox_events AS event ON event.id = delivery.outbox_event_id
+		), dropped AS (
+			UPDATE webhook_deliveries AS delivery
+			   SET status = 'superseded', next_attempt_at = NULL, terminal_at = db_time.now, updated_at = db_time.now
+			  FROM judged, db_time
+			 WHERE delivery.id = judged.id AND judged.superseded AND delivery.status = 'pending'
+			RETURNING delivery.id, delivery.webhook_endpoint_id, delivery.outbox_event_id,
+			          delivery.lease_fencing_token, delivery.attempt_count, delivery.max_attempts, true AS superseded
 		), claimed AS (
 			UPDATE webhook_deliveries AS delivery
 			   SET status = 'delivering',
@@ -216,27 +256,56 @@ func (s *Store) ClaimDue(
 			       lease_expires_at = db_time.now + (? * INTERVAL '1 microsecond'),
 			       last_attempt_at = db_time.now, next_attempt_at = NULL,
 			       updated_at = db_time.now
-			  FROM due, db_time
-			 WHERE delivery.id = due.id AND delivery.status = 'pending'
+			  FROM judged, db_time
+			 WHERE delivery.id = judged.id AND NOT judged.superseded AND delivery.status = 'pending'
 			RETURNING delivery.id, delivery.webhook_endpoint_id, delivery.outbox_event_id,
-			          delivery.lease_fencing_token, delivery.attempt_count, delivery.max_attempts
+			          delivery.lease_fencing_token, delivery.attempt_count, delivery.max_attempts, false AS superseded
+		), taken AS (
+			SELECT * FROM claimed UNION ALL SELECT * FROM dropped
 		)
-		SELECT claimed.id AS delivery_id, claimed.webhook_endpoint_id AS endpoint_id,
+		SELECT taken.id AS delivery_id, taken.webhook_endpoint_id AS endpoint_id,
 		       endpoint.url, endpoint.secret_version,
-		       claimed.lease_fencing_token AS fencing_token,
-		       claimed.attempt_count, claimed.max_attempts,
+		       taken.lease_fencing_token AS fencing_token,
+		       taken.attempt_count, taken.max_attempts,
 		       event.id AS event_id, event.event_type, event.aggregate_type,
 		       event.aggregate_id, event.schema_version, event.occurred_at,
-		       event.payload::text AS payload
-		  FROM claimed
+		       CASE WHEN NOT taken.superseded THEN event.payload::text END AS payload, taken.superseded,
+		       NOT taken.superseded AND event.event_type IN ('transaction.confirmed', 'transaction.reverted')
+		           AND EXISTS (`+detectionInFlight+`) AS held
+		  FROM taken
 		  JOIN webhook_endpoints AS endpoint
-		    ON endpoint.id = claimed.webhook_endpoint_id
+		    ON endpoint.id = taken.webhook_endpoint_id
 		  JOIN outbox_events AS event
-		    ON event.id = claimed.outbox_event_id
-	`, endpointID, owner, leaseDuration.Microseconds()).Scan(&claims).Error; err != nil {
+		    ON event.id = taken.outbox_event_id
+	`, endpointID, DetectedEvent, owner, leaseDuration.Microseconds(), DetectedEvent).Scan(&claims).Error; err != nil {
 		return nil, fmt.Errorf("claim due webhook deliveries: %w", err)
 	}
 	return claims, nil
+}
+
+// The payment's detection being sent to the endpoint; event names the outcome and taken.webhook_endpoint_id its
+// endpoint. A claim's own statement sees the rows it claims as they were, pending.
+const detectionInFlight = `
+	SELECT 1 FROM outbox_events AS detection
+	  JOIN webhook_deliveries AS flight ON flight.outbox_event_id = detection.id
+	 WHERE detection.aggregate_type = event.aggregate_type AND detection.aggregate_id = event.aggregate_id
+	   AND detection.event_type = ? AND flight.webhook_endpoint_id = taken.webhook_endpoint_id
+	   AND flight.status = 'delivering'`
+
+// Whether the claimed outcome's payment still has its detection in flight to the same endpoint.
+func (s *Store) DetectionInFlight(ctx context.Context, claim Claim) (bool, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return false, ErrInvalidDelivery
+	}
+	var flying bool
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT EXISTS (`+detectionInFlight+`)
+		  FROM (SELECT ?::text AS aggregate_type, ?::text AS aggregate_id) AS event,
+		       (SELECT ?::uuid AS webhook_endpoint_id) AS taken
+	`, DetectedEvent, claim.AggregateType, claim.AggregateID, claim.EndpointID).Scan(&flying).Error; err != nil {
+		return false, fmt.Errorf("look for the payment's detection in flight: %w", err)
+	}
+	return flying, nil
 }
 
 func (s *Store) MarkDelivered(

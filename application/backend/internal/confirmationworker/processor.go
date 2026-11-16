@@ -512,6 +512,10 @@ func (p *Processor) advanceTx(
 	if result.RowsAffected != 1 {
 		return errors.New("chain transaction confirmation state changed concurrently")
 	}
+	// A generation's first check; one it confirms goes straight to transaction.confirmed.
+	if !confirmed && transaction.ProcessedPosition == nil {
+		return appendDetectedOutbox(tx, transaction, updates, now)
+	}
 	if !confirmed {
 		return nil
 	}
@@ -633,14 +637,14 @@ type confirmedEffectRow struct {
 }
 
 func ownedTransactionAmounts(
-	tx *gorm.DB, transactionID uuid.UUID,
+	tx *gorm.DB, transactionID uuid.UUID, events string,
 ) ([]map[string]string, error) {
 	var rows []struct {
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       string    `gorm:"column:amount"`
 	}
 	// The owned effects name the transaction, and the payout arm once more.
-	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
+	inner := ownedEffectsQuery(events)
 	arguments := make([]any, 0, strings.Count(inner, "?")+1)
 	for range strings.Count(inner, "?") + 1 {
 		arguments = append(arguments, transactionID)
@@ -690,13 +694,23 @@ func ownedTransactionAmounts(
 // transaction: its events are read first, then each effect and its owner by key in fenced laterals, so stale statistics
 // cannot drive every deposit wallet against the transaction's events.
 func ownedConfirmedEffectsQuery(scope string) string {
+	return ownedEffectsQuery(scope + settledEvents)
+}
+
+const settledEvents = ` AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')`
+
+// What a confirmation would promote now: the live events at the transaction's inclusion (advanceTx's predicate).
+const pendingEvents = `event.chain_transaction_id = ? AND event.status <> 'orphaned'
+		       AND (event.block_position, event.block_hash) =
+		           (SELECT inclusion_position, inclusion_block_hash FROM chain_transactions WHERE id = ?)`
+
+// The owned effects of the events the predicate picks.
+func ownedEffectsQuery(events string) string {
 	return fmt.Sprintf(`
 		WITH event AS MATERIALIZED (
 		    SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.event_time, event.block_position
 		      FROM chain_events event
 		     WHERE %[1]s
-		       AND event.status = 'canonical'
-		       AND event.finality IN ('confirmed', 'finalized')
 		), effect AS MATERIALIZED (
 		    SELECT effect.*, event.chain_transaction_id, event.block_position,
 		           COALESCE(event.event_time, clock_timestamp()) AS effective_at
@@ -782,7 +796,7 @@ func ownedConfirmedEffectsQuery(scope string) string {
 		  -- Bitcoin addresses are bech32 or base58check, both case
 		  -- significant, and neither survives folding.
 		  AND btrim(effect.address) = bitcoin_link.address
-	`, scope)
+	`, events)
 }
 
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
@@ -1093,6 +1107,56 @@ func (p *Processor) appendStatusOutbox(
 	return nil
 }
 
+// A payment seen before its policy is met, naming whom its confirmation would credit; nothing is credited yet.
+func appendDetectedOutbox(
+	tx *gorm.DB, transaction *models.ChainTransaction, updates map[string]any, now time.Time,
+) error {
+	// No endpoint takes it: skip its statement, which costs the lane more than the check itself.
+	var wanted bool
+	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM webhook_endpoints WHERE status = 'active' AND transaction_detected)`).
+		Scan(&wanted).Error; err != nil {
+		return fmt.Errorf("ask whether an endpoint takes transaction.detected: %w", err)
+	}
+	if !wanted {
+		return nil
+	}
+	wallets, moved, err := paymentStatement(tx, transaction.ID, pendingEvents, false)
+	if err != nil || wallets == nil {
+		return err
+	}
+	if transaction.InclusionBlockHash == nil || strings.TrimSpace(*transaction.InclusionBlockHash) == "" {
+		return errors.New("detected transaction status event has no inclusion block hash")
+	}
+	// The generation its confirmation or revert will carry.
+	generation := transaction.CanonicalityGeneration + 1
+	payload := map[string]any{
+		"transaction_id": transaction.ID.String(), "network_id": transaction.BlockchainID.String(),
+		"tx_hash": transaction.TxHash, "status": updates["state"], "wallets": wallets,
+		"inclusion_block_hash": *transaction.InclusionBlockHash, "canonicality_generation": generation,
+		"confirmations": map[string]any{
+			"current": updates["current_confirmation_count"], "required": transaction.RequiredConfirmationCount,
+			"remaining": updates["remaining_confirmation_count"], "progress_percent": updates["progress_percent"],
+		},
+	}
+	if moved != nil {
+		payload["amounts"] = moved
+	}
+	payloadBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode transaction.detected: %w", err)
+	}
+	record := models.OutboxEvent{
+		ID: uuid.New(), DeduplicationKey: fmt.Sprintf("chain-transaction:%s:detected:%s:canonicality-generation:%d",
+			transaction.ID, *transaction.InclusionBlockHash, generation),
+		EventType: "transaction.detected", AggregateType: "chain_transaction", AggregateID: transaction.ID.String(),
+		SchemaVersion: 1, Payload: datatypes.JSON(payloadBytes), OccurredAt: now, AvailableAt: now, CreatedAt: now,
+	}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
+		return fmt.Errorf("append transaction.detected outbox: %w", err)
+	}
+	return nil
+}
+
 type statusOutboxWallet struct {
 	WalletID   string              `json:"wallet_id"`
 	ExternalID string              `json:"external_id"`
@@ -1171,7 +1235,14 @@ func statusOutboxStatement(
 		}
 		return wallets, json.RawMessage(*newest), nil
 	}
-	amounts, err := ownedTransactionAmounts(tx, transactionID)
+	return paymentStatement(tx, transactionID, "event.chain_transaction_id = ?"+settledEvents, true)
+}
+
+// The customers and amounts of the events picked; a confirmation stores its own-spend verdicts, a detection does not.
+func paymentStatement(
+	tx *gorm.DB, transactionID uuid.UUID, events string, store bool,
+) (json.RawMessage, json.RawMessage, error) {
+	amounts, err := ownedTransactionAmounts(tx, transactionID, events)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1185,11 +1256,15 @@ func statusOutboxStatement(
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       string    `gorm:"column:amount"`
 	}
-	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
+	inner := ownedEffectsQuery(events)
 	// Every placeholder is the transaction: the payment's events, inner's, and its stored verdicts.
 	arguments := make([]any, strings.Count(inner, "?")+2)
 	for index := range arguments {
 		arguments[index] = transactionID
+	}
+	kept := sqlfrag.StoreOwnSpends("judged")
+	if !store {
+		kept = "SELECT 1"
 	}
 	// Only the deposit-wallet branch owns an effect that names a wallet. Whether the payment's own wallet sent an asset is
 	// asked once per asset, not once per customer or effect, among the payment's own events, and stored for the readers
@@ -1223,7 +1298,7 @@ func statusOutboxStatement(
 		 WHERE NOT judged.own
 		 ORDER BY credited.wallet_id, credited.chain_asset_id
 	`, inner, sqlfrag.SentByOwnWalletAmong("payment", "paid.chain_asset_id", "payment_event"),
-		sqlfrag.StoreOwnSpends("judged")), arguments...).Scan(&rows).Error; err != nil {
+		kept), arguments...).Scan(&rows).Error; err != nil {
 		return nil, nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var wallets []statusOutboxWallet

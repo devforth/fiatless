@@ -109,6 +109,7 @@ JSON
   "status": "active",
   "secret_version": 1,
   "disabled_reason_code": null,
+  "transaction_detected": true,
   "created_at": "2026-09-24T09:00:01Z",
   "updated_at": "2026-09-24T09:00:01Z",
   "secret": "whsec_…"
@@ -197,7 +198,7 @@ A payment needs a chain, so this step has no call. Once one confirms, your endpo
 
 <<< @/.generated/events/transaction.confirmed.json
 
-[Verify the signature](/webhooks/signatures), store the event once by its `id`, then answer `2xx`. Each entry in `wallets` is a customer the payment paid, named by your `external_id`: set that customer's credit for this transaction and asset to the entry's amount. A later `transaction.reverted` sets those credits back to 0. Skip an event not newer than the last you applied for the transaction, by `canonicality_generation` and then `occurred_at`. [Payments](/payments#credit-a-customer) has the whole rule.
+[Verify the signature](/webhooks/signatures), store the event once by its `id`, then answer `2xx`. Each entry in `wallets` is a customer the payment paid, named by your `external_id`: set that customer's credit for this transaction and asset to the entry's amount. A later `transaction.reverted` sets those credits back to 0. Skip an event not newer than the last you applied for the transaction, by `canonicality_generation` and then `occurred_at`. An earlier `transaction.detected` only says the payment is on its way: show it as pending and credit nothing. [Payments](/payments#credit-a-customer) has the whole rule.
 
 **Done when** the event is stored once, its customer is credited, and it is answered with `2xx`.
 

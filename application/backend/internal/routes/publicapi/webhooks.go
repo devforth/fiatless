@@ -11,8 +11,9 @@ import (
 )
 
 type registerWebhookEndpointRequest struct {
-	URL         string `json:"url"`
-	Description string `json:"description"`
+	URL                 string `json:"url"`
+	Description         string `json:"description"`
+	TransactionDetected *bool  `json:"transaction_detected"`
 }
 
 type disableWebhookEndpointRequest struct {
@@ -20,14 +21,15 @@ type disableWebhookEndpointRequest struct {
 }
 
 type webhookEndpointResponse struct {
-	ID                 string    `json:"id"`
-	URL                string    `json:"url"`
-	Description        *string   `json:"description"`
-	Status             string    `json:"status"`
-	SecretVersion      int       `json:"secret_version"`
-	DisabledReasonCode *string   `json:"disabled_reason_code"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	ID                  string    `json:"id"`
+	URL                 string    `json:"url"`
+	Description         *string   `json:"description"`
+	Status              string    `json:"status"`
+	SecretVersion       int       `json:"secret_version"`
+	DisabledReasonCode  *string   `json:"disabled_reason_code"`
+	TransactionDetected bool      `json:"transaction_detected"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 // Only the registering or rotating response; the secret is derived, never stored.
@@ -38,14 +40,15 @@ type webhookEndpointWithSecretResponse struct {
 
 func toWebhookEndpointResponse(record repositories.WebhookEndpointRecord) webhookEndpointResponse {
 	return webhookEndpointResponse{
-		ID:                 record.ID.String(),
-		URL:                record.URL,
-		Description:        record.Description,
-		Status:             record.Status,
-		SecretVersion:      record.SecretVersion,
-		DisabledReasonCode: record.DisabledReasonCode,
-		CreatedAt:          record.CreatedAt.UTC(),
-		UpdatedAt:          record.UpdatedAt.UTC(),
+		ID:                  record.ID.String(),
+		URL:                 record.URL,
+		Description:         record.Description,
+		Status:              record.Status,
+		SecretVersion:       record.SecretVersion,
+		DisabledReasonCode:  record.DisabledReasonCode,
+		TransactionDetected: record.TransactionDetected,
+		CreatedAt:           record.CreatedAt.UTC(),
+		UpdatedAt:           record.UpdatedAt.UTC(),
 	}
 }
 
@@ -64,9 +67,10 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 	}
 	record, created, err := h.store.RegisterWebhookEndpoint(
 		r.Context(), repositories.RegisterWebhookEndpointParams{
-			URL:          request.URL,
-			Description:  request.Description,
-			RegisteredBy: principal.KeyID(),
+			URL:                 request.URL,
+			Description:         request.Description,
+			RegisteredBy:        principal.KeyID(),
+			TransactionDetected: request.TransactionDetected,
 		})
 	if err != nil {
 		return err
@@ -219,7 +223,7 @@ func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) 
 	}
 	if raw, ok := singleQueryValue(values, "status"); ok {
 		switch raw {
-		case "pending", "delivering", "delivered", "failed":
+		case "pending", "delivering", "delivered", "failed", "superseded":
 		default:
 			return invalidField("status", nil)
 		}

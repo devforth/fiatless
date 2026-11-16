@@ -349,6 +349,79 @@ webhooks:
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
+  transaction.detected:
+    post:
+      summary: Payment detected, not credited
+      description: A transaction paying one of your customer addresses is on chain and waits for its network's confirmation policy. Nothing is credited, so never credit, ship or release anything on this event; only transaction.confirmed is money in. It is sent once a canonicality_generation, at the install's first check of the payment, with the canonicality_generation its transaction.confirmed or transaction.reverted will carry; a payment that already meets its policy at that check sends none, as every payment does on Solana and XRPL, whose scanners read only final data under a policy of one confirmation. One not yet sent when its payment's transaction.confirmed or transaction.reverted exists is never sent, and its delivery ends superseded. A transaction.reverted of the same canonicality_generation means the payment left the chain before it confirmed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransactionEvent' }
+            examples:
+              confirming:
+                summary: In a block, waiting for more
+                value:
+                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a28
+                  type: transaction.detected
+                  aggregate_type: chain_transaction
+                  aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                  schema_version: 1
+                  occurred_at: '2026-09-24T09:28:01.511873Z'
+                  data:
+                    transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    tx_hash: '0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbcc'
+                    status: confirming
+                    amounts:
+                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                        amount: '0.015'
+                    wallets:
+                      - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                        external_id: customer-42
+                        amounts:
+                          - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                            amount: '0.015'
+                    confirmations:
+                      current: 1
+                      required: 12
+                      remaining: 11
+                      progress_percent: 8
+                    inclusion_block_hash: '0x000000000000000a3c2b1f0e9d8c7b6a5f4e3d2c1b0a99887766554433221100'
+                    canonicality_generation: 1
+              detected:
+                summary: Found before the scanner reached its block
+                value:
+                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a29
+                  type: transaction.detected
+                  aggregate_type: chain_transaction
+                  aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                  schema_version: 1
+                  occurred_at: '2026-09-24T09:28:01.511873Z'
+                  data:
+                    transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    tx_hash: '0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbcc'
+                    status: detected
+                    amounts:
+                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                        amount: '0.015'
+                    wallets:
+                      - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                        external_id: customer-42
+                        amounts:
+                          - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                            amount: '0.015'
+                    confirmations:
+                      current: 0
+                      required: 12
+                      remaining: 12
+                      progress_percent: 0
+                    inclusion_block_hash: '0x000000000000000a3c2b1f0e9d8c7b6a5f4e3d2c1b0a99887766554433221100'
+                    canonicality_generation: 1
+      responses:
+        '2XX': { $ref: '#/components/responses/Delivered' }
+
   transaction.confirmed:
     post:
       summary: Payment confirmed
@@ -387,7 +460,7 @@ webhooks:
   transaction.reverted:
     post:
       summary: Payment reverted
-      description: A reorganisation removed the transaction from the chain; it can confirm again later. It takes back the transaction.confirmed events one canonicality_generation below its own, restating the newest one's amounts and every customer they named, and carries neither when none was sent, as for a transaction that had not confirmed or whose confirmation waited for its payout.
+      description: A reorganisation removed the transaction from the chain; it can confirm again later. It takes back the transaction.confirmed events one canonicality_generation below its own, restating the newest one's amounts and every customer they named, and carries neither when none was sent, as for a transaction that had not confirmed or whose confirmation waited for its payout. It also ends the transaction.detected of its own canonicality_generation, if one was sent; that payment left the chain before it confirmed, so clear what you showed as pending for it.
       requestBody:
         required: true
         content:
@@ -987,7 +1060,10 @@ components:
           minLength: 1
         status:
           type: string
-          enum: [confirmed, reverted]
+          enum: [detected, confirming, confirmed, reverted]
+          description: >-
+            The payment's status as the event leaves it. transaction.detected is detected or confirming, as
+            getTransaction reports it then.
         amounts:
           type: array
           items:
@@ -998,6 +1074,8 @@ components:
             is money leaving the install. Absent when nothing the install owns moved. A repeated confirmation
             states it whole again. transaction.reverted states the amounts of the newest confirmation it takes back,
             which getTransaction does not report for a reverted transaction, and none when it takes back none.
+            transaction.detected states what the payment would move if it confirmed as it stands; nothing has
+            moved yet.
         wallets:
           type: array
           items:
@@ -1010,14 +1088,41 @@ components:
             anyone else sends pays no customer in an asset it takes, on balance, from one of the install's own
             addresses, such as a token issuer's transfer out of the treasury. A repeated transaction.confirmed
             lists every customer again, so set each credit and never add to it. transaction.reverted names every
-            customer the confirmations it takes back named. Absent when the transaction paid no customer. Each
+            customer the confirmations it takes back named. transaction.detected names the customers its
+            confirmation would pay, and none of them is credited before that. Absent when the transaction paid no
+            customer. Each
             customer paid in one asset adds about 200 bytes to the event with a 36-character external_id, and up to
             about 1.7 KB with one of 255 characters; only the chain limits how many one transaction pays, so accept
             bodies as large as your largest payment's event.
         inclusion_block_hash:
           type: string
           minLength: 1
-          description: The block that includes the transaction. Only in transaction.confirmed.
+          description: The block that includes the transaction. Only in transaction.detected and transaction.confirmed.
+        confirmations:
+          type: object
+          additionalProperties: false
+          required: [current, required, remaining, progress_percent]
+          description: >-
+            How far the payment is from its network's confirmation policy when it was detected, as getTransaction
+            reports it. Only in transaction.detected, which is not repeated as the count grows: read getTransaction
+            for the current figure. Each count is null on a network whose policy is a phase rather than a number of
+            blocks.
+          properties:
+            current:
+              type: [integer, 'null']
+              minimum: 0
+              description: The blocks that include the payment or follow its block.
+            required:
+              type: [integer, 'null']
+              minimum: 1
+              description: The count the payment's policy asks for.
+            remaining:
+              type: [integer, 'null']
+              minimum: 0
+            progress_percent:
+              type: [integer, 'null']
+              minimum: 0
+              maximum: 100
         former_inclusion_block_hash:
           type: string
           minLength: 1
@@ -1027,7 +1132,9 @@ components:
           minimum: 1
           description: >-
             Counts the transaction's moves into confirmed or reverted. A repeated confirmation keeps its
-            generation, so order events by canonicality_generation and then occurred_at.
+            generation, so order events by canonicality_generation and then occurred_at. transaction.detected
+            carries the generation its payment's next transaction.confirmed or transaction.reverted will, and comes
+            before it.
         reorg_generation:
           type: integer
           minimum: 1

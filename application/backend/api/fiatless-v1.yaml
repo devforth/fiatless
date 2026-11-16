@@ -742,7 +742,8 @@ paths:
         and never stores it. Store it before you handle the response.
 
         The same URL again answers `200` with the same endpoint and its current
-        secret, so a lost response is recoverable. The call takes no
+        secret, so a lost response is recoverable, and sets
+        `transaction_detected` when the body sends it. The call takes no
         `Idempotency-Key`, because a stored response would keep the secret.
 
         The URL must be `https`, with no credentials and no fragment. An install
@@ -964,9 +965,10 @@ paths:
         Calling it twice is safe: the second call answers `200` with the
         delivery the first one created, and sends nothing more.
 
-        Only a `failed` delivery can be replayed. A pending or delivered one
-        answers `409`, as does one whose replay was already delivered. A
-        disabled endpoint answers `409` too: register a new one instead.
+        Only a `failed` delivery can be replayed. A pending, delivered or
+        superseded one answers `409`, as does one whose replay was already
+        delivered. A disabled endpoint answers `409` too: register a new one
+        instead.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -3061,6 +3063,7 @@ components:
         - status
         - secret_version
         - disabled_reason_code
+        - transaction_detected
         - created_at
         - updated_at
       properties:
@@ -3087,6 +3090,11 @@ components:
             - type: string
               pattern: '^[a-z][a-z0-9_]{0,99}$'
             - type: 'null'
+        transaction_detected:
+          type: boolean
+          description: >-
+            Whether the endpoint receives `transaction.detected`. Every other
+            event reaches it either way.
         created_at:
           type: string
           format: date-time
@@ -3105,6 +3113,7 @@ components:
         - status
         - secret_version
         - disabled_reason_code
+        - transaction_detected
         - created_at
         - updated_at
         - secret
@@ -3132,6 +3141,11 @@ components:
             - type: string
               pattern: '^[a-z][a-z0-9_]{0,99}$'
             - type: 'null'
+        transaction_detected:
+          type: boolean
+          description: >-
+            Whether the endpoint receives `transaction.detected`. Every other
+            event reaches it either way.
         created_at:
           type: string
           format: date-time
@@ -3159,10 +3173,13 @@ components:
 
     WebhookDeliveryStatus:
       type: string
-      enum: [pending, delivering, delivered, failed]
+      enum: [pending, delivering, delivered, failed, superseded]
       description: >-
-        `delivered` and `failed` are final. `failed` is the dead-letter list:
-        those deliveries are never retried on their own.
+        `delivered`, `failed` and `superseded` are final. `failed` is the
+        dead-letter list: those deliveries are never retried on their own.
+        `superseded` is a `transaction.detected` that was never sent, because
+        its payment's `transaction.confirmed` or `transaction.reverted` came
+        first and carries its state; it is not replayed.
 
     WebhookDelivery:
       type: object
@@ -3296,6 +3313,13 @@ components:
         description:
           type: string
           maxLength: 255
+        transaction_detected:
+          type: boolean
+          description: |
+            Whether the endpoint receives `transaction.detected`, which
+            announces a payment before it confirms and never credits it. A new
+            endpoint receives it unless you send `false`. Sent again with the
+            same URL, it sets the choice; left out, it keeps it.
 
     DisableWebhookEndpointRequest:
       type: object

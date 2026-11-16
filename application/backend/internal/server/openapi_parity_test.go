@@ -249,7 +249,7 @@ func (s *registeringStore) RegisterWebhookEndpoint(
 	now := time.Now().UTC()
 	return repositories.WebhookEndpointRecord{
 		ID: uuid.MustParse("0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f"), URL: params.URL, Status: "active",
-		SecretVersion: 1, CreatedAt: now, UpdatedAt: now,
+		SecretVersion: 1, TransactionDetected: true, CreatedAt: now, UpdatedAt: now,
 	}, s.registrations == 1, nil
 }
 
@@ -283,6 +283,7 @@ JSON
   "status": "active",
   "secret_version": 1,
   "disabled_reason_code": null,
+  "transaction_detected": true,
   "created_at": "2026-09-24T09:00:01Z",
   "updated_at": "2026-09-24T09:00:01Z",
   "secret": "whsec_…"

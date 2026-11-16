@@ -4,7 +4,7 @@ Register an https URL with `registerWebhookEndpoint`, and the install POSTs a si
 
 ## What arrives
 
-Each active endpoint gets every event published after it was registered. The URL must resolve to a public address.
+Each active endpoint gets every event published after it was registered, `transaction.detected` included unless it was registered with `transaction_detected: false`. The URL must resolve to a public address. Answer `2xx` to an event type you do not handle: a later release can add one.
 
 | Field | Meaning |
 |---|---|
@@ -36,11 +36,11 @@ Store the event, then answer `2xx` within {{ facts.webhook_timeout_s }} s. Do sl
 | `410` | This delivery stops at once and is dead-lettered. Later events still arrive. |
 | Anything else, a redirect included, or no answer in time | Retried |
 
-Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state.
+Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state. A `transaction.detected` not yet sent when its payment's `transaction.confirmed` or `transaction.reverted` exists is never sent, and its delivery ends `superseded`.
 
 ## Size
 
-A payment's `transaction.confirmed` and `transaction.reverted` list in `data.wallets` every customer the payment paid, so they grow with it. Each customer paid in one asset adds about 200 bytes with a 36-character `external_id`, and up to about 1.7 KB with an `external_id` of 255 characters, since `<`, `>` and `&` arrive escaped in six bytes each; each further asset adds its amount. A payment to 16,000 customers is about 3 MB.
+A payment's `transaction.detected`, `transaction.confirmed` and `transaction.reverted` list in `data.wallets` every customer the payment paid, so they grow with it. Each customer paid in one asset adds about 200 bytes with a 36-character `external_id`, and up to about 1.7 KB with an `external_id` of 255 characters, since `<`, `>` and `&` arrive escaped in six bytes each; each further asset adds its amount. A payment to 16,000 customers is about 3 MB.
 
 Only the chain limits how many customers one payment pays: thousands for a token multi-send, about 32,000 for a Bitcoin transaction as large as a block. Accept request bodies as large as your largest payment's event. A smaller limit, such as nginx's default 1 MB, refuses every attempt at a payment to about 5,000 customers, and the event is dead-lettered.
 

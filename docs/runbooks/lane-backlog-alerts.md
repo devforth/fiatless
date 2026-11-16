@@ -3145,7 +3145,10 @@ Events were fanned out, but a delivery has waited more than 15 minutes past its
 attempt time, so integrators hear of payments and payouts late. Each event
 waits as one delivery per active endpoint, and every confirmed payment to a
 customer address queues one, whatever its amount: outsider dust fills this
-queue too. Each replica drains each endpoint on its own, 4 deliveries at a
+queue too. A payment still short of its policy at its first check queues a
+`transaction.detected` as well, except to an endpoint registered with
+`transaction_detected: false`; one its payment's outcome overtook ends
+`superseded` unsent and is neither due nor failed. Each replica drains each endpoint on its own, 4 deliveries at a
 time, and runs again at once while a run ends with work left. A delivery
 waiting out a retry, one out of attempts, and one to a disabled endpoint do not
 count.
@@ -3176,8 +3179,11 @@ SELECT endpoint.id, endpoint.url, count(*) AS due,
 - **Every endpoint is a little behind and `due` keeps growing:** more events
   than the replicas deliver. Count recent events by type
   (`SELECT event_type, count(*) FROM outbox_events WHERE occurred_at > now() -
-  interval '1 hour' GROUP BY 1`); a flood of `transaction.confirmed` is usually
-  dust. Another replica adds 4 deliveries at a time per endpoint.
+  interval '1 hour' GROUP BY 1`); a flood of `transaction.confirmed` and
+  `transaction.detected` is usually dust. Another replica adds 4 deliveries at a time per endpoint.
+  An integrator that does not show pending payments can halve a dust flood's
+  deliveries: `registerWebhookEndpoint` with the same URL and
+  `"transaction_detected": false` stops its `transaction.detected`.
 
 ### WebhookDeliveriesFailing
 
@@ -3191,4 +3197,19 @@ Replay is supported and is a first-class operation: a replayed delivery is a
 new generation of the same event, not an edit of the old one. A delivery whose
 replica stopped during its last attempt is dead-lettered with
 `last_error_code = 'delivery_lease_expired'` once its lease runs out; replay it
-like any other.
+like any other. Builds older than migration 132 put such a delivery back to
+pending, where nothing claimed it again; the upgrade to this release
+dead-letters every one they left, and each run of the lane dead-letters any an
+older replica still running beside it leaves, so they reach this alert and
+replay too:
+
+```sql
+-- Should stay empty: what is pending with no attempt left
+SELECT id, webhook_endpoint_id, outbox_event_id, last_attempt_at
+  FROM webhook_deliveries WHERE status = 'pending' AND attempt_count >= max_attempts;
+```
+
+A `superseded` delivery is no failure and the alert does not count it: a
+`transaction.detected` the lane did not send because its payment's
+`transaction.confirmed` or `transaction.reverted` came first. It is final, and
+replay refuses it.

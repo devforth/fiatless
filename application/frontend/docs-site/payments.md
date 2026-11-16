@@ -4,7 +4,19 @@ A payment is confirmed when `transaction.confirmed` arrives and `getTransaction`
 
 <StatusRail family="transaction" current="confirmed" />
 
-No event is sent before `confirmed`. A payment that is `detected` or `confirming` shows only in `getTransaction` and `listTransactions`, where `confirmations` tracks its progress. Each network's `confirmation_policy` sets when a payment counts as confirmed.
+Nothing is credited before `confirmed`. Each network's `confirmation_policy` sets when a payment counts as confirmed. Before that, a payment to one of your customer addresses sends `transaction.detected` once, and `getTransaction` and `listTransactions` show it as `detected` or `confirming`, where `confirmations` tracks its progress.
+
+## Show a pending payment
+
+`transaction.detected` says a payment is on its way, never that it arrived. It names the `wallets` and `amounts` its confirmation would credit, and its `confirmations` when it was seen: `current`, `required`, `remaining` and `progress_percent`. Show it to your customer as pending, such as "2.5 USDT on its way, 1 of 12 confirmations", and never credit, ship or release anything on it: the payment can still leave the chain. Keep the pending entry by `transaction_id`, and apply it like any other event of the payment, in the order [Credit a customer](#credit-a-customer) sets out:
+
+- `transaction.confirmed` of the same `canonicality_generation` turns the pending entry into the credit.
+- `transaction.reverted` of the same `canonicality_generation` means the payment left the chain before it confirmed: clear the pending entry. It lists no `amounts` and no `wallets`, since nothing was credited.
+- A later `transaction.detected`, at a higher `canonicality_generation`, is the same payment seen again in another block: it is pending again.
+
+`transaction.detected` is not repeated as confirmations grow; read `getTransaction` for the current count. Your install never sends a `transaction.detected` once its payment's `transaction.confirmed` or `transaction.reverted` exists: the delivery ends `superseded`. One already on its way at that moment can still reach you after the outcome, which the order above sets aside.
+
+A payment that already meets its policy at the install's first check sends no `transaction.detected`, and `transaction.confirmed` is its first event. That is every payment on Solana and XRPL, where the scanner reads only final data and the policy asks for one confirmation, and a payment found long after its block on any network. An endpoint registered with `transaction_detected: false` receives no `transaction.detected` at all.
 
 ## Handle an event
 
@@ -12,7 +24,7 @@ Store each event once by its `id`. Events can arrive twice, late and out of orde
 
 A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A later change to its amounts or customers repeats `transaction.confirmed` for the same `canonicality_generation`: a credit that posts late, such as a token listed after the payment, or a sweep whose send timed out, which your install recognises as its own only after it confirmed. On EVM, and on TRON for a payout to one of your customer addresses, a payout's transaction is announced once the payout's outcome is known: an EVM payout whose send timed out sends its first `transaction.confirmed` once your install recognises it, and one whose transfer the chain leaves short or unclear once it settles, after an operator's ruling where it needs one. A TRON payout's transaction that a reorg reported as reverted is announced again once it confirms again and the payout has settled. On Solana, XRPL and Bitcoin, a payout to one of your customer addresses is announced with that address's credit alone and is not repeated as it settles: follow such a payout by its `withdrawal.*` events. A `transaction.reverted` can arrive for a payment that was never announced as confirmed in the generation it ends, and then lists no `amounts` and no `wallets`.
 
-Sweeps and EVM payouts send these events too. On other networks, follow a payout by its `withdrawal.*` events. Only a positive entry in the `amounts` of a `transaction.confirmed` is money in.
+Sweeps and EVM payouts send these events too. On other networks, follow a payout by its `withdrawal.*` events. Only a positive entry in the `amounts` of a `transaction.confirmed` is money in; the `amounts` of a `transaction.detected` are not.
 
 ## Credit a customer
 
@@ -21,8 +33,9 @@ Sweeps and EVM payouts send these events too. On other networks, follow a payout
 Set a credit, never add to it. Keep the amount you credited per `transaction_id`, `wallet_id` and `asset_id`, and the last event you applied per `transaction_id`. Apply one event per `transaction_id` at a time, under a row lock or a conditional update on what you stored. For each event:
 
 1. Skip it unless it is newer: a higher `canonicality_generation`, or the same one with a later `occurred_at`. It then becomes the last event you applied.
-2. On `transaction.confirmed`, set each amount to the one its `wallets` lists, and to 0 where it lists none.
-3. On `transaction.reverted`, set each amount to 0.
+2. On `transaction.detected`, change no amount: show its `wallets` as pending until a newer event arrives.
+3. On `transaction.confirmed`, set each amount to the one its `wallets` lists, and to 0 where it lists none.
+4. On `transaction.reverted`, set each amount to 0.
 
 A customer's balance is the sum of their amounts. Applied this way, it ends where the chain did, whatever order the events arrive in.
 

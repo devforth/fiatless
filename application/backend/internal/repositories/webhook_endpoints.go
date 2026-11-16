@@ -35,14 +35,18 @@ type WebhookEndpointRecord struct {
 	SecretVersion      int       `gorm:"column:secret_version"`
 	Status             string    `gorm:"column:status"`
 	DisabledReasonCode *string   `gorm:"column:disabled_reason_code"`
-	CreatedAt          time.Time `gorm:"column:created_at"`
-	UpdatedAt          time.Time `gorm:"column:updated_at"`
+	// Whether the endpoint receives transaction.detected.
+	TransactionDetected bool      `gorm:"column:transaction_detected"`
+	CreatedAt           time.Time `gorm:"column:created_at"`
+	UpdatedAt           time.Time `gorm:"column:updated_at"`
 }
 
 type RegisterWebhookEndpointParams struct {
 	URL          string
 	Description  string
 	RegisteredBy string
+	// Nil keeps a registered endpoint's choice, and gives a new one transaction.detected.
+	TransactionDetected *bool
 }
 
 type WebhookEndpointListQuery struct {
@@ -84,6 +88,20 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		}
 		if existing != nil {
 			record = *existing
+			if params.TransactionDetected == nil || *params.TransactionDetected == existing.TransactionDetected {
+				return nil
+			}
+			// The same URL again sets the choice it sends.
+			if err := tx.Exec(`
+				UPDATE webhook_endpoints SET transaction_detected = ?, updated_at = clock_timestamp() WHERE id = ?
+			`, *params.TransactionDetected, existing.ID).Error; err != nil {
+				return fmt.Errorf("set the webhook endpoint's transaction.detected choice: %w", err)
+			}
+			stored, err := loadWebhookEndpoint(tx, existing.ID)
+			if err != nil {
+				return err
+			}
+			record = *stored
 			return nil
 		}
 
@@ -91,13 +109,14 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		if description != "" {
 			descriptionValue = &description
 		}
+		detected := params.TransactionDetected == nil || *params.TransactionDetected
 		endpointID := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO webhook_endpoints (
 				id, url, description, secret_version, status,
-				created_by, created_at, updated_at
-			) VALUES (?, ?, ?, 1, 'active', ?, now(), now())
-		`, endpointID, endpointURL, descriptionValue, registeredBy).Error; err != nil {
+				transaction_detected, created_by, created_at, updated_at
+			) VALUES (?, ?, ?, 1, 'active', ?, ?, now(), now())
+		`, endpointID, endpointURL, descriptionValue, detected, registeredBy).Error; err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == pgProgramLimitExceeded {
 				return fmt.Errorf("%w: a project may register at most %d active webhook endpoints: %s",
@@ -230,7 +249,7 @@ func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 }
 
 const webhookEndpointColumns = `id, url, description, secret_version,
-	status, disabled_reason_code, created_at, updated_at`
+	status, disabled_reason_code, transaction_detected, created_at, updated_at`
 
 func loadWebhookEndpoint(tx *gorm.DB, endpointID uuid.UUID) (*WebhookEndpointRecord, error) {
 	var records []WebhookEndpointRecord

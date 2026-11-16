@@ -61,7 +61,7 @@ const webhookDeliveryColumns = `delivery.id,
 
 func validWebhookDeliveryStatus(value string) bool {
 	switch value {
-	case "pending", "delivering", "delivered", "failed":
+	case "pending", "delivering", "delivered", "failed", "superseded":
 		return true
 	default:
 		return false
