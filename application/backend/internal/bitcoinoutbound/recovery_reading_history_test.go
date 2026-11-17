@@ -208,6 +208,11 @@ func TestTheRecoveryMempoolReadingWaitsForTheTreasurysHistoryWalk(t *testing.T) 
 			if status := f.recoveryStatus(t); !strings.Contains(status, named+"\n") {
 				t.Fatalf("recovery-status does not name the walk:\n%s", status)
 			}
+			var refusal *ops.RecoveryRefusal
+			if err := f.accept(t); !errors.As(err, &refusal) || !strings.Contains(refusal.Message,
+				"the treasury's history walk owes no coin (recovery-status names what it still owes)") {
+				t.Fatalf("the accept's refusal does not name the treasury's history walk: %v", err)
+			}
 			f.treasuryWalked(t)
 			if spender, err := f.readAsRuntime(t, node, nil); err != nil || spender != "" || node.asked != 3 ||
 				f.readings(t) != "1" {
