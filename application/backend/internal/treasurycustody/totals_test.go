@@ -106,6 +106,7 @@ type totalsNetwork struct {
 	rng                *rand.Rand
 	network, native    uuid.UUID
 	account, depositID uuid.UUID
+	meta               uuid.UUID
 	policyID           uuid.UUID
 	policyVersion      int64
 	mainWallet         string
@@ -114,6 +115,7 @@ type totalsNetwork struct {
 	blocks             map[int64]uuid.UUID
 	seq                int
 	countAt            int64
+	churns             int
 	gapCredited        bool
 	posted             []uuid.UUID
 	spelled            func(string) string
@@ -154,6 +156,7 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 		t.Fatalf("load the policy: %v", err)
 	}
 	metaID := uuid.New()
+	n.meta = metaID
 	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
 		metaID, mainWallet, n.network)
 	for index, address := range append([]string{mainWallet}, ours...) {
@@ -265,6 +268,34 @@ func (n *totalsNetwork) moveEvents(t *testing.T, db *gorm.DB) {
 		testutil.MustExec(t, db, `
 			UPDATE chain_events SET block_position = NULL, updated_at = now()
 			 WHERE id = (SELECT id FROM chain_events WHERE blockchain_id = ? ORDER BY random() LIMIT 1)`, n.network)
+	}
+}
+
+// Moves events in time, earlier or later: a movement's latest time follows its events either way.
+func (n *totalsNetwork) retimeEvents(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	testutil.MustExec(t, db, `
+		UPDATE chain_events SET event_time = event_time + make_interval(mins => ?), updated_at = now()
+		 WHERE id IN (SELECT id FROM chain_events WHERE blockchain_id = ? ORDER BY random() LIMIT 2)`,
+		n.rng.IntN(121)-60, n.network)
+}
+
+// A wallet of ours comes at the stranger's address, whose history it then holds from the history before, moves away and
+// back, and goes; then comes again, now over that history.
+func (n *totalsNetwork) churnWallet(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	n.churns++
+	switch n.churns % 4 {
+	case 1:
+		testutil.MustExec(t, db, `
+			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			VALUES (?, ?, ?, 1000, 'm/0/1000', now(), now())`, uuid.New(), n.stranger, n.meta)
+	case 2, 3:
+		testutil.MustExec(t, db, `
+			UPDATE wallets SET address = CASE WHEN address = ? THEN ? ELSE ? END WHERE meta_id = ? AND "index" = 1000`,
+			n.stranger, n.stranger[:len(n.stranger)-1]+"9", n.stranger, n.meta)
+	default:
+		testutil.MustExec(t, db, `DELETE FROM wallets WHERE meta_id = ? AND "index" = 1000`, n.meta)
 	}
 }
 
@@ -472,7 +503,8 @@ func (n *totalsNetwork) scalar(t *testing.T, db *gorm.DB, query string, args ...
 // Every reader agrees with the history it no longer reads at positions positions apart, and no total drifted.
 func (n *totalsNetwork) requireAgreement(t *testing.T, step string, positions int64) {
 	t.Helper()
-	for _, check := range []string{"-- Addresses whose kept custody", "-- Treasuries whose kept count"} {
+	for _, check := range []string{"-- Addresses whose kept custody", "-- Treasuries whose kept count",
+		"-- Movements whose kept row", "-- Payout landings the kept list", "-- Consolidation landings the kept list"} {
 		var drifted []map[string]any
 		if err := n.db.Raw(runbookSQL(t, check)).Scan(&drifted).Error; err != nil {
 			t.Fatalf("%s: the runbook's check: %v", step, err)
@@ -576,6 +608,8 @@ func TestEveryCustodyReaderAgreesWithTheHistoryAfterEveryWriter(t *testing.T) {
 				{"a payout settled", n.settle}, {"an adjustment", n.adjust}, {"a reversal", n.reverse},
 				{"a gap credited", n.creditGap}, {"an effect rewritten", n.rewriteEffect},
 				{"the treasury moved", n.moveTreasury},
+				{"events retimed", n.retimeEvents}, {"a wallet came, moved or went", n.churnWallet},
+				{"a wallet came, moved or went", n.churnWallet},
 			}
 			testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 				for step := range 70 {

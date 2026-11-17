@@ -227,7 +227,9 @@ func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 	newest := definitions[len(definitions)-1]
 	view := strings.Join(strings.Fields(migrationFunction(t, newest, customerPaymentsView, ";\n")), " ")
 	for _, rule := range []string{
-		"AND NOT " + strings.Join(strings.Fields(sqlfrag.OwnSpend("payment", "asset.id")), " ") + " UNION ALL",
+		"SELECT " + strings.Join(strings.Fields(sqlfrag.OwnSpend("payment", "asset.id")), " ") +
+			" AS own OFFSET 0) AS judged",
+		"AND NOT judged.own UNION ALL",
 		"SELECT moved.chain_asset_id, " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment",
 			"moved.chain_asset_id")), " ") + " AS own FROM",
 	} {

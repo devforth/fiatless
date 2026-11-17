@@ -673,8 +673,13 @@ anything. The run does not read the treasury's history. What the ledger counts
 for each treasury is kept in `treasury_posted_balances`, and what each address
 holds on chain in `chain_address_balances` (Bitcoin's recorded reading and the
 treasury page's deposits read it). The statements that post and that write
-effects and events keep both. A run reads only what moved above the reading's
-block. A run that runs out is waiting for the database:
+effects and events keep both. The payouts and consolidations that can still
+leave a reading unsettled are kept in `unsettled_payout_landings` (a payout's
+transaction that landed while the payout has no settlement posting) and
+`unlinked_sweep_landings` (a consolidation's that landed with no link); the
+statements that write transactions, intents, postings and links keep them. A
+run reads only those and what moved above the reading's block. A run that runs
+out is waiting for the database:
 
 1. Look for a transaction holding rows the run needs (the query in the section
    above) and end the one that should not be there.
@@ -736,6 +741,91 @@ SELECT blockchain_id, chain_asset_id, kept.posted AS kept, summed.posted AS post
  WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0);
 ```
 
+```sql
+-- Payout landings the kept list holds otherwise than their history
+WITH history AS (
+    SELECT intent.id, intent.withdrawal_id, landed.blockchain_id, landed.id AS chain_transaction_id
+      FROM public.signed_transaction_intents AS intent
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+     WHERE NOT EXISTS (
+           SELECT 1 FROM public.project_asset_postings AS settled
+            WHERE settled.withdrawal_id = intent.withdrawal_id AND settled.source_type = 'withdrawal_settlement')
+)
+SELECT history.id AS history_intent, kept.signed_transaction_intent_id AS kept_intent,
+       COALESCE(history.withdrawal_id, kept.withdrawal_id) AS withdrawal_id
+  FROM history FULL JOIN public.unsettled_payout_landings AS kept ON kept.signed_transaction_intent_id = history.id
+ WHERE (history.id, history.withdrawal_id, history.blockchain_id, history.chain_transaction_id)
+       IS DISTINCT FROM (kept.signed_transaction_intent_id, kept.withdrawal_id, kept.blockchain_id,
+                         kept.chain_transaction_id);
+```
+
+```sql
+-- Consolidation landings the kept list holds otherwise than their history
+WITH history AS (
+    SELECT landed.id, landed.blockchain_id
+      FROM public.evm_sweep_signed_transaction_intents AS intent
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+     WHERE NOT EXISTS (SELECT 1 FROM public.evm_sweep_transaction_links AS link
+                        WHERE link.chain_transaction_id = landed.id)
+    UNION
+    SELECT landed.id, landed.blockchain_id
+      FROM public.bitcoin_sweep_intents AS intent
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
+     WHERE NOT EXISTS (SELECT 1 FROM public.bitcoin_sweep_transaction_links AS link
+                        WHERE link.chain_transaction_id = landed.id)
+)
+SELECT history.id AS history_transaction, kept.chain_transaction_id AS kept_transaction
+  FROM history FULL JOIN public.unlinked_sweep_landings AS kept ON kept.chain_transaction_id = history.id
+ WHERE (history.id, history.blockchain_id) IS DISTINCT FROM (kept.chain_transaction_id, kept.blockchain_id);
+```
+
+The console's Payments and Transactions read each wallet's movements from
+`wallet_movements`, kept by the statements that write effects, events and
+wallets. This check lists every movement whose kept row differs from its
+effects:
+
+```sql
+-- Movements whose kept row is not the sum of their effects
+WITH summed AS (
+    SELECT ours.id AS wallet_id, effect.chain_asset_id, event.chain_transaction_id, effect.blockchain_id,
+           COALESCE(sum(effect.amount) FILTER (WHERE event.status <> 'orphaned'), 0) AS amount,
+           max(event.event_time) AS event_time, max(event.block_position) AS block_position
+      FROM public.chain_effects AS effect
+     -- Each effect's wallet of ours by its address alone, and its event by key: read from the wallets' side,
+     -- statistics that see one address holding most effects scanned every effect once per wallet; joined to the
+     -- wallets' meta, no statistics read every wallet once per effect.
+     CROSS JOIN LATERAL (
+           SELECT ours.id
+             FROM (SELECT ours.id, ours.address, ours.meta_id FROM public.wallets AS ours
+                    WHERE ours.address = effect.address OR lower(ours.address) = effect.address
+                   OFFSET 0) AS ours
+             JOIN public.wallet_meta AS meta ON meta.id = ours.meta_id
+             JOIN public.chain_runtime_identities AS runtime ON runtime.blockchain_id = meta.blockchain_id
+            WHERE meta.blockchain_id = effect.blockchain_id
+              AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(ours.address) ELSE ours.address END
+           OFFSET 0) AS ours
+     CROSS JOIN LATERAL (
+           SELECT event.chain_transaction_id, event.status, event.event_time, event.block_position
+             FROM public.chain_events AS event WHERE event.id = effect.event_id
+           OFFSET 0) AS event
+     WHERE effect.kind IN ('balance_delta', 'fee') AND event.chain_transaction_id IS NOT NULL
+     GROUP BY 1, 2, 3, 4
+)
+SELECT COALESCE(summed.wallet_id, kept.wallet_id) AS wallet_id,
+       COALESCE(summed.chain_asset_id, kept.chain_asset_id) AS chain_asset_id,
+       COALESCE(summed.chain_transaction_id, kept.chain_transaction_id) AS chain_transaction_id,
+       kept.amount::text AS kept, summed.amount::text AS effects
+  FROM summed
+  FULL JOIN public.wallet_movements AS kept
+    ON kept.wallet_id = summed.wallet_id AND kept.chain_asset_id = summed.chain_asset_id
+   AND kept.chain_transaction_id = summed.chain_transaction_id
+ WHERE (summed.wallet_id, summed.blockchain_id, summed.amount::text, summed.event_time, summed.block_position)
+       IS DISTINCT FROM (kept.wallet_id, kept.blockchain_id, kept.amount::text, kept.event_time, kept.block_position);
+```
+
 A row is a defect: save the output and report it. Then rebuild the totals from
 the history as the schema owner (the role migrations run as). It holds every
 effect, event and posting write until it commits, which takes about as long as
@@ -760,6 +850,46 @@ SELECT effect.blockchain_id, effect.chain_asset_id, effect.address, sum(effect.a
 SELECT public.recount_treasury_posted_balances(id) FROM public.blockchains;
 ALTER TABLE public.treasury_posted_balances ENABLE TRIGGER treasury_posted_balances_follow_postings;
 ALTER TABLE public.chain_address_balances ENABLE TRIGGER chain_address_balances_follow_effects;
+COMMIT;
+```
+
+A row from the landing or movement checks is rebuilt the same way, as the
+schema owner. It holds every transaction, intent, posting, link, effect, event
+and wallet write until it commits, about as long as migration 143 took:
+
+```sql
+BEGIN;
+LOCK TABLE public.evm_sweep_sessions, public.evm_sweep_signed_transaction_intents,
+           public.evm_sweep_transaction_links, public.bitcoin_sweep_intents,
+           public.bitcoin_sweep_transaction_links, public.chain_transactions, public.chain_events,
+           public.chain_effects, public.project_asset_postings, public.signed_transaction_intents,
+           public.wallet_meta, public.chain_runtime_identities, public.wallets
+    IN SHARE ROW EXCLUSIVE MODE;
+ALTER TABLE public.unsettled_payout_landings DISABLE TRIGGER unsettled_payout_landings_follow_landings;
+ALTER TABLE public.unlinked_sweep_landings DISABLE TRIGGER unlinked_sweep_landings_follow_landings;
+ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_follow_effects;
+DELETE FROM public.unsettled_payout_landings;
+DELETE FROM public.unlinked_sweep_landings;
+SELECT public.refresh_landings(ARRAY(
+    SELECT landed.id
+      FROM public.signed_transaction_intents AS intent
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+    UNION
+    SELECT landed.id
+      FROM public.evm_sweep_signed_transaction_intents AS intent
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+    UNION
+    SELECT landed.id
+      FROM public.bitcoin_sweep_intents AS intent
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid));
+DELETE FROM public.wallet_movements;
+SELECT public.recount_wallet_movements_of_wallets(ARRAY(SELECT id FROM public.wallets));
+ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_follow_effects;
+ALTER TABLE public.unlinked_sweep_landings ENABLE TRIGGER unlinked_sweep_landings_follow_landings;
+ALTER TABLE public.unsettled_payout_landings ENABLE TRIGGER unsettled_payout_landings_follow_landings;
 COMMIT;
 ```
 

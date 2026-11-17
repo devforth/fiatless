@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { createServer, type AddressInfo } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -31,6 +32,12 @@ test("a database refusal names the setting that clears it", () => {
     cause("28P01", password) + "the database refused fiatless_admin's password: correct it in DATABASE_URL.",
   );
   assert.equal(
+    refused("08P01", "unsupported startup parameter: options"),
+    cause("08P01", "unsupported startup parameter: options") +
+      "a pooler before the database refuses the options parameter the console turns JIT off with: let it pass or " +
+      "ignore it (PgBouncer: ignore_startup_parameters = options), or point DATABASE_URL at PostgreSQL.",
+  );
+  assert.equal(
     refused("ECONNREFUSED", "connect ECONNREFUSED 127.0.0.1:1"),
     cause("ECONNREFUSED", "connect ECONNREFUSED 127.0.0.1:1") +
       "check DATABASE_URL's host, port and database name, and that the database is up and admits the console.",
@@ -59,6 +66,46 @@ test("the console checks its database before AdminForth discovers it", () => {
   assert.match(
     started.stderr,
     /AdminForth startup failed: the console cannot use the database DATABASE_URL names \(ECONNREFUSED: connect ECONNREFUSED 127\.0\.0\.1:1\): check DATABASE_URL's host/,
+  );
+  assert.equal(output.includes("do-not-print-this"), false, output);
+});
+
+// As a pooler that knows no startup options answers: the console's first connection carries jit=off and is refused.
+test("the console's sessions ask for JIT off at connection start, and a refusal of it is named", async (t) => {
+  const startups: string[] = [];
+  const pooler = createServer((socket) => {
+    socket.once("data", (startup) => {
+      startups.push(startup.toString("latin1"));
+      const fields = Buffer.from("SFATAL\0C08P01\0Munsupported startup parameter: options\0\0", "latin1");
+      const length = Buffer.alloc(4);
+      length.writeInt32BE(fields.length + 4);
+      socket.end(Buffer.concat([Buffer.from("E"), length, fields]));
+    });
+  });
+  await new Promise<void>((resolve) => pooler.listen(0, "127.0.0.1", resolve));
+  t.after(() => pooler.close());
+  const consoleDir = path.dirname(fileURLToPath(import.meta.url));
+  const child = spawn(path.join(consoleDir, "node_modules", ".bin", "tsx"), ["index.ts"], {
+    cwd: consoleDir,
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      TMPDIR: process.env.TMPDIR,
+      NODE_ENV: "production",
+      MODE: "testnet",
+      DATABASE_URL: `postgresql://fiatless_admin:do-not-print-this@127.0.0.1:${(pooler.address() as AddressInfo).port}/fiatless`,
+      ADMINFORTH_SECRET: randomBytes(32).toString("hex"),
+    },
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  assert.equal(status, 1, output);
+  assert.ok(startups.length > 0 && startups.every((startup) => startup.includes("options\0-c jit=off\0")), output);
+  assert.match(
+    output,
+    /AdminForth startup failed: the console cannot use the database DATABASE_URL names \(08P01: unsupported startup parameter: options\): a pooler before the database refuses the options parameter/,
   );
   assert.equal(output.includes("do-not-print-this"), false, output);
 });

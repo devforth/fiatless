@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { EXAMPLE_SESSION_SECRET, readAdminRuntimeConfig } from "./runtimeAdmission.js";
+import { EXAMPLE_SESSION_SECRET, readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 
 const VALID_TESTNET_URL =
   "postgresql://fiatless_admin:secret@database.example/fiatless";
@@ -202,4 +202,18 @@ test("a database CA bundle named by sslrootcert must be one readable PEM file", 
       return true;
     });
   }
+});
+
+// node-postgres sends options at connection start; a console read on stale statistics spent 1.5 s compiling.
+test("every console session asks the server to run without JIT, keeping the URL's own settings", async () => {
+  const { admin } = await import("./index.js");
+  assert.equal(new URL(admin.config.dataSources[0].url).searchParams.get("options"), "-c jit=off");
+  const given = `${VALID_MAINNET_URL}&sslrootcert=%2Frun%2Fca.pem&options=-c%20statement_timeout%3D5s`;
+  const sent = new URL(withoutJit(given));
+  assert.equal(sent.searchParams.get("options"), "-c statement_timeout=5s -c jit=off");
+  assert.deepEqual(
+    [sent.username, sent.password, sent.host, sent.pathname, sent.searchParams.get("sslmode"),
+      sent.searchParams.get("sslrootcert")],
+    ["fiatless_admin", "secret", "database.example", "/fiatless", "verify-full", "/run/ca.pem"],
+  );
 });

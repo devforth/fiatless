@@ -26,6 +26,16 @@ var totalsTriggers = []string{
 	"evm_sweep_items_settle_changed_deposit_credits", "evm_sweep_leg_executions_settle_deposit_credits",
 	"evm_sweep_leg_executions_settle_changed_deposit_credits", "chain_sweep_policies_owe_deposit_credits",
 	"chain_sweep_policies_owe_moved_deposit_credits",
+	// Migration 143's kept movements and landings.
+	"chain_effects_count_wallet_movements", "chain_effects_recount_deleted_wallet_movements",
+	"chain_effects_recount_moved_wallet_movement", "chain_events_recount_wallet_movements",
+	"wallets_count_wallet_movements", "wallets_forget_wallet_movements", "wallets_recount_moved_wallet_movements",
+	"wallet_meta_recount_wallet_movements",
+	"chain_runtime_identities_recount_wallet_movements", "chain_runtime_identities_recount_moved_wallet_movements",
+	"chain_transactions_queue_landings", "chain_transactions_requeue_landings", "chain_transactions_forget_landings",
+	"signed_transaction_intents_queue_landings", "evm_sweep_signed_transaction_intents_queue_landings",
+	"bitcoin_sweep_intents_queue_landings", "project_asset_postings_settle_landings",
+	"evm_sweep_transaction_links_settle_landings", "bitcoin_sweep_transaction_links_settle_landings",
 }
 
 // Every table the checks below read, the kept totals first.
@@ -33,6 +43,28 @@ var custodyTotalsTables = []string{
 	"chain_address_balances", "treasury_posted_balances", "unswept_deposit_credits", "chain_effects", "chain_events",
 	"chain_transactions", "project_asset_postings", "deposit_gap_incidents", "wallet_meta", "chain_runtime_identities",
 	"deposit_wallets", "chain_sweep_policies", "evm_sweep_items", "evm_sweep_leg_executions",
+}
+
+// Migration 143's runbook checks, each with the tables it reads: one a test renamed or never migrated skips only it.
+var keptRowChecks = []struct {
+	marker string
+	tables []string
+}{
+	{"-- Payout landings the kept list", []string{"unsettled_payout_landings", "signed_transaction_intents",
+		"chain_transactions", "project_asset_postings"}},
+	{"-- Consolidation landings the kept list", []string{"unlinked_sweep_landings",
+		"evm_sweep_signed_transaction_intents", "evm_sweep_transaction_links", "bitcoin_sweep_intents",
+		"bitcoin_sweep_transaction_links", "chain_transactions"}},
+	{"-- Movements whose kept row", []string{"wallet_movements", "wallets", "wallet_meta", "chain_runtime_identities",
+		"chain_effects", "chain_events", "chain_transactions"}},
+}
+
+func tablesPresent(ctx context.Context, db *gorm.DB, tables []string) (bool, error) {
+	var present bool
+	err := db.WithContext(ctx).Raw(`
+		SELECT bool_and(to_regclass('public.' || name) IS NOT NULL) FROM unnest(?::text[]) AS name`,
+		"{"+strings.Join(tables, ",")+"}").Scan(&present).Error
+	return present, err
 }
 
 func enableTotalsTriggers(tx *gorm.DB, table string) error {
@@ -93,15 +125,37 @@ SELECT credit.id
 // Runs after every DB test: every address's and treasury's kept total is the sum of its history (the runbook's checks),
 // and every credit the unswept gauge owed from history is one it reads. A credit a sweep's planning could not see while
 // its confirmation was still writing may stay owed after that sweep's verdict, so only that direction is exact.
+// Migration 143's landings and movements are each exactly their history.
 func CheckCustodyTotals(tb testing.TB, db *gorm.DB) {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	for _, check := range keptRowChecks {
+		present, err := tablesPresent(ctx, db, check.tables)
+		if err != nil {
+			tb.Errorf("kept rows check: %v", err)
+			return
+		}
+		if !present {
+			continue
+		}
+		query, err := custodyTotalsCheck(check.marker)
+		if err != nil {
+			tb.Errorf("kept rows check: %v", err)
+			return
+		}
+		var drifted []map[string]any
+		if err := db.WithContext(ctx).Raw(query).Scan(&drifted).Error; err != nil {
+			tb.Errorf("kept rows check %q: %v", check.marker, err)
+			return
+		}
+		for _, row := range drifted {
+			tb.Errorf("a kept row is not its history (%s): %v", strings.TrimPrefix(check.marker, "-- "), row)
+		}
+	}
 	// A database migrated short of 138, or one a test renamed a table of, holds nothing these checks can read.
-	var present bool
-	if err := db.WithContext(ctx).Raw(`
-		SELECT bool_and(to_regclass('public.' || name) IS NOT NULL) FROM unnest(?::text[]) AS name`,
-		"{"+strings.Join(custodyTotalsTables, ",")+"}").Scan(&present).Error; err != nil {
+	present, err := tablesPresent(ctx, db, custodyTotalsTables)
+	if err != nil {
 		tb.Errorf("custody totals check: %v", err)
 		return
 	}

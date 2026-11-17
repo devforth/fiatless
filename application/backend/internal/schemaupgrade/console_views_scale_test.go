@@ -67,7 +67,7 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 	// 2.2 million rows: a server of its own on disk, never a server's memory.
 	testutil.StartOwnDiskPostgres(t)
 	const customers, airdrops, history = 10000, 20, 1000000
-	f, payment, deposit := seedAirdrops(t, customers, airdrops, history)
+	f, payment, pending, deposit := seedAirdrops(t, customers, airdrops, history)
 
 	// Judging one more payment reads a wallet per address it asks about: estimated as hundreds of assets, the planner
 	// hashed every wallet of the install once per payment.
@@ -90,7 +90,8 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 		if state.sql != "" {
 			mustExec(t, f.db, state.sql)
 		}
-		listsInsideTheirWaits(t, f, state.label, payment, deposit, customers*airdrops, customers*airdrops, 2*airdrops)
+		listsInsideTheirWaits(t, f, state.label, payment, pending, deposit, customers*airdrops, customers*airdrops,
+			2*airdrops)
 		if t.Failed() {
 			// Each further state would wait out every cut read again.
 			t.FailNow()
@@ -101,8 +102,9 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 const airdropStranger = "TConsoleScaleStranger0000000000001"
 
 // Airdrops settled and as many pending, of a transfer to each of the same customers, and the asset's history at the
-// stranger's address, on statistics analyzed with the customers only. Returns the first airdrop and the first customer.
-func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixture, uuid.UUID, uuid.UUID) {
+// stranger's address, on statistics analyzed with the customers only. Returns the first airdrop, the first pending one
+// and the first customer.
+func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixture, uuid.UUID, uuid.UUID, uuid.UUID) {
 	t.Helper()
 	const stranger = airdropStranger
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleScaleTreasury0000000000001", "TConsoleScaleDeposit00000000000001")
@@ -133,14 +135,17 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 		"chain_events", "chain_transactions", "own_spend_verdicts", "project_chain_transaction_roles"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
-	var payment uuid.UUID
+	var payment, pending uuid.UUID
 	for index := range 2 * airdrops {
 		settled := index < airdrops
 		state := map[bool]string{true: "confirmed", false: "detected"}[settled]
 		seeded := f.effect(t, state, "canonical", map[bool]string{true: "confirmed", false: "provisional"}[settled],
 			"balance_delta", stranger, "-1")
-		if index == 0 {
+		switch index {
+		case 0:
 			payment = seeded.transactionID
+		case airdrops:
+			pending = seeded.transactionID
 		}
 		mustExec(t, f.db, `UPDATE chain_transactions SET sender_address = ? WHERE id = ?`, stranger,
 			seeded.transactionID)
@@ -222,7 +227,7 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 		Row().Scan(&deposit); err != nil {
 		t.Fatal(err)
 	}
-	return f, payment, deposit
+	return f, payment, pending, deposit
 }
 
 // A console read: the SQL the console sends, its arguments, and the rows it must return (-1: any).
@@ -236,7 +241,8 @@ type consoleRead struct {
 // Every console list and count over the payment, movement and balance views, as the console's role, and the merchant
 // API's transaction lists, inside their waits; no console read reads the asset's history at the stranger's address.
 func listsInsideTheirWaits(
-	t *testing.T, f *paymentFixture, label string, payment, deposit uuid.UUID, settled, pending, transactions int,
+	t *testing.T, f *paymentFixture, label string, payment, pendingPayment, deposit uuid.UUID,
+	settled, pending, transactions int,
 ) {
 	t.Helper()
 	var wallet uuid.UUID
@@ -244,6 +250,17 @@ func listsInsideTheirWaits(
 		t.Fatal(err)
 	}
 	network, row := f.blockchainID, wallet.String()+":"+f.assetID.String()+":"+payment.String()
+	pendingRow := wallet.String() + ":" + f.assetID.String() + ":" + pendingPayment.String()
+	// One airdrop's transfers: what a read of one payment or one transaction may read, its effects about four times
+	// (a pending payment's verdict and amounts are asked of them).
+	airdrop := int64(settled / (transactions / 2))
+	// For each read by key, the most effects and kept movements it may read: what its key names, never the network's
+	// movements or history (migration 143).
+	bounds := map[string][2]int64{
+		"a payment": {0, 1}, "a pending payment": {4 * 2 * airdrop, 2 * airdrop},
+		"a transaction's movements count": {0, 2 * airdrop}, "a transaction's movements": {0, 2 * airdrop},
+		"a movement": {0, 1}, "a treasury incident's symbol": {0, 1},
+	}
 	paymentColumns := `"id", "event_time", "customer", "amount", "symbol", "blockchain_id", "state", "sender_address",
 		"deposit_address", "tx_hash", "current_confirmation_count", "required_confirmation_count",
 		"remaining_confirmation_count", "progress_percent", "confirmation_mode", "current_phase", "target_phase",
@@ -266,7 +283,11 @@ func listsInsideTheirWaits(
 			WHERE "deposit_wallet_id" = ? AND "blockchain_id" IN (?) ORDER BY "event_time" desc LIMIT 20 OFFSET 0`,
 			[]any{deposit, network}, 20},
 		{"a payment", `SELECT ` + paymentColumns + ` FROM "customer_payments" WHERE "id" = ? AND "blockchain_id" IN (?)
-			LIMIT 1 OFFSET 0`, []any{row, network}, 1},
+			AND "chain_asset_id" = ? AND "chain_transaction_id" = ? LIMIT 1 OFFSET 0`,
+			[]any{row, network, f.assetID, payment}, 1},
+		{"a pending payment", `SELECT ` + paymentColumns + ` FROM "customer_payments" WHERE "id" = ?
+			AND "blockchain_id" IN (?) AND "chain_asset_id" = ? AND "chain_transaction_id" = ? LIMIT 1 OFFSET 0`,
+			[]any{pendingRow, network, f.assetID, pendingPayment}, 1},
 		{"pending payments count", `SELECT COUNT(*) FROM "customer_payments" WHERE "state" IN ('detected', 'confirming')
 			AND "blockchain_id" IN (?)`, []any{network}, 1},
 		{"payments by asset", `SELECT COUNT(*) FROM "customer_payments" WHERE "symbol" ILIKE ? AND "blockchain_id" IN (?)`,
@@ -338,11 +359,15 @@ func listsInsideTheirWaits(
 		}
 	}()
 	for _, read := range reads {
-		var effects int64
+		var effects, movements int64
 		started := time.Now()
 		count := 0
 		err := console.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec(`SET LOCAL statement_timeout = '60s'`).Error; err != nil {
+				return err
+			}
+			// As the console's sessions run (admin-app runtimeAdmission.ts withoutJit).
+			if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
 				return err
 			}
 			var plan string
@@ -352,7 +377,7 @@ func listsInsideTheirWaits(
 			if wide := wholeAssetReads(t, plan); wide != "" {
 				t.Errorf("%s: %s reads the asset's effects %s, its whole history:\n%s", label, read.name, wide, plan)
 			}
-			before := effectReads(t, tx)
+			before, movementsBefore := effectReads(t, tx), tableReads(t, tx, "wallet_movements")
 			rows, err := tx.Raw(read.sql, read.args...).Rows()
 			if err != nil {
 				return err
@@ -363,16 +388,19 @@ func listsInsideTheirWaits(
 			if err := rows.Close(); err != nil {
 				return err
 			}
-			effects = effectReads(t, tx) - before
+			effects, movements = effectReads(t, tx)-before, tableReads(t, tx, "wallet_movements")-movementsBefore
 			return nil
 		})
-		t.Logf("%s: %s took %s, %d rows, reading %d effects", label, read.name, time.Since(started).Round(time.Millisecond),
-			count, effects)
+		t.Logf("%s: %s took %s, %d rows, reading %d effects and %d movements", label, read.name,
+			time.Since(started).Round(time.Millisecond), count, effects, movements)
 		switch {
 		case err != nil:
 			t.Errorf("%s: %s: %v", label, read.name, err)
 		case read.rows >= 0 && count != read.rows:
 			t.Errorf("%s: %s returned %d rows, want %d", label, read.name, count, read.rows)
+		case bounds[read.name] != [2]int64{} && (effects > bounds[read.name][0] || movements > bounds[read.name][1]):
+			t.Errorf("%s: %s read %d effects and %d movements, past the %d and %d its key names", label, read.name,
+				effects, movements, bounds[read.name][0], bounds[read.name][1])
 		}
 	}
 

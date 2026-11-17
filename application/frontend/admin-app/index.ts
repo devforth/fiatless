@@ -51,7 +51,7 @@ import {
   describeGeneratedCredential,
   generateBootstrapPassword,
 } from "./bootstrapAdmin.js";
-import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
+import { readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 import { checkDatabase } from "./databasePreflight.js";
 import {
   catalogInputFromConfig,
@@ -343,7 +343,7 @@ export const admin = new AdminForth({
   dataSources: [
     {
       id: "maindb",
-      url: runtimeConfig.databaseUrl,
+      url: withoutJit(runtimeConfig.databaseUrl),
     },
   ],
   resources: consoleResources,
@@ -379,7 +379,7 @@ async function startAdminApp(): Promise<void> {
 
   const port = 3500;
 
-  await checkDatabase(runtimeConfig.databaseUrl);
+  await checkDatabase(withoutJit(runtimeConfig.databaseUrl));
   await admin.discoverDatabases();
 
   // Roles first: the bootstrap account's role is a foreign key. Seeded roles are created only if absent, never

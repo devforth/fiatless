@@ -123,6 +123,13 @@ export function readAdminRuntimeConfig(
   return { databaseUrl, mode };
 }
 
+// Every console session runs without JIT: on stale statistics it compiled a view's every branch for a 1 ms read.
+export function withoutJit(databaseUrl: string): string {
+  const url = new URL(databaseUrl);
+  url.searchParams.set("options", [url.searchParams.get("options"), "-c jit=off"].filter(Boolean).join(" "));
+  return url.toString();
+}
+
 // node-postgres reads only a lowercase sslrootcert, the last one given, and quotes no setting when it cannot.
 function assertDatabaseCA(rootCerts: [string, string][]): void {
   if (rootCerts.length !== 1 || rootCerts[0][0] !== "sslrootcert") {

@@ -98,6 +98,10 @@ In summary:
   on many managed services, put the CA bundle in each secrets directory and name
   it: `DATABASE_SSLROOTCERT` for the api, `sslrootcert=` in the console's and
   the migration job's URLs. Without it `verify-full` refuses the database.
+  The console asks for JIT off when it connects (startup option
+  `-c jit=off`): a pooler between it and the database must pass or ignore that
+  option (PgBouncer: `ignore_startup_parameters = options`), or the console
+  stops at start and names it.
   Keep autovacuum on: the write, confirmation and incident paths plan on its
   statistics, so after provisioning thousands of deposit addresses at once run
   `ANALYZE wallets, wallet_meta, deposit_wallets`. PostgreSQL's default lock
@@ -410,6 +414,31 @@ job. A job that fails or is stopped while it builds leaves the stream at `142`
 and dirty, and an unusable index of that name behind. Drop it as the schema
 owner: `DROP INDEX CONCURRENTLY public.idx_signed_transaction_intents_tx_hash;`
 then set the stream back to `141` (`force 141`) and run the job again.
+
+Migration 143 (`143_the_console_and_the_custody_evaluation_read_kept_rows_by_key`)
+sums every wallet's movements per asset and transaction from the history into
+`wallet_movements`, lists the payouts and consolidations that landed and are not
+yet settled or linked, installs the triggers that keep both from then on, and
+replaces the console's `wallet_transactions` and `customer_payments` views to
+read them, all in one transaction. From its start until it commits, every write
+to the chain transactions, events and effects, the postings, the payouts' and
+consolidations' signed transactions and links, the wallets, their meta and the
+runtime identities waits: the scanners, confirmations, payouts, sweeps and
+allocations. Reads go on. It takes about as long as reading every effect at an
+address of ours once: on a test server about 20 s per 1,000,000 of them
+(measured at 230,000), and under a second per 1,000,000 signed payouts (0.7 s
+measured at 1,000,002); the writes wait that long. Count the effects before the job:
+`SELECT count(*) FROM chain_effects WHERE wallet_id IS NOT NULL;` is a lower
+bound. Stop the `api` before step 4 (`docker compose --env-file
+/path/to/operator.env -f compose.yml stop api`), then run steps 4 and 5. A write
+in flight can make the job a deadlock's victim (`deadlock detected`, SQLSTATE
+40P01); then nothing of it applied: only the stream is wrong, `143` and dirty:
+set it back to `142` as [A refused rollback](#a-refused-rollback) shows
+(`force 142`) and run the job again. Old binaries keep working on the new
+schema, because they read the history. After it,
+`docs/runbooks/lane-backlog-alerts.md` (**A custody evaluation run cut by its
+deadline**) lists the checks that compare the kept rows with the history, and
+their repair.
 
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every

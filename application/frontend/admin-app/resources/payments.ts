@@ -1,11 +1,33 @@
-import { AdminForthDataTypes } from "adminforth";
-import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
+import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
+import type {
+  AdminForthResourceInput,
+  AfterDataSourceResponseFunction,
+  BeforeDataSourceRequestFunction,
+} from "adminforth";
 
+import { isUuid } from "../api/fiatless.js";
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { sensitiveColumn } from "../permissions.js";
 import { annotateNetworks, filterByNetworkMode } from "./networkFence.js";
 
 // public.customer_payments: money a customer sent to their deposit address. Read-only for the console's DB role.
+
+// A payment's id is wallet:asset:transaction. Its asset and transaction named too, the view reads that one pending
+// payment by key instead of every pending payment of the network.
+export const narrowToPayment: BeforeDataSourceRequestFunction = async ({ query }) => {
+  const filters: Array<{ field?: unknown; operator?: unknown; value?: unknown }> = Array.isArray(query?.filters)
+    ? query.filters
+    : [];
+  const id = filters.find((filter) => filter?.field === "id" && filter?.operator === AdminForthFilterOperators.EQ);
+  const parts = typeof id?.value === "string" ? id.value.split(":") : [];
+  if (parts.length === 3 && parts.every(isUuid)) {
+    filters.push(
+      { field: "chain_asset_id", operator: AdminForthFilterOperators.EQ, value: parts[1] },
+      { field: "chain_transaction_id", operator: AdminForthFilterOperators.EQ, value: parts[2] },
+    );
+  }
+  return { ok: true };
+};
 
 const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
@@ -37,7 +59,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       afterDatasourceResponse: annotate,
     },
     show: {
-      beforeDatasourceRequest: filterByNetworkMode(mode, "Payments are unavailable"),
+      beforeDatasourceRequest: [filterByNetworkMode(mode, "Payments are unavailable"), narrowToPayment],
       afterDatasourceResponse: annotate,
     },
   },

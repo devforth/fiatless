@@ -141,22 +141,25 @@ func unsettled(
 		return ReasonReadingOrphaned, nil
 	}
 
-	// A landed payout is settled once it posted; a protocol failure posts only a fee, and a free one nothing.
+	// A landed payout is settled once it posted; a protocol failure posts only a fee, and a free one nothing. Only
+	// landings with no settlement posting are read (migration 143 keeps them), each by key alone (OFFSET 0).
 	var payouts struct {
 		Failed    bool `gorm:"column:failed"`
 		Unsettled bool `gorm:"column:unsettled"`
 	}
 	if err := tx.Raw(`
 		SELECT COALESCE(bool_or(withdrawal.status = 'failed'), FALSE) AS failed, count(*) > 0 AS unsettled
-		  FROM signed_transaction_intents AS intent
-		  JOIN withdrawals AS withdrawal ON withdrawal.id = intent.withdrawal_id
-		  JOIN chain_transactions AS landed
-		    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-		 WHERE intent.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
+		  FROM unsettled_payout_landings AS waiting
+		 CROSS JOIN LATERAL (
+		       SELECT landed.state, landed.inclusion_position FROM chain_transactions AS landed
+		        WHERE landed.id = waiting.chain_transaction_id
+		       OFFSET 0) AS landed
+		 CROSS JOIN LATERAL (
+		       SELECT withdrawal.status, withdrawal.failure_code, withdrawal.chain_asset_id FROM withdrawals AS withdrawal
+		        WHERE withdrawal.id = waiting.withdrawal_id
+		       OFFSET 0) AS withdrawal
+		 WHERE waiting.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
 		   AND (withdrawal.chain_asset_id = ? OR ?)
-		   AND NOT EXISTS (
-		       SELECT 1 FROM project_asset_postings AS settled
-		        WHERE settled.withdrawal_id = withdrawal.id AND settled.source_type = 'withdrawal_settlement')
 		   AND NOT (withdrawal.status = 'failed' AND withdrawal.failure_code = 'protocol_execution_failed')`,
 		blockchainID, position, assetID, t.Native).Scan(&payouts).Error; err != nil {
 		return "", fmt.Errorf("check the payouts landed at the reading: %w", err)
@@ -165,7 +168,9 @@ func unsettled(
 		return ReasonPayoutLandedAfterFailure, nil
 	}
 
-	// A consolidation that landed is posted only once its lane links it; a lane that gave up on it never will.
+	// A consolidation that landed is posted only once its lane links it; a lane that gave up on it never will (a Bitcoin
+	// run that gave up still links its version once the ingester records the spend). Only landings with no link are
+	// read (migration 143 keeps them); a leg is stuck only while its own landing waits for its link.
 	var sweeps struct {
 		Stuck    bool `gorm:"column:stuck"`
 		Unlinked bool `gorm:"column:unlinked"`
@@ -173,31 +178,33 @@ func unsettled(
 	if err := tx.Raw(`
 		SELECT COALESCE(bool_or(own.stuck), FALSE) AS stuck, count(*) > 0 AS unlinked
 		  FROM (
-		      SELECT leg.status IN ('reconciliation_required', 'operator_attention', 'failed', 'cancelled') AS stuck,
-		             landed.id
-		        FROM evm_sweep_signed_transaction_intents AS intent
-		        JOIN evm_sweep_leg_executions AS leg ON leg.id = intent.evm_sweep_leg_execution_id
-		        JOIN chain_transactions AS landed
-		          ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-		       WHERE intent.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
-		         AND NOT EXISTS (
-		             SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
-		      UNION ALL
-		      -- A Bitcoin run that gave up still links its version once the ingester records the spend.
-		      SELECT FALSE, landed.id
-		        FROM bitcoin_sweep_intents AS intent
-		        JOIN chain_transactions AS landed
-		          ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
-		       WHERE intent.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
-		         AND NOT EXISTS (
-		             SELECT 1 FROM bitcoin_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
+		      SELECT COALESCE(leg.stuck, FALSE) AS stuck, landed.id
+		        FROM unlinked_sweep_landings AS waiting
+		       CROSS JOIN LATERAL (
+		             SELECT landed.id, landed.tx_hash, landed.state, landed.inclusion_position
+		               FROM chain_transactions AS landed WHERE landed.id = waiting.chain_transaction_id
+		             OFFSET 0) AS landed
+		        LEFT JOIN LATERAL (
+		             SELECT bool_or(leg.status IN ('reconciliation_required', 'operator_attention', 'failed',
+		                                           'cancelled')) AS stuck
+		               FROM evm_sweep_signed_transaction_intents AS intent
+		               JOIN evm_sweep_leg_executions AS leg ON leg.id = intent.evm_sweep_leg_execution_id
+		              WHERE intent.blockchain_id = waiting.blockchain_id AND intent.tx_hash = landed.tx_hash
+		                AND NOT EXISTS (
+		                    SELECT 1 FROM evm_sweep_transaction_links AS link
+		                     WHERE link.chain_transaction_id = landed.id)) AS leg ON TRUE
+		       WHERE waiting.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
 		  ) AS own
 		 WHERE EXISTS (
 		     SELECT 1
-		       FROM chain_events AS event
-		       JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-		      WHERE event.chain_transaction_id = own.id AND effect.chain_asset_id = ? AND effect.address = ?)`,
-		blockchainID, position, blockchainID, position, assetID, t.Treasury).Scan(&sweeps).Error; err != nil {
+		       FROM (SELECT event.id, event.blockchain_id FROM chain_events AS event
+		              WHERE event.chain_transaction_id = own.id OFFSET 0) AS event
+		      CROSS JOIN LATERAL (
+		            SELECT effect.blockchain_id, effect.chain_asset_id, effect.address FROM chain_effects AS effect
+		             WHERE effect.event_id = event.id
+		            OFFSET 0) AS effect
+		      WHERE effect.blockchain_id = event.blockchain_id AND effect.chain_asset_id = ? AND effect.address = ?)`,
+		blockchainID, position, assetID, t.Treasury).Scan(&sweeps).Error; err != nil {
 		return "", fmt.Errorf("check the consolidations landed at the reading: %w", err)
 	}
 	if sweeps.Stuck {

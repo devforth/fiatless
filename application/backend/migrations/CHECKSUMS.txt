@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 142 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 143 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 143.
+# NEXT repair starts at version 144.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -175,6 +175,8 @@ efa0094b2bcf4e7153f99686d4d3e524e24741e7a1c8c9110267ad1347406e15  13_market_rate
 f84f94b8874738747808ca71a42c211b06752baf3888cfff9f41ea08d7007c6e  141_a_payouts_announcement_waits_in_the_late_work_queue.up.sql
 51715542d61d6eb10f58b24e4685fc2a7a4c30275faf4c7b9679f99c9560819c  142_a_payouts_signed_transaction_is_found_by_its_hash.down.sql
 c22a3d5bb425d31e1b8f7c05843aaba625b933b43d7074c49afe6822025126e7  142_a_payouts_signed_transaction_is_found_by_its_hash.up.sql
+bbf7bf8525a1fddfcb374eda28ac4630460ef4e07f13eba7d1e3833b5b183f2d  143_the_console_and_the_custody_evaluation_read_kept_rows_by_key.down.sql
+c68f1c78cefa9c42836cc9cf90290b68af20fee68cd3518c166229cc48a9dcaa  143_the_console_and_the_custody_evaluation_read_kept_rows_by_key.up.sql
 36d2084ae312912775c2dd1bf0c3622f11b67065e6368c596bb2a41b3586aea5  14_market_rate_sources_record_their_suspension.down.sql
 ebbfbf12078efa287a27dbba629d7616b8430dcbe610245dc9e6b76182300eeb  14_market_rate_sources_record_their_suspension.up.sql
 9247a10efa50613b7c54350989acf7528938615ccc8deaccb3f56acfc11ed631  15_wallet_balances_carry_their_coin_code.down.sql
