@@ -45,6 +45,13 @@ func (b *traceBackoff) unsettled() bool {
 	return b.unanswered
 }
 
+// As after the step's own failed trace: until its next trace answers.
+func (b *traceBackoff) leaveToTheStep() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unanswered = true
+}
+
 func (b *traceBackoff) heldFor(hash common.Hash, now time.Time) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

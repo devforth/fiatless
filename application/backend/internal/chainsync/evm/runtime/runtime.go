@@ -525,6 +525,21 @@ func (b *Bundle) nameCutRun(ctx context.Context, blockchainID uuid.UUID, run tim
 	return nil
 }
 
+// The status spelled out, so even a generic plan reads uq_chain_blocks_canonical_position. Bounds from scalar
+// subqueries, never a joined checkpoint (PG-126): those PostgreSQL prices at a ninth of the network's blocks and scans
+// them all.
+func untraceablePassesQuery(blockchainID uuid.UUID) (string, []any) {
+	return `
+		SELECT (block.metadata->?)::text AS pass, (block.metadata->?)::text AS run
+		  FROM chain_blocks AS block
+		 WHERE block.blockchain_id = ? AND block.status = 'canonical' AND block.metadata->? IS NOT NULL
+		   AND block.position >= (SELECT next_position - ? FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?)
+		   AND block.position < (SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?)
+		 ORDER BY block.position`,
+		[]any{chainevm.UntraceablePassKey, chainevm.UntraceableRunKey, blockchainID, chainevm.UntraceablePassKey,
+			chainevm.MaximumUntraceableRun, blockchainID, chainevm.Stream, blockchainID, chainevm.Stream}
+}
+
 // The passes fiatless evm-untraceable-pass left on the blocks a run's length behind the scanner's next, each on the
 // block before the first it passes; a pass is read only for the block whose hash it names.
 func untraceablePasses(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) ([]*chainevm.UntraceablePass, error) {
@@ -532,17 +547,8 @@ func untraceablePasses(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID)
 		Pass string  `gorm:"column:pass"`
 		Run  *string `gorm:"column:run"`
 	}
-	// The status spelled out, so even a generic plan reads uq_chain_blocks_canonical_position.
-	if err := db.WithContext(ctx).Raw(`
-		SELECT (block.metadata->?)::text AS pass, (block.metadata->?)::text AS run
-		  FROM chain_sync_checkpoints AS checkpoint
-		  JOIN chain_blocks AS block ON block.blockchain_id = checkpoint.blockchain_id AND block.status = 'canonical'
-		   AND block.position >= checkpoint.next_position - ? AND block.position < checkpoint.next_position
-		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ? AND block.metadata->? IS NOT NULL
-		 ORDER BY block.position`,
-		chainevm.UntraceablePassKey, chainevm.UntraceableRunKey, chainevm.MaximumUntraceableRun, blockchainID,
-		chainevm.Stream, chainevm.UntraceablePassKey).
-		Scan(&stored).Error; err != nil {
+	query, args := untraceablePassesQuery(blockchainID)
+	if err := db.WithContext(ctx).Raw(query, args...).Scan(&stored).Error; err != nil {
 		return nil, fmt.Errorf("read the untraceable passes behind the scanner's next block: %w", err)
 	}
 	var passes []*chainevm.UntraceablePass

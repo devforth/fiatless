@@ -578,8 +578,9 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 	}
 	soon, stop := context.WithTimeout(ctx, time.Second)
 	defer stop()
-	if _, err := limited.SolidifiedHead(soon); err == nil || !strings.Contains(err.Error(), "rate limit") {
-		t.Fatalf("a second call inside the 2 s interval = %v, want the limiter to refuse it", err)
+	// Held to its deadline, never sent: the limiter reserves, as the HTTP clients' does (httpclient.AwaitToken).
+	if _, err := limited.SolidifiedHead(soon); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a second call inside the 2 s interval = %v, want the limiter to hold it to its deadline", err)
 	}
 }
 

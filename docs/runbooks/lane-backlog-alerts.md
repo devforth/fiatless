@@ -365,7 +365,17 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
    Raise it within the provider's limit and recreate the `api` as above;
-   section 5A of the same runbook gives the rate each network needs.
+   section 5A of the same runbook gives the rate each network needs. On Solana
+   a provider's cap per method binds first whatever `SOLANA_RPS` says: each
+   block costs the stream about two `getBlock` calls (its head read and the
+   block), and the public devnet node allows 6 in 10 s, about 0.3 blocks a
+   second, far below the cluster's rate. Past a cap the node answers 429 with a
+   `Retry-After`, which the stream waits out without failing a run; a pause
+   that outlasts the run (45 s) fails it, the checkpoint's `last_error` reading
+   `read_heads_failed` or `read_block_failed` and `task_health.last_error`
+   `the Solana node asked, with a 429's Retry-After, not to be called before
+   <time>`, until the pause ends. Point `SOLANA_NODE_URL` at a plan that covers
+   the cluster's rate.
 3. A long restart or outage leaves a backlog the stream drains by itself;
    `lag_blocks` falls while it does.
 

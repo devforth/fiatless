@@ -36,9 +36,16 @@ type PassedTransaction struct {
 	Failure string `json:"failure,omitempty"`
 }
 
-// The runtime sets them every run from the blocks behind the scanner's next; none clears them.
+// The runtime sets them every run from the blocks behind the scanner's next; none clears them. One there is what every
+// process, a new one included, knows of a run its node may not trace: prefetches ask no trace until the step's does.
 func (s *RPCSource) PassUntraceable(passes ...*UntraceablePass) {
 	s.untraceable.Store(&passes)
+	for _, pass := range passes {
+		if pass != nil {
+			s.traceBackoff.leaveToTheStep()
+			return
+		}
+	}
 }
 
 func (s *RPCSource) passedTransfers(block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, traceMode, bool, error) {

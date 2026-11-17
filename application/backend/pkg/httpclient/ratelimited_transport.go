@@ -43,7 +43,7 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 	t.mu.RUnlock()
 
 	if limiter != nil {
-		if err := t.awaitToken(ctx, limiter); err != nil {
+		if err := AwaitToken(ctx, limiter, &t.background); err != nil {
 			return nil, err
 		}
 	}
@@ -56,10 +56,11 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 }
 
 // Reserve, not Wait: Wait refuses at once when the queue outlasts the deadline, which reads as a node failure.
-func (t *RateLimitedTransport) awaitToken(ctx context.Context, limiter *rate.Limiter) error {
+// A background request holds background while it waits, so a foreground one waits behind at most one.
+func AwaitToken(ctx context.Context, limiter *rate.Limiter, background *sync.Mutex) error {
 	if IsBackground(ctx) {
-		t.background.Lock()
-		defer t.background.Unlock()
+		background.Lock()
+		defer background.Unlock()
 	}
 	if err := ctx.Err(); err != nil {
 		return err

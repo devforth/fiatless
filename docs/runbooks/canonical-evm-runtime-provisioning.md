@@ -1147,7 +1147,11 @@ blocks after it in `untraceable_run`) and records `audit_events` action
 transactions passed, what their own traces answered and what was left
 uncredited. At its next cycle the scanner reads the block, or the run, from the
 passes without tracing it, credits what every other transaction moved, and goes
-on; payouts and sweeps resume once it has.
+on; payouts and sweeps resume once it has. While a pass sits within 16 blocks
+behind the scanner, every replica, a restarted one too, traces no block ahead
+of the scanner: the scanner traces each block after the passes itself, one at
+a time, until one answers, so a run you did not pass costs its node one trace
+at a time.
 A refusal writes nothing, and neither does a scanner that moved, halted, or a
 tracked address added while the door ran (run it again). A reorg that replaces
 the block leaves the pass unused: the scanner then reads the new block.

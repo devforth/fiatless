@@ -518,7 +518,7 @@ func (s *Scanner[O]) claimOnce(ctx context.Context) (models.ChainSyncCheckpoint,
 	`, s.config.Owner, leaseMicros, s.config.BlockchainID, s.config.Stream, pinned,
 		s.config.BlockchainID).Scan(&checkpoint)
 	if result.Error != nil {
-		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf("claim EVM scanner checkpoint: %w", result.Error)
+		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf("claim the scanner checkpoint: %w", result.Error)
 	}
 	if result.RowsAffected == 1 {
 		return checkpoint, 0, nil
@@ -534,7 +534,7 @@ func (s *Scanner[O]) claimOnce(ctx context.Context) (models.ChainSyncCheckpoint,
 		  FROM chain_sync_checkpoints
 		 WHERE blockchain_id = ? AND stream = ?
 	`, s.config.BlockchainID, s.config.Stream).Scan(&state).Error; err != nil {
-		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf("inspect EVM scanner checkpoint: %w", err)
+		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf("inspect the scanner checkpoint: %w", err)
 	}
 	if !state.Exists {
 		return models.ChainSyncCheckpoint{}, 0, ErrNotProvisioned
@@ -805,7 +805,7 @@ func (s *Scanner[O]) markReorgPending(ctx context.Context, lease models.ChainSyn
 		`, lease.ID, lease.Version, lease.NextPosition, lease.LastBlockID,
 			lease.LastBlockHash, lease.AllowlistRevision)
 		if result.Error != nil {
-			return fmt.Errorf("persist EVM reorg spend fence: %w", result.Error)
+			return fmt.Errorf("persist the reorg spend fence: %w", result.Error)
 		}
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
@@ -988,10 +988,10 @@ func (s *Scanner[O]) rewind(
 				"reverted_at": reorgTime, "updated_at": reorgTime,
 			})
 		if transactionUpdate.Error != nil {
-			return fmt.Errorf("revert EVM chain transactions: %w", transactionUpdate.Error)
+			return fmt.Errorf("revert the chain transactions: %w", transactionUpdate.Error)
 		}
 		if transactionUpdate.RowsAffected != int64(len(affectedTransactionIDs)) {
-			return errors.New("EVM reorg transaction set changed while locked")
+			return errors.New("the reorg's transaction set changed while locked")
 		}
 		// Not only confirmed ones: a withdrawal linked while its transaction confirms would strand its holds.
 		if s.config.ReorgProjector != nil {
@@ -999,7 +999,7 @@ func (s *Scanner[O]) rewind(
 				if err := s.config.ReorgProjector.ReverseReorgTx(ctx, tx, transactionID, reorgTime); err != nil {
 					return &fatalReorgError{
 						reason: "reorg_projection_failed",
-						err:    fmt.Errorf("project reverted EVM transaction %s: %w", transactionID, err),
+						err:    fmt.Errorf("project reverted transaction %s: %w", transactionID, err),
 					}
 				}
 			}
@@ -1021,7 +1021,7 @@ func (s *Scanner[O]) rewind(
 				"finality":   models.ChainFinalityProvisional,
 				"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
 			}).Error; err != nil {
-			return fmt.Errorf("orphan EVM chain events: %w", err)
+			return fmt.Errorf("orphan the chain events: %w", err)
 		}
 		for _, block := range blocks {
 			if err := tx.Model(&models.ChainBlock{}).Where("id = ? AND status = ?", block.ID, models.ChainBlockStatusCanonical).
@@ -1030,7 +1030,7 @@ func (s *Scanner[O]) rewind(
 					"finality":   models.ChainFinalityProvisional,
 					"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
 				}).Error; err != nil {
-				return fmt.Errorf("orphan EVM block %d: %w", block.Position, err)
+				return fmt.Errorf("orphan block %d: %w", block.Position, err)
 			}
 		}
 
@@ -1069,7 +1069,7 @@ func (s *Scanner[O]) fail(ctx context.Context, lease models.ChainSyncCheckpoint,
 		   AND lease_expires_at > CURRENT_TIMESTAMP
 	`, mark, mark, lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
 	if result.Error != nil {
-		return errors.Join(outcome, fmt.Errorf("persist EVM scanner failure: %w", result.Error))
+		return errors.Join(outcome, fmt.Errorf("persist the scanner failure: %w", result.Error))
 	}
 	if result.RowsAffected != 1 {
 		return errors.Join(outcome, ErrLeaseLost)
@@ -1113,7 +1113,7 @@ func (s *Scanner[O]) haltWithContext(ctx context.Context, lease models.ChainSync
 		headErr != nil, finalizedPosition, headErr != nil, headHash(heads.Finalized),
 		headErr != nil, reason, reason, lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
 	if result.Error != nil {
-		return errors.Join(cause, fmt.Errorf("persist EVM scanner halt: %w", result.Error))
+		return errors.Join(cause, fmt.Errorf("persist the scanner halt: %w", result.Error))
 	}
 	if result.RowsAffected != 1 {
 		return errors.Join(cause, ErrLeaseLost)
@@ -1256,21 +1256,21 @@ func validateCheckpoint(checkpoint models.ChainSyncCheckpoint) error {
 	if checkpoint.ID == uuid.Nil || checkpoint.NextPosition <= 0 || checkpoint.LastBlockID == nil ||
 		*checkpoint.LastBlockID == uuid.Nil || checkpoint.LastBlockHash == nil || strings.TrimSpace(*checkpoint.LastBlockHash) == "" ||
 		checkpoint.LeaseOwner == nil || checkpoint.LeaseAcquiredAt == nil || checkpoint.LeaseExpiresAt == nil {
-		return errors.New("incomplete EVM checkpoint anchor or lease")
+		return errors.New("incomplete checkpoint anchor or lease")
 	}
 	return nil
 }
 
 func validateHeads(heads Heads) error {
 	if strings.TrimSpace(heads.Observed.Hash) == "" {
-		return errors.New("EVM observed head hash is required")
+		return errors.New("the observed head hash is required")
 	}
 	if _, err := persistentPosition(heads.Observed.Position); err != nil {
 		return err
 	}
 	if heads.Safe != nil {
 		if strings.TrimSpace(heads.Safe.Hash) == "" || heads.Safe.Position > heads.Observed.Position {
-			return errors.New("invalid EVM safe head")
+			return errors.New("invalid safe head")
 		}
 		if _, err := persistentPosition(heads.Safe.Position); err != nil {
 			return err
@@ -1282,7 +1282,7 @@ func validateHeads(heads Heads) error {
 			limit = heads.Safe.Position
 		}
 		if strings.TrimSpace(heads.Finalized.Hash) == "" || heads.Finalized.Position > limit {
-			return errors.New("invalid EVM finalized head")
+			return errors.New("invalid finalized head")
 		}
 		if _, err := persistentPosition(heads.Finalized.Position); err != nil {
 			return err
@@ -1316,7 +1316,7 @@ func headPositions(heads Heads) (int64, *int64, *int64, error) {
 
 func persistentPosition(position uint64) (int64, error) {
 	if position > math.MaxInt64 {
-		return 0, errors.New("EVM position exceeds persistence range")
+		return 0, errors.New("position exceeds the persistence range")
 	}
 	return int64(position), nil
 }

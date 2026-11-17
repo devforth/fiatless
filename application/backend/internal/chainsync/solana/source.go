@@ -543,6 +543,10 @@ func (s *RPCSource) unavailable(ctx context.Context, position uint64, err error)
 				"healthy node answers the same: %w", position, err)}
 	}
 	fetchErr := fmt.Errorf("read Solana slot %d: %w", position, err)
+	// A refusal says nothing of the slot, and asking whether it was skipped spends the quota that refused it.
+	if solanaclient.Refused(err) {
+		return fetchErr
+	}
 
 	end := position + skipConfirmLookahead
 	slots, listErr := s.rpc.GetBlocks(ctx, position, &end, s.commitment)

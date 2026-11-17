@@ -2,8 +2,9 @@ package grpcclient
 
 import (
 	"context"
-	"fmt"
 	"sync"
+
+	"fiatless/pkg/httpclient"
 
 	"golang.org/x/time/rate"
 	"google.golang.org/grpc"
@@ -12,6 +13,8 @@ import (
 type RateLimitedInterceptor struct {
 	limiter *rate.Limiter
 	mu      sync.RWMutex
+	// The scanner's own reads take a token ahead of all its prefetches but one (httpclient.AwaitToken).
+	background sync.Mutex
 }
 
 func NewRateLimitedInterceptor(rps float64) *RateLimitedInterceptor {
@@ -31,11 +34,8 @@ func (r *RateLimitedInterceptor) UnaryClientInterceptor() grpc.UnaryClientInterc
 		r.mu.RUnlock()
 
 		if limiter != nil {
-			if err := limiter.Wait(ctx); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return fmt.Errorf("rate limit error: %v", err)
+			if err := httpclient.AwaitToken(ctx, limiter, &r.background); err != nil {
+				return err
 			}
 		}
 

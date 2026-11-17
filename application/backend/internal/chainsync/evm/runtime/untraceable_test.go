@@ -408,8 +408,9 @@ func TestARunOfUntraceableBlocksIsPassedAtOnceAndNeverTracedTogether(t *testing.
 				case err != nil:
 					t.Fatalf("block %d: %v", waits, err)
 				}
-				// A restart inside the run: the new process holds nothing read ahead and finds the passes behind it.
-				if whole && !restarted && waits > node.first {
+				// A restart inside the run: the new process holds nothing read ahead and finds the passes behind it,
+				// and, passed a block at a time, asks no block ahead of its step though it saw no trace fail (R28-MONEY-8).
+				if !restarted && waits > node.first {
 					live, restarted = compose(), true
 				}
 			}
