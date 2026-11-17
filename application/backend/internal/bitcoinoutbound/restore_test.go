@@ -478,6 +478,7 @@ func TestRecoveryStatusNamesAConsolidationTheOldInstanceSentAfterThePoint(t *tes
 			}); err != nil {
 				t.Fatalf("floor: %v", err)
 			}
+			restored.treasuryWalked(t)
 			restored.pastTheRecoveryWindow(t)
 			if err := restored.worker(t, &mempoolNode{stubNode: stubNode{outcome: SendAccepted}},
 				&stubFees{rate: 10}).ProcessNext(ctx); err != nil {
@@ -580,41 +581,52 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 }
 
 // Attacker-chosen dust at the treasury: the reading reads 200,000 coins within the payout lane's cycle, on absent
-// statistics and on fresh ones, each page by its keyset in the treasury's coin index.
+// statistics and on fresh ones, each page by its keyset in the treasury's coin index, whether the amounts differ or are
+// all one.
 func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testing.T) {
 	const coins = 200_000
-	f := newOutboundFixture(t)
-	ctx := context.Background()
-	f.treasuryCoins(t, coins)
-	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	f.ingest(t)
-	f.pastTheRecoveryWindow(t)
-	for _, statistics := range []string{`
-		SELECT pg_clear_relation_stats('public', 'bitcoin_utxos'),
-		       pg_clear_relation_stats('public', 'idx_bitcoin_utxos_address'),
-		       (SELECT count(pg_clear_attribute_stats('public', 'bitcoin_utxos', attname::text, false))
-		          FROM pg_attribute WHERE attrelid = 'public.bitcoin_utxos'::regclass AND attnum > 0
-		           AND NOT attisdropped)`, `ANALYZE bitcoin_utxos`,
-	} {
-		mustExec(t, f.db, statistics)
-		mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
-		node := &mempoolNode{}
-		started := time.Now()
-		if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, node, nil); err != nil || spender != "" {
-			t.Fatalf("%s: %q, %v", statistics, spender, err)
-		}
-		elapsed := time.Since(started)
-		t.Logf("%s: %d coins read in %s", statistics, node.asked, elapsed)
-		if node.asked != coins || f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) != "1" {
-			t.Fatalf("%s: %d of %d coins asked", statistics, node.asked, coins)
-		}
-		// One budget: the rest is the node's answers, a few milliseconds a page.
-		if elapsed > mempoolReadingBudget {
-			t.Fatalf("%s: the reading took %s, past its budget of %s", statistics, elapsed, mempoolReadingBudget)
-		}
+	for _, oneAmount := range []bool{false, true} {
+		t.Run(map[bool]string{false: "amounts", true: "one amount"}[oneAmount], func(t *testing.T) {
+			f := newOutboundFixture(t)
+			ctx := context.Background()
+			if oneAmount {
+				f.dustCoins(t, coins, 330)
+			} else {
+				f.treasuryCoins(t, coins)
+			}
+			if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+				RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+				t.Fatal(err)
+			}
+			f.ingest(t)
+			f.pastTheRecoveryWindow(t)
+			for _, statistics := range []string{`
+				SELECT pg_clear_relation_stats('public', 'bitcoin_utxos'),
+				       pg_clear_relation_stats('public', 'idx_bitcoin_utxos_address'),
+				       (SELECT count(pg_clear_attribute_stats('public', 'bitcoin_utxos', attname::text, false))
+				          FROM pg_attribute WHERE attrelid = 'public.bitcoin_utxos'::regclass AND attnum > 0
+				           AND NOT attisdropped)`, `ANALYZE bitcoin_utxos`,
+			} {
+				mustExec(t, f.db, statistics)
+				mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
+				node := &mempoolNode{}
+				started := time.Now()
+				if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, node, nil); err != nil ||
+					spender != "" {
+					t.Fatalf("%s: %q, %v", statistics, spender, err)
+				}
+				elapsed := time.Since(started)
+				t.Logf("%s: %d coins read in %s", statistics, node.asked, elapsed)
+				if node.asked != coins || f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) != "1" {
+					t.Fatalf("%s: %d of %d coins asked", statistics, node.asked, coins)
+				}
+				// One budget: the rest is the node's answers, a few milliseconds a page.
+				if elapsed > mempoolReadingBudget {
+					t.Fatalf("%s: the reading took %s, past its budget of %s", statistics, elapsed,
+						mempoolReadingBudget)
+				}
+			}
+		})
 	}
 }
 

@@ -63,20 +63,65 @@ var mempoolReadingBudget = LeaseDuration / 4
 // Reserved first: during a hold a coin only goes back from reserved to available, so a resumed reading passes none by.
 var mempoolReadingStatuses = []string{"reserved", "available"}
 
-// Where a reading cut short resumes: past the clean pages it read for the hold. A restart reads from the first coin.
+// Where a reading cut short resumes: past the clean pages it read for the hold, over the treasury walk it began on. A
+// restart reads from the first coin.
 type MempoolPosition struct {
 	hold   uuid.UUID
+	walked int64
 	status int
 	amount int64
 	id     uuid.UUID
+	// Outpoints a call, halved when a cycle's first call alone outlasts the reading's share.
+	page int
 	// Coins read so far, for the log.
 	read int
 }
 
-// Records the open recovery's reading for the network once its UTXO ingester has passed the recovery's first minutes
-// and no treasury coin is spent in the node's mempool by a transaction no intent here names; returns such a
-// transaction instead, which keeps the recovery open until it confirms and is decided. A non-nil from resumes the
-// reading where an earlier one stopped and keeps where this one stops.
+func (p *MempoolPosition) pageSize() int {
+	if p == nil || p.page <= 0 {
+		return mempoolReadingPage
+	}
+	return p.page
+}
+
+// The open recovery's unrecorded reading on the network once its UTXO ingester has passed the recovery's first minutes:
+// the treasury, the completion of the treasury walk its coins reflect, and whether its history still owes coins.
+const recoveryReadingState = `
+	SELECT hold.id AS hold_id, signer.blockchain_id, signer.main_address AS treasury,
+	       COALESCE((SELECT (extract(epoch FROM meta.history_sync_completed_at) * 1000000)::bigint
+	                   FROM wallet_meta AS meta WHERE meta.blockchain_id = cursor.blockchain_id), 0) AS walked,
+	       ` + sqlfrag.BitcoinTreasuryHistoryOwed + ` AS owed
+	  FROM recovery_holds AS hold
+	  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = ?
+	  JOIN bitcoin_utxo_ingestion_cursors AS cursor ON cursor.blockchain_id = signer.blockchain_id
+	 CROSS JOIN LATERAL (
+	       SELECT block.block_time FROM chain_blocks AS block
+	        WHERE block.blockchain_id = cursor.blockchain_id AND block.status = 'canonical'
+	          AND block.position < cursor.next_position
+	        ORDER BY block.position DESC LIMIT 1) AS ingested
+	 WHERE hold.accepted_at IS NULL
+	   AND ingested.block_time >= hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
+	   AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+	                    WHERE reading.hold_id = hold.id AND reading.blockchain_id = signer.blockchain_id)`
+
+// A page of the treasury's coins of one status past a position, in idx_bitcoin_utxos_address's order: the rest of the
+// position's amount, then the smaller ones. Each arm is one range of the index, so a run of equal amounts is read once.
+const treasuryCoinPage = `
+	SELECT id, txid, vout, amount_sat FROM (
+	       (SELECT coin.id, coin.txid, coin.vout, coin.amount_sat FROM bitcoin_utxos AS coin
+	         WHERE coin.blockchain_id = ? AND coin.address = ? AND coin.status = ? AND coin.amount_sat = ?
+	           AND coin.id > ?
+	         ORDER BY coin.id LIMIT ?)
+	       UNION ALL
+	       (SELECT coin.id, coin.txid, coin.vout, coin.amount_sat FROM bitcoin_utxos AS coin
+	         WHERE coin.blockchain_id = ? AND coin.address = ? AND coin.status = ? AND coin.amount_sat < ?
+	         ORDER BY coin.amount_sat DESC, coin.id LIMIT ?)) AS page
+	 ORDER BY amount_sat DESC, id LIMIT ?`
+
+// Records the open recovery's reading for the network once its UTXO ingester has passed the recovery's first minutes,
+// the treasury's history owes no coin, and no treasury coin is spent in the node's mempool by a transaction no intent
+// here names; returns such a transaction instead, which keeps the recovery open until it confirms and is decided. A
+// non-nil from resumes the reading where an earlier one stopped and keeps where this one stops.
 func (s *Store) ReadRecoveryMempool(
 	ctx context.Context, networkID uuid.UUID, reader MempoolReader, from *MempoolPosition,
 ) (string, error) {
@@ -84,51 +129,47 @@ func (s *Store) ReadRecoveryMempool(
 		return "", ErrInvalidStore
 	}
 	db := s.db.WithContext(ctx)
+	// Back to the first coin, keeping the page the node answers.
+	restart := func() {
+		if from != nil {
+			*from = MempoolPosition{page: from.page}
+		}
+	}
 	var due []struct {
 		Hold     uuid.UUID `gorm:"column:hold_id"`
 		Treasury string    `gorm:"column:treasury"`
+		Walked   int64     `gorm:"column:walked"`
+		Owed     bool      `gorm:"column:owed"`
 	}
-	// The coins of every block before the opening are in the set once the ingester is past its first minutes.
-	if err := db.Raw(`
-		SELECT hold.id AS hold_id, signer.main_address AS treasury
-		  FROM recovery_holds AS hold
-		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = ?
-		  JOIN bitcoin_utxo_ingestion_cursors AS cursor ON cursor.blockchain_id = signer.blockchain_id
-		 CROSS JOIN LATERAL (
-		       SELECT block.block_time FROM chain_blocks AS block
-		        WHERE block.blockchain_id = cursor.blockchain_id AND block.status = 'canonical'
-		          AND block.position < cursor.next_position
-		        ORDER BY block.position DESC LIMIT 1) AS ingested
-		 WHERE hold.accepted_at IS NULL
-		   AND ingested.block_time >= hold.opened_at + interval '`+sqlfrag.RecoveryReadMargin+`'
-		   AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
-		                    WHERE reading.hold_id = hold.id AND reading.blockchain_id = signer.blockchain_id)`,
-		networkID).Scan(&due).Error; err != nil {
+	if err := db.Raw(recoveryReadingState, networkID).Scan(&due).Error; err != nil {
 		return "", fmt.Errorf("read whether the open recovery waits for the Bitcoin mempool: %w", err)
 	}
-	if len(due) != 1 {
+	// A coin the treasury's history still owes may be one the old database spent: it is read once it is in the set.
+	if len(due) != 1 || due[0].Owed {
+		restart()
 		return "", nil
 	}
-	at := MempoolPosition{hold: due[0].Hold, amount: math.MaxInt64}
-	if from != nil && from.hold == due[0].Hold {
-		at = *from
+	at := MempoolPosition{hold: due[0].Hold, walked: due[0].Walked, amount: math.MaxInt64}
+	if from != nil {
+		at.page = from.page
+		// A walk completed since the position was kept may have added coins before it.
+		if from.hold == at.hold && from.walked == at.walked {
+			at = *from
+		}
 	}
+	treasury := due[0].Treasury
+	answered := 0
 	for ; at.status < len(mempoolReadingStatuses); at.status, at.amount, at.id = at.status+1, math.MaxInt64, uuid.Nil {
 		for {
+			page, status := at.pageSize(), mempoolReadingStatuses[at.status]
 			var coins []struct {
 				ID     uuid.UUID `gorm:"column:id"`
 				TxID   string    `gorm:"column:txid"`
 				Vout   uint32    `gorm:"column:vout"`
 				Amount int64     `gorm:"column:amount_sat"`
 			}
-			// Keyset in idx_bitcoin_utxos_address's order: a page reads its own coins, never the ones before it.
-			if err := db.Raw(`
-				SELECT coin.id, coin.txid, coin.vout, coin.amount_sat FROM bitcoin_utxos AS coin
-				 WHERE coin.blockchain_id = ? AND coin.address = ? AND coin.status = ?
-				   AND coin.amount_sat <= ? AND (coin.amount_sat < ? OR coin.id > ?)
-				 ORDER BY coin.amount_sat DESC, coin.id
-				 LIMIT ?`, networkID, due[0].Treasury, mempoolReadingStatuses[at.status], at.amount, at.amount, at.id,
-				mempoolReadingPage).Scan(&coins).Error; err != nil {
+			if err := db.Raw(treasuryCoinPage, networkID, treasury, status, at.amount, at.id, page,
+				networkID, treasury, status, at.amount, page, page).Scan(&coins).Error; err != nil {
 				return "", fmt.Errorf("read the treasury's coins: %w", err)
 			}
 			if len(coins) == 0 {
@@ -140,8 +181,13 @@ func (s *Store) ReadRecoveryMempool(
 			}
 			spenders, err := reader.MempoolSpenders(ctx, outpoints)
 			if err != nil {
+				// The call alone outlasted the reading's share: the next cycle asks half as many.
+				if answered == 0 && ctx.Err() != nil && from != nil {
+					from.page = max(1, page/2)
+				}
 				return "", fmt.Errorf("read the node's mempool for the treasury's coins: %w", err)
 			}
+			answered++
 			if len(spenders) > 0 {
 				var unknown []string
 				if err := db.Raw(`
@@ -155,9 +201,7 @@ func (s *Store) ReadRecoveryMempool(
 				}
 				if len(unknown) == 1 {
 					// Read again from the first coin: once it confirms, its change may hold the next one's coin.
-					if from != nil {
-						*from = MempoolPosition{}
-					}
+					restart()
 					return unknown[0], nil
 				}
 			}
@@ -168,13 +212,14 @@ func (s *Store) ReadRecoveryMempool(
 			}
 		}
 	}
+	// Only over the coin set the reading began on: history owed now, or a walk completed since, starts it over.
 	if err := db.Exec(`
-		INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)
-		ON CONFLICT (hold_id, blockchain_id) DO NOTHING`, due[0].Hold, networkID).Error; err != nil {
+		INSERT INTO recovery_nonce_readings (hold_id, blockchain_id)
+		SELECT state.hold_id, state.blockchain_id FROM (`+recoveryReadingState+`) AS state
+		 WHERE NOT state.owed AND state.walked = ?
+		ON CONFLICT (hold_id, blockchain_id) DO NOTHING`, networkID, at.walked).Error; err != nil {
 		return "", fmt.Errorf("record the Bitcoin mempool reading for the open recovery: %w", err)
 	}
-	if from != nil {
-		*from = MempoolPosition{}
-	}
+	restart()
 	return "", nil
 }

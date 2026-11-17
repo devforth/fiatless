@@ -350,13 +350,29 @@ statistics as the schema owner
    `gettxspendingprevout`, which needs Bitcoin Core 24 or later and, where the
    RPC user has an `rpcwhitelist`, that method in it; until the node answers,
    the api logs `the Bitcoin node's mempool was not read for the open
-   recovery` with the node's error at every cycle and the recovery waits. The
+   recovery` with the node's error at every cycle and the recovery waits. It
+   also waits while the treasury's history still owes coins, since a coin the
+   history finds may be one the old database spent: until the network's
+   treasury history walk has completed (at the network's first start, or a
+   walk run again) and the UTXO ingester has replayed every page it imported.
+   `recovery-status` names that wait. A walk that is pending or running ends
+   by itself (`fiatless history` shows it); a failed one waits for you: fix
+   its cause, then run `history-resume -wallet <id>` with the id status
+   prints. A replay that stops moving is
+   [A Bitcoin UTXO ingestion run cut by its deadline](lane-backlog-alerts.md#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline).
+   A walk that completes while the reading runs sends it back to the first
+   coin. The
    reading takes at most a quarter of the lane's 2-minute cycle, and never more
    than half of what is left of it, and the next cycle resumes it where it
    stopped (an api restart reads from the first coin again), so a slow node or
    a treasury of dust delays it without failing the cycle; meanwhile the api
    logs `the Bitcoin node's mempool reading for the open recovery used its
-   share of the cycle` at INFO, with the coins read so far. A
+   share of the cycle` at INFO, with the coins read so far and
+   `outpoints_per_call`. When a cycle's first call alone outlasts that share,
+   the next cycle asks half as many outpoints a call, down to one; a node that
+   cannot answer one outpoint within it never advances the reading
+   (`coins_read` stops growing at `outpoints_per_call=1`): fix or replace the
+   node. A
    payout the old database sent still waiting there would otherwise land
    beside the same payout paid again over other coins. Such a transaction
    keeps the recovery open until it confirms; the api logs its txid at every

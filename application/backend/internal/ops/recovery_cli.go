@@ -5,8 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
+
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -203,8 +206,47 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 		for _, blocker := range blockers {
 			fmt.Fprintln(out, "  - "+blocker)
 		}
-		return nil
+		return printTreasuryHistoryWaits(tx, blockers, out)
 	})
+}
+
+// Why a Bitcoin network's mempool reading the accept waits for has not run: the treasury's history still owes coins.
+func printTreasuryHistoryWaits(tx *gorm.DB, blockers []string, out io.Writer) error {
+	var waits []struct {
+		Name      string    `gorm:"column:name"`
+		Namespace string    `gorm:"column:namespace"`
+		Status    *string   `gorm:"column:history_sync_status"`
+		Wallet    uuid.UUID `gorm:"column:wallet"`
+		Replay    int64     `gorm:"column:replay_position"`
+		Next      int64     `gorm:"column:next_position"`
+	}
+	if err := tx.Raw(`
+		SELECT blockchain.name, runtime.namespace, meta.history_sync_status, meta.id AS wallet,
+		       cursor.replay_position, cursor.next_position
+		  FROM bitcoin_utxo_ingestion_cursors AS cursor
+		  JOIN blockchains AS blockchain ON blockchain.id = cursor.blockchain_id
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = cursor.blockchain_id
+		  LEFT JOIN wallet_meta AS meta ON meta.blockchain_id = cursor.blockchain_id
+		 WHERE ` + sqlfrag.BitcoinTreasuryHistoryOwed + `
+		 ORDER BY 1`).Scan(&waits).Error; err != nil {
+		return fmt.Errorf("read the Bitcoin treasuries' history: %w", err)
+	}
+	for _, wait := range waits {
+		reading, ok := pendingSendReadings[wait.Namespace]
+		if !ok || !slices.Contains(blockers, fmt.Sprintf(reading, wait.Name)) {
+			continue
+		}
+		state := fmt.Sprintf("its UTXO ingester replays blocks %d to %d", wait.Replay, wait.Next)
+		if wait.Status != nil && *wait.Status == "failed" {
+			state = "the walk failed: fix its cause (fiatless history names it), then history-resume -wallet " +
+				wait.Wallet.String()
+		} else if wait.Status != nil && *wait.Status != "completed" {
+			state = "the walk is " + *wait.Status + " (fiatless history shows it)"
+		}
+		fmt.Fprintf(out, "  - on %s the treasury's history walk still owes coins, and one may be a coin the old "+
+			"database spent, so that mempool reading waits: %s\n", wait.Name, state)
+	}
+	return nil
 }
 
 func stamp(at time.Time) string { return at.UTC().Format(time.RFC3339) }

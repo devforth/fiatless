@@ -219,7 +219,7 @@ func (w *Worker) readRecoveryMempool(ctx context.Context) {
 		case err != nil && reading.Err() != nil && ctx.Err() == nil:
 			applog.L().Info("the Bitcoin node's mempool reading for the open recovery used its share of the cycle; "+
 				"the next cycle reads on from where it stopped", "blockchain_id", network, "budget", budget,
-				"coins_read", w.mempoolFrom[network].read)
+				"coins_read", w.mempoolFrom[network].read, "outpoints_per_call", w.mempoolFrom[network].pageSize())
 		case err != nil:
 			applog.L().Error("the Bitcoin node's mempool was not read for the open recovery; it waits and the next "+
 				"cycle reads it again", "blockchain_id", network, "error", err)

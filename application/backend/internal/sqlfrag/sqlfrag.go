@@ -38,6 +38,12 @@ const WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempt
 // What a recovery's readings wait past after it opens: a payout send that expires has landed by then or never will.
 const RecoveryReadMargin = "5 minutes"
 
+// Coins the Bitcoin treasury's history still owes the UTXO set of alias cursor's network: the main wallet's walk is not
+// completed (it completes with its last walk job), or the UTXO ingester has not replayed every page imported.
+const BitcoinTreasuryHistoryOwed = `(cursor.replay_position < cursor.next_position OR EXISTS (
+	SELECT 1 FROM wallet_meta AS treasury_meta
+	 WHERE treasury_meta.blockchain_id = cursor.blockchain_id AND treasury_meta.history_sync_status <> 'completed'))`
+
 // Bitcoin's deposits are coins, owed a consolidation while available at a deposit address, on a network whose lane
 // opened a run. A run begun after one arrived that signed under the 200-input limit left it out on purpose (not
 // worth its fee, history pending, a coinbase maturing); a full run did not. Ages from confirmation, last 7 days.
