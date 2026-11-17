@@ -255,12 +255,11 @@ func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 		    SELECT landed.blockchain_id, landed.id AS transaction_id, withdrawal.id AS withdrawal_id,
 		           withdrawal.chain_asset_id, withdrawal.amount
 		      FROM chain_transactions AS landed
-		      JOIN signed_transaction_intents AS intent
-		        ON intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash
+		     CROSS JOIN LATERAL (`+intentsByHash("landed")+`) AS intent
 		      JOIN withdrawals AS withdrawal
 		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.status = 'failed'
 		       AND withdrawal.chain_transaction_id IS DISTINCT FROM landed.id
-		     WHERE landed.id = ? AND landed.state = 'confirmed'
+		     WHERE landed.id = ? AND landed.state = 'confirmed' AND intent.blockchain_id = landed.blockchain_id
 		), named AS (
 		    INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
 		    SELECT failed.blockchain_id, failed.transaction_id, treasury.id, failed.chain_asset_id, -failed.amount,

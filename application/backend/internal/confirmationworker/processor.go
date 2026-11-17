@@ -36,8 +36,12 @@ var ErrNoTransaction = errors.New("no chain transaction requires confirmation wo
 var ErrWriteInterrupted = errors.New("confirmation write outlasted its lease")
 
 // How long a claimed transaction's write may outlast the run: a payment split into thousands of transfers posts in
-// seconds, not inside a 4 s EVM run.
-const defaultWriteLease = 15 * time.Second
+// seconds, not inside a 4 s EVM run. One with more effects gets effectWriteBudget each, an effect and its posting at the
+// scanner's 1 ms a row, so the densest transaction a network allows is written on any network.
+const (
+	defaultWriteLease = 15 * time.Second
+	effectWriteBudget = 2 * time.Millisecond
+)
 
 // A cut write waits behind younger work for 1, 2, 4, 8, then 16 minutes, or until nothing younger is claimable.
 const (
@@ -199,6 +203,9 @@ func (p *Processor) processNext(ctx context.Context, blockchainID uuid.UUID, che
 			return err
 		}
 		claimed = transaction.ID
+		if err := write.fit(tx, transaction.ID); err != nil {
+			return err
+		}
 		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
@@ -207,25 +214,6 @@ func (p *Processor) processNext(ctx context.Context, blockchainID uuid.UUID, che
 			return p.ReverseReorgTx(write, tx, transaction.ID, now)
 		}
 		return p.advanceTx(write, tx, &transaction, checkpoint, continuousPosition, now)
-	})
-	if !errors.Is(err, ErrNoTransaction) {
-		return p.decisionError(claimed, write, err)
-	}
-	// Before the queue, which may use up the run: it reads only the payouts' own intents.
-	err = p.transaction(write, func(tx *gorm.DB) error {
-		transaction, err := claimTransaction(tx.WithContext(ctx), skip, p.latePayoutClaim(blockchainID))
-		if err != nil {
-			return err
-		}
-		claimed = transaction.ID
-		now, err := dbclock.Wall(tx)
-		if err != nil {
-			return err
-		}
-		if err := promoteLateEvents(tx, &transaction, now); err != nil {
-			return err
-		}
-		return p.materializeConfirmedEffects(write, tx, &transaction, now)
 	})
 	if !errors.Is(err, ErrNoTransaction) {
 		return p.decisionError(claimed, write, err)
@@ -267,48 +255,58 @@ func CustodyTask(name string, processor *Processor, blockchainID uuid.UUID) task
 }
 
 // A payout linked as it settles: its transaction once a deposit made it the install's own, once announced already (a
-// revert), or when it paid one of the install's customer addresses, which its transfer may have missed.
+// revert), or when it paid one of the install's customer addresses, which its transfer may have missed. The customer
+// by address alone: with the network inside, stale statistics read every wallet of the network.
 const settledPayoutAnnounced = `role.role <> 'withdrawal' OR EXISTS (
 	SELECT 1 FROM outbox_events AS told
-	 WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = landed.id::text) OR EXISTS (
+	 WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = landed.id::text OFFSET 0) OR EXISTS (
 	SELECT 1 FROM withdrawals AS paid
-	  JOIN deposit_wallets AS customer
-	    ON customer.blockchain_id = paid.blockchain_id AND customer.address = paid.destination_address
-	 WHERE paid.id = intent.withdrawal_id)`
+	 CROSS JOIN LATERAL (
+	       SELECT customer.blockchain_id FROM deposit_wallets AS customer
+	        WHERE customer.address = paid.destination_address OFFSET 0) AS customer
+	 WHERE paid.id = intent.withdrawal_id AND customer.blockchain_id = paid.blockchain_id OFFSET 0)`
 
-// Announces once a payout's transaction the confirming step held or could not see; it reads the announcement's own key.
-func (p *Processor) latePayoutClaim(blockchainID uuid.UUID) claim {
-	announced := settledPayoutAnnounced
-	if p.everyPayout {
-		announced = "TRUE"
-	}
-	return claim{
-		sql: fmt.Sprintf(claimSelect, `
-			state = 'confirmed' AND id IN (
-				SELECT landed.id
-				  FROM signed_transaction_intents AS intent
-				  JOIN chain_transactions AS landed
-				    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-				  JOIN project_chain_transaction_roles AS role ON role.chain_transaction_id = landed.id
-				 WHERE intent.blockchain_id = ? AND (`+announced+`)
-			) AND NOT EXISTS (
-				SELECT 1 FROM outbox_events AS announced
-				 WHERE announced.deduplication_key = 'chain-transaction:' || chain_transactions.id::text ||
-				       ':confirmed:' || chain_transactions.inclusion_block_hash ||
-				       ':canonicality-generation:' || chain_transactions.canonicality_generation::text
-			) AND NOT `+fmt.Sprintf(payoutHold, "chain_transactions")),
-		args: []any{blockchainID, blockchainID},
-	}
+// A queued transaction's announcement the confirming step held or could not see: a payout's transaction, linked, not yet
+// announced in its generation (the announcement's own key) and no longer held. Each row by key: an idle run once read
+// every payout of the network here, and an EXISTS without OFFSET 0 is hashed or joined over its whole table per chunk.
+// The first argument says whether every payout is announced (AnnounceEveryPayout).
+var latePayoutAnnouncement = fmt.Sprintf(`
+	SELECT true AS found
+	  FROM (SELECT landed.id, landed.blockchain_id, landed.tx_hash, landed.inclusion_block_hash,
+	               landed.canonicality_generation
+	          FROM chain_transactions AS landed WHERE landed.id = picked.id OFFSET 0) AS landed
+	 CROSS JOIN LATERAL (%s) AS intent
+	 CROSS JOIN LATERAL (
+	       SELECT role.role FROM project_chain_transaction_roles AS role
+	        WHERE role.chain_transaction_id = landed.id OFFSET 0) AS role
+	 WHERE picked.confirmed AND intent.blockchain_id = landed.blockchain_id AND (?::boolean OR %s)
+	   AND NOT EXISTS (
+	       SELECT 1 FROM outbox_events AS announced
+	        WHERE announced.deduplication_key = 'chain-transaction:' || landed.id::text || ':confirmed:' ||
+	              landed.inclusion_block_hash || ':canonicality-generation:' || landed.canonicality_generation::text
+	       OFFSET 0)
+	   AND NOT %s
+	 LIMIT 1`, intentsByHash("landed"), settledPayoutAnnounced, fmt.Sprintf(payoutHold, "landed"))
+
+// The signed intents of a transaction's (alias's) hash, on any network: by hash alone (migration 142), as by network and
+// hash a planner on statistics from a young network read every intent of the network through the index of their bytes.
+func intentsByHash(alias string) string {
+	return `SELECT intent.withdrawal_id, intent.blockchain_id FROM signed_transaction_intents AS intent
+	         WHERE intent.tx_hash = ` + alias + `.tx_hash OFFSET 0`
 }
 
-// An unadopted payout, or one settling a short or unclear transfer, holds its transaction's (%[1]s) confirmation.
-const payoutHold = `EXISTS (
-	SELECT 1 FROM signed_transaction_intents AS intent
-	  JOIN withdrawals AS withdrawal
-	    ON withdrawal.id = intent.withdrawal_id AND withdrawal.blockchain_id = intent.blockchain_id
-	 WHERE intent.blockchain_id = %[1]s.blockchain_id AND intent.tx_hash = %[1]s.tx_hash
+// An unadopted payout, or one settling a short or unclear transfer, holds its transaction's (%[1]s) confirmation. Each
+// payout by its key: with the network inside, the network's open payouts were read for each.
+var payoutHold = `EXISTS (
+	SELECT 1
+	  FROM (` + intentsByHash("%[1]s") + `) AS intent
+	 CROSS JOIN LATERAL (
+	       SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status FROM withdrawals AS withdrawal
+	        WHERE withdrawal.id = intent.withdrawal_id OFFSET 0) AS withdrawal
+	 WHERE intent.blockchain_id = %[1]s.blockchain_id AND withdrawal.blockchain_id = intent.blockchain_id
 	   AND (withdrawal.status IN ('queued', 'signing', 'broadcast') OR (withdrawal.status = 'confirming' AND
-	        public.withdrawal_transfer_movement(withdrawal.id, %[1]s.id) IN ('short', 'unclear'))))`
+	        public.withdrawal_transfer_movement(withdrawal.id, %[1]s.id) IN ('short', 'unclear')))
+	OFFSET 0)`
 
 func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	result := tx.Model(&models.ChainEvent{}).
@@ -324,7 +322,7 @@ func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now ti
 }
 
 // Once a transaction is claimed, any failure is its own, a refusal at COMMIT included, so the drain parks it.
-func (p *Processor) decisionError(claimed uuid.UUID, write context.Context, err error) error {
+func (p *Processor) decisionError(claimed uuid.UUID, write *writeBudget, err error) error {
 	if claimed == uuid.Nil {
 		return err
 	}
@@ -334,11 +332,11 @@ func (p *Processor) decisionError(claimed uuid.UUID, write context.Context, err 
 		p.mu.Unlock()
 		return nil
 	}
-	if errors.Is(write.Err(), context.DeadlineExceeded) {
+	if errors.Is(context.Cause(write), context.DeadlineExceeded) {
 		until := p.deferWrite(claimed, time.Now())
 		err = fmt.Errorf("%w: it was claimed, but its write did not finish inside the run and the %s lease after it "+
 			"(database load or lock waits, not the node); younger transactions confirm first, and it is written "+
-			"again once none waits, at the latest from %s UTC: %w", ErrWriteInterrupted, p.writeLease,
+			"again once none waits, at the latest from %s UTC: %w", ErrWriteInterrupted, write.lease,
 			until.UTC().Format(time.TimeOnly), err)
 	}
 	return &TransactionError{TransactionID: claimed, Err: err}
@@ -354,13 +352,47 @@ func (p *Processor) transaction(ctx context.Context, work func(tx *gorm.DB) erro
 	})
 }
 
-// Lifts only the run's deadline, by the write lease: a shutdown still stops the write.
-func (p *Processor) writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+// A claimed transaction's write: it outlasts the run by the write lease, or by its effects' budget once fit finds that
+// longer, and a shutdown still stops it.
+type writeBudget struct {
+	context.Context
+	deadline time.Time
+	lease    time.Duration
+	timer    *time.Timer
+}
+
+// Lifts only the run's deadline: past any lease, the timer ends the write at its own.
+func (p *Processor) writeContext(ctx context.Context) (*writeBudget, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return context.WithCancel(ctx)
+		write, cancel := context.WithCancel(ctx)
+		return &writeBudget{Context: write, lease: p.writeLease}, cancel
 	}
-	return tasks.Lift(ctx, deadline.Add(p.writeLease))
+	lifted, release := tasks.Lift(ctx, deadline.Add(24*time.Hour))
+	write, cut := context.WithCancelCause(lifted)
+	budget := &writeBudget{Context: write, deadline: deadline, lease: p.writeLease}
+	budget.timer = time.AfterFunc(time.Until(deadline.Add(p.writeLease)), func() { cut(context.DeadlineExceeded) })
+	return budget, func() { budget.timer.Stop(); release() }
+}
+
+// Moves the write's end to fit the claimed transaction's effects, as the scanner sizes a block's write by its rows.
+func (w *writeBudget) fit(tx *gorm.DB, transactionID uuid.UUID) error {
+	if w.timer == nil {
+		return nil
+	}
+	var effects int64
+	if err := tx.Raw(`
+		SELECT count(*)
+		  FROM (SELECT event.id FROM chain_events AS event WHERE event.chain_transaction_id = ? OFFSET 0) AS event
+		 CROSS JOIN LATERAL (SELECT 1 FROM chain_effects AS effect WHERE effect.event_id = event.id OFFSET 0) AS effect`,
+		transactionID).Scan(&effects).Error; err != nil {
+		return fmt.Errorf("count the claimed transaction's effects: %w", err)
+	}
+	if lease := time.Duration(effects) * effectWriteBudget; lease > w.lease {
+		w.lease = lease
+		w.timer.Reset(time.Until(w.deadline.Add(lease)))
+	}
+	return nil
 }
 
 // One statement per predicate so idx_chain_transactions_state bounds each; an OR would scan the whole chain.
@@ -1175,7 +1207,7 @@ type statusOutboxWallet struct {
 }
 
 // A late change of its customers or amounts repeats the generation's confirmation; a statement already sent is not.
-// The generation's first confirmation takes key itself, the key latePayoutClaim reads.
+// The generation's first confirmation takes key itself, the key latePayoutAnnouncement reads.
 func confirmationRepeat(
 	tx *gorm.DB, key string, transactionID uuid.UUID, generation any, wallets, amounts json.RawMessage,
 ) (string, bool, error) {

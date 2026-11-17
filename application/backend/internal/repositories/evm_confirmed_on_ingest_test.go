@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -548,17 +550,21 @@ func TestAnUndecidedPayoutIsAnnouncedOnceItsOutcomeIsDecided(t *testing.T) {
 	}
 }
 
-// Older writers spelled the generation as a JSON string, and earlier still put the project in the key. Neither keeps the
-// late payout claim busy: the drain returns at once, or after announcing the transaction once in today's key.
+// Older writers spelled the generation as a JSON string, and earlier still put the project in the key; a release whose
+// late payout claim ran out of time never announced. None keeps the late payout claim busy once the upgrade's
+// migration queued what it could still announce: the drain returns at once, or after announcing the transaction once
+// in today's key.
 func TestAnEarlierVersionsConfirmationDoesNotSpinTheLatePayoutClaim(t *testing.T) {
 	for _, variant := range []struct {
 		name, rewrite string
 		announced     int64
 	}{
-		{"generation as a string", `
+		{"generation as a string", `UPDATE outbox_events
 			SET payload = jsonb_set(payload, '{canonicality_generation}', to_jsonb(payload->>'canonicality_generation'))
 			              || '{"fixture": true}'`, 0},
-		{"key with the project", `SET deduplication_key = deduplication_key || ':' || gen_random_uuid()::text`, 1},
+		{"key with the project", `UPDATE outbox_events
+			SET deduplication_key = deduplication_key || ':' || gen_random_uuid()::text`, 1},
+		{"never announced", `DELETE FROM outbox_events`, 1},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
@@ -578,10 +584,12 @@ func TestAnEarlierVersionsConfirmationDoesNotSpinTheLatePayoutClaim(t *testing.T
 				t.Fatalf("premise: %+v, %s", events, f.payoutReport(t, payout.ID))
 			}
 			testutil.WithTriggersDisabled(t, f.db, "outbox_events", func(tx *gorm.DB) {
-				testutil.MustExec(t, tx, `UPDATE outbox_events `+variant.rewrite+`
+				testutil.MustExec(t, tx, variant.rewrite+`
 					 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = 'transaction.confirmed'`,
 					id.String())
 			})
+			// The upgrade past that release: its migration queues what the late payout claim could still announce.
+			testutil.MustExec(t, f.db, latePayoutBackfill(t))
 			before := f.scalar(t, `SELECT count(*) FROM outbox_events`)
 			// The EVM schedule's budget of 128 claims; a spin spends it long before the timeout.
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -611,6 +619,26 @@ func TestAnEarlierVersionsConfirmationDoesNotSpinTheLatePayoutClaim(t *testing.T
 			}
 		})
 	}
+}
+
+// The late payout migration's backfill statement, by the file's name whatever its version.
+func latePayoutBackfill(t *testing.T) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t),
+		"*_a_payouts_announcement_waits_in_the_late_work_queue.up.sql"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("the late payout migration: %v (%v)", files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, backfill, found := strings.Cut(string(raw), "-- What the late payout claim could still announce")
+	backfill, _, cut := strings.Cut(backfill, "\nCOMMIT;")
+	if !found || !cut || !strings.Contains(backfill, "INSERT INTO public.late_work_transactions") {
+		t.Fatalf("the late payout backfill not found:\n%s", backfill)
+	}
+	return backfill[strings.Index(backfill, "INSERT INTO"):]
 }
 
 // A reorganisation reverts a payout's transaction: the revert takes back what that transaction was announced as, and

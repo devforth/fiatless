@@ -385,6 +385,32 @@ replaces `canonical_checkpoint_admits_spend` with the same rule, its EVM arm
 moved into `evm_network_predates_identities`, and locks nothing beyond reads:
 replicas of the release before it and of this one may overlap.
 
+Migration 141 (`141_a_payouts_announcement_waits_in_the_late_work_queue`)
+makes a payout's late `transaction.confirmed` late work: a payout's status
+change and a role given to a transaction queue the transaction, and the
+confirmation lanes stop reading every payout of their network on each idle
+run. It adds the two triggers and queues, once, each confirmed payout
+transaction the release before would still announce, in one transaction. From
+its start until it commits, payout status changes and the writes that give a
+transaction a role wait (the payout lanes, the scanners naming a payment to a
+customer, confirmations, the console's payout doors); reads go on. On a test
+server the queueing read 1,000,000 settled payouts of one network in 18 to 27 s
+on statistics taken before them, 11 s on fresh ones. Replicas of the release
+before it and of this one may overlap: an older replica still reads every
+payout to announce one, and its writes queue like this one's.
+
+Migration 142 (`142_a_payouts_signed_transaction_is_found_by_its_hash`)
+builds an index of the payouts' signed transactions by hash without blocking
+their writes (`CREATE INDEX CONCURRENTLY`, one statement outside any
+transaction): the confirmation lanes find a transaction's payout by its hash
+alone, where by network and hash, statistics from a young network read every
+payout of the network for each transaction. It finishes only after every
+transaction older than it has ended, so a long-running transaction holds the
+job. A job that fails or is stopped while it builds leaves the stream at `142`
+and dirty, and an unusable index of that name behind. Drop it as the schema
+owner: `DROP INDEX CONCURRENTLY public.idx_signed_transaction_intents_tx_hash;`
+then set the stream back to `141` (`force 141`) and run the job again.
+
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every
 `recovery-` command with the new image: their checks are the image's, not the

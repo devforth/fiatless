@@ -124,7 +124,7 @@ func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) 
 	var plan string
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, fixture.blockchainID,
-			lockedLateWork(t, tx, fixture.blockchainID, chunk), fixture.blockchainID).Scan(&plan).Error
+			lockedLateWork(t, tx, fixture.blockchainID, chunk), fixture.blockchainID, false).Scan(&plan).Error
 	}); err != nil {
 		t.Fatal(err)
 	}

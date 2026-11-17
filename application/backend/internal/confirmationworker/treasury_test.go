@@ -1152,7 +1152,7 @@ func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
 				var plan string
 				if err := f.db.Transaction(func(tx *gorm.DB) error {
 					return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, f.blockchainID,
-						lockedLateWork(t, tx, f.blockchainID, rows), f.blockchainID).Scan(&plan).Error
+						lockedLateWork(t, tx, f.blockchainID, rows), f.blockchainID, false).Scan(&plan).Error
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -1204,7 +1204,7 @@ func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 				return err
 			}
 			return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, f.blockchainID,
-				lockedLateWork(t, tx, f.blockchainID, 64), f.blockchainID).Scan(&plan).Error
+				lockedLateWork(t, tx, f.blockchainID, 64), f.blockchainID, false).Scan(&plan).Error
 		}); err != nil {
 			t.Fatal(err)
 		}
