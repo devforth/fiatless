@@ -334,7 +334,12 @@ A new or changed policy takes effect when the backend restarts; removing one
 stops sweeping at the lane's next tick. A sweep that already holds its fee when
 a changed policy takes effect finishes with the amounts it was planned with;
 wallets the old policy had not reserved yet are planned again under the new
-one. The network's lane must be on
+one. A changed policy reads every wallet of the asset again: an empty wallet
+costs one node round trip and about 25 ms of database time, within a quarter of
+each 10 s reserve tick on each replica, so 100,000 wallets take about 8 hours on
+one replica at a 50 ms round trip. A wallet that is paid meanwhile is planned
+within the hour in a following session and reserved ahead of that backlog (see
+`lane-backlog-alerts.md`, **DepositsNotSwept**, item 14). The network's lane must be on
 (`EVM_SWEEP_ENABLED`, `TRON_SWEEP_ENABLED`, `SOLANA_SWEEP_ENABLED`,
 `XRPL_SWEEP_ENABLED`). Bitcoin sweeps by its own configuration and takes no
 policy.

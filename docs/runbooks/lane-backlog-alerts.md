@@ -1480,14 +1480,16 @@ at the highest. A node that reports dynamic energy on (`getAllowDynamicEnergy`
 not signed: signed short, it would run out of energy, burn its whole limit and
 fail. It waits in `queued` with `last_error` `network_fee_above_limit`, spending
 no attempt and burning nothing, and is priced again at each retry, about every
-30 seconds. When even a new holder's figure is past the limit, the token's other
-due payouts are held too, unclaimed, with the same `last_error`, for 10 minutes
-at a time, so payouts of other assets go out meanwhile and only the claimed one
-asks the price each retry. Once a payout of the token fits again, the held ones
-come due 10,000 at a time, one batch with each payout that fits; otherwise each
-when its 10 minutes end. A payout with every attempt spent is not held (it stays
-due, so the reaper fails it), and neither is one waiting on the treasury
-(`treasury_funds_insufficient`), which keeps that reason. The merchant sees
+30 seconds. When even a new holder's figure is past the limit, the whole token
+is held by one row in `outbound_fee_limit_holds`, written again at each of the
+claimed payout's retries and lapsing 10 minutes after the last: its other
+payouts stay queued, unclaimed and unwritten, so payouts of other assets go out
+meanwhile and only the claimed one asks the price each retry. Once a payout of
+the token fits again, the row is deleted and its payouts are claimed again,
+oldest first. If the claimed one is gone (failed by the door below), the row
+lapses and the token's next payout is priced. A payout with every attempt spent
+stays due, so the reaper fails it, and one waiting on the treasury
+(`treasury_funds_insufficient`) keeps that reason. The merchant sees
 `waiting_reason` `network_unavailable`. The log
 says once per token, at WARN, "a Tron token payout needs a fee limit above what
 this deployment may sign at today's energy price" with `fee_limit_sun`,
@@ -1500,7 +1502,7 @@ that.
 
 1. Read the price: `getEnergyFee` in the node's `/wallet/getchainparameters`.
    Once it falls back, the claimed payout goes out at its next retry and the
-   held ones come due behind it.
+   token's other payouts are claimed behind it.
 2. To send meanwhile, raise `TRON_OUTBOUND_FEE_LIMIT_SUN` to at least the logged
    `fee_limit_sun`, and `TRON_OUTBOUND_MAX_FEE_SUN` to at least that plus 400000,
    then recreate the `api`
@@ -2676,16 +2678,21 @@ Causes, cheapest first:
    `reserved`, the network's `-sweep-` tasks succeed in `task_health`, and
    their number grows: deposits arrive faster than the lane takes them. Each
    stage's pace, per network:
-   - a session opens for each swept asset once its last one completed, at the
-     next tick of `*_SWEEP_POLL_INTERVAL` (`TRON_`, `SOLANA_`, `XRPL_`,
-     `EVM_`; 30 s by default), and plans about 100,000 wallets in a minute and
-     a half;
+   - a session opens for each swept asset at the next tick of
+     `*_SWEEP_POLL_INTERVAL` (`TRON_`, `SOLANA_`, `XRPL_`, `EVM_`; 30 s by
+     default) once its last one completed, or once that one has drained for an
+     hour, and plans about 100,000 wallets in a minute and a half. Such a
+     following session plans only the wallets the earlier one does not hold
+     (new deposits, and wallets whose money moved since their skip), and
+     reservation takes its wallets first;
    - reservation reads each wallet at the node and broadcast signs and sends
      each leg, item after item, for a quarter of every tick of theirs (a third
      of the poll interval), so each replica takes at most that share of the
      node's rate: about 100 items a tick against a node that answers at once,
      otherwise a quarter of the tick over each item's node round trips (2.5 s
-     at the default poll);
+     at the default poll). Reservation asks the network's identity once a
+     burst, so an empty wallet costs one round trip and about 25 ms of database
+     time: about 33 a tick at a 50 ms round trip;
    - settlement is database-only and settles every leg it can at each poll
      tick. A token sweep's second leg waits for its gas top-up to settle.
 
@@ -2703,7 +2710,13 @@ Causes, cheapest first:
 
    The lane's pace follows the node: a provider plan with a higher rate, and
    `*_RPS` raised to it, lets each tick's quarter take more; a nearer node
-   takes more items a tick. A shorter `*_SWEEP_POLL_INTERVAL` only starts each
+   takes more items a tick. `*_RPS` is per replica: each replica's client has
+   its own limiter at that rate, so set it to the plan's rate divided by the
+   replicas, and buy a plan the scanner's replica can still keep pace on. On
+   EVM and Tron a replica's scanner and lanes share one client, and a scanner
+   request waits behind at most one sweep request; on Solana and XRPL each lane
+   and the scanner hold a client of their own at `*_RPS`, so one replica can
+   send several times it. A shorter `*_SWEEP_POLL_INTERVAL` only starts each
    stage sooner. Payouts spend the treasury only, so while the backlog drains,
    fund the treasury from outside and press **Count** for it on the console's
    Home page (door `treasury.count`) if payouts wait as
@@ -2804,7 +2817,9 @@ wallet from when it was made for as long as the wallet had been still then
 (since its last transfer, or since it requested the asset): an hour at least,
 a week at most. A wallet paid a minute before its skip is planned again an hour
 after it, which is also how a node's wrong zero on fresh money heals; one idle
-for a month is read again a week after its skip. A token payment that a history
+for a month is read again a week after its skip. A skip on a node reading below
+the wallet's confirmed balance holds only the hour, so a node's wrong zero on
+old money heals the same way (**LedgerAboveChain** names a reading that stays low). A token payment that a history
 read added to a transaction already confirmed (on Tron, a TRC-20 transfer in a
 transaction the TRX read stored first), which the confirmation worker confirms
 later, shows none of these: its wallet waits out its hold, an hour, since the

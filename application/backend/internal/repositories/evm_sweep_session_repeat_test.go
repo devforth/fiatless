@@ -110,23 +110,25 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	planSweepSession(t, store, fixture, "repeat-planner-a")
-	if items := sweepSessionItems(t, db, firstSession.ID); len(items) != 1 ||
-		items[first.ID] != models.EVMSweepItemStatusQueued {
-		t.Fatalf("first session items = %v, want the first wallet queued", items)
-	}
-
+	// One session of an asset plans at a time: another is refused while the first is still queued.
 	if _, err := store.QueueSession(
 		context.Background(), evmsweep.QueueSessionRequest{
 			BlockchainID: fixture.BlockchainID,
 			ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(),
 			CreatedBy: "repeat-test",
 		}); !errors.Is(err, evmsweep.ErrSessionConflict) {
-		t.Fatalf("a second session over a working one returned %v, want a conflict", err)
+		t.Fatalf("a second session over a queued one returned %v, want a conflict", err)
 	}
 	if sessions := sweepSessionsForAsset(t, db, fixture); sessions != 1 {
 		t.Fatalf("sessions for the asset = %d, want 1", sessions)
 	}
+	planSweepSession(t, store, fixture, "repeat-planner-a")
+	if items := sweepSessionItems(t, db, firstSession.ID); len(items) != 1 ||
+		items[first.ID] != models.EVMSweepItemStatusQueued {
+		t.Fatalf("first session items = %v, want the first wallet queued", items)
+	}
+
+	// A round draining for less than the quiet period holds the asset: the tick opens no second one.
 	if err := store.QueueDueEVMSessions(
 		context.Background(), "repeat-lane", networks); err != nil {
 		t.Fatalf("the session tick failed over an open round: %v", err)

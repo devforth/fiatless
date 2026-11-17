@@ -364,7 +364,7 @@ func (h *Handler) requireNetwork(ctx context.Context, networkID uuid.UUID) error
 	return nil
 }
 
-// openOnly is the uq_evm_sweep_sessions_active_asset predicate, the same one the lane's candidate query uses.
+// openOnly: every session the lane still plans or drains; a following one drains beside an earlier one of its asset.
 func (h *Handler) sessions(ctx context.Context, networkID uuid.UUID, openOnly bool) ([]Session, error) {
 	sessions := make([]Session, 0)
 	result := h.db.WithContext(ctx).Raw(`

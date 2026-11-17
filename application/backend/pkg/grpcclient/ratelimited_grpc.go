@@ -13,7 +13,7 @@ import (
 type RateLimitedInterceptor struct {
 	limiter *rate.Limiter
 	mu      sync.RWMutex
-	// The scanner's own reads take a token ahead of all its prefetches but one (httpclient.AwaitToken).
+	// Held while one background call (a prefetch, a sweep burst's) waits: a foreground call waits behind at most one.
 	background sync.Mutex
 }
 

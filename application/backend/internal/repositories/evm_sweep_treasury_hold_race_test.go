@@ -422,7 +422,7 @@ func TestAPayoutLiftBeforeTheCandidateDoesNotChargeAUSDCWallet(t *testing.T) {
 				// Right before nextReservableSweepItem's query.
 				if err := laneDB.Callback().Row().Before("gorm:row").Register("hold-race:payout-lift",
 					func(db *gorm.DB) {
-						if sql := db.Statement.SQL.String(); strings.Contains(sql, "ORDER BY random()") &&
+						if sql := db.Statement.SQL.String(); strings.Contains(sql, "random()") &&
 							strings.Contains(sql, "treasury_transfer_refusals") {
 							if err := treasurycustody.RecordTransferRefusal(ctx, f.db, f.asset.BlockchainID,
 								f.asset.TokenAssetID, false); err == nil {

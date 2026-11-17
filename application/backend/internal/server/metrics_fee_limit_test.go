@@ -51,6 +51,14 @@ func TestTheFeeLimitGaugeCountsPayoutsWaitingOnTheirFee(t *testing.T) {
 	mustSeed(t, db, `UPDATE withdrawals SET last_error = 'rpc_estimate_failed', last_error_at = now() WHERE id = ?`,
 		n.payout(t, "queued", time.Hour, 0, ""))
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 2, 0)
+
+	// A held token's one row counts its queued payouts, which wait unwritten; its lapsed row counts none.
+	held := n.payout(t, "queued", time.Hour, 0, "")
+	mustSeed(t, db, `INSERT INTO outbound_fee_limit_holds (blockchain_id, chain_asset_id, withdrawal_id, held_until)
+		VALUES (?, ?, ?, now() + interval '10 minutes')`, n.blockchainID, n.assetID, held)
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 4, 0)
+	mustSeed(t, db, `UPDATE outbound_fee_limit_holds SET held_until = now() - interval '1 second'`)
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 2, 0)
 }
 
 // Every scrape runs it: finished payouts only grow, so the planner's own choice must leave them unread.

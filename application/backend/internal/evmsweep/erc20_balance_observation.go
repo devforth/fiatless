@@ -138,14 +138,18 @@ func (s *Store) ObserveERC20Balances(
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationNode
 	}
 
-	observedChainID, err := network.node.ChainID(ctx)
-	if err != nil {
-		return models.EVMSweepERC20BalanceObservation{}, false,
-			&ERC20ObservationRPCError{cause: err}
-	}
-	if observedChainID == nil || !observedChainID.IsInt64() ||
-		observedChainID.Int64() != network.chainID {
-		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationNode
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedChainID, err := network.node.ChainID(ctx)
+		if err != nil {
+			return &ERC20ObservationRPCError{cause: err}
+		}
+		if observedChainID == nil || !observedChainID.IsInt64() ||
+			observedChainID.Int64() != network.chainID {
+			return ErrERC20ObservationNode
+		}
+		return nil
+	}); err != nil {
+		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
 
 	source := common.HexToAddress(claim.SourceAddress)
@@ -663,12 +667,17 @@ func observeReferenceTokenBalances[N sweepReferenceNode](
 		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
 	}
 
-	observedReference, err := network.node.NetworkReference(ctx)
-	if err != nil {
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedReference, err := network.node.NetworkReference(ctx)
+		if err != nil {
+			return err
+		}
+		if observedReference != network.reference {
+			return chain.nodeErr
+		}
+		return nil
+	}); err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
-	}
-	if observedReference != network.reference {
-		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
 	}
 
 	tokenBalance, err := chain.tokenBalanceAtHead(

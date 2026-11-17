@@ -90,7 +90,7 @@ func (w *chainSweepWorker) QueueSessions(ctx context.Context) error {
 		return err
 	}
 	candidates, err := sweepSessionCandidates(
-		ctx, w.store.db, w.networkIDs, w.lane.Standards(),
+		ctx, w.store.db, w.networkIDs, w.lane.Standards(), w.store.balanceSkipQuietPeriod,
 	)
 	if err != nil {
 		return err
@@ -168,6 +168,7 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
+	ctx = identifyOncePerBurst(ctx)
 	candidate, found, err := w.nextReservableItem(ctx, waiting)
 	if err == nil && !found {
 		held, readErr := reservationHeldByTheScanner(ctx, w.store.db, w.networkIDs, w.lane.Namespace())

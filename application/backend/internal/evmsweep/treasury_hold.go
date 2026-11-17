@@ -44,8 +44,10 @@ func (s *Store) holdRefusedTreasuries(
 	ctx context.Context, networkIDs []uuid.UUID, standard models.AssetStandard, probe treasuryProbe,
 ) error {
 	var targets []treasuryProbeTarget
+	// One target per token: a following session drains beside an earlier one, and the probe answers for the token.
 	if err := s.db.WithContext(ctx).Raw(`
-		SELECT session.id AS session_id, session.blockchain_id, session.chain_asset_id,
+		SELECT DISTINCT ON (session.blockchain_id, session.chain_asset_id)
+		       session.id AS session_id, session.blockchain_id, session.chain_asset_id,
 		       COALESCE(coin.symbol, '') AS symbol, asset.identity->>'contract_address' AS contract_address,
 		       session.treasury_address,
 		       (SELECT refusal.refused_at FROM treasury_transfer_refusals AS refusal
@@ -60,7 +62,7 @@ func (s *Store) holdRefusedTreasuries(
 		   AND EXISTS (SELECT 1 FROM evm_sweep_items AS item
 		                WHERE item.session_id = session.id AND item.status = 'queued'
 		                  AND item.skip_reason_code IS NULL)
-		 ORDER BY session.blockchain_id, session.chain_asset_id`,
+		 ORDER BY session.blockchain_id, session.chain_asset_id, session.created_at, session.id`,
 		networkIDs, standard).Scan(&targets).Error; err != nil {
 		return fmt.Errorf("select the tokens whose treasury transfer to probe: %w", err)
 	}

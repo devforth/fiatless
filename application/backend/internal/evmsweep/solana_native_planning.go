@@ -96,12 +96,17 @@ func quoteSolanaNativeFee(
 	quoteStartedAt time.Time,
 ) (*referenceNativeFeeEvidence, error) {
 	// Identity first: a node on the wrong cluster returns a well-formed quote for another chain.
-	observedReference, err := network.node.NetworkReference(ctx)
-	if err != nil {
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedReference, err := network.node.NetworkReference(ctx)
+		if err != nil {
+			return err
+		}
+		if observedReference != network.reference {
+			return ErrSolanaPlanningNode
+		}
+		return nil
+	}); err != nil {
 		return nil, err
-	}
-	if observedReference != network.reference {
-		return nil, ErrSolanaPlanningNode
 	}
 	if quoteStartedAt.IsZero() {
 		return nil, errors.New("Solana fee quote requires a database timestamp")

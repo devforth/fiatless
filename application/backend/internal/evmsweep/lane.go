@@ -37,13 +37,14 @@ type sweepReservationCandidate struct {
 	ChainAssetID    uuid.UUID            `gorm:"column:chain_asset_id"`
 }
 
-// Open = pre-terminal status AND completed_at IS NULL: 'planned' has no successor status.
-// Wallets must have finished history sync, or their confirmed balance is not trustworthy.
+// One session plans at a time; one still draining past followAfter lets the next open, so a wallet with news does not
+// wait for a long drain. Wallets must have finished history sync, or their confirmed balance is not trustworthy.
 func sweepSessionCandidates(
 	ctx context.Context,
 	db *gorm.DB,
 	blockchainIDs []uuid.UUID,
 	standards []models.AssetStandard,
+	followAfter time.Duration,
 ) ([]sweepSessionCandidate, error) {
 	var candidates []sweepSessionCandidate
 	result := db.WithContext(ctx).Raw(`
@@ -70,11 +71,12 @@ func sweepSessionCandidates(
 		         FROM evm_sweep_sessions AS session
 		        WHERE session.blockchain_id = deposit.blockchain_id
 		          AND session.chain_asset_id = asset.id
-		          AND session.status IN ('queued','planning','planned')
 		          AND session.completed_at IS NULL
+		          AND (session.status IN ('queued','planning')
+		               OR session.status = 'planned' AND session.created_at > clock_timestamp() - ?::interval)
 		   )
 		 ORDER BY deposit.blockchain_id, asset.id
-	`, standards, blockchainIDs).Scan(&candidates)
+	`, standards, blockchainIDs, followAfter.String()).Scan(&candidates)
 	if result.Error != nil {
 		return nil, fmt.Errorf("select sweep session candidates: %w", result.Error)
 	}
@@ -88,7 +90,7 @@ func sweepSessionCandidates(
 	return candidates, nil
 }
 
-// An active hold must stall its asset: a second session mid-flight could plan the same address.
+// An active hold keeps its session open: a following session plans none of its wallets while it does.
 // An asset whose wallets all skip opens and closes a session every tick; add a backoff if rows matter.
 func (s *Store) CompleteFinishedSessions(
 	ctx context.Context,
@@ -167,18 +169,67 @@ func nextReservableSweepItem(
 	var candidate sweepReservationCandidate
 	// Each network's queued items walked in id order (idx_evm_sweep_items_queued, or one sort of their own columns),
 	// the gate asked of each as it is reached: a window stops at its size, not at every queued item with its subqueries.
+	// A following session's items come first: they are wallets with news, and behind them an earlier session drains.
 	result := db.WithContext(ctx).Raw(`
 		WITH holdable AS MATERIALIZED (`+sqlfrag.NativeHoldable("account.blockchain_id IN ?")+`)
 		SELECT candidate.item_id, candidate.blockchain_id, candidate.standard,
 		       candidate.deposit_wallet_id, candidate.chain_asset_id
-		  FROM (
-		    SELECT queued.* FROM unnest(?::uuid[]) AS network(id) CROSS JOIN LATERAL (
+		  FROM ((
+		    SELECT queued.*, false AS following FROM unnest(?::uuid[]) AS network(id) CROSS JOIN LATERAL (
 		      SELECT item.id AS item_id, item.blockchain_id, gate.standard,
 		             item.deposit_wallet_id, item.chain_asset_id
 		        FROM (
 		          SELECT item.* FROM evm_sweep_items AS item
-		           WHERE item.blockchain_id = network.id
-		             AND item.status = 'queued'
+		           WHERE item.blockchain_id = network.id AND `+reservableSweepItem+`) AS item
+		        `+reservationGateSQL+`
+		       ORDER BY item.id
+		       LIMIT ?
+		    ) AS queued
+		     ORDER BY queued.item_id
+		     LIMIT ?
+		  ) UNION ALL (
+		    SELECT later.*, true FROM (
+		      SELECT following.id FROM evm_sweep_sessions AS following
+		       WHERE following.blockchain_id = ANY (?::uuid[])
+		         AND following.status = 'planned' AND following.completed_at IS NULL
+		         AND EXISTS (
+		             SELECT 1 FROM evm_sweep_sessions AS earlier
+		              WHERE earlier.blockchain_id = following.blockchain_id
+		                AND earlier.chain_asset_id = following.chain_asset_id
+		                AND earlier.status = 'planned' AND earlier.completed_at IS NULL
+		                AND earlier.created_at < following.created_at)
+		      OFFSET 0) AS following CROSS JOIN LATERAL (
+		      SELECT item.id AS item_id, item.blockchain_id, gate.standard,
+		             item.deposit_wallet_id, item.chain_asset_id
+		        FROM (
+		          SELECT item.* FROM evm_sweep_items AS item
+		           WHERE item.session_id = following.id AND `+reservableSweepItem+`) AS item
+		        `+reservationGateSQL+`
+		       ORDER BY item.id
+		       LIMIT ?
+		    ) AS later
+		  )) AS candidate
+		 ORDER BY candidate.following DESC, random()
+		 LIMIT 1
+	`, blockchainIDs,
+		uuidArray(blockchainIDs), retryDelay, uuidArray(waiting), standards, namespace,
+		sweepReservationCandidateWindow, sweepReservationCandidateWindow,
+		uuidArray(blockchainIDs), retryDelay, uuidArray(waiting), standards, namespace,
+		sweepReservationCandidateWindow,
+	).Scan(&candidate)
+	if result.Error != nil {
+		return sweepReservationCandidate{}, false, fmt.Errorf(
+			"select a reservable sweep item: %w", result.Error,
+		)
+	}
+	if result.RowsAffected == 0 || candidate.ItemID == uuid.Nil {
+		return sweepReservationCandidate{}, false, nil
+	}
+	return candidate, true, nil
+}
+
+// A queued item the reservation may take now; binds the retry delay, then the tokens this pass leaves out.
+const reservableSweepItem = `item.status = 'queued'
 		             AND item.skip_reason_code IS NULL
 		             AND item.attempt_count < item.max_attempts
 		             AND (
@@ -187,8 +238,10 @@ func nextReservableSweepItem(
 		                     clock_timestamp() - CAST(? AS INTERVAL)
 		             )
 		             -- A token this pass leaves out: unanswered on EVM, not accepted on Tron.
-		             AND NOT (item.chain_asset_id = ANY (?::uuid[]))) AS item
-		        CROSS JOIN LATERAL (
+		             AND NOT (item.chain_asset_id = ANY (?::uuid[]))`
+
+// The reservation candidate's gate over item; binds the family's standards, then its namespace.
+var reservationGateSQL = `CROSS JOIN LATERAL (
 		      SELECT asset.standard
 		        FROM evm_sweep_sessions AS session
 		        JOIN chain_assets AS asset
@@ -215,29 +268,8 @@ func nextReservableSweepItem(
 		                AND refusal.chain_asset_id = item.chain_asset_id
 		         ))
 		         -- The observation's own gate, asked first: a wallet waits out the scanner's back-pressure uncharged.
-		         AND `+reservationScannerReadySQL+`
-		         AND NOT COALESCE(`+sqlfrag.SweepPlannedHold("item")+` > holdable.atomic, FALSE)) AS gate
-		       ORDER BY item.id
-		       LIMIT ?
-		    ) AS queued
-		     ORDER BY queued.item_id
-		     LIMIT ?
-		  ) AS candidate
-		 ORDER BY random()
-		 LIMIT 1
-	`, blockchainIDs, uuidArray(blockchainIDs), retryDelay, uuidArray(waiting), standards, namespace,
-		sweepReservationCandidateWindow, sweepReservationCandidateWindow,
-	).Scan(&candidate)
-	if result.Error != nil {
-		return sweepReservationCandidate{}, false, fmt.Errorf(
-			"select a reservable sweep item: %w", result.Error,
-		)
-	}
-	if result.RowsAffected == 0 || candidate.ItemID == uuid.Nil {
-		return sweepReservationCandidate{}, false, nil
-	}
-	return candidate, true, nil
-}
+		         AND ` + reservationScannerReadySQL + `
+		         AND NOT COALESCE(` + sqlfrag.SweepPlannedHold("item") + ` > holdable.atomic, FALSE)) AS gate`
 
 // The reservation candidate's scanner gate, over its item, session and runtime.
 var reservationScannerReadySQL = `EXISTS (
@@ -327,7 +359,7 @@ func (s *Store) QueueDueEVMSessions(
 		return err
 	}
 	candidates, err := sweepSessionCandidates(
-		ctx, s.db, blockchainIDs, evmSweepStandards,
+		ctx, s.db, blockchainIDs, evmSweepStandards, s.balanceSkipQuietPeriod,
 	)
 	if err != nil {
 		return err
@@ -383,6 +415,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
+	ctx = identifyOncePerBurst(ctx)
 	accepted, waiting := map[uuid.UUID]string{}, []uuid.UUID{}
 	if err := w.planning.holdRefusedTreasuries(ctx, w.networkIDs, models.AssetStandardEVMERC20,
 		func(ctx context.Context, target treasuryProbeTarget) (bool, error) {

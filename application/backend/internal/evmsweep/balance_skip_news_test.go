@@ -262,7 +262,7 @@ func (f *newsFixture) plan(t *testing.T) (uuid.UUID, bool) {
 		t.Fatalf("complete sessions: %v", err)
 	}
 	candidates, err := sweepSessionCandidates(ctx, f.planner.db, networks,
-		[]models.AssetStandard{models.AssetStandardNative})
+		[]models.AssetStandard{models.AssetStandardNative}, f.planner.balanceSkipQuietPeriod)
 	if err != nil {
 		t.Fatal(err)
 	}

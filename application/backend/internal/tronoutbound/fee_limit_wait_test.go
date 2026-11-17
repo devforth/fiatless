@@ -125,10 +125,18 @@ func TestTokenPayoutsPastTheFeeLimitDoNotHoldBackThePayoutsBehindThem(t *testing
 		younger); got != "broadcast/1" {
 		t.Fatalf("the younger TRX payout is %s after two cycles, want broadcast/1", got)
 	}
-	for _, id := range waiting {
-		if got, want := f.text(t, payoutRow, id), "queued/0/-/"+outbound.FeeAboveLimitCode+"/0"; got != want {
+	// The claimed one asks the price at each retry; the token's hold leaves the rest unclaimed and unwritten.
+	for i, id := range waiting {
+		want := "queued/0/-/-/0"
+		if i == 0 {
+			want = "queued/0/-/" + outbound.FeeAboveLimitCode + "/0"
+		}
+		if got := f.text(t, payoutRow, id); got != want {
 			t.Fatalf("the token payout %s is %s, want %s", id, got, want)
 		}
+	}
+	if got, want := f.tokenHold(t, token.assetID), token.withdrawalID.String()+"/true"; got != want {
+		t.Fatalf("the token's hold is %s, want %s", got, want)
 	}
 	if node.simulations != 2 {
 		t.Fatalf("simulated %d transfers, want one payout priced: its own and a new holder's", node.simulations)

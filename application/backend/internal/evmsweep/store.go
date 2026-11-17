@@ -776,7 +776,8 @@ func (s *Store) AdvancePlanningPage(
 				   -- a confirmation or a reorg, a credited gap, an accepted arrival) or its policy changed. Else every
 				   -- session re-skips every wallet. A balance skip holds from when it was made for as long as the wallet
 				   -- had been still, between the quiet period and a week of them, so idle wallets are read rarely and a
-				   -- node's wrong zero on fresh money heals within the quiet period. A treasury that cannot receive holds
+				   -- node's wrong zero on fresh money heals within the quiet period. One read below the ledger holds
+				   -- only the quiet period, so a wrong zero on old money heals too. A treasury that cannot receive holds
 				   -- it for the quiet period, and so does a sweep the chain failed, until a move after it settled.
 				   AND NOT EXISTS (
 				       SELECT 1
@@ -799,22 +800,32 @@ func (s *Store) AdvancePlanningPage(
 				        ) AS verdict
 				        WHERE previous.deposit_wallet_id = deposit.id
 				          AND previous.chain_asset_id = ?
-				          AND (previous.skip_reason_code IN ('zero_balance', 'below_threshold',
+				          -- The longest hold, a week of quiet periods.
+				          AND previous.created_at > clock_timestamp() - ?::interval
+				          -- A wallet an earlier session still sweeps stays with it: a following session plans the rest.
+				          AND (previous.status IN ('queued', 'reserved') AND previous.session_id <> ?
+				           OR (previous.skip_reason_code IN ('zero_balance', 'below_threshold',
 				                   '` + xrplTreasuryUnfunded + `', '` + xrplTreasuryNeedsTag + `', '` + xrplTreasuryNeedsAuth + `')
 				               OR previous.status = 'settled' AND EXISTS (
 				                   SELECT 1
 				                     FROM evm_sweep_leg_executions AS failed
 				                    WHERE failed.evm_sweep_item_id = previous.id
 				                      AND failed.attention_reason_code = '` + sweepExecutionFailedReason + `'))
-				          -- The longest hold, a week of quiet periods.
-				          AND previous.created_at > clock_timestamp() - ?::interval
 				          AND verdict_session.sweep_policy_digest = ?
 				          AND verdict.last_move <= verdict.at
 				          AND (moved.moved_at IS NULL OR moved.moved_at <= verdict.at)
 				          AND previous.updated_at > clock_timestamp() - CASE
 				              WHEN previous.skip_reason_code IN ('zero_balance', 'below_threshold')
+				                   AND NOT EXISTS (
+				                       SELECT 1 FROM evm_sweep_balance_observations AS seen
+				                        WHERE seen.evm_sweep_item_id = previous.id
+				                          AND seen.node_balance_atomic < seen.confirmed_effects_balance_atomic)
+				                   AND NOT EXISTS (
+				                       SELECT 1 FROM evm_sweep_erc20_balance_observations AS seen
+				                        WHERE seen.evm_sweep_item_id = previous.id
+				                          AND seen.node_token_balance_atomic < seen.confirmed_effects_token_balance_atomic)
 				              THEN GREATEST(?::interval, previous.updated_at - verdict.last_move)
-				              ELSE ?::interval END
+				              ELSE ?::interval END)
 				   )
 				   AND ` + quarantine.Filter("deposit.id", "requested.chain_asset_id",
 				quarantine.SweepPlanning, quarantine.SweepItem)
@@ -827,7 +838,7 @@ func (s *Store) AdvancePlanningPage(
 				profile.AddressPattern,
 				session.PlanningCutoffAt,
 				session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt,
-				session.ChainAssetID, longest, session.SweepPolicyDigest, quiet, quiet}, extra...)
+				session.ChainAssetID, longest, session.SessionID, session.SweepPolicyDigest, quiet, quiet}, extra...)
 		}
 		pick, pickArgs := candidateQuery(""), args(pageSize+1)
 		if cursor != nil {

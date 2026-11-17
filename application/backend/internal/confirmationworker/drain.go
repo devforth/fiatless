@@ -98,6 +98,8 @@ func DrainTask(
 	return tasks.Task{
 		Name: name, Timeout: timeout, CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
+			// Cleared first: the runner recovers a panic and asks Again, so a flag kept from the last run would loop it.
+			behind.Store(false)
 			result, err := Drain(ctx, runner, blockchainID, checkpointStream, maxTransactions)
 			behind.Store(result.Processed > 0 &&
 				(result.Disposition == DrainLimitReached || result.Disposition == DrainOutOfTime))

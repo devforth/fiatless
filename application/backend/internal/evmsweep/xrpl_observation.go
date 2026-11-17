@@ -74,12 +74,17 @@ func (s *Store) ObserveXRPLNativeBalance(
 		return XRPLObservedAccount{}, ErrXRPLObservationNode
 	}
 
-	observedReference, err := network.node.NetworkReference(ctx)
-	if err != nil {
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedReference, err := network.node.NetworkReference(ctx)
+		if err != nil {
+			return err
+		}
+		if observedReference != network.reference {
+			return ErrXRPLObservationNode
+		}
+		return nil
+	}); err != nil {
 		return XRPLObservedAccount{}, err
-	}
-	if observedReference != network.reference {
-		return XRPLObservedAccount{}, ErrXRPLObservationNode
 	}
 
 	reading, err := network.node.AccountAtValidatedLedger(ctx, claim.SourceAddress)

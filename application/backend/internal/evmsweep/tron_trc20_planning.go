@@ -56,12 +56,17 @@ func priceTronTRC20Plan(
 	proposed erc20PlanEvidence,
 	network TronPlanningNetwork,
 ) (erc20PlanEvidence, error) {
-	observedReference, err := network.node.NetworkReference(ctx)
-	if err != nil {
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedReference, err := network.node.NetworkReference(ctx)
+		if err != nil {
+			return err
+		}
+		if observedReference != network.reference {
+			return ErrTronTRC20PlanNode
+		}
+		return nil
+	}); err != nil {
 		return erc20PlanEvidence{}, err
-	}
-	if observedReference != network.reference {
-		return erc20PlanEvidence{}, ErrTronTRC20PlanNode
 	}
 
 	transferData, err := tronTRC20TransferCalldataFor(

@@ -90,3 +90,21 @@ func TestARunThatOnlyParkedWaitsOutItsCycle(t *testing.T) {
 		})
 	}
 }
+
+// A run that panics after one that filled its limit waits out its cycle: the runner recovers the panic and asks Again,
+// so the earlier run's flag, kept, would run a transaction that panics again at once, in a loop.
+func TestARunThatPanicsAfterAFullOneWaitsOutItsCycle(t *testing.T) {
+	runner := &scriptedRunner{errors: []error{nil, nil}}
+	task := DrainTask("confirmation", time.Second, time.Hour, runner, uuid.New(), "live", 2)
+	if err := task.Do(context.Background()); err != nil || !task.Again() {
+		t.Fatalf("premise: a run that filled its limit = %v, again=%t", err, task.Again())
+	}
+	runner.onCall = func(int) { panic("a transaction the processor cannot read") }
+	func() {
+		defer func() { _ = recover() }()
+		_ = task.Do(context.Background())
+	}()
+	if task.Again() {
+		t.Fatal("a run that panicked after a full one asks to run again at once")
+	}
+}

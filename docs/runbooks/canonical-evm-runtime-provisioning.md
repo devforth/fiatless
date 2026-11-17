@@ -848,7 +848,13 @@ holds the payouts, and a read the node refuses or does not finish leaves them
 signed at that next nonce without the check, warned once per outage.
 
 **Rate.** The node client's limiter (`*_RPS`, a profile's `rps`) is shared by
-every lane of that network. Behind the head the scanner spends about three
+every lane of that network on a replica, and each replica has its own: set it
+to the provider plan's rate divided by the replicas, or two replicas draining a
+sweep backlog together send twice the plan and the provider refuses the
+scanner's requests too. The replica holding the scanner then has only that
+share, so buy a plan of at least the rate below times the replicas. On a
+replica, the scanner's requests go ahead of the sweep lanes' bursts: a scanner
+request waits behind at most one of theirs. Behind the head the scanner spends about three
 requests per block (block, receipts, trace; plus one head read a second), so it
 catches up at about RPS ÷ 3 blocks a second. Catching up at three times the
 chain's block rate needs RPS ≥ 9 × blocks per second. The prefetch keeps

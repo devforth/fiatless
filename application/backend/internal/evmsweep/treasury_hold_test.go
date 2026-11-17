@@ -548,3 +548,63 @@ func TestATronTokenHeldWhileItsWalletIsPlannedIsNeitherReservedNorCharged(t *tes
 		t.Fatal(passErr)
 	}
 }
+
+// A token whose wallets a following session drains beside an earlier one is probed once a pass, not once a session:
+// the probe answers for the token, and each extra probe spends the node's rate.
+func TestATokenTwoSessionsDrainIsProbedOnceAPass(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	node := probeTronTreasury(t, f, f.worker)
+	node.refuse(t, trc20SweepFixtureContract)
+	planTronTokenOnly(t, f)
+	ctx := context.Background()
+	// A second wallet asks for the token; the following session enrolls it, the earlier one keeps the first.
+	wallet, deposit := uuid.New(), uuid.New()
+	address := "T" + strings.Repeat("x", 12) + strings.Repeat("z", 21)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		VALUES (?, ?, ?, 999, 'm/44''/195''/0''/0/999', now() - interval '3 minutes', now() - interval '3 minutes')`,
+		wallet, address, f.metaID)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO deposit_wallets (
+			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address, status,
+			history_sync_status, history_sync_completed_at, max_attempts, next_attempt_at, requested_by, completed_at,
+			created_at, updated_at)
+		VALUES (?, ?, ?, 'probe-once', 'tron_base58check', 'tron_base58check', ?, 'active', 'completed',
+		        now() - interval '2 minutes', 10, NULL, 'probe-once-test', now() - interval '2 minutes',
+		        now() - interval '3 minutes', now() - interval '2 minutes')`,
+		deposit, f.blockchainID, wallet, address)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
+			allowlist_revision, created_at)
+		VALUES (?, ?, ?, 1, now() - interval '3 minutes')`, deposit, f.blockchainID, f.tokenAsset)
+	if _, err := f.store.QueueSession(ctx, QueueSessionRequest{
+		BlockchainID: f.blockchainID, ChainAssetID: f.tokenAsset, RequestToken: uuid.New(), CreatedBy: "following",
+	}); err != nil {
+		t.Fatalf("a following session of the token: %v", err)
+	}
+	for range 2 {
+		lease, err := f.store.ClaimPlanningForNetworks(ctx, "tron-planner", time.Minute, []uuid.UUID{f.blockchainID})
+		if err != nil || lease == nil {
+			t.Fatalf("claim planning: lease=%v err=%v", lease, err)
+		}
+		if lease.ChainAssetID != f.tokenAsset {
+			continue
+		}
+		if _, err := f.store.AdvancePlanningPage(ctx, *lease, 50); err != nil {
+			t.Fatalf("plan the following session: %v", err)
+		}
+		break
+	}
+	if got := f.scalar(t, `SELECT count(DISTINCT session_id) FROM evm_sweep_items
+		WHERE chain_asset_id = ? AND status = 'queued'`, f.tokenAsset); got != 2 {
+		t.Fatalf("premise: the token's queued wallets sit in %d sessions, want two", got)
+	}
+
+	if err := f.worker.ReserveNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The transfer of nothing, and the transfer of 1 unit that confirms its refusal.
+	if probes := node.probes[trc20SweepFixtureContract]; probes != 2 {
+		t.Fatalf("one pass over a token two sessions drain made %d probe calls, want one probe of two", probes)
+	}
+}

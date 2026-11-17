@@ -50,6 +50,8 @@ type drainWorld struct {
 	simulated []drainCall
 	// The next sends it takes whose answer is lost, as a timeout leaves them.
 	lostAnswers int
+	// eth_chainId calls answered.
+	chainIDCalls int
 	// Every block an account's nonce was asked at.
 	nonceReads []gethrpc.BlockNumberOrHash
 }
@@ -241,6 +243,9 @@ func (w *drainWorld) positionOf(hash common.Hash) (int64, error) {
 }
 
 func (w *drainWorld) ChainID(context.Context) (*big.Int, error) {
+	w.mu.Lock()
+	w.chainIDCalls++
+	w.mu.Unlock()
 	return big.NewInt(drainChainID), nil
 }
 

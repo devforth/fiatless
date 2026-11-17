@@ -289,13 +289,18 @@ func probeERC20Replay(
 	claim erc20PlanClaim,
 	existing erc20PlanEvidence,
 ) error {
-	observedChainID, err := network.node.ChainID(ctx)
-	if err != nil {
-		return &ERC20PlanningRPCError{cause: err}
-	}
-	if observedChainID == nil || !observedChainID.IsInt64() ||
-		observedChainID.Int64() != network.chainID {
-		return ErrERC20PlanNode
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedChainID, err := network.node.ChainID(ctx)
+		if err != nil {
+			return &ERC20PlanningRPCError{cause: err}
+		}
+		if observedChainID == nil || !observedChainID.IsInt64() ||
+			observedChainID.Int64() != network.chainID {
+			return ErrERC20PlanNode
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	canonicalHash := common.HexToHash(claim.Observation.BlockHash)
 	if err := requireCodeFreeSweepAccounts(
@@ -732,12 +737,17 @@ func priceERC20Plan(
 	proposed erc20PlanEvidence,
 	network ERC20PlanningNetwork,
 ) (erc20PlanEvidence, error) {
-	chainID, err := network.node.ChainID(ctx)
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	if chainID == nil || !chainID.IsInt64() || chainID.Int64() != network.chainID {
-		return erc20PlanEvidence{}, ErrERC20PlanNode
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		chainID, err := network.node.ChainID(ctx)
+		if err != nil {
+			return &ERC20PlanningRPCError{cause: err}
+		}
+		if chainID == nil || !chainID.IsInt64() || chainID.Int64() != network.chainID {
+			return ErrERC20PlanNode
+		}
+		return nil
+	}); err != nil {
+		return erc20PlanEvidence{}, err
 	}
 	blockHash := strings.ToLower(claim.Observation.BlockHash)
 	position, baseFee, err := network.node.CanonicalHeaderAtHash(

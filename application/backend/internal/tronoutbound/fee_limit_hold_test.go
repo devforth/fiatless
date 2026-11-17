@@ -2,6 +2,7 @@ package tronoutbound
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,14 @@ import (
 
 const heldFor = `SELECT COALESCE(EXTRACT(EPOCH FROM next_attempt_at - clock_timestamp())::bigint, 0)
 	FROM withdrawals WHERE id = ?`
+
+// The token's hold as its payout's id and whether it runs past a retry, or "-" when the token has none.
+func (f adoptionFixture) tokenHold(t *testing.T, assetID uuid.UUID) string {
+	t.Helper()
+	return f.text(t, `SELECT COALESCE((SELECT withdrawal_id::text || '/' ||
+		(held_until > clock_timestamp() + interval '1 minute')::text
+		  FROM outbound_fee_limit_holds WHERE chain_asset_id = ?), '-')`, assetID)
+}
 
 // A spent payout stays due for the reaper, and one waiting on the treasury keeps that reason, while the token is held.
 func TestAHoldBackLeavesASpentPayoutAndATreasuryWaitAsTheyWere(t *testing.T) {
@@ -45,8 +54,11 @@ func TestAHoldBackLeavesASpentPayoutAndATreasuryWaitAsTheyWere(t *testing.T) {
 	if got, want := f.text(t, payoutRow, token.withdrawalID), "queued/0/-/"+outbound.FeeAboveLimitCode+"/0"; got != want {
 		t.Fatalf("the claimed payout is %s, want %s", got, want)
 	}
-	if got := f.text(t, payoutRow, held); got != "queued/0/-/"+outbound.FeeAboveLimitCode+"/0" {
-		t.Fatalf("the token's other payout is %s, want it held over the fee limit", got)
+	if got, want := f.tokenHold(t, token.assetID), token.withdrawalID.String()+"/true"; got != want {
+		t.Fatalf("the token's hold is %s, want %s", got, want)
+	}
+	if got := f.text(t, payoutRow, held); got != "queued/0/-/-/0" {
+		t.Fatalf("the token's other payout is %s, want it left unwritten under the token's hold", got)
 	}
 	if got := f.text(t, payoutRow, treasuryWait); got != "queued/0/-/"+treasuryHeldBackCode+"/0" {
 		t.Fatalf("the payout waiting on the treasury is %s, want its reason kept", got)
@@ -67,11 +79,10 @@ func TestAHoldBackLeavesASpentPayoutAndATreasuryWaitAsTheyWere(t *testing.T) {
 	}
 }
 
-// One wait writes the token's payouts once, held far past a retry, in batches; a payout that fits brings a batch back.
-func TestAHeldTokenIsWrittenOnceAWaitAndComesForwardWhenAPayoutFits(t *testing.T) {
-	batch := feeLimitBatch
-	feeLimitBatch = 2
-	t.Cleanup(func() { feeLimitBatch = batch })
+// R27-SCALE-HOLDBACK: a wait writes one row for the token, never its payouts, so above a million of them every cycle
+// no longer spends its budget writing them. The token's other payouts are left unclaimed while the held one alone asks
+// the price; payouts of other assets go out meanwhile; once one fits, the hold ends and they are claimed again.
+func TestAHeldTokenIsOneRowAndItsPayoutsComeBackWhenOneFits(t *testing.T) {
 	f := newAdoptionFixture(t)
 	prices := pricedAt(210)
 	token, node := f.usdtPayout(t, &prices)
@@ -79,25 +90,36 @@ func TestAHeldTokenIsWrittenOnceAWaitAndComesForwardWhenAPayoutFits(t *testing.T
 	for range 5 {
 		others = append(others, f.seedPayout(t, token.assetID, "7.5"))
 	}
-	const due = `SELECT count(*) FROM withdrawals WHERE id IN ? AND next_attempt_at <= clock_timestamp()`
+	younger := f.seedPayout(t, f.assetID, "0.5")
+	const rows = `SELECT string_agg(updated_at::text || '/' || COALESCE(next_attempt_at::text, '-') || '/' ||
+		COALESCE(last_error, '-'), ',' ORDER BY id) FROM withdrawals WHERE id IN ?`
+	untouched := f.text(t, rows, others)
 	f.shippedWorker(t, node, func(worker *Worker) {
 		f.cycle(t, worker, 1)
+		if got, want := f.tokenHold(t, token.assetID), token.withdrawalID.String()+"/true"; got != want {
+			t.Fatalf("the token's hold is %s, want %s", got, want)
+		}
 		if got := f.scalar(t, heldFor, token.withdrawalID); got > int64(RetryDelay.Seconds()) {
 			t.Fatalf("the claimed payout waits %d s, want one retry", got)
 		}
-		stamps := f.text(t, `SELECT string_agg(updated_at::text, ',' ORDER BY id) FROM withdrawals WHERE id IN ?`,
-			others)
-		for _, id := range others {
-			if got := f.scalar(t, heldFor, id); got < int64(feeLimitHold.Seconds())-60 {
-				t.Fatalf("a held payout waits %d s, want the hold of %s", got, feeLimitHold)
-			}
+		f.cycle(t, worker, 1)
+		if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+			younger); got != "broadcast/1" {
+			t.Fatalf("the TRX payout behind the held token is %s, want broadcast/1", got)
+		}
+		reads := len(node.reads)
+		f.cycle(t, worker, 1)
+		if extra := len(node.reads) - reads; extra != 0 {
+			t.Fatalf("a cycle with only the held token's payouts due read the treasury %d times, want none", extra)
 		}
 
 		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, token.withdrawalID)
 		f.cycle(t, worker, 1)
-		if got := f.text(t, `SELECT string_agg(updated_at::text, ',' ORDER BY id) FROM withdrawals WHERE id IN ?`,
-			others); got != stamps {
-			t.Fatal("a retry rewrote the payouts the token's wait already held")
+		if got := f.text(t, rows, others); got != untouched {
+			t.Fatalf("the held token's payouts were written:\n%s\nwant\n%s", got, untouched)
+		}
+		if got := f.scalar(t, `SELECT count(*) FROM withdrawals WHERE id IN ? AND status <> 'queued'`, others); got != 0 {
+			t.Fatalf("%d of the held token's other payouts were claimed", got)
 		}
 
 		prices.EnergyPerUnit = 100
@@ -106,37 +128,49 @@ func TestAHeldTokenIsWrittenOnceAWaitAndComesForwardWhenAPayoutFits(t *testing.T
 		if got := f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, token.withdrawalID); got != "broadcast" {
 			t.Fatalf("at 100 sun the claimed payout is %s, want broadcast", got)
 		}
-		if got := f.scalar(t, due, others); got != 2 {
-			t.Fatalf("%d held payouts came due when one fit, want a batch of 2", got)
+		if got := f.tokenHold(t, token.assetID); got != "-" {
+			t.Fatalf("the token is still held (%s) after a payout of it fit", got)
 		}
 		f.cycle(t, worker, 1)
-		if got := f.scalar(t, due+` AND status = 'queued'`, others); got != 3 {
-			t.Fatalf("%d held payouts are due after the next one paid, want it gone and 2 more come due", got)
+		if got := f.scalar(t, `SELECT count(*) FROM withdrawals WHERE id IN ? AND status = 'broadcast'`, others); got != 1 {
+			t.Fatalf("%d of the token's other payouts went out on the cycle after the hold ended, want one", got)
 		}
 	})
 }
 
-// Replicas holding back at once take different rows: a row another transaction holds is skipped, not waited on.
-func TestAHoldBackSkipsAPayoutAnotherReplicaIsWriting(t *testing.T) {
+// Replicas holding the token at once write its one row, and no payout: one another replica has locked delays none.
+func TestReplicasHoldingATokenAtOnceWriteOneRowAndNoPayout(t *testing.T) {
 	f := newAdoptionFixture(t)
 	token, _ := f.usdtPayout(t, nil)
-	locked, free := f.seedPayout(t, token.assetID, "7.5"), f.seedPayout(t, token.assetID, "7.5")
+	locked := f.seedPayout(t, token.assetID, "7.5")
 	other := f.db.Begin()
 	t.Cleanup(func() { other.Rollback() })
-	mustExec(t, other, `SELECT id FROM withdrawals WHERE id = ? FOR UPDATE`, locked)
+	mustExec(t, other, `SELECT id FROM withdrawals WHERE id = ?`+` FOR UPDATE`, locked)
 	store, err := NewStore(f.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := store.holdBackOverTheFeeLimit(ctx, Lease{BlockchainID: f.blockchainID, ChainAssetID: token.assetID}); err != nil {
-		t.Fatalf("the hold-back beside a locked payout = %v, want it to skip that row", err)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for replica, payout := range []uuid.UUID{token.withdrawalID, locked} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[replica] = store.holdBackOverTheFeeLimit(ctx, Lease{
+				WithdrawalID: payout, BlockchainID: f.blockchainID, ChainAssetID: token.assetID,
+			})
+		}()
 	}
-	if got := f.scalar(t, heldFor, free); got < int64(feeLimitHold.Seconds())-60 {
-		t.Fatalf("the free payout waits %d s, want it held", got)
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("two replicas holding the token = %v, want both to write its row", errs)
+	}
+	if got := f.scalar(t, `SELECT count(*) FROM outbound_fee_limit_holds WHERE chain_asset_id = ?`, token.assetID); got != 1 {
+		t.Fatalf("the token has %d hold rows, want one", got)
 	}
 	if got := f.scalar(t, heldFor, locked); got > 0 {
-		t.Fatalf("the locked payout waits %d s, want it left for the replica writing it", got)
+		t.Fatalf("the locked payout waits %d s, want it left as it was", got)
 	}
 }

@@ -146,7 +146,7 @@ func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) (
 		   AND withdrawal.status = 'queued'
 		   AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
 		   AND withdrawal.attempt_count < withdrawal.max_attempts
-		   AND asset.standard IN ('native', 'tron_trc20')
+		   AND asset.standard IN ('native', 'tron_trc20')`+notHeldOverTheFeeLimit("withdrawal")+`
 		 ORDER BY token, asset.id
 	`, networkIDs).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("look for a due Tron withdrawal: %w", err)

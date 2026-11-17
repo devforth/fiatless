@@ -1,15 +1,42 @@
 package evmsweep
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+type identifiedKey struct{}
+
+// Reservation asks each network's identity once a burst: the burst ends at any failed run, and the next asks again.
+// Signing paths never carry it, so every leg that signs asks.
+func identifyOncePerBurst(ctx context.Context) context.Context {
+	return context.WithValue(ctx, identifiedKey{}, ctx.Value(burstKey{}))
+}
+
+// Runs check unless this burst's reservation already saw the network's node answer as itself.
+func onceABurst(ctx context.Context, network uuid.UUID, check func() error) error {
+	seen, _ := ctx.Value(identifiedKey{}).(*sync.Map)
+	if seen != nil {
+		if _, ok := seen.Load(network); ok {
+			return nil
+		}
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if seen != nil {
+		seen.Store(network, true)
+	}
+	return nil
+}
 
 // Selected, not filtered on: as WHERE clauses a family mismatch would read as zero rows.
 type NetworkIdentity struct {

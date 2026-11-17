@@ -45,14 +45,24 @@ const webhookDeliveriesSQL = `
 	UNION ALL SELECT 'delivering', count(*) FROM webhook_deliveries WHERE status = 'delivering'
 	UNION ALL SELECT status, sum(total)::bigint FROM webhook_delivery_totals GROUP BY status`
 
-// Claimed again at every retry, so one mid-claim counts until its claim signs.
+// Claimed again at every retry, so one mid-claim counts until its claim signs; a held token's other payouts count
+// through its one row, from which they wait unwritten.
 const withdrawalsOverTheFeeLimitSQL = `
-	SELECT payout.blockchain_id::text, count(*) FROM withdrawals AS payout
-	 WHERE payout.status IN ('queued', 'signing') AND payout.last_error = '` + outbound.FeeAboveLimitCode + `'
-	   AND NOT EXISTS (
-	       SELECT 1 FROM signed_transaction_intents AS intent
-	        WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
-	 GROUP BY payout.blockchain_id`
+	SELECT network_id, sum(waiting)::bigint FROM (
+	    SELECT payout.blockchain_id::text AS network_id, count(*) AS waiting FROM withdrawals AS payout
+	     WHERE payout.status IN ('queued', 'signing') AND payout.last_error = '` + outbound.FeeAboveLimitCode + `'
+	       AND NOT EXISTS (
+	           SELECT 1 FROM signed_transaction_intents AS intent
+	            WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
+	     GROUP BY payout.blockchain_id
+	    UNION ALL
+	    SELECT held.blockchain_id::text, count(*) FROM outbound_fee_limit_holds AS held
+	      JOIN withdrawals AS payout
+	        ON payout.blockchain_id = held.blockchain_id AND payout.chain_asset_id = held.chain_asset_id
+	       AND payout.status = 'queued' AND payout.last_error IS DISTINCT FROM '` + outbound.FeeAboveLimitCode + `'
+	     WHERE held.held_until > clock_timestamp()
+	     GROUP BY held.blockchain_id) AS waiting
+	 GROUP BY network_id`
 
 type metricsSample struct {
 	name   string

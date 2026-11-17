@@ -50,11 +50,15 @@ func TestTheEVMUnpreparableExitRunsAgainAfterAParkedLeg(t *testing.T) {
 }
 
 // R27-SCALE-RESERVE: the EVM reserve lane runs again at once while its runs take items, so one tick reserves every
-// ready wallet; it reserved one a tick, 8,640 a day.
+// ready wallet; it reserved one a tick, 8,640 a day. R28-SCALE-POLICY-RELEASE: the tick asks the chain id once, not
+// before every balance read and quote.
 func TestOneEVMReserveTickReservesEveryReadyWallet(t *testing.T) {
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	f.planAll(t)
 	reserve := evmSweepTask(t, f.sweeps, "reserve")
+	f.world.mu.Lock()
+	f.world.chainIDCalls = 0
+	f.world.mu.Unlock()
 	runs := 0
 	for again := true; again; again = reserve.Again != nil && reserve.Again() {
 		runs++
@@ -66,5 +70,10 @@ func TestOneEVMReserveTickReservesEveryReadyWallet(t *testing.T) {
 		t.Fatalf("one reserve tick of %d runs left the native wallet %s and the token wallet %s, want both reserved",
 			runs, f.itemStatus(t, f.nativeWallet.ID, f.asset.NativeAssetID),
 			f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID))
+	}
+	f.world.mu.Lock()
+	defer f.world.mu.Unlock()
+	if f.world.chainIDCalls != 1 {
+		t.Fatalf("one reserve tick that reserved both wallets asked the chain id %d times, want once", f.world.chainIDCalls)
 	}
 }

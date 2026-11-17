@@ -95,12 +95,17 @@ func quoteTronNativeFee(
 	quoteStartedAt time.Time,
 ) (*referenceNativeFeeEvidence, error) {
 	// Identity first: a node on the wrong network returns well-formed prices for another chain.
-	observedReference, err := network.node.NetworkReference(ctx)
-	if err != nil {
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedReference, err := network.node.NetworkReference(ctx)
+		if err != nil {
+			return err
+		}
+		if observedReference != network.reference {
+			return ErrTronPlanningNode
+		}
+		return nil
+	}); err != nil {
 		return nil, err
-	}
-	if observedReference != network.reference {
-		return nil, ErrTronPlanningNode
 	}
 
 	// Stamped before the round trip, so its duration counts against the freshness window.

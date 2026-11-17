@@ -297,13 +297,18 @@ func probeNativeReplay(
 	claim nativePlanClaim,
 	existing models.EVMSweepNativePlan,
 ) error {
-	observedChainID, err := network.node.ChainID(ctx)
-	if err != nil {
-		return &NativePlanningRPCError{cause: err}
-	}
-	if observedChainID == nil || !observedChainID.IsInt64() ||
-		observedChainID.Int64() != network.chainID {
-		return ErrNativePlanNode
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedChainID, err := network.node.ChainID(ctx)
+		if err != nil {
+			return &NativePlanningRPCError{cause: err}
+		}
+		if observedChainID == nil || !observedChainID.IsInt64() ||
+			observedChainID.Int64() != network.chainID {
+			return ErrNativePlanNode
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if err := requireCodeFreeSweepAccounts(
 		ctx, network.node, common.HexToHash(claim.Observation.BlockHash),
@@ -325,13 +330,18 @@ func priceNativePlan(
 	claim nativePlanClaim,
 	network NativePlanningNetwork,
 ) (*nativeFeeEvidence, error) {
-	observedChainID, err := network.node.ChainID(ctx)
-	if err != nil {
-		return nil, &NativePlanningRPCError{cause: err}
-	}
-	if observedChainID == nil || !observedChainID.IsInt64() ||
-		observedChainID.Int64() != network.chainID {
-		return nil, ErrNativePlanNode
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedChainID, err := network.node.ChainID(ctx)
+		if err != nil {
+			return &NativePlanningRPCError{cause: err}
+		}
+		if observedChainID == nil || !observedChainID.IsInt64() ||
+			observedChainID.Int64() != network.chainID {
+			return ErrNativePlanNode
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	blockHash := strings.ToLower(claim.Observation.BlockHash)
 	position, baseFee, err := network.node.CanonicalHeaderAtHash(

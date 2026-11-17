@@ -2,10 +2,12 @@ package evmsweep
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"fiatless/internal/tasks"
+	"fiatless/pkg/httpclient"
 )
 
 // Node and broadcast budgets derive from the lease: NewSweepWorker enforces inequalities between them.
@@ -139,6 +141,9 @@ const burstShareOfTick = 4
 
 type movedKey struct{}
 
+// A burst's memo of the networks whose node answered as itself; a failed run ends the burst, so the next asks again.
+type burstKey struct{}
+
 // A step marks its run's context when it moved an item out of its stage, so the lane runs again at once.
 func markMoved(ctx context.Context) {
 	if moved, ok := ctx.Value(movedKey{}).(*atomic.Bool); ok {
@@ -150,14 +155,24 @@ func markMoved(ctx context.Context) {
 func burst(task tasks.Task, budget time.Duration) tasks.Task {
 	var moved atomic.Bool
 	var began atomic.Int64
+	var identified atomic.Pointer[sync.Map]
 	step := task.Do
 	task.Do = func(ctx context.Context) error {
-		began.CompareAndSwap(0, time.Now().UnixNano())
-		moved.Store(false)
-		err := step(context.WithValue(ctx, movedKey{}, &moved))
-		if err != nil {
-			moved.Store(false)
+		if began.CompareAndSwap(0, time.Now().UnixNano()) {
+			identified.Store(new(sync.Map))
 		}
+		moved.Store(false)
+		succeeded := false
+		// A failed or panicking run ends the burst whatever it marked; the runner recovers a panic and asks Again.
+		defer func() {
+			if !succeeded {
+				moved.Store(false)
+			}
+		}()
+		// Background: the scanner's requests take the node's limiter ahead of a burst's.
+		run := context.WithValue(httpclient.WithBackgroundPriority(ctx), movedKey{}, &moved)
+		err := step(context.WithValue(run, burstKey{}, identified.Load()))
+		succeeded = err == nil
 		return err
 	}
 	task.Again = func() bool {

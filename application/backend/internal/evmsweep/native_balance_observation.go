@@ -152,12 +152,17 @@ func (s *Store) ObserveNativeBalance(
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationNode
 	}
 
-	observedChainID, err := network.node.ChainID(ctx)
-	if err != nil {
-		return models.EVMSweepBalanceObservation{}, false, &NativeObservationRPCError{cause: err}
-	}
-	if observedChainID == nil || !observedChainID.IsInt64() || observedChainID.Int64() != network.chainID {
-		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationNode
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedChainID, err := network.node.ChainID(ctx)
+		if err != nil {
+			return &NativeObservationRPCError{cause: err}
+		}
+		if observedChainID == nil || !observedChainID.IsInt64() || observedChainID.Int64() != network.chainID {
+			return ErrNativeObservationNode
+		}
+		return nil
+	}); err != nil {
+		return models.EVMSweepBalanceObservation{}, false, err
 	}
 	nodeBalance, err := network.node.BalanceAtCanonicalHash(
 		ctx, common.HexToAddress(claim.SourceAddress), common.HexToHash(claim.ReferenceHash),
@@ -755,12 +760,17 @@ func observeReferenceNativeBalance[N sweepReferenceNode](
 		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
 	}
 
-	observedReference, err := network.node.NetworkReference(ctx)
-	if err != nil {
+	if err := onceABurst(ctx, network.blockchainID, func() error {
+		observedReference, err := network.node.NetworkReference(ctx)
+		if err != nil {
+			return err
+		}
+		if observedReference != network.reference {
+			return chain.nodeErr
+		}
+		return nil
+	}); err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
-	}
-	if observedReference != network.reference {
-		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
 	}
 
 	headBalance, err := chain.balanceAtHead(network.node, ctx, claim.SourceAddress)

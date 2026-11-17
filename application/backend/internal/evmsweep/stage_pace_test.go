@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/tasks"
+	"fiatless/pkg/httpclient"
 )
 
 // Each stage step moves an item while it has one left, taking step per call; fail makes the next call fail.
@@ -18,10 +19,15 @@ type pacedLaneWorker struct {
 	runs map[string]int
 	step time.Duration
 	fail map[string]bool
+	// Whether the stage's last run took the node's limiter as background.
+	background map[string]bool
 }
 
 func (w *pacedLaneWorker) move(ctx context.Context, stage string) error {
 	w.runs[stage]++
+	if w.background != nil {
+		w.background[stage] = httpclient.IsBackground(ctx)
+	}
 	time.Sleep(w.step)
 	if w.fail[stage] {
 		w.fail[stage] = false
@@ -169,6 +175,39 @@ func TestTheChainWorkerMarksTheRunsThatMovedALeg(t *testing.T) {
 	}
 	if moved, err := movedBy(f.worker.SettleNext); err != nil || moved {
 		t.Fatalf("a run with no leg to settle marked itself moved %t (%v)", moved, err)
+	}
+}
+
+// A step that marks its run moved and then panics ends its burst: the runner recovers the panic and asks Again, so a
+// kept mark would run the step again at once, in a loop on an unbudgeted burst.
+func TestAStepThatPanicsAfterMarkingItsRunEndsTheBurst(t *testing.T) {
+	for _, budget := range []time.Duration{0, time.Hour} {
+		task := burst(tasks.Task{Do: func(ctx context.Context) error {
+			markMoved(ctx)
+			panic("the step broke after it moved its item")
+		}}, budget)
+		func() {
+			defer func() { _ = recover() }()
+			_ = task.Do(context.Background())
+		}()
+		if !task.AgainAfterFailure || task.Again() {
+			t.Fatalf("budget %s: a run that panicked after marking itself moved asks to run again", budget)
+		}
+	}
+}
+
+// R28-SCALE-NODE-BUDGET: the reserve and broadcast bursts take the node's limiter as background, so on EVM and Tron,
+// whose scanner shares the network's one client with the lanes, a scanner request waits behind at most one of theirs.
+func TestTheNodeReadingBurstsGoBehindTheScannerAtTheNodeLimiter(t *testing.T) {
+	worker := &pacedLaneWorker{left: map[string]int{}, runs: map[string]int{}, background: map[string]bool{}}
+	scheduled := sweepTasks("tron", worker, accountLaneTasks(time.Second))
+	for _, stage := range []string{"reserve", "broadcast"} {
+		if err := pacedTask(t, scheduled, stage).Do(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if !worker.background[stage] {
+			t.Fatalf("the %s run took the node's limiter in the foreground, ahead of the scanner", stage)
+		}
 	}
 }
 
