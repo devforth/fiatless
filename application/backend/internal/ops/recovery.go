@@ -1095,7 +1095,8 @@ var pendingSendReadings = map[string]string{
 		"answering; a transaction still in the mempool keeps it waiting (TreasuryNonceDrift)",
 	"bip122": "the Bitcoin payout lane has not yet read the node's mempool for the treasury's coins on %s since the " +
 		"recovery opened, and a payout there is not yet sent: it reads it with BITCOIN_OUTBOUND_ENABLED on once its " +
-		"UTXO ingester is past the recovery's first " + recoveryReadMargin + ", from a node that answers " +
+		"UTXO ingester is past the recovery's first " + recoveryReadMargin + " and the treasury's history walk " +
+		"owes no coin (recovery-status names what it still owes), from a node that answers " +
 		"gettxspendingprevout (Bitcoin Core 24 or later, allowed by any rpcwhitelist; the api logs a refusal at " +
 		"every cycle); a transaction the old database sent " +
 		"still in the mempool keeps it waiting until it confirms (the api logs its txid), then decide it",
