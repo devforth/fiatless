@@ -307,11 +307,16 @@ const unknownOutflowsSQL = `
 	  LEFT JOIN audit_events AS decided ON decided.id = decision.audit_event_id
 	 WHERE hold.id = ?
 	   AND transaction.state <> 'reverted'
+	   -- Each probe by key alone: a network a caller joins or filters on let stale statistics AND the network's whole
+	   -- event index into every transaction's probe.
 	   AND EXISTS (
 	       SELECT 1
-	         FROM chain_events AS event
-	         JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-	        WHERE event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+	         FROM (SELECT event.id, event.blockchain_id, event.status FROM chain_events AS event
+	                WHERE event.chain_transaction_id = transaction.id OFFSET 0) AS event
+	        CROSS JOIN LATERAL (
+	              SELECT effect.blockchain_id, effect.address, effect.amount FROM chain_effects AS effect
+	               WHERE effect.event_id = event.id OFFSET 0) AS effect
+	        WHERE event.blockchain_id = transaction.blockchain_id AND effect.blockchain_id = event.blockchain_id
 	          AND event.status <> 'orphaned' AND effect.amount < 0 AND ` + effectAtTreasury + `)
 	   AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
 	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
@@ -425,6 +430,20 @@ type paidPayout struct {
 	FailedAt    *time.Time `gorm:"column:failed_at"`
 }
 
+func (p paidPayout) failure() string {
+	return fmt.Sprintf("%s (%s at %s)", p.ID, p.FailureCode, stamp(*p.FailedAt))
+}
+
+// A recovery the api opened reaches back to its last start, before the point restored to: a payout that failed before
+// the hold opened may be the old database's own failure, which nothing pays.
+func (p paidPayout) failedBeforeTheHold(hold RecoveryHold) bool {
+	return p.FailedAt != nil && hold.Cause == RecoveryCauseIdentityChanged && p.FailedAt.Before(hold.OpenedAt)
+}
+
+const unsureFailure = "if it failed after the point you restored to, it failed here and this transfer paid it " +
+	"twice: keep the recovery open and call an engineer; if before, the old database failed it and this transfer " +
+	"paid another payout"
+
 // Restored payouts the transfer pays exactly (its asset, amount and destination, from the treasury): not yet final, or
 // failed after the point the recovery reaches back to.
 func payoutsPaidBy(tx *gorm.DB, hold RecoveryHold, transfer recoveryOutflow) ([]paidPayout, error) {
@@ -442,6 +461,66 @@ func payoutsPaidBy(tx *gorm.DB, hold RecoveryHold, transfer recoveryOutflow) ([]
 		return nil, fmt.Errorf("find the payouts the transfer pays: %w", err)
 	}
 	return paid, nil
+}
+
+// Each network as the open recovery shows it, for fail-payout and the accept alike: its live scanners whatever its
+// family's state, those behind the recovery's first minutes, the payout lane's reading and any treasury nonce drift seen
+// since the hold opened, and whether it holds a payout not yet sent or not yet final. One ? for the hold.
+const recoveryNetworksSQL = `
+	SELECT blockchain.id AS blockchain_id, blockchain.name AS network, COALESCE(runtime.namespace, '') AS namespace,
+	       family.is_active AS active, count(checkpoint.id) AS streams,
+	       COALESCE(string_agg(checkpoint.stream, ', ' ORDER BY checkpoint.stream) FILTER (WHERE NOT COALESCE((` +
+	sqlfrag.HealthyCheckpoint + `
+	           AND tip.block_time >= hold.opened_at + interval '` + recoveryReadMargin + `'), FALSE)), '') AS behind,
+	       EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+	                WHERE reading.hold_id = hold.id AND reading.blockchain_id = blockchain.id) AS read,
+	       COALESCE((SELECT string_agg('pending ' || drift.pending_nonce || ', next ' || drift.next_nonce, '; '
+	                                   ORDER BY drift.address)
+	                   FROM evm_treasury_nonce_drifts AS drift
+	                  WHERE drift.blockchain_id = blockchain.id AND drift.observed_at > hold.opened_at), '') AS drift,
+	       COALESCE(payouts.unsent, FALSE) AS unsent, payouts.blockchain_id IS NOT NULL AS unsettled
+	  FROM recovery_holds AS hold
+	 CROSS JOIN blockchains AS blockchain
+	  JOIN chains AS family ON family.id = blockchain.chain_id
+	  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = blockchain.id
+	  LEFT JOIN chain_sync_checkpoints AS checkpoint
+	    ON checkpoint.blockchain_id = blockchain.id AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+	  LEFT JOIN chain_blocks AS tip
+	    ON tip.id = checkpoint.last_block_id AND tip.blockchain_id = checkpoint.blockchain_id
+	  LEFT JOIN (
+	      SELECT payout.blockchain_id,
+	             bool_or(payout.status = 'queued' OR payout.status = 'signing' AND NOT EXISTS (
+	                 SELECT 1 FROM signed_transaction_intents AS intent WHERE intent.withdrawal_id = payout.id)) AS unsent
+	        FROM withdrawals AS payout
+	       WHERE payout.status IN ('queued', 'signing', 'broadcast', 'confirming')
+	       GROUP BY payout.blockchain_id) AS payouts ON payouts.blockchain_id = blockchain.id
+	 WHERE hold.id = ?
+	 GROUP BY hold.id, blockchain.id, runtime.namespace, family.is_active, payouts.blockchain_id, payouts.unsent`
+
+type recoveryNetwork struct {
+	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	Network      string    `gorm:"column:network"`
+	Namespace    string    `gorm:"column:namespace"`
+	Active       bool      `gorm:"column:active"`
+	Streams      int64     `gorm:"column:streams"`
+	Behind       string    `gorm:"column:behind"`
+	Read         bool      `gorm:"column:read"`
+	Drift        string    `gorm:"column:drift"`
+	Unsent       bool      `gorm:"column:unsent"`
+	Unsettled    bool      `gorm:"column:unsettled"`
+}
+
+// No scanner has shown the network's transfers since the point: one is behind, or none runs where a payout is not
+// final. A family switched off still counts there: turned on after the accept, its lane would pay such a payout again.
+func (n recoveryNetwork) unread() bool {
+	return n.Behind != "" && (n.Active || n.Unsettled) || n.Streams == 0 && n.Unsettled
+}
+
+// Where sends never expire and a payout waits to be sent, a send of the old database may still land: the payout lane
+// has not yet read the network, or has seen a send pending since the hold opened. It reads only while a payout waits.
+func (n recoveryNetwork) sendMayLand() bool {
+	_, reads := pendingSendReadings[n.Namespace]
+	return reads && n.Unsent && (!n.Read || n.Drift != "")
 }
 
 // Why fail-payout must wait while a recovery is open, or nil: the old database may have paid the payout after the
@@ -464,65 +543,51 @@ func failPayoutDuringRecovery(tx *gorm.DB, withdrawalID, blockchainID uuid.UUID)
 			"or run recovery-begin to open the recovery, then follow recovery-status"}, nil
 	}
 	var rows []struct {
-		Network   string  `gorm:"column:network"`
-		Namespace string  `gorm:"column:namespace"`
-		Streams   int64   `gorm:"column:streams"`
-		Behind    string  `gorm:"column:behind"`
-		Read      bool    `gorm:"column:read"`
-		TxHash    *string `gorm:"column:tx_hash"`
-		State     string  `gorm:"column:state"`
-		Pays      bool    `gorm:"column:pays"`
+		Shown  recoveryNetwork `gorm:"embedded"`
+		TxHash *string         `gorm:"column:tx_hash"`
+		State  string          `gorm:"column:state"`
+		Pays   bool            `gorm:"column:pays"`
 	}
-	// One statement, one snapshot: a transfer in a block the scanner has read commits with that block. Every live
-	// scanner of the network, whatever its family's state; OFFSET 0 keeps the network out of the outflows' scan, where
-	// stale statistics read all its events per transaction.
+	// One statement, one snapshot: a transfer in a block the scanner has read commits with that block. OFFSET 0 keeps
+	// the network out of the outflows' scan, where stale statistics read all its events per transaction.
 	if err := tx.Raw(`
-		WITH network AS (
-		    SELECT blockchain.name, COALESCE(runtime.namespace, '') AS namespace, count(checkpoint.id) AS streams,
-		           COALESCE(min(checkpoint.stream) FILTER (WHERE NOT COALESCE((`+sqlfrag.HealthyCheckpoint+`
-		               AND tip.block_time >= ?::timestamptz + interval '`+recoveryReadMargin+`'), FALSE)), '') AS behind,
-		           EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
-		                    WHERE reading.hold_id = ? AND reading.blockchain_id = blockchain.id) AS read
-		      FROM blockchains AS blockchain
-		      LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = blockchain.id
-		      LEFT JOIN chain_sync_checkpoints AS checkpoint
-		        ON checkpoint.blockchain_id = blockchain.id AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-		      LEFT JOIN chain_blocks AS tip
-		        ON tip.id = checkpoint.last_block_id AND tip.blockchain_id = checkpoint.blockchain_id
-		     WHERE blockchain.id = ?
-		     GROUP BY blockchain.id, blockchain.name, runtime.namespace)
-		SELECT network.name AS network, network.namespace, network.streams, network.behind, network.read,
-		       outflow.tx_hash, COALESCE(outflow.state, '') AS state,
+		WITH network AS (SELECT * FROM (`+recoveryNetworksSQL+`) AS network WHERE network.blockchain_id = ?)
+		SELECT network.*, outflow.tx_hash, COALESCE(outflow.state, '') AS state,
 		       COALESCE(public.withdrawal_transfer_movement(?, outflow.transaction_id) = 'paid', FALSE) AS pays
 		  FROM network
 		  LEFT JOIN (`+unknownOutflowsSQL+` OFFSET 0) AS outflow
 		    ON outflow.blockchain_id = ? AND outflow.decision = ''
-		 ORDER BY 8 DESC, outflow.inclusion_position, outflow.tx_hash`,
-		hold.OpenedAt, hold.ID, blockchainID, withdrawalID, hold.ID, blockchainID).Scan(&rows).Error; err != nil {
+		 ORDER BY pays DESC, outflow.inclusion_position, outflow.tx_hash`,
+		hold.ID, blockchainID, withdrawalID, hold.ID, blockchainID).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read what the recovery shows of the payout's network: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil, fmt.Errorf("read what the recovery shows of the payout's network: no network %s", blockchainID)
 	}
-	first := rows[0]
-	switch reading, readsSends := pendingSendReadings[first.Namespace]; {
+	first, network := rows[0], rows[0].Shown
+	switch {
 	case first.Pays:
 		return &FailPayoutRefusal{Code: FailPayoutPaidAfterThePoint, Message: fmt.Sprintf(
 			"transaction %s, a treasury transfer the restored database did not know, pays this payout exactly: the "+
 				"old database paid it after the point. Settle it with recovery-match-payout -withdrawal %s -tx %s; "+
 				"failing it would tell the merchant nothing was sent", *first.TxHash, withdrawalID, *first.TxHash)}, nil
-	case first.Streams == 0 || first.Behind != "":
-		scanner := first.Network
-		if first.Behind != "" {
-			scanner += " (" + first.Behind + ")"
+	case network.unread():
+		scanner := network.Network
+		if network.Behind != "" {
+			scanner += " (" + network.Behind + ")"
 		}
 		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: fmt.Sprintf(
 			"the scanner of %s has not yet read the blocks of the first %s after the recovery opened, or does not "+
 				"run here, so a transfer the old database sent may still pay this payout: fail it once that scanner "+
 				"has", scanner, recoveryReadMargin)}, nil
-	case readsSends && !first.Read:
+	case network.sendMayLand() && network.Drift != "":
+		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: fmt.Sprintf(
+			"an EVM treasury transaction on %s is still pending or not yet buried (%s; TreasuryNonceDrift), and it "+
+				"may be the old database's send of this payout: fail it once that transaction lands and "+
+				"recovery-status lists it, or the payout lane reads none pending", network.Network, network.Drift)}, nil
+	case network.sendMayLand():
 		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: "a send of the old database may still " +
-			"wait in a mempool: " + fmt.Sprintf(reading, first.Network)}, nil
+			"wait in a mempool: " + fmt.Sprintf(pendingSendReadings[network.Namespace], network.Network)}, nil
 	case first.TxHash != nil:
 		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: fmt.Sprintf(
 			"treasury transfer %s (%s), which the restored database did not know, is not yet decided and may be "+
@@ -834,13 +899,15 @@ func RecordRecoveredOutflow(
 			return err
 		}
 		if len(paid) > 0 && !request.PaysNoRestoredPayout {
-			var queued, failed []string
+			var queued, failed, unsure []string
 			for _, payout := range paid {
-				if payout.FailedAt != nil {
-					failed = append(failed, fmt.Sprintf("%s (%s at %s)", payout.ID, payout.FailureCode,
-						stamp(*payout.FailedAt)))
-				} else {
+				switch {
+				case payout.FailedAt == nil:
 					queued = append(queued, payout.ID.String())
+				case payout.failedBeforeTheHold(hold):
+					unsure = append(unsure, payout.failure())
+				default:
+					failed = append(failed, payout.failure())
 				}
 			}
 			var named []string
@@ -852,6 +919,10 @@ func RecordRecoveredOutflow(
 				named = append(named, "payout "+strings.Join(failed, ", ")+", which failed after the point this "+
 					"recovery reaches back to (its merchant was told nothing was sent and has its amount back: if this "+
 					"transfer paid it, it was paid twice, so keep the recovery open and call an engineer)")
+			}
+			if len(unsure) > 0 {
+				named = append(named, "payout "+strings.Join(unsure, ", ")+", which failed before this recovery "+
+					"opened and after the api start it reaches back to ("+unsureFailure+")")
 			}
 			return &RecoveryRefusal{Code: RecoveryTransferPaysPayout, Message: fmt.Sprintf(
 				"transaction %s pays exactly %s. If you checked that it paid none of them, repeat with "+
@@ -1033,25 +1104,30 @@ var pendingSendReadings = map[string]string{
 // What still keeps the hold open, one line each, empty when it may be accepted.
 func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
 	var blockers []string
-	var scanners []string
+	var networks []recoveryNetwork
 	// A scan after the opening is not enough: a healthy scanner may still be the confirmation count behind its node.
-	if err := tx.Raw(`
-		SELECT blockchain.name || ' (' || checkpoint.stream || ')'
-		  FROM chain_sync_checkpoints AS checkpoint
-		  JOIN blockchains AS blockchain ON blockchain.id = checkpoint.blockchain_id
-		  JOIN chains AS family ON family.id = blockchain.chain_id AND family.is_active
-		  LEFT JOIN chain_blocks AS tip
-		    ON tip.id = checkpoint.last_block_id AND tip.blockchain_id = checkpoint.blockchain_id
-		 WHERE checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-		   AND NOT COALESCE((`+sqlfrag.HealthyCheckpoint+`
-		       AND tip.block_time >= ?::timestamptz + interval '`+recoveryReadMargin+`'), false)
-		 ORDER BY 1`, hold.OpenedAt).Scan(&scanners).Error; err != nil {
-		return nil, fmt.Errorf("read the scanners: %w", err)
+	if err := tx.Raw(`SELECT * FROM (`+recoveryNetworksSQL+`) AS network ORDER BY network.network, network.blockchain_id`,
+		hold.ID).Scan(&networks).Error; err != nil {
+		return nil, fmt.Errorf("read the networks: %w", err)
 	}
-	for _, scanner := range scanners {
-		blockers = append(blockers, "the scanner of "+scanner+" has not yet read the blocks of the first "+
-			recoveryReadMargin+" after the recovery opened, so a transfer sent before the restore may not be listed "+
-			"yet: wait, or fix what halts it")
+	for _, network := range networks {
+		switch {
+		case !network.unread():
+		case network.Streams == 0:
+			blockers = append(blockers, "no scanner reads "+network.Network+", which holds a payout not yet final, so "+
+				"a transfer sent before the restore cannot be listed: configure the network and recreate the api, "+
+				"which runs its scanner (its payouts stay held until the accept)")
+		case !network.Active:
+			blockers = append(blockers, "the scanner of "+network.Network+" ("+network.Behind+") has not yet read "+
+				"the blocks of the first "+recoveryReadMargin+" after the recovery opened, and its family is off while "+
+				"a payout there is not yet final, which its lane pays once the family is on, whether the old database "+
+				"paid it or not: run the network until its scanner has read them (a start that runs it turns the "+
+				"family on; its payouts stay held until the accept)")
+		default:
+			blockers = append(blockers, "the scanner of "+network.Network+" ("+network.Behind+") has not yet read "+
+				"the blocks of the first "+recoveryReadMargin+" after the recovery opened, so a transfer sent before "+
+				"the restore may not be listed yet: wait, or fix what halts it")
+		}
 	}
 	var undecided []struct {
 		Name  string `gorm:"column:name"`
@@ -1084,46 +1160,17 @@ func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
 		blockers = append(blockers, "no deposit index floor is set on "+network+": recovery-index-floor with the "+
 			"highest index handed out before the failure")
 	}
-	var drifts []string
-	if err := tx.Raw(`
-		SELECT blockchain.name || ': pending ' || drift.pending_nonce || ', next ' || drift.next_nonce
-		  FROM evm_treasury_nonce_drifts AS drift
-		  JOIN blockchains AS blockchain ON blockchain.id = drift.blockchain_id
-		 WHERE drift.observed_at > ?
-		 ORDER BY 1`, hold.OpenedAt).Scan(&drifts).Error; err != nil {
-		return nil, fmt.Errorf("read the EVM treasury nonces: %w", err)
-	}
-	for _, drift := range drifts {
-		blockers = append(blockers, "an EVM treasury transaction is still pending or not yet buried ("+drift+
-			"): wait until it lands and is listed")
-	}
 	// A send that never expires: only its payout lane's reading shows none of the old database's still coming. A payout
 	// with every attempt spent too: the reaper fails it as unsent once the recovery is accepted.
-	namespaces := make([]string, 0, len(pendingSendReadings))
-	for namespace := range pendingSendReadings {
-		namespaces = append(namespaces, namespace)
-	}
-	var unread []struct {
-		Name      string `gorm:"column:name"`
-		Namespace string `gorm:"column:namespace"`
-	}
-	if err := tx.Raw(`
-		SELECT blockchain.name, runtime.namespace
-		  FROM blockchains AS blockchain
-		  JOIN chain_runtime_identities AS runtime
-		    ON runtime.blockchain_id = blockchain.id AND runtime.namespace IN ?
-		 WHERE EXISTS (
-		       SELECT 1 FROM withdrawals AS payout
-		        WHERE payout.blockchain_id = blockchain.id
-		          AND (payout.status = 'queued' OR (payout.status = 'signing' AND NOT EXISTS (
-		               SELECT 1 FROM signed_transaction_intents AS intent WHERE intent.withdrawal_id = payout.id))))
-		   AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
-		                    WHERE reading.hold_id = ? AND reading.blockchain_id = blockchain.id)
-		 ORDER BY 1`, namespaces, hold.ID).Scan(&unread).Error; err != nil {
-		return nil, fmt.Errorf("read the payout lanes' recovery readings: %w", err)
-	}
-	for _, network := range unread {
-		blockers = append(blockers, fmt.Sprintf(pendingSendReadings[network.Namespace], network.Name))
+	for _, network := range networks {
+		switch {
+		case !network.sendMayLand():
+		case network.Drift != "":
+			blockers = append(blockers, "an EVM treasury transaction is still pending or not yet buried ("+
+				network.Network+": "+network.Drift+"; TreasuryNonceDrift): wait until it lands and is listed")
+		default:
+			blockers = append(blockers, fmt.Sprintf(pendingSendReadings[network.Namespace], network.Network))
+		}
 	}
 	return blockers, nil
 }
@@ -1133,9 +1180,10 @@ type AcceptRecoveryRequest struct {
 	Reason   string
 }
 
-// recovery-accept: closes the hold once every scanner has read past its first minutes, every unknown treasury transfer
-// is decided, every network's deposit index floor is set and, where sends never expire (EVM, Bitcoin), the payout lane
-// has read that none of the old database's is still pending.
+// recovery-accept: closes the hold once every scanner of an active family, or of a network holding a payout not yet
+// final, has read past its first minutes, every unknown treasury transfer is decided, every network's deposit index
+// floor is set and, where sends never expire (EVM, Bitcoin), the payout lane has read that none of the old database's
+// is still pending.
 func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequest) (RecoveryHold, uuid.UUID, error) {
 	operator, err := terminalOperator(request.Operator)
 	if err != nil {

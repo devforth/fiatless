@@ -209,6 +209,12 @@ not a dump.
 `fiatless recovery-status` shows the open recovery, what the restored database
 did not know and the command for each step. Every door below records an
 `audit_events` row and takes `-operator <you> -reason "<what you checked>"`.
+Run them with the newest image (see step 2). `recovery-status`,
+`recovery-accept` and `fail-payout` read every transaction the scanners stored
+since the point: a million took under half a minute each on a test server,
+whatever the planner's statistics. If one runs for minutes, refresh the
+statistics as the schema owner
+(`ANALYZE chain_transactions, chain_events, chain_effects`) and run it again.
 
 1. **Each treasury transfer the restored database did not know**, once its
    network confirms it, is one of two things:
@@ -251,7 +257,16 @@ did not know and the command for each step. Every door below records an
      after the point the recovery reaches back to, and status names that
      payout's failure and when it failed: if the transfer did pay it, the
      merchant was told it failed and has its amount back, so it was paid
-     twice. Keep the recovery open and call an engineer. It
+     twice. Keep the recovery open and call an engineer. A recovery the api
+     opened by itself (`database_identity_changed`) reaches back to the api's
+     last start, before the point you restored to, so it also names a payout
+     that failed between that start and the recovery's opening, and marks it
+     so: compare its failure time with the point you restored to. One that
+     failed before that point was failed by the old database, which pays no
+     failed payout, so the transfer paid another one (a merchant's new
+     request with the same destination and amount, say): record it with the
+     flag. One that failed after that point was failed here, and the transfer
+     paid it twice: keep the recovery open and call an engineer. It
      refuses `treasury_wallet_not_recorded`, recording nothing, while no
      `wallets` row at index 0 holds the network's treasury address: start
      the api with that network configured, which records it, then repeat.
@@ -276,10 +291,20 @@ did not know and the command for each step. Every door below records an
    `recovery_not_settled` while that network's scanner has not read the
    recovery's first 5 minutes or does not run, while a transfer listed there
    is undecided, on an EVM or Bitcoin network until its payout lane has read
-   that no send of the old database is still pending (step 4), or while the
+   that no send of the old database is still pending, on EVM also while that
+   lane has seen a treasury transaction pending since the recovery opened
+   (`TreasuryNonceDrift`, step 4), or while the
    database changed and no recovery is open yet (an api start or
    `recovery-begin` opens one). A Bitcoin version a node dropped can still be
    mined from another's: check such a payout against the old instance too.
+   These checks are the image's: an image from before migration 137 makes
+   none of them, and one from before this release none for the drift. With a
+   recovery open, finish a rolling update, or roll forward, before you fail a
+   restored payout, and run `fail-payout` with the new image: the console's
+   Fail reaches whichever `api` replica answers
+   ([production-deploy-and-rollback.md](production-deploy-and-rollback.md)).
+   Until no older replica runs, fail none, or check each by hand in this
+   step's order first.
    No lane fails one as unsent while the recovery is
    open, so one whose last attempt was paid after the point is still matched;
    the database refuses such a failure too (`withdrawal <id> keeps its last
@@ -297,7 +322,9 @@ did not know and the command for each step. Every door below records an
 4. **`recovery-accept`.** It refuses, naming what is left, until every scanner
    has read the blocks of the first 5 minutes after the recovery opened, past
    every payout's validity window (Tron's 60 seconds, Solana's blockhash of at
-   most 150 blocks, about a minute, XRPL's 20 ledgers, about 80 seconds); every
+   most 150 blocks, about a minute, XRPL's 20 ledgers, about 80 seconds): every
+   scanner of a chain family that is on, and of a network that holds a payout
+   not yet final whatever its family's state, where at least one must run; every
    listed transfer is decided; every network has a
    floor; and, on each EVM network with a payout not yet sent (one whose
    every attempt is spent included, since it fails as unsent after the
@@ -308,8 +335,11 @@ did not know and the command for each step. Every door below records an
    taken, and each EVM deposit address's next sweep does the same for a sweep
    the old database sent after the point, once the scanner holds that sweep
    too, so no nonce cursor needs repair by hand. A treasury transaction stuck
-   in the mempool keeps the recovery open (`TreasuryNonceDrift`) until it
-   lands or is replaced; one sent from a deposit address holds only that
+   in the mempool keeps the recovery open (`TreasuryNonceDrift`) while a
+   payout there is not yet sent, until it lands or is replaced: the lane reads
+   the nonce only while one waits, so the drift it last saw before the
+   network's last such payout was matched holds nothing. One sent from a
+   deposit address holds only that
    address's sweeps until it lands (**DepositsNotSwept**, item 10, in
    [lane-backlog-alerts.md](lane-backlog-alerts.md#depositsnotswept)). A
    Bitcoin send never expires either: on each Bitcoin network with a payout
@@ -346,7 +376,12 @@ did not know and the command for each step. Every door below records an
    open). A Tron sweep's gas top-up stays valid for 30 minutes, so
    one the old database signed can still land after an early accept: a
    counted treasury posts it as an outside outflow and raises an incident. A
-   scanner that cannot catch up keeps the recovery open: fix its node.
+   scanner that cannot catch up keeps the recovery open: fix its node. Switch
+   no chain family off, and retire no network, while a recovery is open: a
+   scanner runs only while the api runs its network. Where a family is off,
+   now or at the point, and its network holds a payout not yet final, run the
+   network until its scanner catches up: configure it and recreate the api,
+   which turns the family on; its payouts stay held until the accept.
 5. **Tell your merchants** a recovery happened and from which time: they
    receive some events again, and a payout they requested after the point is
    not in this database. One the treasury paid is recorded as an incident

@@ -385,6 +385,18 @@ replaces `canonical_checkpoint_admits_spend` with the same rule, its EVM arm
 moved into `evm_network_predates_identities`, and locks nothing beyond reads:
 replicas of the release before it and of this one may overlap.
 
+While a point-in-time recovery is open, finish a rolling update before you fail
+a restored payout or accept the recovery, and run `fail-payout` and every
+`recovery-` command with the new image: their checks are the image's, not the
+schema's. The console's Fail reaches whichever `api` replica answers. An `api` replica of a release before migration 137 fails a
+restored payout without asking whether the recovery shows it unpaid, so one the
+old database paid after the point is failed and its amount handed back. One of
+the release before this one fails it while the EVM payout lane sees a treasury
+transaction of the old database still pending (`TreasuryNonceDrift`), and its
+`recovery-accept` passes while a network whose chain family is off holds a
+payout its scanner has not read past
+([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore)).
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check
@@ -459,7 +471,9 @@ Do one of the following for each named network.
    value). The check
    clears once the process runs the network. If the network still cannot
    compose, the check instead names it as left out, with the reason.
-2. **Retire it** if the deployment no longer runs this network on purpose.
+2. **Retire it** if the deployment no longer runs this network on purpose, and
+   never while a point-in-time recovery is open (`recovery-status`): a payout
+   there not yet final keeps it open until the network's scanner catches up.
    First confirm that nothing still scans it: its checkpoint's
    `last_successful_scan_at` must have stopped advancing. Then an operator with
    database access takes the network's chain family out of service. This is
@@ -536,6 +550,17 @@ PostgreSQL's lock table again
 An image from before migration 134, while a recovery is open, has its exits
 that fail a payout on its spent attempts refused (SQLSTATE 55000): its recovery
 tasks fail every cycle until you roll forward. No money moves.
+
+Do not roll back across migration 137, or this release, while a recovery is
+open. An image from before migration 137 lets `fail-payout`, from the command
+line or the console, fail a restored payout without asking whether the
+recovery shows it unpaid. One from before this release lets it fail one while
+an EVM treasury transaction of the old database is still pending, and its
+`recovery-accept` leaves out the scanners of a chain family that is off. Roll
+forward, or run the recovery's commands, `fail-payout` among them, with this
+release's image, and until then fail no restored payout from the console
+([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore),
+step 2).
 
 An image from before migration 135 signs the fixed `TRON_OUTBOUND_FEE_LIMIT_SUN`
 for every TRC-20 payout again: at an energy price above what that covers, a

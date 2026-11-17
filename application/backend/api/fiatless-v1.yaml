@@ -1274,9 +1274,11 @@ paths:
         while the payout's network has not been read past the recovery's first
         minutes or holds an undecided transfer, on an EVM or Bitcoin network
         until its payout lane has read that no send of the old database is
-        still pending, or while the database changed and no recovery is open
-        yet, and `transfer_pays_this_payout` when such a transfer pays it
-        exactly, which `recovery-match-payout` settles instead.
+        still pending, on EVM also while that lane has seen a treasury
+        transaction pending since the recovery opened, or while the database
+        changed and no recovery is open yet, and `transfer_pays_this_payout`
+        when such a transfer pays it exactly, which `recovery-match-payout`
+        settles instead.
 
         Send a `reason` and the id of the audit event the console recorded for
         the person, a few minutes ago at most, for this payout and reason.

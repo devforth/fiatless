@@ -111,6 +111,71 @@ func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *te
 	}
 }
 
+// Before: with the XRPL family switched off during the recovery, recovery-accept left its scanner out and passed before
+// it read the old database's transfer, and once the family was on again the restored lane signed the payout again at
+// sequence 8. Now the accept waits for that scanner while the payout is not final, and the match settles it.
+func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffDuringTheRecovery(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	point := f.now(t)
+	restore := testutil.Dump(t, f.db)
+
+	prepared, settled := f.payAtSequence7(t, f.claim(t))
+
+	restored := f.restoredAt(t, restore, point)
+	family := `UPDATE chains SET is_active = ? WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`
+	mustExec(t, restored.db, family, false, f.blockchainID)
+	err := restored.asDoor(t, func(db *gorm.DB) error {
+		_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
+		return err
+	})
+	var refusal *ops.RecoveryRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryNotSettled ||
+		!strings.Contains(refusal.Message, "its family is off") {
+		t.Fatalf("the accept with the XRPL family off and its scanner behind = %v, want it to wait for that scanner", err)
+	}
+	mustExec(t, restored.db, family, true, f.blockchainID)
+	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
+	restored.matchAndAccept(t, prepared.TxHash, settled)
+}
+
+// Not final at the point, claimed or sent: an expired send proven absent goes back to the queue and is paid again.
+func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffWhileItsPayoutIsInFlight(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		f := newFixture(t)
+		ctx := context.Background()
+		execution := f.claim(t)
+		if sent {
+			prepared, err := f.store.PrepareSignedTransaction(ctx, execution.Lease, f.signer, f.request(7, 1000))
+			if err != nil {
+				t.Fatalf("sign: %v", err)
+			}
+			if _, err := f.store.Broadcast(ctx, prepared, time.Second,
+				func(context.Context, string) (SendOutcome, string, error) { return SendAccepted, "rippled-1", nil },
+			); err != nil {
+				t.Fatalf("broadcast: %v", err)
+			}
+		}
+		want := map[bool]string{false: "signing", true: "broadcast"}[sent]
+		if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != want {
+			t.Fatalf("premise: the payout is %s, want %s", got, want)
+		}
+		restored := f.restoredAt(t, testutil.Dump(t, f.db), f.now(t))
+		mustExec(t, restored.db, `UPDATE chains SET is_active = false
+			WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`, f.blockchainID)
+		err := restored.asDoor(t, func(db *gorm.DB) error {
+			_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
+			return err
+		})
+		var refusal *ops.RecoveryRefusal
+		if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryNotSettled ||
+			!strings.Contains(refusal.Message, "its family is off") {
+			t.Errorf("the accept with a %s payout on the XRPL family switched off = %v, want it to wait for its "+
+				"scanner", want, err)
+		}
+	}
+}
+
 func (f *fixture) now(t *testing.T) time.Time {
 	t.Helper()
 	var now time.Time

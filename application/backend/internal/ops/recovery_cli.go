@@ -247,6 +247,12 @@ func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 			return err
 		}
 		for _, payout := range paid {
+			if payout.failedBeforeTheHold(hold) {
+				fmt.Fprintf(out, "      pays payout %s exactly, which failed (%s at %s) before this recovery opened, "+
+					"after the api start it reaches back to: %s; recovery-record-outflow -pays-no-restored-payout then "+
+					"records it\n", payout.ID, payout.FailureCode, stamp(*payout.FailedAt), unsureFailure)
+				continue
+			}
 			if payout.FailedAt != nil {
 				fmt.Fprintf(out, "      pays payout %s exactly, which failed (%s at %s): if it paid it, the payout "+
 					"was paid twice; keep the recovery open and call an engineer\n", payout.ID, payout.FailureCode,
