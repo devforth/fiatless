@@ -183,7 +183,7 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 			n.network, n.blocks[20], n.hash(20), n.policyID, n.policyVersion, from, to)
 	}
 	// What one write, its triggers included, read of a table, counted in the write's own transaction.
-	reads := func(step, table string, write func(tx *gorm.DB)) {
+	reads := func(step, table string, limit int64, write func(tx *gorm.DB)) {
 		var read int64
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			count := func() (read int64) {
@@ -202,20 +202,39 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 			t.Fatal(err)
 		}
 		t.Logf("%s read %d rows of %s", step, read, table)
-		if read > 10*payouts {
-			t.Fatalf("%s read %d rows of %s for %d payouts: each row read the network's", step, read, table, payouts)
+		if read > limit {
+			t.Fatalf("%s read %d rows of %s, past %d: each row read the network's", step, read, table, limit)
 		}
 	}
+	// The network's signed payouts that never landed: past about 10,000 the (network, hash) index is a level taller
+	// than the (network, signed bytes) one, and statistics of one intent priced a probe by both keys through the latter.
+	withdraw(10*payouts+1, 20*payouts)
+	if err := db.Transaction(func(tx *gorm.DB) error { sign(tx, 10*payouts+1, 20*payouts); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	reads("a block of 300 transactions none of ours", "signed_transaction_intents", 2*300, func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO chain_transactions (
+				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
+				effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+				current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
+				confirmed_at, confirmation_calculated_at, scanner_stale)
+			SELECT md5('landings-probe-foreign' || i)::uuid, ?, 'e' || lpad(to_hex(i), 63, '0'), ?, 20, ?, 'confirmed',
+			       true, ?, ?, 'count', 1, 1, 0, 100, 20, now(), now(), false
+			  FROM generate_series(1, 300) AS i`,
+			n.network, n.blocks[20], n.hash(20), n.policyID, n.policyVersion)
+	})
 	withdraw(1, payouts)
 	if err := db.Transaction(func(tx *gorm.DB) error { sign(tx, 1, payouts); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	reads("2,000 landings of signed payouts", "signed_transaction_intents", func(tx *gorm.DB) { land(tx, 1, payouts) })
+	reads("2,000 landings of signed payouts", "signed_transaction_intents", 10*payouts,
+		func(tx *gorm.DB) { land(tx, 1, payouts) })
 	withdraw(payouts+1, 2*payouts)
 	if err := db.Transaction(func(tx *gorm.DB) error { land(tx, payouts+1, 2*payouts); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	reads("2,000 payouts signed after they landed", "chain_transactions", func(tx *gorm.DB) {
+	reads("2,000 payouts signed after they landed", "chain_transactions", 10*payouts, func(tx *gorm.DB) {
 		sign(tx, payouts+1, 2*payouts)
 	})
 	var waiting int64

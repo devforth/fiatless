@@ -430,12 +430,14 @@ BEGIN
            SELECT landed.id, landed.blockchain_id, landed.tx_hash
              FROM public.chain_transactions AS landed WHERE landed.id = touched.id
            OFFSET 0) AS landed
+     -- By hash alone (migration 142's index), then the network: on statistics of a young table a probe by both keys
+     -- was priced through the (network, signed bytes) index and read the network's every intent.
      CROSS JOIN LATERAL (
-           SELECT intent.id, intent.withdrawal_id
+           SELECT intent.id, intent.withdrawal_id, intent.blockchain_id
              FROM public.signed_transaction_intents AS intent
-            WHERE intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash
+            WHERE intent.tx_hash = landed.tx_hash
            OFFSET 0) AS intent
-     WHERE NOT EXISTS (
+     WHERE intent.blockchain_id = landed.blockchain_id AND NOT EXISTS (
            SELECT 1 FROM public.project_asset_postings AS settled
             WHERE settled.withdrawal_id = intent.withdrawal_id AND settled.source_type = 'withdrawal_settlement')
      ORDER BY 1
@@ -448,8 +450,10 @@ BEGIN
            SELECT landed.id, landed.blockchain_id, landed.tx_hash
              FROM public.chain_transactions AS landed WHERE landed.id = touched.id
            OFFSET 0) AS landed
-     WHERE EXISTS (SELECT 1 FROM public.evm_sweep_signed_transaction_intents AS intent
-                    WHERE intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash)
+     WHERE EXISTS (SELECT 1
+                     FROM (SELECT intent.blockchain_id FROM public.evm_sweep_signed_transaction_intents AS intent
+                            WHERE intent.tx_hash = landed.tx_hash OFFSET 0) AS intent
+                    WHERE intent.blockchain_id = landed.blockchain_id)
            AND NOT EXISTS (SELECT 1 FROM public.evm_sweep_transaction_links AS link
                             WHERE link.chain_transaction_id = landed.id)
         OR EXISTS (SELECT 1 FROM public.bitcoin_sweep_intents AS intent
@@ -474,10 +478,14 @@ DECLARE
 BEGIN
     SELECT array_agg(landed.id ORDER BY landed.id) INTO ours
       FROM inserted AS landed
-     WHERE EXISTS (SELECT 1 FROM public.signed_transaction_intents AS intent
-                    WHERE intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash)
-        OR EXISTS (SELECT 1 FROM public.evm_sweep_signed_transaction_intents AS intent
-                    WHERE intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash)
+     WHERE EXISTS (SELECT 1
+                     FROM (SELECT intent.blockchain_id FROM public.signed_transaction_intents AS intent
+                            WHERE intent.tx_hash = landed.tx_hash OFFSET 0) AS intent
+                    WHERE intent.blockchain_id = landed.blockchain_id)
+        OR EXISTS (SELECT 1
+                     FROM (SELECT intent.blockchain_id FROM public.evm_sweep_signed_transaction_intents AS intent
+                            WHERE intent.tx_hash = landed.tx_hash OFFSET 0) AS intent
+                    WHERE intent.blockchain_id = landed.blockchain_id)
         OR EXISTS (SELECT 1 FROM public.bitcoin_sweep_intents AS intent
                     WHERE intent.blockchain_id = landed.blockchain_id AND intent.txid = landed.tx_hash);
     IF ours IS NOT NULL THEN
