@@ -321,6 +321,10 @@ func cloneSettledPayouts(t *testing.T, db *gorm.DB, fixture tronReorgFixture, pa
 			if err := tx.Exec(`ALTER TABLE ` + table + ` DISABLE TRIGGER USER`).Error; err != nil {
 				return err
 			}
+			// The custody totals and kept landings follow the copies, as they follow every writer.
+			if err := testutil.EnableTotalsTriggers(tx, table); err != nil {
+				return err
+			}
 		}
 		for _, clone := range []struct {
 			sql      string

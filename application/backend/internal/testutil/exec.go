@@ -23,7 +23,7 @@ func WithTriggersDisabled(t *testing.T, db *gorm.DB, table string, fn func(tx *g
 		if err := tx.Exec("ALTER TABLE " + table + " DISABLE TRIGGER USER").Error; err != nil {
 			return err
 		}
-		if err := enableTotalsTriggers(tx, table); err != nil {
+		if err := EnableTotalsTriggers(tx, table); err != nil {
 			return err
 		}
 		fn(tx)

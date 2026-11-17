@@ -67,7 +67,8 @@ func tablesPresent(ctx context.Context, db *gorm.DB, tables []string) (bool, err
 	return present, err
 }
 
-func enableTotalsTriggers(tx *gorm.DB, table string) error {
+// EnableTotalsTriggers turns the totals' and kept rows' triggers back on after a table's user triggers were turned off.
+func EnableTotalsTriggers(tx *gorm.DB, table string) error {
 	var present []string
 	if err := tx.Raw(`
 		SELECT tgname FROM pg_trigger WHERE tgrelid = to_regclass(?) AND NOT tgisinternal AND tgname = ANY (?)`,
