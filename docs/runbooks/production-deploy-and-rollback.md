@@ -453,6 +453,24 @@ schema, because they read the history. After it,
 deadline**) lists the checks that compare the kept rows with the history, and
 their repair.
 
+Migration 144
+(`144_a_held_token_is_one_row_and_a_draining_session_lets_the_next_open`)
+creates `outbound_fee_limit_holds`, where a Tron token whose payouts need a
+fee limit above what may be signed waits as one row instead of a write to
+each payout, rebuilds `uq_evm_sweep_sessions_active_asset` over queued and
+planning sessions only, so a session still draining lets the next one of its
+asset open, and adds `idx_evm_sweep_sessions_draining`, in one transaction.
+The new table's foreign keys take SHARE ROW EXCLUSIVE on `blockchains` and
+`chain_assets` (adding a network or listing a token waits), and from the index
+rebuild until it commits it holds ACCESS EXCLUSIVE on `evm_sweep_sessions`:
+every sweep stage and the console's sweep panel wait. That table holds one row
+per sweep session, so this lasts milliseconds. Replicas of the release before
+it and of this one may overlap: an older replica opens no sweep session while
+one of its asset is open, plans a following session a newer one opened by
+skipping as `address_lane_busy` each wallet an earlier session still drains,
+and holds a Tron token over its fee limit by writing each payout, as before,
+leaving the hold row to lapse 10 minutes after its last write.
+
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every
 `recovery-` command with the new image: their checks are the image's, not the
@@ -657,6 +675,18 @@ An image from before this release's `evm-untraceable-pass -blocks` reads only
 the first block's pass of a run. After a rollback inside a passed run, the
 scanner waits again at the run's next block: pass it with the older door, one
 block at a time.
+
+An image from before migration 141 announces a payout's late
+`transaction.confirmed` by reading every payout of its network on each idle
+run, as before and at that cost; its payout and role writes still queue late
+work through the triggers, for the roll forward. One from before migration 143
+reads the console's views, which keep their columns, and its custody
+evaluation reads the history again: correct, and as slow as before at scale.
+One from before migration 144 holds a Tron token over its fee limit by writing
+each payout and opens no sweep session while one of its asset is open. One
+from before migration 141 also reads the EVM untraceable passes with a query
+that scans `chain_blocks` on every scanner cycle, and retries a Solana node's
+429 without waiting out its `Retry-After`.
 
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its
