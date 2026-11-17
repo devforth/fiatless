@@ -168,7 +168,7 @@ services:
       # the script types require. Note p2wpkh is the config spelling; `bech32`
       # is only the public API's outward name for it and fails at startup here.
       BITCOIN_WALLET_MNEMONIC: ${BITCOIN_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
-      BITCOIN_WALLET_ADDRESS_TYPE: "p2pkh"
+      BITCOIN_WALLET_ADDRESS_TYPE: "p2tr"
       BITCOIN_NODE_URL: "http://bitcoind:38332"
       BITCOIN_NODE_USER: ${BITCOIN_NODE_USER:-fiatless}
       BITCOIN_NODE_PASSWORD: ${BITCOIN_NODE_PASSWORD:-fiatless-bitcoin-local}

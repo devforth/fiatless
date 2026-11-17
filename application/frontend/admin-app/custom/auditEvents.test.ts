@@ -25,7 +25,7 @@ test("every action a writer records falls in a filter group", () => {
     "admin_console.treasury_incidents.acknowledge", "admin_console.treasury.count", "treasury.count",
     "admin_console.withdrawals.fail_consumed_nonce", "withdrawal.failed_on_consumed_nonce",
     "admin_console.withdrawals.fail", "withdrawal.failed_by_operator",
-    "admin_console.admin_roles.seed",
+    "admin_console.admin_roles.seed", "admin_console.admin_users.twofa_locked",
   ];
   for (const action of written) {
     const groups = Object.entries(ACTION_GROUPS).filter(([, group]) => group.patterns.some(pattern => like(pattern, action)));
@@ -45,6 +45,7 @@ test("audit sentences never print the raw action code", () => {
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.fail" }), "An operator asked to fail a payout that could never be paid.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "withdrawal.failed_by_operator" }), "An operator failed a payout that could never be paid.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.admin_roles.seed" }), "The console seeded a role’s starting permissions.");
+  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.admin_users.twofa_locked" }), "The console locked an account’s sign-in after too many refused codes.");
   assert.equal(auditSentence({ actor_type: "worker", action: "future.action" }), "A worker recorded an event.");
   assert.equal(auditSentence({ actor_type: "system" }), "Automation recorded an event.");
 });

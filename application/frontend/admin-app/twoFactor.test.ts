@@ -7,11 +7,13 @@ import { bootstrapAdminUser } from "./bootstrapAdmin.js";
 import { DOORS, SERVER_ONLY_FIELDS, WILDCARD, catalogInputFromConfig, catalogKeys, doorKey, withPermissionGates } from "./permissions.js";
 import { seedRoleGrants } from "./seedRoles.js";
 import {
+  CODE_LIMIT_ACTOR,
   CONFIRM_LOGIN_PATH,
   REPLAYED_CODE,
   SPEND_STEP_SQL,
   TWO_FACTOR_RESET,
   TWO_FACTOR_SECRET,
+  totpCode,
   twoFactorOptions,
   withoutServerOnlyUpdates,
 } from "./twoFactor.js";
@@ -471,6 +473,59 @@ test("only refused codes count: an account that signs in often keeps its ten tri
     assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(user.secret!) }, jar })).status, 403, `refused code ${attempt}`);
   }
   assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(user.secret!) }, jar })).status, 429, "an eleventh code was tried");
+});
+
+test("the refused code that takes an account's last try writes one audit row, the console's, naming the account", async () => {
+  const locks = (id: string) => rowsOf("audit_events")
+    .filter((event) => event.action === "admin_console.admin_users.twofa_locked" && event.target_id === id);
+  const user = await account("operator");
+  const { jar } = await secondStep(user);
+  for (let attempt = 1; attempt <= 9; attempt += 1) {
+    assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(user.secret!) }, jar })).status, 403);
+  }
+  assert.equal(locks(user.id).length, 0, "nine refused codes were audited as a lock");
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(user.secret!) }, jar })).status, 403);
+  assert.equal(locks(user.id).length, 1, "the tenth refused code locked the account unaudited");
+  const [lock] = locks(user.id);
+  assert.equal(lock.actor_type, "admin_user");
+  assert.equal(lock.actor_id, CODE_LIMIT_ACTOR);
+  assert.equal(lock.target_type, "admin_user");
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!) }, jar })).status, 429);
+  assert.equal(locks(user.id).length, 1, "a try while locked was audited again");
+
+  // A tenth try that is right locks nothing.
+  const other = await account("operator");
+  const pending = await secondStep(other);
+  for (let attempt = 1; attempt <= 9; attempt += 1) {
+    await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(other.secret!) }, jar: pending.jar });
+  }
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(other.secret!) }, jar: pending.jar })).body.allowedLogin, true);
+  assert.equal(locks(other.id).length, 0, "a sign-in on the last try was audited as a lock");
+});
+
+test("a correct code whose value is below 100000 signs in: codes are checked by RFC 6238, which zero-pads", async (t) => {
+  // Found by search: here the code's untruncated value is 73168, which notp 2.0.3 under node-2fa would expect as "73168".
+  const secret = "UYYQVKBTIRHIJKMBZQZXCPH3DDHGMK22";
+  const at = Date.parse("2026-11-17T12:00:15Z");
+  assert.equal(totp(secret, at), "073168");
+  assert.equal(totpCode(secret, Math.floor(at / 30_000)), "073168");
+  t.mock.timers.enable({ apis: ["Date"], now: at });
+
+  const plugin = (await harness()).config.resources
+    .find((resource) => resource.resourceId === "admin_users")!.plugins!
+    .find((candidate) => candidate.constructor.name === "TwoFactorsAuthPlugin") as unknown as {
+      totpService: { verifySecret(secret: string, code: string): boolean };
+    };
+  // Enrolment checks a new secret's first code through the same check.
+  assert.equal(plugin.totpService.verifySecret(secret, "073168"), true);
+  assert.equal(plugin.totpService.verifySecret(secret, "73168"), false);
+
+  const user = await account("operator", secret);
+  const passed = await call(CONFIRM_LOGIN_PATH, { body: { code: "073168" }, jar: (await secondStep(user)).jar });
+  assert.equal(passed.body.allowedLogin, true, JSON.stringify(passed.body));
+  // Spent like any code: the same one is refused until the next step.
+  const again = await call(CONFIRM_LOGIN_PATH, { body: { code: "073168" }, jar: (await secondStep(user)).jar });
+  assert.equal(again.body.error, REPLAYED_CODE);
 });
 
 test("for any role, the secret never appears in a list, show, filter, sort, aggregate or dropdown response", async () => {

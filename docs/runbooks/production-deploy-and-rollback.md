@@ -149,16 +149,25 @@ In summary:
 ```sh
 cd application/deploy/production
 
+# Run every step from a clean shell: compose takes a variable your shell
+# exports before --env-file, so a leftover FIATLESS_MIGRATIONS_DIR or image
+# variable silently replaces the operator file's value. One way:
+# env -i PATH="$PATH" HOME="$HOME" bash (keep DOCKER_HOST or DOCKER_CONTEXT
+# if you use one).
+
 # 0. The contract must be intact before anything is deployed.
 ../../../scripts/release/verify-production-contract.sh
 
-# 1. Render with the real inputs. This fails loudly on any missing value.
-docker compose --env-file /path/to/operator.env -f compose.yml config >/dev/null
+# 1. Render with the real inputs and read it. This fails loudly on any missing
+#    value; check that the images and the directory mounted at /migrations
+#    are the ones you mean to deploy.
+docker compose --env-file /path/to/operator.env -f compose.yml config
 
-# 2. Prove the migration set matches the images you are about to run.
-#    The manifest is the same file CI freezes; a mismatch here means the
-#    migrations directory you mounted is not the one the images were built from.
-( cd "$FIATLESS_MIGRATIONS_DIR" && sha256sum -c CHECKSUMS.txt )
+# 2. Prove the migration set matches the images you are about to run, in the
+#    directory step 1 shows mounted at /migrations. The manifest is the same
+#    file CI freezes; a mismatch here means the migrations directory you
+#    mounted is not the one the images were built from.
+( cd /path/to/migrations && sha256sum -c CHECKSUMS.txt )
 
 # 3. Note the recovery point BEFORE the schema changes: the time now, inside
 #    your point-in-time recovery window, or an on-demand snapshot from your
@@ -347,7 +356,9 @@ in one transaction. From its first statement until it commits it holds SHARE
 ROW EXCLUSIVE on `webhook_deliveries`: every delivery write waits, reads do
 not. It sets no `lock_timeout`, so it first waits out every transaction that
 writes deliveries. On a test server it took 534 ms at 1,001,000 deliveries,
-the ended index 280 ms of it. Stop the `api` before the job (step 5 does). From
+the ended index 280 ms of it, and 1.14 s at 5,000,000. Stop the `api` before
+step 4 (`docker compose --env-file /path/to/operator.env -f compose.yml stop
+api`), then run steps 4 and 5: step 4 runs the job beside a running `api`. From
 the first run after it, each run of the webhook lane deletes up to 1,000
 deliveries that ended more than 30 days ago, oldest first, and keeps one that a
 replay still names: 70 to 321 ms a batch at a million on that server. An older
@@ -361,11 +372,13 @@ them from then on, all in one transaction. From its start until it commits,
 every write to the chain transactions, events and effects, the postings, the
 deposit gap incidents, the wallets' meta, the runtime identities, the deposit
 wallets, the sweep policies and the sweep items and legs waits: the scanners,
-confirmations, payouts, sweeps and the console's doors. Reads go on. On a test
-server the sums took about 25 s per 1,000,000 postings, under a second per
-1,000,000 effects, and one to two minutes per 1,000,000 deposit credits of the
-past week; the writes wait that long. Count those rows before the job.
-Stop the `api` before the job (step 5 does) so nothing queues behind it. A write in flight
+confirmations, payouts, sweeps and the console's doors. Reads go on. On test
+servers the sums took about 30 s per 1,000,000 postings, a few seconds per
+1,000,000 effects, and 20 s to two minutes per 1,000,000 deposit credits of
+the past week; the writes wait that long, about five minutes at 10,000,000
+postings. Count those rows before the job. Stop the `api` before step 4
+(`docker compose --env-file /path/to/operator.env -f compose.yml stop api`),
+then run steps 4 and 5, so nothing queues behind it. A write in flight
 can make the job a deadlock's victim (`deadlock detected`, SQLSTATE 40P01).
 Then nothing of it applied: it runs in one transaction. Only the stream is
 wrong, `138` and dirty: set it back to `137` as
@@ -678,7 +691,7 @@ Before running it:
 
   ```sh
   awk '/^DO \$evidence\$/,/^\$evidence\$;/' \
-    "$FIATLESS_MIGRATIONS_DIR/<N>_<name>.down.sql" > guard.sql
+    /path/to/migrations/<N>_<name>.down.sql > guard.sql
   PGUSER=fiatless_schema_owner psql -X -q -v ON_ERROR_STOP=1 \
     -c 'BEGIN READ ONLY' -f guard.sql -c 'ROLLBACK'
   ```

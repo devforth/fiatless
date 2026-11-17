@@ -1,9 +1,10 @@
 // A second sign-in factor (TOTP) for every console account: no skip, no switch that turns it off.
 
+import { createHmac, timingSafeEqual } from "node:crypto";
 import Plugin from "@adminforth/two-factors-auth";
 import { RateLimiter } from "adminforth";
-import { verifyToken } from "node-2fa";
 import type { AdminForthResourceInput, AdminUserAuthorizeFunction, IAdminForth, IHttpServer } from "adminforth";
+import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { deploymentModeLabel, resolveDeploymentMode } from "./custom/deploymentMode.js";
 import { SERVER_ONLY_FIELDS, doorKey } from "./permissions.js";
 
@@ -20,9 +21,13 @@ export const CONFIRM_LOGIN_PATH = "/plugin/twofa/confirmLogin";
 // Counted per account: the plugin's own limit is per client IP, which comes from spoofable headers.
 export const CODE_ATTEMPTS = "10/15m";
 
+// The audit row's actor when that limit locks an account: the console itself, as seedRoles.ts names its startup.
+export const CODE_LIMIT_ACTOR = "console-code-limit";
+
 export const REPLAYED_CODE = "This code was already used. Wait for the next one.";
 
-// Step-up confirmation: nothing in the console asks for it, and /verify checks codes for a session holder with no limit.
+// Step-up confirmation: nothing in the console asks for it, and /verify checks codes for a session holder under the
+// plugin's 30/1m limit, not the console's 10/15m.
 export const STEP_UP_PATHS: readonly string[] = ["/plugin/twofa/verify", "/plugin/passkeys/resolveVerifyAuto"];
 
 // Atomic, so two requests carrying one code cannot both pass (migration 47).
@@ -30,15 +35,31 @@ export const SPEND_STEP_SQL = `UPDATE public.admin_users SET twofa_last_step = $
    WHERE id = $1 AND (twofa_last_step IS NULL OR twofa_last_step < $2) RETURNING id`;
 
 const stepOf = (ms: number) => Math.floor(ms / 30_000);
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-/** The 30-second step a code matches, checked as the plugin checks it, or null. */
+/** RFC 6238 (SHA-1, six digits) at a 30-second step, zero-padded as an authenticator shows it; null for a bad secret. */
+export function totpCode(secret: string, step: number): string | null {
+  const digits = [...secret.replace(/\W+/g, "").toUpperCase()].map((char) => BASE32.indexOf(char));
+  if (digits.length === 0 || digits.includes(-1)) return null;
+  const bits = digits.map((digit) => digit.toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac("sha1", key).update(counter).digest();
+  const value = digest.readUInt32BE(digest[digest.length - 1] & 0xf) & 0x7fffffff;
+  return String(value % 1_000_000).padStart(6, "0");
+}
+
+/** The 30-second step a code matches within the window, or null. Not node-2fa: notp drops a leading zero. */
 export function totpStep(secret: string, code: unknown, window: number): number | null {
-  for (;;) {
-    const step = stepOf(Date.now());
-    const match = typeof code === "string" ? verifyToken(secret, code, window) : null;
-    // node-2fa reads the clock itself: across a step boundary the delta is from the next step, so read again.
-    if (stepOf(Date.now()) === step) return match ? step + match.delta : null;
+  if (typeof code !== "string") return null;
+  const typed = Buffer.from(code.replace(/\W+/g, ""));
+  const now = stepOf(Date.now());
+  for (let step = now - window; step <= now + window; step += 1) {
+    const expected = Buffer.from(totpCode(secret, step) ?? "");
+    if (expected.length === 6 && typed.length === 6 && timingSafeEqual(typed, expected)) return step;
   }
+  return null;
 }
 
 export function twoFactorOptions(mode: unknown) {
@@ -57,6 +78,9 @@ type Endpoint = Parameters<IHttpServer["endpoint"]>[0];
 class TwoFactorsAuthPlugin extends Plugin {
   modifyResourceConfig(adminforth: IAdminForth, resourceConfig: Parameters<Plugin["modifyResourceConfig"]>[1]): void {
     super.modifyResourceConfig(adminforth, resourceConfig);
+    // The plugin's own check, behind its replay map and limits, matches codes by RFC 6238 too.
+    (this.totpService as unknown as { findCodeStep(secret: string, code: unknown): number | null }).findCodeStep =
+      (secret, code) => totpStep(secret, code, this.options.timeStepWindow ?? 1);
     // A connector update publishes its raw values to the record's show page, so enrolling would send the secret there.
     const broker = adminforth.websocket as unknown as { publish(topic: string, data: unknown, filter?: unknown): Promise<void> };
     const publish = broker.publish.bind(broker);
@@ -74,11 +98,16 @@ class TwoFactorsAuthPlugin extends Plugin {
       ...endpoint,
       handler: async (input: Parameters<Endpoint["handler"]>[0]) => {
         const pending = await this.cookieService.verifyTotpTemporary(input.cookies);
-        if (pending && !(await attempts.consume(String(pending.pk)))) {
+        // Tries this account has left after this one; -1 when it is locked already.
+        const left = pending
+          ? await attempts.rateLimiter.consume(String(pending.pk)).then((taken) => taken.remainingPoints, () => -1)
+          : null;
+        if (pending && left === -1) {
           input.response.setStatus(429);
           return { error: "Too many codes for this account. Wait 15 minutes, then sign in again." };
         }
         if (pending && !(await this.spendStep(pending, (input.body as { code?: unknown } | undefined)?.code))) {
+          if (left === 0) await this.auditLock(String(pending.pk));
           input.response.setStatus(403);
           return { error: REPLAYED_CODE };
         }
@@ -86,6 +115,9 @@ class TwoFactorsAuthPlugin extends Plugin {
         // Counted before the check so parallel guesses cannot pass the limit; an accepted code is given back.
         if (pending && (result as { allowedLogin?: unknown } | null)?.allowedLogin === true) {
           await attempts.rateLimiter.reward(String(pending.pk), 1);
+        } else if (pending && left === 0) {
+          // The refused code that took the last try locked the account.
+          await this.auditLock(String(pending.pk));
         }
         return result;
       },
@@ -94,6 +126,18 @@ class TwoFactorsAuthPlugin extends Plugin {
     super.setupEndpoints({ endpoint: (endpoint: Endpoint) => {
       if (!STEP_UP_PATHS.includes(endpoint.path)) server.endpoint(wrap(endpoint) as never);
     } } as IHttpServer);
+  }
+
+  // Once per lock, so guessing at an account is visible; a failed write leaves the lock in place.
+  private async auditLock(account: string): Promise<void> {
+    const recorded = await guardWithAudit(this.adminforth.resource("audit_events") as unknown as ConsoleAuditSink, {
+      adminUser: { pk: CODE_LIMIT_ACTOR },
+      action: "admin_users.twofa_locked",
+      targetType: "admin_user",
+      targetId: account,
+      metadata: { limit: CODE_ATTEMPTS },
+    });
+    if (!recorded.ok) console.error(`two-factor lock of ${account} was not audited: ${recorded.error}`);
   }
 
   // Spent before the plugin issues a session; a wrong code is left for the plugin to refuse.

@@ -33,8 +33,7 @@
     "@adminforth/user-sessions": "2.6.3",
     "@dotenvx/dotenvx": "2.38.2",
     "adminforth": "4.26.0",
-    "express": "5.3.0",
-    "node-2fa": "2.0.3"
+    "express": "5.3.0"
   },
   "devDependencies": {
     "@types/express": "5.0.6",

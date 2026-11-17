@@ -179,8 +179,8 @@ func runBindTreasury(ctx context.Context, db *gorm.DB, output io.Writer, args []
   profile:      %s
   audit event:  %s
 
-The binding is immutable. Restart the api to compose the network; left alone, it
-composes it within five minutes and restarts itself.
+The binding is immutable. Recreate the api (up -d --force-recreate api) to compose
+the network; left alone, it composes it within five minutes and restarts itself.
 `, bound.Network, bound.Binding.MainAddress, blockchainID, bound.Settings, bound.Binding.MainDerivationPath,
 		bound.Binding.Profile, bound.AuditEventID)
 	return nil

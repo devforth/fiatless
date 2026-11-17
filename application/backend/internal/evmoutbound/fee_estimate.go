@@ -83,8 +83,9 @@ func EstimateTransferFee(
 	return PriceTransferFee(ctx, node, policy, feePolicy, estimatedGas, header)
 }
 
-// A provider limiting its rate answers in JSON-RPC too (EIP-1474's -32005, QuickNode's -32007, Alchemy's 429); a
-// revert that names a rate limit is still the token's refusal.
+// A provider limiting its rate answers in JSON-RPC too (EIP-1474's -32005, QuickNode's -32007, Alchemy's 429), and so
+// does an overloaded or lagging node (-32603, "header not found"); a revert that names any of them is still the token's
+// refusal.
 func refusedEstimate(err error) bool {
 	var answer gethrpc.Error
 	if !errors.As(err, &answer) {
@@ -93,12 +94,17 @@ func refusedEstimate(err error) bool {
 	if IsTokenRefusal(err) {
 		return true
 	}
-	message := strings.ToLower(answer.Error())
-	switch {
-	case answer.ErrorCode() == -32005 || answer.ErrorCode() == -32007 || answer.ErrorCode() == 429,
-		strings.Contains(message, "rate limit"), strings.Contains(message, "too many requests"),
-		strings.Contains(message, "request limit"):
+	switch answer.ErrorCode() {
+	case -32005, -32007, -32603, 429:
 		return false
+	}
+	message := strings.ToLower(answer.Error())
+	for _, backPressure := range []string{
+		"rate limit", "too many requests", "request limit", "header not found", "quota", "capacity",
+	} {
+		if strings.Contains(message, backPressure) {
+			return false
+		}
 	}
 	return true
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { CHAT_MARKUP, closedByDefault, mayAsk } from "./assistantGate.js";
+import { CHAT_MARKUP, CHAT_WORDING, closedByDefault, mayAsk } from "./assistantGate.js";
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -31,6 +31,21 @@ test("the gate component renders the chat only for key holders, closed", async (
   assert.match(gate, /<component :is="chat" v-if="allowed"/);
   assert.match(gate, /const allowed = computed\(\(\) => mayAsk\(props\.adminUser\)\);/);
   assert.match(gate, /^\s*closedByDefault\(window\.localStorage, /m);
+});
+
+test("the header toggle and the chat say Assistant, by keys the vendor's components still translate", async () => {
+  assert.equal(CHAT_WORDING.Agent, "Assistant");
+  for (const wording of Object.values(CHAT_WORDING)) assert.doesNotMatch(wording, /agent|update records/i);
+  const vendor = (file: string) =>
+    readFile(new URL(`../node_modules/@adminforth/agent/dist/custom/${file}`, import.meta.url), "utf8");
+  const components = (await Promise.all(["ChatSurface.vue", "conversation_area/SystemMessageRenderer.vue",
+    "conversation_area/ConversationArea.vue"].map(vendor))).join("\n");
+  assert.match(await vendor("ChatSurface.vue"), /\{\{ \$t\('Agent'\) \}\}/, "the header toggle no longer reads $t('Agent')");
+  for (const key of Object.keys(CHAT_WORDING)) {
+    assert.ok(components.includes(`$t('${key}')`), `no vendor component translates '${key}' any more`);
+  }
+  const gate = await readFile(new URL("./AssistantGate.vue", import.meta.url), "utf8");
+  assert.match(gate, /^mergeLocaleMessage\(locale\.value, CHAT_WORDING\);$/m);
 });
 
 test("the key is the one the agent's store reads", async () => {

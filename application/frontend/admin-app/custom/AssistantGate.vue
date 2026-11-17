@@ -6,7 +6,7 @@
 import { computed, defineAsyncComponent } from "vue";
 import { useI18n } from "vue-i18n";
 import { useCoreStore } from "@/stores/core";
-import { CHAT_MARKUP, closedByDefault, mayAsk } from "./assistantGate";
+import { CHAT_MARKUP, CHAT_WORDING, closedByDefault, mayAsk } from "./assistantGate";
 
 const props = defineProps<{ meta: Record<string, unknown>; adminUser: unknown }>();
 
@@ -21,11 +21,8 @@ const chat = defineAsyncComponent(async () => {
 });
 const allowed = computed(() => mayAsk(props.adminUser));
 
-// The assistant only reads; the plugin's empty chat offers to update records.
 const { locale, mergeLocaleMessage } = useI18n({ useScope: "global" });
-mergeLocaleMessage(locale.value, {
-  "Ask about your data, build charts or update records.": "Ask about payments, payouts, networks and the Home page.",
-});
+mergeLocaleMessage(locale.value, CHAT_WORDING);
 
 try {
   closedByDefault(window.localStorage, useCoreStore().config?.brandName);

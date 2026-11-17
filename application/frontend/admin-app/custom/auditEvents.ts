@@ -73,6 +73,8 @@ export function auditSentence(row: AuditRow): string {
   const action = String(row.action ?? "");
   // Only the console's own startup writes this one.
   if (action === "admin_console.admin_roles.seed") return "The console seeded a role’s starting permissions.";
+  // And only its code limit this one.
+  if (action === "admin_console.admin_users.twofa_locked") return "The console locked an account’s sign-in after too many refused codes.";
   const actor = PEOPLE.includes(String(row.actor_type)) ? "An operator" : row.actor_type === "worker" ? "A worker" : "Automation";
   const verb = VERBS[action] ?? (action.startsWith("outbound_reconciliation_case.") ? "resolved a reconciliation case" : "recorded an event");
   return `${actor} ${verb}.`;

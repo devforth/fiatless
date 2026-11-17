@@ -1225,10 +1225,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (`trust_line_account_not_found`), an EVM transfer the node refuses to run
    other than by a token's revert, or whose gas passes the gas ceiling
    (`rpc_estimate_refused`). A JSON-RPC error body from `eth_estimateGas`
-   counts as such an answer unless it is a rate limit (code -32005, -32007 or
-   429, or a message naming a rate or request limit or too many requests),
-   which waits as `rpc_estimate_failed`, refunded; a revert naming a rate limit
-   is still the token's refusal.
+   counts as such an answer unless it is back-pressure (code -32005, -32007,
+   -32603 or 429, or a message naming a rate or request limit, too many
+   requests, a quota, capacity, or header not found), which waits as
+   `rpc_estimate_failed`, refunded; a revert naming any of them is still the
+   token's refusal.
    Back-pressure that arrives after the claim, before the payout is signed,
    spends no attempt either: on every network the scanner falling as many
    blocks behind as the confirmation count or opening its reorg fence
@@ -3589,6 +3590,12 @@ us. Confirm with one endpoint before treating it as an outage; a single broken
 integrator must not be read as a delivery-lane failure. A failed delivery stays
 `failed` after its replay, so the rule counts new failures: it clears an hour
 after the last one, whether or not you replayed it.
+
+A delivery that reached no endpoint reads `last_error_code =
+'endpoint_unreachable'`. The `api` logs each such attempt at WARN with its
+`delivery_id`, `endpoint_id` and the transport's `cause`: an expired or
+untrusted certificate, a name that does not resolve, a refused connection or a
+timeout. Tell the merchant what the cause names, then replay.
 
 The `failed` count is a running total that `webhook_delivery_totals` keeps as
 each delivery ends, so a scrape never reads the delivery history. Each run of

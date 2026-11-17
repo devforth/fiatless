@@ -128,13 +128,32 @@ export function displayStatus(status: unknown, openCaseStatus: unknown): string 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 const TREASURY_WAIT = "Waiting for treasury funds";
+const REFUNDED = "No attempt was spent and nothing was charged.";
+const QUEUE_RUNBOOK = "WithdrawalsNotLeavingTheQueue in docs/runbooks/lane-backlog-alerts.md";
+const NODE_WAIT = {
+  reason: "Waiting for the node",
+  why: `The network's node did not answer what this payout needs. ${REFUNDED} It goes out once the node answers (${QUEUE_RUNBOOK}).`,
+};
 
-// Codes the payout lanes stamp on a queued payout that waits rather than fails.
+// Codes the payout lanes stamp on a queued payout that waits rather than fails; the merchant API reads the refunded
+// ones as network_unavailable (repositories/external_api.go networkBackPressureCodes).
 const WAITING: Record<string, { reason: string; why: string }> = {
   treasury_reserve_insufficient: { reason: TREASURY_WAIT, why: "Sending now would dip into the XRPL account reserve. It goes out once the treasury has enough above it." },
   treasury_rent_exempt_minimum_insufficient: { reason: TREASURY_WAIT, why: "Sending now would take the Solana treasury below its rent-exempt minimum. It goes out once funds arrive." },
   treasury_funds_insufficient: { reason: TREASURY_WAIT, why: "The treasury cannot fund it yet. It goes out once the treasury holds enough." },
   project_account_frozen: { reason: "Waiting for a reorg to resolve", why: "A reorg froze the account this payout draws on. Nothing was sent. It continues once the reorg is resolved." },
+  network_fee_above_limit: { reason: "Waiting for the network fee to fall", why: `At today's network price its fee would pass what this deployment may sign. ${REFUNDED} It goes out once the price falls or the limit is raised (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md).` },
+  fee_below_node_floor: { reason: "Waiting for the network fee to fall", why: `The node asks a higher fee than this deployment pays. ${REFUNDED} It goes out once the fee falls or the setting is raised (${QUEUE_RUNBOOK}).` },
+  rpc_estimate_failed: { reason: "Waiting for the node", why: `The node did not answer this payout's fee estimate, or priced it past the fee ceiling. ${REFUNDED} It goes out once the node answers and the price fits (${QUEUE_RUNBOOK}).` },
+  canonical_checkpoint_unavailable: { reason: "Waiting for the scanner", why: `The network's scanner is too far behind for a payout to be signed safely. ${REFUNDED} It goes out once the scanner catches up (ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md).` },
+  signing_interrupted: { reason: "Waiting to sign again", why: `A cycle ended before its signing finished. ${REFUNDED} It goes out once a cycle finishes; if every cycle ends so, the database answers slower than the lane (${QUEUE_RUNBOOK}).` },
+  reference_block_unavailable: NODE_WAIT,
+  blockhash_unavailable: NODE_WAIT,
+  destination_token_account_unknown: NODE_WAIT,
+  trust_line_unavailable: NODE_WAIT,
+  send_outcome_unknown: NODE_WAIT,
+  node_not_ready: NODE_WAIT,
+  validated_ledger_unchanged: NODE_WAIT,
 };
 
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {

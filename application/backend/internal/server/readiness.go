@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	schemahead "fiatless"
@@ -195,7 +197,13 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 		var rows int
 		statement := fmt.Sprintf("SELECT count(*) FROM (%s) AS required_schema", capability.query)
 		if err := p.db.WithContext(ctx).Raw(statement).Scan(&rows).Error; err != nil {
-			return logAndFail("schema", capability.name+" is missing", err)
+			// Class 42 names an object the schema lacks; a timeout or a dropped connection says nothing of the schema.
+			var refused *pgconn.PgError
+			if errors.As(err, &refused) && strings.HasPrefix(refused.Code, "42") {
+				return logAndFail("schema", capability.name+" is missing", err)
+			}
+			return logAndFail("schema", "the "+capability.name+" check failed before it could answer (the api log "+
+				"names why); the next answer checks again", err)
 		}
 	}
 	// Ask the catalog first: the table is absent when migrate did not apply the schema (tests), and naming it errors.
@@ -383,10 +391,15 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		Halted    int64    `gorm:"column:halted"`
 		OldestAge *float64 `gorm:"column:oldest_age"`
 	}
+	// A retired network (its family inactive) scans no more: its checkpoint only ages.
 	if err := p.db.WithContext(ctx).Raw(`
-		SELECT count(*) FILTER (WHERE halted_at IS NOT NULL) AS halted,
-		       max(extract(epoch FROM (clock_timestamp() - coalesce(last_successful_scan_at, created_at)))) AS oldest_age
-		  FROM chain_sync_checkpoints
+		SELECT count(*) FILTER (WHERE checkpoint.halted_at IS NOT NULL) AS halted,
+		       max(extract(epoch FROM (clock_timestamp() -
+		           coalesce(checkpoint.last_successful_scan_at, checkpoint.created_at)))) AS oldest_age
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN blockchains AS network ON network.id = checkpoint.blockchain_id
+		  JOIN chains AS family ON family.id = network.chain_id
+		 WHERE family.is_active
 	`).Scan(&lanes).Error; err != nil {
 		return logAndFail("money_lanes", "scanner checkpoints are unreadable", err)
 	}
@@ -409,7 +422,8 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		SELECT blockchain.name, checkpoint.last_error AS reason
 		  FROM chain_sync_checkpoints AS checkpoint
 		  JOIN blockchains AS blockchain ON blockchain.id = checkpoint.blockchain_id
-		 WHERE checkpoint.last_error IN (?)
+		  JOIN chains AS family ON family.id = blockchain.chain_id
+		 WHERE checkpoint.last_error IN (?) AND family.is_active
 		 ORDER BY blockchain.name
 	`, nodeWaitReasons).Scan(&waiting).Error; err != nil {
 		return logAndFail("money_lanes", "scanner checkpoints are unreadable", err)

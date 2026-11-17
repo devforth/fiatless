@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"fiatless/internal/applog"
 )
 
 const (
@@ -215,6 +218,10 @@ func (w *Worker) send(ctx context.Context, claim Claim) func() error {
 	statusCode, deliverErr := w.deliver(ctx, claim, body, signature)
 	switch {
 	case deliverErr != nil:
+		applog.L().Warn("a webhook delivery did not reach its endpoint, so this attempt reads endpoint_unreachable; "+
+			"the cause names why, such as a certificate the merchant must renew",
+			"delivery_id", claim.DeliveryID, "endpoint_id", claim.EndpointID, "attempt", claim.AttemptCount,
+			"max_attempts", claim.MaxAttempts, "cause", transportCause(deliverErr))
 		return func() error { return w.store.MarkAttemptFailed(ctx, claim, statusCode, "endpoint_unreachable") }
 	case statusCode >= 200 && statusCode < 300:
 		return func() error { return w.store.MarkDelivered(ctx, claim, statusCode) }
@@ -275,6 +282,15 @@ func (w *Worker) deliver(
 	defer response.Body.Close()
 	_, _ = io.CopyN(io.Discard, response.Body, maxDrainedResponse)
 	return response.StatusCode, nil
+}
+
+// The transport's own words: url.Error adds the endpoint's URL, which may carry the merchant's credentials.
+func transportCause(err error) string {
+	var request *url.Error
+	if errors.As(err, &request) && request.Err != nil {
+		return request.Err.Error()
+	}
+	return err.Error()
 }
 
 // The exact bytes a delivery sends and signs.

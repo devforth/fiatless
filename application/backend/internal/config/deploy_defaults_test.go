@@ -99,8 +99,10 @@ func TestTheConsoleSecuritySettingsReachTheAdminContainer(t *testing.T) {
 			t.Errorf("production.env.reference does not declare %s", name)
 		}
 	}
-	if !strings.Contains(strings.ReplaceAll(reference, "\n# ", " "), "X-Forwarded-For can be spoofed") {
-		t.Error("production.env.reference no longer warns that X-Forwarded-For can be spoofed")
+	// AdminForth reads a configured header whole, so an appending terminator's X-Forwarded-For is client-chosen.
+	if !strings.Contains(strings.ReplaceAll(reference, "\n# ", " "),
+		"Never X-Forwarded-For: AdminForth takes the configured header's whole value") {
+		t.Error("production.env.reference no longer warns never to name X-Forwarded-For")
 	}
 }
 

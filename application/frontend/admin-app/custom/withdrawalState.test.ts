@@ -111,6 +111,33 @@ test("an error on a payout still in flight gets one neutral line; the raw answer
   assert.equal(withdrawalView({ status: "cancelled", last_error: "old" }).reason, "");
 });
 
+test("a payout handed back with its attempt refunded reads as waiting, never as an error", () => {
+  const waits: Record<string, string> = {
+    network_fee_above_limit: "Waiting for the network fee to fall",
+    fee_below_node_floor: "Waiting for the network fee to fall",
+    rpc_estimate_failed: "Waiting for the node",
+    reference_block_unavailable: "Waiting for the node",
+    blockhash_unavailable: "Waiting for the node",
+    destination_token_account_unknown: "Waiting for the node",
+    trust_line_unavailable: "Waiting for the node",
+    send_outcome_unknown: "Waiting for the node",
+    node_not_ready: "Waiting for the node",
+    validated_ledger_unchanged: "Waiting for the node",
+    canonical_checkpoint_unavailable: "Waiting for the scanner",
+    signing_interrupted: "Waiting to sign again",
+  };
+  for (const [code, reason] of Object.entries(waits)) {
+    const view = withdrawalView({ status: "queued", last_error: code, last_error_at: "2026-11-17T00:00:00Z" });
+    assert.equal(view.reason, reason, code);
+    assert.match(view.why, /No attempt was spent and nothing was charged\./, code);
+    assert.match(view.why, /docs\/runbooks\/lane-backlog-alerts\.md/, code);
+    assert.ok(!view.why.includes(code), `${code}: the code itself is shown`);
+    assert.notEqual(view.tone, "negative", code);
+    assert.equal(withdrawalView({ status: "signing", last_error: code }).reason, "", `${code}: a claim's stale code`);
+  }
+  assert.match(withdrawalView({ status: "queued", last_error: "network_fee_above_limit" }).why, /PayoutsOverTheFeeLimit/);
+});
+
 test("a payout claimed after waiting no longer reads as waiting", () => {
   // The claim keeps last_error, so the code outlives the wait.
   for (const status of ["signing", "broadcast", "confirming"]) {

@@ -103,6 +103,10 @@ func TestBindTreasuryBindsOnlyTheAddressTheSeedDerives(t *testing.T) {
 	if err != nil || !strings.HasPrefix(out, "bound the Ethereum (MAINNET) treasury to "+evmTreasury) {
 		t.Fatalf("bind the derived treasury printed %q, %v", out, err)
 	}
+	// The launch checklist's verb (step 4.3), the one every other operator text uses.
+	if !strings.Contains(out, "Recreate the api (up -d --force-recreate api) to compose\nthe network") {
+		t.Fatalf("bind-treasury does not say to recreate the api: %q", out)
+	}
 	var stored models.ChainSignerBinding
 	if err := db.First(&stored, "blockchain_id = ?", ethereum).Error; err != nil {
 		t.Fatal(err)

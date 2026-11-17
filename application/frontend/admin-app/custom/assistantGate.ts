@@ -15,6 +15,13 @@ export const CHAT_MARKUP = {
   ALLOWED_URI_REGEXP: /^(?:\/(?![/\\])|#)/,
 };
 
+// The vendor's words, by their translation keys: the console calls it the assistant, and it only reads.
+export const CHAT_WORDING: Record<string, string> = {
+  Agent: "Assistant",
+  "Agent response aborted": "Assistant response aborted",
+  "Ask about your data, build charts or update records.": "Ask about payments, payouts, networks and the Home page.",
+};
+
 // The agent opens its panel on a first visit unless its store (useAgentStore.ts) already says closed.
 export function closedByDefault(storage: Storage, brandName: unknown): void {
   const key = `${typeof brandName === "string" && brandName !== "" ? brandName : "adminforth"}-isChatOpen`;

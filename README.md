@@ -168,12 +168,13 @@ environment-variable names, API-key references, and rates:
 
 ```sh
 EVM_DYNAMIC_SIGNER_PROFILES_JSON='[{"id":"base-treasury","environment":"mainnet","mnemonic_env":"BASE_EVM_WALLET_MNEMONIC","passphrase_env":"BASE_EVM_WALLET_PASSPHRASE"}]'
-EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"base-node","environment":"mainnet","chain_id":8453,"provider":"approved-rpc-provider","rpc_url_env":"BASE_EVM_RPC_URL","rps":10}]'
+EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"base-node","environment":"mainnet","chain_id":8453,"provider":"approved-rpc-provider","rpc_url_env":"BASE_EVM_RPC_URL","rps":45,"scanner_prefetch_depth":8}]'
 EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"base-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"BASE_EVM_INDEXER_API_KEY","rps":2}]'
 ```
 
 A node profile may also set `scanner_prefetch_depth` (0..64, unset keeps 8),
-the blocks its live scanner reads ahead; the node requirements per network are
+the blocks its live scanner reads ahead. Base makes a block every 200 ms, so its
+node needs `rps` of at least 45; the node requirements per network are
 in [the provisioning runbook](docs/runbooks/canonical-evm-runtime-provisioning.md#5a-node-requirements-and-scanner-throughput).
 
 Each node identity preflight is bounded by a fixed 15s admission timeout. Each

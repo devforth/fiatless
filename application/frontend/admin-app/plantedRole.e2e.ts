@@ -4,7 +4,7 @@
 import http from "node:http";
 import express from "express";
 import AdminForth from "adminforth";
-import { generateToken } from "node-2fa";
+import { totpCode } from "./twoFactor.js";
 
 // A stand-in for the Fiatless backend: records every call the console proxies to it.
 const backendCalls: { method: string; url: string }[] = [];
@@ -78,7 +78,9 @@ async function signIn(email: string, password: string) {
   const payload = JSON.parse(Buffer.from(String(setup.body?.totpJWT ?? "").split(".")[1] ?? "", "base64url").toString() || "{}");
   // A refused sign-in leaves no session, which the next call reports.
   if (payload.newSecret) {
-    await b.call("/admin/adminapi/v1/plugin/twofa/confirmLogin", { code: generateToken(payload.newSecret)?.token });
+    // RFC 6238, as the console checks codes: node-2fa's generateToken drops a leading zero.
+    const code = totpCode(payload.newSecret, Math.floor(Date.now() / 30_000));
+    await b.call("/admin/adminapi/v1/plugin/twofa/confirmLogin", { code });
   }
   return b;
 }

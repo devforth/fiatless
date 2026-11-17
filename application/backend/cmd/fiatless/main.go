@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
+	"fiatless/internal/applog"
 	"fiatless/internal/config"
 	"fiatless/internal/db"
 	"fiatless/internal/evmsweep"
@@ -64,11 +65,11 @@ func main() {
 
 	application, err := app.New(ctx, cfg)
 	if err != nil {
-		log.Fatalf("Failed to initialize services: %v", err)
+		fatal("Failed to initialize services", err)
 	}
 
 	if err := application.StartTasks(); err != nil {
-		log.Fatalf("Failed to start background tasks: %v", err)
+		fatal("Failed to start background tasks", err)
 	}
 
 	// Only startup composes a chain: once one left out composes, the process exits for the restart policy.
@@ -78,10 +79,10 @@ func main() {
 
 	serveErr := server.New(application).Run(run)
 	if err := application.Scheduler.Shutdown(); err != nil {
-		log.Printf("Failed to stop task scheduler: %v", err)
+		applog.L().Error("Failed to stop task scheduler", "error", err)
 	}
 	if serveErr != nil {
-		log.Fatalf("HTTP server error: %v", serveErr)
+		fatal("HTTP server error", serveErr)
 	}
 	if cause := context.Cause(run); errors.Is(cause, app.ErrRecompose) {
 		log.Printf("Exiting for a restart: %v", cause)
@@ -89,4 +90,10 @@ func main() {
 	}
 
 	log.Println("Shutdown complete")
+}
+
+// Past app.New the log package writes through slog at INFO, so a failed start says ERROR here.
+func fatal(message string, err error) {
+	applog.L().Error(message, "error", err)
+	os.Exit(1)
 }
