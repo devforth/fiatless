@@ -153,12 +153,13 @@ html.dark .af-title {
  * halfway. One outline, drawn outside the control so it never shrinks the hit
  * area.
  */
-html.dark :focus-visible {
+/* AdminForth 4's code field is one invisible input over six cells; the active cell draws the focus. */
+html.dark :focus-visible:not(:where(.afcl-code-input-field)) {
   outline: 2px solid #7FB3FF;
   outline-offset: 2px;
 }
 html.dark .af-pagination-input:focus,
-html.dark input:focus-visible,
+html.dark input:focus-visible:not(:where(.afcl-code-input-field)),
 html.dark select:focus-visible,
 html.dark textarea:focus-visible {
   outline: 2px solid #7FB3FF;
@@ -324,13 +325,13 @@ html.dark .af-menu-link svg {
  * device at this size.
  */
 html.dark .af-menu-link.router-link-active,
-html.dark .af-menu-link[class*="bg-darkSidebarItemActive"] {
+html.dark .af-menu-link[class~="dark:bg-darkSidebarItemActive"] {
   box-shadow: inset 2px 0 0 #6BA6FF;
   background-color: #172230;
   color: #E9EEF4;
 }
 html.dark .af-menu-link.router-link-active svg,
-html.dark .af-menu-link[class*="bg-darkSidebarItemActive"] svg {
+html.dark .af-menu-link[class~="dark:bg-darkSidebarItemActive"] svg {
   color: #6BA6FF;
 }
 
@@ -397,6 +398,10 @@ html.dark .af-filter-button {
   padding: 0 13px;
   font-size: 13px;
 }
+/* The pressed assistant opener takes the same blue fill, so it takes the same dark label. */
+html.dark button.afcl-button[aria-expanded="true"][class~="dark:bg-darkButtonGroupActiveBackground"] {
+  color: #0B1015;
+}
 
 /* ------------------------------------------------------------------ */
 /* 13. Scrollbars belong to the console too.                           */
@@ -459,7 +464,7 @@ html.dark .af-column {
  * The first version of this rule did exactly that, and the two fields on the
  * one screen every operator sees every shift were the two it could not reach.
  */
-html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(:where(.afcl-code-input-field)),
 html.dark select {
   height: 32px;
   padding: 0 11px;
@@ -792,6 +797,8 @@ html.dark .console-record-heading + div {
   align-self: center;
 }
 html.dark .console-record-heading + div nav[aria-label="Breadcrumb"] { display: none; }
+/* AdminForth 4 makes the button row a size container, which collapses to nothing in the auto column. */
+html.dark .console-record-heading + div > div { container-type: normal; }
 html.dark .console-record-heading + div button,
 html.dark .console-record-heading + div a {
   min-height: 34px;
@@ -881,3 +888,6 @@ html.dark .console-record-heading ~ .flex.flex-col.gap-4 pre {
   html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td[data-af-column] { padding: 0 16px 14px; font-size: 15px; }
   html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table:has(.role-permissions-editor) > tbody > tr > td:first-child { display: none; }
 }
+
+/* The assistant's answers: anything they position stays inside the message, never over the page. */
+.af-md { contain: paint; }

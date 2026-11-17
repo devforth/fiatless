@@ -23,26 +23,27 @@
   },
   "packageManager": "npm@11.19.0",
   "dependencies": {
-    "@adminforth/agent": "2.8.2",
-    "@adminforth/completion-adapter-anthropic-messages": "1.2.3",
-    "@adminforth/completion-adapter-openai-responses": "1.1.6",
-    "@adminforth/connector-postgres": "1.1.0",
-    "@adminforth/foreign-inline-list": "1.11.4",
-    "@adminforth/two-factors-auth": "4.4.7",
-    "@adminforth/user-sessions": "1.1.1",
-    "@dotenvx/dotenvx": "2.28.0",
-    "adminforth": "3.29.0",
-    "express": "5.2.1",
+    "@adminforth/agent": "3.5.3",
+    "@adminforth/completion-adapter-anthropic-messages": "1.2.5",
+    "@adminforth/completion-adapter-openai-responses": "1.1.11",
+    "@adminforth/connector-postgres": "1.1.2",
+    "@adminforth/foreign-inline-list": "1.11.11",
+    "@adminforth/mcp": "3.5.0",
+    "@adminforth/two-factors-auth": "7.4.3",
+    "@adminforth/user-sessions": "2.6.3",
+    "@dotenvx/dotenvx": "2.38.2",
+    "adminforth": "4.26.0",
+    "express": "5.3.0",
     "node-2fa": "2.0.3"
   },
   "devDependencies": {
     "@types/express": "5.0.6",
-    "@types/node": "24.13.5",
-    "tsx": "4.23.13",
+    "@types/node": "24.19.2",
+    "tsx": "4.23.15",
     "typescript": "7.0.2"
   },
   "allowScripts": {
-    "esbuild@0.28.1": false,
-    "adminforth@3.29.0": false
+    "esbuild@0.28.2": false,
+    "adminforth@4.26.0": false
   }
 }

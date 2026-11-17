@@ -1,6 +1,7 @@
 // The read-only console assistant: @adminforth/agent behind a tool allowlist, a read-only grant view, audit and a daily cap.
 
 import AdminForthAgentPlugin from "@adminforth/agent";
+import AdminForthMcpPlugin from "@adminforth/mcp";
 import CompletionAdapterAnthropicMessages from "@adminforth/completion-adapter-anthropic-messages";
 import CompletionAdapterOpenAIResponses from "@adminforth/completion-adapter-openai-responses";
 import type { AdminForthPlugin, AdminUserAuthorizeFunction, IAdminForth } from "adminforth";
@@ -82,6 +83,8 @@ export function assistantPlugins(env: AssistantEnvironment): AdminForthPlugin[] 
   const settings = assistantSettings(env);
   if (!settings) return [];
   return [
+    // The agent's tools come from @adminforth/mcp; in-process only: no MCP endpoint, OAuth or settings page.
+    new AdminForthMcpPlugin({ internalOnly: true }),
     new AdminForthAgentPlugin({
       modes: [{ name: settings.model, completionAdapter: completionAdapterFor(settings) }],
       maxTokens: 16000,
@@ -139,8 +142,11 @@ export function agentRequestPath(requestUrl: unknown): string | null {
 }
 
 // Set only on a request that passed the gate and was audited; the wrapped tools refuse any other caller.
-const TURNS = new WeakMap<object, { sessionId: string }>();
-export const isAssistantTurn = (adminUser: unknown): boolean => typeof adminUser === "object" && adminUser !== null && TURNS.has(adminUser);
+// Own and enumerable, so it survives the copy of the user the agent hands to its MCP tools.
+const TURN = Symbol("assistantTurn");
+type MarkedUser = { [TURN]?: { sessionId: string } };
+const turnOf = (adminUser: unknown) => (typeof adminUser === "object" && adminUser !== null ? (adminUser as MarkedUser)[TURN] : undefined);
+export const isAssistantTurn = (adminUser: unknown): boolean => turnOf(adminUser) !== undefined;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NAME = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -215,7 +221,7 @@ export function assistantGate(deps: AssistantGateDependencies) {
       console.error(`assistant gate refused a turn: ${error instanceof Error ? error.message : String(error)}`);
       return { allowed: false, error: "The assistant is unavailable." };
     }
-    TURNS.set(adminUser, { sessionId: body.sessionId });
+    (adminUser as MarkedUser)[TURN] = { sessionId: body.sessionId };
     return { allowed: true };
   };
 }
@@ -241,7 +247,7 @@ const WRAPPED = new WeakSet<ToolHandler>();
 // Field names only: audit_events is listable by every console user, so no value a tool read goes in.
 export function wrapTool(tool: string, handler: ToolHandler, audit: () => ConsoleAuditSink): ToolHandler {
   const wrapped: ToolHandler = async (input: ToolInput) => {
-    const turn = input.adminUser ? TURNS.get(input.adminUser) : undefined;
+    const turn = turnOf(input.adminUser);
     if (!turn) {
       input.response?.setStatus?.(403, "Only an assistant turn may call this tool.");
       return { error: "Only an assistant turn may call this tool." };
@@ -278,7 +284,7 @@ export function wrapTool(tool: string, handler: ToolHandler, audit: () => Consol
   return wrapped;
 }
 
-// The agent's own naming (tools/apiBasedTools.js): the path after <baseUrl>/adminapi/v1, non-word runs as "_".
+// @adminforth/mcp's naming (apiTools.js): the path after <baseUrl>/adminapi/v1, non-word runs as "_".
 export function toolNameOf(path: string, baseUrl: string): string {
   const prefix = `${baseUrl.replace(/\/$/, "")}/adminapi/v1`;
   const local = path.startsWith(prefix) ? path.slice(prefix.length) : path;
@@ -287,7 +293,7 @@ export function toolNameOf(path: string, baseUrl: string): string {
 
 type Registry = { config: { baseUrl?: string }; openApi: { registeredSchemas: { path: string; handler?: ToolHandler }[] } };
 
-// The agent turns every schema with a handler into a tool; the HTTP routes keep their own closures.
+// @adminforth/mcp turns every schema with a handler into an agent tool; the HTTP routes keep their own closures.
 export function pruneAssistantTools(admin: Registry, audit: () => ConsoleAuditSink): void {
   for (const schema of admin.openApi.registeredSchemas) {
     if (typeof schema.handler !== "function" || WRAPPED.has(schema.handler)) continue;

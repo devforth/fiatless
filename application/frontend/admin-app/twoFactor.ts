@@ -3,14 +3,7 @@
 import Plugin from "@adminforth/two-factors-auth";
 import { RateLimiter } from "adminforth";
 import { verifyToken } from "node-2fa";
-import type {
-  AdminForthResourceInput,
-  AdminUserAuthorizeFunction,
-  HttpExtra,
-  IAdminForth,
-  IAdminForthHttpResponse,
-  IHttpServer,
-} from "adminforth";
+import type { AdminForthResourceInput, AdminUserAuthorizeFunction, IAdminForth, IHttpServer } from "adminforth";
 import { deploymentModeLabel, resolveDeploymentMode } from "./custom/deploymentMode.js";
 import { SERVER_ONLY_FIELDS, doorKey } from "./permissions.js";
 
@@ -28,6 +21,9 @@ export const CONFIRM_LOGIN_PATH = "/plugin/twofa/confirmLogin";
 export const CODE_ATTEMPTS = "10/15m";
 
 export const REPLAYED_CODE = "This code was already used. Wait for the next one.";
+
+// Step-up confirmation: nothing in the console asks for it, and /verify checks codes for a session holder with no limit.
+export const STEP_UP_PATHS: readonly string[] = ["/plugin/twofa/verify", "/plugin/passkeys/resolveVerifyAuto"];
 
 // Atomic, so two requests carrying one code cannot both pass (migration 47).
 export const SPEND_STEP_SQL = `UPDATE public.admin_users SET twofa_last_step = $2
@@ -73,40 +69,31 @@ class TwoFactorsAuthPlugin extends Plugin {
   }
 
   setupEndpoints(server: IHttpServer): void {
-    const requests = new WeakMap<object, { extra: HttpExtra; sessions: Promise<unknown>[] }>();
     const attempts = new RateLimiter(CODE_ATTEMPTS);
-    const auth = this.adminforth.auth;
-    // The plugin neither awaits the session hooks nor passes the request: user-sessions would record it late and IP-less.
-    this.cookieService.setAuthCookie = (options) => {
-      const request = requests.get(options.response);
-      const session = auth.setAuthCookie({ ...options, extra: request?.extra });
-      if (request) request.sessions.push(session);
-      else session.catch((error: unknown) => console.error(`Second factor: the session was not recorded: ${String(error)}`));
-    };
-
-    const wrap = (endpoint: Endpoint): Endpoint => ({
+    const wrap = (endpoint: Endpoint): Endpoint => endpoint.path !== CONFIRM_LOGIN_PATH ? endpoint : ({
       ...endpoint,
       handler: async (input: Parameters<Endpoint["handler"]>[0]) => {
-        if (endpoint.path === CONFIRM_LOGIN_PATH) {
-          const pending = await this.cookieService.verifyTotpTemporary(input.cookies);
-          if (pending && !(await attempts.consume(String(pending.pk)))) {
-            input.response.setStatus(429);
-            return { error: "Too many codes for this account. Wait 15 minutes, then sign in again." };
-          }
-          if (pending && !(await this.spendStep(pending, (input.body as { code?: unknown } | undefined)?.code))) {
-            input.response.setStatus(403);
-            return { error: REPLAYED_CODE };
-          }
+        const pending = await this.cookieService.verifyTotpTemporary(input.cookies);
+        if (pending && !(await attempts.consume(String(pending.pk)))) {
+          input.response.setStatus(429);
+          return { error: "Too many codes for this account. Wait 15 minutes, then sign in again." };
         }
-        const request = { extra: extraOf(input), sessions: [] as Promise<unknown>[] };
-        requests.set(input.response, request);
-        const output = await (endpoint.handler as (input: unknown) => Promise<unknown>)(input);
-        await Promise.all(request.sessions);
-        return output;
+        if (pending && !(await this.spendStep(pending, (input.body as { code?: unknown } | undefined)?.code))) {
+          input.response.setStatus(403);
+          return { error: REPLAYED_CODE };
+        }
+        const result = await (endpoint.handler as (input: unknown) => Promise<unknown>)(input);
+        // Counted before the check so parallel guesses cannot pass the limit; an accepted code is given back.
+        if (pending && (result as { allowedLogin?: unknown } | null)?.allowedLogin === true) {
+          await attempts.rateLimiter.reward(String(pending.pk), 1);
+        }
+        return result;
       },
     }) as Endpoint;
 
-    super.setupEndpoints({ endpoint: (endpoint: Endpoint) => server.endpoint(wrap(endpoint) as never) } as IHttpServer);
+    super.setupEndpoints({ endpoint: (endpoint: Endpoint) => {
+      if (!STEP_UP_PATHS.includes(endpoint.path)) server.endpoint(wrap(endpoint) as never);
+    } } as IHttpServer);
   }
 
   // Spent before the plugin issues a session; a wrong code is left for the plugin to refuse.
@@ -118,24 +105,6 @@ class TwoFactorsAuthPlugin extends Plugin {
     const { rows } = await this.adminforth.resource("admin_users").dataConnector.client.query(SPEND_STEP_SQL, [pending.pk, step]);
     return rows.length > 0;
   }
-}
-
-function extraOf(input: {
-  body?: unknown;
-  query?: unknown;
-  headers?: unknown;
-  cookies?: unknown;
-  requestUrl?: string;
-  response: IAdminForthHttpResponse;
-}): HttpExtra {
-  return {
-    body: input.body,
-    query: (input.query ?? {}) as HttpExtra["query"],
-    headers: (input.headers ?? {}) as HttpExtra["headers"],
-    cookies: (input.cookies ?? []) as HttpExtra["cookies"],
-    requestUrl: input.requestUrl ?? "",
-    response: input.response,
-  };
 }
 
 // Show-page updates carry the connector's raw values; a server-only column never leaves the server.
@@ -151,6 +120,9 @@ export function withoutServerOnlyUpdates(topic: string, data: unknown): unknown 
   );
   return { ...message, updates };
 }
+
+// No step-up confirmations through the assistant: @adminforth/mcp offers them (a page, routes, a tool) only when this is set.
+Object.defineProperty(TwoFactorsAuthPlugin.prototype, "withVerificationContext", { value: undefined });
 
 export function withTwoFactor<T extends AdminForthResourceInput>(resource: T, mode: unknown): T {
   return { ...resource, plugins: [...(resource.plugins ?? []), new TwoFactorsAuthPlugin(twoFactorOptions(mode))] };

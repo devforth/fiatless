@@ -11,7 +11,7 @@ type ConsoleApp = { config: { globalProperties: { $router: {
 
 export default function addCustomUses(app: ConsoleApp): void {
   const router = app.config.globalProperties.$router;
-  // The vendor's login route still carries legacy customLayout meta, but its shell reads sidebarAndHeader.
+  // The vendor's login route sets no sidebarAndHeader, so its shell would fetch the menu and redirect a visitor.
   const login = router.getRoutes().find((route) => route.name === 'login');
   if (login) login.meta.sidebarAndHeader = 'none';
   // Breadcrumbs and Save/Cancel use named routes; re-resolve by path so they land on the custom renderers.

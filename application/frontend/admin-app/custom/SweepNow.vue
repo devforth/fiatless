@@ -71,14 +71,14 @@ async function run() {
 
 const buttons = computed(() => [
   {
-    label: sessions.value.length ? "Started" : "Run sweep",
-    options: { disabled: pending.value || sessions.value.length > 0, loader: pending.value },
-    onclick: () => void run(),
-  },
-  {
     label: "Close",
     options: { variant: "secondary" },
     onclick: (dialog: { hide: () => void }) => dialog.hide(),
+  },
+  {
+    label: sessions.value.length ? "Started" : "Run sweep",
+    options: { disabled: pending.value || sessions.value.length > 0, loader: pending.value },
+    onclick: () => void run(),
   },
 ]);
 </script>

@@ -124,6 +124,8 @@ function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): I
   const door: IHttpServer = Object.create(server);
   door.endpoint = ((options: IAdminForthAuthenticatedEndpointOptions) => {
     if (!options.path.startsWith(SESSIONS_PLUGIN_PATHS)) return server.endpoint(options);
+    // The revoke-by-link routes answer without a session; the console sends no such links (onNewLogin is off).
+    if (options.noAuth) return;
     const action = REVOKES[options.path];
     const handle = options.handler;
     return server.endpoint({

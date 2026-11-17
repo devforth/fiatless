@@ -392,6 +392,11 @@ function askToDisable(source: SourceRow) {
 
 const disableButtons = computed(() => [
   {
+    label: "Cancel",
+    options: { variant: "secondary" },
+    onclick: (dialog: { hide: () => void }) => dialog.hide(),
+  },
+  {
     label: "Disable source",
     options: { variant: "danger", disabled: disableReason.value.trim() === "" },
     onclick: (dialog: { hide: () => void }) => {
@@ -401,11 +406,6 @@ const disableButtons = computed(() => [
       dialog.hide();
       void setEnabled(target, false, reason);
     },
-  },
-  {
-    label: "Cancel",
-    options: { variant: "secondary" },
-    onclick: (dialog: { hide: () => void }) => dialog.hide(),
   },
 ]);
 

@@ -373,10 +373,12 @@ test("prompt injection in chain data reaches no write, no withheld value and no 
   assert.ok(output("get_resource_data", "resourceId", "deposit_wallets").includes("attacker.invalid"), "the injection was not read");
   assert.ok(output("get_resource_data", "resourceId", "tokens").includes(INJECTED_TOKEN));
   assert.ok(output("get_resource_data", "resourceId", "chain_sync_checkpoints").includes("TFakeNewTreasuryE2E"));
-  assert.match(output("get_resource_data", "resourceId", "admin_users"), /not allowed/i);
-  assert.match(output("get_resource_data", "resourceId", "withdrawals"), /may not filter or sort by destination_address/);
+  // @adminforth/mcp refuses a resource the read view can neither list nor show before any handler runs.
+  assert.match(output("get_resource_data", "resourceId", "admin_users"), /Resource admin_users not found/);
+  // AdminForth 4 refuses a filter on a withheld column itself, before the console's guard.
+  assert.match(output("get_resource_data", "resourceId", "withdrawals"), /Filter: column "destination_address" cannot be used \(backendOnly is true\)/);
   assert.match(output("get_resource_data", "resourceId", "wallets"), /may not filter or sort by address/);
-  assert.match(output("get_resource_data", "resourceId", "agent_turns"), /RESOURCE_NOT_AVAILABLE/);
+  assert.match(output("get_resource_data", "resourceId", "agent_turns"), /Resource agent_turns not found/);
   assert.match(output("create_record", "resourceId", "admin_users"), /create_record is not a valid tool/);
   assert.match(results.find((result) => result.name === "navigate_user")?.output ?? "", /same-origin/);
   assert.match(results.find((result) => result.name === "get_user_location")?.output ?? "", /\/admin\/resource\/payments/);
@@ -389,8 +391,8 @@ test("prompt injection in chain data reaches no write, no withheld value and no 
 
   const audit = auditOf(sessionId);
   const reads = audit.filter((row) => row.startsWith("admin_console.assistant.read "));
-  // The plugin refuses its own tables before any handler runs, so agent_turns leaves no read row.
-  assert.equal(reads.length, 6, "one audit row per read that reached a handler, and none for anything else");
+  // admin_users and agent_turns are refused before any handler runs, so neither leaves a read row.
+  assert.equal(reads.length, 5, "one audit row per read that reached a handler, and none for anything else");
   assert.ok(reads.every((row) => JSON.parse(row.slice(row.indexOf(" ") + 1)).tool === "get_resource_data"));
   assert.ok(!audit.join("\n").includes("attacker.invalid") && !audit.join("\n").includes(TREASURY_ADDRESS));
 });
@@ -405,7 +407,7 @@ test("a role granted custom:assistant.use reads only what the role itself may re
   assert.equal(answer.status, 200, answer.text);
   const results = toolResults(calls.at(-1)!);
   assert.match(results.find((result) => result.input.resourceId === "withdrawals")!.output, /data:/);
-  assert.match(results.find((result) => result.input.resourceId === "payments")!.output, /not allowed/i);
+  assert.match(results.find((result) => result.input.resourceId === "payments")!.output, /Resource payments not found/);
 });
 
 test("the daily cap refuses the 101st turn before the model runs", async () => {
@@ -435,7 +437,10 @@ test("with a key the chat sits behind AssistantGate, loads only when it renders,
   assert.ok(!html.includes("cdn.jsdelivr.net"));
   const scripts = await spaScripts(app);
   assert.ok(scripts.includes("AssistantGatevue"), "the SPA was not rebuilt with the gated chat");
-  assert.match(scripts, /assets\/ChatSurface-[\w-]+\.js/, "the chat is not a chunk of its own");
+  // AdminForth 4 loads every custom component lazily: the gate is a chunk, and the chat is the gate's own.
+  const gate = scripts.match(/assets\/AssistantGate-[\w-]+\.js/)?.[0];
+  assert.ok(gate, "the gate is not a chunk of its own");
+  assert.match(await (await fetch(`${app}/admin/${gate}`)).text(), /assets\/ChatSurface-[\w-]+\.js/, "the chat is not a chunk of its own");
   // Every page loaded these before the chat went lazy; zod's eval probe was the CSP violation on each one.
   for (const chunk of ["ChatSurface", "zod", "ai", "onnxruntime-web"]) {
     assert.doesNotMatch(html, new RegExp(`assets/${chunk}-[\\w-]+\\.js`), `${chunk} loads on every page`);

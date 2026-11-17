@@ -168,14 +168,14 @@ const dialogButtons = computed(() =>
     ? [{ label: "Close", onclick: (dialog: { hide: () => void }) => dialog.hide() }]
     : [
         {
-          label: "Add token",
-          onclick: () => void confirm(),
-          options: { disabled: !canConfirm.value || busy.value, loader: busy.value },
-        },
-        {
           label: "Cancel",
           onclick: (dialog: { hide: () => void }) => dialog.hide(),
           options: { variant: "secondary" },
+        },
+        {
+          label: "Add token",
+          onclick: () => void confirm(),
+          options: { disabled: !canConfirm.value || busy.value, loader: busy.value },
         },
       ],
 );

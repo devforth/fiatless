@@ -323,6 +323,17 @@ test("every registered resource action is either off or bound to its own key", a
   assert.ok(checked >= 40, `only ${checked} gates were exercised; the config did not load`);
 });
 
+test("no list offers AdminForth's Delete checked, which deletes what its hooks pass and reports one refusal", async () => {
+  const config = (await liveConfig()) as unknown as {
+    resources: { resourceId: string; options: { allowedActions: Record<string, unknown>; bulkActions?: { label?: string }[] } }[];
+  };
+  const deletable = config.resources.filter((resource) => resource.options.allowedActions.delete !== false);
+  assert.ok(deletable.some((resource) => resource.resourceId === "admin_roles"), "premise: roles are deleted one by one");
+  for (const resource of config.resources) {
+    assert.deepEqual((resource.options.bulkActions ?? []).map((action) => action.label), [], resource.resourceId);
+  }
+});
+
 test("every console route is gated by a key the catalog contains", async () => {
   const every = catalogKeys(catalogInputFromConfig(await liveConfig()));
   const files = (await readdir(path.join(here, "api")))

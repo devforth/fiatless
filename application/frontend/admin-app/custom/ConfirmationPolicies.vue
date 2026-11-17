@@ -82,8 +82,8 @@ const canSubmit = computed(() => mayConfigure.value && !submitting.value && reas
   && Number.isInteger(Number(nextCount.value)) && Number(nextCount.value) >= 1 && Number(nextCount.value) <= 1000
   && Number(nextCount.value) !== policy.value?.required_confirmation_count);
 const dialogButtons = computed(() => [
-  { label: `Activate version ${(policy.value?.version || 0) + 1}`, options: { disabled: !canSubmit.value, loader: submitting.value }, onclick: (dialog: { hide: () => void }) => submit(dialog) },
   { label: "Cancel", options: { variant: "secondary", disabled: submitting.value }, onclick: (dialog: { hide: () => void }) => dialog.hide() },
+  { label: `Activate version ${(policy.value?.version || 0) + 1}`, options: { disabled: !canSubmit.value, loader: submitting.value }, onclick: (dialog: { hide: () => void }) => submit(dialog) },
 ]);
 
 function openDialog() {

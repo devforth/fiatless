@@ -122,11 +122,17 @@ test("no dark token is left holding a vendor grey", () => {
   const vendorGreys = new Set([
     "#111827", "#1F2937", "#374151", "#4B5563", "#6B7280",
     "#9CA3AF", "#D1D5DB", "#E5E7EB", "#F3F4F6", "#F9FAFB",
+    // AdminForth 4's zinc greys.
+    "#0D0D0F", "#121214", "#151517", "#18181B", "#1A1A1D", "#1D1D20", "#202024",
+    "#27272B", "#29292E", "#3A3A41", "#52525B", "#6B6B74", "#A1A1AA", "#D4D4D8", "#F4F4F5",
   ]);
+  // And pure white, which an inverse alias resolves to as rgba: the console's lightest ink is primaryText.
+  const white = /^(#fff|#ffffff|rgba?\(\s*255\s*,\s*255\s*,\s*255\s*(,\s*1\s*)?\))$/i;
   const left: string[] = [];
   for (const [name, value] of Object.entries(resolved)) {
-    if (!name.startsWith("dark")) continue;
-    if (vendorGreys.has(String(value).toUpperCase())) left.push(`${name} = ${value}`);
+    // A "Main" token cannot be set at all (see below).
+    if (!name.startsWith("dark") || name.includes("Main")) continue;
+    if (vendorGreys.has(String(value).toUpperCase()) || white.test(String(value))) left.push(`${name} = ${value}`);
   }
   assert.deepEqual(left, []);
 });
@@ -180,9 +186,15 @@ test("the flatten names every shadow key the vendor SPA actually uses", () => {
   }
 });
 
-test("nothing passed to AdminForth is an array, and no key hides a Main", () => {
+test("each font stack replaces the vendor's whole, no vendor font left behind", () => {
+  const { fontFamily } = new StylesGenerator(CONSOLE_STYLES).mergeStyles() as { fontFamily: Record<string, string[]> };
+  assert.deepEqual(fontFamily, CONSOLE_STYLES.fontFamily);
+});
+
+test("nothing passed to AdminForth is an array but a font stack, and no key hides a Main", () => {
   const walk = (node: unknown, path: string) => {
-    assert.ok(!Array.isArray(node), `${path} is an array`);
+    // deepMerge copies an array index by index; only a font stack lands on a vendor array.
+    assert.ok(!Array.isArray(node) || path.startsWith("styles.fontFamily."), `${path} is an array`);
     if (node === null || typeof node !== "object") return;
     for (const [key, value] of Object.entries(node)) {
       assert.ok(!key.includes("Main"), `${path}.${key} contains "Main"`);

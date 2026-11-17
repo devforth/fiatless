@@ -324,13 +324,14 @@ export const admin = new AdminForth({
     },
     styles: CONSOLE_STYLES,
     singleTheme: "dark",
-    // App.vue picks the theme from localStorage (default light) before the config arrives, so force dark in <head>.
-    // This <style> precedes Vite's stylesheet and loses every tie to Tailwind: keep it to the page fill.
+    // App.vue picks the theme from localStorage (default light) before the config arrives, so force dark in <head>
+    // and store it under App.vue's key (af_<brand slug>_theme). This <style> precedes Vite's stylesheet and loses
+    // every tie to Tailwind: keep it to the page fill.
     customHeadItems: [
       {
         tagName: "script",
         attributes: {},
-        innerCode: "document.documentElement.classList.add('dark')",
+        innerCode: "document.documentElement.classList.add('dark');try{localStorage.setItem('af_fiatless_theme','dark')}catch{}",
       },
       { tagName: "style", attributes: {}, innerCode: "html,body{background:#0E1318}" },
     ],
@@ -351,6 +352,10 @@ export const admin = new AdminForth({
 });
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
 registerAssistantHomeTool(admin);
+// AdminForth 4's "Delete checked" deletes every record whose hook passes and reports only the first refusal.
+for (const resource of admin.config.resources) {
+  resource.options.bulkActions = resource.options.bulkActions?.filter((action) => action.label !== "Delete checked");
+}
 
 async function startAdminApp(): Promise<void> {
   const app = express();

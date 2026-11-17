@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { closedByDefault, mayAsk } from "./assistantGate.js";
+import { CHAT_MARKUP, closedByDefault, mayAsk } from "./assistantGate.js";
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -40,4 +40,28 @@ test("the key is the one the agent's store reads", async () => {
   );
   assert.ok(store.includes("`${coreStore.config.brandName || 'adminforth'}-${key}`"), "the store's key prefix changed");
   assert.ok(store.includes("getLocalStorageItem('isChatOpen')"), "the store no longer reads isChatOpen");
+});
+
+test("the chat's markdown profile drops page styles, forms and links to other sites, and keeps console links", () => {
+  for (const tag of ["style", "form", "input", "iframe"]) assert.ok(CHAT_MARKUP.FORBID_TAGS.includes(tag), tag);
+  for (const attribute of ["style", "action", "formaction"]) assert.ok(CHAT_MARKUP.FORBID_ATTR.includes(attribute), attribute);
+  for (const url of ["/admin/resource/withdrawals/show/a1", "#history"]) assert.match(url, CHAT_MARKUP.ALLOWED_URI_REGEXP, url);
+  for (const url of ["https://attacker.invalid/p", "//attacker.invalid/p", "/\\attacker.invalid/p", "javascript:alert(1)",
+    "data:text/html,x", "mailto:a@b.c", "admin/resource"]) {
+    assert.doesNotMatch(url, CHAT_MARKUP.ALLOWED_URI_REGEXP, url);
+  }
+});
+
+test("the profile is set on the DOMPurify the chat sanitizes with, before the chat can render", async () => {
+  const gate = await readFile(new URL("./AssistantGate.vue", import.meta.url), "utf8");
+  assert.match(gate, /defineAsyncComponent\(async \(\) => \{\s*const \[\{ default: purify \}, surface\] = await Promise\.all\(\[\s*import\("dompurify"\),\s*import\("@@\/plugins\/AdminForthAgentPlugin\/ChatSurface\.vue"\),\s*\]\);\s*purify\.setConfig\(CHAT_MARKUP\);\s*return surface;/);
+  // setConfig holds only while the renderer calls the same package's sanitize and never clears it.
+  const renderer = await readFile(new URL("../node_modules/@adminforth/agent/dist/custom/markdown/renderMarkdown.ts", import.meta.url), "utf8");
+  assert.match(renderer, /^import DOMPurify from 'dompurify';$/m);
+  assert.match(renderer, /DOMPurify\.sanitize\(html\)/);
+  assert.doesNotMatch(renderer, /clearConfig|createDOMPurify/);
+  for (const manifest of ["adminforth/dist/spa/package.json", "@adminforth/agent/dist/custom/package.json"]) {
+    const { dependencies } = JSON.parse(await readFile(new URL(`../node_modules/${manifest}`, import.meta.url), "utf8"));
+    assert.match(dependencies.dompurify, /^\^3\./, `${manifest}: one DOMPurify major for the bundle`);
+  }
 });

@@ -274,6 +274,8 @@ const DARK_DECISIONS: Record<string, string> = {
   // Not `alias:darkPrimary inverse`: that resolves to pure black.
   darkButtonsText: CANVAS.shell,
   darkAnnouncementText: CANVAS.shell,
+  // AdminForth 4's secondary buttons ink; its default, darkSecondary's inverse, is pure white.
+  darkSecondaryContrast: CANVAS.primaryText,
 
   darkSidebar: CANVAS.shell,
   darkNavbar: CANVAS.base,
@@ -318,11 +320,11 @@ const DARK_DECISIONS: Record<string, string> = {
   darkAcceptModalConfirmButtonText: PILLS.negative.text,
   darkAcceptModalWarningIcon: PILLS.negative.text,
 
-  // AdminForth colours Save the same red as Delete; Save takes the primary so the two differ.
-  darkCreateViewSaveButtonText: CANVAS.interactive,
-  darkCreateViewSaveButtonTextHover: CANVAS.interactiveLoud,
-  darkEditViewSaveButtonText: CANVAS.interactive,
-  darkEditViewSaveButtonTextHover: CANVAS.interactiveLoud,
+  // Save is AdminForth 4's primary button: its text is the primary button's.
+  darkCreateViewSaveButtonText: "alias:darkButtonsText",
+  darkCreateViewSaveButtonTextHover: "alias:darkButtonsText",
+  darkEditViewSaveButtonText: "alias:darkButtonsText",
+  darkEditViewSaveButtonTextHover: "alias:darkButtonsText",
 };
 
 const LIGHT_DECISIONS: Record<string, string> = {
@@ -362,10 +364,10 @@ const LIGHT_DECISIONS: Record<string, string> = {
   lightAcceptModalWarningIcon: CANVAS_LIGHT.failureLoud,
   lightAcceptModalConfirmButtonBackgroundHover: "#8C231E",
   lightAcceptModalConfirmButtonFocus: "#8C231E",
-  lightCreateViewSaveButtonText: CANVAS_LIGHT.interactive,
-  lightCreateViewSaveButtonTextHover: CANVAS_LIGHT.interactiveLoud,
-  lightEditViewSaveButtonText: CANVAS_LIGHT.interactive,
-  lightEditViewSaveButtonTextHover: CANVAS_LIGHT.interactiveLoud,
+  lightCreateViewSaveButtonText: "alias:lightButtonsText",
+  lightCreateViewSaveButtonTextHover: "alias:lightButtonsText",
+  lightEditViewSaveButtonText: "alias:lightButtonsText",
+  lightEditViewSaveButtonTextHover: "alias:lightButtonsText",
 };
 
 // Classes for custom/*.vue (text-consoleTextDim…), named outside dark*/light* so vendor upgrades cannot collide.
@@ -414,6 +416,103 @@ const CONSOLE_NAMESPACE: Record<string, string> = {
   chainBsc: CHAIN_HUES.bsc,
 };
 
+// AdminForth 4 moved these off Primary and the list colours to its own greys; pinned to their 3.29 values so nothing moves.
+const PINNED_FROM_3_29: Record<string, string> = {
+  lightFormHeading: "alias:lightListTableHeading",
+  lightFormFieldTextColor: "alias:lightListTableText",
+  lightListTablePaginationTextHover: "alias:lightPrimary",
+  lightShowTableHeadingBackground: "alias:lightFormHeading",
+  lightShowTableUnderHeadingBackground: "alias:lightFormHeading",
+  lightButtonsBackground: "alias:lightPrimary",
+  lightButtonsBorder: "alias:lightPrimary",
+  lightButtonsText: "alias:lightPrimaryContrast",
+  lightButtonsHover: "alias:lightPrimary lighten",
+  lightButtonsBorderHover: "alias:lightPrimary",
+  lightButtonFocusRing: "alias:lightPrimary opacity:0.6",
+  lightButtonGroupTextHover: "alias:lightPrimary",
+  lightButtonGroupActiveBackground: "alias:lightPrimary",
+  lightButtonGroupActiveText: "alias:lightPrimaryContrast",
+  lightButtonGroupActiveFocusRing: "alias:lightPrimary opacity:0.6",
+  lightDropdownMultipleSelectBackground: "alias:lightPrimaryOpacity",
+  lightDropdownMultipleSelectText: "alias:lightPrimary",
+  lightCheckboxBgUnchecked: "alias:lightPrimaryContrast opacity:0.2",
+  lightCheckboxIconColor: "alias:lightPrimaryContrast lighten",
+  lightCheckboxBorderColor: "alias:lightListTableText",
+  lightToggleBgUnactive: "alias:lightPrimaryContrast",
+  lightToggleBgActive: "alias:lightPrimary darken",
+  lightToggleCircleUnactive: "alias:lightPrimary",
+  lightToggleCircleActive: "alias:lightToggleBgUnactive",
+  lightToggleRing: "alias:lightPrimary lighten",
+  lightToggleBorderUnactive: "alias:lightPrimary lighten",
+  lightToggleBorderActive: "alias:lightPrimary darken",
+  lightInputTextHover: "alias:lightPrimary",
+  lightInputBorderHover: "alias:lightInputBorder darken",
+  lightVerticalTabsTextActive: "alias:lightPrimaryContrast",
+  lightVerticalTabsBackgroundActive: "alias:lightPrimary",
+  lightActivePaginationButtonBackground: "alias:lightPrimary",
+  lightActivePaginationButtonText: "alias:lightPrimaryContrast",
+  lightBreadcrumbsHomepageTextHover: "alias:lightPrimary",
+  lightRangePickerButtonTextHover: "alias:lightPrimary",
+  lightFiltersClearAllButtonTextHover: "alias:lightPrimary",
+  lightThreeDotsMenuIconDotsHover: "alias:lightPrimary",
+  lightUserMenuBorder: "#f3f4f6",
+  lightUserMenuItemBackgroundHover: "alias:lightUserMenuBackground darken",
+  darkFormHeading: "alias:darkListTableHeading",
+  darkFormFieldTextColor: "alias:darkListTableText",
+  darkShowTableHeadingBackground: "alias:darkFormHeading",
+  darkShowTableUnderHeadingBackground: "alias:darkFormHeading",
+  darkButtonsBackground: "alias:darkPrimary",
+  darkButtonsBorder: "alias:darkPrimary",
+  darkButtonsHover: "alias:darkPrimary lighten",
+  darkButtonsBorderHover: "alias:darkPrimary",
+  darkButtonFocusRing: "alias:darkPrimary opacity:0.6",
+  darkButtonGroupTextHover: "alias:darkButtonGroupText",
+  darkButtonGroupActiveBackground: "alias:darkPrimary",
+  darkButtonGroupActiveText: "alias:darkPrimaryContrast",
+  darkButtonGroupActiveFocusRing: "alias:darkPrimary opacity:0.6",
+  darkDropdownOptionsText: "alias:darkListTableText",
+  darkDropdownMultipleSelectBackground: "alias:darkPrimaryOpacity",
+  darkDropdownMultipleSelectText: "alias:darkPrimary",
+  darkCheckboxIconColor: "alias:darkPrimaryContrast lighten",
+  darkCheckboxBorderColor: "alias:darkListTableText",
+  darkToggleBgActive: "alias:darkPrimary darken",
+  darkToggleCircleUnactive: "alias:darkPrimary",
+  darkToggleRing: "alias:darkPrimary lighten",
+  darkToggleText: "alias:darkPrimaryContrast lighten",
+  darkToggleBorderUnactive: "alias:darkPrimary lighten",
+  darkToggleBorderActive: "alias:darkPrimary darken",
+  darkDatePickerCalendarMainText: "#FFFFFF",
+  darkVerticalTabsTextActive: "alias:darkPrimaryContrast",
+  darkVerticalTabsBackgroundActive: "alias:darkPrimary",
+  darkActivePaginationButtonBackground: "alias:darkPrimary",
+  darkActivePaginationButtonText: "alias:darkPrimaryContrast",
+  darkUserMenuBackground: "alias:darkSidebar",
+  darkUserMenuBorder: "alias:darkSidebarDevider",
+  darkUserMenuItemBackground: "alias:darkSidebar",
+  darkUserMenuItemBackgroundHover: "alias:darkSidebarItemHover",
+};
+
+// AdminForth 4's status tokens (badges, toasts, alerts) take the console's own state hues.
+const STATUS_DECISIONS: Record<string, string> = {
+  darkSuccess: CANVAS.settled,
+  darkSuccessSoft: PILLS.positive.fill,
+  darkSuccessBorder: PILLS.positive.edge,
+  darkWarning: CANVAS.attention,
+  darkWarningSoft: PILLS.warning.fill,
+  darkWarningBorder: PILLS.warning.edge,
+  darkDanger: CANVAS.failure,
+  darkDangerSoft: PILLS.negative.fill,
+  darkDangerBorder: PILLS.negative.edge,
+  // 3.29's dialogs dimmed the page with bg-black/50.
+  darkScrim: "rgba(0, 0, 0, 0.5)",
+  // Pure black in 3.29 (the primary's inverse): the console's dark ink on blue, and readable toggle labels.
+  darkButtonGroupActiveText: CANVAS.shell,
+  darkVerticalTabsTextActive: CANVAS.shell,
+  darkActivePaginationButtonText: CANVAS.shell,
+  darkCheckboxIconColor: CANVAS.shell,
+  darkToggleText: CANVAS.primaryText,
+};
+
 export const CONSOLE_COLORS: Record<string, string> = (() => {
   const flat: Record<string, string> = {};
   // Iterate, never spread: both maps are keyed by colour, so a shared value would drop one appearance's group.
@@ -422,7 +521,7 @@ export const CONSOLE_COLORS: Record<string, string> = (() => {
       for (const name of names) flat[name] = value;
     }
   }
-  const all = { ...flat, ...DARK_DECISIONS, ...LIGHT_DECISIONS, ...CONSOLE_NAMESPACE };
+  const all = { ...flat, ...PINNED_FROM_3_29, ...STATUS_DECISIONS, ...DARK_DECISIONS, ...LIGHT_DECISIONS, ...CONSOLE_NAMESPACE };
   // AdminForth's transformObject strips "Main" from every key, so such a token can never be set; drop it rather than look set.
   for (const name of Object.keys(all)) {
     if (name.includes("Main")) delete all[name];
@@ -430,8 +529,8 @@ export const CONSOLE_COLORS: Record<string, string> = (() => {
   return all;
 })();
 
-// Spliced into the SPA's tailwind theme.extend, so any Tailwind key works, but values must be strings
-// (AdminForth's deepMerge turns arrays into {"0":…} objects) and no key may contain "Main".
+// Spliced into the SPA's tailwind theme.extend, so any Tailwind key works; values are strings but the font stacks,
+// and no key may contain "Main".
 export const CONSOLE_STYLES = {
   colors: CONSOLE_COLORS,
 
@@ -451,9 +550,10 @@ export const CONSOLE_STYLES = {
     darkResourseFormShadow: "none",
   },
 
+  // Merged into AdminForth's own stacks index by index: each must be at least as long as the vendor's.
   fontFamily: {
-    sans: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-    mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
+    sans: ["ui-sans-serif", "system-ui", "-apple-system", "'Segoe UI'", "Roboto", "sans-serif"],
+    mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "'Liberation Mono'", "monospace"],
   },
 
   // DEFAULT is Tailwind's `rounded`; `default` is AdminForth's own `rounded-default`, used by the generated views.
@@ -541,13 +641,9 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
 
   { fg: "darkButtonsText", bg: "darkPrimary", floor: 4.5, why: "the one primary button" },
   { fg: "lightButtonsText", bg: "lightPrimary", floor: 4.5, why: "the one primary button" },
-  {
-    fg: "darkCreateViewSaveButtonText",
-    bg: "darkCreateViewButtonBackground",
-    floor: 4.5,
-    why: "Save renders on a secondary fill and must be readable, not just blue",
-  },
-  { fg: "lightCreateViewSaveButtonText", bg: "lightCreateViewButtonBackground", floor: 4.5, why: "the same button in light" },
+  { fg: "darkCreateViewSaveButtonText", bg: "darkButtonsBackground", floor: 4.5, why: "Save is the primary button" },
+  { fg: "darkEditViewSaveButtonText", bg: "darkButtonsBackground", floor: 4.5, why: "the same button on an edit" },
+  { fg: "lightCreateViewSaveButtonText", bg: "lightButtonsBackground", floor: 4.5, why: "the same button in light" },
   { fg: "darkListViewButtonText", bg: "darkListViewButtonBackground", floor: 4.5, why: "the list toolbar" },
   { fg: "darkListViewButtonTextHover", bg: "darkListViewButtonBackgroundHover", floor: 4.5, why: "the same button under the pointer" },
 

@@ -7,6 +7,14 @@ export const mayAsk = (adminUser: unknown) => can(adminUser, ASSISTANT_DOOR);
 
 type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
+// DOMPurify's default profile, which the chat's markdown goes through, keeps <style>, forms, inline styles and other sites.
+export const CHAT_MARKUP = {
+  FORBID_TAGS: ["style", "form", "input", "textarea", "select", "iframe", "object", "embed", "dialog"],
+  FORBID_ATTR: ["style", "action", "formaction"],
+  // Console paths and in-page anchors only; a browser reads "/\host" as "//host".
+  ALLOWED_URI_REGEXP: /^(?:\/(?![/\\])|#)/,
+};
+
 // The agent opens its panel on a first visit unless its store (useAgentStore.ts) already says closed.
 export function closedByDefault(storage: Storage, brandName: unknown): void {
   const key = `${typeof brandName === "string" && brandName !== "" ? brandName : "adminforth"}-isChatOpen`;

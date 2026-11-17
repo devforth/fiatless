@@ -433,6 +433,14 @@ test("the second step answers only after the session is recorded, with the reque
   }
 });
 
+test("a signed-in session gets no route that checks codes: step-up confirmation is not offered", async () => {
+  const { endpoints } = await harness();
+  assert.ok(endpoints.has(CONFIRM_LOGIN_PATH), "the sign-in step itself was dropped");
+  for (const path of ["/plugin/twofa/verify", "/plugin/passkeys/resolveVerifyAuto"]) {
+    assert.equal(endpoints.has(path), false, `${path} answers a code outside the per-account limit`);
+  }
+});
+
 test("codes are limited per account, whatever client address a request claims", async () => {
   const user = await account("operator");
   const { jar } = await secondStep(user);
@@ -448,6 +456,21 @@ test("codes are limited per account, whatever client address a request claims", 
   const other = await account("operator");
   const unaffected = await secondStep(other);
   assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(other.secret!) }, jar: unaffected.jar })).body.allowedLogin, true);
+});
+
+test("only refused codes count: an account that signs in often keeps its ten tries", async () => {
+  const user = await account("operator");
+  // Three sign-ins on rising steps inside the plugin's window, so each code is spent once.
+  for (const step of [-1, 0, 1]) {
+    const { jar } = await secondStep(user);
+    const passed = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!, Date.now() + step * 30_000) }, jar });
+    assert.equal(passed.body.allowedLogin, true, `the sign-in at step ${step}`);
+  }
+  const { jar } = await secondStep(user);
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(user.secret!) }, jar })).status, 403, `refused code ${attempt}`);
+  }
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(user.secret!) }, jar })).status, 429, "an eleventh code was tried");
 });
 
 test("for any role, the secret never appears in a list, show, filter, sort, aggregate or dropdown response", async () => {
@@ -490,8 +513,11 @@ test("for any role, the secret never appears in a list, show, filter, sort, aggr
       ] as const) {
         for (const source of ["list", "show"]) {
           const reply = await data({ source, ...query });
-          assert.equal(reply.body.error, mayRead ? `Your role may not filter or sort by ${column}.` : "Action is not allowed",
-            `${user.role} ${source}: ${what} on ${column}`);
+          // AdminForth 4 refuses a filter on a backendOnly column itself, before the console's guard runs.
+          const refusals = !mayRead ? ["Action is not allowed"] : what === "a sort"
+            ? [`Your role may not filter or sort by ${column}.`]
+            : [`Your role may not filter or sort by ${column}.`, `Filter: column "${column}" cannot be used (backendOnly is true).`];
+          assert.ok(refusals.includes(reply.body.error), `${user.role} ${source}: ${what} on ${column}: ${reply.body.error}`);
         }
       }
       // Today every aggregate is refused; should that open, AdminForth's own backendOnly check must refuse these.

@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import express from "express";
-import { prepareApiBasedTools } from "@adminforth/agent/dist/tools/apiBasedTools.js";
+import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
+import { AdminForthApiTools } from "@adminforth/mcp/dist/apiTools.js";
+import { McpResourceVisibility } from "@adminforth/mcp/dist/resourceVisibility.js";
 
 import {
   ASK_ACTION,
@@ -387,20 +389,36 @@ test("with a key the chat stays out of the entry bundle, and zod is jitless befo
   assert.ok(!Object.hasOwn(admin.codeInjector.allComponentNames, chat), "every page imports the chat");
   assert.ok(Object.values(admin.codeInjector.srcFoldersToSync).includes(`./plugins/${agent.constructor.name}/`));
   const gate = readFileSync(new URL("./custom/AssistantGate.vue", import.meta.url), "utf8");
-  assert.ok(gate.includes(`defineAsyncComponent(() => import("${chat}"))`), "AssistantGate.vue does not load the chat itself");
+  const loader = gate.slice(gate.indexOf("defineAsyncComponent("), gate.indexOf("return surface;"));
+  assert.ok(loader.includes(`import("${chat}")`), "AssistantGate.vue does not load the chat itself");
   const head = admin.config.customization.customHeadItems ?? [];
   assert.deepEqual(head.filter((item) => item.innerCode?.includes("__zod_globalConfig")), [ZOD_JITLESS]);
   assert.deepEqual(ZOD_JITLESS, { tagName: "script", attributes: {}, innerCode: "globalThis.__zod_globalConfig={jitless:true}" });
 });
 
+// The tools a turn gets from @adminforth/mcp, through the agent's own connection.
+async function agentToolNames(admin: Awaited<ReturnType<typeof consoleWithAssistant>>["admin"]): Promise<string[]> {
+  const connection = await connectMcp(admin.getPluginByClassName("AdminForthMcpPlugin") as never, {
+    adminUser: user([WILDCARD]) as never, sessionId: SESSION, requestUrl: admin.config.baseUrlSlashed, adminPublicOrigin: "http://console.invalid",
+  });
+  try {
+    return connection.tools.map((tool) => tool.name).sort();
+  } finally {
+    await connection.close();
+  }
+}
+
 test("after serve the agent sees exactly the allowlisted tools, each behind the turn marker", async () => {
   const { admin } = await consoleWithAssistant();
-  const exposed = Object.keys(prepareApiBasedTools(admin, []));
-  for (const writer of ["create_record", "update_record", "delete_record", "aggregate", "agent_delete_session"]) {
+  // A catalog of its own: the plugin builds its cached one on the first turn, which comes after the prune.
+  const exposed = new AdminForthApiTools(admin, new McpResourceVisibility(admin), { default: 10, max: 100 }, 15_000, undefined)
+    .list(false).map((tool) => tool.name);
+  for (const writer of ["create_record", "update_record", "delete_record", "aggregate", "get_resources_list"]) {
     assert.ok(exposed.includes(writer), `the unpruned registry no longer offers ${writer}; this test proves nothing`);
   }
   pruneAssistantTools(admin, () => ({ create: async () => ({ ok: true }) }));
-  assert.deepEqual(Object.keys(prepareApiBasedTools(admin, [])).sort(), [...ASSISTANT_TOOLS].sort());
+  // fetch_skill is the MCP plugin's own and reads only skill files; no step-up confirmation tool (twoFactor.ts).
+  assert.deepEqual(await agentToolNames(admin), [...ASSISTANT_TOOLS, "fetch_skill"].sort());
 
   const read = admin.openApi.registeredSchemas.find((schema) => toolNameOf(schema.path, admin.config.baseUrl) === "get_resource_data");
   const reply = response();

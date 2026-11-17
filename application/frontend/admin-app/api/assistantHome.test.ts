@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import express from "express";
-import { prepareApiBasedTools } from "@adminforth/agent/dist/tools/apiBasedTools.js";
+import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
 
 import { ASSISTANT_KEY, ASSISTANT_TOOLS, READ_ACTION, assistantGate, pruneAssistantTools, toolNameOf } from "../assistant.js";
 import { PAYOUT_FAILURE_CODES } from "../custom/withdrawalState.js";
@@ -132,7 +132,15 @@ async function serve() {
   const audit = () => ({ create: async (row: Row) => { audited.push(row); return { ok: true }; } });
   pruneAssistantTools(admin, audit);
   const gate = assistantGate({ catalog: catalogKeys(CONSOLE_CATALOG_INPUT), audit, turnsToday: async () => 0, prune: () => {} });
-  return { admin, route, handler, tools: prepareApiBasedTools(admin, []), gate };
+  return { admin, route, handler, gate };
+}
+
+// A turn's connection to @adminforth/mcp, as the agent opens it for the user who asked.
+async function agentConnection(adminUser: unknown) {
+  const { admin } = await home();
+  return connectMcp(admin.getPluginByClassName("AdminForthMcpPlugin") as never, {
+    adminUser: adminUser as never, sessionId: SESSION, requestUrl: admin.config.baseUrlSlashed, adminPublicOrigin: "http://console.invalid",
+  });
 }
 let served: ReturnType<typeof serve> | undefined;
 const home = () => (served ??= serve());
@@ -154,9 +162,13 @@ async function asker(permissions: string[]) {
 
 // What the model reads: the agent's own call path, response schema included.
 async function ask(adminUser: unknown): Promise<string> {
-  const { tools } = await home();
-  assert.ok(tools[TOOL], "the agent does not offer the Home tool");
-  return tools[TOOL].call({ adminUser: adminUser as never, inputs: {} });
+  const connection = await agentConnection(adminUser);
+  try {
+    assert.ok(connection.tools.some((tool) => tool.name === TOOL), "the agent does not offer the Home tool");
+    return await connection.callTool(TOOL, {});
+  } finally {
+    await connection.close();
+  }
 }
 
 // The unwrapped handler, as the HTTP route calls it.
@@ -186,12 +198,16 @@ const readRecord = () => ({ tool: lastRead()?.metadata?.tool, refused: lastRead(
 
 test("the Home tool is on the allowlist, the agent sees exactly the allowlist, and the skill names it", async () => {
   reset();
-  const { admin, route, tools } = await home();
+  const { admin, route } = await home();
   assert.ok(ASSISTANT_TOOLS.includes(TOOL));
   assert.equal(route.path, `${admin.config.baseUrl}/adminapi/v1${HOME_TOOL_PATH}`);
   assert.equal(route.method, "get");
   assert.ok(route.request_schema && route.response_schema, "a tool needs both schemas");
-  assert.deepEqual(Object.keys(tools).sort(), [...ASSISTANT_TOOLS].sort());
+  const connection = await agentConnection(user([WILDCARD]));
+  const offered = connection.tools.map((tool) => tool.name).sort();
+  await connection.close();
+  // fetch_skill is the MCP plugin's own and reads only skill files.
+  assert.deepEqual(offered, [...ASSISTANT_TOOLS, "fetch_skill"].sort());
   const skill = readFileSync(new URL("../custom/skills/fiatless_console/SKILL.md", import.meta.url), "utf8");
   assert.match(skill, new RegExp(`\`${TOOL}\``), "the model loads only the tools its skill names");
 });

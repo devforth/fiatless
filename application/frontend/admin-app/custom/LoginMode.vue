@@ -104,7 +104,7 @@ onMounted(async () => {
     const visibility = password?.parentElement?.querySelector<HTMLButtonElement>("button");
     const remember = modal.querySelector<HTMLInputElement>('input[type="checkbox"]');
     const submit = modal.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const error = modal.querySelector<HTMLElement>(".af-login-modal-error");
+    const error = modal.querySelector<HTMLElement>(".af-login-modal-error, .afcl-dialog-panel-error");
     const busy = !!submit?.querySelector("svg");
     // AdminForth's Input puts the id on its wrapper too; drop it so each label points at the real control.
     for (const input of [email, password]) {
@@ -157,6 +157,7 @@ html.dark #authentication-modal:has(.fiatless-login-layout) {
 }
 html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-popup,
 html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-modal-header,
+html.dark #authentication-modal:has(.fiatless-login-layout) .afcl-dialog-panel-title-wrap,
 .fiatless-login-layout { display: contents; }
 .fiatless-login-brand {
   grid-column: 1; grid-row: 1 / 6; display: flex; flex-direction: column; justify-content: space-between;
@@ -198,6 +199,8 @@ html.dark #authentication-modal:has(.fiatless-login-layout) button[type=submit]:
 #authentication-modal:has(.fiatless-login-layout) form > div[role=alert] { order: 1; align-items: flex-start; gap: 11px; margin-top: 8px; padding: 18px 0 0; border: 0; border-top: 1px solid #212b35; border-radius: 0; background: transparent; color: #9aa7b4; font-size: 12px; line-height: 1.6; }
 #authentication-modal:has(.fiatless-login-layout) form > div[role=alert] > svg { margin: 2px 0 0; width: 15px; height: 15px; }
 html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-modal-error { grid-column: 2; grid-row: 3; position: static; margin: 0 72px 18px; max-width: 420px; padding: 12px 14px; border: 1px solid #5c2f2c; border-radius: 6px; background: #221619; color: #ffb4ae; font-size: 13px; box-shadow: none; }
+/* AdminForth 4 puts the error inside the form's panel, after the form: shown first, as before. */
+html.dark #authentication-modal:has(.fiatless-login-layout) .afcl-dialog-panel-error { order: -1; margin: 0; padding: 12px 14px; border: 1px solid #5c2f2c; border-radius: 6px; background: #221619; color: #ffb4ae; font-size: 13px; }
 html.dark #authentication-modal:has(.fiatless-login-layout) input[aria-invalid=true] { border-color: #c2544c; }
 #authentication-modal:has(.fiatless-login-layout[data-mode=mainnet]) > div { border-top: 5px solid #ff8a80; }
 @media (max-width: 1100px) {
