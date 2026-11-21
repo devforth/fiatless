@@ -318,7 +318,7 @@ func (l versionsLane) armBelowTheRace(t *testing.T) {
 func (l versionsLane) runtime(t *testing.T) *bitcoinruntime.Bundle {
 	t.Helper()
 	bundle, err := bitcoinruntime.New(l.db, l.node, bitcoinruntime.Network{
-		BlockchainID: l.blockchainID, Reference: bitcoinruntime.SignetReference,
+		BlockchainID: l.blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
 	}, bitcoinLaneConfig("bitcoin-versions-runtime"))
 	if err != nil {
 		t.Fatalf("compose the Bitcoin runtime: %v", err)

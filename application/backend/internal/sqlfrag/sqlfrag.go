@@ -38,6 +38,49 @@ const WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempt
 // What a recovery's readings wait past after it opens: a payout send that expires has landed by then or never will.
 const RecoveryReadMargin = "5 minutes"
 
+// No lane of ours signed, settled or linked alias transaction.
+const NoLaneOfOursMade = `NOT EXISTS (
+		                 SELECT 1 FROM signed_transaction_intents intent
+		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM evm_sweep_signed_transaction_intents intent
+		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM bitcoin_sweep_intents intent
+		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM withdrawals withdrawal WHERE withdrawal.chain_transaction_id = transaction.id)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM evm_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)`
+
+// Alias transaction moved coins out of an active customer address of ours into the treasury, and no lane of ours made it
+// (a reused seed's earlier sweep, a move made outside the install): the ledger posts its treasury leg beside the
+// customer's (the treasury branch), so the amounts carry that leg too, as a sweep's do. Asked once per transaction from
+// its kept movements by key, inside a CASE so no plan reads its effects or the lanes' tables first: probing each listed
+// airdrop's effects for a customer's debit took the merchant API's page past its wait.
+const OutsideTransferIntoTheTreasury = `CASE WHEN EXISTS (
+	    SELECT 1 FROM treasury_funding_networks AS treasury
+	      JOIN chain_assets AS asset ON asset.blockchain_id = treasury.blockchain_id
+	      JOIN wallet_movements AS credit
+	        ON credit.wallet_id = treasury.wallet_id AND credit.chain_asset_id = asset.id
+	       AND credit.chain_transaction_id = transaction.id
+	     WHERE treasury.blockchain_id = transaction.blockchain_id AND credit.amount > 0)
+	THEN EXISTS (
+	    SELECT 1 FROM wallet_movements AS debit
+	      JOIN deposit_wallets AS deposit ON deposit.wallet_id = debit.wallet_id
+	     WHERE debit.chain_transaction_id = transaction.id AND debit.amount < 0
+	       AND deposit.blockchain_id = transaction.blockchain_id AND deposit.status = 'active')
+	 AND ` + NoLaneOfOursMade + `
+	ELSE false END`
+
+// Alias effect is the treasury's leg of alias transaction, which OutsideTransferIntoTheTreasury admits: money from
+// outside stays out.
+const TreasuryLegOfAnOutsideTransfer = `effect.wallet_id IS NULL AND effect.kind <> 'fee'
+	AND EXISTS (SELECT 1 FROM treasury_funding_networks AS treasury
+	             WHERE treasury.blockchain_id = transaction.blockchain_id AND treasury.address = effect.address)`
+
 // Coins the Bitcoin treasury's history still owes the UTXO set of alias cursor's network: the main wallet's walk is not
 // completed (it completes with its last walk job), or the UTXO ingester has not replayed every page imported.
 const BitcoinTreasuryHistoryOwed = `(cursor.replay_position < cursor.next_position OR EXISTS (

@@ -86,7 +86,7 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
 
 	winnerChain := configureBitcoinChain(t, bitcoinUnreachableNode,
-		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2pkh"})
+		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
 	winnerTreasury, _ := deriveBitcoinTreasury(t, winnerChain, config.ModeTestnet)
 
 	loserChain := configureBitcoinChain(t, bitcoinUnreachableNode,
@@ -102,9 +102,9 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 		return initBitcoinChain(loserChain, db, config.ModeTestnet)
 	})
 	if err == nil {
-		t.Fatalf("a p2tr replica started against a p2pkh custody root %s: every "+
+		t.Fatalf("a p2tr replica started against a p2wpkh custody root %s: every "+
 			"address it allocates derives from BIP-86 keys while the chain's "+
-			"recorded custody identity is the BIP-44 treasury, so those coins are "+
+			"recorded custody identity is the BIP-84 treasury, so those coins are "+
 			"unspendable by anything the deployment can produce", winnerTreasury)
 	}
 	var pgErr *pgconn.PgError
@@ -126,15 +126,15 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 	}
 	if roots != 1 || stored != winnerTreasury {
 		t.Fatalf("after the refused p2tr replica the chain holds %d root(s) at %s, "+
-			"want exactly the p2pkh winner %s", roots, stored, winnerTreasury)
+			"want exactly the p2wpkh winner %s", roots, stored, winnerTreasury)
 	}
 
 	if err := initBitcoinChain(winnerChain, db, config.ModeTestnet); err != nil {
-		t.Fatalf("the p2pkh process that won the race could not start: %v", err)
+		t.Fatalf("the p2wpkh process that won the race could not start: %v", err)
 	}
 	if adopted := assertOneBitcoinCustodyRoot(
 		t, db, networkID, winnerTreasury); adopted != winnerID {
-		t.Fatalf("the winning p2pkh process adopted root %s, it committed %s",
+		t.Fatalf("the winning p2wpkh process adopted root %s, it committed %s",
 			adopted, winnerID)
 	}
 }

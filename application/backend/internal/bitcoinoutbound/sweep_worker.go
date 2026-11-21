@@ -149,11 +149,21 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	}
 
 	feeRate, err := w.fees.FeeRate(ctx)
+	if errors.Is(err, bitcoinutxo.ErrFeeRateOutOfPolicy) {
+		// It ends when fees fall, so the lane does not fail.
+		if !w.overTheFeeLimit.Swap(true) {
+			applog.L().Warn("the node prices Bitcoin consolidations above BITCOIN_OUTBOUND_MAX_FEE_RATE: they wait",
+				"network_ids", w.config.NetworkIDs, "error", err, "next_step", "they go out once the estimate "+
+					"falls (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
+		}
+		return w.releaseSweep(ctx, *run, "fee_rate_unavailable", SweepWaited)
+	}
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("price the Bitcoin consolidation: %w", err),
 			w.releaseSweep(ctx, *run, "fee_rate_unavailable", SweepWaited))
 	}
+	w.overTheFeeLimit.Store(false)
 
 	prepared, err := w.store.PrepareSweep(ctx, *run, w.signer, feeRate, policy)
 	if err != nil {

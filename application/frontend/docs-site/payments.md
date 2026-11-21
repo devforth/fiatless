@@ -47,7 +47,7 @@ A customer address can receive money no payment event reports, such as a transfe
 
 ## Amounts
 
-`amounts` lists, per asset, the signed change to the install's funds. The network fee is not part of it: `getTransaction` reports it as `fee`. On Bitcoin, a sweep's `amounts` include the fee its inputs paid, so a sweep reads minus that fee rather than 0.
+`amounts` lists, per asset, the signed change to the install's funds. The network fee is not part of it: `getTransaction` reports it as `fee`. On Bitcoin, a sweep's `amounts` include the fee its inputs paid, so a sweep reads minus that fee rather than 0. So does a move from a customer address into the treasury that your install did not make, such as an earlier install's sweep that an install rebuilt from the same seed reads again: the money stayed yours.
 
 A `transaction.reverted` repeats the `amounts` and `wallets` of the `transaction.confirmed` events it takes back, those one `canonicality_generation` below its own: the newest one's `amounts`, and every customer they named. It lists neither when you were sent none. The revert takes them back, so the transaction moves nothing, as `getTransaction` shows for a reverted transaction.
 

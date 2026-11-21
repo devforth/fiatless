@@ -989,6 +989,29 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			   AND effect.wallet_id IS NULL
 			   AND btrim(effect.address) = bitcoin_link.address
 			UNION ALL
+			SELECT event.chain_transaction_id, effect.chain_asset_id, effect.amount, NULL::uuid, NULL
+			  FROM listed
+			  -- The transaction is asked first, by key, and its events hang on the answer: only an outside move into the
+			  -- treasury reads its effects (fresh statistics read every listed airdrop's events first).
+			 CROSS JOIN LATERAL (
+			       SELECT transaction.id, transaction.blockchain_id FROM chain_transactions transaction
+			        WHERE transaction.id = listed.id AND ` + sqlfrag.OutsideTransferIntoTheTreasury + `
+			       OFFSET 0) AS transaction
+			 CROSS JOIN LATERAL (
+			       SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+			         FROM chain_events event
+			        WHERE event.chain_transaction_id = transaction.id
+			       OFFSET 0) AS event
+			 CROSS JOIN LATERAL (
+			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind,
+			              effect.address
+			         FROM chain_effects effect
+			        WHERE effect.event_id = event.id
+			       OFFSET 0) AS effect
+			 WHERE effect.blockchain_id = event.blockchain_id
+			   AND event.status <> 'orphaned'
+			   AND ` + sqlfrag.TreasuryLegOfAnOutsideTransfer + `
+			UNION ALL
 			SELECT withdrawal.chain_transaction_id,
 			       withdrawal.chain_asset_id,
 			       -withdrawal.amount,
@@ -1657,8 +1680,9 @@ func normalizeAddressType(chainCode, requested string) (string, error) {
 		if requested == "p2wpkh" {
 			return "bech32", nil
 		}
+		// Never p2pkh: a legacy signature does not commit to its coin's amount.
 		switch requested {
-		case "p2pkh", "p2sh", "bech32", "p2tr":
+		case "p2sh", "bech32", "p2tr":
 			return requested, nil
 		default:
 			return "", fmt.Errorf("%w: unsupported Bitcoin address type", ErrExternalAPIInvalid)

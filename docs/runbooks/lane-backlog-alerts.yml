@@ -227,13 +227,13 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
 
       - alert: PayoutsOverTheFeeLimit
-        # Signed short, a token payout would run out of energy and burn its limit; it waits unsigned instead.
+        # A Tron token payout signed short would burn its limit, and a Bitcoin node's estimate above the ceiling is not paid.
         expr: fiatless_withdrawals_over_the_fee_limit > 0
         for: 10m
         labels:
           severity: page
         annotations:
-          summary: "Payouts on network {{ $labels.network_id }} wait unsigned: their fee at today's energy price is above what this deployment may sign."
+          summary: "Payouts on network {{ $labels.network_id }} wait unsigned: their network fee today is above what this deployment may sign."
           runbook: docs/runbooks/lane-backlog-alerts.md#payoutsoverthefeelimit
 
       - alert: PayoutNotOnChain

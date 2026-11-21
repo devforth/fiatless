@@ -177,7 +177,9 @@ func lockAvailableCoins(
 		       WHERE creator.id = coin.chain_transaction_id
 		      OFFSET 0) AS creator
 		 WHERE coin.blockchain_id = ? AND coin.status = 'available'
-		   AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted' AND ` + MatureCoin
+		   AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted' AND ` + MatureCoin + `
+		   -- Never a legacy (P2PKH) coin: the signer refuses it, as its signature would commit to no amount.
+		   AND substring(coin.script_pubkey FROM 1 FOR 1) <> '\x76'::bytea`
 	arguments := []any{blockchainID}
 	if depositWalletsOnly {
 		// EXISTS, not an IN list: deposit wallets grow with every address ever handed out.

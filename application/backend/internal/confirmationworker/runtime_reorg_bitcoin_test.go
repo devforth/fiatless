@@ -37,7 +37,7 @@ func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.
 	db := lane.db
 
 	bundle, err := bitcoinruntime.New(db, lane.node, bitcoinruntime.Network{
-		BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference,
+		BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
 	}, bitcoinLaneConfig("bitcoin-runtime-reorg"))
 	if err != nil {
 		t.Fatalf("compose the Bitcoin runtime: %v", err)

@@ -24,7 +24,6 @@ var bitcoinAddressForms = []struct {
 	{"p2tr", "tb1p"},
 	{"p2wpkh", "tb1q"},
 	{"p2sh", "2"},
-	{"p2pkh", ""},
 }
 
 func TestBitcoinCreateWalletWithIDRecoversTheSameReservedIdentity(t *testing.T) {

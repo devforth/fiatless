@@ -959,6 +959,10 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 		{name: "unknown address type", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order","address_type":"custom_address"}`, networkID), true)
 		}},
+		// A legacy signature commits to no amount, so no deposit address is a p2pkh one; the rest of the body is valid.
+		{name: "legacy address type", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
+			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order","address_type":"p2pkh","asset_ids":[%q]}`, networkID, assetID), true)
+		}},
 		{name: "amount as JSON number", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/withdrawals", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":1.25,"destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal"}`, assetID), true)
 		}},

@@ -140,7 +140,7 @@ func testRPC() *fakeBitcoinRPC {
 func newTestSource(t *testing.T, rpc *fakeBitcoinRPC) *RPCSource {
 	t.Helper()
 	source, err := NewRPCSource(rpc, RPCSourceConfig{
-		Clock: func() time.Time { return time.Unix(blockTimeUnix, 0).UTC() },
+		Clock: func() time.Time { return time.Unix(blockTimeUnix, 0).UTC() }, TestBlocksWithoutProof: true,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -71,7 +71,7 @@ ledger has already reserved the funds.
 |---|---|---|
 | `blockchain_id` | from the refusal message | |
 | `signer_profile` | `local` | in-process mnemonic. A KMS deployment uses its own identifier. Must match `^[a-z][a-z0-9._-]{0,99}$` |
-| `derivation_scheme` | `bip44` for Tron / Solana / XRPL; `bip86` for Bitcoin P2TR; `bip84` for Bitcoin P2WPKH | must match `BITCOIN_WALLET_ADDRESS_TYPE` |
+| `derivation_scheme` | `bip44` for Tron / Solana / XRPL; `bip86` for Bitcoin P2TR; `bip84` for Bitcoin P2WPKH; `bip49` for Bitcoin P2SH | must match `BITCOIN_WALLET_ADDRESS_TYPE`; never `bip44` for Bitcoin, whose legacy type startup refuses |
 | `coin_type` | Tron `195`, Bitcoin `0`, Solana `501`, XRPL `144` | SLIP-44, and it is what the code derives with — Bitcoin uses `0` on every network |
 | `main_address` | the index-0 address you verified | case significant on every chain; EVM addresses in their EIP-55 mixed case |
 | `main_derivation_path` | the path that produced it | e.g. `m/44'/195'/0'/0/0` |

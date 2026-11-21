@@ -85,7 +85,7 @@ func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash stri
 				return stream.Decode(&returnedHash)
 			case "tx":
 				return stream.Array(func() error {
-					transaction, err := readTransaction(stream, true)
+					transaction, err := readTransaction(stream, true, true)
 					if err == nil && found == nil &&
 						strings.TrimPrefix(strings.ToLower(transaction.TxID), "0x") == strings.TrimPrefix(txHash, "0x") {
 						found = &transaction
@@ -150,11 +150,7 @@ func transactionFlowOf(transaction rpcTransaction, expectedHash string) (Transac
 				input.ScriptType = vin.Prevout.ScriptPubKey.Type
 				input.ScriptHex = vin.Prevout.ScriptPubKey.Hex
 				if vin.Prevout.Value != nil {
-					sats, err := satoshisOf(*vin.Prevout.Value)
-					if err != nil {
-						return TransactionFlow{}, err
-					}
-					value := strconv.FormatInt(sats, 10)
+					value := strconv.FormatInt(vin.Prevout.Value.sat, 10)
 					input.ValueSats = &value
 				}
 			}
@@ -165,12 +161,8 @@ func transactionFlowOf(transaction rpcTransaction, expectedHash string) (Transac
 		if vout.N == nil || uint64(*vout.N) != uint64(index) || vout.Value == nil {
 			return TransactionFlow{}, errors.New("Bitcoin output has no valid index or value")
 		}
-		sats, err := satoshisOf(*vout.Value)
-		if err != nil {
-			return TransactionFlow{}, err
-		}
 		flow.Outputs = append(flow.Outputs, TransactionOutput{
-			Index: *vout.N, ValueSats: strconv.FormatInt(sats, 10),
+			Index: *vout.N, ValueSats: strconv.FormatInt(vout.Value.sat, 10),
 			Address: vout.ScriptPubKey.Address, ScriptType: vout.ScriptPubKey.Type, ScriptHex: vout.ScriptPubKey.Hex,
 		})
 	}

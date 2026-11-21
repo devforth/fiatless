@@ -671,7 +671,7 @@ func validTransactionState(value string) bool {
 
 func validAddressType(value string) bool {
 	switch value {
-	case "p2pkh", "p2sh", "bech32", "p2tr", "evm_hex", "tron_base58check", "solana_base58", "xrpl_classic":
+	case "p2sh", "bech32", "p2tr", "evm_hex", "tron_base58check", "solana_base58", "xrpl_classic":
 		return true
 	default:
 		return false

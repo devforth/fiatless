@@ -84,6 +84,30 @@ func (s *Store) markHeldBack(ctx context.Context, networkIDs []uuid.UUID, gate f
 	return nil
 }
 
+// The node prices payouts above the ceiling: each queued one names it until fees fall (over false clears the name), and
+// one waiting on the treasury keeps that reason.
+func (s *Store) markOverTheFeeLimit(ctx context.Context, networkIDs []uuid.UUID, over bool) error {
+	query := `
+		UPDATE withdrawals
+		   SET last_error = NULL, last_error_at = NULL, updated_at = clock_timestamp()
+		 WHERE blockchain_id IN ? AND status = 'queued' AND last_error = ?`
+	if over {
+		query = `
+		UPDATE withdrawals
+		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE blockchain_id IN ? AND status = 'queued'
+		   AND last_error IS DISTINCT FROM ? AND last_error IS DISTINCT FROM '` + string(CodeTreasuryFundsInsufficient) + `'`
+	}
+	arguments := []any{networkIDs, outbound.FeeAboveLimitCode}
+	if over {
+		arguments = []any{outbound.FeeAboveLimitCode, networkIDs, outbound.FeeAboveLimitCode}
+	}
+	if err := s.db.WithContext(ctx).Exec(query, arguments...).Error; err != nil {
+		return fmt.Errorf("record the Bitcoin payouts waiting for the network fee to fall: %w", err)
+	}
+	return nil
+}
+
 // Queued work that is due, or a signing whose lease lapsed, which the claim requeues first.
 func (s *Store) hasDueWork(ctx context.Context, networkIDs []uuid.UUID) (bool, error) {
 	var due bool

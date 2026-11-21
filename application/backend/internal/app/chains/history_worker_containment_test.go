@@ -171,7 +171,7 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				if err != nil {
 					t.Fatalf("compose the Bitcoin history discovery: %v", err)
 				}
-				blocks, err := bitcoinsync.NewRPCSource(node, bitcoinsync.RPCSourceConfig{})
+				blocks, err := bitcoinsync.NewRPCSource(node, bitcoinsync.RPCSourceConfig{TestBlocksWithoutProof: true})
 				if err != nil {
 					t.Fatalf("compose the Bitcoin history block source: %v", err)
 				}

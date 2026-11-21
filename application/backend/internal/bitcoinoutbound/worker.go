@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fiatless/internal/applog"
@@ -49,6 +50,8 @@ type Worker struct {
 	changeVBytes, changeDust int64
 	// Per network, where the recovery's mempool reading resumes; only ProcessNext's loop touches it.
 	mempoolFrom map[uuid.UUID]*MempoolPosition
+	// The node's estimate was above the ceiling at the last read: logged once each way.
+	overTheFeeLimit atomic.Bool
 }
 
 var ErrInvalidWorker = errors.New("invalid Bitcoin outbound worker")
@@ -115,8 +118,25 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 	// Before the claim, so the gate prices this cycle's fee; an unanswered read is not a delivery.
 	feeRate, err := w.fees.FeeRate(ctx)
+	if errors.Is(err, bitcoinutxo.ErrFeeRateOutOfPolicy) {
+		// It ends when fees fall, so the lane does not fail: the payouts name it.
+		if !w.overTheFeeLimit.Swap(true) {
+			applog.L().Warn("the node prices Bitcoin payouts above BITCOIN_OUTBOUND_MAX_FEE_RATE: they wait, unsigned "+
+				"and uncharged", "network_ids", w.config.NetworkIDs, "error", err, "next_step", "they go out once "+
+				"the estimate falls; on a test network set BITCOIN_OUTBOUND_CONFIRMATION_TARGET to 144, then recreate "+
+				"the api (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
+		}
+		return w.store.markOverTheFeeLimit(ctx, w.config.NetworkIDs, true)
+	}
 	if err != nil {
 		return fmt.Errorf("read the Bitcoin fee rate: %w", err)
+	}
+	if w.overTheFeeLimit.Swap(false) {
+		applog.L().Info("the node prices Bitcoin payouts inside BITCOIN_OUTBOUND_MAX_FEE_RATE again: they go out",
+			"network_ids", w.config.NetworkIDs)
+	}
+	if err := w.store.markOverTheFeeLimit(ctx, w.config.NetworkIDs, false); err != nil {
+		return err
 	}
 	gate := feeGate{rate: feeRate, inputVBytes: w.inputVBytes}
 	execution, err := w.store.claimFundable(

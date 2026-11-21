@@ -344,9 +344,17 @@ statistics as the schema owner
    [lane-backlog-alerts.md](lane-backlog-alerts.md#depositsnotswept)). A
    Bitcoin send never expires either: on each Bitcoin network with a payout
    not yet sent, the Bitcoin payout lane (`BITCOIN_OUTBOUND_ENABLED` on) must
-   have asked its node, once the UTXO ingester is past the recovery's first 5
-   minutes, whether a mempool transaction spends any of the treasury's coins,
-   and found none that the restored database did not sign. It asks with
+   have asked its node, once its scanner has read past the recovery's first 5
+   minutes and the UTXO ingester holds every transaction of the network's
+   addresses mined before then, whether a mempool transaction spends any of the
+   treasury's coins, and found none that the restored database did not sign. A
+   quiet network, where nothing of the install's was mined meanwhile, needs no
+   ingester run: the reading runs once the scanner is past those minutes. One
+   that stays unread with the scanner past them waits on a transaction of the
+   install's mined before then that is not yet confirmed or not yet in the coin
+   set: it confirms and is read by itself, and a UTXO run that stops moving is
+   [A Bitcoin UTXO ingestion run cut by its deadline](lane-backlog-alerts.md#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline).
+   It asks with
    `gettxspendingprevout`, which needs Bitcoin Core 24 or later and, where the
    RPC user has an `rpcwhitelist`, that method in it; until the node answers,
    the api logs `the Bitcoin node's mempool was not read for the open

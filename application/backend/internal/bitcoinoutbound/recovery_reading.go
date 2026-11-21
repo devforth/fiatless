@@ -84,8 +84,11 @@ func (p *MempoolPosition) pageSize() int {
 	return p.page
 }
 
-// The open recovery's unrecorded reading on the network once its UTXO ingester has passed the recovery's first minutes:
-// the treasury, the completion of the treasury walk its coins reflect, and whether its history still owes coins.
+// The open recovery's unrecorded reading on the network once its scanner has read past the recovery's first minutes and
+// its UTXO ingester holds every tracked transaction up to the last block mined before then (on a quiet network, none,
+// so its cursor need not move): the treasury, the completion of the treasury walk its coins reflect, and whether its
+// history still owes coins. Each state's first transaction past the cursor is one entry of its position index, so no
+// statistics make the rule read a network's transactions.
 const recoveryReadingState = `
 	SELECT hold.id AS hold_id, signer.blockchain_id, signer.main_address AS treasury,
 	       COALESCE((SELECT (extract(epoch FROM meta.history_sync_completed_at) * 1000000)::bigint
@@ -97,10 +100,21 @@ const recoveryReadingState = `
 	 CROSS JOIN LATERAL (
 	       SELECT block.block_time FROM chain_blocks AS block
 	        WHERE block.blockchain_id = cursor.blockchain_id AND block.status = 'canonical'
-	          AND block.position < cursor.next_position
-	        ORDER BY block.position DESC LIMIT 1) AS ingested
+	        ORDER BY block.position DESC LIMIT 1) AS scanned
 	 WHERE hold.accepted_at IS NULL
-	   AND ingested.block_time >= hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
+	   AND scanned.block_time >= hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
+	   AND NOT EXISTS (
+	       SELECT 1 FROM unnest(ARRAY['detected', 'confirming', 'confirmed']) AS live (state)
+	        CROSS JOIN LATERAL (
+	              SELECT unread.inclusion_position FROM chain_transactions AS unread
+	               WHERE unread.blockchain_id = cursor.blockchain_id AND unread.state = live.state
+	                 AND unread.inclusion_position >= cursor.next_position
+	               ORDER BY unread.inclusion_position LIMIT 1) AS unread
+	        WHERE unread.inclusion_position <= (
+	              SELECT block.position FROM chain_blocks AS block
+	               WHERE block.blockchain_id = cursor.blockchain_id AND block.status = 'canonical'
+	                 AND block.block_time < hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
+	               ORDER BY block.position DESC LIMIT 1))
 	   AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
 	                    WHERE reading.hold_id = hold.id AND reading.blockchain_id = signer.blockchain_id)`
 

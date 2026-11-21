@@ -162,7 +162,9 @@ func TestARestartedTronRuntimeProjectsTheReorgOfItsAnchoredPayout(t *testing.T) 
 func TestARestartedBitcoinRuntimeRewindsAForkOfItsAnchoredTip(t *testing.T) {
 	lane := seedSettledBitcoinLane(t)
 	db := lane.db
-	network := bitcoinruntime.Network{BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference}
+	network := bitcoinruntime.Network{
+		BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+	}
 	first, err := bitcoinruntime.New(db, lane.node, network, bitcoinLaneConfig("bitcoin-restart"))
 	if err != nil {
 		t.Fatal(err)

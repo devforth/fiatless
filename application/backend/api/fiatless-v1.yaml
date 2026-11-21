@@ -447,9 +447,12 @@ paths:
       tags: [Transactions]
       summary: List transactions
       description: |
-        Returns your install's transactions on chain, newest first: payments,
-        payouts and sweeps. Transactions found by history sync and by the live
-        scanner form one list. Confirmation progress matches `getTransaction`.
+        Returns your install's transactions on chain, the most recently
+        recorded first (`created_at`): payments, payouts and sweeps.
+        Transactions found by history sync and by the live scanner form one
+        list, so a history read records older transactions after newer ones;
+        `inclusion.position` gives their order on chain. Confirmation progress
+        matches `getTransaction`.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -523,7 +526,7 @@ paths:
             type: boolean
       responses:
         '200':
-          description: One page of transactions, newest first.
+          description: One page of transactions, the most recently recorded first.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -2263,7 +2266,6 @@ components:
     AddressType:
       type: string
       enum:
-        - p2pkh
         - p2sh
         - bech32
         - p2tr
@@ -2524,8 +2526,9 @@ components:
           description: >-
             What this transaction moved for your install, one signed row per
             asset, sorted by `asset_id`. It covers your customer addresses, plus
-            the treasury's side of a sweep or payout, by the same rule as the
-            ledger behind `listBalances`.
+            the treasury's side of a sweep or payout, or of a move from a
+            customer address into the treasury that your install did not make,
+            by the same rule as the ledger behind `listBalances`.
 
             A payment shows its amount from detection on. The network fee is
             not included (see `fee`), except on Bitcoin, where a sweep's

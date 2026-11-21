@@ -14,6 +14,8 @@ Call `createWallet` with a `network_id`, the customer's `external_id` and the `a
 | The same `Idempotency-Key` and body | The first response again, not a second address |
 | Each asset is `active` and allows `deposit` on that network | Otherwise `422` with `asset_unavailable` |
 
+On Bitcoin every address has the install's one type: `p2tr` (the default), `bech32` (P2WPKH) or `p2sh` (nested segwit, which any wallet can pay). Omit `address_type`, or send that type. A legacy (P2PKH) address is never issued: its signature does not commit to the coin's amount, so a lying node could make the install pay the difference as fee. Payouts to legacy addresses work as usual.
+
 ::: warning
 Only assets in `asset_ids` are credited automatically. Another active asset of the network sent to the address stays there, and the operator is alerted: they either credit it to the customer or set it aside. A payment of a token the network has listed but not yet enabled is alerted once the operator enables it; one sent before the token was listed is not alerted. Once credited, the asset joins the address's `asset_ids`, and each payment of it arrives as a usual `transaction.confirmed`; transfers the install itself makes to the address, such as network-fee top-ups, are never credited to the customer. Anything else sent to the address is not credited.
 :::
@@ -27,6 +29,8 @@ An XRPL address has no account until a payment of at least the network's base re
 ## Earlier transactions
 
 Once the address is active, the install reads its earlier transactions, in one or more reads. Each `wallet.history_sync.*` event reports one read, named by its `history_job_id`, so the newest one need not be the address's history status: a read can complete after another one has failed. The address's history status is `history_sync.status` in `getWallet`.
+
+A new address has no earlier transactions, unless the operator rebuilt the install from a seed an earlier install used: then the address's payments from before your `createWallet` are read too, and each arrives as a `transaction.confirmed` naming your new customer, though that customer never sent it. Ask your operator before you credit payments on an install rebuilt that way.
 
 ## Find an address
 

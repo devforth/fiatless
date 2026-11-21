@@ -1121,7 +1121,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	addressTypes := []string{"p2pkh", "p2sh", "bech32", "p2tr"}
+	addressTypes := []string{"p2sh", "bech32", "p2tr"}
 	for index, configured := range addressTypes {
 		t.Run(configured, func(t *testing.T) {
 			store := newExternalStoreWithCapabilities(
@@ -1173,6 +1173,19 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 				t.Fatalf("rejected capability persisted wallet count %d -> %d", before, after)
 			}
 		})
+	}
+
+	// A legacy signature commits to no amount: no deposit address is ever a p2pkh one.
+	legacy := newExternalStoreWithCapabilities(t, db, map[uuid.UUID]string{fixture.NetworkID: "p2tr"}, fixture.NetworkID)
+	if _, err := legacy.CreateQueuedDepositWallet(
+		context.Background(),
+		externalClaim("runtime-address-legacy-"+uuid.NewString()),
+		repositories.CreateDepositWalletParams{
+			NetworkID: fixture.NetworkID, ExternalID: "runtime-address-legacy", AddressType: "p2pkh",
+			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "capability-test",
+		},
+	); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
+		t.Fatalf("a p2pkh deposit address request = %v, want ErrExternalAPIInvalid", err)
 	}
 
 	noCapability := newExternalStoreWithCapabilities(t, db, nil, fixture.NetworkID)

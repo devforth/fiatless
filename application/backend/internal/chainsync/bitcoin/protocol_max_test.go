@@ -18,6 +18,8 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/pkg/httpclient"
 
+	btchash "github.com/btcsuite/btcd/chainhash/v2"
+	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/google/uuid"
 )
 
@@ -76,12 +78,59 @@ func prevoutHeavyNode(t *testing.T, position uint64, inputs int, input func(int)
 	}), served
 }
 
+// The same block, real under easyNetwork: its bytes, merkle root and work prove it, and its parent's header is served.
+func provenPrevoutHeavyNode(t *testing.T, position uint64, inputs int) (*NodeClient, *atomic.Int64) {
+	t.Helper()
+	spent := make([]wire.OutPoint, inputs)
+	for index := range spent {
+		hash, err := btchash.NewHashFromStr(fmt.Sprintf("%064x", index+1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		spent[index] = wire.OutPoint{Hash: *hash}
+	}
+	heavy := spendTx(spent, payTo(t, signetBech32, 100_000))
+	parent := newTestBlock(position-1, btchash.Hash{0x07}, easyBits, coinbaseTx(position-1, payTo(t, signetP2SH, 1)))
+	block := newTestBlock(position, parent.header.BlockHash(), easyBits,
+		coinbaseTx(position, payTo(t, signetBech32, 312_500_000)), heavy)
+	served := new(atomic.Int64)
+	return newTestNode(t, func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string `json:"method"`
+			Params []any  `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		if request.Method == "getblockhash" {
+			fmt.Fprintf(w, `{"result":%q,"error":null,"id":1}`, block.hash())
+			return
+		}
+		if len(request.Params) == 2 && request.Params[1] == float64(headerVerbosity) {
+			fmt.Fprintf(w, `{"result":%s,"error":null,"id":1}`, parent.headerAnswer())
+			return
+		}
+		write := func(part string) {
+			written, _ := io.WriteString(w, part)
+			served.Add(int64(written))
+		}
+		write(`{"result":{` + headerFields(position, block.header) + `,"tx":[` + block.transactionAnswer(block.txs[0]) +
+			fmt.Sprintf(`,{"txid":%q,"vin":[`, heavy.TxHash()))
+		for index := 0; index < inputs; index++ {
+			if index > 0 {
+				write(",")
+			}
+			write(prevoutHeavyInput(index))
+		}
+		write(fmt.Sprintf(`],"vout":[{"value":0.001,"n":0,"scriptPubKey":{"address":%q}}],"hex":"%x"}]},`+
+			`"error":null,"id":1}`, signetBech32, serialized(heavy)))
+	}), served
+}
+
 // Set by race_detector_test.go.
 var raceDetector bool
 
 // Prevouts are rendered from other blocks, so 1 MB of inputs answers in about a gigabyte; each is read and
-// kept as an address and a value. FIATLESS_BITCOIN_PROTOCOL_MAX=1 reads the block's every input; by default a
-// sixteenth, projected.
+// kept as an address and a value, and the block is proven. FIATLESS_BITCOIN_PROTOCOL_MAX=1 reads the block's every
+// input; by default a sixteenth, projected.
 func TestABlockOfPrevoutHeavyInputsIsReadInBoundedMemory(t *testing.T) {
 	if raceDetector {
 		t.Skip("the race detector slows decoding several times over; the bound is measured without it")
@@ -91,8 +140,8 @@ func TestABlockOfPrevoutHeavyInputsIsReadInBoundedMemory(t *testing.T) {
 		inputs = maxBlockInputs
 	}
 	const position = 870_000
-	node, served := prevoutHeavyNode(t, position, inputs, prevoutHeavyInput)
-	source, err := NewRPCSource(node, RPCSourceConfig{})
+	node, served := provenPrevoutHeavyNode(t, position, inputs)
+	source, err := NewRPCSource(node, RPCSourceConfig{Params: easyNetwork()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +203,7 @@ func TestABlockListingMoreTransactionsThanOneHoldsIsRefusedByName(t *testing.T) 
 		}
 		_, _ = io.WriteString(w, `]},"error":null,"id":1}`)
 	})
-	source, err := NewRPCSource(node, RPCSourceConfig{})
+	source, err := NewRPCSource(node, RPCSourceConfig{TestBlocksWithoutProof: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +224,7 @@ func TestATransactionListingMoreInputsThanABlockHoldsIsRefusedByName(t *testing.
 		return fmt.Sprintf(`{"txid":"%064x","vout":0,"prevout":{"value":0.0001,"scriptPubKey":{}}}`, index+1)
 	}
 	node, _ := prevoutHeavyNode(t, 870_003, maxTransactionElements+1, small)
-	source, err := NewRPCSource(node, RPCSourceConfig{})
+	source, err := NewRPCSource(node, RPCSourceConfig{TestBlocksWithoutProof: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +243,7 @@ func TestAnInputNoBlockCouldHoldIsRefusedByName(t *testing.T) {
 			strings.Repeat("ab", (maxElementBytes>>1)+1) + `"}}`
 	}
 	node, _ := prevoutHeavyNode(t, 870_001, 1, broken)
-	source, err := NewRPCSource(node, RPCSourceConfig{})
+	source, err := NewRPCSource(node, RPCSourceConfig{TestBlocksWithoutProof: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -346,13 +346,10 @@ func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 		name  string
 		forms []btcaddress.BitcoinAddressType
 	}{
-		{"bip44 p2pkh", []btcaddress.BitcoinAddressType{btcaddress.P2PKH}},
 		{"bip49 p2sh-p2wpkh", []btcaddress.BitcoinAddressType{btcaddress.P2SH}},
 		{"bip84 p2wpkh", []btcaddress.BitcoinAddressType{btcaddress.P2WPKH}},
 		{"bip86 p2tr", []btcaddress.BitcoinAddressType{btcaddress.P2TR}},
-		{"mixed inputs", []btcaddress.BitcoinAddressType{
-			btcaddress.P2PKH, btcaddress.P2SH, btcaddress.P2WPKH, btcaddress.P2TR,
-		}},
+		{"mixed inputs", []btcaddress.BitcoinAddressType{btcaddress.P2SH, btcaddress.P2WPKH, btcaddress.P2TR}},
 	} {
 		t.Run(form.name, func(t *testing.T) {
 			treasuryKey := testKey(1)

@@ -686,13 +686,8 @@ func ownedTransactionAmounts(
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       string    `gorm:"column:amount"`
 	}
-	// The owned effects name the transaction, and the payout arm once more.
-	inner := ownedEffectsQuery(events)
-	arguments := make([]any, 0, strings.Count(inner, "?")+1)
-	for range strings.Count(inner, "?") + 1 {
-		arguments = append(arguments, transactionID)
-	}
 	// The payout arm is getTransaction's: by the schema's outcome, one that failed or moved nothing paid no principal.
+	// The treasury arm is too, and asks the transaction first, by key. Every placeholder names the transaction.
 	query := fmt.Sprintf(`
 		SELECT movement.chain_asset_id, SUM(movement.amount)::text AS amount
 		  FROM (
@@ -710,10 +705,25 @@ func ownedTransactionAmounts(
 		          AND chain_tx.state <> 'reverted'
 		          AND COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, chain_tx.id), chain_tx.succeeded)
 		              IS NOT FALSE
+		       UNION ALL
+		       SELECT effect.chain_asset_id, effect.amount
+		         FROM (SELECT transaction.blockchain_id FROM chain_transactions AS transaction
+		                WHERE transaction.id = ? AND %s OFFSET 0) AS transaction
+		        -- Its events hang on the answer, so no plan reads them before it.
+		        CROSS JOIN LATERAL (
+		              SELECT event.id FROM chain_events AS event
+		               WHERE %s AND event.blockchain_id = transaction.blockchain_id OFFSET 0) AS event
+		        CROSS JOIN LATERAL (
+		              SELECT effect.* FROM chain_effects AS effect WHERE effect.event_id = event.id OFFSET 0) AS effect
+		        WHERE %s
 		       ) AS movement
 		 GROUP BY movement.chain_asset_id
 		 ORDER BY movement.chain_asset_id
-	`, inner)
+	`, ownedEffectsQuery(events), sqlfrag.OutsideTransferIntoTheTreasury, events, sqlfrag.TreasuryLegOfAnOutsideTransfer)
+	arguments := make([]any, 0, strings.Count(query, "?"))
+	for range strings.Count(query, "?") {
+		arguments = append(arguments, transactionID)
+	}
 	if err := tx.Raw(query, arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load owned transaction amounts: %w", err)
 	}

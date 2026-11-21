@@ -251,7 +251,7 @@ SELECT task_name, state, consecutive_failures,
    the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
    `evm_node_history_unavailable`, `evm_node_slower_than_run`,
    `evm_node_trace_failed`,
-   `bitcoin_node_response_too_large`, `solana_node_history_unavailable`,
+   `bitcoin_node_response_too_large`, `bitcoin_node_block_unproven`, `solana_node_history_unavailable`,
    `solana_node_response_too_large`, `solana_node_answer_malformed`,
    `solana_node_slower_than_lease`, `solana_node_height_discontinuous`,
    `tron_node_response_too_large` or
@@ -370,6 +370,21 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    listed twice), so it or a proxy in front of it is broken.
    The stream waits on that ledger and reads nothing past it; point
    `XRPL_NODE_URL` at another node and recreate the `api` as above.
+   `'bitcoin_node_block_unproven'`: the node answered the next block with one
+   that does not prove itself, so the network never made it. Each block read
+   is checked without trusting the node: its header must hash to the hash the
+   node named, meet the target its bits name, and keep its parent's bits
+   inside a retarget period (at most a fourth of the work at a retarget); its
+   transactions' bytes must hash to their txids and their txids to the
+   header's merkle root, and outputs are read from those bytes.
+   `task_health.last_error` names which check failed. The node, or a proxy or
+   a hop in front of it, is broken or lying: point `BITCOIN_NODE_URL` at a
+   node you trust, over TLS or on your own network, and recreate the `api` as
+   above. The stream resumes at the block it stopped on. A history read that
+   meets such a block fails its wallet's job as
+   `history_bitcoin_malformed_observation`: once the node is fixed, run
+   `fiatless history-resume` for each wallet `fiatless history` lists as
+   failed.
    `'solana_node_answer_malformed'`: the node answered getBlock with an error
    or a second result after the block, which JSON-RPC forbids, or with a block
    that carries no transaction list, a null one or two, where Agave sends
@@ -1594,6 +1609,28 @@ its rise per period, and takes effect inside a payout's 60-second expiration,
 can still run that one payout out of energy: it burns its fee limit, inside its
 hold, and fails as `protocol_execution_failed`. The next payout is priced at the
 new figures.
+
+On Bitcoin the alert counts payouts the node prices above
+`BITCOIN_OUTBOUND_MAX_FEE_RATE`: its `estimatesmartfee` at
+`BITCOIN_OUTBOUND_CONFIRMATION_TARGET` blocks answered more. Every queued payout
+of the network waits unclaimed with `last_error` `network_fee_above_limit`,
+spending no attempt, and the merchant sees `waiting_reason`
+`network_unavailable`; one waiting on the treasury keeps
+`treasury_funds_insufficient`. Consolidations wait the same way. Neither lane
+fails: the log says once, at WARN, "the node prices Bitcoin payouts above
+BITCOIN_OUTBOUND_MAX_FEE_RATE", and at INFO once the estimate fits again, when
+the payouts go out and lose the name.
+
+1. A test network's estimate can stay far above what its blocks pay: signet
+   asked about 2,000 sat/vB at every target up to 12 blocks while 2 sat/vB
+   confirmed. Set `BITCOIN_OUTBOUND_CONFIRMATION_TARGET` to `144` there and
+   recreate the `api` as in step 2 above.
+2. On mainnet, wait for the estimate to fall, or raise
+   `BITCOIN_OUTBOUND_MAX_FEE_RATE` to at least the logged estimate and recreate
+   the `api`: every payout then pays that rate. Do not raise it on a node you
+   do not trust; a node that inflates its estimate is what the ceiling stops.
+3. To give one up instead, `fiatless fail-payout` takes it once it was
+   requested an hour ago: it signed nothing.
 
 ### PayoutNotOnChain
 

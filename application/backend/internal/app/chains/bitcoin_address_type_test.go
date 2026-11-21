@@ -21,7 +21,21 @@ var bitcoinConfiguredTypes = map[string]string{
 	"p2tr":   "bip86",
 	"p2wpkh": "bip84",
 	"p2sh":   "bip49",
-	"p2pkh":  "bip44",
+}
+
+// A legacy signature commits to no amount, so a lying node could turn a p2pkh treasury's coins into fees.
+func TestBitcoinRefusesP2PKHAsItsOwnAddressTypeByName(t *testing.T) {
+	for _, spelling := range []string{"p2pkh", " P2PKH "} {
+		parsed, err := parseBitcoinAddressType(spelling)
+		if err == nil || !strings.Contains(err.Error(), "BITCOIN_WALLET_ADDRESS_TYPE p2pkh is refused") ||
+			!strings.Contains(err.Error(), "does not commit to its coin's amount") ||
+			!strings.Contains(err.Error(), ".env.example") || !strings.Contains(err.Error(), bitcoinWalletAddressTypes) {
+			t.Fatalf("BITCOIN_WALLET_ADDRESS_TYPE=%q = %d, %v; want the named refusal", spelling, parsed, err)
+		}
+	}
+	if btc_address.P2PKH.Signable() {
+		t.Fatal("P2PKH is still a type this deployment may derive its own addresses as")
+	}
 }
 
 func TestBitcoinRefusesAnUnknownWalletAddressType(t *testing.T) {
@@ -36,7 +50,7 @@ func TestBitcoinRefusesAnUnknownWalletAddressType(t *testing.T) {
 	}
 }
 
-// All four types sign today, so this proves the Signable guard is consulted, not that it fires.
+// All three types sign, so this proves the Signable guard is consulted, not that it fires.
 func TestBitcoinAcceptsExactlyTheSignableTypes(t *testing.T) {
 	for configured := range bitcoinConfiguredTypes {
 		for _, spelling := range []string{

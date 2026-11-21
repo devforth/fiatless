@@ -36,7 +36,6 @@ func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndConten
 		{"p2tr", "tb1p"},
 		{"p2wpkh", "tb1q"},
 		{"p2sh", "2"},
-		{"p2pkh", ""},
 	} {
 		t.Run(form.addressType, func(t *testing.T) {
 			lane := provisionBitcoinSweepLane(t, form.addressType, form.prefix)
@@ -187,7 +186,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	}
 
 	bundle, err := bitcoinruntime.New(db, newBitcoinSweepChainNode(), bitcoinruntime.Network{
-		BlockchainID: networkID, Reference: bitcoinruntime.SignetReference,
+		BlockchainID: networkID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
 	}, bitcoinSweepRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose the Bitcoin runtime: %v", err)

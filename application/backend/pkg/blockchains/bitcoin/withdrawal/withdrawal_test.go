@@ -3,6 +3,7 @@ package withdrawal
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -111,13 +112,11 @@ func TestSignableIsExactlyWhatSigns(t *testing.T) {
 	}
 }
 
-// Mixed inputs: legacy, BIP143 and BIP341 sighashes serialize differently, and a mixed set is the normal case.
-func TestSignsLegacyAlongsideWitnessInputs(t *testing.T) {
-	// Two legacy inputs around the P2SH one: the legacy sighash blanks other scriptSigs, and this order shows if it does not.
-	coins := make([]Coin, 0, 5)
-	for index, addrType := range []address.BitcoinAddressType{
-		address.P2PKH, address.P2PKH, address.P2SH, address.P2WPKH, address.P2TR,
-	} {
+// Mixed inputs: BIP143 over a redeem script, BIP143 and BIP341 sighashes serialize differently, and a mixed set is the
+// normal case.
+func TestSignsNestedAlongsideNativeWitnessInputs(t *testing.T) {
+	coins := make([]Coin, 0, 3)
+	for index, addrType := range []address.BitcoinAddressType{address.P2SH, address.P2WPKH, address.P2TR} {
 		// A distinct key per coin: one shared key would let a signer using the wrong input's key still verify.
 		priv := fixedPriv(byte(index + 1))
 		coins = append(coins, Coin{
@@ -130,28 +129,54 @@ func TestSignsLegacyAlongsideWitnessInputs(t *testing.T) {
 	}
 	changeScript := coins[0].PkScript
 
-	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2PKH)
+	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2TR)
 	tx, _, err := proc.SignReservedInputs(
 		coins, p2trScript(t, fixedPriv(9)), 200_000, changeScript, 90_000)
 	if err != nil {
 		t.Fatalf("SignReservedInputs over a mixed coin set: %v", err)
 	}
-	if len(tx.TxIn[0].SignatureScript) == 0 || len(tx.TxIn[1].SignatureScript) == 0 {
-		t.Fatal("a legacy input carries no scriptSig")
-	}
-	if len(tx.TxIn[2].SignatureScript) == 0 {
+	if len(tx.TxIn[0].SignatureScript) == 0 {
 		t.Fatal("the P2SH-P2WPKH input carries no redeem scriptSig")
 	}
-	if len(tx.TxIn[2].Witness) == 0 {
+	if len(tx.TxIn[0].Witness) == 0 {
 		t.Fatal("the P2SH-P2WPKH input carries no witness")
 	}
-	if len(tx.TxIn[3].Witness) == 0 || len(tx.TxIn[4].Witness) == 0 {
+	if len(tx.TxIn[1].Witness) == 0 || len(tx.TxIn[2].Witness) == 0 {
 		t.Fatal("a witness input was left unsigned")
 	}
-	if len(tx.TxIn[3].SignatureScript) != 0 {
+	if len(tx.TxIn[1].SignatureScript) != 0 {
 		t.Fatal("a native P2WPKH input was given a scriptSig")
 	}
 	verifySpend(t, tx, coins)
+}
+
+// A legacy signature commits to no amount: a node that understated this 1 BTC coin as 0.01 would have the 0.99 BTC
+// rest paid as fee, and the fee checked on the false value. The owning key, beside witness coins, is refused all the same.
+func TestNeverSignsALegacyCoin(t *testing.T) {
+	for _, forms := range [][]address.BitcoinAddressType{
+		{address.P2PKH}, {address.P2TR, address.P2PKH}, {address.P2SH, address.P2WPKH, address.P2PKH},
+	} {
+		coins := make([]Coin, 0, len(forms))
+		for index, addrType := range forms {
+			priv := fixedPriv(byte(index + 1))
+			coins = append(coins, Coin{
+				OutPoint: wire.OutPoint{Hash: chainhash.Hash{byte(index + 1)}, Index: 0},
+				Value:    btcutil.Amount(1_000_000),
+				PkScript: scriptFor(t, priv, addrType),
+				PrivKey:  priv,
+			})
+		}
+		proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2TR)
+		tx, _, err := proc.SignReservedInputs(coins, p2trScript(t, fixedPriv(9)), 900_000, nil, 0)
+		legacy := len(forms) - 1
+		if err == nil || !strings.Contains(err.Error(),
+			fmt.Sprintf("input %d is a legacy (P2PKH) coin, which this wallet never signs", legacy)) {
+			t.Fatalf("%d inputs ending in a legacy coin = %v, want its named refusal", len(forms), err)
+		}
+		if tx != nil {
+			t.Fatal("a transaction came back beside the refusal")
+		}
+	}
 }
 
 func TestOnlyTheWalletsOwnRedeemScriptIsSpendable(t *testing.T) {
@@ -205,20 +230,6 @@ func TestOnlyTheWalletsOwnRedeemScriptIsSpendable(t *testing.T) {
 		t.Fatalf("the wallet's own P2SH-P2WPKH coin was refused: %v", err)
 	}
 	verifySpend(t, tx, coins)
-}
-
-func TestRefusesAKeyThatDoesNotOwnTheLegacyInput(t *testing.T) {
-	coins := []Coin{{
-		OutPoint: wire.OutPoint{Hash: chainhash.Hash{1}, Index: 0},
-		Value:    btcutil.Amount(100_000),
-		PkScript: scriptFor(t, fixedPriv(1), address.P2PKH),
-		PrivKey:  fixedPriv(2),
-	}}
-	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2PKH)
-	if _, _, err := proc.SignReservedInputs(
-		coins, p2trScript(t, fixedPriv(9)), 90_000, nil, 0); err == nil {
-		t.Fatal("signing a P2PKH input with a foreign key must be refused")
-	}
 }
 
 func TestSignReservedInputsSpendsEveryCoinItIsGiven(t *testing.T) {

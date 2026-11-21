@@ -14,7 +14,8 @@ import (
 )
 
 // Treasury funding: the ledger posts the treasury movements no lane of ours made. It posts through
-// materialisation and the late work only, never through the webhook amounts, which merchants receive.
+// materialisation and the late work only; merchants' amounts carry only a move out of a customer address
+// (sqlfrag.OutsideTransferIntoTheTreasury).
 
 // The catch-up's one transaction must fit the confirmation drain's timeout: 5,000 effects took 6.8 s locally.
 // ponytail: a backlog over the limit never opens; post it in chunks behind a reservation fence if one does.
@@ -78,21 +79,7 @@ func treasuryEffectsOfTransactions(scope, extra string) string {
 }
 
 // No lane of ours signed, settled or linked the transaction.
-const treasuryNotOurs = `NOT EXISTS (
-		                 SELECT 1 FROM signed_transaction_intents intent
-		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
-		             AND NOT EXISTS (
-		                 SELECT 1 FROM evm_sweep_signed_transaction_intents intent
-		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
-		             AND NOT EXISTS (
-		                 SELECT 1 FROM bitcoin_sweep_intents intent
-		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
-		             AND NOT EXISTS (
-		                 SELECT 1 FROM withdrawals withdrawal WHERE withdrawal.chain_transaction_id = transaction.id)
-		             AND NOT EXISTS (
-		                 SELECT 1 FROM evm_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
-		             AND NOT EXISTS (
-		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)`
+const treasuryNotOurs = sqlfrag.NoLaneOfOursMade
 
 // The branch's effects of the moved transactions; moved selects them with the treasury's columns.
 func treasuryBranch(moved, extra string) string {

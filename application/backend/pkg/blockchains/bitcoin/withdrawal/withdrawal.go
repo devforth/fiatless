@@ -119,20 +119,10 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 			return fmt.Errorf("missing coin for input %d", idx)
 		}
 
+		// A legacy signature commits to no amount: a node that understated the coin would turn the rest into fee.
 		if txscript.IsPayToPubKeyHash(c.PkScript) {
-			// btcd does not reject a wrong key, only the network does, so check it here.
-			pubBytes := c.PrivKey.PubKey().SerializeCompressed()
-			// OP_DUP OP_HASH160 OP_PUSHBYTES_20 [20-byte hash] OP_EQUALVERIFY OP_CHECKSIG
-			if !bytes.Equal(btcaddress.Hash160(pubBytes), c.PkScript[3:23]) {
-				return fmt.Errorf("private key does not match P2PKH input %d scriptPubKey", idx)
-			}
-			sigScript, err := txscript.SignatureScript(
-				tx, idx, c.PkScript, txscript.SigHashAll, c.PrivKey, true)
-			if err != nil {
-				return fmt.Errorf("failed to create scriptSig for input %d: %w", idx, err)
-			}
-			tx.TxIn[idx].SignatureScript = sigScript
-			continue
+			return fmt.Errorf("input %d is a legacy (P2PKH) coin, which this wallet never signs: its signature "+
+				"would not commit to the coin's amount", idx)
 		}
 
 		if txscript.IsPayToScriptHash(c.PkScript) {
