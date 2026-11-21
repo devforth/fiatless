@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -101,6 +102,7 @@ func TestAnOutsideMoveFromACustomerToTheTreasuryReadsItsFeeAsASweepDoes(t *testi
 // customer is asked once for the transaction, not once per treasury output, so the webhook and /transactions read it
 // inside a second each; the outputs are money from outside and stay out.
 func TestAnOutsideMoveIsAskedOncePerTransactionWhateverItsTreasuryOutputs(t *testing.T) {
+	testutil.Budget(t)
 	if testing.Short() {
 		t.Skip("seeds 20,000 effects")
 	}
