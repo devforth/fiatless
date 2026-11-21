@@ -299,6 +299,8 @@ func TestAPaymentsPostingsTakeStatementsThatDoNotGrowWithIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The late work's turn comes by the clock (lateWorkShare), not by the payment's size: kept out of the count.
+		processor.lateTurn = map[uuid.UUID]time.Time{f.blockchainID: time.Now().Add(time.Hour)}
 		drain := func() {
 			if _, err := scan.Drain(context.Background(), scanner, 32); err != nil {
 				t.Fatal(err)
