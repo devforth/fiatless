@@ -455,6 +455,86 @@ func TestEveryDustEffectPostsOnceAcrossACutWriteAShutdownAndARestart(t *testing.
 	}
 }
 
+// A write its lease cut is written again under twice the lease, so a cost above the lease (a database farther away, a
+// lock held longer) no longer cuts it on every try: held 4 s, a write cut at its 2 s lease (3 s with the run's) commits
+// under 4 s (5 s).
+func TestAConfirmationCutAtItsLeaseIsWrittenAgainUnderTwiceTheLease(t *testing.T) {
+	f := seedEVMCustomersOn(t, "97")
+	dust := dustPayment(f, f.customerA, 5)
+	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
+		payload: []chainevm.Observation{dust}, stamp: stampEVM, prefix: "0x",
+		started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
+	_, run := bscScanner(t, f, node)
+	node.move("a", 15)
+	runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
+		VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
+	// The write waits on the token's account while another session holds it, for hold.
+	held := func(hold time.Duration) {
+		holder := f.db.Begin()
+		if err := holder.Exec(`SELECT 1 FROM project_asset_accounts WHERE chain_asset_id = ? FOR UPDATE`,
+			f.token).Error; err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(hold, func() { holder.Rollback() })
+	}
+	processor, err := NewProcessor(runtimeConnection(t, f.db), "grown-confirmation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	processor.writeLease = 2 * time.Second
+	process := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return processor.ProcessNext(ctx, f.blockchainID, chainevm.Stream)
+	}
+
+	held(4 * time.Second)
+	if err := process(); !errors.Is(err, ErrWriteInterrupted) || !strings.Contains(err.Error(), "under a 4s lease") {
+		t.Fatalf("a write held past its 2s lease returned %v, want it cut, naming the 4s lease its next write gets", err)
+	}
+	waitUntilClaimable(t, f.db, f.blockchainID, dust.TxHash)
+	held(4 * time.Second)
+	if err := process(); err != nil {
+		t.Fatalf("the write again, held 4 s, from a run of 1 s under a 4 s lease: %v; want it confirmed", err)
+	}
+	if got := postedFor(t, f.db, f.blockchainID, dust.TxHash); got.State != "confirmed" || got.Roots != 5 {
+		t.Fatalf("after the write under twice the lease: %+v, want the 5 effects posted", got)
+	}
+}
+
+// The grown lease stops at the scanner's reorg fence wait: a confirmation holds the checkpoint shared, so a write grown
+// past it would keep a reorg unfenced longer than any its effects size; a write its effects size past it keeps that.
+func TestAGrownConfirmationLeaseStopsAtTheReorgFenceWait(t *testing.T) {
+	f := seedConfirmedTransactionWithoutVisibility(t)
+	processor, err := NewProcessor(f.db, "capped-confirmation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	for _, grown := range []struct {
+		cuts int
+		want time.Duration
+	}{{0, defaultWriteLease}, {1, 2 * defaultWriteLease}, {3, 8 * defaultWriteLease}, {20, scan.ReorgFenceWaitTimeout}} {
+		write, cancelWrite := processor.writeContext(ctx)
+		if err := write.fit(f.db, f.transactionID, grown.cuts); err != nil {
+			t.Fatal(err)
+		}
+		cancelWrite()
+		if write.lease != grown.want {
+			t.Fatalf("after %d cuts the write is leased %s, want %s", grown.cuts, write.lease, grown.want)
+		}
+	}
+	write, cancelWrite := processor.writeContext(ctx)
+	defer cancelWrite()
+	write.lease = 4 * scan.ReorgFenceWaitTimeout
+	if err := write.fit(f.db, f.transactionID, 2); err != nil || write.lease != 4*scan.ReorgFenceWaitTimeout {
+		t.Fatalf("a write sized past the fence wait, cut twice, is leased %s (%v), want its own size", write.lease, err)
+	}
+}
+
 // A claim waiting behind the scanner's reorg fence ends with the run: only a write already claimed outlasts it.
 func TestAClaimEndsWithTheRun(t *testing.T) {
 	f := seedEVMCustomersOn(t, "97")

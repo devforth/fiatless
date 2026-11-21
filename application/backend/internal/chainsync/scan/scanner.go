@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
@@ -29,6 +30,13 @@ const maximumDefaultCleanupTimeout = 5 * time.Second
 // A block's write, or a rewind, gets this per row it writes or orphans when that passes the configured lease, so the
 // densest block a network's gas limit allows commits on any network.
 const rowWriteBudget = time.Millisecond
+
+// A rewind takes back each transaction in 7 to 12 statements of its own: this per transaction covers them on a
+// database about a millisecond away.
+const reversalWriteBudget = 15 * time.Millisecond
+
+// Each write or rewind in a row its lease cut doubles the next one's, up to this, so any slow database is passed.
+const maximumGrownLease = 30 * time.Minute
 
 const MaximumHeadsReuse = time.Second
 
@@ -160,6 +168,9 @@ type Scanner[O any] struct {
 	headsAt time.Time
 
 	prefetch *prefetcher
+
+	// Writes and rewinds in a row their lease cut; this replica's next lease grows with it (writeLease).
+	cuts atomic.Int32
 }
 
 func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer Writer, config Config) (*Scanner[O], error) {
@@ -392,7 +403,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	block.transactions = nil
 
 	// The block is read: its write may outlast the run, inside the lease renewed for it.
-	leased := s.writeLease(rows)
+	leased := s.writeLease(rows, 0)
 	writeCtx, cancelWrite, err := s.writeContext(ctx, lease, leased)
 	if err != nil {
 		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "commit_failed", err)
@@ -413,11 +424,12 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	if err != nil {
 		if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("%w: block %d was read, but its write did not finish inside the scanner's %s lease "+
-				"(database load or lock waits, not the node); the next run writes it again: %w",
-				ErrWriteInterrupted, position, leased, err)
+				"(database load or lock waits, not the node); the next run writes it again under a %s lease: %w",
+				ErrWriteInterrupted, position, leased, s.cutWrite(leased), err)
 		}
 		return Result{}, s.fail(writeCtx, lease, "commit_failed", err)
 	}
+	s.cuts.Store(0)
 	return result, nil
 }
 
@@ -434,9 +446,24 @@ func (s *Scanner[O]) followsParent(ctx context.Context, lease models.ChainSyncCh
 	return s.config.FollowsParent(parent.Metadata, header)
 }
 
-// The configured lease, or longer for a write of more rows than it holds.
-func (s *Scanner[O]) writeLease(rows int) time.Duration {
-	return max(s.config.LeaseDuration, s.config.CleanupTimeout+time.Duration(rows)*rowWriteBudget)
+// The configured lease, or longer for a write of more rows, or a rewind of more transactions, than it holds; doubled
+// for each write or rewind in a row its lease cut, up to maximumGrownLease.
+func (s *Scanner[O]) writeLease(rows, reversals int) time.Duration {
+	sized := max(s.config.LeaseDuration,
+		s.config.CleanupTimeout+time.Duration(rows)*rowWriteBudget+time.Duration(reversals)*reversalWriteBudget)
+	leased := sized
+	for range s.cuts.Load() {
+		leased = min(2*leased, max(sized, maximumGrownLease))
+	}
+	return leased
+}
+
+// Counts a write or rewind its lease cut; returns the lease the next one gets, at most double this one.
+func (s *Scanner[O]) cutWrite(leased time.Duration) time.Duration {
+	if leased < maximumGrownLease {
+		s.cuts.Add(1)
+	}
+	return min(2*leased, max(leased, maximumGrownLease))
 }
 
 // Renews the lease for the block's write and ends the write in time for fail to release it.
@@ -766,17 +793,27 @@ func (s *Scanner[O]) handleReorg(
 		return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, haltReason, errors.New(haltReason))
 	}
 	// Taking back a large posted payment may outlast the run, as a block's write may: it gets the renewed lease, sized
-	// by the events it orphans, counted per block by index whatever the statistics.
-	var orphaned int
+	// by the events it orphans and their effects (the triggers re-sum each), and by the transactions it takes back,
+	// counted per block by index whatever the statistics.
+	var orphaned struct{ Rows, Transactions int }
 	if err := s.db.WithContext(ctx).Raw(`
-		SELECT COALESCE(sum((SELECT count(*) FROM chain_events AS event WHERE event.block_id = block.id)), 0)
+		SELECT COALESCE(sum(counted.rows), 0) AS rows, COALESCE(sum(counted.transactions), 0) AS transactions
 		  FROM chain_blocks AS block
+		 CROSS JOIN LATERAL (
+		       SELECT (SELECT count(*) FROM chain_events AS event WHERE event.block_id = block.id) +
+		              (SELECT count(*) FROM (
+		                   SELECT event.id FROM chain_events AS event WHERE event.block_id = block.id OFFSET 0) AS event
+		                CROSS JOIN LATERAL (
+		                   SELECT 1 FROM chain_effects AS effect WHERE effect.event_id = event.id OFFSET 0) AS effect)
+		                AS rows,
+		              (SELECT count(*) FROM chain_transactions AS transaction
+		                WHERE transaction.inclusion_block_id = block.id) AS transactions) AS counted
 		 WHERE block.blockchain_id = ? AND block.position > ? AND block.position < ? AND block.status = 'canonical'`,
 		s.config.BlockchainID, ancestor.Position, lease.NextPosition).
 		Scan(&orphaned).Error; err != nil {
 		return Result{}, s.fail(ctx, lease, "reorg_rewind_failed", fmt.Errorf("count the events to orphan: %w", err))
 	}
-	leased := s.writeLease(orphaned)
+	leased := s.writeLease(orphaned.Rows, orphaned.Transactions)
 	writeCtx, cancelWrite, err := s.writeContext(ctx, lease, leased)
 	if err != nil {
 		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "reorg_rewind_failed", err)
@@ -788,8 +825,8 @@ func (s *Scanner[O]) handleReorg(
 		if writeCtx.Err() != nil {
 			if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
 				err = fmt.Errorf("%w: the rewind to block %d did not finish inside the scanner's %s lease "+
-					"(database load or lock waits, not the node); the next run rewinds again: %w",
-					ErrWriteInterrupted, ancestor.Position, leased, err)
+					"(database load or lock waits, not the node); the next run rewinds again under a %s lease: %w",
+					ErrWriteInterrupted, ancestor.Position, leased, s.cutWrite(leased), err)
 			}
 			return Result{}, s.fail(writeCtx, lease, "reorg_rewind_failed", err)
 		}
@@ -800,6 +837,7 @@ func (s *Scanner[O]) handleReorg(
 		}
 		return Result{}, s.fail(writeCtx, lease, "reorg_rewind_failed", err)
 	}
+	s.cuts.Store(0)
 	return Result{Outcome: OutcomeRewound, Position: &ancestor.Position, NextPosition: ancestor.Position + 1, ReorgDepth: depth}, nil
 }
 
@@ -972,8 +1010,10 @@ func (s *Scanner[O]) rewind(
 		}
 		confirmedTransactions := make([]uuid.UUID, 0, len(affectedTransactions))
 		affectedTransactionIDs := make([]uuid.UUID, 0, len(affectedTransactions))
+		affected := make([]string, 0, len(affectedTransactions))
 		for _, transaction := range affectedTransactions {
 			affectedTransactionIDs = append(affectedTransactionIDs, transaction.ID)
+			affected = append(affected, transaction.ID.String())
 			if transaction.State == models.ChainTransactionStateConfirmed {
 				confirmedTransactions = append(confirmedTransactions, transaction.ID)
 			}
@@ -987,8 +1027,9 @@ func (s *Scanner[O]) rewind(
 		if err != nil {
 			return fmt.Errorf("read reorg database time: %w", err)
 		}
+		// One array parameter: a list binds one per transaction, and past 65,535 the database refuses the statement.
 		transactionUpdate := tx.Model(&models.ChainTransaction{}).
-			Where("blockchain_id = ? AND id IN ?", s.config.BlockchainID, affectedTransactionIDs).
+			Where("blockchain_id = ? AND id = ANY (?::uuid[])", s.config.BlockchainID, sqlfrag.TextArray(affected)).
 			Updates(map[string]any{
 				"state":              models.ChainTransactionStateReverted,
 				"inclusion_block_id": nil, "inclusion_position": nil, "inclusion_block_hash": nil,

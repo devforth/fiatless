@@ -57,8 +57,8 @@ const clearStatistics = `
 // Twenty settled and twenty pending airdrops of 10,000 transfers to the same 10,000 customers, beside a 1,000,000-
 // transfer history of the asset at a stranger's address: every console list and count over the payment, movement and
 // balance views, and the merchant API's transaction lists, answer inside their waits (the console's 60 s; a merchant
-// API page 100 µs per customer it can name) on statistics from before the airdrops, on none and on fresh ones. Pending
-// airdrops carry no stored verdict.
+// API page 100 µs per customer it can name) on statistics from before the airdrops, on none but one table's, on none and
+// on fresh ones. Pending airdrops carry no stored verdict.
 func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes 2.2 million rows")
@@ -84,11 +84,19 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, state := range []struct{ label, sql string }{
-		{"statistics from before the airdrops", ""}, {"no statistics", clearStatistics}, {"fresh statistics", "ANALYZE"},
+	// Autovacuum's first analyze after a clear takes one table: the movements' or the requests' timed out 143's join.
+	// Fresh statistics come vacuumed, as autovacuum leaves them: unvacuumed, the planner's range probes read rows.
+	for _, state := range []struct{ label, sql, analyze string }{
+		{"statistics from before the airdrops", "", ""},
+		{"no statistics but the movements'", clearStatistics, "wallet_movements"},
+		{"no statistics but the requested assets'", clearStatistics, "deposit_wallet_requested_assets"},
+		{"no statistics", clearStatistics, ""}, {"fresh statistics", "VACUUM ANALYZE", ""},
 	} {
 		if state.sql != "" {
 			mustExec(t, f.db, state.sql)
+		}
+		if state.analyze != "" {
+			mustExec(t, f.db, `ANALYZE `+state.analyze)
 		}
 		listsInsideTheirWaits(t, f, state.label, payment, pending, deposit, customers*airdrops, customers*airdrops,
 			2*airdrops)
@@ -132,7 +140,7 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 	// Statistics from before the airdrops: the customers analyzed, nothing written since.
 	mustExec(t, f.db, `ANALYZE`)
 	for _, table := range []string{"wallets", "deposit_wallets", "deposit_wallet_requested_assets", "chain_effects",
-		"chain_events", "chain_transactions", "own_spend_verdicts", "project_chain_transaction_roles"} {
+		"chain_events", "chain_transactions", "own_spend_verdicts", "project_chain_transaction_roles", "wallet_movements"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	var payment, pending uuid.UUID

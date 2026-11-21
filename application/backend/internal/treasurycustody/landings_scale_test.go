@@ -246,3 +246,127 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 		t.Fatalf("%d landings wait, want %d", waiting, 2*payouts+1)
 	}
 }
+
+// M29-MG3: on statistics taken while the intents held one row, a probe by network and hash is priced through whichever
+// index on the network is shortest. With 64-character hashes, between about 10,000 and 13,000 intents (and again from
+// about 600,000) the (network, signed bytes) index is a level shorter than both the hash index and (network, hash), so
+// that probe reads the network's every intent per landing; at 22,000 all three are the same height and it hides. This
+// size sits inside the window, and checks first that the tie is real there, so a change of key sizes that moves the
+// window fails it loudly.
+func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
+	n := seedTotalsNetwork(t, "tron", "TLandingsProbeTreasury00000000001",
+		[]string{"TLandingsProbeDeposit000000000001"}, "TLandingsProbeStranger0000000001", 1454)
+	db := n.db
+	_, hash := n.signPayout(t, db, n.native)
+	n.land(t, db, hash, 30)
+	testutil.MustExec(t, db, `ANALYZE`)
+	for _, table := range []string{"withdrawals", "signed_transaction_intents", "chain_transactions"} {
+		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	// 9,999 payouts that never land and 1,000 that do: 11,000 intents with the first, inside the window.
+	const never, payouts = 9999, 1000
+	withdraw := func(from, to int) {
+		testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `
+				INSERT INTO withdrawals (
+					id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+					destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
+				SELECT md5('landings-probe-w' || i)::uuid, ?, ?, 1, 'treasury', 1, '1', 'address',
+				       'TTotalsPayoutDestination0000000001', 'normal', 'broadcast', NULL, 'd' || lpad(to_hex(i), 63, '0'),
+				       now(), 'landings-probe'
+				  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
+		})
+	}
+	sign := func(tx *gorm.DB, from, to int) {
+		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents DISABLE TRIGGER signed_transaction_intents_insert_guard`)
+		testutil.MustExec(t, tx, `
+			INSERT INTO signed_transaction_intents (
+				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
+				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, serializer,
+				signer_key_reference, signer_key_version, signed_by, signed_at)
+			SELECT md5('landings-probe-i' || i)::uuid, md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
+			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'test', 'key',
+			       'v1', 'landings-probe', now()
+			  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
+		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard`)
+	}
+	withdraw(100001, 100000+never)
+	withdraw(1, payouts)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		sign(tx, 100001, 100000+never)
+		sign(tx, 1, payouts)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// What a statement read of a table, its triggers included, counted in its own transaction.
+	reads := func(table string, write func(tx *gorm.DB)) (read int64) {
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			count := func() (read int64) {
+				if err := tx.Raw(`
+					SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
+					 WHERE relname = ?`, table).Row().Scan(&read); err != nil {
+					t.Fatal(err)
+				}
+				return read
+			}
+			before := count()
+			write(tx)
+			read = count() - before
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return read
+	}
+	// The premise: the probe the mutant writes, under the function's settings, reads the network's intents here.
+	premise := reads("signed_transaction_intents", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `SET LOCAL enable_seqscan = off`)
+		testutil.MustExec(t, tx, `SET LOCAL jit = off`)
+		var found int64
+		if err := tx.Raw(`
+			SELECT count(*)
+			  FROM (SELECT ?::uuid AS blockchain_id, 'd' || lpad(to_hex(i), 63, '0') AS tx_hash
+			          FROM generate_series(1, 10) AS i) AS landed
+			 CROSS JOIN LATERAL (
+			       SELECT intent.id FROM public.signed_transaction_intents AS intent
+			        WHERE intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash
+			       OFFSET 0) AS intent`, n.network).Row().Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		if found != 10 {
+			t.Fatalf("premise: the probe found %d of 10 intents", found)
+		}
+	})
+	t.Logf("the (network, hash) probe read %d intent rows for 10 landings at %d intents", premise, never+payouts+1)
+	if premise < 10*never {
+		t.Fatalf("premise: at %d intents the (network, hash) probe read %d rows for 10 landings, so this size no longer "+
+			"ties the indexes; pick a size where (network, signed bytes) is a level shorter than the hash index",
+			never+payouts+1, premise)
+	}
+	read := reads("signed_transaction_intents", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO chain_transactions (
+				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
+				effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+				current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
+				confirmed_at, confirmation_calculated_at, scanner_stale)
+			SELECT md5('landings-probe-t' || i)::uuid, ?, 'd' || lpad(to_hex(i), 63, '0'), ?, 20, ?, 'confirmed', true,
+			       ?, ?, 'count', 1, 1, 0, 100, 20, now(), now(), false
+			  FROM generate_series(1, ?::int) AS i`,
+			n.network, n.blocks[20], n.hash(20), n.policyID, n.policyVersion, payouts)
+	})
+	t.Logf("%d landings of signed payouts read %d rows of signed_transaction_intents", payouts, read)
+	if read > 10*payouts {
+		t.Fatalf("%d landings read %d intent rows, past %d: each landing read the network's intents", payouts, read,
+			10*payouts)
+	}
+	var waiting int64
+	if err := db.Raw(`SELECT count(*) FROM unsettled_payout_landings WHERE blockchain_id = ?`, n.network).
+		Row().Scan(&waiting); err != nil {
+		t.Fatal(err)
+	}
+	if waiting != payouts+1 {
+		t.Fatalf("%d landings wait, want %d", waiting, payouts+1)
+	}
+}

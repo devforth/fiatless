@@ -91,7 +91,8 @@ In summary:
   `fiatless_migrate`. A secret written there and named by its `NAME_FILE`
   setting stays out of `docker inspect`, which shows every environment value.
   Each may be empty.
-- **A PostgreSQL 18 database**, the version CI and the testnet run, with
+- **A PostgreSQL 18 database**, the version CI and the testnet run (the
+  migration job refuses an older one, see migration 149), with
   point-in-time recovery and the rest of what
   [backup-restore-and-pitr.md](backup-restore-and-pitr.md#requirements) asks.
   Fiatless ships no backup tooling. If a private CA signed its certificate, as
@@ -515,6 +516,35 @@ and an older image does the same after an image rollback: it can answer `409`
 `idempotency_key_conflict`, or fail the call, when the other call holds the
 same key text. Nothing is created twice: a claim commits with what it created.
 
+Migration 149 (`149_a_payouts_status_change_and_a_customers_payments_read_by_key`)
+replaces `queue_late_work_of_payout`, the trigger function migration 141 runs on
+each payout status change, with one that finds the payout's transactions by
+hash alone and checks the network after: by network and hash, statistics taken
+while the transactions table held a row or two read the network's
+transactions up to the payout's, all of them for one not yet landed. It also
+replaces the `customer_payments` view with one whose settled payments read each
+customer's request of the asset by key: joined, statistics on the movements,
+the requests or the assets alone, as autovacuum's first analyze after a restore
+leaves them, read every request of the asset once per movement, and the
+console's payments search ran past its 60 s at 400,000 movements. It holds a
+lock on the function and the view for milliseconds; a payout status change or
+a console read in flight finishes first. Replicas of the release before it and
+of this one may overlap: the trigger and the view are the database's, and both
+releases read the same queue and the same columns.
+
+It refuses a server older than PostgreSQL 18 before it changes anything:
+`this migration needs PostgreSQL 18 or newer, got <version>` (SQLSTATE
+`0A000`). Its trigger and migration 143's landing triggers find a transaction
+or a sweep's signed transaction by hash alone through an index that leads with
+the network, which only PostgreSQL 18 reads by the hash (a skip scan): on
+PostgreSQL 17 each probe read the whole index, 7.1 s for a block of 300
+transactions at 1,000,000 sweep transactions (2026-11-17). Only the stream is
+wrong, `149` and dirty, and every replica's `/readyz` answers 503 until it is
+set back: set it back to `148` as
+[A refused rollback](#a-refused-rollback) shows (`force 148`), and the release
+before this one runs on as it did. Upgrade the database server to PostgreSQL
+18, then run the job again.
+
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every
 `recovery-` command with the new image: their checks are the image's, not the
@@ -827,9 +857,10 @@ the dirty flag to "unblock" the deploy: it exists because the database is in a
 state no version describes. Read the job output, decide whether the partial
 change is safe, repair forward with a new migration, and keep the applications
 on their previous digests until it is resolved. A down its guard refused is
-the exception ([A refused rollback](#a-refused-rollback)), and so is migration
+the exception ([A refused rollback](#a-refused-rollback)), and so are migration
 123 refusing because its tables stayed in use (`stayed in use for 30 s`, see
-[Deploy](#deploy)): both applied nothing.
+[Deploy](#deploy)) and migration 149 refusing a server older than PostgreSQL
+18 (`needs PostgreSQL 18 or newer`): all three applied nothing.
 
 ## Verifying the contract
 

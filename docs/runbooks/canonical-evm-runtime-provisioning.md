@@ -1251,15 +1251,31 @@ is longer, less the 2 s it keeps to hand the lease back. So the densest block a
 network's gas limit allows commits on any network, one added from the console
 included: a block of 80,000 transfers to tracked addresses got a 162 s lease and
 committed in 17-20 s on a loaded test host (2026-11-16), where the 15 s lease
-cut it on every run before. The error names the lease that block got. A write
-cut there rolls back whole; the next run reads the block and writes it again,
-and nothing is skipped or half-written. The same applies to every family's
-scanner with its own lease (Tron: 90 s), and to a rewind that takes back a
-payment posted in thousands of transfers, whose lease grows the same way with
-the events it orphans: its error says `the rewind to block <N> did not finish
-inside the scanner's <lease> lease`, it is never a halt, and the next run
-rewinds again. A replica that dies mid-write holds the lane until that lease
-runs out.
+cut it on every run before. The error names the lease that block got and the
+one the next run gets. A write cut there rolls back whole; the next run reads
+the block and writes it again under twice the lease, and nothing is skipped or
+half-written. The same applies to every family's scanner with its own lease
+(Tron: 90 s), and to a rewind that takes back a payment posted in thousands of
+transfers. A rewind's lease counts 1 ms for each event it orphans and each of
+their effects, and 15 ms for each transaction it takes back: each one runs 7 to
+12 statements of its own, so a database about a millisecond away is covered.
+Its error says `the rewind to block <N> did not finish inside the scanner's
+<lease> lease`, it is never a halt, and the next run rewinds again under the
+lease the error names. On a test database 0.5 ms away (2026-11-19), 2,000
+transfers to a customer took back in 18 s inside their 42 s lease, where the
+15 s lease counted by events alone cut them on every run, and at 2 ms a
+statement 1,000 were cut once under their 22 s lease and rewound in 38 s under
+the next, 44 s.
+Each write or rewind in a row cut there doubles the next lease, up to 30
+minutes; one that commits returns the scanner to its sized lease. So a
+database farther away, short of CPU or held by a lock passes the block or the
+reorg after a few runs, while deposits wait and payouts and sweeps stay fenced
+(`last_error` reads `reorg_projection_pending`). A cut at 30 minutes repeats:
+find what holds the database with the `pg_locks` query above and end it, or
+give the database the CPU or the network distance the lane needs. Each
+replica doubles its own lease, so with several replicas the lane gets there
+after a few more cuts. A replica that dies mid-write holds the lane until the
+lease it renewed runs out.
 
 A block's events, effects and observations go in a few statements whatever
 their number, so even a block an outsider fills with dust to an address we
@@ -1310,9 +1326,12 @@ rolls back whole: nothing is posted twice or half-posted. The transactions
 behind it do not wait for it. The lane confirms them first and writes the cut
 one again whenever none of them is left, and at the latest after a minute,
 then 2, 4, 8 and at most 16 while its writes keep running out; the error says
-from when. It is never dropped. One that is cut on every run fails the task
-each time nothing younger is waiting, which pages **LaneFailingEveryCycle**,
-and `task_health.last_error` names it.
+from when. Each cut doubles the lease of its next write, up to the 3 minutes
+the scanner waits to fence a reorg (the write holds the checkpoint shared),
+and the error names it (`written again under a 30s lease`), so a database
+slower than the lease passes it after a few cuts. It is never dropped. One that is
+cut on every run fails the task each time nothing younger is waiting, which
+pages **LaneFailingEveryCycle**, and `task_health.last_error` names it.
 
 A payment split into thousands of transfers posts in a few statements. On a
 loaded test database (2026-11-04), 9000 transfers to one customer confirmed in
@@ -1328,9 +1347,9 @@ confirmed in one 1.4 s run, on statistics older than all of them (2026-11-11).
 One transaction of 80,000 transfers confirmed in 16-19 s, and one of 120,000
 was cut on every run (2026-11-16, a loaded test host): only a network with no
 per-transaction gas cap fits that many in one transaction (Ethereum and Base
-cap one at 2^24 gas, about 4,800 transfers). A write that still runs out is
-waiting for the database: follow steps 1 and 2 above. No setting raises the
-lease.
+cap one at 2^24 gas, about 4,800 transfers). A write that still runs out at
+its grown lease is waiting for the database: follow steps 1 and 2 above.
+No setting raises the lease.
 
 Statistics older than such a payment can also plan its confirmation badly. In
 a test whose statistics predated the payment, re-confirming 4000 transfers to
@@ -1342,7 +1361,16 @@ With nothing to confirm, the lane reads its late work: what a write after
 confirmation gave a transaction to post (a sweep link, a naming, a late event,
 a treasury gate, a posting at another address of ours) or to announce (a
 payout that settled or was linked after its transaction confirmed, whose
-`transaction.confirmed` waited for that). Each such write queues its
+`transaction.confirmed` waited for that). It also gets a turn ahead of the
+transactions still confirming once a second, for about half a second of
+reading, and opens a treasury gate that is due once its reading reaches the
+end of the queue (a long queue takes a few turns): each scanner step makes
+every confirming transaction due again, so a stream of them (an outsider's
+dust to a customer address, a busy merchant) would otherwise never leave the
+lane with nothing to confirm. Behind 3,000 confirming transactions and head
+readings every 450 ms, a late credit posted within a second and a gate opened
+within a second (2026-11-19), where before neither did in 60 s behind 400.
+Each such write queues its
 transaction in `late_work_transactions`, and the lane reads only that queue,
 oldest first, in chunks sized to take about half a second; the network's
 history, its payouts included, is never read. Each chunk reads at most 2,048

@@ -263,7 +263,7 @@ func (p *Processor) lateWorkChunk(
 			}
 			claimed = id
 			if budget, ok := write.(*writeBudget); ok {
-				if err := budget.fit(tx, id); err != nil {
+				if err := budget.fit(tx, id, p.writeCuts(id)); err != nil {
 					return err
 				}
 			}

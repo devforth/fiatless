@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/confirmations"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
@@ -49,9 +50,14 @@ const (
 	lastDeferral  = 16 * time.Minute
 )
 
+// Each cut of a transaction's write doubles its next write's lease, up to the scanner's reorg fence wait: the write
+// holds the checkpoint shared, so a grown one never holds a reorg's fence longer than one its effects size.
+const maximumWriteLease = scan.ReorgFenceWaitTimeout
+
 type deferral struct {
 	until time.Time
 	wait  time.Duration
+	cuts  int
 }
 
 // The pending transaction a network's cursor claim took last, and the checkpoint reading it took it at.
@@ -87,6 +93,8 @@ type Processor struct {
 	cursors   map[uuid.UUID]claimCursor
 	// Where each network's walk of the late work queue stopped.
 	lateAfter map[uuid.UUID]lateWorkPosition
+	// When each network's late work last had its turn (lateWorkShare).
+	lateTurn map[uuid.UUID]time.Time
 	// See AnnounceEveryPayout.
 	everyPayout bool
 }
@@ -134,8 +142,16 @@ func (p *Processor) deferWrite(id uuid.UUID, now time.Time) time.Time {
 	deferred := p.deferred[id]
 	deferred.wait = min(max(2*deferred.wait, firstDeferral), lastDeferral)
 	deferred.until = now.Add(deferred.wait)
+	deferred.cuts++
 	p.deferred[id] = deferred
 	return deferred.until
+}
+
+// The writes of the transaction a lease cut since one last finished.
+func (p *Processor) writeCuts(id uuid.UUID) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.deferred[id].cuts
 }
 
 // The network's cursor at this reading; none at another, so claims start from the oldest again.
@@ -167,8 +183,9 @@ func (p *Processor) moveCursor(blockchainID uuid.UUID, at claimReading, transact
 	p.cursors[blockchainID] = claimCursor{createdAt: transaction.CreatedAt, id: transaction.ID, at: at}
 }
 
-// The late claims run only when cursor work finds nothing; they read the queue of what changed (late_work.go).
-// Claims end with the run (ctx); a claimed transaction's write runs on write, which outlasts it by the write lease.
+// The late claims run when cursor work finds nothing, and first once their turn is due (lateWorkShare); they read the
+// queue of what changed (late_work.go). Claims end with the run (ctx); a claimed transaction's write runs on write,
+// which outlasts it by the write lease.
 func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip ...uuid.UUID) error {
 	if p == nil || p.db == nil || blockchainID == uuid.Nil || strings.TrimSpace(checkpointStream) == "" {
 		return errors.New("invalid confirmation processing request")
@@ -184,6 +201,16 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 func (p *Processor) processNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip []uuid.UUID) error {
 	write, cancelWrite := p.writeContext(ctx)
 	defer cancelWrite()
+	// Every head reading makes each pending transaction claimable again, so a stream of them would never leave the
+	// late work its turn: it goes first once due, its walk bounded to about a chunk.
+	if p.lateTurnDue(blockchainID, time.Now()) {
+		walk, cancelWalk := context.WithTimeout(ctx, lateWorkReserve+lateWorkTarget)
+		err := p.late(ctx, walk, write, blockchainID, skip)
+		cancelWalk()
+		if !errors.Is(err, ErrNoTransaction) {
+			return err
+		}
+	}
 	var claimed uuid.UUID
 	err := p.transaction(write, func(tx *gorm.DB) error {
 		run := tx.WithContext(ctx)
@@ -203,7 +230,7 @@ func (p *Processor) processNext(ctx context.Context, blockchainID uuid.UUID, che
 			return err
 		}
 		claimed = transaction.ID
-		if err := write.fit(tx, transaction.ID); err != nil {
+		if err := write.fit(tx, transaction.ID, p.writeCuts(transaction.ID)); err != nil {
 			return err
 		}
 		now, err := dbclock.Wall(tx)
@@ -218,14 +245,47 @@ func (p *Processor) processNext(ctx context.Context, blockchainID uuid.UUID, che
 	if !errors.Is(err, ErrNoTransaction) {
 		return p.decisionError(claimed, write, err)
 	}
-	claimed, err = p.lateWork(ctx, write, blockchainID, skip)
+	return p.late(ctx, ctx, write, blockchainID, skip)
+}
+
+// The late work comes back first once this long has passed since its last turn ended: while pending transactions
+// wait, its turns of about a chunk's time (lateWorkTarget) take at most about a third of the lane.
+const lateWorkShare = time.Second
+
+func (p *Processor) lateTurnDue(blockchainID uuid.UUID, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	last, ok := p.lateTurn[blockchainID]
+	if !ok {
+		// A processor's first second goes to what is pending, as a run did before the late work had a turn.
+		if p.lateTurn == nil {
+			p.lateTurn = map[uuid.UUID]time.Time{}
+		}
+		p.lateTurn[blockchainID] = now
+		return false
+	}
+	return now.Sub(last) >= lateWorkShare
+}
+
+// The late work, then the treasury gate; ErrNoTransaction when neither had anything. walk bounds the late walk alone:
+// a chunk started finishes under write, and the gate runs in ctx.
+func (p *Processor) late(ctx, walk context.Context, write *writeBudget, blockchainID uuid.UUID, skip []uuid.UUID) error {
+	defer func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.lateTurn == nil {
+			p.lateTurn = map[uuid.UUID]time.Time{}
+		}
+		p.lateTurn[blockchainID] = time.Now()
+	}()
+	claimed, err := p.lateWork(walk, write, blockchainID, skip)
 	if errors.Is(err, errLateWorkDeferred) {
 		return ErrNoTransaction
 	}
 	if !errors.Is(err, ErrNoTransaction) {
 		return p.decisionError(claimed, write, err)
 	}
-	// Last, so a catch-up never delays confirmations or late claims.
+	// Last, so a catch-up never delays late claims.
 	opened, err := p.openTreasuryGate(ctx, blockchainID)
 	if err != nil {
 		return err
@@ -336,8 +396,8 @@ func (p *Processor) decisionError(claimed uuid.UUID, write *writeBudget, err err
 		until := p.deferWrite(claimed, time.Now())
 		err = fmt.Errorf("%w: it was claimed, but its write did not finish inside the run and the %s lease after it "+
 			"(database load or lock waits, not the node); younger transactions confirm first, and it is written "+
-			"again once none waits, at the latest from %s UTC: %w", ErrWriteInterrupted, write.lease,
-			until.UTC().Format(time.TimeOnly), err)
+			"again under a %s lease once none waits, at the latest from %s UTC: %w", ErrWriteInterrupted, write.lease,
+			min(2*write.lease, max(write.lease, maximumWriteLease)), until.UTC().Format(time.TimeOnly), err)
 	}
 	return &TransactionError{TransactionID: claimed, Err: err}
 }
@@ -375,8 +435,9 @@ func (p *Processor) writeContext(ctx context.Context) (*writeBudget, context.Can
 	return budget, func() { budget.timer.Stop(); release() }
 }
 
-// Moves the write's end to fit the claimed transaction's effects, as the scanner sizes a block's write by its rows.
-func (w *writeBudget) fit(tx *gorm.DB, transactionID uuid.UUID) error {
+// Moves the write's end to fit the claimed transaction's effects, as the scanner sizes a block's write by its rows,
+// doubled for each earlier write of it a lease cut (cuts).
+func (w *writeBudget) fit(tx *gorm.DB, transactionID uuid.UUID, cuts int) error {
 	if w.timer == nil {
 		return nil
 	}
@@ -388,7 +449,12 @@ func (w *writeBudget) fit(tx *gorm.DB, transactionID uuid.UUID) error {
 		transactionID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("count the claimed transaction's effects: %w", err)
 	}
-	if lease := time.Duration(effects) * effectWriteBudget; lease > w.lease {
+	sized := max(w.lease, time.Duration(effects)*effectWriteBudget)
+	lease := sized
+	for range cuts {
+		lease = min(2*lease, max(sized, maximumWriteLease))
+	}
+	if lease > w.lease {
 		w.lease = lease
 		w.timer.Reset(time.Until(w.deadline.Add(lease)))
 	}

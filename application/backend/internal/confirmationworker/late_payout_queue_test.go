@@ -123,6 +123,86 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 	}
 }
 
+// M29-141: a payout's status move queues its transactions, found by network and hash. On statistics of the one-payout
+// network that probe went through an index that leads with the network and read its transactions up to the match, all
+// of them for a payout whose transaction has not landed (48,622 buffers, 91-349 ms at 1,000,000). By hash alone it
+// reads the payout's own, on statistics from before the payouts, none and fresh ones.
+func TestAPayoutsStatusMoveReadsOnlyItsOwnTransaction(t *testing.T) {
+	const payouts = 6000
+	fixture := settledOutsideTronPayout(t)
+	db := fixture.db
+	mustExec(t, db, `ANALYZE`)
+	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents", "late_work_transactions"}
+	for _, table := range tables {
+		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	cloneSettledPayouts(t, db, fixture, payouts)
+	// The transaction rows one copy's status move reads, its transaction landed or not; rolled back. Only the queueing
+	// trigger fires, as the lifecycle's guards would refuse the move.
+	moved := func(copy int, landed bool) (read int64, queued int64) {
+		t.Helper()
+		rolledBack := errors.New("rolled back")
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			for _, statement := range []string{
+				`ALTER TABLE withdrawals DISABLE TRIGGER USER`,
+				`ALTER TABLE withdrawals ENABLE TRIGGER withdrawals_queue_late_work`,
+				`ALTER TABLE signed_transaction_intents DISABLE TRIGGER USER`,
+			} {
+				if err := tx.Exec(statement).Error; err != nil {
+					return err
+				}
+			}
+			if !landed {
+				if err := tx.Exec(`UPDATE signed_transaction_intents SET tx_hash = 'e' || lpad(to_hex(?::int), 63, '0')
+					WHERE withdrawal_id = md5('late-payout-w' || ?::int)::uuid`, copy, copy).Error; err != nil {
+					return err
+				}
+			}
+			counted := func() (rows int64, err error) {
+				err = tx.Raw(`SELECT seq_tup_read + COALESCE(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables
+					WHERE relid = 'public.chain_transactions'::regclass`).Row().Scan(&rows)
+				return rows, err
+			}
+			before, err := counted()
+			if err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE withdrawals SET status = 'confirming', completed_at = NULL
+				WHERE id = md5('late-payout-w' || ?::int)::uuid`, copy).Error; err != nil {
+				return err
+			}
+			after, err := counted()
+			if err != nil {
+				return err
+			}
+			read = after - before
+			if err := tx.Raw(`SELECT count(*) FROM late_work_transactions WHERE chain_transaction_id = ?`,
+				clonedTransaction(t, db, copy)).Row().Scan(&queued); err != nil {
+				return err
+			}
+			return rolledBack
+		}); !errors.Is(err, rolledBack) {
+			t.Fatalf("move copy %d's status: %v", copy, err)
+		}
+		return read, queued
+	}
+	for _, stats := range []struct{ name, sql string }{
+		{"from before the payouts", `SELECT 1`},
+		{"absent", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
+		             WHERE relnamespace = 'public'::regnamespace AND relname IN ('` + strings.Join(tables, "', '") + `')`},
+		{"fresh", `ANALYZE ` + strings.Join(tables, ", ")},
+	} {
+		mustExec(t, db, stats.sql)
+		for _, landed := range []bool{true, false} {
+			read, queued := moved(payouts-7, landed)
+			if read > 2 || (queued == 1) != landed {
+				t.Fatalf("statistics %s, transaction landed %t: the status move read %d transaction rows and queued "+
+					"%d, want at most its own and it queued only once landed", stats.name, landed, read, queued)
+			}
+		}
+	}
+}
+
 // A chunk of queued payouts reads its own rows, on statistics from before the payouts, none and fresh ones: never the
 // queue again (a lookup of each locked row walked the queue's whole index), no payout through the index of the signed
 // bytes (by network and hash, every payout of the network was read for each), and no announcement probe reads every
