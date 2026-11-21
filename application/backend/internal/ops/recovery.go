@@ -1207,13 +1207,15 @@ func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
 		case network.Streams == 0:
 			blockers = append(blockers, "no scanner reads "+network.Network+", which holds a payout not yet final, so "+
 				"a transfer sent before the restore cannot be listed: configure the network and recreate the api, "+
-				"which runs its scanner (its payouts stay held until the accept)")
+				"which runs its scanner (its payouts stay held until the accept; for a console-added EVM network, "+
+				"first set chains.is_active back to true for its code evm-<chain id>)")
 		case !network.Active:
 			blockers = append(blockers, "the scanner of "+network.Network+" ("+network.Behind+") has not yet read "+
 				network.readWindow()+", and its family is off while a payout there is not yet final, which its lane "+
 				"pays once the family is on, whether the old database paid it or not: run the network until its "+
-				"scanner has read them (a start that runs it turns the family on; its payouts stay held until the "+
-				"accept)")
+				"scanner has read them (a start that runs it turns the family on, except a console-added EVM "+
+				"network's: set chains.is_active back to true for its code evm-<chain id> first, then recreate the api; "+
+				"its payouts stay held until the accept)")
 		default:
 			blockers = append(blockers, "the scanner of "+network.Network+" ("+network.Behind+") has not yet read "+
 				network.readWindow()+", so a transfer sent before the restore may not be listed yet: wait, or fix what "+

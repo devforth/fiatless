@@ -524,6 +524,11 @@ statistics as the schema owner
    now or at the point, and its network holds a payout not yet final, run the
    network until its scanner catches up: configure it and recreate the api,
    which turns the family on; its payouts stay held until the accept. A
+   console-added EVM network has a family of its own (code `evm-<chain id>`)
+   that a start does not turn on: set `chains.is_active` back to `true` for
+   that code first, as
+   [A network nothing runs](production-deploy-and-rollback.md#a-network-nothing-runs)
+   says, then recreate the api. A
    network nothing runs is not read at all: a transfer its old instance sent
    after the point is listed only once it runs again, after the accept, as an
    outside outflow. Retire one only when the old instance shows it sent
