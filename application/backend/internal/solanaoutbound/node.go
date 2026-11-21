@@ -27,13 +27,6 @@ const (
 )
 
 type RPC interface {
-	GetLatestBlockhash(
-		ctx context.Context, commitment solanarpc.CommitmentType,
-	) (*solanarpc.GetLatestBlockhashResult, error)
-	GetBlockHeight(ctx context.Context, commitment solanarpc.CommitmentType) (uint64, error)
-	GetBlockWithOpts(
-		ctx context.Context, slot uint64, opts *solanarpc.GetBlockOpts,
-	) (*solanarpc.GetBlockResult, error)
 	SendEncodedTransaction(ctx context.Context, encoded string) (solana.Signature, error)
 	GetAccountInfoWithOpts(
 		ctx context.Context, account solana.PublicKey, opts *solanarpc.GetAccountInfoOpts,
@@ -61,12 +54,13 @@ const maxRentLamports = 100_000_000
 
 var _ RPC = (*solanarpc.Client)(nil)
 
+// Read from our own scanned blocks, never the node's word: a node that understates the expiry gets a payout signed twice.
 type BlockhashWindow struct {
 	// Base58, case significant.
 	Blockhash string
-	// Past this height no validator accepts the transaction; read in the same call as Blockhash.
+	// The block's height plus 150; the cluster still includes the transaction in the block one past it.
 	LastValidBlockHeight uint64
-	// The blockhash's own height, from the same answer: a second read could reach a backend a block behind.
+	// The height our scanner recorded for the blockhash's block.
 	CurrentHeight uint64
 }
 
@@ -84,54 +78,6 @@ func NewNodeRPC(rpc RPC, commitment solanarpc.CommitmentType) (*NodeRPC, error) 
 		commitment = solanarpc.CommitmentFinalized
 	}
 	return &NodeRPC{rpc: rpc, commitment: commitment}, nil
-}
-
-func (n *NodeRPC) Window(ctx context.Context) (BlockhashWindow, error) {
-	latest, err := n.rpc.GetLatestBlockhash(ctx, n.commitment)
-	if err != nil {
-		return BlockhashWindow{}, err
-	}
-	if latest == nil || latest.Value == nil {
-		return BlockhashWindow{}, errors.New("Solana node returned no blockhash")
-	}
-	// The node answers its own block height plus 150 for the newest blockhash.
-	if latest.Value.LastValidBlockHeight <= maxBlockhashWindow {
-		return BlockhashWindow{}, errors.New(
-			"Solana node returned a blockhash with no expiry height")
-	}
-	return BlockhashWindow{
-		Blockhash:            latest.Value.Blockhash.String(),
-		LastValidBlockHeight: latest.Value.LastValidBlockHeight,
-		CurrentHeight:        latest.Value.LastValidBlockHeight - maxBlockhashWindow,
-	}, nil
-}
-
-func (n *NodeRPC) BlockHeight(ctx context.Context) (uint64, error) {
-	return n.rpc.GetBlockHeight(ctx, n.commitment)
-}
-
-// noBlockRewards keeps the epoch-boundary rewards array out of a height read.
-var noBlockRewards = false
-
-// Admits transactions up to v1 (SIMD-0385), matching the canonical source.
-var versionedTransactions = solanarpc.MaxSupportedTransactionVersion1
-
-// Slots and heights differ (a skipped slot advances only the slot); a blockhash expiry is a height.
-func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error) {
-	block, err := n.rpc.GetBlockWithOpts(ctx, slot, &solanarpc.GetBlockOpts{
-		Encoding:                       solana.EncodingBase64,
-		Commitment:                     n.commitment,
-		TransactionDetails:             solanarpc.TransactionDetailsNone,
-		Rewards:                        &noBlockRewards,
-		MaxSupportedTransactionVersion: &versionedTransactions,
-	})
-	if err != nil {
-		return 0, err
-	}
-	if block == nil || block.BlockHeight == nil {
-		return 0, fmt.Errorf("Solana slot %d reports no block height", slot)
-	}
-	return *block.BlockHeight, nil
 }
 
 // The destination token account exists but cannot receive; retrying cannot fix it.

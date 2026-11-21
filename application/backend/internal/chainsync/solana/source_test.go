@@ -34,8 +34,10 @@ type fakeRPC struct {
 	parentSlot map[uint64]uint64
 }
 
-func (f *fakeRPC) GetSlot(context.Context, solanarpc.CommitmentType) (uint64, error) {
-	return f.slot, nil
+func (f *fakeRPC) GetLatestBlockhash(
+	ctx context.Context, _ solanarpc.CommitmentType,
+) (*solanarpc.GetLatestBlockhashResult, error) {
+	return solanatest.LatestBlockhash(ctx, f.slot, f.GetBlockWithOpts)
 }
 
 func (f *fakeRPC) GetBlocks(
@@ -118,7 +120,7 @@ func testBlock(seed, parentSeed byte) *solanarpc.GetBlockResult {
 
 func testSource(t *testing.T, rpc RPC) *RPCSource {
 	t.Helper()
-	source, err := NewRPCSource(rpc, RPCSourceConfig{HeadLookback: 16})
+	source, err := NewRPCSource(rpc, RPCSourceConfig{})
 	if err != nil {
 		t.Fatalf("new Solana source: %v", err)
 	}
@@ -230,16 +232,41 @@ func TestAnAnswerTooLargeToReadIsNamedNotSkipped(t *testing.T) {
 	}
 }
 
-func TestHeadsWalksBackPastEmptySlots(t *testing.T) {
-	source := testSource(t, &fakeRPC{
+// Counts every call but the head's own.
+type headCountingRPC struct {
+	*fakeRPC
+	other int
+}
+
+func (r *headCountingRPC) GetBlocks(
+	ctx context.Context, start uint64, end *uint64, commitment solanarpc.CommitmentType,
+) (solanarpc.BlocksResult, error) {
+	r.other++
+	return r.fakeRPC.GetBlocks(ctx, start, end, commitment)
+}
+
+func (r *headCountingRPC) GetBlockWithOpts(
+	ctx context.Context, slot uint64, opts *solanarpc.GetBlockOpts,
+) (*solanarpc.GetBlockResult, error) {
+	r.other++
+	return r.fakeRPC.GetBlockWithOpts(ctx, slot, opts)
+}
+
+// D-SOL-1: the head is the latest blockhash's block, one call that spends nothing of a provider's getBlock cap.
+func TestHeadsAreTheLatestBlockhashsBlockInOneCall(t *testing.T) {
+	rpc := &headCountingRPC{fakeRPC: &fakeRPC{
 		slot: 105,
 		blocks: map[uint64]*solanarpc.GetBlockResult{
 			100: testBlock(0x10, 0x0f),
 		},
-	})
+	}}
+	source := testSource(t, rpc)
 	heads, err := source.Heads(context.Background())
 	if err != nil {
 		t.Fatalf("read heads: %v", err)
+	}
+	if rpc.other != 0 {
+		t.Fatalf("the head read made %d getBlock or getBlocks calls, want none", rpc.other)
 	}
 	if heads.Observed.Position != 100 {
 		t.Fatalf("observed head = %d, want the newest slot with a block", heads.Observed.Position)

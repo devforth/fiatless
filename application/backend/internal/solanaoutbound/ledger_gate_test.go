@@ -116,7 +116,7 @@ func TestASolanaPayoutKeepsAnEarlierSendsHoldsUntilItIsProvablyAbsent(t *testing
 		}
 
 		mustExec(t, f.db, `
-			UPDATE chain_blocks SET metadata = metadata || jsonb_build_object('block_height', 100100)
+			UPDATE chain_blocks SET metadata = metadata || jsonb_build_object('block_height', 100101)
 			 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
 			              WHERE blockchain_id = ? AND stream = 'live:solana:canonical:v1')`, f.blockchainID)
 		f.makeClaimable(t)

@@ -189,3 +189,107 @@ func TestABlockCutMidwayIsNeverProvenEmpty(t *testing.T) {
 		t.Fatalf("a block cut midway = %v, want a failed read, never a skipped slot", err)
 	}
 }
+
+// SOL-MAX: transactions are decoded across cores, and still handed over in block order.
+func TestTransactionsDecodedAcrossCoresAreVisitedInBlockOrder(t *testing.T) {
+	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
+	const count = 500
+	observations, err := readStreamed(t, answering(streamedBlock(head, count, func(index int) string {
+		// Some take longer to decode than others, so a pool that handed results over as they finish would reorder.
+		balances := strings.TrimSuffix(strings.Repeat("10000,", 1+index%7*300), ",")
+		return streamedTransaction(solanago.Signature{byte(index), byte(index >> 8), 1}, `{"err":null,"fee":5000,`+
+			`"preBalances":[`+balances+`],"postBalances":[`+balances+`],"preTokenBalances":[],"postTokenBalances":[]}`)
+	}, `,"blockTime":1`)))
+	if err != nil || len(observations) != count {
+		t.Fatalf("read %d of %d transactions: %v", len(observations), count, err)
+	}
+	for index, observation := range observations {
+		if want := (solanago.Signature{byte(index), byte(index >> 8), 1}).String(); observation.Signature != want ||
+			observation.TransactionIndex != uint64(index) {
+			t.Fatalf("visit %d got transaction %d (%s), want %s: the block's order", index,
+				observation.TransactionIndex, observation.Signature, want)
+		}
+	}
+}
+
+// The first refusal in block order is the read's outcome, as a sequential read would end there, and nothing after it
+// is handed over.
+func TestTheFirstRefusalInBlockOrderEndsTheRead(t *testing.T) {
+	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
+	unreadable := solanago.Signature{4}
+	balances := strings.TrimSuffix(strings.Repeat("1,", maxTransactionBytes/2), ",")
+	observations, err := readStreamed(t, answering(streamedBlock(head, 60, func(index int) string {
+		switch index {
+		case 5:
+			return streamedTransaction(unreadable, `{"err":null,"fee":"5000","preBalances":[1],"postBalances":[1]}`)
+		case 50:
+			return streamedTransaction(solanago.Signature{50}, `{"err":null,"fee":5000,"preBalances":[`+balances+
+				`],"postBalances":[1],"preTokenBalances":[],"postTokenBalances":[]}`)
+		}
+		return streamedTransaction(solanago.Signature{byte(index), 1}, plainMeta)
+	}, `,"blockTime":1`)))
+	var named *scan.ReadFailure
+	if !errors.As(err, &named) || named.Reason != TransactionUnreadable || !strings.Contains(err.Error(),
+		unreadable.String()) || len(observations) != 5 {
+		t.Fatalf("a block refused at transaction 5 and too large at 50 = %v after %d visits, want transaction 5's "+
+			"refusal after 5", err, len(observations))
+	}
+}
+
+// CC-50: a panic in the read's own goroutines would end the process; it is the transaction's named refusal instead.
+func TestAPanicInTheReadIsTheTransactionsRefusal(t *testing.T) {
+	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
+	visits := 0
+	_, err := testSource(t, answering(streamedBlock(head, 20, func(index int) string {
+		return streamedTransaction(solanago.Signature{byte(index), 1}, plainMeta)
+	}, `,"blockTime":1`))).Block(context.Background(), 100, func(Observation) error {
+		if visits == 2 {
+			panic("a decoder bug")
+		}
+		visits++
+		return nil
+	})
+	var named *scan.ReadFailure
+	if !errors.As(err, &named) || named.Reason != TransactionUnreadable ||
+		!strings.Contains(err.Error(), "transaction 2: reading it panicked: a decoder bug") || visits != 2 {
+		t.Fatalf("a visit that panics at transaction 2 = %v after %d visits, want %s naming it", err, visits,
+			TransactionUnreadable)
+	}
+}
+
+// A run of whitespace before a transaction is held to the limit on its own, as encoding/json's reader held it: under
+// 1 MiB of it the transaction reads, past 1 MiB the answer is refused by name.
+func TestWhitespaceBeforeATransactionIsHeldToTheLimitOnItsOwn(t *testing.T) {
+	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
+	tiny := streamedTransaction(solanago.Signature{1}, plainMeta)
+	for run, refused := range map[int]bool{maxTransactionBytes - 64: false, maxTransactionBytes + 1: true} {
+		observations, err := readStreamed(t, answering(func() io.Reader {
+			return strings.NewReader(`{"jsonrpc":"2.0","result":{` + head + `"transactions":[` +
+				strings.Repeat(" ", run) + tiny + `],"blockTime":1},"id":1}`)
+		}))
+		var named *scan.ReadFailure
+		tooLarge := errors.As(err, &named) && named.Reason == NodeResponseTooLarge
+		if tooLarge != refused || !refused && len(observations) != 1 {
+			t.Fatalf("a transaction after %d bytes of whitespace = %d transactions, %v; want refused %t", run,
+				len(observations), err, refused)
+		}
+	}
+}
+
+// The jsontext reader takes what encoding/json took: a name given twice and a string that is not UTF-8.
+func TestTheReaderTakesWhatEncodingJSONTook(t *testing.T) {
+	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
+	tiny := streamedTransaction(solanago.Signature{1}, plainMeta)
+	for name, envelope := range map[string]string{
+		"a name given twice": `{"jsonrpc":"2.0","jsonrpc":"2.0","result":{`,
+		"invalid UTF-8":      "{\"jsonrpc\":\"2.\xff0\",\"result\":{",
+	} {
+		observations, err := readStreamed(t, answering(func() io.Reader {
+			return strings.NewReader(envelope + head + `"transactions":[` + tiny + `],"blockTime":1},"id":1}`)
+		}))
+		if err != nil || len(observations) != 1 {
+			t.Fatalf("an answer with %s = %d transactions, %v; want it read as encoding/json read it", name,
+				len(observations), err)
+		}
+	}
+}

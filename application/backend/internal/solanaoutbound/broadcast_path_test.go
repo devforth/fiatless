@@ -14,6 +14,8 @@ type broadcastNode struct {
 	rent  int64
 	trace []string
 	sent  string
+	// Runs inside the dry run: the scanner reads on meanwhile.
+	duringDryRun func()
 }
 
 func (n *broadcastNode) Treasury(context.Context, string) (TreasuryBalance, error) {
@@ -31,13 +33,6 @@ func (n *broadcastNode) DestinationAccountRent(context.Context, string, string) 
 	return n.rent, n.rent > 0, nil
 }
 
-func (n *broadcastNode) Window(context.Context) (BlockhashWindow, error) {
-	n.trace = append(n.trace, "window")
-	return BlockhashWindow{
-		Blockhash: testBlockhash, CurrentHeight: 100_000, LastValidBlockHeight: 100_100,
-	}, nil
-}
-
 func (n *broadcastNode) Send(_ context.Context, encoded string) (SendOutcome, string, error) {
 	n.trace = append(n.trace, "send")
 	n.sent = encoded
@@ -46,19 +41,17 @@ func (n *broadcastNode) Send(_ context.Context, encoded string) (SendOutcome, st
 
 func (n *broadcastNode) Simulate(context.Context, []byte) (any, error) {
 	n.trace = append(n.trace, "simulate")
+	if n.duringDryRun != nil {
+		n.duringDryRun()
+	}
 	return nil, nil
-}
-
-func (n *broadcastNode) BlockHeight(context.Context) (uint64, error) { return 100_000, nil }
-
-func (n *broadcastNode) BlockHeightAt(context.Context, uint64) (uint64, error) {
-	n.trace = append(n.trace, "heightAt")
-	return 100_000, nil
 }
 
 func TestTheSPLWithdrawalPathPricesRentThenTakesABlockhashThenSendsTheRecordedBytes(t *testing.T) {
 	f := newSPLFixture(t)
 	node := &broadcastNode{rent: destinationRentLamports}
+	var newest string
+	node.duringDryRun = func() { newest = f.advanceScanner(t, scannedHeight+1) }
 	worker, err := NewWorker(f.store, node, f.signer, WorkerConfig{
 		Owner: "solana-broadcast", NetworkIDs: []uuid.UUID{f.blockchainID},
 		LeaseDuration: time.Minute, FeeLamports: 5000,
@@ -74,9 +67,13 @@ func TestTheSPLWithdrawalPathPricesRentThenTakesABlockhashThenSendsTheRecordedBy
 
 	// A blockhash lives ~1 minute; taking it before the slow rent lookup or the dry run wastes that window.
 	// The treasury and its token account are read first: the claim's gate needs them.
-	if !slices.Equal(node.trace, []string{"treasury", "tokens", "rent", "simulate", "window", "send"}) {
+	if !slices.Equal(node.trace, []string{"treasury", "tokens", "rent", "simulate", "send"}) {
 		t.Fatalf("the lane called %v, want the treasury and its tokens read, the rent priced and the transfer run "+
-			"dry before the blockhash is taken, and the send last", node.trace)
+			"dry before the send", node.trace)
+	}
+	if got := f.intentScalar(t, "recent_blockhash || '@' || signed_at_block_height"); got !=
+		newest+"@100001" {
+		t.Fatalf("signed under %s, want the block the scanner read during the dry run: %s@100001", got, newest)
 	}
 
 	if got := f.intentScalar(t, "rent_lamports"); got != "2039280" {

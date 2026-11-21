@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	chainruntime "fiatless/internal/chainsync/runtime"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/chainsync/solana"
 	"fiatless/internal/chainsync/solana/runtimeassets"
 	"fiatless/internal/historybackfill"
@@ -59,8 +60,10 @@ func (c Config) shared() chainruntime.Config {
 		ConfirmationsSetting: "SOLANA_CANONICAL_CONFIRMATIONS", MaxReorgDepthSetting: "SOLANA_CANONICAL_MAX_REORG_DEPTH",
 		ScannerPollInterval: time.Second, ScannerDrainTimeout: 45 * time.Second,
 		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 3 * time.Minute,
-		LiveDrainMaxSteps:        250,
-		LivePrefetchDepth:        8,
+		LiveDrainMaxSteps: 250,
+		LivePrefetchDepth: 8,
+		// A head read before every block caps the scanner below devnet's 4.2 slots a second.
+		LiveHeadsReuse:           scan.MaximumHeadsReuse,
 		ConfirmationPollInterval: 2 * time.Second, ConfirmationTimeout: 60 * time.Second,
 		ConfirmationDrainMaxTransactions: 1000,
 		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
@@ -125,7 +128,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 		Name: "solana", Label: "Solana", Namespace: Namespace,
 		References:     []string{MainnetReference, DevnetReference, TestnetReference},
 		NativeDecimals: NativeDecimals, Stream: solana.Stream, Provider: provider,
-		Source: source,
+		Source: source, SlowerThanLease: solana.NodeSlowerThanLease,
 		VerifyIdentity: func(ctx context.Context) error {
 			return VerifyGenesis(ctx, rpc, network.Reference)
 		},

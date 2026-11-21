@@ -23,6 +23,12 @@ func runNodeCheck(t *testing.T, answer func(method string, r *http.Request, w ht
 func runNodeCheckIndented(t *testing.T, indent string,
 	answer func(method string, r *http.Request, w http.ResponseWriter) any, url func(base string) string) (string, error) {
 	t.Helper()
+	return runNodeCheckWith(t, indent, answer, url, "devnet")
+}
+
+func runNodeCheckWith(t *testing.T, indent string, answer func(method string, r *http.Request, w http.ResponseWriter) any,
+	url func(base string) string, args ...string) (string, error) {
+	t.Helper()
 	for _, tool := range []string{"bash", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed: %v", tool, err)
@@ -35,8 +41,10 @@ func runNodeCheckIndented(t *testing.T, indent string,
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		reply := map[string]any{"jsonrpc": "2.0", "id": 1}
 		switch request.Method {
-		case "getSlot":
-			reply["result"] = 300000000
+		case "getLatestBlockhash":
+			reply["result"] = map[string]any{"context": map[string]any{"apiVersion": "3.0.6", "slot": 300000000},
+				"value": map[string]any{"blockhash": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+					"lastValidBlockHeight": 287000150}}
 		case "getGenesisHash":
 			reply["result"] = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 		default:
@@ -55,20 +63,48 @@ func runNodeCheckIndented(t *testing.T, indent string,
 		_ = encoder.Encode(reply)
 	}))
 	t.Cleanup(node.Close)
-	output, err := exec.Command("bash", filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
-		"verify-solana-node.sh"), url(node.URL), "devnet").CombinedOutput()
+	output, err := exec.Command("bash", append([]string{filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
+		"verify-solana-node.sh"), url(node.URL)}, args...)...).CombinedOutput()
 	return string(output), err
 }
 
-// What a node serving the lane answers.
-func servesTheLane(method string, _ *http.Request, _ http.ResponseWriter) any {
-	switch method {
-	case "getBlock":
-		return map[string]any{"blockhash": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", "transactions": []any{}}
-	case "getBlocks":
-		return []any{299999700, 299999701}
+// What a node serving the lane answers: a full archive among them.
+func servesTheLane(method string, r *http.Request, w http.ResponseWriter) any {
+	return servesTheLaneFrom(0)(method, r, w)
+}
+
+// A node serving the lane whose block store starts at first.
+func servesTheLaneFrom(first int) func(string, *http.Request, http.ResponseWriter) any {
+	return func(method string, _ *http.Request, _ http.ResponseWriter) any {
+		switch method {
+		case "getBlock":
+			return map[string]any{"blockhash": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", "transactions": []any{}}
+		case "getBlocks":
+			return []any{299999700, 299999701}
+		case "getFirstAvailableBlock":
+			return first
+		}
+		return []any{}
 	}
-	return []any{}
+}
+
+// D-SOL-2 (PROV-40): a node whose block store starts above the history floor fails every new wallet's history, so the
+// check refuses it naming both slots, and passes it once the floor configured is at or above its first block.
+func TestTheNodeCheckScriptComparesTheFirstAvailableBlockWithTheHistoryFloor(t *testing.T) {
+	pruned := servesTheLaneFrom(523108890)
+	for _, test := range []struct {
+		floor, want string
+		usable      bool
+	}{
+		{"0", "FAIL  SN4 first available block 523108890 is above the history floor 0", false},
+		{"523108889", "FAIL  SN4 first available block 523108890 is above the history floor 523108889", false},
+		{"523108890", "PASS  SN4 first available block 523108890 at or below the history floor 523108890", true},
+	} {
+		text, err := runNodeCheckWith(t, "", pruned, func(url string) string { return url + "/" }, "devnet", test.floor)
+		if !strings.Contains(text, test.want) || (err == nil) != test.usable {
+			t.Fatalf("floor %s: the check read (%v):\n%s\nwant %q", test.floor, err, text, test.want)
+		}
+	}
 }
 
 // scripts/nodes/verify-solana-node.sh prints the endpoint's scheme and host, never its user info, path or query, and

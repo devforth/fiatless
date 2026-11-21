@@ -180,24 +180,29 @@ func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID) ([]due
 	return assets, nil
 }
 
-// A data-less account's rent-exempt minimum, at the value the network has always charged.
+// A data-less account's rent-exempt minimum on mainnet; devnet charged 650,240 on 2026-11-17 (SOL-24).
 const RentExemptMinimumLamports = 890_880
 
-// The rent-exempt minimums the gate reads from the node, at the values the network has always charged.
-var (
-	rentExemptLamports       = big.NewInt(RentExemptMinimumLamports)
-	tokenAccountRentLamports = big.NewInt(2_039_280)
-)
+// What a 165-byte token account's rent cost on mainnet; the figure takes the node's own answer once it has one.
+const tokenAccountRentLamports = 2_039_280
+
+// The rent-exempt minimums the node last answered, read with the treasury before every claim.
+type rentMinimums struct{ account, tokenAccount uint64 }
 
 // A token payout may also pay to create the destination's token account.
 func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
 	if w == nil {
 		return nil
 	}
+	rent := rentMinimums{account: RentExemptMinimumLamports, tokenAccount: tokenAccountRentLamports}
+	if read := w.rent.Load(); read != nil {
+		rent = *read
+	}
 	fee := big.NewInt(w.config.FeeLamports)
 	ceiling := treasurycustody.PayoutCeiling{
-		Fee: fee, TokenFee: new(big.Int).Add(fee, tokenAccountRentLamports), LedgerFee: fee,
-		Floor: new(big.Int).Add(rentExemptLamports, big.NewInt(keptForConsolidation(w.config.FeeLamports))),
+		Fee: fee, TokenFee: new(big.Int).Add(fee, new(big.Int).SetUint64(rent.tokenAccount)), LedgerFee: fee,
+		Floor: new(big.Int).Add(new(big.Int).SetUint64(rent.account),
+			big.NewInt(keptForConsolidation(w.config.FeeLamports))),
 	}
 	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
 	for _, networkID := range w.config.NetworkIDs {

@@ -2,6 +2,7 @@ package evmsweep
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fiatless/internal/testutil"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
 
+	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 )
 
@@ -139,11 +141,21 @@ func TestASolanaLaneRunsTheExitAndAnIdleTickIsNil(t *testing.T) {
 // advanceChain commits the next slot as a canonical block at the given block height and moves the checkpoint to it.
 func (f *solanaSweepFixture) advanceChain(t *testing.T, height uint64) {
 	t.Helper()
+	f.scanBlock(t, "", height)
+}
+
+// The scanner reads its next block, of blockhash (base58; empty, a generated one) at height, as its newest.
+func (f *solanaSweepFixture) scanBlock(t *testing.T, blockhash string, height uint64) {
+	t.Helper()
 	position := f.scalar(t, `
 		SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?
 	`, f.blockchainID, SolanaProfile.CheckpointStream)
 	blockID := uuid.New()
 	blockHash := "0x" + strings.Repeat("5a", 31) + fmt.Sprintf("%02x", position%256)
+	if blockhash != "" {
+		raw := solana.MustHashFromBase58(blockhash)
+		blockHash = "0x" + hex.EncodeToString(raw[:])
+	}
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,

@@ -38,6 +38,8 @@ type Config struct {
 	LiveDrainMaxSteps    int
 	// Zero disables the prefetch.
 	LivePrefetchDepth int
+	// A step below the last observed head reuses it this long (scan.Config.HeadsReuse); zero reads the node every step.
+	LiveHeadsReuse time.Duration
 
 	ConfirmationPollInterval         time.Duration
 	ConfirmationTimeout              time.Duration
@@ -110,6 +112,8 @@ type Spec[O any] struct {
 	// Runs after Seed, which creates the revision on a fresh deployment.
 	LoadAssets func(context.Context) (Assets[O], error)
 	Preflight  scan.ProvisionPreflight
+	// The checkpoint's last_error once a run finishes no block, its read cut at the lease; empty names nothing.
+	SlowerThanLease string
 }
 
 type Bundle[O any] struct {
@@ -194,6 +198,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 		// The confirmation worker owns reorg posting reversal.
 		ReorgProjector:  b.processor,
 		PrefetchDepth:   b.config.LivePrefetchDepth,
+		HeadsReuse:      b.config.LiveHeadsReuse,
 		ReadWithinLease: true,
 	})
 	if err != nil {
@@ -278,7 +283,17 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 			Name:    prefix + "live-" + networkID.String(),
 			Timeout: b.config.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
+				started := time.Now()
 				_, err := scan.Drain(ctx, b.scanner, b.config.LiveDrainMaxSteps)
+				// Cut by its own time, not a shutdown, and not a write: the node did not deliver the block in time.
+				if b.spec.SlowerThanLease != "" && errors.Is(err, scan.ErrStepInterrupted) &&
+					errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(err, scan.ErrWriteInterrupted) {
+					return errors.Join(fmt.Errorf("%s: no block finished inside the live scanner's %s lease, so "+
+						"its node cannot deliver the next block in time; the scanner reads it again every cycle "+
+						"(docs/runbooks/lane-backlog-alerts.md, ScannerBehindHead): %w",
+						b.spec.SlowerThanLease, b.config.ScannerLeaseDuration, err),
+						b.nameSlowerThanLease(ctx, time.Since(started)))
+				}
 				return err
 			},
 		},
@@ -295,6 +310,22 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 		},
 		confirmationworker.CustodyTask(prefix+"custody-evaluation-"+networkID.String(), b.processor, networkID),
 	}
+}
+
+// A cut step marks nothing (scan.Scanner.fail), so the wait is named here; a step that succeeds clears it.
+func (b *Bundle[O]) nameSlowerThanLease(ctx context.Context, run time.Duration) error {
+	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := b.db.WithContext(write).Exec(`
+		UPDATE chain_sync_checkpoints SET last_error = ?, updated_at = CURRENT_TIMESTAMP
+		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND last_error IS DISTINCT FROM ?
+		   AND (last_successful_scan_at IS NULL OR
+		        last_successful_scan_at < CURRENT_TIMESTAMP - ? * INTERVAL '1 microsecond')`,
+		b.spec.SlowerThanLease, b.network.BlockchainID, b.spec.Stream, b.spec.SlowerThanLease,
+		run.Microseconds()).Error; err != nil {
+		return fmt.Errorf("name the slow node on the checkpoint: %w", err)
+	}
+	return nil
 }
 
 // Also enrolls pre-cutover wallets, or every older address would stay 'pending' forever.

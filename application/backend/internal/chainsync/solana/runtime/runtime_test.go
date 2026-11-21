@@ -45,8 +45,10 @@ type fakeRPC struct {
 	blocks  map[uint64]*solanarpc.GetBlockResult
 }
 
-func (f *fakeRPC) GetSlot(context.Context, solanarpc.CommitmentType) (uint64, error) {
-	return f.slot, nil
+func (f *fakeRPC) GetLatestBlockhash(
+	ctx context.Context, _ solanarpc.CommitmentType,
+) (*solanarpc.GetLatestBlockhashResult, error) {
+	return solanatest.LatestBlockhash(ctx, f.slot, f.GetBlockWithOpts)
 }
 
 func (f *fakeRPC) GetGenesisHash(context.Context) (solanago.Hash, error) {

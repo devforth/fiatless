@@ -36,10 +36,16 @@ type agavePool struct {
 	toPruned func(method string, slot uint64) bool
 }
 
-func (p *agavePool) GetSlot(context.Context, solanarpc.CommitmentType) (uint64, error) {
+// From a healthy backend: the pruned one's refusals are getBlock's and getBlocks'.
+func (p *agavePool) GetLatestBlockhash(
+	ctx context.Context, _ solanarpc.CommitmentType,
+) (*solanarpc.GetLatestBlockhashResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.slot, nil
+	return solanatest.LatestBlockhash(ctx, p.slot,
+		func(_ context.Context, slot uint64, _ *solanarpc.GetBlockOpts) (*solanarpc.GetBlockResult, error) {
+			return p.blocks[slot], nil
+		})
 }
 
 func (p *agavePool) GetGenesisHash(context.Context) (solanago.Hash, error) {

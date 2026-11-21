@@ -476,8 +476,10 @@ func (n *solanaForkNode) blockAt(slot uint64) *solanarpc.GetBlockResult {
 	}
 }
 
-func (n *solanaForkNode) GetSlot(context.Context, solanarpc.CommitmentType) (uint64, error) {
-	return n.head, nil
+func (n *solanaForkNode) GetLatestBlockhash(
+	ctx context.Context, _ solanarpc.CommitmentType,
+) (*solanarpc.GetLatestBlockhashResult, error) {
+	return solanatest.LatestBlockhash(ctx, n.head, n.GetBlockWithOpts)
 }
 
 func (n *solanaForkNode) GetGenesisHash(context.Context) (solanago.Hash, error) {

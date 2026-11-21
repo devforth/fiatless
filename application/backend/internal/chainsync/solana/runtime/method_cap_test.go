@@ -59,8 +59,8 @@ func (n *cappedNode) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	switch asked.Method {
 	case "getGenesisHash":
 		result = n.chain.genesis.String()
-	case "getSlot":
-		result = n.chain.slot
+	case "getLatestBlockhash":
+		result, _ = n.chain.GetLatestBlockhash(request.Context(), "")
 	case "getBlocks":
 		end := n.chain.slot
 		if len(asked.Params) > 1 && string(asked.Params[1])[0] != '{' {

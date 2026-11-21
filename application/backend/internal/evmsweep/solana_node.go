@@ -35,9 +35,6 @@ type SolanaSweepRPC interface {
 	TokenAccountRentLamports(ctx context.Context, owner, mint string) (int64, error)
 	// The fee payer's lamports and its rent-exempt minimum.
 	Treasury(ctx context.Context, address string) (solanaoutbound.TreasuryBalance, error)
-	BlockhashWindow(ctx context.Context) (solanaoutbound.BlockhashWindow, error)
-	// Block height, not slot: the only unit a blockhash horizon compares against.
-	BlockHeight(ctx context.Context) (uint64, error)
 }
 
 // Fields, not embedded, so outbound's Send does not leak onto this read-only type.
@@ -181,16 +178,6 @@ func solanaAccountReadError(err error) error {
 		return err
 	}
 	return &SolanaSweepRPCError{cause: err}
-}
-
-func (node *SolanaSweepNode) BlockhashWindow(
-	ctx context.Context,
-) (solanaoutbound.BlockhashWindow, error) {
-	return node.outbound.Window(ctx)
-}
-
-func (node *SolanaSweepNode) BlockHeight(ctx context.Context) (uint64, error) {
-	return node.outbound.BlockHeight(ctx)
 }
 
 // The shape check is not redundant: base58 also decodes the '1'-padded system constants.

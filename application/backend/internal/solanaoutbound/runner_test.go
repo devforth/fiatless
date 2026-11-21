@@ -3,7 +3,6 @@ package solanaoutbound
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -11,10 +10,7 @@ import (
 )
 
 type fakeNode struct {
-	height     uint64
-	heightAt   map[uint64]uint64
-	askedSlots []uint64
-	rentErr    error
+	rentErr error
 }
 
 func (n *fakeNode) Treasury(context.Context, string) (TreasuryBalance, error) {
@@ -24,21 +20,6 @@ func (n *fakeNode) Treasury(context.Context, string) (TreasuryBalance, error) {
 // Funded, as its treasury is.
 func (n *fakeNode) TokenBalance(context.Context, string, string) (uint64, error) {
 	return 1_000_000_000_000, nil
-}
-
-func (n *fakeNode) Window(context.Context) (BlockhashWindow, error) {
-	return BlockhashWindow{}, errors.New("recovery must not take a blockhash")
-}
-
-func (n *fakeNode) BlockHeight(context.Context) (uint64, error) { return n.height, nil }
-
-func (n *fakeNode) BlockHeightAt(_ context.Context, slot uint64) (uint64, error) {
-	n.askedSlots = append(n.askedSlots, slot)
-	height, ok := n.heightAt[slot]
-	if !ok {
-		return 0, fmt.Errorf("no block at slot %d", slot)
-	}
-	return height, nil
 }
 
 func (n *fakeNode) Send(context.Context, string) (SendOutcome, string, error) {
@@ -56,14 +37,12 @@ func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int6
 	return 0, false, errors.New("recovery must not price a token account")
 }
 
-// The horizon is how far ingestion has read, not the cluster head.
-func TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot(t *testing.T) {
+// The horizon is the height our own scanner stored, never a node's figure; the block one past the expiry still counts.
+func TestRecoveryMeasuresItsHorizonAtTheScannersOwnBlock(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
 
-	node := &fakeNode{height: 100_101, heightAt: map[uint64]uint64{watermarkSlot: 100_000}}
-	f.recordIngestedHeight(t, 100_000)
-	worker, err := NewWorker(f.store, node, f.signer, WorkerConfig{
+	worker, err := NewWorker(f.store, &fakeNode{}, f.signer, WorkerConfig{
 		Owner: "recovery", NetworkIDs: []uuid.UUID{f.blockchainID},
 		LeaseDuration: time.Minute, FeeLamports: 5000,
 		RetryDelay: time.Second, ProviderID: "solana-rpc",
@@ -71,20 +50,17 @@ func TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the worker: %v", err)
 	}
-
-	if err := worker.RecoverExpired(context.Background()); err != nil {
-		t.Fatalf("recovery cycle: %v", err)
-	}
-	if len(node.askedSlots) != 1 || node.askedSlots[0] != watermarkSlot {
-		t.Fatalf("asked the node about slots %v, want exactly the watermark %d",
-			node.askedSlots, uint64(watermarkSlot))
-	}
-	if got := f.status(t); got != "signing" {
-		t.Fatalf("withdrawal is %s while ingestion lags, want signing", got)
+	for _, height := range []uint64{100_000, 100_100} {
+		f.recordIngestedHeight(t, height)
+		if err := worker.RecoverExpired(context.Background()); err != nil {
+			t.Fatalf("recovery cycle at height %d: %v", height, err)
+		}
+		if got := f.status(t); got != "signing" {
+			t.Fatalf("withdrawal is %s with the scanner at height %d, want signing until it reads 100101", got, height)
+		}
 	}
 
-	node.heightAt[watermarkSlot] = 100_100
-	f.recordIngestedHeight(t, 100_100)
+	f.recordIngestedHeight(t, 100_101)
 	if err := worker.RecoverExpired(context.Background()); err != nil {
 		t.Fatalf("recovery cycle after ingestion caught up: %v", err)
 	}
@@ -98,8 +74,7 @@ func TestARecoveryCycleAdoptsALandedTransaction(t *testing.T) {
 	prepared := f.held(t, 100_000, 100_100)
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
 
-	node := &fakeNode{height: 100_101, heightAt: map[uint64]uint64{watermarkSlot: 100_100}}
-	worker, err := NewWorker(f.store, node, f.signer, WorkerConfig{
+	worker, err := NewWorker(f.store, &fakeNode{}, f.signer, WorkerConfig{
 		Owner: "recovery", NetworkIDs: []uuid.UUID{f.blockchainID},
 		LeaseDuration: time.Minute, FeeLamports: 5000,
 		RetryDelay: time.Second, ProviderID: "solana-rpc",
@@ -112,9 +87,5 @@ func TestARecoveryCycleAdoptsALandedTransaction(t *testing.T) {
 	}
 	if got := f.status(t); got != "broadcast" {
 		t.Fatalf("withdrawal is %s, want adopted into broadcast", got)
-	}
-	if len(node.askedSlots) != 0 {
-		t.Fatalf("adoption consulted the node about slots %v; the hash is the answer",
-			node.askedSlots)
 	}
 }

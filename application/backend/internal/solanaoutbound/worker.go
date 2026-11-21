@@ -2,13 +2,16 @@ package solanaoutbound
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 
+	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -33,18 +36,62 @@ type IngestionHorizon struct {
 	BlockHeight uint64
 }
 
-// The checkpoint's last block, not next_position - 1: a skipped slot advances next_position without a block.
-func (s *Store) IngestedSlot(ctx context.Context, networkIDs []uuid.UUID) (uint64, error) {
+// Back-pressure, not a fault: it clears once the scanner holds a healthy block with a height.
+var ErrBlockhashUnscanned = errors.New("the Solana scanner holds no healthy block with a height to sign under")
+
+// The scanner's newest block, never the node's blockhash or height: a node that understates the expiry would get
+// the payout signed again while its first transaction can still land.
+func ScannedWindow(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (BlockhashWindow, error) {
+	if db == nil || ctx == nil {
+		return BlockhashWindow{}, ErrInvalidStore
+	}
+	var newest struct {
+		Hash   string `gorm:"column:block_hash"`
+		Height *int64 `gorm:"column:block_height"`
+	}
+	result := db.WithContext(ctx).Raw(`
+		SELECT block.block_hash, (block.metadata->>'block_height')::bigint AS block_height
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN chain_blocks AS block
+		    ON block.id = checkpoint.last_block_id
+		   AND block.blockchain_id = checkpoint.blockchain_id
+		   AND block.status = 'canonical'
+		 WHERE checkpoint.blockchain_id = ?
+		   AND checkpoint.stream = 'live:solana:canonical:v1'
+		   AND checkpoint.scanner_stale IS FALSE
+		   AND checkpoint.halted_at IS NULL
+		   AND checkpoint.last_error IS NULL
+	`, networkID).Scan(&newest)
+	if result.Error != nil {
+		return BlockhashWindow{}, fmt.Errorf("read the Solana scanner's newest block: %w", result.Error)
+	}
+	raw, err := hex.DecodeString(strings.TrimPrefix(newest.Hash, "0x"))
+	if result.RowsAffected != 1 || newest.Height == nil || *newest.Height <= 0 || err != nil || len(raw) != 32 {
+		return BlockhashWindow{}, ErrBlockhashUnscanned
+	}
+	height := uint64(*newest.Height)
+	return BlockhashWindow{
+		Blockhash: solana.HashFromBytes(raw).String(), CurrentHeight: height,
+		LastValidBlockHeight: height + maxBlockhashWindow,
+	}, nil
+}
+
+// The checkpoint's last block, not next_position - 1: a skipped slot advances next_position without a block. Its height
+// is the one the scanner stored, never the node's word.
+func (s *Store) scannedHorizon(ctx context.Context, networkIDs []uuid.UUID) (IngestionHorizon, error) {
 	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
-		return 0, ErrInvalidStore
+		return IngestionHorizon{}, ErrInvalidStore
 	}
 	var watermark struct {
 		Position uint64 `gorm:"column:position"`
+		Height   uint64 `gorm:"column:height"`
 		Streams  int64  `gorm:"column:streams"`
 	}
-	// The count stops other networks' progress from standing in for a missing stream.
+	// The count stops other networks' progress from standing in for a missing stream or height.
 	result := s.db.WithContext(ctx).Raw(`
-		SELECT COALESCE(min(block.position), 0) AS position, count(*) AS streams
+		SELECT COALESCE(min(block.position), 0) AS position,
+		       COALESCE(min((block.metadata->>'block_height')::bigint), 0) AS height,
+		       count(block.metadata->>'block_height') AS streams
 		  FROM chain_sync_checkpoints AS checkpoint
 		  JOIN chain_blocks AS block
 		    ON block.id = checkpoint.last_block_id
@@ -56,12 +103,12 @@ func (s *Store) IngestedSlot(ctx context.Context, networkIDs []uuid.UUID) (uint6
 		   AND checkpoint.halted_at IS NULL
 	`, networkIDs).Scan(&watermark)
 	if result.Error != nil {
-		return 0, fmt.Errorf("read the Solana ingestion watermark: %w", result.Error)
+		return IngestionHorizon{}, fmt.Errorf("read the Solana ingestion watermark: %w", result.Error)
 	}
-	if watermark.Streams != int64(len(networkIDs)) {
-		return 0, ErrStillLive
+	if watermark.Streams != int64(len(networkIDs)) || watermark.Height == 0 {
+		return IngestionHorizon{}, ErrStillLive
 	}
-	return watermark.Position, nil
+	return IngestionHorizon{Slot: watermark.Position, BlockHeight: watermark.Height}, nil
 }
 
 // The lease need not have expired: an ambiguous send leaves it running past the blockhash window.
@@ -176,12 +223,12 @@ func (s *Store) RecoverExpired(
 			          AND signed.protocol = 'solana'
 			   )
 			   -- (3) and ingestion has actually READ every block those hashes
-			   -- could have appeared in. Absence is evidence only about blocks
-			   -- that were read.
+			   -- could have appeared in, the one past the expiry included: the
+			   -- cluster still takes the transaction there.
 			   AND NOT EXISTS (
 			       SELECT 1 FROM solana_transaction_intents AS unread
 			        WHERE unread.withdrawal_id = withdrawal.id
-			          AND unread.last_valid_block_height > ?
+			          AND unread.last_valid_block_height >= ?
 			   )
 			   -- and the watermark that horizon was measured at is still the
 			   -- scanner's own. A reorg rewinds the checkpoint, which un-reads

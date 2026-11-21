@@ -146,6 +146,7 @@ jobs:
           ./internal/chainsync/bitcoin
           ./internal/chainsync/evm
           ./internal/chainsync/scan
+          ./internal/chainsync/solana
           ./internal/chainsync/tron
           ./internal/config
           ./internal/db

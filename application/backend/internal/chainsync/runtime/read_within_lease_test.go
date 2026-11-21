@@ -58,6 +58,14 @@ func composeStub(
 	t *testing.T, source slowSource, drain time.Duration, prefetch int,
 ) (*chainruntime.Bundle[stubObservation], *gorm.DB, uuid.UUID) {
 	t.Helper()
+	return composeLeasedStub(t, source, drain, prefetch, time.Minute, "")
+}
+
+// composeStub's network with its scanner's lease, naming a run cut at it slowerThanLease.
+func composeLeasedStub(
+	t *testing.T, source slowSource, drain time.Duration, prefetch int, lease time.Duration, slowerThanLease string,
+) (*chainruntime.Bundle[stubObservation], *gorm.DB, uuid.UUID) {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	for _, row := range []any{
@@ -81,10 +89,11 @@ func composeStub(
 				Revision: newestActivatedRevision(t, db, blockchainID), Decoder: stubDecoder{},
 			}, nil
 		},
+		SlowerThanLease: slowerThanLease,
 	}, chainruntime.Network{BlockchainID: blockchainID, Reference: stubReference}, chainruntime.Config{
 		Owner: "stub-slow", RequiredConfirmations: 1, MaxReorgDepth: 8,
 		ScannerPollInterval: time.Second, ScannerDrainTimeout: drain,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 5 * time.Minute, LiveDrainMaxSteps: 1,
+		ScannerLeaseDuration: lease, ScannerStaleAfter: 5 * time.Minute, LiveDrainMaxSteps: 1,
 		LivePrefetchDepth:        prefetch,
 		ConfirmationPollInterval: time.Second, ConfirmationTimeout: time.Minute,
 		ConfirmationDrainMaxTransactions: 10, WatchdogPollInterval: time.Minute, WatchdogTimeout: time.Minute,

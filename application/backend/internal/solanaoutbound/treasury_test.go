@@ -41,8 +41,8 @@ type treasuryNode struct {
 	tokens uint64
 	reads  int
 	sent   int
-	// Reads after the claim that the node does not answer.
-	windowErr, rentErr error
+	// A read after the claim that the node does not answer.
+	rentErr error
 	// The dry run's TransactionError, or no answer.
 	dryRun    any
 	dryRunErr error
@@ -61,21 +61,6 @@ func (n *treasuryNode) Treasury(context.Context, string) (TreasuryBalance, error
 
 func (n *treasuryNode) TokenBalance(context.Context, string, string) (uint64, error) {
 	return n.tokens, nil
-}
-
-func (n *treasuryNode) Window(context.Context) (BlockhashWindow, error) {
-	if n.windowErr != nil {
-		return BlockhashWindow{}, n.windowErr
-	}
-	return BlockhashWindow{
-		Blockhash: testBlockhash, CurrentHeight: 100_000, LastValidBlockHeight: 100_100,
-	}, nil
-}
-
-func (n *treasuryNode) BlockHeight(context.Context) (uint64, error) { return 100_000, nil }
-
-func (n *treasuryNode) BlockHeightAt(context.Context, uint64) (uint64, error) {
-	return 100_000, nil
 }
 
 func (n *treasuryNode) Send(context.Context, string) (SendOutcome, string, error) {
@@ -261,19 +246,22 @@ func TestATreasuryTheSolanaNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testin
 func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 	unanswered := errors.New("429 Too Many Requests")
 	for _, test := range []struct {
-		name, code string
-		fixture    func(*testing.T) *fixture
-		node       *treasuryNode
+		name, code, err string
+		fixture         func(*testing.T) *fixture
+		node            *treasuryNode
+		// The scanner's newest block has no height yet: no blockhash of ours to sign under.
+		unscanned bool
 		// An earlier fence's dead intent must not refuse this fence's refund.
 		recovered bool
 	}{
-		{name: "the blockhash", code: "blockhash_unavailable", fixture: newFixture,
-			node: &treasuryNode{treasury: fundedTreasury, windowErr: unanswered}},
-		{name: "the destination token account", code: "destination_token_account_unknown", fixture: newSPLFixture,
-			node: &treasuryNode{treasury: fundedTreasury, rent: destinationRentLamports, tokens: 2_500_000,
-				rentErr: unanswered}},
-		{name: "the blockhash, after a recovered episode", code: "blockhash_unavailable", fixture: newFixture,
-			node: &treasuryNode{treasury: fundedTreasury, windowErr: unanswered}, recovered: true},
+		{name: "the blockhash", code: "blockhash_unavailable", err: ErrBlockhashUnscanned.Error(), fixture: newFixture,
+			node: &treasuryNode{treasury: fundedTreasury}, unscanned: true},
+		{name: "the destination token account", code: "destination_token_account_unknown", err: unanswered.Error(),
+			fixture: newSPLFixture, node: &treasuryNode{treasury: fundedTreasury, rent: destinationRentLamports,
+				tokens: 2_500_000, rentErr: unanswered}},
+		{name: "the blockhash, after a recovered episode", code: "blockhash_unavailable",
+			err: ErrBlockhashUnscanned.Error(), fixture: newFixture, node: &treasuryNode{treasury: fundedTreasury},
+			unscanned: true, recovered: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := test.fixture(t)
@@ -286,12 +274,15 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 				f.makeClaimable(t)
 				attempts = 1
 			}
+			if test.unscanned {
+				f.recordNoHeight(t)
+			}
 			mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count + 1 WHERE id = ?`, f.withdrawalID)
 			f.asRuntime(t, test.node, func(_ *Store, worker *Worker) {
 				for cycle := 0; cycle < 12; cycle++ {
 					if err := worker.ProcessNext(context.Background()); err == nil ||
-						!strings.Contains(err.Error(), "429 Too Many Requests") {
-						t.Fatalf("cycle %d = %v, want the node's error", cycle, err)
+						!strings.Contains(err.Error(), test.err) {
+						t.Fatalf("cycle %d = %v, want %q", cycle, err, test.err)
 					}
 				}
 				if got, want := f.scalar(t, `
@@ -303,7 +294,10 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 					// A retry signs past the first episode's window, which this node's blockhash is not.
 					return
 				}
-				test.node.windowErr, test.node.rentErr = nil, nil
+				test.node.rentErr = nil
+				if test.unscanned {
+					f.recordIngestedHeight(t, scannedHeight)
+				}
 				if err := worker.ProcessNext(context.Background()); err != nil {
 					t.Fatalf("the node answers again: %v", err)
 				}
@@ -366,4 +360,21 @@ func TestThePayoutCeilingIsTheConfiguredFeeAndTheRentFloor(t *testing.T) {
 	if (*Worker)(nil).PayoutCeilings() != nil {
 		t.Fatal("a network without the lane has a ceiling")
 	}
+}
+
+// D-SOL-3 (SOL-24): devnet's minimums fell to 650,240 and 1,488,440; the payable figure takes the node's answer.
+func TestThePayoutCeilingTakesTheRentMinimumsTheNodeLastAnswered(t *testing.T) {
+	f := newFixture(t)
+	treasury := fundedTreasury
+	treasury.RentExemptLamports, treasury.TokenAccountRentLamports = 650_240, 1_488_440
+	f.asRuntime(t, &treasuryNode{treasury: treasury}, func(_ *Store, worker *Worker) {
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("the payout's cycle: %v", err)
+		}
+		ceiling := worker.PayoutCeilings()[f.blockchainID]
+		if ceiling.Floor.String() != "660240" || ceiling.TokenFee.String() != "1493440" {
+			t.Fatalf("floor %s, token fee %s; want the node's 650240 plus a consolidation's fee, and the fee plus "+
+				"its 1488440", ceiling.Floor, ceiling.TokenFee)
+		}
+	})
 }

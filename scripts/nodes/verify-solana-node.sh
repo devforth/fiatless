@@ -18,9 +18,11 @@
 #
 # WHAT IT CHECKS, AND WHY EACH ONE IS HERE
 #
-#   SN1  the endpoint answers getSlot at `finalized`
+#   SN1  the endpoint answers getLatestBlockhash at `finalized`
 #        The scanner reads at finalized and nothing else; SOLANA_CANONICAL_
-#        CONFIRMATIONS=1 is only honest at that commitment.
+#        CONFIRMATIONS=1 is only honest at that commitment. Its head is that
+#        answer's slot and blockhash, one call that spends nothing of a
+#        provider's getBlock cap.
 #
 #   SN2  its genesis hash is the network you meant
 #        chain_runtime_identities is immutable once written. A node serving a
@@ -35,11 +37,11 @@
 #        scanner waits on it as solana_node_history_unavailable. See
 #        skipConfirmLookahead in internal/chainsync/solana/source.go.
 #
-#   SN4  getBlocks accepts a 256-slot span
-#        The head read walks back to the newest slot that actually holds a
-#        block, because the current slot is frequently empty. See
-#        defaultHeadLookback in the same file. THIS is the check a paid
-#        provider's free tier failed, capped at 5.
+#   SN4  getFirstAvailableBlock is at or below SOLANA_HISTORY_FLOOR_SLOT
+#        The history lane refuses a node whose block store starts above the
+#        floor, and every new deposit wallet's history fails with
+#        history_solana_ledger_floor_incomplete. Pass the floor you configure as
+#        the third argument; 0, the setting's default, asks for a full archive.
 #
 #   SN5  getBlock answers as the scanner asks: encoding json, transactionDetails
 #        accounts, maxSupportedTransactionVersion 1
@@ -70,8 +72,9 @@
 #   a provider's billing choice and no requirement here is expressed in them.
 #
 # USAGE
-#   scripts/nodes/verify-solana-node.sh <rpc-url> [expected-network]
+#   scripts/nodes/verify-solana-node.sh <rpc-url> [expected-network] [history-floor-slot]
 #     expected-network: devnet (default) | mainnet | testnet
+#     history-floor-slot: SOLANA_HISTORY_FLOOR_SLOT as configured (default 0)
 #
 # The URL's key is never printed: output names the scheme and host only, and of
 # the node's answers only a JSON-RPC error code, an HTTP status, a slot number or
@@ -79,8 +82,10 @@
 # no redaction of its free text could be trusted.
 set -u
 
-URL="${1:?usage: verify-solana-node.sh <rpc-url> [devnet|mainnet|testnet]}"
+URL="${1:?usage: verify-solana-node.sh <rpc-url> [devnet|mainnet|testnet] [history-floor-slot]}"
 WANT="${2:-devnet}"
+FLOOR="${3:-0}"
+case "$FLOOR" in ''|*[!0-9]*) echo "history-floor-slot '$FLOOR' is not a slot number"; exit 2 ;; esac
 HOST=$(printf '%s' "$URL" | sed -nE \
   's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([A-Za-z0-9.-]+(:[0-9]+)?|\[[0-9A-Fa-f:.]+\](:[0-9]+)?)([/?#].*)?$#\1\3#p')
 HOST=${HOST:-"(not shown: the URL names no scheme and plain host)"}
@@ -148,18 +153,18 @@ echo "expected: $WANT"
 # SN1. Every later check needs HEAD, so this one exits early — but it makes the
 # same rate-versus-capability distinction as the rest, because the first thing
 # a hammered node does is refuse this call.
-call '{"jsonrpc":"2.0","id":1,"method":"getSlot","params":[{"commitment":"finalized"}]}'
-HEAD=$(printf '%s' "$BODY" | grep -oE '"result":[0-9]{6,}' | grep -oE '[0-9]{6,}' | head -1)
-if [ -n "${HEAD:-}" ]; then
-  ok "SN1 getSlot at finalized -> $HEAD"
+call '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash","params":[{"commitment":"finalized"}]}'
+HEAD=$(printf '%s' "$BODY" | grep -oE '"context":\{[^}]*"slot":[0-9]{6,}' | grep -oE '[0-9]{6,}$' | head -1)
+if [ -n "${HEAD:-}" ] && printf '%s' "$BODY" | grep -qE '"blockhash":"[1-9A-HJ-NP-Za-km-z]{32,44}"'; then
+  ok "SN1 getLatestBlockhash at finalized -> slot $HEAD"
 elif [ -n "$RATE" ]; then
-  inconclusive "SN1 getSlot at finalized: node refused for RATE, capability unknown"
+  inconclusive "SN1 getLatestBlockhash at finalized: node refused for RATE, capability unknown"
   echo
   echo "INCONCLUSIVE — the node was refusing for rate before anything could be judged"
   echo "              run it again when the node is idle"
   exit 3
 else
-  bad "SN1 getSlot at finalized: $(why)"
+  bad "SN1 getLatestBlockhash at finalized: $(why)"
   echo
   echo "NOT USABLE — 1 of 6 requirements unmet"
   exit 1
@@ -175,14 +180,18 @@ elif [ -n "$RATE" ]; then inconclusive "SN2 getGenesisHash: node refused for RAT
 elif [ -z "$GEN" ]; then bad "SN2 getGenesisHash: $(why)"
 else bad "SN2 the node serves $serves, not $WANT — the identity row is immutable and would refuse"; fi
 
-# SN3 and SN4: the two spans the scanner requires.
-for span in 64 256; do
-  s=$((HEAD-span-20)); e=$((s+span))
-  call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlocks\",\"params\":[$s,$e,{\"commitment\":\"finalized\"}]}"
-  label=$([ "$span" = 64 ] && echo "SN3 getBlocks over 64 slots (skip proof)" \
-                           || echo "SN4 getBlocks over 256 slots (head lookback)")
-  judge "$label" "$ARRAY"
-done
+# SN3: the span the skip proof requires.
+s=$((HEAD-84)); e=$((s+64))
+call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlocks\",\"params\":[$s,$e,{\"commitment\":\"finalized\"}]}"
+judge "SN3 getBlocks over 64 slots (skip proof)" "$ARRAY"
+
+# SN4: both slots named, the node's and the floor's.
+call '{"jsonrpc":"2.0","id":1,"method":"getFirstAvailableBlock"}'
+FIRST=$(printf '%s' "$BODY" | grep -oE '"result":[0-9]+' | grep -oE '[0-9]+$' | head -1)
+if [ -n "$RATE" ]; then inconclusive "SN4 getFirstAvailableBlock: node refused for RATE, capability unknown — retry when idle"
+elif [ -z "$FIRST" ]; then bad "SN4 getFirstAvailableBlock: $(why)"
+elif [ "$FIRST" -le "$FLOOR" ]; then ok "SN4 first available block $FIRST at or below the history floor $FLOOR"
+else bad "SN4 first available block $FIRST is above the history floor $FLOOR: every new deposit wallet's history would fail; raise SOLANA_HISTORY_FLOOR_SLOT to $FIRST or more, or use a node that keeps blocks from $FLOOR"; fi
 
 # SN5
 call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"json\",\"commitment\":\"finalized\",\"transactionDetails\":\"accounts\",\"maxSupportedTransactionVersion\":1,\"rewards\":false}]}"

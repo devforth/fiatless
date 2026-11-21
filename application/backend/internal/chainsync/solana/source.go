@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"fiatless/internal/chainsync/scan"
@@ -34,13 +37,12 @@ const (
 	NodeAnswerMalformed = "solana_node_answer_malformed"
 	// A transaction the node rendered in a shape this release cannot read; it does not clear by itself.
 	TransactionUnreadable = "solana_transaction_unreadable"
+	// No block finished inside the scanner's lease: the node, or the link to it, cannot deliver the next block in time.
+	NodeSlowerThanLease = "solana_node_slower_than_lease"
 )
 
 // getBlock refuses the whole block if any transaction exceeds this, freezing the chain there.
 var maxSupportedTransactionVersion = solanarpc.MaxSupportedTransactionVersion1
-
-// A stalled cluster errors instead of an unbounded getBlocks range.
-const defaultHeadLookback uint64 = 256
 
 // Agave renders a transaction of 96 accounts (v1's lock limit) in about 70 KB; past this one is no transaction.
 const maxTransactionBytes = 1 << 20
@@ -50,7 +52,10 @@ const maxTransactionBytes = 1 << 20
 const maxBlockTransactions = 200_000
 
 type RPC interface {
-	GetSlot(ctx context.Context, commitment solanarpc.CommitmentType) (uint64, error)
+	// The head: the newest block at the commitment, its slot and its hash, in one call that is not getBlock.
+	GetLatestBlockhash(
+		ctx context.Context, commitment solanarpc.CommitmentType,
+	) (*solanarpc.GetLatestBlockhashResult, error)
 	GetBlocks(
 		ctx context.Context,
 		startSlot uint64,
@@ -82,15 +87,13 @@ type RPCSource struct {
 	rpc            RPC
 	clock          func() time.Time
 	commitment     solanarpc.CommitmentType
-	headLookback   uint64
 	passUnreadable map[string]string
 }
 
 type RPCSourceConfig struct {
 	Clock func() time.Time
 	// Commitment defaults to finalized; `processed` is not legal for getBlock.
-	Commitment   solanarpc.CommitmentType
-	HeadLookback uint64
+	Commitment solanarpc.CommitmentType
 	// Signature to block hash, both 0x-hex: unreadable transactions an operator proved touch no tracked address.
 	PassUnreadable map[string]string
 }
@@ -103,7 +106,6 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		rpc:            rpc,
 		clock:          config.Clock,
 		commitment:     config.Commitment,
-		headLookback:   config.HeadLookback,
 		passUnreadable: config.PassUnreadable,
 	}
 	if source.clock == nil {
@@ -114,9 +116,6 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	}
 	if source.commitment == solanarpc.CommitmentProcessed {
 		return nil, errors.New("Solana getBlock does not support the processed commitment")
-	}
-	if source.headLookback == 0 {
-		source.headLookback = defaultHeadLookback
 	}
 	return source, nil
 }
@@ -143,22 +142,17 @@ func ParsePassUnreadable(value string) (map[string]string, error) {
 	return passed, nil
 }
 
-// getSlot's slot is often empty and a head needs a hash, so walk back to the newest block.
+// A confirmed or finalized bank's latest blockhash is its own block's, so one call names the head's slot and hash; a
+// getBlock here would spend a provider's per-method cap, the scanner's whole block budget.
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
-	tip, err := s.rpc.GetSlot(ctx, s.commitment)
+	latest, err := s.rpc.GetLatestBlockhash(ctx, s.commitment)
 	if err != nil {
-		return scan.Heads{}, fmt.Errorf("read Solana slot: %w", err)
+		return scan.Heads{}, fmt.Errorf("read the Solana head: %w", err)
 	}
-	slot, err := s.newestSlotWithBlock(ctx, tip)
-	if err != nil {
-		return scan.Heads{}, err
+	if latest == nil || latest.Value == nil || latest.Context.Slot == 0 || allZero(latest.Value.Blockhash[:]) {
+		return scan.Heads{}, errors.New("the Solana node answered getLatestBlockhash with no slot or no blockhash")
 	}
-	header, err := s.Header(ctx, slot)
-	if err != nil {
-		return scan.Heads{}, err
-	}
-
-	head := scan.Head{Position: header.Position, Hash: header.Hash}
+	head := scan.Head{Position: latest.Context.Slot, Hash: "0x" + hex.EncodeToString(latest.Value.Blockhash[:])}
 	heads := scan.Heads{Observed: head, ObservedAt: s.clock().UTC()}
 	if s.commitment == solanarpc.CommitmentFinalized {
 		finalized := head
@@ -214,7 +208,7 @@ func (s *RPCSource) streamBlock(
 				return answerError(response)
 			}
 			var err error
-			header, err = s.readAnswer(httpclient.NewJSONStream(response.Body, maxTransactionBytes), position, visit)
+			header, err = s.readAnswer(newAnswerStream(response.Body, maxTransactionBytes), position, visit)
 			return err
 		})
 	return header, err
@@ -236,7 +230,7 @@ func answerError(response *http.Response) error {
 }
 
 func (s *RPCSource) readAnswer(
-	stream *httpclient.JSONStream, position uint64, visit func(Observation) error,
+	stream *answerStream, position uint64, visit func(Observation) error,
 ) (scan.BlockHeader, error) {
 	var header *scan.BlockHeader
 	if err := stream.Open('{'); err != nil {
@@ -294,7 +288,7 @@ func (s *RPCSource) readAnswer(
 
 // The block's fields as Agave orders them: the hash before the transactions, the time after them.
 func (s *RPCSource) readBlock(
-	stream *httpclient.JSONStream, position uint64, visit func(Observation) error,
+	stream *answerStream, position uint64, visit func(Observation) error,
 ) (scan.BlockHeader, error) {
 	var block solanarpc.GetBlockResult
 	count := 0
@@ -317,13 +311,7 @@ func (s *RPCSource) readBlock(
 			}
 			at := blockRef{position: position, blockhash: block.Blockhash,
 				hash: "0x" + hex.EncodeToString(block.Blockhash[:])}
-			return stream.Array(func() error {
-				if count == maxBlockTransactions {
-					return tooLarge(position, fmt.Errorf("more than %d transactions", maxBlockTransactions))
-				}
-				count++
-				return s.readTransaction(stream, at, count-1, visit)
-			})
+			return s.readTransactions(stream, at, &count, visit)
 		}
 		return stream.Skip()
 	})
@@ -380,14 +368,114 @@ type blockRef struct {
 	hash string
 }
 
-func (s *RPCSource) readTransaction(
-	stream *httpclient.JSONStream, at blockRef, index int, visit func(Observation) error,
+// More decoders read the protocol's largest block no faster: 9.1 s at 4, 11.4 s at 8 (round 30 bake-off).
+const maxTransactionDecoders = 4
+
+// Read in order, decoded across cores, handed to visit in order: the protocol's largest block is gigabytes of JSON,
+// and one core decodes it in about half a lease. The first error in block order ends the read.
+func (s *RPCSource) readTransactions(
+	stream *answerStream, at blockRef, count *int, visit func(Observation) error,
 ) error {
+	type decoded struct {
+		observation Observation
+		passed      bool
+		err         error
+	}
+	type job struct {
+		raw   json.RawMessage
+		index int
+		out   chan decoded
+	}
+	workers := max(1, min(runtime.GOMAXPROCS(0), maxTransactionDecoders))
+	jobs := make(chan job, workers)
+	inOrder := make(chan chan decoded, 4*workers)
+	var decoders sync.WaitGroup
+	for range workers {
+		decoders.Go(func() {
+			for next := range jobs {
+				var result decoded
+				result.err = recoverRead(at, next.index, func() (err error) {
+					result.observation, result.passed, err = s.decodeTransaction(next.raw, at, next.index)
+					return err
+				})
+				next.out <- result
+			}
+		})
+	}
+	var failed atomic.Bool
+	visited := make(chan error, 1)
+	go func() {
+		var first error
+		for out := range inOrder {
+			result := <-out
+			switch {
+			case first != nil, result.passed:
+			case result.err != nil:
+				first = result.err
+			default:
+				first = recoverRead(at, int(result.observation.TransactionIndex), func() error {
+					if err := visit(result.observation); err != nil {
+						return settled{err}
+					}
+					return nil
+				})
+			}
+			if first != nil {
+				failed.Store(true)
+			}
+		}
+		visited <- first
+	}()
+	read := stream.Array(func() error {
+		if failed.Load() {
+			return errVisitEnded
+		}
+		if *count == maxBlockTransactions {
+			return tooLarge(at.position, fmt.Errorf("more than %d transactions", maxBlockTransactions))
+		}
+		raw, err := stream.Raw()
+		if err != nil {
+			return err
+		}
+		out := make(chan decoded, 1)
+		inOrder <- out
+		jobs <- job{raw: raw, index: *count, out: out}
+		*count++
+		return nil
+	})
+	close(jobs)
+	close(inOrder)
+	decoders.Wait()
+	// An error earlier in the block wins over the read's: sequentially it would have ended the read first.
+	if first := <-visited; first != nil {
+		return first
+	}
+	return read
+}
+
+// Stops the read once visit refused a transaction; that refusal is what the read returns.
+var errVisitEnded = errors.New("the block's read stopped at a refused transaction")
+
+// A panic in a goroutine passes every recover but its own and ends the process (CC-50): here it is the transaction's
+// refusal.
+func recoverRead(at blockRef, index int, read func() error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = settled{&scan.ReadFailure{Reason: TransactionUnreadable, Err: fmt.Errorf(
+				"Solana slot %d block %s transaction %d: reading it panicked: %v (docs/runbooks/halted-chain-recovery.md, "+
+					"A Solana transaction the scanner cannot read)", at.position, at.blockhash, index, recovered)}}
+		}
+	}()
+	return read()
+}
+
+// passed: an unreadable transaction the operator proved harmless, skipped.
+func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index int) (Observation, bool, error) {
 	var entry renderedEntry
-	decodeErr := stream.Decode(&entry)
+	decodeErr := json.Unmarshal(raw, &entry)
 	var mistyped *json.UnmarshalTypeError
 	if decodeErr != nil && !errors.As(decodeErr, &mistyped) {
-		return decodeErr
+		return Observation{}, false, decodeErr
 	}
 	signature, keys, err := renderedTransaction(entry.Transaction)
 	if err == nil && decodeErr != nil {
@@ -400,21 +488,18 @@ func (s *RPCSource) readTransaction(
 		// Passed only while still unreadable, and only in the block the operator's proof named.
 		passKey, _ := NormalizeSignature(signature)
 		if passed, ok := s.passUnreadable[passKey]; ok && passed == at.hash {
-			return nil
+			return Observation{}, true, nil
 		}
-		return settled{&scan.ReadFailure{Reason: TransactionUnreadable,
+		return Observation{}, false, settled{&scan.ReadFailure{Reason: TransactionUnreadable,
 			Err: fmt.Errorf("Solana slot %d block %s transaction %d %s: %w (docs/runbooks/halted-chain-recovery.md, "+
 				"A Solana transaction the scanner cannot read)", at.position, at.blockhash, index,
 				signatureOrNone(signature), err)}}
 	}
 	observation, err := observationOf(at, uint64(index), signature, keys, entry.Meta)
 	if err != nil {
-		return settled{fmt.Errorf("Solana slot %d transaction %d: %w", at.position, index, err)}
+		return Observation{}, false, settled{fmt.Errorf("Solana slot %d transaction %d: %w", at.position, index, err)}
 	}
-	if err := visit(observation); err != nil {
-		return settled{err}
-	}
-	return nil
+	return observation, false, nil
 }
 
 // Each mint and owner is a key: a base58 string that decodes to 32 bytes is that key's one spelling.
@@ -483,35 +568,6 @@ func signatureOrNone(signature string) string {
 		return "(no readable signature)"
 	}
 	return signature
-}
-
-func (s *RPCSource) newestSlotWithBlock(ctx context.Context, tip uint64) (uint64, error) {
-	start := uint64(0)
-	if tip > s.headLookback {
-		start = tip - s.headLookback
-	}
-	slots, err := s.rpc.GetBlocks(ctx, start, &tip, s.commitment)
-	if err != nil {
-		return 0, fmt.Errorf("list Solana blocks in slots [%d,%d]: %w", start, tip, err)
-	}
-	newest := uint64(0)
-	found := false
-	for _, slot := range slots {
-		// The maximum rather than the last element: a node that violates the
-		// documented ascending order must not walk the head backwards.
-		if slot > tip {
-			return 0, fmt.Errorf(
-				"Solana node listed slot %d beyond the requested tip %d", slot, tip)
-		}
-		if !found || slot > newest {
-			newest, found = slot, true
-		}
-	}
-	if !found {
-		return 0, fmt.Errorf(
-			"Solana produced no block in slots [%d,%d]; the cluster is not advancing", start, tip)
-	}
-	return newest, nil
 }
 
 // Must exceed the longest run of consecutive skips (64 at finalized is a cluster halt); not a knob.

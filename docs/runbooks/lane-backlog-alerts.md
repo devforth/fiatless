@@ -253,7 +253,7 @@ SELECT task_name, state, consecutive_failures,
    `evm_node_trace_failed`,
    `bitcoin_node_response_too_large`, `solana_node_history_unavailable`,
    `solana_node_response_too_large`, `solana_node_answer_malformed`,
-   `tron_node_response_too_large` or
+   `solana_node_slower_than_lease`, `tron_node_response_too_large` or
    `xrpl_node_response_too_large` is a node that cannot serve the next block
    (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
    block it stopped on. On Bitcoin, Solana, Tron and XRPL a block's read may
@@ -362,16 +362,34 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    counted twice: the read ends there and the same block is read again at the
    next cycle. Point `SOLANA_NODE_URL` at another node and recreate the `api` as
    above.
+   `'solana_node_slower_than_lease'`: no block finished inside the Solana
+   scanner's 90 s lease, so the node, or the link to it, cannot deliver the next
+   block in time. The scanner reads the same block again every cycle and never
+   skips it. The largest block the protocol allows is about 5 GB of JSON in the
+   rendering the scanner reads: at 1 Gbit/s that alone takes about 40 s, and a
+   slower link never finishes it. The `api` decodes it on four cores in about
+   20 s, so a host without four free cores can also be the cause. Point
+   `SOLANA_NODE_URL` at a node on the same host or network as the `api` (your
+   own RPC node), give the `api` its cores, recreate the `api` as above, and the
+   stream resumes at the block it stopped on.
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
    Raise it within the provider's limit and recreate the `api` as above;
    section 5A of the same runbook gives the rate each network needs. On Solana
-   a provider's cap per method binds first whatever `SOLANA_RPS` says: each
-   block costs the stream about two `getBlock` calls (its head read and the
-   block), and the public devnet node allows 6 in 10 s, about 0.3 blocks a
-   second, far below the cluster's rate. Past a cap the node answers 429 with a
-   `Retry-After`, which the stream waits out without failing a run; a pause
-   that outlasts the run (45 s) fails it, the checkpoint's `last_error` reading
+   the stream costs one `getBlock` a block and about one `getLatestBlockhash` a
+   second for its head. Mainnet makes about 2.5 blocks a second and devnet about
+   4.2, so `SOLANA_RPS` must stay above about 5.5 on devnet and 3.5 on mainnet,
+   with room to catch up after an outage: against a node answering `getBlock`
+   in 0.3 to 1 s it caught up from 600 blocks behind at about 9 blocks a second
+   with `SOLANA_RPS` 40, and at about 4 under a cap of 6 `getBlock` a second. A
+   provider's cap per method binds whatever `SOLANA_RPS` says: set `SOLANA_RPS`
+   at or below the plan's `getBlock` cap, because past a cap the node answers
+   429 with a `Retry-After` that stops every call until it ends (at 10 under a
+   cap of 6 the stream fell behind devnet; at 6 it kept pace), and the public
+   devnet node allows 6 in 10 s, about 0.6 blocks a second, far below the
+   cluster's rate. The stream
+   waits out a `Retry-After` without failing a run; a pause that outlasts what
+   is left of the run (45 s) fails it, the checkpoint's `last_error` reading
    `read_heads_failed` or `read_block_failed` and `task_health.last_error`
    `the Solana node asked, with a 429's Retry-After, not to be called before
    <time>`, until the pause ends. Point `SOLANA_NODE_URL` at a plan that covers

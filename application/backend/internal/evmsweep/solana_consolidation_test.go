@@ -152,16 +152,6 @@ func (s *stubSolanaNode) Treasury(
 	}, err
 }
 
-func (s *stubSolanaNode) BlockhashWindow(
-	context.Context,
-) (solanaoutbound.BlockhashWindow, error) {
-	return s.window, nil
-}
-
-func (s *stubSolanaNode) BlockHeight(context.Context) (uint64, error) {
-	return s.window.CurrentHeight, nil
-}
-
 var _ SolanaSweepRPC = (*stubSolanaNode)(nil)
 
 type stubSolanaBroadcaster struct {
@@ -961,6 +951,8 @@ func newSolanaSweepFixtureWithPolicies(
 	}
 	fixture.store, fixture.executions, fixture.worker = store, executions, worker
 	fixture.node, fixture.broadcaster, fixture.resolver = node, broadcaster, resolver
+	// A sweep signs under the scanner's newest block, never a node's window: the scanner holds the node's.
+	fixture.scanBlock(t, node.window.Blockhash, node.window.CurrentHeight)
 	return fixture
 }
 

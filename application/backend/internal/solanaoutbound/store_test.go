@@ -2,7 +2,9 @@ package solanaoutbound
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/btcsuite/btcd/address/v2/base58"
+	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
@@ -131,16 +134,20 @@ func newNetworkFixture(t *testing.T) *fixture {
 	return f
 }
 
+// The scanner's newest block is testBlockhash's, at height scannedHeight: what the worker signs under.
+const scannedHeight = 100_000
+
 func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
-	hash := "0x" + strings.Repeat("1", 64)
+	hash := hexBlockhash(testBlockhash)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
-		blockID, f.blockchainID, watermarkSlot, hash)
+			status, finality, metadata, created_at, updated_at
+		) VALUES (?, ?, ?, ?, NULL, now(), 'canonical', 'confirmed',
+			jsonb_build_object('block_height', ?::bigint), now(), now())`,
+		blockID, f.blockchainID, watermarkSlot, hash, scannedHeight)
 	mustExec(t, f.db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id, last_block_hash,
@@ -151,6 +158,36 @@ func (f *fixture) seedCheckpoint(t *testing.T) {
 			now(), clock_timestamp(), false, 0, now(), now())`,
 		uuid.New(), f.blockchainID, watermarkSlot+1, blockID, hash,
 		watermarkSlot, hash)
+}
+
+// Solana rows hold 0x-hex.
+func hexBlockhash(blockhash string) string {
+	raw := solana.MustHashFromBase58(blockhash)
+	return "0x" + hex.EncodeToString(raw[:])
+}
+
+// The scanner reads its next block, at height, and holds it as its newest; returns its blockhash.
+func (f *fixture) advanceScanner(t *testing.T, height uint64) string {
+	t.Helper()
+	digest := sha256.Sum256(fmt.Appendf(nil, "block at height %d", height))
+	blockhash := solana.HashFromBytes(digest[:]).String()
+	blockID, hash := uuid.New(), hexBlockhash(blockhash)
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, metadata, created_at, updated_at
+		) SELECT ?, checkpoint.blockchain_id, checkpoint.next_position, ?, checkpoint.last_block_hash, now(),
+			'canonical', 'confirmed', jsonb_build_object('block_height', ?::bigint), now(), now()
+		    FROM chain_sync_checkpoints AS checkpoint
+		   WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = 'live:solana:canonical:v1'`,
+		blockID, hash, height, f.blockchainID)
+	mustExec(t, f.db, `
+		UPDATE chain_sync_checkpoints
+		   SET observed_position = next_position, observed_hash = ?, next_position = next_position + 1,
+		       last_block_id = ?, last_block_hash = ?, updated_at = now()
+		 WHERE blockchain_id = ? AND stream = 'live:solana:canonical:v1'`,
+		hash, blockID, hash, f.blockchainID)
+	return blockhash
 }
 
 func (f *fixture) ingestion(height uint64) IngestionHorizon {
@@ -376,6 +413,15 @@ func (f *fixture) recordIngestedHeight(t *testing.T, height uint64) {
 		height, f.blockchainID)
 }
 
+// A block from before the source recorded heights: it proves nothing and anchors no signing.
+func (f *fixture) recordNoHeight(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE chain_blocks SET metadata = metadata - 'block_height'
+		 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
+		              WHERE blockchain_id = ? AND stream = 'live:solana:canonical:v1')`, f.blockchainID)
+}
+
 func (f *fixture) status(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID)
@@ -421,8 +467,12 @@ func TestRecoveryRefusesWhileIngestionLagsTheHorizon(t *testing.T) {
 	if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery acted one block short of the horizon: %v", err)
 	}
+	// The cluster still includes it in the block one past lastValidBlockHeight (151 blockhashes back).
+	if err := f.recover(t, 100_101, 100_100); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("recovery acted with the expiry's own block read and the one past it unread: %v", err)
+	}
 
-	if err := f.recover(t, 100_101, 100_100); err != nil {
+	if err := f.recover(t, 100_101, 100_101); err != nil {
 		t.Fatalf("recovery once ingestion passed the horizon: %v", err)
 	}
 	if got := f.status(t); got != "queued" {
@@ -438,7 +488,7 @@ func TestRecoveryRefusesWhenTheScannerIsHalted(t *testing.T) {
 		   SET halted_at = clock_timestamp(), halt_reason = 'node_head_hash_mismatch'
 		 WHERE blockchain_id = ?`, f.blockchainID)
 
-	if _, err := f.store.IngestedSlot(
+	if _, err := f.store.scannedHorizon(
 		context.Background(), []uuid.UUID{f.blockchainID}); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a halted checkpoint yielded a watermark: %v", err)
 	}

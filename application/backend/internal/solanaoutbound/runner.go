@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fiatless/internal/applog"
@@ -21,9 +22,6 @@ import (
 type Node interface {
 	Treasury(ctx context.Context, address string) (TreasuryBalance, error)
 	TokenBalance(ctx context.Context, owner, mint string) (uint64, error)
-	Window(ctx context.Context) (BlockhashWindow, error)
-	BlockHeight(ctx context.Context) (uint64, error)
-	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
 	DestinationAccountRent(ctx context.Context, owner, mint string) (rent int64, missing bool, err error)
 	// The dry run of an unsigned transaction: nil if it would succeed, else Solana's TransactionError.
@@ -44,6 +42,8 @@ type Worker struct {
 	node   Node
 	signer Signer
 	config WorkerConfig
+	// The payable figure's rent minimums, as the node last answered them.
+	rent atomic.Pointer[rentMinimums]
 }
 
 var ErrInvalidWorker = errors.New("invalid Solana outbound worker")
@@ -75,6 +75,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if err != nil {
 		// Unclaimed: a claim spends an attempt, and an unanswered read is not a delivery.
 		return err
+	}
+	if treasury.RentExemptLamports > 0 && treasury.TokenAccountRentLamports > 0 {
+		w.rent.Store(&rentMinimums{account: treasury.RentExemptLamports, tokenAccount: treasury.TokenAccountRentLamports})
 	}
 	if treasury.Tokens, err = w.treasuryTokens(ctx); err != nil {
 		return err
@@ -110,7 +113,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
-	request.Window, err = w.node.Window(ctx)
+	request.Window, err = ScannedWindow(ctx, w.store.db, execution.Lease.BlockchainID)
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("read a Solana blockhash window: %w", err),
@@ -287,15 +290,8 @@ func (w *Worker) recoverSigned(ctx context.Context) error {
 	if !errors.Is(err, ErrStillLive) {
 		return err
 	}
-	// From the node, never stored: a stale height would call a live transaction dead.
-	height, err := w.node.BlockHeight(ctx)
-	if err != nil {
-		return fmt.Errorf("read the Solana block height: %w", err)
-	}
-	if height == 0 {
-		return errors.New("Solana node reported block height zero")
-	}
-	ingested, err := w.ingestionHorizon(ctx)
+	// Our own newest block stands for the cluster's height too: the node's figure would let it call a live send dead.
+	ingested, err := w.store.scannedHorizon(ctx, w.config.NetworkIDs)
 	if errors.Is(err, ErrStillLive) {
 		// No usable watermark yet.
 		return nil
@@ -304,25 +300,11 @@ func (w *Worker) recoverSigned(ctx context.Context) error {
 		return err
 	}
 	err = w.store.RecoverExpired(
-		ctx, w.config.Owner, w.config.NetworkIDs, height, ingested, w.config.RetryDelay)
+		ctx, w.config.Owner, w.config.NetworkIDs, ingested.BlockHeight, ingested, w.config.RetryDelay)
 	if errors.Is(err, ErrStillLive) {
 		return nil
 	}
 	return err
-}
-
-// Slot first, then the node's height at that slot; the other order can overstate the horizon.
-func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error) {
-	slot, err := w.store.IngestedSlot(ctx, w.config.NetworkIDs)
-	if err != nil {
-		return IngestionHorizon{}, err
-	}
-	height, err := w.node.BlockHeightAt(ctx, slot)
-	if err != nil {
-		return IngestionHorizon{}, fmt.Errorf(
-			"read the Solana block height at ingested slot %d: %w", slot, err)
-	}
-	return IngestionHorizon{Slot: slot, BlockHeight: height}, nil
 }
 
 // At once: recovery requeues an unsigned claim only once its lease has expired.

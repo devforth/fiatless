@@ -74,9 +74,10 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 		if err != nil {
 			return nil, normalizeExecutionError(err)
 		}
-		window, err = network.node.BlockhashWindow(ctx)
+		// Our scanner's newest block, never the node's expiry: back-pressure until it holds one.
+		window, err = solanaoutbound.ScannedWindow(ctx, s.db, lease.BlockchainID)
 		if err != nil {
-			return nil, normalizeExecutionError(err)
+			return nil, normalizeExecutionError(fmt.Errorf("%w: %w", ErrCheckpointUnavailable, err))
 		}
 		if err := validSolanaBlockhashWindow(window); err != nil {
 			return nil, err

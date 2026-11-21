@@ -183,8 +183,8 @@ func TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing
 		 WHERE id = ? AND status = 'broadcast'`, f.withdrawalID).Error
 	assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
 
-	// Ingestion has read the last block the transaction could have been in.
-	if err := f.recover(t, 100_101, 100_100); err != nil {
+	// Ingestion has read the last block the transaction could have been in: one past lastValidBlockHeight.
+	if err := f.recover(t, 100_101, 100_101); err != nil {
 		t.Fatalf("recover a dropped send once its absence was provable: %v", err)
 	}
 	if got := f.scalar(t, `
@@ -217,7 +217,7 @@ func TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
 		       progress_percent = 0, updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND tx_hash = ?`, f.blockchainID, prepared.TxHash)
 
-	if err := f.recover(t, 100_101, 100_100); err != nil {
+	if err := f.recover(t, 100_101, 100_101); err != nil {
 		t.Fatalf("recover a reorged-out send after its window closed: %v", err)
 	}
 	if got := f.status(t); got != "queued" {
