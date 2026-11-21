@@ -838,6 +838,20 @@ claims payouts while payout sends are held: release the hold
 (`release-payout-sends`) before you roll back, or expect the older replicas to
 send.
 
+One from before migration 145 proves a Solana send absent through the schema's
+function, so it too signs a dropped payout again, or fails it, only once the
+scanner has read 33 blocks past its expiry; but it signs under the blockhash
+and expiry its node names and stores the node's block heights unchecked, so
+where Solana payouts or sweeps run, roll every replica back together
+(migrations 145 and 146 under Deploy). One from before migration 148 looks an
+idempotency key up by its text alone: the same key text sent to `createWallet`
+and `createWithdrawal` can answer `409` `idempotency_key_conflict` or fail the
+call, and nothing is created twice. One from before migration 149 runs on the
+new payout trigger and `customer_payments` view, which keep their columns and
+their queue. A console from before migration 150 does not read the held
+tokens' hold rows: it shows no waiting line for a held Tron token's other
+queued payouts.
+
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its
 start log reports as created in the Roles editor (see Deploy).
