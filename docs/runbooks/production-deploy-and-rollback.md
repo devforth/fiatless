@@ -501,6 +501,20 @@ release before it and of this one may overlap, but an older replica's payout
 lanes do not read the hold: hold payout sends only once every replica runs
 this release.
 
+Migration 148 (`148_an_idempotency_key_is_unique_per_call`) rebuilds
+`uq_idempotency_keys_key` over the key and its call, so `createWallet` and
+`createWithdrawal` keep separate keys, in one statement. Until it commits,
+wallet and payout creation wait: on a test server 1.2 s at 2,000,000 keys (on
+disk) and 0.3 s at 400,000 (in memory); `SELECT count(*) FROM
+idempotency_keys;` gives the count. It sets no `lock_timeout`, so it first
+waits out every open transaction on the keys. A job stopped before it commits
+applies nothing: only the stream is wrong, `148` and dirty: set it back to
+`147` as [A refused rollback](#a-refused-rollback) shows (`force 147`) and run
+the job again. Replicas of the release before it and of this one may overlap,
+and an older image does the same after an image rollback: it can answer `409`
+`idempotency_key_conflict`, or fail the call, when the other call holds the
+same key text. Nothing is created twice: a claim commits with what it created.
+
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every
 `recovery-` command with the new image: their checks are the image's, not the

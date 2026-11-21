@@ -53,7 +53,7 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"createWithdrawal":   {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
 	"getWithdrawal":      {responses: map[string]any{"200": withdrawalResponse{}}},
 	"registerWebhookEndpoint": {request: registerWebhookEndpointRequest{}, responses: map[string]any{
-		"200": webhookEndpointWithSecretResponse{}, "201": webhookEndpointWithSecretResponse{},
+		"200": webhookEndpointResponse{}, "201": webhookEndpointWithSecretResponse{},
 	}},
 	"listWebhookEndpoints":        {responses: map[string]any{"200": pageEnvelope[webhookEndpointResponse]{}}},
 	"disableWebhookEndpoint":      {request: disableWebhookEndpointRequest{}, responses: map[string]any{"200": webhookEndpointResponse{}}},

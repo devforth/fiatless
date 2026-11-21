@@ -44,6 +44,7 @@ func buildWebhookDeliveryTask(
 	transport.MaxIdleConnsPerHost = webhooks.EndpointConcurrency * 20
 	// Without a cap, a dial whose request an idle connection served first joins the pool, past the deliveries in flight.
 	transport.MaxConnsPerHost = webhooks.EndpointConcurrency * 20
+	transport.MaxResponseHeaderBytes = webhooks.MaxResponseHeaderBytes
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   config.WebhookRequestTimeout,

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"syscall"
 )
 
 var (
@@ -41,8 +42,7 @@ func NewRestrictedTransportWithOptions(options RestrictedTransportOptions) *http
 	}
 	dialContext := options.DialContext
 	if dialContext == nil {
-		dialer := &net.Dialer{}
-		dialContext = dialer.DialContext
+		dialContext = restrictedDialer(options.AllowPrivate).DialContext
 	}
 
 	transport := NewTransport()
@@ -103,6 +103,23 @@ func restrictedDialContext(
 	}
 }
 
+// Checks the address connect() is given, after any resolution: no DNS answer between the check and the dial counts.
+func restrictedDialer(allowPrivate bool) *net.Dialer {
+	if allowPrivate {
+		return &net.Dialer{}
+	}
+	return &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return ErrNoResolvedAddress
+		}
+		if ip := net.ParseIP(host); ip == nil || !isPublicEndpointIP(ip) {
+			return ErrNonPublicAddress
+		}
+		return nil
+	}}
+}
+
 func resolveEndpoint(ctx context.Context, resolver IPResolver, host string) ([]net.IPAddr, error) {
 	if literal := net.ParseIP(host); literal != nil {
 		return []net.IPAddr{{IP: literal}}, nil
@@ -138,6 +155,10 @@ func isPublicEndpointIP(ip net.IP) bool {
 		return false
 	}
 	address = address.Unmap()
+	// netip calls ::/96, ::ffff:0:0/96 and fec0::/10 global unicast; IANA's global unicast is 2000::/3 alone.
+	if address.Is6() && !ipv6GlobalUnicast.Contains(address) {
+		return false
+	}
 	if !address.IsValid() || !address.IsGlobalUnicast() || address.IsPrivate() ||
 		address.IsLoopback() || address.IsLinkLocalUnicast() || address.IsMulticast() ||
 		address.IsUnspecified() {
@@ -150,6 +171,8 @@ func isPublicEndpointIP(ip net.IP) bool {
 	}
 	return true
 }
+
+var ipv6GlobalUnicast = netip.MustParsePrefix("2000::/3")
 
 // IANA special-purpose ranges netip's predicates miss; IPv4-mapped addresses are unmapped first.
 var specialUsePrefixes = []netip.Prefix{

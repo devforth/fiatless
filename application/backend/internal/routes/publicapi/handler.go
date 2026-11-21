@@ -45,8 +45,8 @@ type Store interface {
 	GetWithdrawal(context.Context, uuid.UUID) (*repositories.WithdrawalRecord, error)
 	RegisterWebhookEndpoint(context.Context, repositories.RegisterWebhookEndpointParams) (repositories.WebhookEndpointRecord, bool, error)
 	ListWebhookEndpoints(context.Context, repositories.WebhookEndpointListQuery) ([]repositories.WebhookEndpointRecord, error)
-	DisableWebhookEndpoint(context.Context, uuid.UUID, string) (repositories.WebhookEndpointRecord, error)
-	RotateWebhookEndpointSecret(context.Context, uuid.UUID) (repositories.WebhookEndpointRecord, error)
+	DisableWebhookEndpoint(context.Context, uuid.UUID, string, string) (repositories.WebhookEndpointRecord, error)
+	RotateWebhookEndpointSecret(context.Context, uuid.UUID, string) (repositories.WebhookEndpointRecord, error)
 	ListWebhookDeliveries(context.Context, repositories.WebhookDeliveryListQuery) ([]repositories.WebhookDeliveryRecord, error)
 	ReplayWebhookDelivery(context.Context, uuid.UUID, string) (repositories.WebhookDeliveryRecord, bool, error)
 }

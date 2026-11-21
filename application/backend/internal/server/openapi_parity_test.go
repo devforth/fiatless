@@ -254,6 +254,7 @@ func (s *registeringStore) RegisterWebhookEndpoint(
 }
 
 // The quickstart registers its endpoint with these blocks; the runner checks the 201 and 200 bodies against the spec.
+// Only the 201 carries the secret.
 func TestTheRunnerAcceptsARegisteredEndpoint(t *testing.T) {
 	digest := sha256.Sum256([]byte(docsExampleKey))
 	keys := fmt.Sprintf(`[{"id":"docs","sha256":"%s","scopes":["webhooks:manage"]}]`, hex.EncodeToString(digest[:]))
@@ -285,12 +286,12 @@ JSON
   "disabled_reason_code": null,
   "transaction_detected": true,
   "created_at": "2026-09-24T09:00:01Z",
-  "updated_at": "2026-09-24T09:00:01Z",
-  "secret": "whsec_…"
+  "updated_at": "2026-09-24T09:00:01Z"%s
 }
 ~~~
 `
-	page := "# Register\n\n" + fmt.Sprintf(block, http.StatusCreated) + "\n" + fmt.Sprintf(block, http.StatusOK)
+	page := "# Register\n\n" + fmt.Sprintf(block, http.StatusCreated, `,
+  "secret": "whsec_…"`) + "\n" + fmt.Sprintf(block, http.StatusOK, "")
 	examples, err := parseDocsExamples("register.md", page)
 	if err != nil || len(examples) != 2 {
 		t.Fatalf("parse the page: %d examples, err %v", len(examples), err)

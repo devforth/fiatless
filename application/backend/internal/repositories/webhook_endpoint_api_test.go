@@ -98,7 +98,7 @@ func TestWebhookEndpointAPILifecycle(t *testing.T) {
 
 	status, replayed := webhookAPICall(t, router, http.MethodPost, "/api/v1/webhook-endpoints",
 		`{"url":"https://merchant.example.com/hooks/fiatless","description":"primary"}`)
-	if status != http.StatusOK || replayed["id"] != endpointID || replayed["secret"] != secret {
+	if _, leaked := replayed["secret"]; status != http.StatusOK || replayed["id"] != endpointID || leaked {
 		t.Fatalf("re-registration status = %d body = %#v", status, replayed)
 	}
 

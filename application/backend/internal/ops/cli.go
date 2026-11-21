@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -411,6 +414,47 @@ type TokenReaders func(ctx context.Context, blockchainID uuid.UUID) (reader toke
 
 // Returns flag.ErrHelp for a usage request, so main can exit 0.
 func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
+	// Node and merchant text reaches the operator's terminal through both: escape what would drive it.
+	if err := run(ctx, db, readers, terminalSafeWriter{output}, args); err != nil {
+		return terminalSafeError{err}
+	}
+	return nil
+}
+
+type terminalSafeWriter struct{ io.Writer }
+
+func (w terminalSafeWriter) Write(text []byte) (int, error) {
+	if _, err := io.WriteString(w.Writer, terminalSafe(string(text))); err != nil {
+		return 0, err
+	}
+	return len(text), nil
+}
+
+type terminalSafeError struct{ error }
+
+func (e terminalSafeError) Error() string { return terminalSafe(e.error.Error()) }
+
+func (e terminalSafeError) Unwrap() error { return e.error }
+
+// Escapes control and bidirectional formatting characters but newline and tab, and bytes that are not UTF-8.
+func terminalSafe(text string) string {
+	var safe strings.Builder
+	for index := 0; index < len(text); {
+		r, size := utf8.DecodeRuneInString(text[index:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&safe, `\x%02x`, text[index])
+		case r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)):
+			safe.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+		default:
+			safe.WriteString(text[index : index+size])
+		}
+		index += size
+	}
+	return safe.String()
+}
+
+func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
 	if len(args) == 0 {
 		fmt.Fprint(output, Usage)
 		return flag.ErrHelp

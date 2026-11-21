@@ -163,14 +163,14 @@ func (s *fakePublicAPIStore) ListWebhookEndpoints(_ context.Context, query repos
 	return s.webhookEndpoints, s.err
 }
 
-func (s *fakePublicAPIStore) DisableWebhookEndpoint(_ context.Context, id uuid.UUID, reasonCode string) (repositories.WebhookEndpointRecord, error) {
+func (s *fakePublicAPIStore) DisableWebhookEndpoint(_ context.Context, id uuid.UUID, reasonCode, _ string) (repositories.WebhookEndpointRecord, error) {
 	s.record("DisableWebhookEndpoint")
 	s.webhookIDs = append(s.webhookIDs, id)
 	s.webhookReasonCodes = append(s.webhookReasonCodes, reasonCode)
 	return s.webhookEndpoint, s.err
 }
 
-func (s *fakePublicAPIStore) RotateWebhookEndpointSecret(_ context.Context, id uuid.UUID) (repositories.WebhookEndpointRecord, error) {
+func (s *fakePublicAPIStore) RotateWebhookEndpointSecret(_ context.Context, id uuid.UUID, _ string) (repositories.WebhookEndpointRecord, error) {
 	s.record("RotateWebhookEndpointSecret")
 	s.webhookIDs = append(s.webhookIDs, id)
 	return s.webhookEndpoint, s.err

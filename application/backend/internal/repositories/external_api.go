@@ -1393,7 +1393,7 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, cla
 		if err := createOutboxEvent(tx, "wallet.allocation.requested", "deposit_wallet", resourceID, payload, now); err != nil {
 			return err
 		}
-		return completeClaim(tx, claim.Key, "deposit_wallet", response)
+		return completeClaim(tx, claim, "deposit_wallet", response)
 	})
 	return response, err
 }
@@ -1519,7 +1519,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 		// No event here: the withdrawals outbox trigger emits `withdrawal.queued` in this transaction.
-		return completeClaim(tx, claim.Key, "withdrawal", response)
+		return completeClaim(tx, claim, "withdrawal", response)
 	})
 	return response, err
 }
@@ -1913,8 +1913,9 @@ func createProcessingClaim(tx *gorm.DB, claim IdempotencyClaim) error {
 	}).Error
 }
 
+// A key is one call's: a key holding another call's scope cannot take it first and refuse this call.
 func loadIdempotency(tx *gorm.DB, claim IdempotencyClaim, lock bool) (StoredCommandResponse, bool, error) {
-	query := tx.Where("idempotency_key = ?", claim.Key)
+	query := tx.Where("idempotency_key = ? AND operation = ?", claim.Key, claim.Operation)
 	if lock {
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
@@ -1936,7 +1937,7 @@ func loadIdempotency(tx *gorm.DB, claim IdempotencyClaim, lock bool) (StoredComm
 			return StoredCommandResponse{}, false, nil
 		}
 	}
-	if row.Operation != claim.Operation || !bytes.Equal(row.RequestHash, claim.RequestHash[:]) {
+	if !bytes.Equal(row.RequestHash, claim.RequestHash[:]) {
 		return StoredCommandResponse{}, true, ErrIdempotencyConflict
 	}
 	if row.Status == models.IdempotencyStatusProcessing {
@@ -1958,14 +1959,15 @@ func loadIdempotency(tx *gorm.DB, claim IdempotencyClaim, lock bool) (StoredComm
 	}, true, nil
 }
 
-func completeClaim(tx *gorm.DB, key, resourceType string, response StoredCommandResponse) error {
+func completeClaim(tx *gorm.DB, claim IdempotencyClaim, resourceType string, response StoredCommandResponse) error {
 	headers, err := json.Marshal(response.Headers)
 	if err != nil {
 		return err
 	}
 	status := response.StatusCode
 	result := tx.Model(&models.IdempotencyKey{}).
-		Where("idempotency_key = ? AND status = ?", key, models.IdempotencyStatusProcessing).
+		Where("idempotency_key = ? AND operation = ? AND status = ?",
+			claim.Key, claim.Operation, models.IdempotencyStatusProcessing).
 		Updates(map[string]any{
 			"status":           models.IdempotencyStatusCompleted,
 			"resource_type":    resourceType,

@@ -25,6 +25,9 @@ const (
 	// Response bodies are drained, never stored or logged.
 	maxDrainedResponse = 4 << 10
 
+	// Unset, Go holds a response header whole up to 10 MiB, whatever the body cap; HTTP/2 takes it too.
+	MaxResponseHeaderBytes = 64 << 10
+
 	fanOutBatchSize = 100
 
 	// Deliveries in flight at once to one endpoint from one replica. The schema's quota of 20 active endpoints

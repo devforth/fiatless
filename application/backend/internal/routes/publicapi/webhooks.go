@@ -52,7 +52,7 @@ func toWebhookEndpointResponse(record repositories.WebhookEndpointRecord) webhoo
 	}
 }
 
-// Re-registering a URL returns the existing endpoint and its secret, so a lost response is recoverable.
+// Re-registering a URL returns the endpoint without its secret: any manage key could read it so, unrecorded.
 func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {
@@ -75,15 +75,14 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	if !created {
+		return writeJSON(w, http.StatusOK, toWebhookEndpointResponse(record))
+	}
 	response, err := h.withDerivedSecret(record)
 	if err != nil {
 		return err
 	}
-	status := http.StatusOK
-	if created {
-		status = http.StatusCreated
-	}
-	return writeJSON(w, status, response)
+	return writeJSON(w, http.StatusCreated, response)
 }
 
 func (h *Handler) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) error {
@@ -99,7 +98,8 @@ func (h *Handler) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) e
 }
 
 func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request) error {
-	if _, err := principalFromRequest(r); err != nil {
+	principal, err := principalFromRequest(r)
+	if err != nil {
 		return err
 	}
 	endpointID, err := parseNonzeroUUID(r.PathValue("id"))
@@ -113,7 +113,7 @@ func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	record, err := h.store.DisableWebhookEndpoint(
-		r.Context(), endpointID, request.ReasonCode)
+		r.Context(), endpointID, request.ReasonCode, principal.KeyID())
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,8 @@ func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request)
 
 // The previous secret stops working immediately.
 func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Request) error {
-	if _, err := principalFromRequest(r); err != nil {
+	principal, err := principalFromRequest(r)
+	if err != nil {
 		return err
 	}
 	if err := h.requireWebhookSigner(); err != nil {
@@ -133,7 +134,7 @@ func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Req
 		return invalidField("id", err)
 	}
 	record, err := h.store.RotateWebhookEndpointSecret(
-		r.Context(), endpointID)
+		r.Context(), endpointID, principal.KeyID())
 	if err != nil {
 		return err
 	}

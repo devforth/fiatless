@@ -5,6 +5,7 @@
   "webhook_last_attempt_after": "5 h 41 min",
   "webhook_concurrency": 4,
   "webhook_replay_days": 30,
+  "webhook_response_header_kib": 64,
   "signature_window_s": 300,
   "idempotency_ttl_h": 24,
   "wallet_transitions": [

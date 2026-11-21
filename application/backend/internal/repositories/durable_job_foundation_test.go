@@ -34,13 +34,19 @@ func TestIdempotencyClaimConstraints(t *testing.T) {
 
 	duplicate := claim
 	duplicate.ID = uuid.New()
-	duplicate.Operation = "POST /api/v1/withdrawals"
 	duplicate.RequestHash = bytes.Repeat([]byte{0x13}, 32)
 	duplicate.CreatedAt = time.Time{}
 	duplicate.UpdatedAt = time.Time{}
 	if err := db.Omit(clause.Associations).Create(&duplicate).Error; err == nil ||
 		!strings.Contains(err.Error(), "uq_idempotency_keys_key") {
 		t.Fatalf("duplicate idempotency key error = %v, want uq_idempotency_keys_key", err)
+	}
+	// Another call's key of the same text is another key.
+	otherCall := duplicate
+	otherCall.ID = uuid.New()
+	otherCall.Operation = "POST /api/v1/withdrawals"
+	if err := db.Omit(clause.Associations).Create(&otherCall).Error; err != nil {
+		t.Fatalf("the same key text for another call was refused: %v", err)
 	}
 
 	invalidProcessing := models.IdempotencyKey{

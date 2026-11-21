@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -235,5 +236,67 @@ func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 	if arrived[honest.String()] != 1 || len(arrived) != dust+1 {
 		t.Fatalf("one run sent the honest event %d times and reached %d of %d events", arrived[honest.String()],
 			len(arrived), dust+1)
+	}
+}
+
+// Round 29 R29-SECIN-04 (DES-195): every delivery held its endpoint's response header whole, up to 10 MiB.
+func TestADeliveryRefusesAResponseHeaderPastItsCap(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	// A host each: an HTTP/2 header past the cap drops its whole connection.
+	for _, http2 := range []bool{false, true} {
+		// HTTP/2 allows ten fields' overhead past the cap.
+		for path, size := range map[string]int{"/small": webhooks.MaxResponseHeaderBytes / 2, "/large": 2 * webhooks.MaxResponseHeaderBytes} {
+			merchant := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("X-Pad", strings.Repeat("a", size))
+				writer.WriteHeader(http.StatusOK)
+			}))
+			merchant.EnableHTTP2 = http2
+			merchant.StartTLS()
+			t.Cleanup(merchant.Close)
+			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+				merchant.URL+path)
+		}
+	}
+	event := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
+		                           payload, occurred_at, available_at, created_at)
+		VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+		event, "test:"+event.String(), event.String())
+	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
+	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true},
+		"header-cap-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), task.Timeout)
+	defer cancel()
+	if err := task.Do(ctx); err != nil {
+		t.Fatalf("a delivery run: %v", err)
+	}
+	var outcomes []struct {
+		URL    string  `gorm:"column:url"`
+		Status string  `gorm:"column:status"`
+		Error  *string `gorm:"column:last_error_code"`
+	}
+	if err := db.Raw(`SELECT endpoint.url, delivery.status, delivery.last_error_code
+	                    FROM webhook_deliveries AS delivery
+	                    JOIN webhook_endpoints AS endpoint ON endpoint.id = delivery.webhook_endpoint_id`).
+		Scan(&outcomes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(outcomes) != 4 {
+		t.Fatalf("%d deliveries, want one to each of 4 endpoints", len(outcomes))
+	}
+	for _, outcome := range outcomes {
+		code := ""
+		if outcome.Error != nil {
+			code = *outcome.Error
+		}
+		refused := outcome.Status == "pending" && code == "endpoint_unreachable"
+		if strings.HasSuffix(outcome.URL, "/large") != refused || (!refused && outcome.Status != "delivered") {
+			t.Errorf("%s: %s %q, want a header past the cap refused and one below it delivered",
+				outcome.URL, outcome.Status, code)
+		}
 	}
 }

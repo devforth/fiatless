@@ -116,7 +116,7 @@ JSON
 }
 ```
 
-The same URL again answers `200` with the same `secret`. Until the operator sets a signing key, the call answers `503` with `webhooks_unavailable`.
+The same URL again answers `200` with the same endpoint and no `secret`: if you lose the secret, [rotate it](/webhooks/signatures#rotate-the-secret). Until the operator sets a signing key, the call answers `503` with `webhooks_unavailable`.
 
 ::: danger
 Anyone who holds the `secret` can sign events your server will trust. Keep it out of logs and source code.

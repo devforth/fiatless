@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -54,7 +55,7 @@ type WebhookEndpointListQuery struct {
 	Limit  int
 }
 
-// Re-registering a URL returns the stored row, so a retried registration recovers its secret.
+// Re-registering a URL returns the stored row; only its creation and a rotation hand out a secret.
 func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	ctx context.Context,
 	params RegisterWebhookEndpointParams,
@@ -72,7 +73,7 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 			"%w: description must be at most 255 characters", ErrExternalAPIInvalid)
 	}
 	registeredBy := strings.TrimSpace(params.RegisteredBy)
-	if registeredBy == "" || len(registeredBy) > 255 {
+	if registeredBy == "" || len(registeredBy) > 128 {
 		return WebhookEndpointRecord{}, false, fmt.Errorf(
 			"%w: registering principal is required", ErrExternalAPIInvalid)
 	}
@@ -96,6 +97,11 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 				UPDATE webhook_endpoints SET transaction_detected = ?, updated_at = clock_timestamp() WHERE id = ?
 			`, *params.TransactionDetected, existing.ID).Error; err != nil {
 				return fmt.Errorf("set the webhook endpoint's transaction.detected choice: %w", err)
+			}
+			if err := auditWebhookEndpoint(tx, registeredBy, "webhook_endpoint.set_transaction_detected", existing.ID,
+				map[string]any{"transaction_detected": existing.TransactionDetected},
+				map[string]any{"transaction_detected": *params.TransactionDetected}); err != nil {
+				return err
 			}
 			stored, err := loadWebhookEndpoint(tx, existing.ID)
 			if err != nil {
@@ -123,6 +129,10 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 					ErrExternalAPIConflict, maxWebhookEndpoints, pgErr.Message)
 			}
 			return fmt.Errorf("register webhook endpoint: %w", err)
+		}
+		if err := auditWebhookEndpoint(tx, registeredBy, "webhook_endpoint.register", endpointID, nil,
+			map[string]any{"status": "active", "secret_version": 1, "transaction_detected": detected}); err != nil {
+			return err
 		}
 		stored, err := loadWebhookEndpoint(tx, endpointID)
 		if err != nil {
@@ -168,6 +178,7 @@ func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 	ctx context.Context,
 	endpointID uuid.UUID,
 	reasonCode string,
+	keyID string,
 ) (WebhookEndpointRecord, error) {
 	reasonCode = strings.TrimSpace(reasonCode)
 	if reasonCode == "" {
@@ -177,39 +188,51 @@ func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 		return WebhookEndpointRecord{}, fmt.Errorf(
 			"%w: reason code must be lowercase snake_case", ErrExternalAPIInvalid)
 	}
-	return s.updateWebhookEndpoint(ctx, endpointID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
+	return s.updateWebhookEndpoint(ctx, endpointID, keyID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
 		if current.Status == string(models.WebhookEndpointStatusDisabled) {
 			return nil
 		}
-		return tx.Exec(`
+		if err := tx.Exec(`
 			UPDATE webhook_endpoints
 			   SET status = 'disabled', disabled_reason_code = ?,
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'active'
-		`, reasonCode, endpointID).Error
+		`, reasonCode, endpointID).Error; err != nil {
+			return err
+		}
+		return auditWebhookEndpoint(tx, keyID, "webhook_endpoint.disable", endpointID,
+			map[string]any{"status": current.Status},
+			map[string]any{"status": "disabled", "disabled_reason_code": reasonCode})
 	})
 }
 
 func (s *SQLExternalAPIStore) RotateWebhookEndpointSecret(
 	ctx context.Context,
 	endpointID uuid.UUID,
+	keyID string,
 ) (WebhookEndpointRecord, error) {
-	return s.updateWebhookEndpoint(ctx, endpointID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
+	return s.updateWebhookEndpoint(ctx, endpointID, keyID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
 		if current.Status != string(models.WebhookEndpointStatusActive) {
 			return fmt.Errorf("%w: only an active endpoint can rotate its secret",
 				ErrExternalAPIConflict)
 		}
-		return tx.Exec(`
+		if err := tx.Exec(`
 			UPDATE webhook_endpoints
 			   SET secret_version = secret_version + 1, updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'active'
-		`, endpointID).Error
+		`, endpointID).Error; err != nil {
+			return err
+		}
+		return auditWebhookEndpoint(tx, keyID, "webhook_endpoint.rotate_secret", endpointID,
+			map[string]any{"secret_version": current.SecretVersion},
+			map[string]any{"secret_version": current.SecretVersion + 1})
 	})
 }
 
 func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 	ctx context.Context,
 	endpointID uuid.UUID,
+	keyID string,
 	mutate func(*gorm.DB, WebhookEndpointRecord) error,
 ) (WebhookEndpointRecord, error) {
 	if s == nil || s.db == nil {
@@ -218,6 +241,10 @@ func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 	if endpointID == uuid.Nil {
 		return WebhookEndpointRecord{}, fmt.Errorf(
 			"%w: endpoint id is required", ErrExternalAPIInvalid)
+	}
+	if keyID == "" || len(keyID) > 128 {
+		return WebhookEndpointRecord{}, fmt.Errorf(
+			"%w: the calling key is required", ErrExternalAPIInvalid)
 	}
 	var record WebhookEndpointRecord
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -246,6 +273,32 @@ func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 		return WebhookEndpointRecord{}, err
 	}
 	return record, nil
+}
+
+// Named as the API's other doors name a key, so a leaked key's changes to endpoints are found by it.
+func auditWebhookEndpoint(
+	tx *gorm.DB, keyID, action string, endpointID uuid.UUID, before, after map[string]any,
+) error {
+	var states [2]any
+	for index, state := range [2]map[string]any{before, after} {
+		if state == nil {
+			continue
+		}
+		encoded, err := json.Marshal(state)
+		if err != nil {
+			return fmt.Errorf("encode the audit row of %s: %w", action, err)
+		}
+		states[index] = string(encoded)
+	}
+	if err := tx.Exec(`
+		INSERT INTO audit_events (
+			id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, occurred_at
+		) VALUES (?, ?, ?, ?, 'webhook_endpoint', ?, ?::jsonb, ?::jsonb, clock_timestamp())
+	`, uuid.New(), models.AuditActorTypeAdminUser, "operator:"+keyID, action, endpointID.String(),
+		states[0], states[1]).Error; err != nil {
+		return fmt.Errorf("record the audit row of %s: %w", action, err)
+	}
+	return nil
 }
 
 const webhookEndpointColumns = `id, url, description, secret_version,

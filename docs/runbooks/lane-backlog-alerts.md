@@ -3722,8 +3722,11 @@ after the last one, whether or not you replayed it.
 A delivery that reached no endpoint reads `last_error_code =
 'endpoint_unreachable'`. The `api` logs each such attempt at WARN with its
 `delivery_id`, `endpoint_id` and the transport's `cause`: an expired or
-untrusted certificate, a name that does not resolve, a refused connection or a
-timeout. Tell the merchant what the cause names, then replay.
+untrusted certificate, a name that does not resolve or resolves to a non-public
+address, a refused connection, a timeout, or response headers over 64 KiB
+(`server response headers exceeded`; over HTTP/2 `COMPRESSION_ERROR` or
+`response header list larger than advertised limit`). Tell the merchant what the
+cause names, then replay.
 
 The `failed` count is a running total that `webhook_delivery_totals` keeps as
 each delivery ends, so a scrape never reads the delivery history. Each run of

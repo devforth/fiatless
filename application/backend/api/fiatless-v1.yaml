@@ -751,14 +751,16 @@ paths:
       tags: [Webhooks]
       summary: Register webhook endpoint
       description: |
-        Returns the endpoint and its signing `secret`. Only this call and
+        Returns the new endpoint and its signing `secret`. Only this call and
         `rotateWebhookEndpointSecret` return a secret: the install derives it
         and never stores it. Store it before you handle the response.
 
-        The same URL again answers `200` with the same endpoint and its current
-        secret, so a lost response is recoverable, and sets
-        `transaction_detected` when the body sends it. The call takes no
-        `Idempotency-Key`, because a stored response would keep the secret.
+        The same URL again answers `200` with the same endpoint and no secret,
+        whichever key sends it, and sets `transaction_detected` when the body
+        sends it. To replace a lost secret, call `rotateWebhookEndpointSecret`.
+        The call takes no `Idempotency-Key`, because a stored response would
+        keep the secret. The install records which key registered an endpoint
+        and which changed it.
 
         The URL must be `https`, with no credentials and no fragment. An install
         with no signing key answers `503`. At most 20 endpoints can be active;
@@ -783,14 +785,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/WebhookEndpointWithSecret'
         '200':
-          description: The URL was already registered; the same endpoint and its secret.
+          description: The URL was already registered; the same endpoint, without its secret.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WebhookEndpointWithSecret'
+                $ref: '#/components/schemas/WebhookEndpoint'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -844,7 +846,8 @@ paths:
       description: |
         Stops delivery to one endpoint. Endpoints are never deleted, so the
         record of what was sent to them survives. Disabling again succeeds and
-        keeps the first reason code.
+        keeps the first reason code. A disabled endpoint stays disabled: to
+        receive events again, register another URL.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -885,8 +888,9 @@ paths:
       summary: Rotate endpoint secret
       description: |
         Events are signed with the new secret at once, so deploy it before the
-        next event arrives. Only this endpoint changes. A disabled endpoint
-        answers `409`.
+        next event arrives. Only this endpoint changes. This is also how to
+        replace a lost secret: no call returns an endpoint's current one. A
+        disabled endpoint answers `409`.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1588,9 +1592,10 @@ components:
       in: header
       required: true
       description: |
-        Your key for this call, unique across every create call. The same key
-        with the same call and body returns the first response. With another
-        call or body it answers `409` with `idempotency_key_conflict`. The
+        Your key for this call, unique among this call's keys: `createWallet`
+        and `createWithdrawal` keep separate keys, so the same text sent to each
+        is two keys. The same key with the same body returns the first response.
+        With another body it answers `409` with `idempotency_key_conflict`. The
         install keeps a key for 24 hours; after that it is free again. A
         payout's `external_id` makes its retries safe beyond that.
       schema:
@@ -3061,7 +3066,7 @@ components:
         resource_not_found: Nothing has this id; check it.
         resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`, or a payout `external_id` used with another body.
         idempotency_key_required: The call has no `Idempotency-Key`; send one.
-        idempotency_key_conflict: The key was used for another call or body; use a new key.
+        idempotency_key_conflict: The key was used with another body of this call; use a new key.
         asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
         invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
         amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2TR.
@@ -3188,8 +3193,9 @@ components:
           type: string
           pattern: '^whsec_[0-9a-f]{64}$'
           description: |
-            Signs every event sent to this endpoint. Only registration and
-            rotation return it: the install derives it and never stores it.
+            Signs every event sent to this endpoint. Only the registration that
+            creates the endpoint and a rotation return it: the install derives
+            it and never stores it.
 
     WebhookEndpointPage:
       type: object

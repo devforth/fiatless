@@ -86,6 +86,62 @@ func TestRestrictedTransportRejectsSpecialUseRanges(t *testing.T) {
 	}
 }
 
+// Round 29 R29-SECIN-05 (DES-196): netip calls ::/96, ::ffff:0:0/96 and fec0::/10 global unicast, and they were dialed.
+func TestRestrictedTransportDialsOnlyPublicFormsOfAnAddress(t *testing.T) {
+	for _, form := range []struct {
+		address string
+		public  bool
+	}{
+		{"[::127.0.0.1]:443", false},         // IPv4-compatible, deprecated
+		{"[::ffff:0:127.0.0.1]:443", false},  // IPv4-translated
+		{"[fec0::1]:443", false},             // site-local, deprecated
+		{"[::ffff:127.0.0.1]:443", false},    // IPv4-mapped
+		{"[64:ff9b::7f00:1]:443", false},     // NAT64
+		{"[2002:7f00:1::]:443", false},       // 6to4
+		{"[fd00:ec2::254]:443", false},       // a cloud's metadata, unique local
+		{"[fe80::1%25lo]:443", false},        // link-local with a zone
+		{"93.184.216.34:443", true},          // public IPv4
+		{"[2606:2800:220:1::248]:443", true}, // public IPv6
+		{"[::ffff:93.184.216.34]:443", true}, // a public IPv4, mapped
+	} {
+		dialed := ""
+		transport := NewRestrictedTransportWithOptions(RestrictedTransportOptions{
+			Resolver: &staticResolver{err: errors.New("a literal needs no resolver")},
+			DialContext: func(_ context.Context, _, address string) (net.Conn, error) {
+				dialed = address
+				return nil, errors.New("the test dial stops here")
+			},
+		})
+		_, err := transport.DialContext(context.Background(), "tcp", form.address)
+		if form.public != (dialed != "") {
+			t.Errorf("%s: dialed %q (%v), want dialed = %v", form.address, dialed, err, form.public)
+		}
+	}
+}
+
+// The address connect() is given is checked too, so an answer that changes after the check reaches no private host.
+func TestTheRestrictedDialerRefusesAPrivateAddressAtConnect(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if _, err := restrictedDialer(false).DialContext(context.Background(), "tcp", listener.Addr().String()); !errors.Is(err, ErrNonPublicAddress) {
+		t.Fatalf("dial %s = %v, want ErrNonPublicAddress", listener.Addr(), err)
+	}
+	connection, err := restrictedDialer(true).DialContext(context.Background(), "tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatalf("the allow-private dialer could not reach the listener: %v", err)
+	}
+	connection.Close()
+	// No test dials a public host, so ask the check itself: refusing these would stop every delivery.
+	for _, public := range []string{"93.184.216.34:443", "[2606:2800:220:1::248]:443"} {
+		if err := restrictedDialer(false).Control("tcp", public, nil); err != nil {
+			t.Errorf("the check at connect refused the public %s: %v", public, err)
+		}
+	}
+}
+
 func TestRestrictedTransportAllowsPrivateOnlyWithExplicitOverride(t *testing.T) {
 	resolver := &staticResolver{addresses: []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}}
 	clientSide, serverSide := net.Pipe()
