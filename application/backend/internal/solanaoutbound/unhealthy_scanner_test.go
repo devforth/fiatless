@@ -26,14 +26,14 @@ func TestAnUnhealthySolanaScannerProvesNoPayoutAbsent(t *testing.T) {
 			t.Run(send.name+"/"+state.Name, func(t *testing.T) {
 				f := newFixture(t)
 				send.sign(f, t)
-				f.recordIngestedHeight(t, 100_101)
+				f.recordIngestedHeight(t, pastExpiry)
 				testutil.SetCheckpoint(t, f.db, f.blockchainID, chainsolana.Stream, state.Set)
 
 				if got := f.scalar(t, `SELECT solana_signed_send_is_provably_absent(?, ?)::text`,
 					f.withdrawalID, f.blockchainID); got != "false" {
 					t.Fatalf("absence proven on an unhealthy checkpoint: %s", got)
 				}
-				if err := f.recoverAsRuntime(t, 100_101); !errors.Is(err, ErrStillLive) {
+				if err := f.recoverAsRuntime(t, pastExpiry); !errors.Is(err, ErrStillLive) {
 					t.Fatalf("recovery on an unhealthy checkpoint = %v, want ErrStillLive", err)
 				}
 				if got := f.status(t) + " holds=" + f.activeHolds(t); got != send.status+" holds=2" {
@@ -42,7 +42,7 @@ func TestAnUnhealthySolanaScannerProvesNoPayoutAbsent(t *testing.T) {
 
 				// The control: the scanner's next successful step makes the same chain a proof.
 				testutil.SetCheckpoint(t, f.db, f.blockchainID, chainsolana.Stream, testutil.HealthyCheckpoint)
-				if err := f.recoverAsRuntime(t, 100_101); err != nil {
+				if err := f.recoverAsRuntime(t, pastExpiry); err != nil {
 					t.Fatalf("recovery on a healthy checkpoint past the horizon: %v", err)
 				}
 				if got := f.status(t) + " holds=" + f.activeHolds(t); got != "queued holds=0" {

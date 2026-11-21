@@ -44,7 +44,7 @@ func TestThePayoutDoorWaitsUntilASolanaSendIsProvenAbsent(t *testing.T) {
 		t.Fatalf("the refused door left %s, want queued with both holds", got)
 	}
 
-	f.recordIngestedHeight(t, 100_101)
+	f.recordIngestedHeight(t, pastExpiry)
 	door()
 	if err != nil || failed.ReleasedHolds != 2 {
 		t.Fatalf("once ingestion read past the blockhash: %+v, %v; want failed with both holds released", failed, err)

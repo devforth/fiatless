@@ -76,7 +76,7 @@ func (f *fixture) awaitRecovery(t *testing.T, recovered chan error) {
 func (f *fixture) reclaimAfterAnExpiredSend(t *testing.T, lastAttempt bool) *Execution {
 	t.Helper()
 	f.held(t, 100_000, 100_100)
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("requeue A once provably absent: %v", err)
 	}
 	f.makeClaimable(t)
@@ -94,7 +94,7 @@ func (f *fixture) reSignDuringRecovery(t *testing.T, execution *Execution) (Prep
 	recovered := make(chan error, 1)
 	go func() {
 		recovered <- f.store.RecoverExpired(context.Background(), "recovery-replica",
-			[]uuid.UUID{f.blockchainID}, 100_101, f.ingestion(100_101), time.Second)
+			[]uuid.UUID{f.blockchainID}, pastExpiry, f.ingestion(pastExpiry), time.Second)
 	}()
 	f.awaitRecovery(t, recovered)
 	// B: a fresh blockhash, includable until height 100_250.
@@ -145,7 +145,7 @@ func TestAnExhaustedSolanaPayoutWhoseLastClaimNeverSignedIsClosed(t *testing.T) 
 	}
 	f.spendAttempts(t)
 
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("close the exhausted payout: %v", err)
 	}
 	if got := f.scalar(t, `SELECT status || ' ' || failure_code || ' fence=' || lease_fencing_token
@@ -242,7 +242,7 @@ func TestBackToBackRecoveriesNeverReleaseAReSignInFlight(t *testing.T) {
 						default:
 						}
 						if f.store.RecoverExpired(ctx, "recovery-replica", nets,
-							100_101, f.ingestion(100_101), time.Second) == nil {
+							pastExpiry, f.ingestion(pastExpiry), time.Second) == nil {
 							released.Add(1)
 							return
 						}

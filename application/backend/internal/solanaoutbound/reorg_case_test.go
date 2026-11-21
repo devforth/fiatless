@@ -82,8 +82,8 @@ func TestASolanaPayoutReorgedOutEndsItsReorgCaseWithItsAbsenceProof(t *testing.T
 			f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
 			f.reorgOut(t, prepared.TxHash)
 
-			f.recordIngestedHeight(t, 100_101)
-			if err := f.recoverAsRuntime(t, 100_101); err != nil {
+			f.recordIngestedHeight(t, pastExpiry)
+			if err := f.recoverAsRuntime(t, pastExpiry); err != nil {
 				t.Fatalf("recover the reorged-out payout: %v", err)
 			}
 			if got := f.status(t); got != test.withdrawal {

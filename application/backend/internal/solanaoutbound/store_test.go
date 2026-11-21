@@ -137,6 +137,13 @@ func newNetworkFixture(t *testing.T) *fixture {
 // The scanner's newest block is testBlockhash's, at height scannedHeight: what the worker signs under.
 const scannedHeight = 100_000
 
+// The deepest rewind the Solana scanner follows (SOLANA_CANONICAL_MAX_REORG_DEPTH's ceiling), which absence waits out.
+const rewindMargin = 32
+
+// The first scanned height that proves absent an intent valid through 100,100: the block past its expiry, with the
+// deepest rewind above it (migration 146).
+const pastExpiry = 100_101 + rewindMargin
+
 func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
 	hash := hexBlockhash(testBlockhash)
@@ -166,8 +173,25 @@ func hexBlockhash(blockhash string) string {
 	return "0x" + hex.EncodeToString(raw[:])
 }
 
-// The scanner reads its next block, at height, and holds it as its newest; returns its blockhash.
+// The scanner reads every block up to height, one height each past its parent's as it requires, and holds the last
+// as its newest; returns that block's blockhash.
 func (f *fixture) advanceScanner(t *testing.T, height uint64) string {
+	t.Helper()
+	tip, err := strconv.ParseUint(f.scalar(t, `
+		SELECT COALESCE(block.metadata->>'block_height', '0')
+		  FROM chain_sync_checkpoints AS checkpoint JOIN chain_blocks AS block ON block.id = checkpoint.last_block_id
+		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = 'live:solana:canonical:v1'`, f.blockchainID), 10, 64)
+	if err != nil || tip >= height {
+		t.Fatalf("the scanner's newest block is at height %d (%v), not below %d", tip, err, height)
+	}
+	var blockhash string
+	for next := tip + 1; next <= height; next++ {
+		blockhash = f.readNextBlock(t, next)
+	}
+	return blockhash
+}
+
+func (f *fixture) readNextBlock(t *testing.T, height uint64) string {
 	t.Helper()
 	digest := sha256.Sum256(fmt.Appendf(nil, "block at height %d", height))
 	blockhash := solana.HashFromBytes(digest[:]).String()
@@ -184,7 +208,8 @@ func (f *fixture) advanceScanner(t *testing.T, height uint64) string {
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints
 		   SET observed_position = next_position, observed_hash = ?, next_position = next_position + 1,
-		       last_block_id = ?, last_block_hash = ?, updated_at = now()
+		       last_block_id = ?, last_block_hash = ?, last_successful_scan_at = clock_timestamp(),
+		       node_heads_observed_at = clock_timestamp(), updated_at = now()
 		 WHERE blockchain_id = ? AND stream = 'live:solana:canonical:v1'`,
 		hash, blockID, hash, f.blockchainID)
 	return blockhash
@@ -438,7 +463,7 @@ func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want still signing", got)
 	}
 
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recovery after the blockhash aged out: %v", err)
 	}
 	if got := f.status(t); got != "queued" {
@@ -457,22 +482,26 @@ func TestRecoveryRefusesWhileIngestionLagsTheHorizon(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
 
-	if err := f.recover(t, 100_101, 100_000); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, 100_000); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery trusted a lagging scanner's silence: %v", err)
 	}
 	if got := f.status(t); got != "signing" {
 		t.Fatalf("withdrawal is %s, want held until ingestion passes the horizon", got)
 	}
 
-	if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, 100_099); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery acted one block short of the horizon: %v", err)
 	}
 	// The cluster still includes it in the block one past lastValidBlockHeight (151 blockhashes back).
-	if err := f.recover(t, 100_101, 100_100); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, 100_100); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery acted with the expiry's own block read and the one past it unread: %v", err)
 	}
+	// Read, but a rewind can still replace it with one carrying the transfer.
+	if err := f.recover(t, pastExpiry, pastExpiry-1); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("recovery acted with the block past the expiry %d blocks deep: %v", rewindMargin-1, err)
+	}
 
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recovery once ingestion passed the horizon: %v", err)
 	}
 	if got := f.status(t); got != "queued" {
@@ -492,7 +521,7 @@ func TestRecoveryRefusesWhenTheScannerIsHalted(t *testing.T) {
 		context.Background(), []uuid.UUID{f.blockchainID}); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a halted checkpoint yielded a watermark: %v", err)
 	}
-	if err := f.recover(t, 100_101, 100_100); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery ran against a halted scanner: %v", err)
 	}
 	if got := f.status(t); got != "signing" {
@@ -529,7 +558,7 @@ func TestRecoveryNeverRequeuesALandedTransaction(t *testing.T) {
 	prepared := f.held(t, 100_000, 100_100)
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
 
-	if err := f.recover(t, 100_101, 100_100); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery requeued a withdrawal whose transaction landed: %v", err)
 	}
 	if got := f.status(t); got != "signing" {

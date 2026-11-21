@@ -471,6 +471,24 @@ skipping as `address_lane_busy` each wallet an earlier session still drains,
 and holds a Tron token over its fee limit by writing each payout, as before,
 leaving the hold row to lapse 10 minutes after its last write.
 
+Migrations 145
+(`145_a_solana_send_is_absent_only_once_the_block_past_its_expiry_is_read`) and
+146 (`146_a_solana_send_is_absent_only_below_the_deepest_rewind_the_scanner_follows`)
+replace one function, `solana_signed_send_is_provably_absent`, and lock nothing
+else: a Solana payout's send is proven absent once the scanner has read the
+block one past its expiry, with 32 blocks above it, the deepest rewind the
+Solana scanner follows, so a dropped payout is signed again or failed about 33
+blocks (13 s on mainnet) later than before. The new image refuses a
+`SOLANA_CANONICAL_MAX_REORG_DEPTH` above 32. Where Solana payouts or sweeps
+run, stop every older `api` replica before the first new one starts: an older
+replica signs under the blockhash and expiry its node names, which this release
+no longer believes, and its scanner stores whatever block height the node gives.
+A payout an older release signed keeps the expiry its node named, which equals
+the one this release derives (the blockhash's block height plus 150) unless the
+node lied; if you doubt the node, let every Solana payout in `signing` or
+`broadcast` settle before you upgrade. Every earlier release refused Solana
+payouts and sweeps on mainnet, so no mainnet payout carries an older expiry.
+
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every
 `recovery-` command with the new image: their checks are the image's, not the

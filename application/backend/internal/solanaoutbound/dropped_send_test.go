@@ -55,7 +55,7 @@ func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing
 	f.accepted(t, 100_000, 100_100)
 	f.spendAttempts(t)
 
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recover a dropped send with no attempts left: %v", err)
 	}
 	if got := f.scalar(t, `
@@ -82,7 +82,7 @@ func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing
 	`, f.withdrawalID); got != "withdrawal.attempts_exhausted" {
 		t.Fatalf("terminal event = %s, want withdrawal.attempts_exhausted", got)
 	}
-	if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a failed withdrawal was recovered again: %v", err)
 	}
 }
@@ -93,17 +93,17 @@ func TestADroppedSolanaSendWithNoAttemptsLeftWaitsForAnOpenRecovery(t *testing.T
 	f.accepted(t, 100_000, 100_100)
 	f.spendAttempts(t)
 	accept := testutil.OpenRecoveryHold(t, f.db)
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recover the dropped last send during the recovery: %v", err)
 	}
 	if got := f.status(t) + " holds=" + f.activeHolds(t); got != "queued holds=0" {
 		t.Fatalf("during the recovery the dropped last send is %s, want queued holds=0", got)
 	}
-	if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a second recovery pass during the recovery = %v, want ErrStillLive", err)
 	}
 	accept()
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recover the dropped last send once the recovery is accepted: %v", err)
 	}
 	if got := f.scalar(t, `SELECT status || ' ' || failure_code FROM withdrawals WHERE id = ?`,
@@ -132,7 +132,7 @@ func TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 		f := newFixture(t)
 		f.accepted(t, 100_000, 100_100)
 		f.spendAttempts(t)
-		if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
+		if err := f.recover(t, pastExpiry, pastExpiry-1); !errors.Is(err, ErrStillLive) {
 			t.Fatalf("recovery trusted a lagging scanner's silence: %v", err)
 		}
 		if got := f.status(t); got != "broadcast" {
@@ -144,7 +144,7 @@ func TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 		prepared := f.accepted(t, 100_000, 100_100)
 		f.spendAttempts(t)
 		f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
-		if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
+		if err := f.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 			t.Fatalf("recovery failed a withdrawal whose transaction landed: %v", err)
 		}
 		err := f.db.Exec(`
@@ -167,7 +167,7 @@ func TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing
 	f.accepted(t, 100_000, 100_100)
 
 	// One block short: the lane holds, and the schema refuses a manual requeue.
-	if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, pastExpiry, pastExpiry-1); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery one block short of the horizon = %v, want ErrStillLive", err)
 	}
 	if got := f.status(t); got != "broadcast" {
@@ -184,7 +184,7 @@ func TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing
 	assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
 
 	// Ingestion has read the last block the transaction could have been in: one past lastValidBlockHeight.
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recover a dropped send once its absence was provable: %v", err)
 	}
 	if got := f.scalar(t, `
@@ -217,7 +217,7 @@ func TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
 		       progress_percent = 0, updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND tx_hash = ?`, f.blockchainID, prepared.TxHash)
 
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recover a reorged-out send after its window closed: %v", err)
 	}
 	if got := f.status(t); got != "queued" {
@@ -232,7 +232,7 @@ func TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
 func TestAnExhaustedQueuedSolanaWithdrawalWithDeadIntentsIsClosed(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recover the expired signing: %v", err)
 	}
 	if got := f.status(t); got != "queued" {
@@ -240,7 +240,7 @@ func TestAnExhaustedQueuedSolanaWithdrawalWithDeadIntentsIsClosed(t *testing.T) 
 	}
 	f.spendAttempts(t)
 
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("close the exhausted withdrawal: %v", err)
 	}
 	if got := f.scalar(t, `
@@ -254,7 +254,7 @@ func TestAnExhaustedQueuedSolanaWithdrawalWithDeadIntentsIsClosed(t *testing.T) 
 func TestASolanaRetryIsReleasableAfterARecoveredEpisode(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recover the first episode: %v", err)
 	}
 	f.makeClaimable(t)

@@ -33,12 +33,15 @@ const (
 	// The node, or one backend of a pool, lists past blocks it does not hold: pruned, or restarted from a snapshot.
 	NodeHistoryUnavailable = "solana_node_history_unavailable"
 	NodeResponseTooLarge   = "solana_node_response_too_large"
-	// An answer carrying more after its block: an error (JSON-RPC forbids both) or a second result.
+	// An answer carrying more after its block (an error, which JSON-RPC forbids beside it, or a second result), or a
+	// block without exactly one transaction list.
 	NodeAnswerMalformed = "solana_node_answer_malformed"
 	// A transaction the node rendered in a shape this release cannot read; it does not clear by itself.
 	TransactionUnreadable = "solana_transaction_unreadable"
 	// No block finished inside the scanner's lease: the node, or the link to it, cannot deliver the next block in time.
 	NodeSlowerThanLease = "solana_node_slower_than_lease"
+	// A block whose height is not its parent's plus one: heights measure a blockhash's age, so none is taken.
+	NodeHeightDiscontinuous = "solana_node_height_discontinuous"
 )
 
 // getBlock refuses the whole block if any transaction exceeds this, freezing the chain there.
@@ -291,7 +294,7 @@ func (s *RPCSource) readBlock(
 	stream *answerStream, position uint64, visit func(Observation) error,
 ) (scan.BlockHeader, error) {
 	var block solanarpc.GetBlockResult
-	count := 0
+	count, lists := 0, 0
 	err := stream.Fields(func(key string) error {
 		switch key {
 		case "blockhash":
@@ -309,6 +312,10 @@ func (s *RPCSource) readBlock(
 				return settled{fmt.Errorf("Solana slot %d: the node listed the transactions before the block hash, "+
 					"which Agave never does; point SOLANA_NODE_URL at an Agave node", position)}
 			}
+			// One list, [] for a block of none: a null or second one is not the block, and an absence proof reads it.
+			if lists++; lists > 1 || stream.peek() == 'n' {
+				return notOneList(position)
+			}
 			at := blockRef{position: position, blockhash: block.Blockhash,
 				hash: "0x" + hex.EncodeToString(block.Blockhash[:])}
 			return s.readTransactions(stream, at, &count, visit)
@@ -321,11 +328,21 @@ func (s *RPCSource) readBlock(
 	if err != nil {
 		return scan.BlockHeader{}, err
 	}
+	if lists == 0 {
+		return scan.BlockHeader{}, notOneList(position)
+	}
 	header, err := blockHeaderOf(position, &block)
 	if err != nil {
 		return scan.BlockHeader{}, settled{err}
 	}
 	return header, nil
+}
+
+func notOneList(position uint64) error {
+	return settled{&scan.ReadFailure{Reason: NodeAnswerMalformed, Err: fmt.Errorf(
+		"read Solana slot %d: the node answered getBlock with no transaction list, a null one or two, where Agave "+
+			"sends exactly one ([] for a block of none), so the node or a proxy in front of it is broken; point "+
+			"SOLANA_NODE_URL at another node", position)}}
 }
 
 func tooLarge(position uint64, err error) error {
@@ -682,6 +699,35 @@ func blockHeaderOf(position uint64, block *solanarpc.GetBlockResult) (scan.Block
 		header.Metadata = map[string]any{"block_height": *block.BlockHeight}
 	}
 	return header, nil
+}
+
+// Each produced block is its parent's height plus one, so stored heights count the blocks the scanner linked: a
+// blockhash's age is never a node's number. A parent with no height starts the count.
+func HeightFollowsParent(parent json.RawMessage, child scan.BlockHeader) error {
+	var stored struct {
+		Height *uint64 `json:"block_height"`
+	}
+	if len(parent) > 0 {
+		if err := json.Unmarshal(parent, &stored); err != nil {
+			return fmt.Errorf("read the stored height of Solana slot %d's parent: %w", child.Position, err)
+		}
+	}
+	if stored.Height == nil {
+		return nil
+	}
+	height, ok := child.Metadata["block_height"].(uint64)
+	if ok && height == *stored.Height+1 {
+		return nil
+	}
+	given := "none"
+	if ok {
+		given = fmt.Sprint(height)
+	}
+	return &scan.ReadFailure{Reason: NodeHeightDiscontinuous, Err: fmt.Errorf(
+		"read Solana slot %d: the node gives block %s height %s, but its parent %s is at height %d and each "+
+			"produced block adds exactly one, so the node or a proxy in front of it is broken; the scanner reads the "+
+			"slot again every cycle; point SOLANA_NODE_URL at another node (docs/runbooks/lane-backlog-alerts.md, "+
+			"ScannerBehindHead)", child.Position, child.Hash, given, child.ParentHash, *stored.Height)}
 }
 
 func observationOf(

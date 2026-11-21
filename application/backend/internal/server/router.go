@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/routes/publicapi"
 	sweep_routes "fiatless/internal/routes/sweeps"
 	transaction_routes "fiatless/internal/routes/transactions"
+	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -64,8 +65,9 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// Here, not with the health probes, so the route-policy walk covers it.
 	registerMetricsRoute(router, newMetricsCollector(appDatabase(a), a.Scheduler, newReadinessProbe(a)))
 	// Counting treasury money is an operator's job on mainnet too.
-	publicapi.NewTreasuryHandler(appDatabase(a), chains.CollectPayoutCeilings(a.Chains),
-		confirmationworker.PostingPaths()).Register(router)
+	publicapi.NewLiveTreasuryHandler(appDatabase(a), func() map[uuid.UUID]treasurycustody.PayoutCeiling {
+		return chains.CollectPayoutCeilings(a.Chains)
+	}, confirmationworker.PostingPaths()).Register(router)
 	// So is ending a payout whose nonce another transaction took.
 	publicapi.NewConsumedPayoutHandler(appDatabase(a)).Register(router)
 	// And one that can never be paid.

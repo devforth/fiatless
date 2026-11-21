@@ -253,7 +253,8 @@ SELECT task_name, state, consecutive_failures,
    `evm_node_trace_failed`,
    `bitcoin_node_response_too_large`, `solana_node_history_unavailable`,
    `solana_node_response_too_large`, `solana_node_answer_malformed`,
-   `solana_node_slower_than_lease`, `tron_node_response_too_large` or
+   `solana_node_slower_than_lease`, `solana_node_height_discontinuous`,
+   `tron_node_response_too_large` or
    `xrpl_node_response_too_large` is a node that cannot serve the next block
    (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
    block it stopped on. On Bitcoin, Solana, Tron and XRPL a block's read may
@@ -306,7 +307,11 @@ or the stream caught up as it was read. Neither the wait nor giving up fails
 the lane, so a stream that stays behind shows here and in
 **ScannerStreamStalled**, not in **LaneFailingEveryCycle**. On Tron, Solana,
 XRPL and Bitcoin a payout the stream holds back is logged at `INFO` each tick
-as `a payout waits for the scanner` with its `lane` and `network_id`; a sweep
+as `a payout waits for the scanner` with its `lane` and `network_id`. A Solana
+payout also waits, uncharged, as `a payout waits for the scanner's next block to
+sign under` while the stream's last good step is more than 15 s old (after a
+restart, or while it reads a slow block): its newest blockhash may be one the
+cluster no longer takes. A sweep
 reservation it holds back, on any family, as `sweep reservation waits for the
 scanner`, and a Tron, Solana or XRPL sweep leg as `sweep execution waits for
 the scanner`, each with its `network_ids`.
@@ -357,10 +362,21 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    `XRPL_NODE_URL` at another node and recreate the `api` as above; if a
    healthy node answers the same, report it.
    `'solana_node_answer_malformed'`: the node answered getBlock with an error
-   or a second result after the block, which JSON-RPC forbids, so a proxy or
-   pool in front of the node is broken. The block's transactions are never
-   counted twice: the read ends there and the same block is read again at the
-   next cycle. Point `SOLANA_NODE_URL` at another node and recreate the `api` as
+   or a second result after the block, which JSON-RPC forbids, or with a block
+   that carries no transaction list, a null one or two, where Agave sends
+   exactly one (`[]` for a block of none), so a proxy or pool in front of the
+   node is broken. The block's transactions are never counted twice, and a
+   block is never taken as empty because its list went missing: the read ends
+   there and the same block is read again at the next cycle. Point
+   `SOLANA_NODE_URL` at another node and recreate the `api` as above.
+   `'solana_node_height_discontinuous'`: the node gave the next block a
+   `blockHeight` other than its parent's plus one, or none after a parent that
+   had one. Each produced block adds exactly one height, and payouts and sweeps
+   count a blockhash's age in the heights the scanner stored, so it takes no
+   height a node did not earn block by block; `task_health.last_error` names
+   both heights. The scanner reads the same slot again every cycle and never
+   skips it. A pool often answers from a sound backend at the next cycle; if it
+   lasts, point `SOLANA_NODE_URL` at another node and recreate the `api` as
    above.
    `'solana_node_slower_than_lease'`: no block finished inside the Solana
    scanner's 90 s lease, so the node, or the link to it, cannot deliver the next
@@ -393,7 +409,19 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    `read_heads_failed` or `read_block_failed` and `task_health.last_error`
    `the Solana node asked, with a 429's Retry-After, not to be called before
    <time>`, until the pause ends. Point `SOLANA_NODE_URL` at a plan that covers
-   the cluster's rate.
+   the cluster's rate. These figures are the stream's alone. `SOLANA_RPS` is
+   each Solana client's own rate, and the history lane has its own client
+   reading `getBlock` too: beside a second client making 2 `getBlock` a second
+   under the same cap of 6, the stream read 2.65 of devnet's 4.2 slots a second
+   and fell behind, so while wallets' histories are walked keep the sum under
+   the cap. Keeping pace is not enough for payouts: with Solana's one
+   confirmation a payout is admitted only while the stream sits at its node's
+   head. Against a paced test node (2026-11-21, one slot in 25 skipped), a node
+   answering `getBlock` in 50-150 ms at mainnet's pace admitted payouts 85% of
+   the time; 150-400 ms at devnet's pace, 14%; 0.3-1 s at mainnet's pace under
+   a cap of 6, 2%, though the stream kept pace, 1 to 5 slots behind. A node
+   that answers a block well inside a slot, your own on the same host or
+   network, keeps Solana payouts flowing.
 3. A long restart or outage leaves a backlog the stream drains by itself;
    `lag_blocks` falls while it does.
 

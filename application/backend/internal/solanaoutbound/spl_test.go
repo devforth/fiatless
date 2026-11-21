@@ -340,7 +340,7 @@ func TestRecoveryStillResolvesAnSPLWithdrawal(t *testing.T) {
 	if err := f.recover(t, 100_050, 100_050); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery acted while the blockhash was still valid: %v", err)
 	}
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("recovery after the blockhash aged out: %v", err)
 	}
 	if got := f.status(t); got != "queued" {

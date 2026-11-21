@@ -16,12 +16,19 @@ import (
 // The operator's view of custody against the ledger, and the Count. Mounted on mainnet too.
 type TreasuryHandler struct {
 	db       *gorm.DB
-	ceilings map[uuid.UUID]treasurycustody.PayoutCeiling
+	ceilings func() map[uuid.UUID]treasurycustody.PayoutCeiling
 	paths    treasurycustody.Paths
 }
 
 func NewTreasuryHandler(
 	db *gorm.DB, ceilings map[uuid.UUID]treasurycustody.PayoutCeiling, paths treasurycustody.Paths,
+) *TreasuryHandler {
+	return NewLiveTreasuryHandler(db, func() map[uuid.UUID]treasurycustody.PayoutCeiling { return ceilings }, paths)
+}
+
+// Asks the lanes at every request: a ceiling they learn while running (Solana's rent minimums) reaches the figure.
+func NewLiveTreasuryHandler(
+	db *gorm.DB, ceilings func() map[uuid.UUID]treasurycustody.PayoutCeiling, paths treasurycustody.Paths,
 ) *TreasuryHandler {
 	return &TreasuryHandler{db: db, ceilings: ceilings, paths: paths}
 }
@@ -39,7 +46,7 @@ func (h *TreasuryHandler) Overview(w http.ResponseWriter, r *http.Request) error
 	if h.db == nil {
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
 	}
-	networks, err := treasurycustody.Overview(r.Context(), h.db, h.ceilings)
+	networks, err := treasurycustody.Overview(r.Context(), h.db, h.ceilings())
 	if err != nil {
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
 	}

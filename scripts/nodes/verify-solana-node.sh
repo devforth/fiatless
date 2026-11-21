@@ -42,6 +42,9 @@
 #        floor, and every new deposit wallet's history fails with
 #        history_solana_ledger_floor_incomplete. Pass the floor you configure as
 #        the third argument; 0, the setting's default, asks for a full archive.
+#        Raising the floor to fit a node is safe only where no deposit wallet
+#        needs a slot below it: the history of a wallet allocated earlier would
+#        be marked complete without its older deposits.
 #
 #   SN5  getBlock answers as the scanner asks: encoding json, transactionDetails
 #        accounts, maxSupportedTransactionVersion 1
@@ -49,7 +52,10 @@
 #        a wire encoding. A node refuses the WHOLE block, not the offending
 #        transaction, when the caller declares a lower version than any
 #        transaction in it, and it checks that only on a read with
-#        transactions. Devnet has carried v1 since September 2026.
+#        transactions. Devnet has carried v1 since September 2026. The block
+#        must carry its one transaction list and its blockHeight: payouts and
+#        sweeps sign under the scanner's block and count a blockhash's age in
+#        heights, so a node without them stops every Solana send.
 #
 #   SN6  getSignaturesForAddress answers
 #        The history lane walks an address's signature index rather than blocks.
@@ -191,11 +197,17 @@ FIRST=$(printf '%s' "$BODY" | grep -oE '"result":[0-9]+' | grep -oE '[0-9]+$' | 
 if [ -n "$RATE" ]; then inconclusive "SN4 getFirstAvailableBlock: node refused for RATE, capability unknown — retry when idle"
 elif [ -z "$FIRST" ]; then bad "SN4 getFirstAvailableBlock: $(why)"
 elif [ "$FIRST" -le "$FLOOR" ]; then ok "SN4 first available block $FIRST at or below the history floor $FLOOR"
-else bad "SN4 first available block $FIRST is above the history floor $FLOOR: every new deposit wallet's history would fail; raise SOLANA_HISTORY_FLOOR_SLOT to $FIRST or more, or use a node that keeps blocks from $FLOOR"; fi
+else bad "SN4 first available block $FIRST is above the history floor $FLOOR: every new deposit wallet's history would fail; use a node that keeps blocks from $FLOOR, and raise SOLANA_HISTORY_FLOOR_SLOT to $FIRST only where no deposit wallet needs an earlier slot (a wallet's history would be marked complete without its older deposits)"; fi
 
-# SN5
+# SN5: the block, its one transaction list and its height, as the scanner and the signer need them.
 call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"json\",\"commitment\":\"finalized\",\"transactionDetails\":\"accounts\",\"maxSupportedTransactionVersion\":1,\"rewards\":false}]}"
-judge "SN5 getBlock as json accounts at maxSupportedTransactionVersion 1" '"result":\{.*"blockhash":"'
+SN5="SN5 getBlock as json accounts at maxSupportedTransactionVersion 1"
+if [ -n "$RATE" ] || ! printf '%s' "$BODY" | grep -qE '"result":\{.*"blockhash":"'; then judge "$SN5" '"result":\{.*"blockhash":"'
+elif [ "$(printf '%s' "$BODY" | grep -oE '"transactions":\[' | wc -l)" -ne 1 ]; then
+  bad "$SN5: the block carries no transaction list, or more than one, so the scanner waits on it as solana_node_answer_malformed"
+elif ! printf '%s' "$BODY" | grep -qE '"blockHeight":[1-9][0-9]*([,}]|$)'; then
+  bad "$SN5: the block carries no blockHeight, so every Solana payout and sweep would wait for a block to sign under"
+else ok "$SN5, with its transaction list and height"; fi
 
 # SN6
 call '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["So11111111111111111111111111111111111111112",{"limit":1}]}'

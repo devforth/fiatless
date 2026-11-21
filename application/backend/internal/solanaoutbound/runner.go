@@ -44,6 +44,28 @@ type Worker struct {
 	config WorkerConfig
 	// The payable figure's rent minimums, as the node last answered them.
 	rent atomic.Pointer[rentMinimums]
+	// An idle lane asks for them once, so the treasury figure has them before any payout is due.
+	rentAsked atomic.Bool
+}
+
+// Once a process: a due payout reads them again with the treasury, and the cluster changes them only by a feature.
+func (w *Worker) readRentOnce(ctx context.Context) {
+	if !w.rentAsked.CompareAndSwap(false, true) {
+		return
+	}
+	treasury, err := w.node.Treasury(ctx, w.signer.Address())
+	if err != nil {
+		applog.L().Warn("the Solana rent minimums were not read; the treasury figure holds mainnet's until a payout's "+
+			"cycle reads them", "error", err)
+		return
+	}
+	w.storeRent(treasury)
+}
+
+func (w *Worker) storeRent(treasury TreasuryBalance) {
+	if treasury.RentExemptLamports > 0 && treasury.TokenAccountRentLamports > 0 {
+		w.rent.Store(&rentMinimums{account: treasury.RentExemptLamports, tokenAccount: treasury.TokenAccountRentLamports})
+	}
 }
 
 var ErrInvalidWorker = errors.New("invalid Solana outbound worker")
@@ -67,8 +89,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return ErrInvalidWorker
 	}
 	due, err := w.store.hasDueWithdrawal(ctx, w.config.NetworkIDs)
-	if err != nil || !due {
+	if err != nil {
 		return err
+	}
+	if !due {
+		w.readRentOnce(ctx)
+		return nil
 	}
 	// Before the claim, so the gate holds back what these balances cannot fund.
 	treasury, err := w.node.Treasury(ctx, w.signer.Address())
@@ -76,9 +102,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		// Unclaimed: a claim spends an attempt, and an unanswered read is not a delivery.
 		return err
 	}
-	if treasury.RentExemptLamports > 0 && treasury.TokenAccountRentLamports > 0 {
-		w.rent.Store(&rentMinimums{account: treasury.RentExemptLamports, tokenAccount: treasury.TokenAccountRentLamports})
-	}
+	w.storeRent(treasury)
 	if treasury.Tokens, err = w.treasuryTokens(ctx); err != nil {
 		return err
 	}
@@ -114,6 +138,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 
 	request.Window, err = ScannedWindow(ctx, w.store.db, execution.Lease.BlockchainID)
+	if errors.Is(err, ErrBlockhashUnscanned) {
+		// The scanner's wait, its checkpoint's to name, never this lane's failure: no attempt spent.
+		applog.L().Info("a payout waits for the scanner's next block to sign under", "lane", "solana",
+			"network_id", execution.Lease.BlockchainID, "reason", err)
+		return w.deferClaim(ctx, execution.Lease, "blockhash_unavailable")
+	}
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("read a Solana blockhash window: %w", err),

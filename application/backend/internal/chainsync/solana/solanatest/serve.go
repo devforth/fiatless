@@ -51,6 +51,12 @@ func Serve(
 	case err != nil:
 		return err
 	default:
+		// Agave renders a read with transactions as one list, [] for a block of none, never null.
+		if opts.TransactionDetails != solanarpc.TransactionDetailsNone && block.Transactions == nil {
+			served := *block
+			served.Transactions = []solanarpc.TransactionWithMeta{}
+			block = &served
+		}
 		answer["result"] = block
 	}
 	body, err := json.Marshal(answer)

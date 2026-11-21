@@ -68,7 +68,7 @@ func TestARestoredSolanaPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.
 	f := newFixture(t)
 	ctx := context.Background()
 	f.accepted(t, 100_000, 100_100)
-	if err := f.recover(t, 100_101, 100_101); err != nil {
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 		t.Fatalf("requeue the dropped first send: %v", err)
 	}
 	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count + 1, next_attempt_at = clock_timestamp(),
@@ -96,7 +96,7 @@ func TestARestoredSolanaPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.
 		t.Fatalf("requeue the stranded last claim during the recovery: %v", err)
 	}
 	for cycle := 0; cycle < 2; cycle++ {
-		if err := restored.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
+		if err := restored.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 			t.Fatalf("RecoverExpired cycle %d during the recovery: %v, want nothing to recover", cycle, err)
 		}
 	}

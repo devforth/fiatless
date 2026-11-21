@@ -194,6 +194,7 @@ func TestAnotherPayoutsHoldsComeOffTheTreasuryHeadroom(t *testing.T) {
 	}
 }
 
+// Once for the treasury figure's rent minimums, then nothing.
 func TestAnIdleSolanaCycleAsksTheNodeNothing(t *testing.T) {
 	f := newFixture(t)
 	mustExec(t, f.db, `
@@ -201,13 +202,33 @@ func TestAnIdleSolanaCycleAsksTheNodeNothing(t *testing.T) {
 		f.withdrawalID)
 	node := &treasuryNode{treasury: fundedTreasury}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("an idle cycle reported %v", err)
+		for cycle := 0; cycle < 3; cycle++ {
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Fatalf("idle cycle %d reported %v", cycle, err)
+			}
 		}
 	})
-	if node.reads != 0 {
-		t.Fatalf("an idle cycle read the treasury %d times", node.reads)
+	if node.reads != 1 {
+		t.Fatalf("three idle cycles read the treasury %d times, want once for the rent minimums", node.reads)
 	}
+}
+
+// Codex R08: the rent minimums were read only with a payout due, so an idle lane held mainnet's in the treasury
+// figure for its whole uptime. Its first cycle reads them, a payout due or not.
+func TestAnIdleLaneTakesTheRentMinimumsTheNodeAnswers(t *testing.T) {
+	f := newNetworkFixture(t)
+	treasury := fundedTreasury
+	treasury.RentExemptLamports, treasury.TokenAccountRentLamports = 650_240, 1_488_440
+	f.asRuntime(t, &treasuryNode{treasury: treasury}, func(_ *Store, worker *Worker) {
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("an idle cycle: %v", err)
+		}
+		ceiling := worker.PayoutCeilings()[f.blockchainID]
+		if ceiling.Floor.String() != "660240" || ceiling.TokenFee.String() != "1493440" {
+			t.Fatalf("with no payout due the floor is %s and the token fee %s; want the node's 650240 plus a "+
+				"consolidation's fee, and the fee plus its 1488440", ceiling.Floor, ceiling.TokenFee)
+		}
+	})
 }
 
 // A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
@@ -254,13 +275,14 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 		// An earlier fence's dead intent must not refuse this fence's refund.
 		recovered bool
 	}{
-		{name: "the blockhash", code: "blockhash_unavailable", err: ErrBlockhashUnscanned.Error(), fixture: newFixture,
+		// The scanner's wait, which clears by itself: the cycle reports no failure.
+		{name: "the blockhash", code: "blockhash_unavailable", fixture: newFixture,
 			node: &treasuryNode{treasury: fundedTreasury}, unscanned: true},
 		{name: "the destination token account", code: "destination_token_account_unknown", err: unanswered.Error(),
 			fixture: newSPLFixture, node: &treasuryNode{treasury: fundedTreasury, rent: destinationRentLamports,
 				tokens: 2_500_000, rentErr: unanswered}},
 		{name: "the blockhash, after a recovered episode", code: "blockhash_unavailable",
-			err: ErrBlockhashUnscanned.Error(), fixture: newFixture, node: &treasuryNode{treasury: fundedTreasury},
+			fixture: newFixture, node: &treasuryNode{treasury: fundedTreasury},
 			unscanned: true, recovered: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -268,7 +290,7 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 			attempts := 0
 			if test.recovered {
 				f.held(t, 100_000, 100_100)
-				if err := f.recover(t, 100_101, 100_101); err != nil {
+				if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
 					t.Fatalf("recover the first episode: %v", err)
 				}
 				f.makeClaimable(t)
@@ -280,8 +302,9 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 			mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count + 1 WHERE id = ?`, f.withdrawalID)
 			f.asRuntime(t, test.node, func(_ *Store, worker *Worker) {
 				for cycle := 0; cycle < 12; cycle++ {
-					if err := worker.ProcessNext(context.Background()); err == nil ||
-						!strings.Contains(err.Error(), test.err) {
+					err := worker.ProcessNext(context.Background())
+					if test.err == "" && err != nil || test.err != "" && (err == nil ||
+						!strings.Contains(err.Error(), test.err)) {
 						t.Fatalf("cycle %d = %v, want %q", cycle, err, test.err)
 					}
 				}

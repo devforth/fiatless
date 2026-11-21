@@ -537,14 +537,15 @@ func settleSolanaLane(t *testing.T, spl, succeeded bool, rents ...int64) laneOrp
 			}); err != nil {
 			t.Fatalf("hold the first Solana attempt: %v", err)
 		}
-		// Past the window, and ingestion has read past it too: only then may the lane conclude it never landed.
+		// Past the window, and ingestion has read past it too, 32 blocks deep (migration 146): only then may the lane
+		// conclude it never landed.
 		mustExec(t, fixture.db, `
-			UPDATE chain_blocks SET metadata = metadata || jsonb_build_object('block_height', 100101)
+			UPDATE chain_blocks SET metadata = metadata || jsonb_build_object('block_height', 100133)
 			 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
 			              WHERE blockchain_id = ? AND stream = 'live:solana:canonical:v1')`, fixture.blockchainID)
 		if err := fixture.store.RecoverExpired(context.Background(), "solana-recovery",
-			[]uuid.UUID{fixture.blockchainID}, 100_101,
-			solanaoutbound.IngestionHorizon{Slot: solanaWatermarkSlot, BlockHeight: 100_101},
+			[]uuid.UUID{fixture.blockchainID}, 100_133,
+			solanaoutbound.IngestionHorizon{Slot: solanaWatermarkSlot, BlockHeight: 100_133},
 			0); err != nil {
 			t.Fatalf("recover the expired Solana attempt: %v", err)
 		}

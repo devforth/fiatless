@@ -3,6 +3,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -114,6 +115,8 @@ type Spec[O any] struct {
 	Preflight  scan.ProvisionPreflight
 	// The checkpoint's last_error once a run finishes no block, its read cut at the lease; empty names nothing.
 	SlowerThanLease string
+	// scan.Config.FollowsParent: the family's check of each block against its parent; nil checks nothing.
+	FollowsParent func(parent json.RawMessage, child scan.BlockHeader) error
 }
 
 type Bundle[O any] struct {
@@ -200,6 +203,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 		PrefetchDepth:   b.config.LivePrefetchDepth,
 		HeadsReuse:      b.config.LiveHeadsReuse,
 		ReadWithinLease: true,
+		FollowsParent:   b.spec.FollowsParent,
 	})
 	if err != nil {
 		return fmt.Errorf("compose canonical %s scanner: %w", b.spec.Label, err)

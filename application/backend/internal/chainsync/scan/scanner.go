@@ -118,6 +118,8 @@ type Config struct {
 	// A block's read may outlast the run, as its write does, inside the lease its step claimed: a block as
 	// large as the protocol allows is then read. EVM leaves it off, to name a node slower than its run.
 	ReadWithinLease bool
+	// The family's check of a block against its parent's stored metadata; its error fails the step, the block unread.
+	FollowsParent func(parent json.RawMessage, child BlockHeader) error
 }
 
 type Outcome string
@@ -358,6 +360,9 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	if lease.LastBlockHash == nil || header.ParentHash != *lease.LastBlockHash {
 		return s.handleReorg(ctx, lease, heads, header.ParentHash)
 	}
+	if err := s.followsParent(ctx, lease, header); err != nil {
+		return Result{}, s.fail(ctx, lease, readFailureCode(err), err)
+	}
 	if uint64(position) == heads.Observed.Position && header.Hash != heads.Observed.Hash {
 		// An RPC pool answers Heads and Block a block apart: a stale tip, not a fork. Retry.
 		return Result{}, s.fail(ctx, lease, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
@@ -414,6 +419,19 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, s.fail(writeCtx, lease, "commit_failed", err)
 	}
 	return result, nil
+}
+
+// The parent is the checkpoint's last block, whose hash the block just named.
+func (s *Scanner[O]) followsParent(ctx context.Context, lease models.ChainSyncCheckpoint, header BlockHeader) error {
+	if s.config.FollowsParent == nil {
+		return nil
+	}
+	var parent struct{ Metadata json.RawMessage }
+	if err := s.db.WithContext(ctx).Raw(`SELECT metadata FROM chain_blocks WHERE id = ?`, *lease.LastBlockID).
+		Scan(&parent).Error; err != nil {
+		return fmt.Errorf("read block %d's parent: %w", header.Position, err)
+	}
+	return s.config.FollowsParent(parent.Metadata, header)
 }
 
 // The configured lease, or longer for a write of more rows than it holds.

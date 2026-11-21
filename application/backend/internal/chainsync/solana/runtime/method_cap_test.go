@@ -1,6 +1,7 @@
 package runtime_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -90,6 +91,10 @@ func (n *cappedNode) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		}
 		block, err := n.chain.GetBlockWithOpts(request.Context(), slot(0), nil)
 		if err == nil {
+			// As Agave renders a read with transactions: one list, [] for a block of none.
+			if block.Transactions == nil && len(asked.Params) > 1 && bytes.Contains(asked.Params[1], []byte(`"accounts"`)) {
+				block.Transactions = []solanarpc.TransactionWithMeta{}
+			}
 			result = block
 		}
 		n.served.Add(1)

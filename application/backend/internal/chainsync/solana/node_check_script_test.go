@@ -78,7 +78,8 @@ func servesTheLaneFrom(first int) func(string, *http.Request, http.ResponseWrite
 	return func(method string, _ *http.Request, _ http.ResponseWriter) any {
 		switch method {
 		case "getBlock":
-			return map[string]any{"blockhash": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", "transactions": []any{}}
+			return map[string]any{"blockhash": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", "transactions": []any{},
+				"blockTime": 1763300000, "blockHeight": 287000000}
 		case "getBlocks":
 			return []any{299999700, 299999701}
 		case "getFirstAvailableBlock":
@@ -104,6 +105,46 @@ func TestTheNodeCheckScriptComparesTheFirstAvailableBlockWithTheHistoryFloor(t *
 		if !strings.Contains(text, test.want) || (err == nil) != test.usable {
 			t.Fatalf("floor %s: the check read (%v):\n%s\nwant %q", test.floor, err, text, test.want)
 		}
+	}
+}
+
+// Codex R07: payouts and sweeps sign under the scanner's block and count a blockhash's age in its heights, and the
+// scanner reads one transaction list per block, so a node whose block lacks either passed the check and stopped every
+// Solana send. Codex R09: the floor's advice no longer sends an existing install past its wallets' history.
+func TestTheNodeCheckScriptNeedsTheBlocksHeightAndItsOneTransactionList(t *testing.T) {
+	for _, test := range []struct {
+		name, want string
+		block      map[string]any
+	}{
+		{"no height", "FAIL  SN5 getBlock as json accounts at maxSupportedTransactionVersion 1: the block carries no " +
+			"blockHeight", map[string]any{"transactions": []any{}}},
+		{"a null height", "the block carries no blockHeight",
+			map[string]any{"transactions": []any{}, "blockHeight": nil}},
+		{"a height of zero", "the block carries no blockHeight",
+			map[string]any{"transactions": []any{}, "blockHeight": 0}},
+		{"no transaction list", "the block carries no transaction list, or more than one",
+			map[string]any{"blockHeight": 287000000}},
+		{"a null transaction list", "the block carries no transaction list, or more than one",
+			map[string]any{"transactions": nil, "blockHeight": 287000000}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			text, err := runNodeCheck(t, func(method string, r *http.Request, w http.ResponseWriter) any {
+				if method == "getBlock" {
+					test.block["blockhash"] = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
+					return test.block
+				}
+				return servesTheLane(method, r, w)
+			}, func(url string) string { return url + "/" })
+			if err == nil || !strings.Contains(text, test.want) || !strings.Contains(text, "NOT USABLE — 1 of 6") {
+				t.Fatalf("the check read (%v):\n%s\nwant %q", err, text, test.want)
+			}
+		})
+	}
+	text, _ := runNodeCheckWith(t, "", servesTheLaneFrom(523108890), func(url string) string { return url + "/" },
+		"devnet", "0")
+	if !strings.Contains(text, "use a node that keeps blocks from 0, and raise SOLANA_HISTORY_FLOOR_SLOT to "+
+		"523108890 only where no deposit wallet needs an earlier slot") {
+		t.Fatalf("the floor's advice reads:\n%s", text)
 	}
 }
 

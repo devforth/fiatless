@@ -89,8 +89,9 @@ services:
       #
       # To run it, put SOLANA_NODE_URL in application/deploy/local/.env.
       #
-      # CHECK THE NODE FIRST — the requirements are executable:
-      #   scripts/nodes/verify-solana-node.sh <url> devnet
+      # CHECK THE NODE FIRST — the requirements are executable; the third
+      # argument is SOLANA_HISTORY_FLOOR_SLOT as set below:
+      #   scripts/nodes/verify-solana-node.sh <url> devnet 116113408
       # It names which requirement a node fails instead of letting the backend
       # discover it as a restart loop, and it tells a node that LACKS a
       # capability apart from one that was merely busy.

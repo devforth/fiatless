@@ -72,7 +72,7 @@ func TestTwoPayoutsAlikeUnderABlockhashThatHasNotMovedNeverShareBytes(t *testing
 // The window the worker signs under is the scanner's newest block and its own height plus 150.
 func TestTheWorkerSignsUnderTheScannersNewestBlock(t *testing.T) {
 	f := newFixture(t)
-	blockhash := f.advanceScanner(t, 200_000)
+	blockhash := f.advanceScanner(t, scannedHeight+3)
 	node := &treasuryNode{treasury: fundedTreasury}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		if err := worker.ProcessNext(context.Background()); err != nil {
@@ -85,7 +85,38 @@ func TestTheWorkerSignsUnderTheScannersNewestBlock(t *testing.T) {
 		               intent.last_valid_block_height
 		          FROM solana_transaction_intents AS intent WHERE intent.withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
-	if want := "broadcast/1/" + blockhash + "@200000-200150"; got != want || node.sent != 1 {
+	if want := "broadcast/1/" + blockhash + "@100003-100153"; got != want || node.sent != 1 {
 		t.Fatalf("status/attempts/window = %s with %d sends, want %s with one", got, node.sent, want)
 	}
+}
+
+// Codex R06 (round 30 SOLANA review): a checkpoint that still read healthy after a restart, or during a long block
+// read, named a blockhash the cluster may have aged out, and the send spent an attempt on the refusal.
+func TestABlockhashFromAStaleScanIsNeverSignedUnder(t *testing.T) {
+	f := newFixture(t)
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp() - interval '16 seconds',
+		node_heads_observed_at = clock_timestamp() - interval '16 seconds' WHERE blockchain_id = ?`, f.blockchainID)
+	node := &treasuryNode{treasury: fundedTreasury}
+	const state = `SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') || '/' ||
+		(SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) FROM withdrawals AS w WHERE id = ?`
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("the cycle on a scan 16 s old: %v", err)
+		}
+		if got := f.scalar(t, state, f.withdrawalID); got != "queued/0/blockhash_unavailable/0" || node.sent != 0 {
+			t.Fatalf("on a scan 16 s old the payout is %s with %d sends, want queued/0/blockhash_unavailable/0, "+
+				"nothing signed or sent", got, node.sent)
+		}
+		// The scanner's next step.
+		mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),
+			node_heads_observed_at = clock_timestamp() WHERE blockchain_id = ?`, f.blockchainID)
+		f.makeClaimable(t)
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("the cycle once the scanner stepped: %v", err)
+		}
+		if got := f.scalar(t, state, f.withdrawalID); got != "broadcast/1/blockhash_unavailable/1" || node.sent != 1 {
+			t.Fatalf("once the scanner stepped the payout is %s with %d sends, want broadcast/1 with one intent",
+				got, node.sent)
+		}
+	})
 }

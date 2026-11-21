@@ -44,7 +44,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 		"evm_node_history_unavailable", "evm_node_trace_failed", "bitcoin_node_response_too_large",
 		"solana_node_history_unavailable",
 		"solana_node_response_too_large", "solana_node_answer_malformed", "solana_node_slower_than_lease",
-		"tron_node_response_too_large", "xrpl_node_response_too_large",
+		"solana_node_height_discontinuous", "tron_node_response_too_large", "xrpl_node_response_too_large",
 	} {
 		t.Run("a scanner waiting as "+reason+" is named without withholding traffic", func(t *testing.T) {
 			ownerDB := testutil.NewPostgresDB(t)

@@ -36,8 +36,9 @@ type IngestionHorizon struct {
 	BlockHeight uint64
 }
 
-// Back-pressure, not a fault: it clears once the scanner holds a healthy block with a height.
-var ErrBlockhashUnscanned = errors.New("the Solana scanner holds no healthy block with a height to sign under")
+// Back-pressure, not a fault: it clears once the scanner holds a healthy block with a height, read moments ago.
+var ErrBlockhashUnscanned = errors.New("the Solana scanner holds no healthy block with a height, read in the last " +
+	"15 s, to sign under")
 
 // The scanner's newest block, never the node's blockhash or height: a node that understates the expiry would get
 // the payout signed again while its first transaction can still land.
@@ -61,6 +62,9 @@ func ScannedWindow(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (Block
 		   AND checkpoint.scanner_stale IS FALSE
 		   AND checkpoint.halted_at IS NULL
 		   AND checkpoint.last_error IS NULL
+		   -- A finalized blockhash already spent about 32 of its 151 blocks; an older scan (a restart, a long read)
+		   -- may name one the cluster no longer takes, and its send would spend an attempt on a refusal.
+		   AND checkpoint.last_successful_scan_at > clock_timestamp() - interval '15 seconds'
 	`, networkID).Scan(&newest)
 	if result.Error != nil {
 		return BlockhashWindow{}, fmt.Errorf("read the Solana scanner's newest block: %w", result.Error)

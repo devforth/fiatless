@@ -31,6 +31,9 @@ const (
 	NativeDecimals = 9
 
 	provider = "solana-rpc"
+
+	// The rewind solana_signed_send_is_provably_absent waits out past a blockhash's expiry (migration 146).
+	MaxReorgDepthCeiling = 32
 )
 
 type Config struct {
@@ -39,7 +42,7 @@ type Config struct {
 	Owner   string
 	// One: the source reads at finalized, and a rooted slot never rolls back.
 	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=1"`
-	// Small: at finalized any fork is already an incident that needs a human.
+	// Small: at finalized any fork is already an incident that needs a human. At most MaxReorgDepthCeiling.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
 	// docs/runbooks/halted-chain-recovery.md: "<signature>@<block hash>" entries an operator proved harmless.
 	PassUnreadable string `env:"SOLANA_CANONICAL_PASS_UNREADABLE"`
@@ -103,6 +106,13 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Solana runtime requires a database and a node RPC")
 	}
+	// The setting's name, never its value: a value pasted into the wrong setting may be a secret.
+	if config.MaxReorgDepth > MaxReorgDepthCeiling {
+		return nil, fmt.Errorf("SOLANA_CANONICAL_MAX_REORG_DEPTH is above %d, the rewind a payout's absence proof "+
+			"waits out past its blockhash's expiry, so a deeper rewind could replace the block a failed payout rested "+
+			"on; set it at or below %d and recreate the api (at finalized a deeper fork halts the scanner for an "+
+			"operator)", MaxReorgDepthCeiling, MaxReorgDepthCeiling)
+	}
 	// Refused on mainnet: a wrongly 'completed' wallet becomes sweepable with unenumerated deposits.
 	if config.HistoryAddressIndexRetentionAttested && network.Reference == MainnetReference {
 		return nil, errors.New(
@@ -128,7 +138,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 		Name: "solana", Label: "Solana", Namespace: Namespace,
 		References:     []string{MainnetReference, DevnetReference, TestnetReference},
 		NativeDecimals: NativeDecimals, Stream: solana.Stream, Provider: provider,
-		Source: source, SlowerThanLease: solana.NodeSlowerThanLease,
+		Source: source, SlowerThanLease: solana.NodeSlowerThanLease, FollowsParent: solana.HeightFollowsParent,
 		VerifyIdentity: func(ctx context.Context) error {
 			return VerifyGenesis(ctx, rpc, network.Reference)
 		},

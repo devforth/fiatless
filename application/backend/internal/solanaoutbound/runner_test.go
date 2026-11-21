@@ -50,17 +50,18 @@ func TestRecoveryMeasuresItsHorizonAtTheScannersOwnBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the worker: %v", err)
 	}
-	for _, height := range []uint64{100_000, 100_100} {
+	for _, height := range []uint64{100_000, 100_100, pastExpiry - 1} {
 		f.recordIngestedHeight(t, height)
 		if err := worker.RecoverExpired(context.Background()); err != nil {
 			t.Fatalf("recovery cycle at height %d: %v", height, err)
 		}
 		if got := f.status(t); got != "signing" {
-			t.Fatalf("withdrawal is %s with the scanner at height %d, want signing until it reads 100101", got, height)
+			t.Fatalf("withdrawal is %s with the scanner at height %d, want signing until it reads %d", got, height,
+				pastExpiry)
 		}
 	}
 
-	f.recordIngestedHeight(t, 100_101)
+	f.recordIngestedHeight(t, pastExpiry)
 	if err := worker.RecoverExpired(context.Background()); err != nil {
 		t.Fatalf("recovery cycle after ingestion caught up: %v", err)
 	}

@@ -448,6 +448,10 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		{"no lease owner", func(c *solanaruntime.Config) { c.Owner = "" }, "lease owner"},
 		{"no confirmations", func(c *solanaruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *solanaruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
+		// Codex R05: the absence proof waits out 32 blocks past the expiry; a deeper rewind could undo a failure.
+		{"a rewind deeper than the absence proof waits out", func(c *solanaruntime.Config) {
+			c.MaxReorgDepth = solanaruntime.MaxReorgDepthCeiling + 1
+		}, "SOLANA_CANONICAL_MAX_REORG_DEPTH is above 32"},
 		{"a pass that names no block", func(c *solanaruntime.Config) {
 			c.PassUnreadable = signatureHash(0x31)
 		}, "SOLANA_CANONICAL_PASS_UNREADABLE"},
@@ -460,6 +464,12 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 				t.Fatalf("error = %v, want one mentioning %q", err, test.want)
 			}
 		})
+	}
+
+	deepest := testConfig("solana-runtime-test")
+	deepest.MaxReorgDepth = solanaruntime.MaxReorgDepthCeiling
+	if _, err := solanaruntime.New(db, node, network, deepest); err != nil {
+		t.Fatalf("the default depth, the ceiling itself: %v", err)
 	}
 
 	_, err := solanaruntime.New(db, node, solanaruntime.Network{
