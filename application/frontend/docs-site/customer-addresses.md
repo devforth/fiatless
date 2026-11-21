@@ -18,6 +18,8 @@ Call `createWallet` with a `network_id`, the customer's `external_id` and the `a
 Only assets in `asset_ids` are credited automatically. Another active asset of the network sent to the address stays there, and the operator is alerted: they either credit it to the customer or set it aside. A payment of a token the network has listed but not yet enabled is alerted once the operator enables it; one sent before the token was listed is not alerted. Once credited, the asset joins the address's `asset_ids`, and each payment of it arrives as a usual `transaction.confirmed`; transfers the install itself makes to the address, such as network-fee top-ups, are never credited to the customer. Anything else sent to the address is not credited.
 :::
 
+An XRPL address has no account until a payment of at least the network's base reserve creates one, 1 XRP on mainnet when this was written. A smaller first payment fails on the network: the payer loses only the network fee, nothing arrives, and no event is sent. Ask payers to send at least the reserve first.
+
 ## When allocation fails
 
 `status` becomes `failed`, `failure` gives the reason, and `wallet.allocation.failed` is sent. The `external_id` stays taken on that network, so use a new one to try again.

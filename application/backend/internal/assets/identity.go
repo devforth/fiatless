@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strings"
 
-	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
 	"github.com/ethereum/go-ethereum/common"
 
 	solanaaddress "fiatless/pkg/blockchains/solana/address"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
+	xrpladdress "fiatless/pkg/blockchains/xrpl/address"
 )
 
 type AssetKey string
@@ -235,18 +235,8 @@ func canonicalXRPLCurrency(input string) (string, error) {
 }
 
 func canonicalXRPLIssuer(input string) (string, error) {
-	_, accountID, err := addresscodec.DecodeClassicAddressToAccountID(input)
-	if err != nil {
+	if _, err := xrpladdress.AccountID(input); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalidXRPLIssuer, err)
 	}
-
-	canonical, err := addresscodec.EncodeAccountIDToClassicAddress(accountID)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidXRPLIssuer, err)
-	}
-	if canonical != input {
-		return "", fmt.Errorf("%w: non-canonical classic address", ErrInvalidXRPLIssuer)
-	}
-
-	return canonical, nil
+	return input, nil
 }

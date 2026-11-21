@@ -16,14 +16,20 @@ import (
 	"fiatless/pkg/httpclient"
 )
 
-// Far above any ledger header's JSON; one past it is a broken node or proxy.
-const maxLedgerResponseBytes = 256 << 20
+// Far above any ledger header's or server_info's JSON; one past it is a broken node or proxy.
+const maxLedgerResponseBytes = 1 << 20
 
 // A transaction at rippled's metadata cap (kOversizeMetaDataCap, 5,200 nodes) renders in tens of MB.
 const maxTransactionBytes = 64 << 20
 
 // Fee escalation prices a ledger of this many transactions far out of reach; past it the answer is no ledger.
 const maxLedgerTransactions = 1_000_000
+
+// rippled caps an applied transaction's metadata at 5,200 entries and a tec cleanup removes at most 1,000 more
+// offers; four times the cap is no transaction's.
+const maxReadAffectedNodes = 4 * 5200
+
+var errTooManyAffectedNodes = errors.New("more affected ledger entries than any transaction's metadata holds")
 
 // The scanner's named wait on a node whose answer is larger than this source reads.
 const NodeResponseTooLarge = "xrpl_node_response_too_large"
@@ -137,6 +143,8 @@ func (s *Source) readLedger(body io.Reader, position uint64, visit func(Observat
 		case errors.As(err, &mistyped) && mistyped.Value == "string" && mistyped.Field == "":
 			// A bare hash string means the node ignored expand=true.
 			return fmt.Errorf("XRPL ledger %d transaction %d is not expanded", position, count-1)
+		case errors.Is(err, errTooManyAffectedNodes):
+			return tooLarge(position, fmt.Errorf("transaction %d with %w", count-1, err))
 		case err != nil:
 			return fmt.Errorf("decode XRPL ledger %d transaction %d: %w", position, count-1, err)
 		}
@@ -260,6 +268,8 @@ func (s *Source) post(ctx context.Context, method string, params map[string]any)
 		return nil, fmt.Errorf("build XRPL %s request: %w", method, err)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	// No transparent gzip: the ceilings count what crossed the wire, not what a few bytes inflate to.
+	request.Header.Set("Accept-Encoding", "identity")
 
 	response, err := s.client.Do(request)
 	if err != nil {
@@ -478,9 +488,42 @@ type transactionBody struct {
 }
 
 type transactionMeta struct {
-	TransactionIndex  uint64             `json:"TransactionIndex"`
-	TransactionResult string             `json:"TransactionResult"`
-	AffectedNodes     []metaAffectedNode `json:"AffectedNodes"`
+	TransactionIndex  uint64        `json:"TransactionIndex"`
+	TransactionResult string        `json:"TransactionResult"`
+	AffectedNodes     affectedNodes `json:"AffectedNodes"`
+}
+
+// Decoded one entry at a time, keeping only what the decoder reads: a node's empty entries cost it nothing kept.
+type affectedNodes []AffectedNode
+
+func (nodes *affectedNodes) UnmarshalJSON(data []byte) error {
+	// A repeated key would append past the count's cap, where a plain slice would keep only the last list.
+	if *nodes != nil {
+		return errors.New("AffectedNodes is listed twice")
+	}
+	*nodes = affectedNodes{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil || token == nil {
+		return err
+	}
+	if token != json.Delim('[') {
+		return fmt.Errorf("AffectedNodes is %v, not an array", token)
+	}
+	for count := 0; decoder.More(); count++ {
+		if count == maxReadAffectedNodes {
+			return fmt.Errorf("%w: past %d", errTooManyAffectedNodes, maxReadAffectedNodes)
+		}
+		var node metaAffectedNode
+		if err := decoder.Decode(&node); err != nil {
+			return err
+		}
+		if converted, read := affectedNodeOf(node); read {
+			*nodes = append(*nodes, converted)
+		}
+	}
+	_, err = decoder.Token()
+	return err
 }
 
 type metaAffectedNode struct {
@@ -550,35 +593,31 @@ func observationOf(header scan.BlockHeader, index int, decoded ledgerTransaction
 		TransactionType:   body.TransactionType,
 		FeeDrops:          body.Fee,
 		TransactionResult: meta.TransactionResult,
-		AffectedNodes:     affectedNodesOf(meta.AffectedNodes),
+		AffectedNodes:     meta.AffectedNodes,
 	}, nil
 }
 
 // Only the entries the decoder reads: an offer book or a directory a transaction crosses moves no balance.
-func affectedNodesOf(nodes []metaAffectedNode) []AffectedNode {
-	converted := make([]AffectedNode, 0, len(nodes))
-	for _, node := range nodes {
-		var entry *metaNode
-		created := false
-		switch {
-		case node.CreatedNode != nil:
-			entry, created = node.CreatedNode, true
-		case node.ModifiedNode != nil:
-			entry = node.ModifiedNode
-		case node.DeletedNode != nil:
-			entry = node.DeletedNode
-		default:
-			continue
-		}
-		if entry.LedgerEntryType != EntryTypeAccountRoot && entry.LedgerEntryType != EntryTypeRippleState {
-			continue
-		}
-		converted = append(converted, affectedNodeOf(entry, created))
+func affectedNodeOf(node metaAffectedNode) (AffectedNode, bool) {
+	var entry *metaNode
+	created := false
+	switch {
+	case node.CreatedNode != nil:
+		entry, created = node.CreatedNode, true
+	case node.ModifiedNode != nil:
+		entry = node.ModifiedNode
+	case node.DeletedNode != nil:
+		entry = node.DeletedNode
+	default:
+		return AffectedNode{}, false
 	}
-	return converted
+	if entry.LedgerEntryType != EntryTypeAccountRoot && entry.LedgerEntryType != EntryTypeRippleState {
+		return AffectedNode{}, false
+	}
+	return balanceNodeOf(entry, created), true
 }
 
-func affectedNodeOf(node *metaNode, created bool) AffectedNode {
+func balanceNodeOf(node *metaNode, created bool) AffectedNode {
 	converted := AffectedNode{EntryType: node.LedgerEntryType, Created: created}
 	fields := node.NewFields
 	if fields == nil {

@@ -292,8 +292,8 @@ func TestAnAnswerPastTheCeilingIsNamedNotReadAsMalformed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if source.maxResponseBytes != 256<<20 || source.maxTransactionBytes != 64<<20 {
-		t.Fatalf("the ceilings are %d and %d bytes, want 256 and 64 MiB", source.maxResponseBytes, source.maxTransactionBytes)
+	if source.maxResponseBytes != 1<<20 || source.maxTransactionBytes != 64<<20 {
+		t.Fatalf("the ceilings are %d and %d bytes, want 1 and 64 MiB", source.maxResponseBytes, source.maxTransactionBytes)
 	}
 	visit := func(Observation) error { return nil }
 	if _, err := source.Block(context.Background(), 101, visit); err == nil || errors.Is(err, errResponseTooLarge) {

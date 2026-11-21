@@ -194,6 +194,7 @@ func TestASecondSequenceIsRefusedWhileTheFirstIsOnChain(t *testing.T) {
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
 
 	// 1021 is past the first window (1020), so window closure alone would admit this.
+	f.ingestThrough(t, 1021)
 	retry := f.claim(t)
 	_, err = f.store.PrepareSignedTransaction(
 		context.Background(), retry.Lease, f.signer, f.request(8, 1021))

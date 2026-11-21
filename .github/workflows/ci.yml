@@ -148,6 +148,7 @@ jobs:
           ./internal/chainsync/scan
           ./internal/chainsync/solana
           ./internal/chainsync/tron
+          ./internal/chainsync/xrpl
           ./internal/config
           ./internal/db
           ./internal/depositrecon

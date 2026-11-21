@@ -58,6 +58,10 @@ func (o *ReserveObserver) Refresh(ctx context.Context) error {
 	if errors.Is(err, ErrAccountNotFound) {
 		return nil
 	}
+	if errors.Is(err, ErrLedgerAheadOfScanner) {
+		logScannerWait(o.networkIDs, err)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -87,6 +91,10 @@ func observeReserve(
 		return AccountState{}, NetworkReserve{}, fmt.Errorf("read the XRPL network reserve: %w", err)
 	}
 	for _, networkID := range networkIDs {
+		// Both rows move forward only: a reading past the scanner's ledger would hold them there.
+		if _, err := WindowStart(store.db.WithContext(ctx), networkID, account.ValidatedLedger); err != nil {
+			return AccountState{}, NetworkReserve{}, err
+		}
 		if err := store.RecordReserve(ctx, ReserveObservation{
 			BlockchainID: networkID, Address: treasury,
 			BalanceDrops: account.BalanceDrops, OwnerCount: account.OwnerCount,

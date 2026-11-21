@@ -56,7 +56,8 @@ func TestTheNodesDryRunDecidesEveryXRPLPayoutBeforeItIsSigned(t *testing.T) {
 		{"it passes", "tesSUCCESS", "broadcast/1/-/1", 1, false},
 		{"a node without simulate", "", "broadcast/1/-/1", 1, false},
 		{"a node that will not run it", "error:invalidParams", "broadcast/1/-/1", 1, false},
-		{"it would burn its fee", "tecNO_DST_INSUF_XRP", "failed/1/" + treasurycustody.NodeRefusesTransfer + "/0", 0, true},
+		{"it would burn its fee", "tecPATH_DRY", "failed/1/" + treasurycustody.NodeRefusesTransfer + "/0", 0, true},
+		{"its destination refuses it", "tecNO_DST_INSUF_XRP", "failed/1/destination_account_below_reserve/0", 0, false},
 		{"it is malformed", "temBAD_AMOUNT", "failed/1/" + treasurycustody.NodeRefusesTransfer + "/0", 0, true},
 		{"the fee is short under load", "telINSUF_FEE_P", "queued/0/rpc_estimate_failed/0", 0, false},
 		{"it would queue", "terQUEUED", "queued/0/rpc_estimate_failed/0", 0, false},
@@ -89,6 +90,42 @@ func TestTheNodesDryRunDecidesEveryXRPLPayoutBeforeItIsSigned(t *testing.T) {
 			if notNow && f.scalar(t, `SELECT (next_attempt_at > clock_timestamp() + interval '30 seconds')::text
 				 FROM withdrawals WHERE id = ?`, f.withdrawalID) != "true" {
 				t.Fatal("a payout the node takes only later is due again at once")
+			}
+		})
+	}
+}
+
+// Re-acceptance X1: 0.5 XRP to an address with no account zeroed XRP's ready to pay out. A refusal for the destination's
+// sake fails that payout alone, says what to change, and leaves the asset payable.
+func TestADryRunRefusedForItsDestinationFailsThatPayoutAlone(t *testing.T) {
+	for answer, want := range map[string]struct{ code, says string }{
+		"tecNO_DST_INSUF_XRP": {"destination_account_below_reserve", "at least the network's base reserve"},
+		"tecNO_DST":           {"destination_account_not_found", "does not exist"},
+		"tecDST_TAG_NEEDED":   {"destination_tag_required", "destination tag"},
+		"tecNO_PERMISSION":    {"destination_refuses_the_sender", "senders it has authorized"},
+	} {
+		t.Run(answer, func(t *testing.T) {
+			f := newFixture(t)
+			f.treasuryWallet(t)
+			fake, node := startPagedRippled(t)
+			fake.simulateResult = answer
+
+			cycleErr := f.runOnce(t, node)
+
+			if got := f.dryRunState(t, f.withdrawalID); got != "failed/1/"+want.code+"/0" || fake.sent() != 0 {
+				t.Fatalf("payout %s with %d submit(s) (the cycle answered %v), want failed/1/%s/0 unsent",
+					got, fake.sent(), cycleErr, want.code)
+			}
+			if message := f.scalar(t, `SELECT failure_message FROM withdrawals WHERE id = ?`,
+				f.withdrawalID); !strings.Contains(message, want.says) || strings.Contains(message, answer) {
+				t.Fatalf("failure message %q, want ours naming %q and not the node's answer", message, want.says)
+			}
+			if refused := f.scalar(t, `SELECT EXISTS (SELECT 1 FROM treasury_transfer_refusals
+				 WHERE blockchain_id = ?)::text`, f.blockchainID); refused != "false" {
+				t.Fatal("one destination's refusal was recorded as the asset's")
+			}
+			if payable := f.payableOf(t, f.assetID); payable == "0" {
+				t.Fatal("XRP reads unpayable after one destination refused a payout")
 			}
 		})
 	}

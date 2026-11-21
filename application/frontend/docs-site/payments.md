@@ -55,6 +55,8 @@ A `transaction.reverted` repeats the `amounts` and `wallets` of the `transaction
 
 `listTransactions` filters by `wallet_id`, `network_id`, `asset_id`, `status`, `source` and more. With `wallet_id` it lists the transactions that touched one customer address.
 
+On XRPL, `tx_hash` is 0x and the hash's 64 hex characters in lowercase. XRPL nodes and explorers name a transaction without the 0x, and rippled's tx method refuses it, so drop it to look one up there. Filter `listTransactions` by `tx_hash` as the API spells it.
+
 ::: warning
 `source=deposit` also returns sweeps: every transaction that touches a customer address gets that role.
 :::

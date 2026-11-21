@@ -118,7 +118,8 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// The spend gate refuses a reservation unless the network has one healthy canonical checkpoint.
+// The spend gate refuses a reservation unless the network has one healthy canonical checkpoint. It has read ledger
+// 1000, the validated ledger the tests' nodes answer: a signing counts its window from no further than that.
 func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
 	hash := "0x" + strings.Repeat("1", 64)
@@ -135,7 +136,7 @@ func (f *fixture) seedCheckpoint(t *testing.T) {
 			allowlist_revision, version, observed_position, observed_hash,
 			node_heads_observed_at, last_successful_scan_at, scanner_stale,
 			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, 'live:xrpl:canonical:v1', 1, ?, ?, 1, 1, 0, ?,
+		) VALUES (?, ?, 'live:xrpl:canonical:v1', 1001, ?, ?, 1, 1, 1000, ?,
 			now(), now(), false, 0, now(), now())`,
 		uuid.New(), f.blockchainID, blockID, hash, hash)
 }

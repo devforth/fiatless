@@ -47,10 +47,11 @@ const (
 	xrplSweepFeeDrops          = int64(20)
 	xrplSweepAmountDrops       = xrplSweepConfirmedDrops - xrplSweepRetainDrops - xrplSweepFeeDrops
 
-	xrplSweepValidatedLedger = uint32(4_200_000)
+	// The ledger the fixture's scanner has read: a node far past it signs nothing.
+	xrplSweepValidatedLedger = uint32(1)
 	xrplSweepAccountSequence = uint32(77)
 	// The window the lane signs: validated head plus xrplSweepLedgerWindow.
-	xrplSweepLastLedger = int64(4_200_020)
+	xrplSweepLastLedger = int64(21)
 	// The node's second-round balance, kept above the confirmed sum (41_900_020) like the first.
 	xrplSweepSecondNodeDrops = int64(42_000_000)
 )

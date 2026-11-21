@@ -24,6 +24,19 @@ type Node interface {
 // Both lines carry the issuer's NoRipple, so the payment cannot ripple through it: signed, it lands tecPATH_DRY.
 const RefusalNoRipple = "issuer_blocks_rippling"
 
+// Dry-run answers the destination causes: that payout fails alone, by what the merchant must change, and the asset
+// stays payable.
+var destinationRefusals = map[string]struct{ code, message string }{
+	"tecNO_DST_INSUF_XRP": {"destination_account_below_reserve", "the destination account does not exist, and a " +
+		"payment that creates it must carry at least the network's base reserve"},
+	"tecNO_DST": {"destination_account_not_found", "the destination account does not exist, and only an XRP " +
+		"payment of at least the network's base reserve creates one"},
+	"tecDST_TAG_NEEDED": {"destination_tag_required", "the destination account takes only payments that carry " +
+		"a destination tag"},
+	"tecNO_PERMISSION": {"destination_refuses_the_sender", "the destination account takes payments only from " +
+		"senders it has authorized"},
+}
+
 type WorkerConfig struct {
 	Owner         string
 	NetworkIDs    []uuid.UUID
@@ -73,6 +86,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 	// Before the claim, so the gate reads this cycle's balances; signing reuses them.
 	account, reserve, err := observeReserve(ctx, w.store, w.node, w.signer.Address(), w.config.NetworkIDs)
+	if errors.Is(err, ErrLedgerAheadOfScanner) {
+		// Unclaimed, so no attempt is spent; each due payout names the wait.
+		logScannerWait(w.config.NetworkIDs, err)
+		return w.store.markWaiting(ctx, w.config.NetworkIDs, outbound.CheckpointUnavailableCode)
+	}
 	// Never funded, it holds nothing: a payout waits for funds, unless the ledger cannot cover it anyway.
 	unfunded := errors.Is(err, ErrAccountNotFound)
 	if err != nil && !unfunded {
@@ -100,9 +118,17 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return errors.Join(unread, w.processFundable(ctx, account, unfunded))
 }
 
+func logScannerWait(networkIDs []uuid.UUID, err error) {
+	applog.L().Warn("an XRPL payout waits, uncharged, for the scanner to read up to its node's validated ledger",
+		"network_ids", networkIDs, "error", err,
+		"next_step", "it goes out once the scanner catches up (ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md); "+
+			"if the scanner is at the network's head, XRPL_NODE_URL serves a ledger the network does not have: "+
+			"point it at a node you trust")
+}
+
 // Unclaimed, so no attempt is spent; each due payout names why it waits.
 func (w *Worker) waitOutFeeFloor(ctx context.Context, floor uint64) error {
-	if err := w.store.markFeeFloor(ctx, w.config.NetworkIDs); err != nil {
+	if err := w.store.markWaiting(ctx, w.config.NetworkIDs, feeFloorHeldBackCode); err != nil {
 		return err
 	}
 	if !w.waitingOnFeeFloor.Swap(true) {
@@ -149,6 +175,10 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 		}
 		if outbound.IsCheckpointUnavailable(err) {
 			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
+		}
+		if errors.Is(err, ErrLedgerAheadOfScanner) {
+			logScannerWait(w.config.NetworkIDs, err)
+			return w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode)
 		}
 		// A cut is not a failure: its deadline or a stop ended signing, so nothing was signed.
 		if ctx.Err() != nil {
@@ -264,6 +294,12 @@ func (w *Worker) simulate(ctx context.Context, execution Execution) (bool, error
 		// A spend since the gate's reading took the XRP: a wait for funds, as the fence names it.
 		return false, w.release(ctx, execution.Lease, reserveHeldBackCode)
 	}
+	if refusal, ok := destinationRefusals[result]; ok {
+		applog.L().Info("the XRPL node refuses a payout for its destination; it fails unsigned",
+			"withdrawal_id", execution.Lease.WithdrawalID, "answer", result)
+		return false, w.store.FailUnsignedClaim(ctx, execution.Lease, refusal.code,
+			refusal.message+", so it was not signed and paid no fee")
+	}
 	code, message, err := treasurycustody.NodeRefusal(ctx, w.store.db, execution.Lease.WithdrawalID,
 		execution.Lease.BlockchainID, execution.Lease.ChainAssetID, "XRPL simulate answered "+result)
 	return false, errors.Join(err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
@@ -276,6 +312,10 @@ func observeLine(
 	line, err := node.TrustLine(ctx, address, currency, issuer)
 	if err != nil {
 		return TrustLine{}, fmt.Errorf("read the XRPL trust line of %s: %w", address, err)
+	}
+	// Recorded forward only: a line read past the scanner's ledger would hold the row there.
+	if _, err := WindowStart(store.db.WithContext(ctx), blockchainID, line.ObservedLedger); err != nil {
+		return TrustLine{}, err
 	}
 	if !line.Present {
 		// Written as zero, not skipped: "no line" must overwrite a row that says there is one.

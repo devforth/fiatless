@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/models"
 	"fiatless/internal/xrploutbound"
 
@@ -118,7 +119,16 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 			return err
 		}
 
-		payment, plan, err := xrplSweepPayment(authority, resolved, reading, network)
+		start, err := xrploutbound.WindowStart(tx, lease.BlockchainID, reading.ValidatedLedger)
+		if errors.Is(err, xrploutbound.ErrLedgerAheadOfScanner) {
+			applog.L().Warn("an XRPL sweep leg waits for the scanner to read up to its node's validated ledger",
+				"network_id", lease.BlockchainID, "error", err)
+			return fmt.Errorf("%w: %v", ErrCheckpointUnavailable, err)
+		}
+		if err != nil {
+			return err
+		}
+		payment, plan, err := xrplSweepPayment(authority, resolved, reading, start, network)
 		if err != nil {
 			return err
 		}
@@ -182,6 +192,7 @@ func xrplSweepPayment(
 	authority preparationAuthority,
 	resolved ResolvedXRPLSourceSigner,
 	reading XRPLAccountReading,
+	windowStart uint32,
 	network XRPLPlanningNetwork,
 ) (map[string]any, xrplSweepPlan, error) {
 	if authority.Evidence.erc20Plan != nil {
@@ -249,7 +260,7 @@ func xrplSweepPayment(
 			ErrExecutionSigning,
 		)
 	}
-	lastLedger := uint64(reading.ValidatedLedger) + uint64(xrplSweepLedgerWindow)
+	lastLedger := uint64(windowStart) + uint64(xrplSweepLedgerWindow)
 	if lastLedger > uint64(xrplMaxLedgerIndex) {
 		return nil, xrplSweepPlan{}, fmt.Errorf(
 			"%w: an XRPL ledger window ending at %d is beyond the protocol's range",
@@ -262,7 +273,7 @@ func xrplSweepPayment(
 		destination:        plan.DestinationAddress,
 		amountDrops:        amount,
 		accountSequence:    reading.Sequence,
-		signedAtLedger:     reading.ValidatedLedger,
+		signedAtLedger:     windowStart,
 		lastLedgerSequence: uint32(lastLedger),
 		feeDrops:           feeDrops,
 	}

@@ -200,7 +200,7 @@ func xrplSettlingLane(t *testing.T) SettlingPayoutLane {
 				t.Fatalf("claim the XRPL withdrawal: %v", err)
 			}
 			prepared, err := fixture.store.PrepareSignedTransaction(context.Background(),
-				execution.Lease, fixture.signer, xrplSigningRequest(7, 1005))
+				execution.Lease, fixture.signer, xrplSigningRequest(7, 15))
 			if err != nil {
 				t.Fatalf("sign the XRPL withdrawal: %v", err)
 			}

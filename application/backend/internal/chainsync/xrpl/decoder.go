@@ -15,8 +15,8 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	xrpladdress "fiatless/pkg/blockchains/xrpl/address"
 
-	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
 	"github.com/google/uuid"
 )
 
@@ -563,18 +563,10 @@ func normalizeAddress(label, value string) (string, error) {
 	if trimmed == "" {
 		return "", observationError(fmt.Errorf("%s address is empty", label))
 	}
-	_, accountID, err := addresscodec.DecodeClassicAddressToAccountID(trimmed)
-	if err != nil {
+	if _, err := xrpladdress.AccountID(trimmed); err != nil {
 		return "", observationError(fmt.Errorf("%s classic address: %v", label, err))
 	}
-	canonical, err := addresscodec.EncodeAccountIDToClassicAddress(accountID)
-	if err != nil {
-		return "", observationError(fmt.Errorf("%s classic address: %v", label, err))
-	}
-	if canonical != trimmed {
-		return "", observationError(fmt.Errorf("%s address is not canonical", label))
-	}
-	return canonical, nil
+	return trimmed, nil
 }
 
 // Canonical only: a sign or leading zero would be a second spelling of one amount.
@@ -588,6 +580,10 @@ func parseDrops(label, value string) (*big.Int, error) {
 	}
 	if len(trimmed) > 1 && strings.HasPrefix(trimmed, "0") {
 		return nil, observationError(fmt.Errorf("%s must not have leading zeros", label))
+	}
+	// Before parsing: the parse grows faster than the digits do, and no more of them is a valid amount.
+	if len(trimmed) > len(maxDrops.String()) {
+		return nil, observationError(fmt.Errorf("%s exceeds the total XRP supply", label))
 	}
 	parsed, ok := new(big.Int).SetString(trimmed, 10)
 	if !ok {

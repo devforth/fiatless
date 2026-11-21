@@ -186,6 +186,8 @@ func (d *NodeDiscovery) call(
 		return fmt.Errorf("build XRPL %s request: %w", method, err)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	// No transparent gzip: the value ceiling counts what crossed the wire, not what a few bytes inflate to.
+	request.Header.Set("Accept-Encoding", "identity")
 
 	response, err := d.client.Do(request)
 	if err != nil {

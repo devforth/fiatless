@@ -1,6 +1,8 @@
 package xrpl
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"fiatless/pkg/httpclient"
@@ -150,5 +153,32 @@ func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
 	if _, err := discovery.LedgersForAccount(
 		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); !errors.Is(err, httpclient.ErrResponseTooLarge) {
 		t.Fatalf("a body past every bound gave %v, want the named refusal; the read is unbounded or cut", err)
+	}
+}
+
+// Round 29, the ledger reader's sibling: a few gzip bytes inflated inside the transport, past what the value ceiling
+// counts. The node is asked for none, and a compressed answer anyway is refused uninflated.
+func TestDiscoveryAsksTheNodeForNoCompression(t *testing.T) {
+	var compressed bytes.Buffer
+	zipper := gzip.NewWriter(&compressed)
+	_ = json.NewEncoder(zipper).Encode(map[string]any{"result": map[string]any{
+		"transactions": []any{}, "ledger_index_min": 1, "ledger_index_max": 1000,
+	}})
+	_ = zipper.Close()
+	var asked atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.Header.Get("Accept-Encoding"))
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(compressed.Bytes())
+	}))
+	defer server.Close()
+	discovery, err := NewNodeDiscovery(server.URL, server.Client())
+	if err != nil {
+		t.Fatalf("compose discovery: %v", err)
+	}
+	_, err = discovery.LedgersForAccount(context.Background(), walletAddress, testFloorLedger, 1000, nil, 50)
+	if asked.Load() != "identity" || err == nil {
+		t.Fatalf("asked for %q; a gzip answer anyway = %v, want refused uninflated", asked.Load(), err)
 	}
 }

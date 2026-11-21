@@ -847,7 +847,7 @@ func settleXRPLLane(t *testing.T, resign, succeeded bool) laneOrphan {
 			t.Fatalf("claim the XRPL withdrawal: %v", err)
 		}
 		prepared, err := fixture.store.PrepareSignedTransaction(context.Background(),
-			execution.Lease, fixture.signer, xrplSigningRequest(7, 1000))
+			execution.Lease, fixture.signer, xrplSigningRequest(7, 10))
 		if err != nil {
 			t.Fatalf("sign the first XRPL attempt: %v", err)
 		}
@@ -868,7 +868,7 @@ func settleXRPLLane(t *testing.T, resign, succeeded bool) laneOrphan {
 		t.Fatalf("claim the XRPL withdrawal: %v", err)
 	}
 	prepared, err := fixture.store.PrepareSignedTransaction(context.Background(),
-		execution.Lease, fixture.signer, xrplSigningRequest(7, 1005))
+		execution.Lease, fixture.signer, xrplSigningRequest(7, 15))
 	if err != nil {
 		t.Fatalf("sign the XRPL withdrawal: %v", err)
 	}
@@ -888,6 +888,7 @@ func settleXRPLLane(t *testing.T, resign, succeeded bool) laneOrphan {
 	}
 }
 
+// The node's validated ledger sits within xrploutbound.MaxLedgerLead of the fixture's scanner, as a signing requires.
 func xrplSigningRequest(sequence, ledger uint32) xrploutbound.SigningRequest {
 	return xrploutbound.SigningRequest{
 		Account:      xrploutbound.AccountState{Sequence: sequence, ValidatedLedger: ledger},

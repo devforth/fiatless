@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 	"time"
@@ -18,6 +19,31 @@ import (
 
 // A payout signed again at its live sequence in the same validated ledger signs the bytes it holds; it waits uncharged.
 const validatedLedgerUnchangedCode = "validated_ledger_unchanged"
+
+// How far past the scanner's last ledger a node's validated ledger may be for a signing to count its window from it.
+const MaxLedgerLead = 20
+
+var ErrLedgerAheadOfScanner = errors.New(
+	"the XRPL node's validated ledger is further past the last ledger the scanner read than a signing may count from")
+
+// Where a signed payment's window starts: the node's validated ledger, never below the scanner's last ledger and
+// never more than MaxLedgerLead past it, so no node can keep a signed payment alive past what the scanner will read.
+func WindowStart(tx *gorm.DB, blockchainID uuid.UUID, nodeLedger uint32) (uint32, error) {
+	var scanned int64
+	// No checkpoint reads as no ledger read: a wait, as the reservation guard names it.
+	if err := tx.Raw(`
+		SELECT COALESCE((SELECT next_position - 1 FROM chain_sync_checkpoints
+		 WHERE blockchain_id = ? AND stream = 'live:xrpl:canonical:v1'), -1)`, blockchainID).Row().Scan(&scanned); err != nil {
+		return 0, fmt.Errorf("read the last ledger the XRPL scanner read: %w", err)
+	}
+	if scanned > math.MaxUint32 {
+		return 0, fmt.Errorf("the XRPL scanner's last ledger %d is no ledger index", scanned)
+	}
+	if scanned < 0 || int64(nodeLedger) > scanned+MaxLedgerLead {
+		return 0, fmt.Errorf("%w: the node's is %d and the scanner's %d", ErrLedgerAheadOfScanner, nodeLedger, scanned)
+	}
+	return uint32(max(int64(nodeLedger), scanned)), nil
+}
 
 // Built field by field, not autofilled: recovery must decide against exactly what was signed.
 func (s *Store) PrepareSignedTransaction(
@@ -93,7 +119,11 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, err
 		}
-		lastLedger = request.Account.ValidatedLedger + request.LedgerWindow
+		start, err := WindowStart(tx, lease.BlockchainID, request.Account.ValidatedLedger)
+		if err != nil {
+			return outbound.Signed{}, err
+		}
+		lastLedger = start + request.LedgerWindow
 
 		var hash string
 		blob, hash, err = signer.Sign(
@@ -126,7 +156,7 @@ func (s *Store) PrepareSignedTransaction(
 			},
 			Principal: principalHold, Fee: feeHold,
 			Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
-				return insertXRPLIntent(tx, prepared, execution, request, sequence, lastLedger)
+				return insertXRPLIntent(tx, prepared, execution, request.FeeDrops, sequence, start, lastLedger)
 			},
 		}, nil
 	})
@@ -262,8 +292,8 @@ func allocateAccountSequence(
 
 // The trigger admits a second intent only at the same sequence or once the previous is provably absent.
 func insertXRPLIntent(
-	tx *gorm.DB, prepared outbound.Prepared, execution Execution, request SigningRequest,
-	sequence, lastLedger uint32,
+	tx *gorm.DB, prepared outbound.Prepared, execution Execution, feeDrops int64,
+	sequence, signedAtLedger, lastLedger uint32,
 ) error {
 	var tag any
 	if execution.DestinationTag != nil {
@@ -285,9 +315,9 @@ func insertXRPLIntent(
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
 		execution.Lease.BlockchainID,
-		sequence, lastLedger, request.Account.ValidatedLedger,
+		sequence, lastLedger, signedAtLedger,
 		execution.SourceAddress, execution.DestinationAddress, tag,
-		drops, currency, issuer, value, request.FeeDrops)
+		drops, currency, issuer, value, feeDrops)
 	if result.Error != nil {
 		return fmt.Errorf("persist XRPL transaction intent: %w", result.Error)
 	}

@@ -489,6 +489,10 @@ paths:
         - name: tx_hash
           in: query
           required: false
+          description: >-
+            The hash as `tx_hash` spells it. On XRPL that is `0x` and 64
+            lowercase hex characters, which XRPL nodes and explorers name
+            without the `0x`.
           schema:
             type: string
             minLength: 1
@@ -606,7 +610,14 @@ paths:
 
         On Solana, XRPL and Bitcoin the network's node runs each payout before
         it is signed. One the node would refuse fails at once with
-        `node_refuses_the_transfer`, unsigned and paying no fee. A Bitcoin
+        `node_refuses_the_transfer`, unsigned and paying no fee. On XRPL a
+        refusal about the destination fails with a code that names it instead:
+        `destination_account_below_reserve` when the destination has no
+        account and the payout is less than the network's base reserve, which
+        a payment that creates an account must carry (1 XRP on mainnet when
+        this was written), `destination_account_not_found`,
+        `destination_tag_required`, or `destination_refuses_the_sender` when
+        the destination takes payments only from senders it authorized. A Bitcoin
         payout below its destination's dust limit is refused here with `422`
         and `amount_below_dust_limit`, since no node relays such an output.
 

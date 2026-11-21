@@ -110,14 +110,15 @@ func checkReserve(tx *gorm.DB, execution Execution, feeDrops int64) error {
 // A due payout's wait while the node's fee floor is above the payout fee, as Bitcoin's node floor names it.
 const feeFloorHeldBackCode = "fee_below_node_floor"
 
-func (s *Store) markFeeFloor(ctx context.Context, networkIDs []uuid.UUID) error {
+// Names an unclaimed wait on every due payout.
+func (s *Store) markWaiting(ctx context.Context, networkIDs []uuid.UUID, code string) error {
 	if err := s.db.WithContext(ctx).Exec(`
 		UPDATE withdrawals
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE blockchain_id IN ? AND status = 'queued'
 		   AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		   AND last_error IS DISTINCT FROM ?`, feeFloorHeldBackCode, networkIDs, feeFloorHeldBackCode).Error; err != nil {
-		return fmt.Errorf("record the XRPL payouts waiting on the node's fee floor: %w", err)
+		   AND last_error IS DISTINCT FROM ?`, code, networkIDs, code).Error; err != nil {
+		return fmt.Errorf("record the XRPL payouts waiting as %s: %w", code, err)
 	}
 	return nil
 }

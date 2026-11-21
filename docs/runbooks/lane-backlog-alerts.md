@@ -356,11 +356,20 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    blocks are read a transaction at a time, and a block of any size the
    protocol allows is read: the refusal is one transaction (on Bitcoin one
    input or output) larger than any valid one, more transactions than a block
-   can hold, or on Bitcoin one transaction of more inputs and outputs than a
-   block can hold. On Tron it is a block or its transaction info past 256 MiB.
+   can hold, on XRPL one transaction listing more affected ledger entries than
+   any metadata holds, or on Bitcoin one transaction of more inputs and outputs
+   than a block can hold. On Tron it is a block or its transaction info past
+   256 MiB.
    Point `BITCOIN_NODE_URL`, `SOLANA_NODE_URL`, `TRON_NODE_ADDRESS` or
    `XRPL_NODE_URL` at another node and recreate the `api` as above; if a
-   healthy node answers the same, report it.
+   healthy node answers the same, report it. On XRPL, `'decode_failed'` with
+   `task_health.last_error` naming a `classic address`, or `'read_block_failed'`
+   with it saying `AffectedNodes is listed twice`: the node answered the next
+   ledger with something rippled never prints (an account with a character
+   outside base58 or in another spelling, or one transaction's affected entries
+   listed twice), so it or a proxy in front of it is broken.
+   The stream waits on that ledger and reads nothing past it; point
+   `XRPL_NODE_URL` at another node and recreate the `api` as above.
    `'solana_node_answer_malformed'`: the node answered getBlock with an error
    or a second result after the block, which JSON-RPC forbids, or with a block
    that carries no transaction list, a null one or two, where Agave sends
@@ -1282,7 +1291,18 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), and on EVM,
    Tron and Bitcoin a reorg case freezing an account the payout draws on
    (`project_account_frozen`, see **OutboundReorgCasesOpen**). The payout goes
-   out at the next claim once the scanner is back inside the count. On Tron and
+   out at the next claim once the scanner is back inside the count. On XRPL a
+   payout also waits as `canonical_checkpoint_unavailable` while its node's
+   validated ledger is more than 20 ledgers past the last ledger the scanner
+   read, and a sweep leg waits the same way: a signed payment stays valid until
+   the end of its ledger window, so a window starts no further from the scanner
+   than that. The log says, at WARN, "an XRPL payout waits, uncharged, for the
+   scanner to read up to its node's validated ledger" (a sweep leg: "an XRPL
+   sweep leg waits for the scanner to read up to its node's validated ledger")
+   with both ledgers. It goes out once the scanner catches up. If the scanner
+   is at the network's head (compare `observed_position` with a public
+   explorer), the node answers with a ledger the network does not have: point
+   `XRPL_NODE_URL` at a node you trust and recreate the `api`. On Tron and
    Bitcoin, another replica's payout taking the treasury funds or coins this
    claim's gate counted (`treasury_funds_insufficient`) spends none either: the
    payout waits as one the treasury cannot fund.
@@ -1416,8 +1436,16 @@ Withdrawals are accepted but not claimed. Customer-visible.
    then reads 0 for that asset (a row in `treasury_transfer_refusals`, which
    needs no custody reading) until a payout of it passes the dry run. When the
    answer is about this payout (a new account it would leave below rent, a
-   destination tag the destination requires, a dust output), send the next
-   payout; otherwise settle the cause first. A Bitcoin payout below its
+   dust output), send the next payout; otherwise settle the cause first. On
+   XRPL an answer about the destination fails that payout alone, by a code
+   that names the cause in its `failure_message` too, and leaves "Ready to pay
+   out" as it was: `destination_account_below_reserve` (`tecNO_DST_INSUF_XRP`:
+   the destination has no account, and a payment that creates one must carry
+   at least the network's base reserve), `destination_account_not_found`
+   (`tecNO_DST`), `destination_tag_required` (`tecDST_TAG_NEEDED`) and
+   `destination_refuses_the_sender` (`tecNO_PERMISSION`: the destination takes
+   payments only from senders it authorized). The merchant changes the payout
+   and sends it again. A Bitcoin payout below its
    destination's dust limit never reaches the node: the API refuses it with
    `amount_below_dust_limit`, and one queued before that rule fails on its first
    claim with that code, unsigned, leaving "Ready to pay out" as it was. A dry run that finds the treasury

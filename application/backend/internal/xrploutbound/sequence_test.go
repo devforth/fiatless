@@ -51,10 +51,7 @@ func (f *fixture) signIntentAt(
 			return err
 		}
 		return insertXRPLIntent(tx, outbound.Prepared{SignedTransactionIntentID: intentID},
-			execution, SigningRequest{
-				Account:  AccountState{Sequence: sequence, ValidatedLedger: observedLedger},
-				FeeDrops: 12,
-			}, sequence, observedLedger+20)
+			execution, 12, sequence, observedLedger, observedLedger+20)
 	})
 }
 
@@ -285,6 +282,7 @@ func TestALandedTransactionLeavesTheRefusalToTheDatabase(t *testing.T) {
 	}
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
 	f.requeue(t)
+	f.ingestThrough(t, 1021)
 
 	retry := f.claim(t)
 	_, err = f.store.PrepareSignedTransaction(

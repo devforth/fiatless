@@ -291,9 +291,20 @@ func TestValidateXRPLRejectsNonClassicAndBadChecksum(t *testing.T) {
 		xrplAccount[:len(xrplAccount)-1] + "1",
 		"r",
 		" " + xrplAccount,
+		// Round 29: xrpl-go's decoder panicked on these, and the merchant got a 500.
+		"r" + string(rune(0x100)) + "HLEki1YfZjqB5i34zsC5qGBkjj7mN44A",
+		"r\xffHLEki1YfZjqB5i34zsC5qGBkjj7mN44A",
 	} {
 		config.Address = input
-		_, err := Validate(config)
+		var err error
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					t.Fatalf("Validate(%q) panicked: %v", input, recovered)
+				}
+			}()
+			_, err = Validate(config)
+		}()
 		if !errors.Is(err, ErrInvalidAddress) {
 			t.Fatalf("Validate(%q) error = %v, want ErrInvalidAddress", input, err)
 		}

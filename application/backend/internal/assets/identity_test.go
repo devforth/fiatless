@@ -307,10 +307,18 @@ func TestNewXRPLIssuedRejectsInvalidClassicIssuers(t *testing.T) {
 		"X7qvLs7gSnNoKvZzNWUT2e8st17QPY64PPe7zriLNuJszeg",
 		fixtureTronZero,
 		"0x0000000000000000000000000000000000000000",
+		// Round 29: xrpl-go's decoder panicked on these.
+		"r" + string(rune(0x100)) + fixtureXRPLIssuer1[2:],
+		"r\xff" + fixtureXRPLIssuer1[2:],
 	}
 
 	for _, issuer := range invalid {
 		t.Run(issuer, func(t *testing.T) {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					t.Fatalf("NewXRPLIssued(USD, %q) panicked: %v", issuer, recovered)
+				}
+			}()
 			_, err := NewXRPLIssued("USD", issuer)
 			if !errors.Is(err, ErrInvalidXRPLIssuer) {
 				t.Fatalf("NewXRPLIssued(USD, %q) error = %v, want ErrInvalidXRPLIssuer", issuer, err)

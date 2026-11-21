@@ -360,6 +360,8 @@ func TestARejectedPayoutReSignsAgainstTheLedgerItAlreadyHolds(t *testing.T) {
 	}
 	// 1000 XRP less 987.499988: exactly the 12.500012 the payout holds, so nothing beside it.
 	f.adjust(t, f.assetID, "debit", "987.499988")
+	// The ledger moved since, so the re-sign is new bytes.
+	f.ingestThrough(t, 1001)
 	node := &reserveNode{balance: 50_000_000}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		if err := worker.ProcessNext(context.Background()); err != nil {

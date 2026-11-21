@@ -33,6 +33,8 @@ A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before yo
 
 A Bitcoin payout below its destination's dust limit, which no node relays, gets `422` with `amount_below_dust_limit`. Send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH and 330 to P2TR.
 
+An XRPL address has no account until a payment of at least the network's base reserve creates one, 1 XRP on mainnet when this was written. A smaller payout to it fails at once, unsigned and paying no fee, with the `failure_code` destination_account_below_reserve. A receiver that requires a `tag` fails a payout without one as destination_tag_required, and one that takes payments only from senders it authorized fails it as destination_refuses_the_sender. `failure.message` says what to change.
+
 ## Retry a payout safely
 
 The install keeps an `Idempotency-Key` for {{ facts.idempotency_ttl_h }} h: a retry with the same key after that queues a second payout. A payout's `external_id` is kept for good and unique across the install, so send each retry with the payout's `external_id`.

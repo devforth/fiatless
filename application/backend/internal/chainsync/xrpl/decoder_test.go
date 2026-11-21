@@ -343,6 +343,17 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 		{"unparsable affected account", "classic address", func(o *Observation) {
 			o.AffectedNodes[0].Account = "rubbish"
 		}},
+		// Round 29: xrpl-go's decoder panicked on these, inside the scanner's read-ahead, and killed the process.
+		{"sender past Latin-1", "sender classic address", func(o *Observation) {
+			o.Account = "r" + string(rune(0x100)) + senderAddress[2:]
+		}},
+		{"destination of invalid UTF-8", "destination classic address", func(o *Observation) {
+			bad := "r\xff" + senderAddress[2:]
+			o.Destination = &bad
+		}},
+		{"affected account of the replacement rune", "classic address", func(o *Observation) {
+			o.AffectedNodes[1].Account = "r�" + recipientAddress[2:]
+		}},
 		{"one account in two nodes", "two affected nodes", func(o *Observation) {
 			o.AffectedNodes = append(o.AffectedNodes, accountRoot(senderAddress, "1", "2"))
 		}},
