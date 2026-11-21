@@ -289,6 +289,7 @@ export function permissionResolvingHook(storeFor: (adminforth: unknown) => RoleS
 
 // Replaces any per-resource gate: an action declared false stays off, every other one (even AdminForth's defaults) needs a key.
 export function withPermissionGates<T extends ResourceShape>(resources: readonly T[]): T[] {
+  const byId = new Map(resources.map((resource) => [resourceIdOf(resource), resource]));
   return resources.map((resource) => {
     const declared = resource.options?.allowedActions ?? {};
     const id = resourceIdOf(resource);
@@ -302,22 +303,36 @@ export function withPermissionGates<T extends ResourceShape>(resources: readonly
       ...resource,
       options: { ...(resource.options ?? {}), allowedActions },
       ...withSensitiveQueryGuard(resource, id),
-      ...withForeignDropdownGuard(resource),
+      ...withForeignDropdownGuard(resource, byId),
     } as T;
   });
 }
 
+type GatedColumn = { readonly name: string; readonly backendOnly: unknown };
+
+function gatedColumns(resource: ResourceShape | undefined): GatedColumn[] {
+  const columns = (resource as { columns?: readonly Partial<GatedColumn>[] } | undefined)?.columns ?? [];
+  return columns.filter((column): column is GatedColumn =>
+    typeof column?.name === "string" && (column.backendOnly === true || typeof column.backendOnly === "function"));
+}
+
 // Filtering or sorting by a withheld column is a yes/no oracle over its value;
-// AdminForth checks backendOnly filters only on /aggregate, not on the list path.
-function sensitiveQueryGuard(id: string, mode: "refuse" | "strip" = "refuse") {
-  const guarded = [...SENSITIVE_FIELDS, ...SERVER_ONLY_FIELDS].filter((field) => field.resourceId === id);
-  if (guarded.length === 0) return null;
+// AdminForth 4 refuses both on the list path itself, but not a sort on the foreign-key dropdown.
+// By the key list and by each column's own gate: a column sharing another's key (an XRPL tag) is withheld with it.
+function sensitiveQueryGuard(id: string, resource: ResourceShape | undefined, mode: "refuse" | "strip" = "refuse") {
+  const listed = [...SENSITIVE_FIELDS, ...SERVER_ONLY_FIELDS].filter((field) => field.resourceId === id);
+  const gated = gatedColumns(resource);
+  if (listed.length === 0 && gated.length === 0) return null;
 
   return async ({ query, adminUser }: { query?: unknown; adminUser?: unknown }) => {
-    const hidden = guarded
+    const hidden = new Set(listed
       .filter((field) => SERVER_ONLY_FIELDS.includes(field) || !sessionCan(adminUser, fieldKey(field.resourceId, field.column)))
-      .map((field) => field.column);
-    if (hidden.length === 0) return { ok: true };
+      .map((field) => field.column));
+    for (const column of gated) {
+      const gate = column.backendOnly as true | ((ctx: { adminUser: unknown }) => unknown);
+      if (gate === true || Boolean(await gate({ adminUser }))) hidden.add(column.name);
+    }
+    if (hidden.size === 0) return { ok: true };
 
     const named = new Set<string>();
     const walk = (node: unknown): void => {
@@ -335,7 +350,7 @@ function sensitiveQueryGuard(id: string, mode: "refuse" | "strip" = "refuse") {
     walk(request.filters);
     walk(request.sort);
 
-    const offending = hidden.filter((column) => named.has(column));
+    const offending = [...hidden].filter((column) => named.has(column));
     if (offending.length === 0) return { ok: true };
 
     // get_resource_foreign_data hangs on a hook error (its promise never resolves),
@@ -371,7 +386,7 @@ function sensitiveQueryGuard(id: string, mode: "refuse" | "strip" = "refuse") {
 }
 
 function withSensitiveQueryGuard<T extends ResourceShape>(resource: T, id: string) {
-  const guard = sensitiveQueryGuard(id);
+  const guard = sensitiveQueryGuard(id, resource);
   if (!guard) return {};
 
   // Append, never replace: a resource's own beforeDatasourceRequest (wallet_transactions' network fence) is load-bearing.
@@ -393,7 +408,7 @@ function withSensitiveQueryGuard<T extends ResourceShape>(resource: T, id: strin
 
 // The FK dropdown filters the target's rows without running its list hooks,
 // so the guard rides on the source column's dropdownList hook instead.
-function withForeignDropdownGuard<T extends ResourceShape>(resource: T) {
+function withForeignDropdownGuard<T extends ResourceShape>(resource: T, byId: ReadonlyMap<string, ResourceShape>) {
   const columns = (resource as { columns?: readonly unknown[] }).columns;
   if (!Array.isArray(columns)) return {};
 
@@ -416,7 +431,7 @@ function withForeignDropdownGuard<T extends ResourceShape>(resource: T) {
           .filter((value): value is string => typeof value === "string");
 
     const guards = targets
-      .map((target) => sensitiveQueryGuard(target, "strip"))
+      .map((target) => sensitiveQueryGuard(target, byId.get(target), "strip"))
       .filter((value): value is NonNullable<typeof value> => value !== null);
     if (guards.length === 0) return column;
 

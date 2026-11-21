@@ -7,26 +7,13 @@ import type {
 } from "adminforth";
 import { randomUUID } from "crypto";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import { refuseIfAmplifying, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
+import { accountsViewOf as accountsView, refuseIfAmplifying, refuseIfLastAdministrator } from "../lockout.js";
 import { allowedFor } from "../permissions.js";
 import { accountNamed, revokeSessionsOf } from "../sessionStore.js";
 import { TWO_FACTOR_RESET, TWO_FACTOR_SECRET } from "../twoFactor.js";
 
 function auditSink(adminforth: IAdminForth): ConsoleAuditSink {
   return adminforth.resource("audit_events") as unknown as ConsoleAuditSink;
-}
-
-function accountsView(adminforth: IAdminForth): AccountsView {
-  return {
-    users: () =>
-      adminforth.resource("admin_users").list([], 1000, 0, [], ["id", "role"]) as Promise<
-        { id: string; role?: unknown }[]
-      >,
-    roles: () =>
-      adminforth.resource("admin_roles").list([], 1000, 0, [], ["name", "permissions"]) as Promise<
-        { name: string; permissions?: unknown }[]
-      >,
-  };
 }
 
 export default {
@@ -75,13 +62,23 @@ export default {
           });
           if (!recorded.ok) return recorded;
 
+          // The cleared factor stops open sessions only until the owner enrols again; revoked, they stay stopped.
+          const revoked = async () => {
+            try {
+              await revokeSessionsOf(users.dataConnector.client, id);
+              return true;
+            } catch (error: unknown) {
+              console.error(`two-factor reset: sessions not revoked: ${error instanceof Error ? error.message : String(error)}`);
+              return false;
+            }
+          };
+          // Before the clear too: a cleared factor whose sessions stay open revives them at the next enrolment.
+          if (!(await revoked())) {
+            return { ok: false, error: `The two-factor sign-in of ${account.email} was not reset: its open sessions were not ended. Reset it again.` };
+          }
           const cleared = await users.update(id, { [TWO_FACTOR_SECRET]: null });
           if (!cleared?.ok) return { ok: false, error: cleared?.error ?? "The two-factor sign-in was not reset." };
-          // The cleared factor stops open sessions only until the owner enrols again; revoked, they stay stopped.
-          try {
-            await revokeSessionsOf(users.dataConnector.client, id);
-          } catch (error: unknown) {
-            console.error(`two-factor reset: sessions not revoked: ${error instanceof Error ? error.message : String(error)}`);
+          if (!(await revoked())) {
             return { ok: false, error: `The two-factor sign-in of ${account.email} was reset, but its open sessions were not ended. Reset it again.` };
           }
           return { ok: true, successMessage: `${account.email} is signed out and sets up a new authenticator at the next sign-in.` };
@@ -158,7 +155,7 @@ export default {
       showIn: { all: false },
     },
     {
-      // Also in SERVER_ONLY_FIELDS: backendOnly alone still lets a list request filter and sort by it.
+      // Also in SERVER_ONLY_FIELDS: a show-page push carries raw values, and twoFactor.ts strips these from it.
       name: "twofa_secret",
       type: AdminForthDataTypes.STRING,
       backendOnly: true,
@@ -185,7 +182,7 @@ export default {
         const amplifying = await refuseIfAmplifying(
           accountsView(adminforth),
           adminUser,
-          typeof record.role === "string" ? record.role : (record.role?.pk ?? null),
+          record.role,
           `Creating an account in role "${typeof record.role === "string" ? record.role : record.role?.pk}"`,
         );
         if (amplifying) return amplifying;
@@ -238,7 +235,7 @@ export default {
           const nextRole =
             typeof updates.role === "string" ? updates.role : (updates.role?.pk ?? null);
           const raising = await refuseIfAmplifying(
-            view, adminUser, nextRole, `Moving ${oldRecord.email} to "${nextRole}"`,
+            view, adminUser, updates.role, `Moving ${oldRecord.email} to "${nextRole}"`,
           );
           if (raising) return raising;
 
@@ -266,6 +263,29 @@ export default {
           updates.password_hash = await AdminForth.Utils.generatePasswordHash(
             updates.password
           );
+        }
+        return { ok: true };
+      },
+      // After the hash is stored, so no session the old password opens survives; the editor's own stays open.
+      afterSave: async ({
+        oldRecord,
+        updates,
+        adminUser,
+        adminforth,
+      }: {
+        oldRecord: any;
+        updates: any;
+        adminUser: AdminUser;
+        adminforth: IAdminForth;
+      }) => {
+        if (!updates.password) return { ok: true };
+        const id = String(oldRecord.id);
+        const own = id === String(adminUser.dbUser?.id) ? (adminUser as { sessionId?: string }).sessionId : undefined;
+        try {
+          await revokeSessionsOf(adminforth.resource("admin_users").dataConnector.client, id, own);
+        } catch (error: unknown) {
+          console.error(`password change: sessions not revoked: ${error instanceof Error ? error.message : String(error)}`);
+          return { ok: false, error: `The password of ${oldRecord.email} was changed, but its open sessions were not ended. Save the new password again.` };
         }
         return { ok: true };
       },

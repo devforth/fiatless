@@ -11,8 +11,9 @@ type Storage = { getItem(key: string): string | null; setItem(key: string, value
 export const CHAT_MARKUP = {
   FORBID_TAGS: ["style", "form", "input", "textarea", "select", "iframe", "object", "embed", "dialog"],
   FORBID_ATTR: ["style", "action", "formaction"],
-  // Console paths and in-page anchors only; a browser reads "/\host" as "//host".
-  ALLOWED_URI_REGEXP: /^(?:\/(?![/\\])|#)/,
+  // Console paths without a query, and in-page anchors; a browser reads "/\host" as "//host",
+  // and a query can prefill a create form (?values=).
+  ALLOWED_URI_REGEXP: /^(?:\/(?![/\\])[^?]*$|#)/,
 };
 
 // The vendor's words, by their translation keys: the console calls it the assistant, and it only reads.

@@ -60,7 +60,7 @@ func TestComposeShipsNoDefaultAdminPassword(t *testing.T) {
 	}
 	if strings.TrimSpace(match[1]) != "" {
 		t.Fatalf("compose ships a default admin password %q; an empty value makes "+
-			"first boot mint and reveal one instead", match[1])
+			"first boot mint one into a private file instead", match[1])
 	}
 }
 

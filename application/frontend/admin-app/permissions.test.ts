@@ -8,6 +8,7 @@ import {
   DOORS,
   RESOURCE_ACTIONS,
   SENSITIVE_FIELDS,
+  SERVER_ONLY_FIELDS,
   WILDCARD,
   can,
   catalogInputFromConfig,
@@ -32,6 +33,7 @@ import { seedRoleGrants, unknownDoorsIn } from "./seedRoles.js";
 import {
   ROLE_ADMINISTRATION_KEY,
   ROLE_ADMINISTRATION_KEYS,
+  accountsViewOf,
   amplification,
   refuseIfLastAdministrator,
   roleAdministratorsAfter,
@@ -555,7 +557,7 @@ test("the roles editor refuses a key nothing checks, and the wildcard", async ()
 const view = (
   users: { id: string; role?: unknown }[],
   roles: { name: string; permissions?: unknown }[],
-) => ({ users: async () => users, roles: async () => roles });
+) => ({ users: async () => users, roles: async () => roles, role: async (name: string) => roles.find((role) => role.name === name) ?? null });
 
 test("a change that would leave nobody able to edit roles is refused", async () => {
   const roles = [
@@ -925,14 +927,176 @@ test("the role doors keep the start's role fill out of a delegated administrator
     assert.equal(audited.length, allowed ? 1 : 0, who);
   }
 
-  // A role no start re-creates is not under the seed ceiling.
+  // A role no start re-creates is not under the seed ceiling, only under its own grants.
   const { adminforth } = fakeAdminforth(config, [], []);
   const custom = await runHooks(hooksOf(config, "admin_roles", "delete", "beforeSave"), {
-    record: { name: "payer", label: "Payer", permissions: ["custom:withdrawals.create"] },
+    record: { name: "lister", label: "Lister", permissions: ["admin_roles:list"] },
     adminUser: access,
     adminforth,
   });
   assert.equal(custom.ok, true, custom.error);
+  const stronger = await runHooks(hooksOf(config, "admin_roles", "delete", "beforeSave"), {
+    record: { name: "payer", label: "Payer", permissions: ["custom:withdrawals.create"] },
+    adminUser: access,
+    adminforth,
+  });
+  assert.equal(stronger.ok, false, "a delegated administrator deleted a role holding what it does not");
+  assert.match(stronger.error ?? "", /^Deleting role "payer" needs permissions your own role does not hold: custom:withdrawals\.create\.$/);
+});
+
+test("a delegated role editor cannot change a role that holds more than it does, the full-access role first", async () => {
+  const config = await liveConfig();
+  const editor = {
+    dbUser: { id: "del", role: "role_editor" },
+    permissions: ["admin_roles:list", "admin_roles:show", "admin_roles:edit", "wallets:list"],
+  };
+  const users = [
+    { id: "boss", email: "boss@example.com", role: "security_admin" },
+    { id: "del", email: "del@example.com", role: "role_editor" },
+  ];
+  const securityAdmin = { name: "security_admin", label: "Security Admin", permissions: [WILDCARD] };
+  const payer = { name: "payer", label: "Payer", permissions: ["custom:withdrawals.create"] };
+  const reader = { name: "reader", label: "Reader", permissions: ["wallets:list"] };
+  const roles = [securityAdmin, { name: "role_editor", label: "Edits roles", permissions: editor.permissions }, payer, reader];
+  const edit = async (oldRecord: typeof reader, updates: Record<string, unknown>, adminUser: unknown = editor) => {
+    const { adminforth, audited } = fakeAdminforth(config, users, roles);
+    const outcome = await runHooks(hooksOf(config, "admin_roles", "edit", "beforeSave"), { oldRecord, updates, adminUser, adminforth });
+    return { outcome, audited };
+  };
+
+  for (const [what, oldRecord, updates, beyond] of [
+    ["stripping the full-access role to one key", securityAdmin, { permissions: ["admin_roles:list"] }, "\\*"],
+    ["emptying the full-access role", securityAdmin, { permissions: [] }, "\\*"],
+    ["relabelling the full-access role", securityAdmin, { label: "Mine now" }, "\\*"],
+    ["stripping a stronger role down to the editor's own keys", payer, { permissions: ["wallets:list"] }, "custom:withdrawals\\.create"],
+  ] as const) {
+    const { outcome, audited } = await edit(oldRecord, { ...updates });
+    assert.equal(outcome.ok, false, what);
+    assert.match(outcome.error ?? "", new RegExp(`^Editing role "${oldRecord.name}" needs permissions your own role does not hold: ${beyond}\\.$`), what);
+    assert.equal(audited.length, 0, `${what} wrote an audit row`);
+  }
+
+  // Positive halves: a role within the editor's grants, and a full-access holder on the stronger roles.
+  const within = await edit(reader, { permissions: [] });
+  assert.equal(within.outcome.ok, true, within.outcome.error);
+  assert.equal(within.audited.length, 1);
+  const owner = { dbUser: { id: "boss", role: "security_admin" }, permissions: [WILDCARD] };
+  for (const oldRecord of [payer, securityAdmin]) {
+    const byOwner = await edit(oldRecord, { permissions: ["wallets:list"] }, owner);
+    assert.equal(byOwner.outcome.ok, true, `${oldRecord.name}: ${byOwner.outcome.error}`);
+  }
+});
+
+// list() honours its limit as AdminForth's does, so a capped read of these tables misses rows past the cap.
+function pagedAdminforth(
+  config: unknown,
+  users: { id: string; email?: string; role?: unknown }[],
+  roles: { name: string; permissions?: unknown }[],
+) {
+  const fake = fakeAdminforth(config, users, roles);
+  const pages: Record<string, unknown[]> = { admin_users: users, admin_roles: roles };
+  const resource = fake.adminforth.resource;
+  fake.adminforth.resource = (id: string) => {
+    const table = resource(id) as Record<string, unknown>;
+    if (!(id in pages)) return table;
+    return { ...table, list: async (_filters: unknown, limit?: number | null) => pages[id].slice(0, limit ?? undefined) };
+  };
+  return fake;
+}
+
+const fillers = (count: number, permissions: string[]) =>
+  Array.from({ length: count }, (_, at) => ({ name: `filler_${at}`, permissions }));
+
+test("the ceiling reads a role by its name, past any page of roles, and refuses a role it cannot read", async () => {
+  const config = await liveConfig();
+  // More roles than a page; the stronger role sorts after them.
+  const roles = [...fillers(1000, ["wallets:list"]), { name: "payout_admin", permissions: ["custom:withdrawals.create"] }, { name: "peer", permissions: ["wallets:list"] }];
+  const users = [{ id: "boss", email: "boss@example.com", role: "security_admin" }, { id: "p1", email: "p1@example.com", role: "peer" }];
+  const provisioner = {
+    dbUser: { id: "prov", role: "provisioner" },
+    permissions: ["admin_users:list", "admin_users:show", "admin_users:create", "admin_users:edit", "wallets:list"],
+  };
+  const create = async (role: string) => {
+    const { adminforth, audited } = pagedAdminforth(config, users, roles);
+    const outcome = await runHooks(hooksOf(config, "admin_users", "create", "beforeSave"), {
+      record: { email: "new@example.com", role, password: "Takeover123" }, adminUser: provisioner, adminforth,
+    });
+    return { outcome, audited };
+  };
+
+  const stronger = await create("payout_admin");
+  assert.equal(stronger.outcome.ok, false, "an account was created in a role past the first page that holds more than its creator");
+  assert.match(stronger.outcome.error ?? "", /your own role does not hold: custom:withdrawals\.create/);
+  assert.equal(stronger.audited.length, 0);
+
+  const unknown = await create("ghost_role");
+  assert.equal(unknown.outcome.ok, false, "an account was created in a role nobody can read");
+  assert.match(unknown.outcome.error ?? "", /is refused: no role named "ghost_role" exists\.$/);
+
+  const { adminforth } = pagedAdminforth(config, users, roles);
+  const raised = await runHooks(hooksOf(config, "admin_users", "edit", "beforeSave"), {
+    oldRecord: users[1], updates: { role: "payout_admin" }, adminUser: provisioner, adminforth,
+  });
+  assert.equal(raised.ok, false, "an account was moved into a stronger role past the first page");
+
+  // Positive half: a role past the page that holds nothing beyond the creator.
+  const peer = await create("peer");
+  assert.equal(peer.outcome.ok, true, peer.outcome.error);
+});
+
+test("an account's role is checked as the database will read it: a value that is not a role's name is refused", async () => {
+  const config = await liveConfig();
+  // The role column is text and nothing checks a request's type: a JSON true is stored as the role named "true".
+  const roles = [
+    { name: "security_admin", permissions: [WILDCARD] },
+    { name: "true", permissions: ["custom:withdrawals.create"] },
+    { name: "peer", permissions: ["wallets:list"] },
+  ];
+  const users = [{ id: "boss", email: "boss@example.com", role: "security_admin" }, { id: "p1", email: "p1@example.com", role: "peer" }];
+  const provisioner = {
+    dbUser: { id: "prov", role: "provisioner" },
+    permissions: ["admin_users:list", "admin_users:show", "admin_users:create", "admin_users:edit", "wallets:list"],
+  };
+  const save = async (phase: "create" | "edit", role: unknown) => {
+    const { adminforth, audited } = fakeAdminforth(config, users, roles);
+    const ctx = phase === "create"
+      ? { record: { email: "new@example.com", role, password: "Takeover123" } }
+      : { oldRecord: users[1], updates: { role } };
+    const outcome = await runHooks(hooksOf(config, "admin_users", phase, "beforeSave"), { ...ctx, adminUser: provisioner, adminforth });
+    return { outcome, audited };
+  };
+
+  for (const phase of ["create", "edit"] as const) {
+    for (const role of [true, false, 7, ["true"], { pk: true }, { pk: ["true"] }, { label: "x" }]) {
+      const { outcome, audited } = await save(phase, role);
+      assert.equal(outcome.ok, false, `${phase} with role ${JSON.stringify(role)} passed the ceiling`);
+      assert.match(outcome.error ?? "", /is refused: a role is named by its name, as text\.$/, `${phase} ${JSON.stringify(role)}`);
+      assert.equal(audited.length, 0);
+    }
+    // Named as text or as AdminForth's { pk }: the ceiling reads it, and a role within the actor passes.
+    for (const role of ["true", { pk: "true", label: "True" }]) {
+      const { outcome } = await save(phase, role);
+      assert.match(outcome.error ?? "", /your own role does not hold: custom:withdrawals\.create/, `${phase} ${JSON.stringify(role)}`);
+    }
+    for (const role of ["peer", { pk: "peer" }]) {
+      const { outcome } = await save(phase, role);
+      assert.equal(outcome.ok, true, `${phase} ${JSON.stringify(role)}: ${outcome.error}`);
+    }
+  }
+});
+
+test("the role-administration floor counts every account and every role, past any page", async () => {
+  const config = await liveConfig();
+  const grantor = { name: "grantor", permissions: [...ROLE_ADMINISTRATION_KEYS] };
+  const boss = { id: "boss", email: "boss@example.com", role: "grantor" };
+  const operators = Array.from({ length: 1000 }, (_, at) => ({ id: `u${at}`, email: `u${at}@example.com`, role: "operator" }));
+  const operator = { name: "operator", permissions: ["wallets:list"] };
+
+  // The only administrator sorts after a page of accounts, then its role after a page of roles.
+  const manyAccounts = pagedAdminforth(config, [...operators, boss], [operator, grantor]).adminforth;
+  assert.equal(await roleAdministratorsAfter(accountsViewOf(manyAccounts as never)), 1);
+  const manyRoles = pagedAdminforth(config, [boss], [...fillers(1000, []), operator, grantor]).adminforth;
+  assert.equal(await roleAdministratorsAfter(accountsViewOf(manyRoles as never)), 1);
 });
 
 test("every console route registration carries a gate", async () => {
@@ -1066,6 +1230,60 @@ test("a gated column cannot be filtered or sorted on either", async () => {
     2,
     "installing the query guard replaced wallet_transactions' network fence instead of joining it",
   );
+});
+
+// From each column's own gate, not the key list: a column gated by another column's key is found too.
+test("every column a session may not read can be neither filtered nor sorted on, in a list, a show or a dropdown", async () => {
+  type Column = { name?: string; backendOnly?: unknown; foreignResource?: { resourceId?: string; hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } } };
+  type Guard = (ctx: never) => Promise<{ ok: boolean; error?: string }>;
+  const config = (await liveConfig()) as unknown as {
+    resources: { resourceId?: string; table?: string; columns?: Column[]; hooks?: Record<string, { beforeDatasourceRequest?: unknown }> }[];
+  };
+  const guards = (hooks: unknown) => (Array.isArray(hooks) ? hooks : [hooks]).filter((entry): entry is Guard => typeof entry === "function");
+  // The query guard is appended after a resource's own hooks (a network fence needs a live request).
+  const run = async (hooks: unknown, query: unknown, last = false) => {
+    for (const guard of last ? guards(hooks).slice(-1) : guards(hooks)) {
+      const outcome = await guard({ query, adminUser: session([]), filtersTools: {}, adminforth: {} } as never);
+      if (outcome && outcome.ok === false) return outcome;
+    }
+    return { ok: true as const };
+  };
+  const idOf = (resource: (typeof config.resources)[number]) => resource.resourceId ?? resource.table;
+  const withheld = new Map<string, string[]>();
+  for (const resource of config.resources) {
+    const names = (resource.columns ?? [])
+      .filter((column) => column.backendOnly === true ||
+        (typeof column.backendOnly === "function" && column.backendOnly({ adminUser: session([]) }) === true))
+      .map((column) => String(column.name));
+    if (names.length > 0) withheld.set(String(idOf(resource)), names);
+  }
+
+  let aliases = 0;
+  for (const resource of config.resources) {
+    for (const column of withheld.get(String(idOf(resource))) ?? []) {
+      const registered = [...SENSITIVE_FIELDS, ...SERVER_ONLY_FIELDS].some((field) => field.resourceId === idOf(resource) && field.column === column);
+      if (!registered) aliases += 1;
+      for (const phase of ["list", "show"]) {
+        for (const query of [
+          { filters: [{ field: column, operator: "eq", value: "x" }] },
+          { sort: [{ field: column, direction: "desc" }] },
+        ]) {
+          const outcome = await run(resource.hooks?.[phase]?.beforeDatasourceRequest, query, true);
+          assert.equal(outcome.ok, false, `${idOf(resource)} ${phase} accepted ${JSON.stringify(query)}`);
+          assert.match(outcome.error ?? "", new RegExp(`may not filter or sort by ${column}`));
+        }
+      }
+    }
+    for (const column of resource.columns ?? []) {
+      for (const target of withheld.get(String(column.foreignResource?.resourceId)) ?? []) {
+        const query = { filters: [{ field: target, operator: "like", value: "%" }], sort: [{ field: target, direction: "asc" }] };
+        assert.equal((await run(column.foreignResource?.hooks?.dropdownList?.beforeDatasourceRequest, query)).ok, true);
+        assert.deepEqual(query, { filters: [], sort: [] }, `${idOf(resource)}.${column.name}'s dropdown kept ${target}`);
+      }
+    }
+  }
+  // The XRPL tag shares the deposit address's key: the one gated column outside the key list today.
+  assert.equal(aliases, 1, "a column gated by another column's key was added or removed");
 });
 
 test("amplification is what the actor would be granting beyond itself", () => {

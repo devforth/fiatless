@@ -60,6 +60,10 @@ export type WalletValuation = {
   provisional: AssetValue[];
 };
 
+// ApexCharts writes labels into the legend and tooltip as HTML, and no CSP stops a meta refresh there.
+export const chartLabel = (text: unknown): string =>
+  String(text ?? "").replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
 // Index = palette slot, so a coin's colour never depends on what else is on screen; other coins hash their code.
 const REGISTRY_COINS = ["trx", "eth", "bnb", "btc", "sol", "xrp", "usdt", "usdc"];
 

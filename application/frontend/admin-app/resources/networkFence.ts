@@ -21,7 +21,8 @@ export function filterByNetworkMode(
     filtersTools.removeTopFilterIfExists(NETWORK_MODE_FIELD);
     let rows: Array<{ id?: unknown; network?: unknown }>;
     try {
-      rows = await adminforth.resource("blockchains").list([], 1000, 0, undefined, ["id", "network"]);
+      // Every network, uncapped: one past a cap would drop out of its own mode's list.
+      rows = await adminforth.resource("blockchains").list([], undefined, undefined, undefined, ["id", "network"]);
     } catch (error: unknown) {
       // DB errors can name columns and roles: log the cause, show the operator a state.
       console.error(
@@ -45,8 +46,8 @@ export function filterByNetworkMode(
 export async function annotateNetworks(rows: Record<string, unknown>[], adminforth: IAdminForth): Promise<void> {
   if (rows.length === 0) return;
   const [networks, families] = await Promise.all([
-    adminforth.resource("blockchains").list([], 1000, 0, [], ["id", "chain_id", "name", "network", "explorer_url"]),
-    adminforth.resource("chains").list([], 1000, 0, [], ["id", "code", "logo_url"]),
+    adminforth.resource("blockchains").list([], undefined, undefined, [], ["id", "chain_id", "name", "network", "explorer_url"]),
+    adminforth.resource("chains").list([], undefined, undefined, [], ["id", "code", "logo_url"]),
   ]);
   const familyById = new Map<string, { code: unknown; logo: unknown }>();
   for (const family of families) {

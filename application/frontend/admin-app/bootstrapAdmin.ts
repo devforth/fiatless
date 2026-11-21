@@ -1,3 +1,5 @@
+import { rm, writeFile } from "node:fs/promises";
+
 const BOOTSTRAP_EMAIL_ENV = "ADMINFORTH_BOOTSTRAP_EMAIL";
 const BOOTSTRAP_PASSWORD_ENV = "ADMINFORTH_BOOTSTRAP_PASSWORD";
 
@@ -62,13 +64,25 @@ export interface BootstrapAdminOptions {
   environment: AdminBootstrapEnvironment;
   mode: AdminBootstrapMode;
   hashPassword(password: string): Promise<string>;
-  /** Entrypoint only: on an unconfigured testnet the first boot mints a credential and reveals it once. */
+  /** Entrypoint only: on an unconfigured testnet the first boot mints a credential. */
   generatePassword?(): string;
+  /** Where a minted credential goes, never the log; returns the place to read it from. Minting needs it. */
+  keepPassword?(email: string, password: string): Promise<string>;
 }
 
 export type BootstrapAdminResult =
   | { status: "existing"; userCount: number }
-  | { status: "created"; email: string; generatedPassword?: string };
+  | { status: "created"; email: string; keptAt?: string };
+
+// The console user's home: a log is kept and shipped, this file only its owner reads.
+export const FIRST_BOOT_CREDENTIAL_FILE = "fiatless-first-boot-credential.txt";
+
+export async function writeCredentialFile(file: string, email: string, password: string): Promise<string> {
+  // Removed first, so a leftover file or link is replaced, never written through.
+  await rm(file, { force: true });
+  await writeFile(file, `email:    ${email}\npassword: ${password}\n`, { mode: 0o600, flag: "wx" });
+  return file;
+}
 
 // Its local part is not a substring any generated password can contain.
 export const DEFAULT_TESTNET_BOOTSTRAP_EMAIL = "admin@fiatless.local";
@@ -86,14 +100,16 @@ function requireBootstrapCredentials(
   environment: AdminBootstrapEnvironment,
   mode: AdminBootstrapMode,
   generatePassword: (() => string) | undefined,
+  canKeep: boolean,
 ): { email: string; password: string; generated: boolean } {
   const configuredEmail = environment[BOOTSTRAP_EMAIL_ENV]?.trim();
   const configuredPassword = environment[BOOTSTRAP_PASSWORD_ENV];
 
-  // Testnet only: on mainnet a generated credential would have to be revealed through the logs.
+  // Testnet only: a mainnet administrator credential is the operator's to choose.
   const mayGenerate =
     mode === "testnet" &&
     generatePassword !== undefined &&
+    canKeep &&
     (configuredPassword === undefined || configuredPassword.length === 0);
 
   const email = configuredEmail || (mayGenerate ? DEFAULT_TESTNET_BOOTSTRAP_EMAIL : configuredEmail);
@@ -146,6 +162,7 @@ export async function bootstrapAdminUser({
   mode,
   hashPassword,
   generatePassword,
+  keepPassword,
 }: BootstrapAdminOptions): Promise<BootstrapAdminResult> {
   const userCount = await users.count();
   if (!Number.isSafeInteger(userCount) || userCount < 0) {
@@ -155,12 +172,25 @@ export async function bootstrapAdminUser({
     return { status: "existing", userCount };
   }
 
-  const { email, password, generated } = requireBootstrapCredentials(environment, mode, generatePassword);
+  const { email, password, generated } = requireBootstrapCredentials(environment, mode, generatePassword, keepPassword !== undefined);
   assertStrongBootstrapPassword(email, password, mode);
 
   const passwordHash = await hashPassword(password);
   if (typeof passwordHash !== "string" || passwordHash.trim().length === 0) {
     throw new Error("AdminForth password hashing returned an empty result.");
+  }
+
+  // Kept before the account exists: an account whose only password was lost has no door back.
+  let keptAt: string | undefined;
+  if (generated) {
+    try {
+      keptAt = await keepPassword!(email, password);
+    } catch (error: unknown) {
+      throw new Error(
+        `Could not keep the generated first-boot credential (${error instanceof Error ? error.message : String(error)}); ` +
+          `set ${BOOTSTRAP_EMAIL_ENV} and ${BOOTSTRAP_PASSWORD_ENV} to choose it yourself.`,
+      );
+    }
   }
 
   const creation = await users.create({
@@ -175,25 +205,22 @@ export async function bootstrapAdminUser({
     );
   }
 
-  return generated ? { status: "created", email, generatedPassword: password } : { status: "created", email };
+  return generated ? { status: "created", email, keptAt } : { status: "created", email };
 }
 
-// Null for an operator-supplied password: that must never be echoed into the logs.
+// Where the minted password is, never the password: null when the operator supplied it.
 export function describeGeneratedCredential(result: BootstrapAdminResult): string | null {
-  if (result.status !== "created" || !result.generatedPassword) {
+  if (result.status !== "created" || !result.keptAt) {
     return null;
   }
   return [
     "",
     "═".repeat(72),
     "  FIATLESS — first boot: a security admin was created with a generated password.",
-    "  This is shown ONCE. Store it now; it is not recoverable from the database.",
-    "",
-    `    email:    ${result.email}`,
-    `    password: ${result.generatedPassword}`,
-    "",
-    "  Change it after signing in, or set ADMINFORTH_BOOTSTRAP_EMAIL and",
-    "  ADMINFORTH_BOOTSTRAP_PASSWORD to own the credential yourself.",
+    `  email: ${result.email}. The password is in ${result.keptAt},`,
+    "  readable only by the console's user; it is not recoverable from the database.",
+    `  Read it (docker compose exec admin cat ${result.keptAt}), sign in, then delete the file.`,
+    "  Set ADMINFORTH_BOOTSTRAP_EMAIL and ADMINFORTH_BOOTSTRAP_PASSWORD to choose it yourself.",
     "═".repeat(72),
     "",
   ].join("\n");

@@ -1,5 +1,7 @@
 // Floor: some account must still be able to edit roles. Ceiling: nobody grants more than they hold.
 
+import { AdminForthFilterOperators } from "adminforth";
+import type { IAdminForth } from "adminforth";
 import { WILDCARD, can, grantsOf, permissionsOf, resourceKey } from "./permissions.js";
 
 // Edit needs show too: AdminForth loads the record through the show gate before the edit form renders.
@@ -21,22 +23,13 @@ export function amplification(
   return [...new Set(target.filter((key) => !actor.has(key)))].sort();
 }
 
-// Callers check both sides: raising an account into a stronger role, and editing one that already is.
-export async function refuseIfAmplifying(
-  view: AccountsView,
+/** Refuses `what` when `keys` hold anything the actor does not. */
+export function refuseBeyond(
   actor: unknown,
-  roleName: string | null | undefined,
+  keys: readonly string[],
   what: string,
-): Promise<{ ok: false; error: string } | null> {
-  if (typeof roleName !== "string" || roleName.length === 0) return null;
-  const held = permissionsOf(actor);
-  if (held.has(WILDCARD)) return null;
-
-  const roles = await view.roles();
-  const target = roles.find((role) => role.name === roleName);
-  if (!target) return null;
-
-  const beyond = amplification(held, grantsOf(target));
+): { ok: false; error: string } | null {
+  const beyond = amplification(permissionsOf(actor), keys);
   if (beyond.length === 0) return null;
   return {
     ok: false,
@@ -44,6 +37,26 @@ export async function refuseIfAmplifying(
       `${what} needs permissions your own role does not hold: ` +
       `${beyond.slice(0, 4).join(", ")}${beyond.length > 4 ? ` (and ${beyond.length - 4} more)` : ""}.`,
   };
+}
+
+// Callers check both sides: raising an account into a stronger role, and editing one that already is.
+export async function refuseIfAmplifying(
+  view: AccountsView,
+  actor: unknown,
+  role: unknown,
+  what: string,
+): Promise<{ ok: false; error: string } | null> {
+  // As a request sends it: a name, or AdminForth's { label, pk }.
+  const roleName = typeof role === "object" && role !== null && "pk" in role ? (role as { pk: unknown }).pk : role;
+  if (roleName === undefined || roleName === null || roleName === "") return null;
+  // The column is text: a JSON true would be stored as the role named "true", unchecked.
+  if (typeof roleName !== "string") return { ok: false, error: `${what} is refused: a role is named by its name, as text.` };
+  if (permissionsOf(actor).has(WILDCARD)) return null;
+
+  // Read by key: a role missing from a listing is unknown, never allowed.
+  const target = await view.role(roleName);
+  if (!target) return { ok: false, error: `${what} is refused: no role named "${roleName}" exists.` };
+  return refuseBeyond(actor, grantsOf(target), what);
 }
 
 export interface AccountRow {
@@ -57,8 +70,20 @@ export interface RoleRow {
 }
 
 export interface AccountsView {
+  /** Every account, uncapped: the floor counts them all. */
   users(): Promise<readonly AccountRow[]>;
+  /** Every role, uncapped. */
   roles(): Promise<readonly RoleRow[]>;
+  role(name: string): Promise<RoleRow | null>;
+}
+
+export function accountsViewOf(adminforth: IAdminForth): AccountsView {
+  return {
+    users: () => adminforth.resource("admin_users").list([], undefined, undefined, [], ["id", "role"]),
+    roles: () => adminforth.resource("admin_roles").list([], undefined, undefined, [], ["name", "permissions"]),
+    role: (name) =>
+      adminforth.resource("admin_roles").get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
+  };
 }
 
 /** `user.role: null` means the account is deleted. */

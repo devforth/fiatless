@@ -1,6 +1,7 @@
 // The read-only console assistant: @adminforth/agent behind a tool allowlist, a read-only grant view, audit and a daily cap.
 
 import AdminForthAgentPlugin from "@adminforth/agent";
+import { AgentToolProvider, type AgentToolSet } from "@adminforth/agent/dist/tools/agentToolProvider.js";
 import AdminForthMcpPlugin from "@adminforth/mcp";
 import CompletionAdapterAnthropicMessages from "@adminforth/completion-adapter-anthropic-messages";
 import CompletionAdapterOpenAIResponses from "@adminforth/completion-adapter-openai-responses";
@@ -11,6 +12,20 @@ import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
 
 // Registry tools the model may call; an endpoint registered later stays unreachable until named here.
 export const ASSISTANT_TOOLS: readonly string[] = ["get_resource", "get_resource_data", "assistant_home_overview"];
+
+// The tools a turn starts with; the plugin adds its own outside the registry above. Not navigate_user:
+// it opens any console page unasked, a create form prefilled by whoever wrote what the model read too.
+export const AGENT_BASE_TOOLS: readonly string[] = ["fetch_skill", "fetch_tool_schema", "get_resource", "get_user_location"];
+
+export function withAllowedBaseTools(toolSet: AgentToolSet): AgentToolSet {
+  return { ...toolSet, baseTools: toolSet.baseTools.filter((tool) => AGENT_BASE_TOOLS.includes(tool.name)) };
+}
+
+// Where every turn opens its tools (agentRuntime.js).
+const openTools = AgentToolProvider.prototype.open;
+AgentToolProvider.prototype.open = async function (this: AgentToolProvider, input) {
+  return withAllowedBaseTools(await openTools.call(this, input));
+};
 
 export const ASSISTANT_KEY = doorKey("assistant.use");
 export const DAILY_TURN_CAP = 100;

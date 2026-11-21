@@ -5,10 +5,42 @@ import { ACTION_GROUPS, auditDay, auditFilters, auditSentence } from "./auditEve
 test("audit filters search the full log, escape literal search and include the full final day", () => {
   const filters = auditFilters({ find: "50%_", who: "automation", what: "payouts", from: "2026-09-14", to: "2026-09-16" });
   assert.equal(filters[0].subFilters?.[0].value, "%50\\%\\_%");
-  assert.equal(filters[1].operator, "nin");
+  assert.equal(filters[1].operator, "or");
   assert.ok(filters[2].subFilters?.some(filter => filter.value === "admin_console.withdrawals.%"));
   assert.equal(filters[4].value, new Date("2026-09-17T00:00:00").toISOString());
   assert.equal(filters[4].operator, "lt");
+});
+
+// The connector's semantics for the filters auditFilters builds, over one row.
+function matches(filter: { field?: string; operator: string; value?: unknown; subFilters?: unknown[] }, row: Record<string, string>): boolean {
+  const children = (filter.subFilters ?? []) as Parameters<typeof matches>[0][];
+  if (filter.operator === "and") return children.every((child) => matches(child, row));
+  if (filter.operator === "or") return children.some((child) => matches(child, row));
+  const values = filter.value as string[];
+  if (filter.operator === "in") return values.includes(row[filter.field!]);
+  if (filter.operator === "nin") return !values.includes(row[filter.field!]);
+  throw new Error(`unmodelled operator ${filter.operator}`);
+}
+
+test("the console's own automatic rows are filed under Automation, and one row from every writer lands in exactly one group", async () => {
+  const { CODE_LIMIT_ACTOR } = await import("../twoFactor.js");
+  const { CONSOLE_STARTUP_ACTOR } = await import("../seedRoles.js");
+  const rows = [
+    { actor_type: "admin_user", actor_id: "owner@example.com", person: true },
+    { actor_type: "admin_user", actor_id: CODE_LIMIT_ACTOR, person: false },
+    { actor_type: "admin_user", actor_id: CONSOLE_STARTUP_ACTOR, person: false },
+    { actor_type: "operator", actor_id: "cli-operator", person: true },
+    { actor_type: "worker", actor_id: "confirmation-worker", person: false },
+    { actor_type: "system", actor_id: "fiatless", person: false },
+  ];
+  const [people] = auditFilters({ find: "", who: "people", what: "", from: "", to: "" });
+  const [automation] = auditFilters({ find: "", who: "automation", what: "", from: "", to: "" });
+  for (const { person, ...row } of rows) {
+    assert.equal(matches(people, row), person, `People and ${row.actor_id}`);
+    assert.equal(matches(automation, row), !person, `Automation and ${row.actor_id}`);
+  }
+  assert.equal(auditSentence({ actor_type: "admin_user", actor_id: CODE_LIMIT_ACTOR, action: "admin_console.admin_users.edit" }),
+    "Automation requested an account change.");
 });
 
 // SQL ILIKE: % is any run, _ any one character.

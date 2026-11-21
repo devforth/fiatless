@@ -9,6 +9,7 @@ import type {
 } from "adminforth";
 import UserSessionsPlugin from "@adminforth/user-sessions";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "./consoleAudit.js";
+import { accountsViewOf, refuseIfAmplifying } from "./lockout.js";
 import { doorKey, sessionCan } from "./permissions.js";
 
 /** The part of pg's Pool the store uses; the connector's pool is untyped. */
@@ -18,20 +19,25 @@ export interface SqlClient {
 
 export const SESSION_COLLECTION = "session";
 
-// Expiry is the database's clock. A revoked row stays until it expires, so a touch racing the revoke cannot revive it.
+// The console's rememberMeDuration, and the longest any session lives: AdminForth signs an unticked sign-in in for a day.
+export const SESSION_HOURS = 12;
+
+// Expiry is the database's clock. A revoked row stays until it expires, so a touch racing the revoke cannot revive it,
+// and a touch never moves an expiry later.
 export const SESSION_SQL = {
   get: `SELECT value FROM public.admin_console_sessions
          WHERE key = $1 AND revoked_at IS NULL AND expires_at > now()`,
   set: `INSERT INTO public.admin_console_sessions (key, value, expires_at)
         VALUES ($1, $2, now() + make_interval(secs => $3))
-        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at`,
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value,
+          expires_at = LEAST(admin_console_sessions.expires_at, EXCLUDED.expires_at)`,
   sweep: `DELETE FROM public.admin_console_sessions WHERE expires_at <= now()`,
   revoke: `UPDATE public.admin_console_sessions SET revoked_at = now() WHERE key = $1`,
   list: `SELECT key, value FROM public.admin_console_sessions
           WHERE starts_with(key, $1) AND revoked_at IS NULL AND expires_at > now()
           ORDER BY key LIMIT $2`,
   revokeAll: `UPDATE public.admin_console_sessions SET revoked_at = now()
-               WHERE starts_with(key, $1) AND revoked_at IS NULL`,
+               WHERE starts_with(key, $1) AND revoked_at IS NULL AND key <> $2`,
 } as const;
 
 const scoped = (key: string, collection?: string) => (collection ? `${collection}:${key}` : key);
@@ -50,7 +56,9 @@ export class PgKeyValueAdapter implements KeyValueAdapter {
   // Never rejects: two-factors-auth does not await the sign-in, so a rejection would crash the process. Unstored reads as revoked.
   async set(key: string, value: string, expiresInSeconds?: number, collection?: string): Promise<void> {
     try {
-      await this.client().query(SESSION_SQL.set, [scoped(key, collection), value, expiresInSeconds ?? null]);
+      // shortcut: caps every collection, and only sessions are stored (onNewLogin is off); cap by collection before enabling it.
+      const seconds = expiresInSeconds === undefined ? null : Math.min(expiresInSeconds, SESSION_HOURS * 3600);
+      await this.client().query(SESSION_SQL.set, [scoped(key, collection), value, seconds]);
       await this.client().query(SESSION_SQL.sweep, []);
     } catch (error: unknown) {
       this.log.error(`Console sessions: could not store a session: ${error instanceof Error ? error.message : String(error)}`);
@@ -68,9 +76,10 @@ export class PgKeyValueAdapter implements KeyValueAdapter {
   }
 }
 
-/** Ends every stored session of an account, one statement for all of them. */
-export async function revokeSessionsOf(client: SqlClient, pk: unknown): Promise<void> {
-  await client.query(SESSION_SQL.revokeAll, [`${SESSION_COLLECTION}:${pk}:`]);
+/** Ends every stored session of an account but `keep`, one statement for all of them. */
+export async function revokeSessionsOf(client: SqlClient, pk: unknown, keep?: string): Promise<void> {
+  const prefix = `${SESSION_COLLECTION}:${pk}:`;
+  await client.query(SESSION_SQL.revokeAll, [prefix, keep ? `${prefix}${keep}` : ""]);
 }
 
 /** The account an id from a request names. Postgres reads a uuid in any case, braced or bare; String(account.id) is its one spelling. */
@@ -141,8 +150,16 @@ function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): I
             return { error: "Not allowed to manage sessions of this user" };
           }
           let account: Record<string, any> | null;
+          let outranking: { error: string } | null = null;
           try {
             account = await accountNamed(adminforth().resource("admin_users"), body.userPk);
+            // As at the two-factor reset: an account that outranks you keeps its sessions, and you do not see them.
+            // No email in the refusal: this door needs no right to read accounts.
+            if (account) {
+              outranking = await refuseIfAmplifying(
+                accountsViewOf(adminforth()), adminUser, account.role, "Managing this account's sessions",
+              );
+            }
           } catch (error: unknown) {
             // DB errors can name columns and roles: log the cause, answer with a state, never "no such account".
             console.error(`sessions door: the account could not be read: ${error instanceof Error ? error.message : String(error)}`);
@@ -152,6 +169,11 @@ function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): I
           if (!account) {
             response.setStatus(404);
             return { error: "No such account." };
+          }
+          if (outranking) {
+            if (!action) return { allowed: false, sessions: [] };
+            response.setStatus(403);
+            return { error: outranking.error };
           }
           named = { ...input, body: { ...body, userPk: String(account.id) } };
         }

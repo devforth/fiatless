@@ -421,8 +421,8 @@ $(printf '%s\n' "$seeds" | sed "s|^$ROOT/||" | sed 's/^/     /')"
         fi
         if ! grep -qE 'ADMINFORTH_BOOTSTRAP_PASSWORD:[[:space:]]*\$\{ADMINFORTH_BOOTSTRAP_PASSWORD:-\}[[:space:]]*$' "$LOCAL_COMPOSE"; then
             fail PC3 "the demo compose stack no longer leaves ADMINFORTH_BOOTSTRAP_PASSWORD empty;
-     an unset password is what makes first boot mint and print a strong credential instead
-     of shipping one"
+     an unset password is what makes first boot mint a strong credential into a private file
+     instead of shipping one"
         fi
     fi
 

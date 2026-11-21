@@ -14,7 +14,7 @@ import {
   roleSummary,
   type CatalogSection,
 } from "../permissions.js";
-import { amplification, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
+import { accountsViewOf as accountsView, amplification, refuseBeyond, refuseIfLastAdministrator } from "../lockout.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { seedRoleGrants } from "../seedRoles.js";
 
@@ -42,19 +42,6 @@ export function setPermissionCatalog(catalog: CatalogSection[]): void {
 
 function auditSink(adminforth: IAdminForth): ConsoleAuditSink {
   return adminforth.resource("audit_events") as unknown as ConsoleAuditSink;
-}
-
-function accountsView(adminforth: IAdminForth): AccountsView {
-  return {
-    users: () =>
-      adminforth.resource("admin_users").list([], 1000, 0, [], ["id", "role"]) as Promise<
-        { id: string; role?: unknown }[]
-      >,
-    roles: () =>
-      adminforth.resource("admin_roles").list([], 1000, 0, [], ["name", "permissions"]) as Promise<
-        { name: string; permissions?: unknown }[]
-      >,
-  };
 }
 
 // Only keys the code checks: the column's CHECK admits any string array, and an unchecked key looks granted but opens nothing.
@@ -226,6 +213,9 @@ const resource = {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
+        // Both sides: a role holding what you do not is not yours to change, or a delegate strips every stronger role.
+        const standing = refuseBeyond(adminUser, grantsOf(oldRecord), `Editing role "${oldRecord.name}"`);
+        if (standing) return standing;
         // A saved placeholder is the administrator's: the boot fill must never touch it again.
         if ((updates.label ?? oldRecord.label) === SEED_PLACEHOLDER_LABEL) updates.label = RETIRED_PLACEHOLDER_LABEL;
         if (updates.permissions !== undefined) {
@@ -262,18 +252,11 @@ const resource = {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
-        // The ceiling: a deleted seeded role comes back on the next start holding its seed grants.
+        // The ceiling: the role's own grants, and a deleted seeded role comes back on the next start holding its seed grants.
         const seed = seedRoleGrants(catalogInputFromConfig(adminforth.config as never))
           .find((role) => role.name === record.name);
-        const beyond = amplification(permissionsOf(adminUser), seed?.permissions ?? []);
-        if (beyond.length > 0) {
-          return {
-            ok: false,
-            error:
-              `Deleting role "${record.name}" needs permissions your own role does not hold: ` +
-              `${beyond.slice(0, 4).join(", ")}${beyond.length > 4 ? ` (and ${beyond.length - 4} more)` : ""}.`,
-          };
-        }
+        const ceiling = refuseBeyond(adminUser, [...grantsOf(record), ...(seed?.permissions ?? [])], `Deleting role "${record.name}"`);
+        if (ceiling) return ceiling;
 
         // The foreign key refuses this too, but with a message the operator cannot act on.
         const holders = await adminforth

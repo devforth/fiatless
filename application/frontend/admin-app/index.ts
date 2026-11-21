@@ -46,10 +46,13 @@ import { initQuarantineApi } from "./api/quarantine.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import {
+  FIRST_BOOT_CREDENTIAL_FILE,
   bootstrapAdminUser,
   describeGeneratedCredential,
   generateBootstrapPassword,
+  writeCredentialFile,
 } from "./bootstrapAdmin.js";
 import { readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 import { checkDatabase } from "./databasePreflight.js";
@@ -63,7 +66,7 @@ import {
   withPermissionGates,
 } from "./permissions.js";
 import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
-import { PgKeyValueAdapter, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
+import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
 import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
 import { withTwoFactor } from "./twoFactor.js";
 
@@ -282,7 +285,7 @@ export const admin = new AdminForth({
     usersResourceId: "admin_users",
     usernameField: "email",
     passwordHashField: "password_hash",
-    rememberMeDuration: "12h",
+    rememberMeDuration: `${SESSION_HOURS}h`,
     loginPromptHTML: "No self-service reset. Ask an administrator to set a new password.",
     // Resolved per request onto adminUser, not dbUser: AdminForth strips undeclared dbUser keys before the browser sees them.
     adminUserAuthorize: [permissionResolvingHook(adminRoles)],
@@ -401,6 +404,8 @@ async function startAdminApp(): Promise<void> {
     mode: appMode,
     hashPassword: AdminForth.Utils.generatePasswordHash,
     generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+    keepPassword: (email, password) =>
+      writeCredentialFile(path.join(homedir(), FIRST_BOOT_CREDENTIAL_FILE), email, password),
   });
   const reveal = describeGeneratedCredential(bootstrap);
   if (reveal) {

@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { lstat, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import {
+  FIRST_BOOT_CREDENTIAL_FILE,
   bootstrapAdminUser,
   describeGeneratedCredential,
   generateBootstrapPassword,
+  writeCredentialFile,
   DEFAULT_TESTNET_BOOTSTRAP_EMAIL,
   type AdminBootstrapRecord,
   type AdminBootstrapUsers,
@@ -132,8 +137,21 @@ test("explicit strong values create exactly one security admin with the injected
   ]);
 });
 
-test("an unconfigured testnet stack mints a credential and reveals it exactly once", async () => {
+// Where index.ts keeps a minted credential: recorded here, in a file there.
+function keeper() {
+  const kept: { email: string; password: string }[] = [];
+  return {
+    kept,
+    keepPassword: async (email: string, password: string) => {
+      kept.push({ email, password });
+      return "/home/node/fiatless-first-boot-credential.txt";
+    },
+  };
+}
+
+test("an unconfigured testnet stack mints a credential, keeps it out of the log and says where it is", async () => {
   const fixture = usersFixture(0);
+  const { kept, keepPassword } = keeper();
 
   const result = await bootstrapAdminUser({
     users: fixture.users,
@@ -143,21 +161,76 @@ test("an unconfigured testnet stack mints a credential and reveals it exactly on
       return `hashed:${password}`;
     },
     generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+    keepPassword,
   });
 
   assert.equal(result.status, "created");
   assert.equal(fixture.records.length, 1);
   assert.equal(fixture.records[0].email, DEFAULT_TESTNET_BOOTSTRAP_EMAIL);
   assert.equal(fixture.records[0].role, "security_admin");
-  if (result.status !== "created" || !result.generatedPassword) {
-    throw new Error("a generated credential must be returned for the one-time reveal");
-  }
-  // The stored hash is of the revealed password, so the printed credential really signs in.
-  assert.equal(fixture.records[0].password_hash, `hashed:${result.generatedPassword}`);
+  assert.equal(kept.length, 1);
+  // The stored hash is of the kept password, so the kept credential really signs in.
+  assert.equal(fixture.records[0].password_hash, `hashed:${kept[0].password}`);
+  assert.equal(kept[0].email, DEFAULT_TESTNET_BOOTSTRAP_EMAIL);
 
   const reveal = describeGeneratedCredential(result);
-  assert.ok(reveal && reveal.includes(result.generatedPassword));
+  assert.ok(reveal, "the first boot says nothing about its credential");
+  assert.ok(!reveal.includes(kept[0].password), "the generated password reaches the log");
   assert.ok(reveal.includes(DEFAULT_TESTNET_BOOTSTRAP_EMAIL));
+  assert.ok(reveal.includes("/home/node/fiatless-first-boot-credential.txt"));
+});
+
+test("a minted credential that cannot be kept creates no account, and the refusal names the way out", async () => {
+  const fixture = usersFixture(0);
+  await assert.rejects(
+    bootstrapAdminUser({
+      users: fixture.users,
+      environment: {},
+      mode: "testnet",
+      async hashPassword(password) {
+        return `hashed:${password}`;
+      },
+      generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+      keepPassword: async () => {
+        throw new Error("EACCES: permission denied");
+      },
+    }),
+    /Could not keep the generated first-boot credential \(EACCES: permission denied\); set ADMINFORTH_BOOTSTRAP_EMAIL and ADMINFORTH_BOOTSTRAP_PASSWORD/,
+  );
+  assert.equal(fixture.records.length, 0);
+
+  // Nowhere to keep it, nothing minted: a log is not a place.
+  await assert.rejects(
+    bootstrapAdminUser({
+      users: fixture.users,
+      environment: {},
+      mode: "testnet",
+      async hashPassword() {
+        return "unused";
+      },
+      generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+    }),
+    /requires explicit ADMINFORTH_BOOTSTRAP_EMAIL and ADMINFORTH_BOOTSTRAP_PASSWORD/,
+  );
+  assert.equal(fixture.records.length, 0);
+});
+
+test("the credential file is its owner's alone, and a leftover file or link is replaced, never written through", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "first-boot-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, FIRST_BOOT_CREDENTIAL_FILE);
+  const elsewhere = path.join(dir, "elsewhere.txt");
+  await writeFile(elsewhere, "untouched\n");
+  await symlink(elsewhere, file);
+
+  assert.equal(await writeCredentialFile(file, "admin@fiatless.local", "0123abcd"), file);
+  assert.equal(await readFile(file, "utf8"), "email:    admin@fiatless.local\npassword: 0123abcd\n");
+  assert.equal((await lstat(file)).isSymbolicLink(), false);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal(await readFile(elsewhere, "utf8"), "untouched\n");
+
+  await writeCredentialFile(file, "admin@fiatless.local", "ffff0000");
+  assert.equal(await readFile(file, "utf8"), "email:    admin@fiatless.local\npassword: ffff0000\n");
 });
 
 test("mainnet never mints its own administrator credential", async () => {
@@ -172,14 +245,16 @@ test("mainnet never mints its own administrator credential", async () => {
         return "unused";
       },
       generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+      keepPassword: keeper().keepPassword,
     }),
     /requires explicit ADMINFORTH_BOOTSTRAP_EMAIL and ADMINFORTH_BOOTSTRAP_PASSWORD/,
   );
   assert.equal(fixture.records.length, 0);
 });
 
-test("an operator-supplied credential is never echoed to the logs", async () => {
+test("an operator-supplied credential is never echoed to the logs, nor kept anywhere", async () => {
   const fixture = usersFixture(0);
+  const { kept, keepPassword } = keeper();
 
   const result = await bootstrapAdminUser({
     users: fixture.users,
@@ -192,10 +267,12 @@ test("an operator-supplied credential is never echoed to the logs", async () => 
       return `hashed:${password}`;
     },
     generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+    keepPassword,
   });
 
   assert.deepEqual(result, { status: "created", email: "owner@example.com" });
   assert.equal(describeGeneratedCredential(result), null);
+  assert.deepEqual(kept, []);
 });
 
 test("every generated credential satisfies the strength rules it must pass", async () => {
@@ -210,6 +287,7 @@ test("every generated credential satisfies the strength rules it must pass", asy
         return `hashed:${password}`;
       },
       generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+      keepPassword: keeper().keepPassword,
     });
     assert.equal(result.status, "created");
     assert.equal(fixture.records.length, 1);

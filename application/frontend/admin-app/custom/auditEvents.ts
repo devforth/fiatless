@@ -12,13 +12,18 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   treasury: { label: "Treasury", patterns: ["admin_console.treasury_incidents.%", "admin_console.treasury.%", "treasury.%"] },
 };
 const PEOPLE = ["admin_user", "operator", "user"];
+// The console's own automatic writers (seedRoles.ts, twoFactor.ts): their rows carry a people actor type.
+export const CONSOLE_ACTORS = ["console-startup", "console-code-limit"];
 
 /** Filters run against the complete log, before pagination. Dates use the viewer's zone. */
 export function auditFilters(input: AuditFilters): Filter[] {
   const result: Filter[] = [];
   if (input.find.trim()) result.push({ operator: "or", subFilters: ["action", "actor_id", "target_id", "target_type"].map(field => ({ field, operator: "ilike", value: `%${input.find.trim().replace(/[\\%_]/g, "\\$&")}%` })) });
-  if (input.who === "people" || input.who === "automation") result.push({ field: "actor_type", operator: input.who === "people" ? "in" : "nin", value: PEOPLE });
-  else if (input.who) result.push({ field: "actor_id", operator: "eq", value: input.who });
+  if (input.who === "people") {
+    result.push({ operator: "and", subFilters: [{ field: "actor_type", operator: "in", value: PEOPLE }, { field: "actor_id", operator: "nin", value: CONSOLE_ACTORS }] });
+  } else if (input.who === "automation") {
+    result.push({ operator: "or", subFilters: [{ field: "actor_type", operator: "nin", value: PEOPLE }, { field: "actor_id", operator: "in", value: CONSOLE_ACTORS }] });
+  } else if (input.who) result.push({ field: "actor_id", operator: "eq", value: input.who });
   const patterns = ACTION_GROUPS[input.what]?.patterns;
   if (patterns) result.push({ operator: "or", subFilters: patterns.map(value => ({ field: "action", operator: "ilike", value })) });
   if (input.from) result.push({ field: "occurred_at", operator: "gte", value: new Date(`${input.from}T00:00:00`).toISOString() });
@@ -75,7 +80,8 @@ export function auditSentence(row: AuditRow): string {
   if (action === "admin_console.admin_roles.seed") return "The console seeded a role’s starting permissions.";
   // And only its code limit this one.
   if (action === "admin_console.admin_users.twofa_locked") return "The console locked an account’s sign-in after too many refused codes.";
-  const actor = PEOPLE.includes(String(row.actor_type)) ? "An operator" : row.actor_type === "worker" ? "A worker" : "Automation";
+  const person = PEOPLE.includes(String(row.actor_type)) && !CONSOLE_ACTORS.includes(String(row.actor_id));
+  const actor = person ? "An operator" : row.actor_type === "worker" ? "A worker" : "Automation";
   const verb = VERBS[action] ?? (action.startsWith("outbound_reconciliation_case.") ? "resolved a reconciliation case" : "recorded an event");
   return `${actor} ${verb}.`;
 }

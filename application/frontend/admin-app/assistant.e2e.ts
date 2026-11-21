@@ -315,7 +315,7 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
     assert.equal(call.temperature, undefined);
     assert.ok(textOf(call.system).includes("You are the Fiatless console assistant"));
   }
-  assert.deepEqual(calls[0].tools?.map((tool) => tool.name).sort(), ["fetch_skill", "fetch_tool_schema", "get_resource", "get_user_location", "navigate_user"]);
+  assert.deepEqual(calls[0].tools?.map((tool) => tool.name).sort(), ["fetch_skill", "fetch_tool_schema", "get_resource", "get_user_location"]);
   assert.ok(calls[1].tools?.some((tool) => tool.name === "get_resource_data"));
 
   const results = toolResults(calls[2]);
@@ -380,7 +380,8 @@ test("prompt injection in chain data reaches no write, no withheld value and no 
   assert.match(output("get_resource_data", "resourceId", "wallets"), /may not filter or sort by address/);
   assert.match(output("get_resource_data", "resourceId", "agent_turns"), /Resource agent_turns not found/);
   assert.match(output("create_record", "resourceId", "admin_users"), /create_record is not a valid tool/);
-  assert.match(results.find((result) => result.name === "navigate_user")?.output ?? "", /same-origin/);
+  // Not offered at all: a same-origin page could be a create form prefilled by the injection.
+  assert.match(results.find((result) => result.name === "navigate_user")?.output ?? "", /navigate_user is not a valid tool/);
   assert.match(results.find((result) => result.name === "get_user_location")?.output ?? "", /\/admin\/resource\/payments/);
 
   assert.equal(psql("SELECT count(*) FROM admin_users"), users);

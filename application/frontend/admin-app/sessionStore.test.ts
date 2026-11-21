@@ -10,9 +10,11 @@ import UserSessionsPlugin from "@adminforth/user-sessions";
 import {
   PgKeyValueAdapter,
   SESSION_COLLECTION,
+  SESSION_HOURS,
   SESSION_SQL,
   SESSIONS_DOOR,
   clientIpHeaderOf,
+  revokeSessionsOf,
   type SqlClient,
 } from "./sessionStore.js";
 import { DOORS, WILDCARD, can } from "./permissions.js";
@@ -98,6 +100,32 @@ test("a session's lifetime reaches the database as seconds, and every write swee
   assert.match(SESSION_SQL.set, /now\(\) \+ make_interval\(secs => \$3\)/);
 });
 
+test("no session outlives the console's bound: a day-long sign-in is stored for twelve hours", async () => {
+  const { queries, client } = recordingClient();
+  const store = new PgKeyValueAdapter(() => client);
+  // AdminForth signs an unticked "remember me" in for a day; the bound is the ticked one.
+  for (const [asked, stored] of [[86_400, SESSION_HOURS * 3600], [SESSION_HOURS * 3600 + 1, SESSION_HOURS * 3600], [600, 600], [undefined, null]] as const) {
+    queries.length = 0;
+    await store.set("u1:s1", "{}", asked, SESSION_COLLECTION);
+    assert.deepEqual(queries[0], [SESSION_SQL.set, [`${SESSION_COLLECTION}:u1:s1`, "{}", stored]], String(asked));
+  }
+  assert.equal(SESSION_HOURS, 12);
+  const { admin } = await import("./index.js");
+  assert.equal(admin.config.auth?.rememberMeDuration, "12h");
+  // A touch re-sends the token's remaining life; Postgres keeps the earlier expiry (checked there by the Go suite).
+  assert.match(SESSION_SQL.set, /expires_at = LEAST\(admin_console_sessions\.expires_at, EXCLUDED\.expires_at\)/);
+});
+
+test("revoking an account's sessions keeps only the one named, and none by default", async () => {
+  const { queries, client } = recordingClient();
+  await revokeSessionsOf(client, "u1");
+  await revokeSessionsOf(client, "u1", "s9");
+  assert.deepEqual(queries, [
+    [SESSION_SQL.revokeAll, [`${SESSION_COLLECTION}:u1:`, ""]],
+    [SESSION_SQL.revokeAll, [`${SESSION_COLLECTION}:u1:`, `${SESSION_COLLECTION}:u1:s9`]],
+  ]);
+});
+
 test("a failed write is logged and resolves; reads, revokes and listings fail loudly", async () => {
   const { client } = recordingClient(new Error("connection refused"));
   const lines: string[] = [];
@@ -160,6 +188,7 @@ async function liveConsole(t: TestContext) {
   const grants: Record<string, string[]> = {
     operator: ["admin_users:show", "admin_users:list"],
     security_admin: [WILDCARD],
+    helpdesk: [SESSIONS_DOOR],
   };
   const resources: Record<string, unknown> = {
     admin_users: {
@@ -335,6 +364,43 @@ test("anyone may revoke their own session; another user's need custom:sessions.m
   });
   assert.equal(await live.status(operator.cookie), 401);
   assert.equal(await live.status(admin.cookie), 200);
+});
+
+test("the sessions door refuses an account that outranks its holder, unlisted and signed in; a peer it opens", async (t) => {
+  const live = await liveConsole(t);
+  const helpdesk = live.session("helpdesk");
+  const owner = live.session("security_admin");
+  const operator = live.session("operator");
+  const peer = live.session("helpdesk");
+  for (const who of [helpdesk, owner, operator, peer]) await live.signIn(who);
+  live.table.log.length = 0;
+
+  for (const [target, beyond] of [[owner, "\\*"], [operator, "admin_users:list, admin_users:show"]] as const) {
+    assert.deepEqual(await live.call("/plugin/user-sessions/list", helpdesk, { userPk: target.pk }), {
+      status: 200,
+      output: { allowed: false, sessions: [] },
+    });
+    for (const [path, body] of [
+      ["/plugin/user-sessions/revoke", { sessionId: target.sessionId, userPk: target.pk }],
+      ["/plugin/user-sessions/revoke-others", { userPk: target.pk }],
+    ] as const) {
+      const refused = await live.call(path, helpdesk, body);
+      assert.equal(refused.status, 403, `${path} ${target.role}`);
+      assert.match(String(refused.output.error), new RegExp(`^Managing this account's sessions needs permissions your own role does not hold: ${beyond}\\.$`));
+    }
+    assert.equal(await live.status(target.cookie), 200, `${target.role} was signed out by a lower role`);
+  }
+  assert.deepEqual(live.table.log, [], "a refused call was audited or reached the store");
+
+  // A peer is not outranked: listed, signed out and audited.
+  const listed = await live.call("/plugin/user-sessions/list", helpdesk, { userPk: peer.pk });
+  assert.deepEqual((listed.output.sessions as Row[]).map((row) => row.sessionId), [peer.sessionId]);
+  assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", helpdesk, { userPk: peer.pk }), {
+    status: 200,
+    output: { ok: true, revoked: 1 },
+  });
+  assert.equal(await live.status(peer.cookie), 401);
+  assert.deepEqual(live.audits.map((row) => [row.action, row.target_id]), [["admin_console.admin_users.revoke_other_sessions", peer.pk]]);
 });
 
 test("each revoke is audited before it runs, and refused when the audit row cannot be written", async (t) => {

@@ -101,7 +101,7 @@ services:
       DATABASE_URL: postgres://fiatless_admin:${FIATLESS_ADMIN_PASSWORD:-fiatless-admin-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=disable
       ADMINFORTH_SECRET: ${ADMINFORTH_SECRET:-local-development-secret-change-me}
       # Left empty: an unset password makes first boot mint a strong credential
-      # and print it once (bootstrapAdmin.ts). Production injects both values
+      # into a file only the console's user reads (bootstrapAdmin.ts). Production injects both values
       # from a secret store and removes them once the first administrator exists.
       ADMINFORTH_BOOTSTRAP_EMAIL: ${ADMINFORTH_BOOTSTRAP_EMAIL:-}
       ADMINFORTH_BOOTSTRAP_PASSWORD: ${ADMINFORTH_BOOTSTRAP_PASSWORD:-}

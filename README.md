@@ -51,11 +51,14 @@ docker compose -f application/deploy/local/compose.yml up --build
 ```
 
 The admin console listens on http://127.0.0.1:3500. On first boot — when
-`admin_users` is still empty — it mints a `security_admin` credential and prints it
-once, in a banner in the `admin` service's logs. Store it then: only its hash
-is kept. Set `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD`
-together to own that credential yourself instead; a mainnet deployment must,
-because it never mints one.
+`admin_users` is still empty — it mints a `security_admin` credential and
+writes it to a file in the `admin` container that only the console's user can
+read; the `admin` service's log names the file, never the password. Read it,
+sign in, then delete the file (see
+[the console access runbook](docs/runbooks/console-access.md#first-sign-in-on-a-fresh-testnet-console)).
+Set `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD` together
+to own that credential yourself instead; a mainnet deployment must, because it
+never mints one.
 
 The stack provisions three fixed PostgreSQL roles before applying migrations:
 `fiatless_schema_owner` runs migrations, `fiatless_runtime` serves the API,

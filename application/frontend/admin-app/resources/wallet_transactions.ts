@@ -37,10 +37,11 @@ const annotateMovements: AfterDataSourceResponseFunction = async ({ response, ad
   if (probes.size === 0) return { ok: true };
 
   try {
+    // Uncapped: an address is unique per network only, so one probe can match several wallets.
     const ours = await adminforth
       .resource("wallets")
       .list([{ field: "address", operator: AdminForthFilterOperators.IN, value: [...probes] }],
-        probes.size, 0, [], ["id", "address"]);
+        undefined, undefined, [], ["id", "address"]);
     const walletByAddress = new Map<string, string>();
     for (const wallet of ours) {
       if (typeof wallet?.address === "string" && typeof wallet?.id === "string") {

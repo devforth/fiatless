@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import express from "express";
 import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
+import { AgentToolProvider } from "@adminforth/agent/dist/tools/agentToolProvider.js";
 import { AdminForthApiTools } from "@adminforth/mcp/dist/apiTools.js";
 import { McpResourceVisibility } from "@adminforth/mcp/dist/resourceVisibility.js";
 
@@ -12,6 +13,7 @@ import {
   ASSISTANT_TOOLS,
   DAILY_TURN_CAP,
   DEFAULT_MODELS,
+  AGENT_BASE_TOOLS,
   READ_ACTION,
   ZOD_JITLESS,
   assistantGate,
@@ -21,6 +23,7 @@ import {
   completionAdapterFor,
   pruneAssistantTools,
   toolNameOf,
+  withAllowedBaseTools,
   wrapTool,
 } from "./assistant.js";
 import { DOORS, WILDCARD, catalogKeys, doorKey, fieldKey } from "./permissions.js";
@@ -424,6 +427,26 @@ test("after serve the agent sees exactly the allowlisted tools, each behind the 
   const reply = response();
   await read?.handler?.({ adminUser: user([WILDCARD]), body: { resourceId: "withdrawals" }, response: reply } as never);
   assert.equal(reply.status, 403);
+});
+
+test("a turn's own tools leave out navigation: the model cannot open a page, a prefilled create form included", async () => {
+  const { admin } = await consoleWithAssistant();
+  pruneAssistantTools(admin, () => ({ create: async () => ({ ok: true }) }));
+  // The provider every turn opens (agentRuntime.js), over the console's own in-process MCP plugin.
+  const tools = await new AgentToolProvider(() => admin as never).open({
+    adminUser: user([WILDCARD]) as never, sessionId: SESSION, adminPublicOrigin: "http://console.invalid",
+  });
+  try {
+    assert.deepEqual(tools.baseTools.map((tool) => tool.name).sort(), [...AGENT_BASE_TOOLS].sort());
+  } finally {
+    await tools.close();
+  }
+  assert.ok(!AGENT_BASE_TOOLS.includes("navigate_user"));
+  // An allowlist: a tool a later plugin version adds stays out until named.
+  const offered = { instructions: "", dynamicTools: {}, approvalToolNames: [], close: async () => {} };
+  const names = (baseTools: { name: string }[]) =>
+    withAllowedBaseTools({ ...offered, baseTools } as never).baseTools.map((tool) => tool.name);
+  assert.deepEqual(names([{ name: "get_resource" }, { name: "navigate_user" }, { name: "open_url" }]), ["get_resource"]);
 });
 
 test("the gate runs last, after the permission hook, on the real console", async () => {

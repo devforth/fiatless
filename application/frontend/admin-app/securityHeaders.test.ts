@@ -160,6 +160,34 @@ test("HSTS is sent only when the request came over TLS", async () => {
   });
 });
 
+test("behind TLS every cookie is Secure, as AdminForth sets them, and over plain HTTP none is changed", async () => {
+  const serveDir = mkdtempSync(path.join(tmpdir(), "csp-"));
+  const app = express();
+  initSecurityHeaders(app, { codeInjector: { getServeDir: () => serveDir } }, {}, () => {});
+  // AdminForth appends each cookie (servers/express.js); a plugin may set one that is Secure already.
+  app.use((_req, res) => {
+    res.append("Set-Cookie", "adminforth_fiatless_jwt=t; Path=/admin; HttpOnly; SameSite=Strict; Expires=Thu, 01 Jan 2099 00:00:00 GMT");
+    res.append("Set-Cookie", "adminforth_fiatless_nonce=n; Path=/admin; HttpOnly; SameSite=Strict; Secure");
+    res.setHeader("Set-Cookie", [...(res.getHeader("Set-Cookie") as string[]), "adminforth_fiatless_device=d; Path=/admin;SameSite=Strict;"]);
+    res.status(200).send("served");
+  });
+  const server = app.listen(0);
+  try {
+    await new Promise((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const cookies = async (headers: Record<string, string> = {}) => (await fetch(`${base}/admin/x`, { headers })).headers.getSetCookie();
+    const overTls = await cookies({ "x-forwarded-proto": "https" });
+    assert.equal(overTls.length, 3);
+    for (const cookie of overTls) assert.equal(cookie.match(/;\s*Secure\s*(;|$)/gi)?.length, 1, cookie);
+    assert.equal(overTls[2], "adminforth_fiatless_device=d; Path=/admin;SameSite=Strict; Secure");
+    const plain = await cookies();
+    assert.deepEqual(plain.map((cookie) => /;\s*Secure\s*(;|$)/i.test(cookie)), [false, true, false]);
+  } finally {
+    server.close();
+    rmSync(serveDir, { recursive: true, force: true });
+  }
+});
+
 test("CONSOLE_CSP_REPORT_ONLY=1 and hot reload report violations instead of enforcing", async () => {
   for (const env of [{ CONSOLE_CSP_REPORT_ONLY: "1" }, { NODE_ENV: "development" }] as Record<string, string>[]) {
     await withConsole({ env }, async (base) => {

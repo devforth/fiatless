@@ -107,9 +107,25 @@ func TestTheConsoleSessionStoreRunsAsTheConsoleRoleAndKeepsEndedSessionsOut(t *t
 		t.Fatalf("a fresh connection read %q, %v; want the stored session", value, ok)
 	}
 
-	exec(sql["set"], "session:u1:a", `{"ip":"1.1.1.1"}`, 3600.0)
+	// A touch re-sends the token's whole remaining life: the value is updated, the expiry never moves later.
+	exec(sql["set"], "session:u1:a", `{"ip":"1.1.1.1"}`, 86400.0)
 	if value, _ := get(console, "session:u1:a"); value != `{"ip":"1.1.1.1"}` || stored("session:u1:a") != 1 {
 		t.Fatalf("a second write left %d rows reading %q; want one, updated", stored("session:u1:a"), value)
+	}
+	if err := console.QueryRow(ctx, `SELECT extract(epoch FROM expires_at - now())
+		FROM public.admin_console_sessions WHERE key = $1`, "session:u1:a").Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining > 3600 {
+		t.Fatalf("a touch moved the expiry to %.0f s from now, past the first write's 3600", remaining)
+	}
+	exec(sql["set"], "session:u1:a", `{"ip":"1.1.1.1"}`, 60.0)
+	if err := console.QueryRow(ctx, `SELECT extract(epoch FROM expires_at - now())
+		FROM public.admin_console_sessions WHERE key = $1`, "session:u1:a").Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining > 60 {
+		t.Fatalf("a shorter write left the expiry %.0f s away, want at most 60", remaining)
 	}
 
 	// A touch that raced the revoke must not bring the session back.
@@ -144,7 +160,7 @@ func TestTheConsoleSessionStoreRunsAsTheConsoleRoleAndKeepsEndedSessionsOut(t *t
 
 	// A two-factor reset ends every session of one account, and a late touch cannot revive them.
 	exec(sql["set"], "session:u1:e", "{}", 3600.0)
-	exec(sql["revokeAll"], "session:u1:")
+	exec(sql["revokeAll"], "session:u1:", "")
 	if got := list("session:u1:", 500); len(got) != 0 {
 		t.Fatalf("after revoking all of u1's sessions, %v are still live", got)
 	}
@@ -154,6 +170,13 @@ func TestTheConsoleSessionStoreRunsAsTheConsoleRoleAndKeepsEndedSessionsOut(t *t
 	exec(sql["set"], "session:u1:e", `{"touched":true}`, 3600.0)
 	if value, ok := get(console, "session:u1:e"); ok {
 		t.Fatalf("a session revoked with its account reads %q after a late touch", value)
+	}
+
+	// A password change keeps the one session it names: the editor's own.
+	exec(sql["set"], "session:u10:kept", "{}", 3600.0)
+	exec(sql["revokeAll"], "session:u10:", "session:u10:kept")
+	if got := list("session:u10:", 500); strings.Join(got, ",") != "session:u10:kept" {
+		t.Fatalf("after revoking u10's sessions but one, %v are live; want only the kept one", got)
 	}
 
 	_, err := connect(testutil.PostgresRuntimeRole).Exec(ctx, sql["get"], "session:u1:b")

@@ -9,7 +9,7 @@ import {
   topicsForTable,
   type LiveTopic,
 } from "../custom/liveTopics.js";
-import { can, permissionsForRole, type RoleStore } from "../permissions.js";
+import { can, permissionsForRole, sessionCan, type RoleStore } from "../permissions.js";
 import { sessionIsLive } from "../sessionStore.js";
 import { hasFactorOnRecord } from "../twoFactor.js";
 
@@ -45,8 +45,10 @@ export function initLiveUpdates(admin: IAdminForth, log: Pick<Console, "info" | 
   const pending = new Map<LiveTopic, ReturnType<typeof setTimeout>>();
   let failures = 0;
 
+  // AdminForth re-authorizes each socket's user every 10 s but never re-checks a topic it joined: each signal asks again.
+  const mayHear = (topic: LiveTopic) => async (viewer: unknown) => TOPIC_KEYS[topic].some((key) => sessionCan(viewer, key));
   const publish = (topic: LiveTopic) =>
-    (async () => admin.websocket.publish(liveTopicPath(topic), {}))().catch((error: unknown) =>
+    (async () => admin.websocket.publish(liveTopicPath(topic), {}, mayHear(topic)))().catch((error: unknown) =>
       log.error(`Live updates: publishing ${topic} failed: ${messageOf(error)}`),
     );
 
@@ -125,7 +127,7 @@ function tableOf(payload: string | undefined): string {
   }
 }
 
-// The socket's session never ran adminUserAuthorize, so it has a role but no permissions: read the grants here, uncached.
+// The socket's user is up to 10 s old (AdminForth re-authorizes it on that beat): read the account and its grants now, uncached.
 export function liveTopicAuth(
   storeFor: () => RoleStore,
   sessions: Pick<KeyValueAdapter, "get">,
@@ -135,13 +137,13 @@ export function liveTopicAuth(
     if (!adminUser) return false;
     // Nor did the session plugin's check: a revoked session must not subscribe.
     if (!(await sessionIsLive(sessions, adminUser))) return false;
-    // Nor the factor rule; read the account now, as the socket's copy predates any reset since it connected.
-    if (!hasFactorOnRecord(await accountOf(String((adminUser as { pk?: unknown }).pk)))) return false;
+    // Nor the factor rule, nor the role: read the account now, as the socket's copy predates any reset or move since it connected.
+    const account = (await accountOf(String((adminUser as { pk?: unknown }).pk))) as { role?: unknown } | null;
+    if (!hasFactorOnRecord(account)) return false;
     if (topic.startsWith(SHOW_PAGE_PREFIX)) return true;
     const live = liveTopicOf(topic);
     if (live === null) return false;
-    const role = (adminUser as { dbUser?: { role?: unknown } }).dbUser?.role;
-    const granted = new Set(await permissionsForRole(storeFor(), role));
+    const granted = new Set(await permissionsForRole(storeFor(), account?.role));
     return TOPIC_KEYS[live].some((key) => can(granted, key));
   };
 }

@@ -45,6 +45,12 @@ function overTls(req: Request): boolean {
   return req.secure || forwarded === "https";
 }
 
+export function secureCookies<T>(value: T): T {
+  const secure = (cookie: unknown) =>
+    typeof cookie === "string" && !/;\s*secure\s*(;|$)/i.test(cookie) ? `${cookie.replace(/;\s*$/, "")}; Secure` : cookie;
+  return (Array.isArray(value) ? value.map(secure) : secure(value)) as T;
+}
+
 // The SPA opens ws(s)://<location.host>/admin/afws; a Host that is not a plain host[:port] gets no source.
 function websocketSource(req: Request, tls: boolean): string | null {
   const host = req.headers.host ?? "";
@@ -117,7 +123,12 @@ export function initSecurityHeaders(
     res.setHeader("Referrer-Policy", "same-origin");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Permissions-Policy", PERMISSIONS_POLICY);
-    if (tls) res.setHeader("Strict-Transport-Security", "max-age=31536000");
+    if (tls) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000");
+      // AdminForth sets its cookies without Secure; behind TLS none may travel over plain HTTP.
+      const setHeader = res.setHeader.bind(res);
+      res.setHeader = (name, value) => setHeader(name, name.toLowerCase() === "set-cookie" ? secureCookies(value) : value);
+    }
     next();
   });
 

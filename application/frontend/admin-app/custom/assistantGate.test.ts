@@ -60,9 +60,13 @@ test("the key is the one the agent's store reads", async () => {
 test("the chat's markdown profile drops page styles, forms and links to other sites, and keeps console links", () => {
   for (const tag of ["style", "form", "input", "iframe"]) assert.ok(CHAT_MARKUP.FORBID_TAGS.includes(tag), tag);
   for (const attribute of ["style", "action", "formaction"]) assert.ok(CHAT_MARKUP.FORBID_ATTR.includes(attribute), attribute);
-  for (const url of ["/admin/resource/withdrawals/show/a1", "#history"]) assert.match(url, CHAT_MARKUP.ALLOWED_URI_REGEXP, url);
+  for (const url of ["/admin/resource/withdrawals/show/a1", "/admin/resource/withdrawals/show/a1#attempts", "#history"]) {
+    assert.match(url, CHAT_MARKUP.ALLOWED_URI_REGEXP, url);
+  }
+  // A query string can open a create form prefilled by whoever wrote the text the model read.
+  const prefilled = `/admin/resource/admin_users/create?values=${Buffer.from('{"role":"security_admin"}').toString("base64")}`;
   for (const url of ["https://attacker.invalid/p", "//attacker.invalid/p", "/\\attacker.invalid/p", "javascript:alert(1)",
-    "data:text/html,x", "mailto:a@b.c", "admin/resource"]) {
+    "data:text/html,x", "mailto:a@b.c", "admin/resource", prefilled, "/admin/resource/withdrawals?filter__status__eq=x", "/admin?"]) {
     assert.doesNotMatch(url, CHAT_MARKUP.ALLOWED_URI_REGEXP, url);
   }
 });

@@ -48,26 +48,9 @@ Lost authenticator: a security admin opens the account under Users and clicks
 **Reset two-factor**. The reset is audited and signs the account out, and it
 sets up a new authenticator at its next sign-in. Nobody can reset their own.
 
-The last security admin lost theirs: reset it in the database with the
-console's own login, the `DATABASE_URL` from the admin environment file
-(`fiatless_admin`):
-
-```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v email='owner@example.com' -v operator='your name' <<'SQL'
-BEGIN;
-INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata)
-SELECT gen_random_uuid(), 'admin_user', :'operator', 'admin_console.admin_users.twofa_reset',
-       'admin_user', id, '{"via": "database"}'
-  FROM public.admin_users WHERE email = :'email';
-UPDATE public.admin_users SET twofa_secret = NULL WHERE email = :'email';
-COMMIT;
-SQL
-```
-
-It must print `INSERT 0 1` and `UPDATE 1`; zero rows means the email did not
-match. Whoever signs in next with that password sets up the authenticator, so
-sign in straight away, and change the password once in if anyone else might
-know it.
+When the console cannot open it (the last security admin lost theirs, a lost
+password with nobody to set one, full access saved away), use the database
+doors in [the console access runbook](../../../docs/runbooks/console-access.md).
 
 ## Documentation
 

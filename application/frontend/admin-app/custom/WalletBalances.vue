@@ -124,7 +124,7 @@ import { formatConsoleDateTime } from "./consoleDate";
 import { walletTransactionsHref } from "./consoleUrl";
 import { formatAssetAmount, isNonZeroExactDecimal, USD_DECIMALS } from "./exactDecimal";
 import type { Rate, RatesResponse } from "./rates";
-import { type AssetBalance, type AssetValue, valueWallet } from "./walletValuation";
+import { type AssetBalance, type AssetValue, chartLabel, valueWallet } from "./walletValuation";
 
 const props = defineProps<{
   record: Record<string, any>;
@@ -194,7 +194,7 @@ const hueHex = (row: AssetValue) => {
 
 const pieData = computed(() =>
   valuation.value.segments.map((segment) => ({
-    label: segment.asset.symbol,
+    label: chartLabel(segment.asset.symbol),
     // Geometry only; exact figures never pass through this number.
     amount: segment.share,
     color: hueHex(segment),

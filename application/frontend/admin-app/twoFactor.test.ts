@@ -18,6 +18,8 @@ import {
   withoutServerOnlyUpdates,
 } from "./twoFactor.js";
 import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
+import { initLiveUpdates } from "./api/live.js";
+import { TOPIC_DEBOUNCE_MS } from "./custom/liveTopics.js";
 
 // Tokens are signed and checked inside this process only.
 process.env.ADMINFORTH_SECRET = randomBytes(32).toString("hex");
@@ -89,7 +91,7 @@ const sessionClient = {
     if (sql === SESSION_SQL.get) return { rows: sessions.has(key) ? [{ value: sessions.get(key) }] : [] };
     if (sql === SESSION_SQL.revokeAll) {
       writes.push(`revoke sessions ${key}`);
-      for (const stored of [...sessions.keys()]) if (stored.startsWith(key)) sessions.delete(stored);
+      for (const stored of [...sessions.keys()]) if (stored.startsWith(key) && stored !== params[1]) sessions.delete(stored);
       return { rows: [] };
     }
     // Twofa's replay guard runs its UPDATE through the same pool.
@@ -645,7 +647,7 @@ test("every server-only column is declared backendOnly and hidden, and the secre
   assert.ok(Object.values(secret.showIn ?? {}).every((shown) => shown === false), JSON.stringify(secret.showIn));
 });
 
-test("a show page is never sent a server-only column, even a socket that holds every key", async () => {
+test("a show page is never sent a server-only column, even a socket that holds every key", async (t) => {
   const { admin } = await harness();
   const target = await account("operator", null);
   // An enrolled account with a stored session: the socket rule reads both before any topic.
@@ -656,6 +658,7 @@ test("a show page is never sent a server-only column, even a socket that holds e
   const broker = admin.websocket as unknown as { deadCheckerRunning: boolean; registerWsClient(client: unknown): void };
   broker.deadCheckerRunning = true;
   let onMessage: (message: Buffer) => Promise<void> = async () => {};
+  let onClose = () => {};
   broker.registerWsClient({
     id: randomUUID(),
     adminUser: { pk: watcher.id, sessionId: watching, dbUser: { id: watcher.id, role: "security_admin" }, permissions: [WILDCARD] },
@@ -667,8 +670,10 @@ test("a show page is never sent a server-only column, even a socket that holds e
     },
     close: () => {},
     onMessage: (handler: (message: Buffer) => Promise<void>) => { onMessage = handler; },
-    onClose: () => {},
+    onClose: (handler: () => void) => { onClose = handler; },
   });
+  // Gone with the test: a later test's re-authorization would reach this socket, which has nothing to re-authorize with.
+  t.after(() => onClose());
   await onMessage(Buffer.from(JSON.stringify({ type: "subscribe", topic: `/showPage/admin_users/${target.id}` })));
 
   // Enrolling writes the new secret through the connector, which publishes its values to the show page.
@@ -739,6 +744,7 @@ test("a reset needs its key, writes the audit row first, and makes the account s
   assert.equal(done.body.ok, true, JSON.stringify(done.body));
   assert.deepEqual(writes, [
     "create audit_events",
+    `revoke sessions ${SESSION_COLLECTION}:${target.id}:`,
     `update admin_users ${target.id} ${TWO_FACTOR_SECRET}`,
     `revoke sessions ${SESSION_COLLECTION}:${target.id}:`,
   ]);
@@ -789,13 +795,14 @@ test("a reset signs the account out for good: after it enrols again, a session f
     jar: bossJar, body: { resourceId: "admin_users", actionId: action.id, recordId: target.id },
   });
 
-  // A reset whose sessions cannot be ended says so, and can be run again.
+  // A reset whose sessions cannot be ended says so, clears nothing, and can be run again.
   refusingSql.add(SESSION_SQL.revokeAll);
   try {
-    assert.match((await reset()).body.error ?? "", /its open sessions were not ended/);
+    assert.match((await reset()).body.error ?? "", /was not reset: its open sessions were not ended/);
   } finally {
     refusingSql.delete(SESSION_SQL.revokeAll);
   }
+  assert.equal(row(target.id)[TWO_FACTOR_SECRET], target.secret, "a factor was cleared while its sessions stayed open");
   assert.equal((await reset()).body.ok, true);
   assert.equal(await subscribe("/live/payouts", socket as never), false, "its open socket subscribes after the reset");
 
@@ -813,6 +820,112 @@ test("a reset signs the account out for good: after it enrols again, a session f
   // Only the reset account: its new session and another account's stay open.
   assert.equal((await call("/check_auth", { jar: new Map([[AUTH, enrolled.cookies.get(AUTH)!]]) })).status, 200);
   assert.equal((await call("/check_auth", { jar: bystander })).status, 200);
+});
+
+test("a new password ends every session the old one opened, the account's socket included, but keeps the editor's own", async () => {
+  const { admin, AUTH } = await harness();
+  const boss = await account("security_admin");
+  const member = await account("operator");
+  const bossJar = await sessionOf(boss);
+  const bossElsewhere = await sessionOf(boss);
+  const memberJar = await sessionOf(member);
+  const bystander = await sessionOf(await account("operator"));
+  const socket = await admin.auth.verify(memberJar.get(AUTH)!, "auth");
+  const subscribe = admin.config.auth!.websocketTopicAuth!;
+  const save = (jar: Jar, recordId: string, record: Row) =>
+    call("/update_record", { jar, body: { resourceId: "admin_users", recordId, record } });
+
+  // An edit that sets no password ends nothing.
+  assert.equal((await save(bossJar, member.id, { email: `renamed-${member.email}` })).body.ok, true);
+  assert.equal((await call("/check_auth", { jar: memberJar })).status, 200);
+  assert.equal(await subscribe("/live/payouts", socket as never), true);
+
+  const changed = await save(bossJar, member.id, { password: "Changed-98765-Pass" });
+  assert.equal(changed.body.ok, true, JSON.stringify(changed.body));
+  assert.equal((await call("/check_auth", { jar: memberJar })).status, 401, "a session the old password opened still works");
+  assert.equal(await subscribe("/live/payouts", socket as never), false, "its open socket still subscribes");
+  assert.equal((await call("/check_auth", { jar: bystander })).status, 200, "another account was signed out");
+
+  // Your own new password signs you out everywhere else, not here.
+  assert.equal((await save(bossJar, boss.id, { password: "Changed-12345-Pass" })).body.ok, true);
+  assert.equal((await call("/check_auth", { jar: bossJar })).status, 200, "changing your own password signed you out");
+  assert.equal((await call("/check_auth", { jar: bossElsewhere })).status, 401, "your other session survived your new password");
+
+  // A revoke that fails says so, and saving the password again ends them.
+  const again = await sessionOf(member);
+  refusingSql.add(SESSION_SQL.revokeAll);
+  try {
+    assert.match((await save(bossJar, member.id, { password: "Changed-55555-Pass" })).body.error ?? "", /its open sessions were not ended\. Save the new password again\./);
+  } finally {
+    refusingSql.delete(SESSION_SQL.revokeAll);
+  }
+  assert.equal((await call("/check_auth", { jar: again })).status, 200);
+  assert.equal((await save(bossJar, member.id, { password: "Changed-55555-Pass" })).body.ok, true);
+  assert.equal((await call("/check_auth", { jar: again })).status, 401);
+});
+
+test("a socket that follows a topic stops hearing it once its account moves to a role without the topic's key", async (t) => {
+  const { admin } = await harness();
+  role("audit_and_payouts", ["audit_events:list", "withdrawals:list"]);
+  role("payouts_only", ["withdrawals:list"]);
+  const member = await account("audit_and_payouts");
+  const cookies = [...(await sessionOf(member))].map(([key, value]) => ({ key, value }));
+  // As AdminForth's express server builds a socket: authorized at the handshake, again on the broker's 10 s beat.
+  const extra = { body: {}, query: {}, headers: {}, cookies, requestUrl: "/admin/afws", meta: {}, websocket: "reauthorize" };
+  const authorize = () => admin.auth.authorizeByCookies({ cookies, response: {}, extra } as never);
+  const handshake = await authorize();
+  assert.equal(handshake.status, "ok");
+  const broker = admin.websocket as unknown as {
+    deadCheckerRunning: boolean;
+    registerWsClient(client: unknown): void;
+    reauthorizeClients(): Promise<void>;
+  };
+  broker.deadCheckerRunning = true;
+  const heard: string[] = [];
+  let onMessage: (message: Buffer) => Promise<void> = async () => {};
+  let onClose = () => {};
+  broker.registerWsClient({
+    id: randomUUID(),
+    adminUser: handshake.adminUser,
+    authorize,
+    topics: new Set(),
+    lastPing: Date.now(),
+    send: (message: string) => {
+      const parsed = JSON.parse(message);
+      if (parsed.type === "message") heard.push(parsed.topic);
+    },
+    close: () => {},
+    onMessage: (handler: (message: Buffer) => Promise<void>) => { onMessage = handler; },
+    onClose: (handler: () => void) => { onClose = handler; },
+  });
+  t.after(() => onClose());
+  for (const topic of ["/live/audit", "/live/payouts"]) await onMessage(Buffer.from(JSON.stringify({ type: "subscribe", topic })));
+
+  // The relay over the console's real broker; its listener only ever hears what this test notifies.
+  let notify: (message: { payload?: string }) => void = () => {};
+  const listener = {
+    query: async () => ({}),
+    on: (event: string, handler: (message: { payload?: string }) => void) => { if (event === "notification") notify = handler; },
+    release: () => {},
+  };
+  initLiveUpdates({
+    resource: () => ({ dataConnector: { client: { connect: async () => listener } } }),
+    websocket: admin.websocket,
+  } as never, { info: () => {}, error: () => {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(heard.sort(), ["/live/audit", "/live/payouts"], "the socket heard nothing, so nothing was checked");
+
+  row(member.id).role = "payouts_only";
+  await broker.reauthorizeClients();
+  heard.length = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  notify({ payload: JSON.stringify({ t: "audit_events" }) });
+  notify({ payload: JSON.stringify({ t: "withdrawals" }) });
+  t.mock.timers.tick(Math.max(TOPIC_DEBOUNCE_MS.audit, TOPIC_DEBOUNCE_MS.payouts));
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.reset();
+  assert.ok(heard.includes("/live/payouts"), "the socket stopped hearing a topic its new role still holds");
+  assert.ok(!heard.includes("/live/audit"), "a demoted account's socket still hears the audit log it joined before");
 });
 
 // Sets up a new authenticator for an account whose factor was reset.
@@ -834,6 +947,7 @@ test("any spelling of an account's id resets that account under its stored id: i
     assert.equal(done.body.ok, true, `${recordId}: ${JSON.stringify(done.body)}`);
     assert.deepEqual(writes, [
       "create audit_events",
+      `revoke sessions ${SESSION_COLLECTION}:${target.id}:`,
       `update admin_users ${target.id} ${TWO_FACTOR_SECRET}`,
       `revoke sessions ${SESSION_COLLECTION}:${target.id}:`,
     ], recordId);
