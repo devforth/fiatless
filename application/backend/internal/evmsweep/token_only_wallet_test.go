@@ -244,7 +244,7 @@ func TestAFeePastTheTopUpDoesNotStopTheNextSweep(t *testing.T) {
 	f.node.token[f.deposit.Address()] = big.NewInt(50_000_000)
 	f.node.trx[f.deposit.Address()] = big.NewInt(0)
 	// Dearer energy, so the two top-ups differ and the floor must run in block order.
-	f.node.prices.EnergyPerUnit = 100_420
+	f.node.prices.EnergyPerUnit = 50_210
 	ctx := context.Background()
 	f.asRuntime(t, func() {
 		for tick := 0; tick < 2; tick++ {

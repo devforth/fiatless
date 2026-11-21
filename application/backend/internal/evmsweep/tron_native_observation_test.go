@@ -32,8 +32,12 @@ func (node stubTronNode) TRC20BalanceAtHead(context.Context, string, string) (*b
 
 func (node stubTronNode) EstimateEnergyAtHead(
 	context.Context, string, string, []byte,
-) (int64, error) {
-	return 1, nil
+) (tronoutbound.Energy, error) {
+	return tronoutbound.Energy{Used: 1}, nil
+}
+
+func (node stubTronNode) EnergyFactorAtHead(context.Context, string) (int64, error) {
+	return 0, nil
 }
 
 func (node stubTronNode) FeePricesAtHead(context.Context) (TronFeePrices, error) {

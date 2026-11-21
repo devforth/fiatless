@@ -44,6 +44,8 @@ var (
 	)
 	// A conflict too: before any byte is signed the lane ends the plan and plans the wallet again.
 	ErrStalePlanEvidence = fmt.Errorf("%w: its plan's evidence went stale", ErrExecutionConflict)
+	// A conflict too: a token leg behind its gas top-up, which the plan keeps, waits unsigned for the fee to fall.
+	ErrTokenLegAboveItsCeiling = fmt.Errorf("%w: the token leg's fee is past its plan's ceiling", ErrExecutionConflict)
 )
 
 type ExecutionStore struct {
@@ -428,8 +430,9 @@ func normalizeExecutionError(err error) error {
 		context.DeadlineExceeded,
 		ErrNoPreparation,
 		ErrExecutionLeaseLost,
-		// Before ErrExecutionConflict, which it wraps.
+		// Before ErrExecutionConflict, which they wrap.
 		ErrStalePlanEvidence,
+		ErrTokenLegAboveItsCeiling,
 		ErrExecutionConflict,
 		ErrExecutionLaneBusy,
 		ErrExecutionNonceLimit,

@@ -1,9 +1,11 @@
 package evmsweep
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,22 +26,23 @@ type feeLimitEnergyNode struct {
 	energy int64
 }
 
-func (n *feeLimitEnergyNode) EstimateEnergyAtHead(context.Context, string, string, []byte) (int64, error) {
-	return n.energy, nil
+func (n *feeLimitEnergyNode) EstimateEnergyAtHead(context.Context, string, string, []byte) (tronoutbound.Energy, error) {
+	return tronoutbound.Energy{Used: n.energy}, nil
 }
 
 const (
 	feeLimitTestEnergy = int64(65_000)
 	// Mainnet's getDynamicEnergyIncreaseFactor: a busy contract's energy may rise 20% in a maintenance period.
 	feeLimitTestIncrease = int64(2_000)
-	// 65,000 energy and its 13,000 padding at 420 sun, and 400 bytes at 1000 sun.
-	feeLimitTestCeilingSun = (65_000+13_000)*420 + 400*1000
+	// A token at factor 0: 65,000 energy at one period's rise is 78,000 and a 64th more 79,219, at 210 sun, and 400
+	// bytes at 1000 sun.
+	feeLimitTestCeilingSun = 79_219*210 + 400*1000
 )
 
 // A wallet that holds the TRX its fee needs plans the token transfer alone, at 65,000 energy and a 20% rise.
 func (f *tronTRC20SweepFixture) reserveTokenLegAlone(t *testing.T) {
 	t.Helper()
-	f.node.prices.EnergyIncreaseFactor = feeLimitTestIncrease
+	f.node.prices.EnergyIncreaseFactor, f.node.prices.EnergyMaxFactor = feeLimitTestIncrease, 34_000
 	f.worker.planning.node = &feeLimitEnergyNode{tronLedgerNode: f.node, energy: feeLimitTestEnergy}
 	f.creditDeposit(t, f.nativeAsset, "40")
 	f.node.trx[f.deposit.Address()] = big.NewInt(40_000_000)
@@ -118,7 +121,7 @@ func TestATronTokenLegSignsTheEnergyShareOfItsHold(t *testing.T) {
 func TestATronTokenLegPricedPastItsCeilingAtSigningIsPlannedAgain(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
 	f.reserveTokenLegAlone(t)
-	f.node.prices.EnergyPerUnit = 421
+	f.node.prices.EnergyPerUnit = 211
 
 	if err := f.worker.ProcessNext(context.Background()); !errors.Is(err, ErrStalePlanEvidence) {
 		t.Fatalf("the token leg at a price above its plan's = %v, want its plan's evidence stale", err)
@@ -168,27 +171,103 @@ func TestATronTokenLegBehindItsTopUpWaitsOutAPriceRise(t *testing.T) {
 	}
 }
 
-// One maintenance period may raise a busy contract's energy by the chain's increase factor; the ceiling rounds up.
-func TestATokenCeilingPadsItsEnergyForTheDynamicEnergyFactor(t *testing.T) {
-	prices := TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 420, EnergyIncreaseFactor: 2_000}
-	// 13,046 at 20% is 2,609.2 energy: 2,610 is padded.
-	token, err := tronMaximumFeeSun(TronTRC20TransferRequirement(13_046), prices)
-	if want := int64(400*1000 + (13_046+2_610)*420); err != nil || token != want {
-		t.Fatalf("token ceiling = %d, %v, want %d", token, err, want)
+// The wait fails no cycle of the lane: it is named, and the leg stays unsigned with its claim spent.
+func TestATronTokenLegWaitingOutAPriceRiseFailsNoCycle(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	f.reserve(t)
+	gasHash := f.broadcastNext(t, "gas_top_up")
+	f.topUpLands(t, gasHash)
+	f.settle(t)
+	f.node.prices.EnergyPerUnit++
+	if err := f.worker.ProcessNext(context.Background()); err != nil {
+		t.Fatalf("a token leg waiting out a price rise failed the lane's cycle: %v", err)
 	}
+	if got := f.text(t, `SELECT status || '/' || attempt_count FROM evm_sweep_leg_executions
+		WHERE blockchain_id = ? AND kind = 'token_transfer'`, f.blockchainID); got != "signing/1" {
+		t.Fatalf("the token leg is %s, want it unsigned with its claim spent", got)
+	}
+	if got := f.signedIntents(t, "token_transfer"); got != 0 {
+		t.Fatalf("%d token legs signed at a price past their ceiling", got)
+	}
+}
+
+// Simulations that charge each opcode at the token's factor, as java-tron's VM.play does, flooring each penalty.
+type periodTronNode struct {
+	TronSweepRPC
+	treasuryTransfer  []byte
+	holder, newHolder []int64
+	factor            int64
+}
+
+func chargedAt(base []int64, factor int64) tronoutbound.Energy {
+	var energy tronoutbound.Energy
+	for _, op := range base {
+		total := op * (10_000 + factor) / 10_000
+		energy.Used += total
+		energy.Penalty += total - op
+	}
+	return energy
+}
+
+func (n periodTronNode) EstimateEnergyAtHead(_ context.Context, _, _ string, data []byte) (tronoutbound.Energy, error) {
+	if bytes.Equal(data, n.treasuryTransfer) {
+		return chargedAt(n.holder, n.factor), nil
+	}
+	return chargedAt(n.newHolder, n.factor), nil
+}
+
+func (n periodTronNode) EnergyFactorAtHead(context.Context, string) (int64, error) {
+	return n.factor, nil
+}
+
+// R28-MONEY-10 (TRON-33): energy_used times one period's rise undercounts the opcodes whose penalty floored to nothing.
+// A token leg priced as a payout of the token signs (its base at the factor it can reach) covers the next maintenance
+// period at every factor a token can stand at.
+func TestATronTokenLegCoversTheNextMaintenancePeriodAtEveryFactor(t *testing.T) {
+	const source, token, treasury = "TKHuVq1oKVruCGLvqVexFs6dawKv6fQgFs", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+		"TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
+	prices := TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 100, EnergyIncreaseFactor: 2_000,
+		EnergyMaxFactor: 34_000}
+	data, err := tronTRC20TransferCalldataFor(treasury, big.NewInt(7_500_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := func(writes ...int64) []int64 { return append(slices.Repeat([]int64{3}, 1_500), writes...) }
+	holder, newHolder := ops(5_000, 5_000), ops(5_000, 20_000)
+	undercounted := false
+	for factor := int64(0); factor <= prices.EnergyMaxFactor; factor += 250 {
+		node := periodTronNode{treasuryTransfer: data, holder: holder, newHolder: newHolder, factor: factor}
+		quote, err := quoteTronTRC20Transfer(context.Background(), node, prices, source, token, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// ContractStateCapsule.catchUpToCycle: one rise at most, capped at the highest factor.
+		next := min(prices.EnergyMaxFactor, (factor+10_000)*(10_000+prices.EnergyIncreaseFactor)/10_000-10_000)
+		feeLimit := quote - tronTRC20TransferBytes*prices.BandwidthPerByte
+		if burns := chargedAt(newHolder, next).Used * prices.EnergyPerUnit; feeLimit < burns {
+			t.Fatalf("at factor %d the leg signs a fee limit of %d, below the %d the next period burns", factor,
+				feeLimit, burns)
+		}
+		paid, held := chargedAt(holder, factor), chargedAt(newHolder, factor)
+		if payout, err := tronoutbound.TRC20FeeLimitSun(prices, factor, paid, &held); err != nil ||
+			payout.Int64() != feeLimit {
+			t.Fatalf("at factor %d the leg signs %d, a payout of the token %v (%v)", factor, feeLimit, payout, err)
+		}
+		naive := (held.Used*(10_000+prices.EnergyIncreaseFactor) + 9_999) / 10_000
+		undercounted = undercounted || naive < chargedAt(newHolder, next).Used
+	}
+	if !undercounted {
+		t.Fatal("premise: energy_used times the rise covered every factor, so this test proves nothing")
+	}
+
 	native, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
 	if err != nil || native != tronNativeTransferBytes*1000 {
 		t.Fatalf("native ceiling = %d, %v, want its bandwidth alone: a TRX transfer burns no energy", native, err)
 	}
-	prices.EnergyIncreaseFactor = 0
-	if token, err := tronMaximumFeeSun(TronTRC20TransferRequirement(13_046), prices); err != nil ||
-		token != 400*1000+13_046*420 {
-		t.Fatalf("token ceiling without a dynamic energy model = %d, %v, want the estimate unpadded", token, err)
-	}
 	prices.EnergyIncreaseFactor = -1
-	if _, err := tronMaximumFeeSun(TronTRC20TransferRequirement(13_046), prices); err == nil ||
-		!strings.Contains(err.Error(), "dynamic energy increase factor cannot be negative") {
-		t.Fatalf("a negative increase factor gave %v, want the refusal", err)
+	if _, err := quoteTronTRC20Transfer(context.Background(), periodTronNode{treasuryTransfer: data, holder: holder,
+		newHolder: newHolder}, prices, source, token, data); err == nil {
+		t.Fatal("a negative increase factor priced a token leg")
 	}
 }
 

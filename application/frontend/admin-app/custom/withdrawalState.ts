@@ -142,6 +142,7 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   treasury_rent_exempt_minimum_insufficient: { reason: TREASURY_WAIT, why: "Sending now would take the Solana treasury below its rent-exempt minimum. It goes out once funds arrive." },
   treasury_funds_insufficient: { reason: TREASURY_WAIT, why: "The treasury cannot fund it yet. It goes out once the treasury holds enough." },
   project_account_frozen: { reason: "Waiting for a reorg to resolve", why: "A reorg froze the account this payout draws on. Nothing was sent. It continues once the reorg is resolved." },
+  treasury_nonce_drift: { reason: "Waiting for the treasury's nonce", why: `The node reports a treasury transaction pending that this gateway did not send, so a payout signed now could wait behind a nonce nothing fills. ${REFUNDED} It goes out once that transaction is mined or dropped (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md).` },
   network_fee_above_limit: { reason: "Waiting for the network fee to fall", why: `At today's network price its fee would pass what this deployment may sign. ${REFUNDED} It goes out once the price falls or the limit is raised (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md).` },
   fee_below_node_floor: { reason: "Waiting for the network fee to fall", why: `The node asks a higher fee than this deployment pays. ${REFUNDED} It goes out once the fee falls or the setting is raised (${QUEUE_RUNBOOK}).` },
   rpc_estimate_failed: { reason: "Waiting for the node", why: `The node did not answer this payout's fee estimate, or priced it past the fee ceiling. ${REFUNDED} It goes out once the node answers and the price fits (${QUEUE_RUNBOOK}).` },
@@ -166,8 +167,10 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   // A hash exists before any node accepts it; only confirming or confirmed prove inclusion.
   const hash = text(record?.tx_hash);
   const lastError = text(record?.last_error);
-  // A claim keeps last_error, so past the queue a waiting code is stale and says nothing.
-  const waiting = Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : undefined;
+  // A claim keeps last_error, so past the queue a waiting code is stale and says nothing. A held token's hold is read
+  // live, so it outranks a code its payout recorded earlier (resources/withdrawals.ts).
+  const waiting = record?._fee_limit_held === true ? WAITING.network_fee_above_limit
+    : Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : undefined;
 
   let chainProof = status === "failed" ? "No chain outcome recorded" : status === "cancelled" ? "Never broadcast" : "";
   if (hash && status !== "confirmed" && status !== "confirming") {

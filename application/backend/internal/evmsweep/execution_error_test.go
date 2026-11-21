@@ -16,6 +16,8 @@ func TestNormalizeExecutionErrorPreservesRetryability(t *testing.T) {
 		context.DeadlineExceeded,
 		ErrNoPreparation,
 		ErrExecutionLeaseLost,
+		ErrStalePlanEvidence,
+		ErrTokenLegAboveItsCeiling,
 		ErrExecutionConflict,
 		ErrExecutionLaneBusy,
 		ErrExecutionNonceLimit,

@@ -168,7 +168,7 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 		// A first leg the head's fee passed re-plans; a token leg behind its top-up waits the spike out.
 		if !evidence.feeCeilingAdmits(observation.HeadBaseFeeAtomic) {
 			if leg := evidence.erc20Leg; leg != nil && leg.DependsOnLegID != nil {
-				return ErrExecutionConflict
+				return ErrTokenLegAboveItsCeiling
 			}
 			return ErrStalePlanEvidence
 		}

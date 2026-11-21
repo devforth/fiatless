@@ -18,7 +18,8 @@ const (
 
 const tronSweepFeePolicy = "normal"
 
-// Bump when the ceiling derivation changes; the byte constants are already in the digest.
+// Bump only for a plan that must never be signed: a bump makes every unsigned plan a conflict at deploy, while signing
+// re-quotes the token leg anyway (stillPriced). The byte constants are already in the digest.
 const tronFeePolicyVersion = "tron-sweep-fee-v3"
 
 func TronFeePolicyDigest() string {
@@ -54,6 +55,7 @@ func TronAccountActivatingTransferRequirement() TronFeeRequirement {
 	}
 }
 
+// energy is the ceiling the token can reach (tronoutbound.TRC20FeeLimitEnergy).
 func TronTRC20TransferRequirement(energy int64) TronFeeRequirement {
 	return TronFeeRequirement{Bandwidth: tronTRC20TransferBytes, Energy: energy}
 }
@@ -82,16 +84,9 @@ func tronMaximumFeeSun(
 	if err != nil {
 		return 0, fmt.Errorf("bandwidth fee: %w", err)
 	}
-	energyFee := int64(0)
-	if requirement.Energy > 0 {
-		energy, err := tronPaddedEnergy(requirement.Energy, prices.EnergyIncreaseFactor)
-		if err != nil {
-			return 0, fmt.Errorf("energy: %w", err)
-		}
-		energyFee, err = tronMultiply(energy, prices.EnergyPerUnit)
-		if err != nil {
-			return 0, fmt.Errorf("energy fee: %w", err)
-		}
+	energyFee, err := tronMultiply(requirement.Energy, prices.EnergyPerUnit)
+	if err != nil {
+		return 0, fmt.Errorf("energy fee: %w", err)
 	}
 	activationFee := int64(0)
 	if requirement.RequiresAccountCreation {
@@ -112,25 +107,6 @@ func tronMaximumFeeSun(
 		return 0, errors.New("Tron fee ceiling computed as zero")
 	}
 	return total, nil
-}
-
-// The estimate plus one maintenance period's rise of the contract's dynamic energy factor, rounded up.
-func tronPaddedEnergy(energy, increaseFactor int64) (int64, error) {
-	if increaseFactor < 0 {
-		return 0, fmt.Errorf("dynamic energy increase factor cannot be negative, got %d", increaseFactor)
-	}
-	scaled, err := tronMultiply(energy, increaseFactor)
-	if err != nil {
-		return 0, err
-	}
-	padding := scaled / 10_000
-	if scaled%10_000 != 0 {
-		padding++
-	}
-	if energy > math.MaxInt64-padding {
-		return 0, errors.New("padded Tron energy overflows int64")
-	}
-	return energy + padding, nil
 }
 
 func tronMultiply(left, right int64) (int64, error) {

@@ -60,12 +60,16 @@ func (n *NodeRPC) SimulateTRC20Transfer(ctx context.Context, owner, contract str
 	if err := VerifySimulatedTRC20Transfer(extension, from, token, data); err != nil {
 		return Energy{}, err
 	}
-	// A delegate call runs in the token's own context, so at its factor; any other call runs at its callee's.
+	return SimulatedEnergy(extension, token), nil
+}
+
+// A delegate call runs in the token's own context, so at its factor; any other call runs at its callee's.
+func SimulatedEnergy(extension *api.TransactionExtention, token *tronaddress.TronAddress) Energy {
 	foreign := slices.ContainsFunc(extension.GetInternalTransactions(), func(call *core.InternalTransaction) bool {
 		to := call.GetTransferToAddress()
 		return len(to) < 20 || !bytes.Equal(to[len(to)-20:], token.Bytes()[1:])
 	})
-	return Energy{Used: extension.GetEnergyUsed(), Penalty: extension.GetEnergyPenalty(), Foreign: foreign}, nil
+	return Energy{Used: extension.GetEnergyUsed(), Penalty: extension.GetEnergyPenalty(), Foreign: foreign}
 }
 
 // In 1/10000; java-tron catches it up to this maintenance period before answering.

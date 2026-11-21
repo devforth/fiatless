@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -27,7 +28,11 @@ var (
 	ErrAttemptsExhausted      = errors.New("EVM withdrawal attempts exhausted")
 )
 
-type Store struct{ db *gorm.DB }
+type Store struct {
+	db *gorm.DB
+	// Where the next prepared-attempt recovery resumes (recovery.go).
+	preparedRecoveryAfter atomic.Pointer[preparedRecoveryPosition]
+}
 
 func NewStore(db *gorm.DB) (*Store, error) {
 	if db == nil {

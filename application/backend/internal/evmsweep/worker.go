@@ -550,7 +550,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if err != nil {
 		err = missedClaim(ctx, w.store.ReleaseUnsignedPlan, *lease, err)
 		// A nonce hold is named and recorded where it is decided, and waits out its lease: no failed cycle.
-		if heldOnly(err) {
+		if heldOnly(err) || waitsOutTheFee(err, *lease) {
 			return nil
 		}
 		return err

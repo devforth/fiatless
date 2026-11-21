@@ -21,7 +21,9 @@ type TronSweepRPC interface {
 	NetworkReference(context.Context) (string, error)
 	AccountBalanceAtHead(context.Context, string) (*big.Int, error)
 	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
-	EstimateEnergyAtHead(ctx context.Context, owner, contract string, data []byte) (int64, error)
+	EstimateEnergyAtHead(ctx context.Context, owner, contract string, data []byte) (tronoutbound.Energy, error)
+	// The token's dynamic energy factor this maintenance period, in 1/10000.
+	EnergyFactorAtHead(ctx context.Context, contract string) (int64, error)
 	// The fork binding: Tron rejects a transaction whose reference block is not on its chain.
 	ReferenceBlockAtHead(context.Context) (tronoutbound.ReferenceBlock, error)
 	FeePricesAtHead(context.Context) (TronFeePrices, error)
@@ -116,35 +118,53 @@ func (node *TronSweepNode) TRC20BalanceAtHead(
 
 func (node *TronSweepNode) EstimateEnergyAtHead(
 	ctx context.Context, owner, contract string, data []byte,
-) (int64, error) {
+) (tronoutbound.Energy, error) {
 	owned, err := decodeTronSweepAddress(owner)
 	if err != nil {
-		return 0, err
+		return tronoutbound.Energy{}, err
 	}
 	contracted, err := decodeTronSweepAddress(contract)
 	if err != nil {
-		return 0, err
+		return tronoutbound.Energy{}, err
 	}
 	extension, err := node.client.TriggerConstantContractContext(
 		ctx, owned, contracted, hex.EncodeToString(data),
 	)
 	if err != nil {
-		return 0, &TronSweepRPCError{cause: err}
+		return tronoutbound.Energy{}, &TronSweepRPCError{cause: err}
 	}
 	// A revert is the token's refusal, read as the payout lane reads it.
 	if err := tronoutbound.SimulationOutcome(extension); err != nil {
-		return 0, err
+		return tronoutbound.Energy{}, err
 	}
 	// A frozen holder's transfer may return false and move nothing; Tron USDT's returns false and moves.
 	if err := tronoutbound.VerifySimulatedTRC20Transfer(extension, owned, contracted, data); err != nil {
+		return tronoutbound.Energy{}, err
+	}
+	// The node just ran the transfer: energy no transfer has is its answer, not the item's, as the payout lane reads it.
+	if extension.EnergyUsed <= 0 || extension.EnergyPenalty < 0 || extension.EnergyPenalty >= extension.EnergyUsed {
+		return tronoutbound.Energy{}, &TronSweepRPCError{cause: fmt.Errorf(
+			"Tron energy estimate is not usable: used %d, penalty %d", extension.EnergyUsed, extension.EnergyPenalty,
+		)}
+	}
+	return tronoutbound.SimulatedEnergy(extension, contracted), nil
+}
+
+// Read as the payout lane reads it; java-tron catches it up to this maintenance period before answering.
+func (node *TronSweepNode) EnergyFactorAtHead(ctx context.Context, contract string) (int64, error) {
+	token, err := decodeTronSweepAddress(contract)
+	if err != nil {
 		return 0, err
 	}
-	if extension.EnergyUsed <= 0 {
-		return 0, fmt.Errorf(
-			"Tron energy estimate is not positive: %d", extension.EnergyUsed,
-		)
+	info, err := node.client.GetRawClient().GetContractInfo(ctx, &api_tronpb.BytesMessage{Value: token.Bytes()})
+	if err != nil {
+		return 0, &TronSweepRPCError{cause: err}
 	}
-	return extension.EnergyUsed, nil
+	// The node just ran the token's transfer: no contract, or a negative factor, is its answer, not the item's.
+	if info.GetSmartContract() == nil || info.GetContractState().GetEnergyFactor() < 0 {
+		return 0, &TronSweepRPCError{cause: errors.New("the Tron node gives no usable energy factor for the token")}
+	}
+	return info.GetContractState().GetEnergyFactor(), nil
 }
 
 func (node *TronSweepNode) constantCall(

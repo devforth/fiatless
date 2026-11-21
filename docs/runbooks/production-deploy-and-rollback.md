@@ -545,6 +545,26 @@ set back: set it back to `148` as
 before this one runs on as it did. Upgrade the database server to PostgreSQL
 18, then run the job again.
 
+Migration 150 (`150_the_console_reads_a_held_tokens_hold`) grants the console's
+role SELECT on `outbound_fee_limit_holds`, so the Payouts page says why a held
+Tron token's other queued payouts wait. It changes no data and waits on no lane.
+A console of this release on a database before it lists payouts as before,
+without that line, and logs `held payout read failed`.
+
+The same release prices a Tron sweep's token leg as a payout of the token is
+priced (**PayoutsOverTheFeeLimit** in
+[lane-backlog-alerts.md](lane-backlog-alerts.md)). For a token below the
+chain's highest energy factor that is up to a 64th more than a plan of the
+release before it holds. A token sweep whose gas top-up went out before the
+update and whose token leg is not signed yet can then find its leg above its
+plan's ceiling: it waits unsigned, as a token leg behind its top-up waits out a
+fee above its ceiling (logged at `INFO` as "a sweep's token leg waits
+unsigned"), until its 20 claims are spent, about 40 minutes, and ends as
+`preparation_attempts_exhausted`; the next session plans the wallet again,
+counting the TRX the top-up left. Replicas of both releases may overlap: each
+checks a leg the other planned by its own figure, so the leg re-plans or waits
+the same way. Nothing is signed above its plan's ceiling or sent twice.
+
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every
 `recovery-` command with the new image: their checks are the image's, not the

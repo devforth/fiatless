@@ -229,7 +229,10 @@ func (n tronObservationNode) TRC20BalanceAtHead(
 }
 func (n tronObservationNode) EstimateEnergyAtHead(
 	context.Context, string, string, []byte,
-) (int64, error) {
+) (tronoutbound.Energy, error) {
+	return tronoutbound.Energy{}, nil
+}
+func (n tronObservationNode) EnergyFactorAtHead(context.Context, string) (int64, error) {
 	return 0, nil
 }
 func (n tronObservationNode) FeePricesAtHead(

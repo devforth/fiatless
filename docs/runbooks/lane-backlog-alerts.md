@@ -523,8 +523,9 @@ follow "A block its node cannot trace" in
 An EVM withdrawal-recovery lane failing with `invalid durable EVM
 prepared-attempt evidence: withdrawal <id>` holds a payout whose signed attempt,
 nonce and holds contradict each other: it changes none of them and passes over
-that payout, so every other payout still recovers. Keep that payout for an
-engineer.
+that payout, so every other payout still recovers. However many there are, a
+cycle passes over a bounded number and the next resumes after the last of them,
+so each is named again within a few cycles. Keep that payout for an engineer.
 
 The count is the same with any number of replicas. A scanner's live lane runs
 on every replica, and the run that finds another replica holding the stream's
@@ -1589,12 +1590,15 @@ is held by one row in `outbound_fee_limit_holds`, written again at each of the
 claimed payout's retries and lapsing 10 minutes after the last: its other
 payouts stay queued, unclaimed and unwritten, so payouts of other assets go out
 meanwhile and only the claimed one asks the price each retry. Once a payout of
-the token fits again, the row is deleted and its payouts are claimed again,
-oldest first. If the claimed one is gone (failed by the door below), the row
-lapses and the token's next payout is priced. A payout with every attempt spent
+the token fits again, or a new holder's figure does while the claimed one's own
+transfer costs more, the row is deleted and its payouts are claimed again,
+oldest first. If the claimed one leaves the queue (failed by its own check, by
+the door below or by the reaper), the row holds nothing and the token's next
+payout is priced at its next cycle. A payout with every attempt spent
 stays due, so the reaper fails it, and one waiting on the treasury
 (`treasury_funds_insufficient`) keeps that reason. The merchant sees
-`waiting_reason` `network_unavailable`. The log
+`waiting_reason` `network_unavailable`, and the console's Payouts page says
+"Waiting for the network fee to fall" on each of the token's queued payouts. The log
 says once per token, at WARN, "a Tron token payout needs a fee limit above what
 this deployment may sign at today's energy price" with `fee_limit_sun`,
 `limit_sun`, `energy_price_sun` and `next_step`, and at INFO once one fits
@@ -2569,8 +2573,11 @@ Causes, cheapest first:
    `task_health`, or `/readyz` says `EVM payouts and sweeping are off`.
 4. The newest sweep item is `queued` or `reserved` and does not settle: see
    **LaneMakingNoProgress** for `sweeps` and the sweep reconciliation and reorg
-   alerts. A token leg behind its gas top-up waits out a fee above its ceiling.
-   A sweep is planned, reserved and prepared only while its network's scanner
+   alerts. A token leg behind its gas top-up waits out a fee above its ceiling,
+   unsigned and failing no cycle, logged at `INFO` as "a sweep's token leg waits
+   unsigned"; each try spends one of its 20 claims, and a leg out of them ends
+   as `preparation_attempts_exhausted` and the next session plans the wallet
+   again. A sweep is planned, reserved and prepared only while its network's scanner
    is fewer blocks behind its node than the confirmation count and not fenced,
    stale, halted or failing, and settled only while it is not stale, so a
    scanner past that (**ScannerBehindHead**, **ScannerHalted**) holds that

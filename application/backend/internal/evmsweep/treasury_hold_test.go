@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/quarantine"
 	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
+	"fiatless/internal/tronoutbound"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 	api_tronpb "fiatless/pkg/proto/tron/api"
 	core_tronpb "fiatless/pkg/proto/tron/core"
@@ -94,7 +95,7 @@ type treasuryProbeTronNode struct {
 
 func (n *treasuryProbeTronNode) EstimateEnergyAtHead(
 	ctx context.Context, owner, contract string, data []byte,
-) (int64, error) {
+) (tronoutbound.Energy, error) {
 	if n.during != nil {
 		n.during(owner)
 	}
@@ -103,7 +104,7 @@ func (n *treasuryProbeTronNode) EstimateEnergyAtHead(
 	}
 	n.probes[contract]++
 	if n.fault != nil {
-		return 0, n.fault
+		return tronoutbound.Energy{}, n.fault
 	}
 	nothing := new(big.Int).SetBytes(data[len(data)-32:]).Sign() == 0
 	if refusal, ok := n.refusals[contract]; ok && (nothing || !n.nothingOnly) {

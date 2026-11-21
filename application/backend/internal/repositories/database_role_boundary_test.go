@@ -83,6 +83,8 @@ var databaseRoleAdminReads = append(
 	"deposit_gaps",
 	// Lane items set aside for an operator; no AdminForth resource, Home lists them through a gated route.
 	"lane_item_quarantine",
+	// Migration 150: a held Tron token's one hold row (ids and a time), so the Payouts page says why its payouts wait.
+	"outbound_fee_limit_holds",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

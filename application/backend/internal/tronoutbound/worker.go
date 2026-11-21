@@ -223,19 +223,26 @@ func (w *Worker) tokenFeeLimit(ctx context.Context, execution Execution) (int64,
 		err := w.deferClaim(ctx, execution.Lease, outbound.FeeAboveLimitCode)
 		// The token's other due payouts need as much: they wait, so the payouts behind them go first.
 		if anyPayout != nil && anyPayout.Cmp(limit) > 0 {
-			err = errors.Join(err, w.store.holdBackOverTheFeeLimit(ctx, execution.Lease))
+			return 0, false, errors.Join(err, w.store.holdBackOverTheFeeLimit(ctx, execution.Lease))
 		}
+		// Only this transfer costs more than a new holder's: the token's other payouts may fit.
+		w.liftFeeLimitHold(ctx, execution.Lease)
 		return 0, false, err
 	}
 	if _, waited := w.feeLimitWaits.LoadAndDelete(asset); waited {
 		applog.L().Info("a Tron token payout fits its fee limit again: its payouts go out",
 			"network_id", execution.Lease.BlockchainID, "asset_id", asset)
 	}
-	if err := w.store.endFeeLimitHold(ctx, execution.Lease); err != nil {
-		applog.L().Warn("the Tron token's hold over the fee limit was not lifted: its payouts are claimed again when "+
-			"it ends", "network_id", execution.Lease.BlockchainID, "asset_id", asset, "error", err)
-	}
+	w.liftFeeLimitHold(ctx, execution.Lease)
 	return feeLimit.Int64(), true, nil
+}
+
+// A hold left in place lapses by itself, so a failed delete only warns.
+func (w *Worker) liftFeeLimitHold(ctx context.Context, lease Lease) {
+	if err := w.store.endFeeLimitHold(ctx, lease); err != nil {
+		applog.L().Warn("the Tron token's hold over the fee limit was not lifted: its payouts are claimed again when "+
+			"it ends", "network_id", lease.BlockchainID, "asset_id", lease.ChainAssetID, "error", err)
+	}
 }
 
 // A destination that empties its balance before the payout lands is written as a new holder; anyPayout is what every

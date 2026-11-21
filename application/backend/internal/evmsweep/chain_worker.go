@@ -268,7 +268,11 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 		prepared, err = w.lane.prepare(ctx, *lease)
 	}
 	if err != nil {
-		return missedClaim(ctx, w.executions.ReleaseUnsignedPlan, *lease, err)
+		err = missedClaim(ctx, w.executions.ReleaseUnsignedPlan, *lease, err)
+		if waitsOutTheFee(err, *lease) {
+			return nil
+		}
+		return err
 	}
 	if prepared == nil {
 		return ErrExecutionConflict

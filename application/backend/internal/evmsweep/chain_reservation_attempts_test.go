@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
+	"fiatless/internal/tronoutbound"
 	api_tronpb "fiatless/pkg/proto/tron/api"
 	core_tronpb "fiatless/pkg/proto/tron/core"
 
@@ -35,7 +36,7 @@ type frozenTRC20HolderNode struct {
 
 func (n *frozenTRC20HolderNode) EstimateEnergyAtHead(
 	ctx context.Context, owner, contract string, data []byte,
-) (int64, error) {
+) (tronoutbound.Energy, error) {
 	if owner != n.holder {
 		return n.tronLedgerNode.EstimateEnergyAtHead(ctx, owner, contract, data)
 	}
@@ -268,7 +269,7 @@ type slowEstimateTronNode struct {
 
 func (n *slowEstimateTronNode) EstimateEnergyAtHead(
 	ctx context.Context, owner, contract string, data []byte,
-) (int64, error) {
+) (tronoutbound.Energy, error) {
 	time.Sleep(n.delay)
 	return n.tronLedgerNode.EstimateEnergyAtHead(ctx, owner, contract, data)
 }

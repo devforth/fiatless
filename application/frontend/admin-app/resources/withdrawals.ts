@@ -21,6 +21,18 @@ const EVIDENCE_SQL = `
     LEFT JOIN public.chain_transactions AS tx ON tx.id = w.chain_transaction_id
    WHERE w.id = ANY($1::uuid[])`;
 
+// A token held over its fee limit writes one row, not its payouts; as the lane reads it (tronoutbound/store.go
+// notHeldOverTheFeeLimit), a row whose payout left the queue holds nothing.
+const HELD_SQL = `
+  SELECT w.id::text AS withdrawal_id
+    FROM public.withdrawals AS w
+   WHERE w.id = ANY($1::uuid[]) AND w.status = 'queued'
+     AND EXISTS (SELECT 1 FROM public.outbound_fee_limit_holds AS held
+                  WHERE held.blockchain_id = w.blockchain_id AND held.chain_asset_id = w.chain_asset_id
+                    AND held.held_until > clock_timestamp()
+                    AND (SELECT holder.status FROM public.withdrawals AS holder WHERE holder.id = held.withdrawal_id)
+                        IN ('queued', 'signing'))`;
+
 // Symbols come from the balance view: the console role has no grant on chain_assets.
 const SYMBOL_SQL = `
   SELECT DISTINCT chain_asset_id AS id, symbol FROM public.wallet_asset_balances
@@ -47,6 +59,14 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     row._display_status = displayStatus(row.status, found?.open_case_status);
     row._block = found?.block ?? null;
     row._fee = found?.fee ?? null;
+  }
+  try {
+    const held = await client.query(HELD_SQL, [rows.map((row) => String(row.id))]);
+    const ids = new Set(held.rows.map((row: { withdrawal_id: string }) => row.withdrawal_id));
+    for (const row of rows) row._fee_limit_held = ids.has(String(row.id));
+  } catch (error: unknown) {
+    // Only why a payout waits: its status stands without it.
+    console.error(`held payout read failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   try {
     await annotateNetworks(rows, adminforth);

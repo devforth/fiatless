@@ -792,6 +792,24 @@ func TestSweepWorkerStaleObservationAuthorityNeverSignsOrSends(t *testing.T) {
 	}
 }
 
+// A token leg behind its top-up waiting the fee out fails no cycle: it is named, its plan kept, and nothing is sent.
+func TestSweepWorkerATokenLegWaitingOutTheFeeFailsNoCycle(t *testing.T) {
+	fixture := newSweepWorkerFixture(t)
+	fixture.asLeg("token_transfer")
+	fixture.store.prepareErr = ErrTokenLegAboveItsCeiling
+	logs := captureWorkerLog(t)
+	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("ProcessNext() error = %v, want the wait named and the cycle clean", err)
+	}
+	if fixture.store.prepareCalls != 1 || fixture.store.releases != 0 || fixture.store.broadcastCallbackCalled ||
+		len(fixture.node.sends) != 0 {
+		t.Fatal("a token leg waiting out the fee ended its plan or reached broadcast")
+	}
+	if !strings.Contains(logs.String(), "token leg waits unsigned") {
+		t.Fatalf("the wait was not named: %s", logs.String())
+	}
+}
+
 func TestSweepWorkerInitialNodeDriftAndErrorsNeverPrepareOrSend(t *testing.T) {
 	tests := []struct {
 		name   string

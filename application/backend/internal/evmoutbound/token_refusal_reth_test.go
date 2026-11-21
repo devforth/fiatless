@@ -68,6 +68,8 @@ func TestOnlyTheTokensOwnAnswerIsItsRefusal(t *testing.T) {
 		"a deadline":                   {context.DeadlineExceeded, false},
 		"no error":                     {nil, false},
 		"a revert word outside an RPC": {errors.New("execution reverted"), false},
+		"Hardhat's revert":             {testutil.RecordedRPCError{Code: -32603, Message: "VM Exception while processing transaction: revert"}, true},
+		"an overloaded node":           {testutil.RecordedRPCError{Code: -32603, Message: "request timed out"}, false},
 	} {
 		if got := IsTokenRefusal(tc.err); got != tc.want {
 			t.Errorf("%s is read as the token's refusal = %t, want %t", name, got, tc.want)

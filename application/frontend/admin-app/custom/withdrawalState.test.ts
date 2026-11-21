@@ -125,6 +125,7 @@ test("a payout handed back with its attempt refunded reads as waiting, never as 
     validated_ledger_unchanged: "Waiting for the node",
     canonical_checkpoint_unavailable: "Waiting for the scanner",
     signing_interrupted: "Waiting to sign again",
+    treasury_nonce_drift: "Waiting for the treasury's nonce",
   };
   for (const [code, reason] of Object.entries(waits)) {
     const view = withdrawalView({ status: "queued", last_error: code, last_error_at: "2026-11-17T00:00:00Z" });
@@ -136,6 +137,22 @@ test("a payout handed back with its attempt refunded reads as waiting, never as 
     assert.equal(withdrawalView({ status: "signing", last_error: code }).reason, "", `${code}: a claim's stale code`);
   }
   assert.match(withdrawalView({ status: "queued", last_error: "network_fee_above_limit" }).why, /PayoutsOverTheFeeLimit/);
+});
+
+test("a held token's other payouts wait for the fee, though the lane wrote nothing on them", () => {
+  const view = withdrawalView({ status: "queued", last_error: null, _fee_limit_held: true });
+  assert.equal(view.reason, "Waiting for the network fee to fall");
+  assert.match(view.why, /PayoutsOverTheFeeLimit/);
+  assert.notEqual(view.tone, "negative");
+  // The hold is read live; a code the payout recorded before it is older.
+  for (const code of ["rpc_estimate_failed", "treasury_funds_insufficient", "a node error"]) {
+    assert.equal(withdrawalView({ status: "queued", last_error: code, _fee_limit_held: true }).reason,
+      "Waiting for the network fee to fall", code);
+  }
+  assert.equal(withdrawalView({ status: "queued", _fee_limit_held: false }).reason, "");
+  assert.equal(withdrawalView({ status: "signing", _fee_limit_held: true }).reason, "", "a claimed payout");
+  assert.equal(withdrawalView({ status: "failed", failure_code: "attempts_exhausted", _fee_limit_held: true }).reason,
+    "Gave up after all retries");
 });
 
 test("a payout claimed after waiting no longer reads as waiting", () => {

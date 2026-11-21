@@ -10,6 +10,7 @@ import (
 
 	"fiatless/internal/outbound"
 	"fiatless/internal/testutil"
+	"fiatless/internal/tronoutbound"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -22,8 +23,8 @@ type constantEnergyNode struct {
 	energy int64
 }
 
-func (n *constantEnergyNode) EstimateEnergyAtHead(context.Context, string, string, []byte) (int64, error) {
-	return n.energy, nil
+func (n *constantEnergyNode) EstimateEnergyAtHead(context.Context, string, string, []byte) (tronoutbound.Energy, error) {
+	return tronoutbound.Energy{Used: n.energy}, nil
 }
 
 // Two confirmed legs on one network, the older first: a one-leg TRC-20 sweep, then another wallet's TRX sweep.

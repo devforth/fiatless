@@ -138,36 +138,38 @@ func priceTronTRC20Plan(
 	return proposed, nil
 }
 
-// A token leg's ceiling in sun at prices, as planning holds it and signing checks it again.
+// A token leg's ceiling in sun at prices, as planning holds it and signing checks it again: the energy a payout of the
+// token signs for (tronoutbound.TRC20FeeLimitEnergy), and the bandwidth beside it.
 func quoteTronTRC20Transfer(
 	ctx context.Context, node TronSweepRPC, prices TronFeePrices, source, contract string, transferData []byte,
 ) (int64, error) {
 	// Also proves the transfer moves: a revert errors, and so does a return but true with no Transfer logged.
-	energy, err := node.EstimateEnergyAtHead(ctx, source, contract, transferData)
+	own, err := node.EstimateEnergyAtHead(ctx, source, contract, transferData)
 	if err != nil {
 		return 0, err
 	}
-	if energy < 0 {
-		return 0, ErrTronTRC20PlanNode
-	}
 	// A treasury a payout empties first is written as a new holder, at about twice a holder's energy on USDT.
-	newHolderEnergy, err := node.EstimateEnergyAtHead(
-		ctx, source, contract, evmoutbound.NewHolderTransferData(transferData),
-	)
-	switch {
-	case err == nil:
-		energy = max(energy, newHolderEnergy)
-	// A token that refuses a new holder: the treasury's estimate plus one write from zero at the highest factor.
-	case errors.Is(err, tronoutbound.ErrTransferRefused):
-		allowance, err := tronPaddedEnergy(tronoutbound.WriteFromZeroEnergy, prices.EnergyMaxFactor)
-		if err != nil {
-			return 0, err
-		}
-		energy += allowance
-	default:
+	newHolder, err := node.EstimateEnergyAtHead(ctx, source, contract, evmoutbound.NewHolderTransferData(transferData))
+	held := &newHolder
+	// A token that refuses a new holder is priced one more write from zero.
+	if errors.Is(err, tronoutbound.ErrTransferRefused) {
+		held, err = nil, nil
+	}
+	if err != nil {
 		return 0, err
 	}
-	return tronMaximumFeeSun(TronTRC20TransferRequirement(energy), prices)
+	factor, err := node.EnergyFactorAtHead(ctx, contract)
+	if err != nil {
+		return 0, err
+	}
+	energy, err := tronoutbound.TRC20FeeLimitEnergy(prices, factor, own, held)
+	if err != nil {
+		return 0, err
+	}
+	if !energy.IsInt64() {
+		return 0, errors.New("Tron token energy ceiling overflows int64")
+	}
+	return tronMaximumFeeSun(TronTRC20TransferRequirement(energy.Int64()), prices)
 }
 
 func buildTronTRC20PlanLeg(

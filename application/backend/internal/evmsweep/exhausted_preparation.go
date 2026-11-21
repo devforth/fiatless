@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"strings"
 
+	"fiatless/internal/applog"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -101,6 +103,19 @@ const unsignedPlanCode = "plan_expired_unsigned"
 // Stale evidence ends an unsigned plan at once, and so does a top-up's second miss, which would hold the treasury.
 func endsUnsignedPlan(lease PreparationLease, cause error) bool {
 	return errors.Is(cause, ErrStalePlanEvidence) || (lease.Kind == "gas_top_up" && lease.AttemptCount > 1)
+}
+
+// A token leg behind its top-up waiting the fee out is named, not failed: its claim is spent, one of the leg's, and
+// past them the next session plans the wallet again.
+func waitsOutTheFee(err error, lease PreparationLease) bool {
+	if !errors.Is(err, ErrTokenLegAboveItsCeiling) {
+		return false
+	}
+	applog.L().Info("a sweep's token leg waits unsigned: today's fee is past its plan's ceiling; it signs once the "+
+		"fee is back within it, or its claims run out and the next session plans the wallet again "+
+		"(DepositsNotSwept in docs/runbooks/lane-backlog-alerts.md)", "namespace", lease.Namespace,
+		"network_id", lease.BlockchainID, "item_id", lease.ItemID, "claim", lease.AttemptCount)
+	return true
 }
 
 func missedClaim(

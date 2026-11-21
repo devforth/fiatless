@@ -27,9 +27,10 @@ var (
 	ErrPreparedRecoveryFailed          = errors.New("recover expired EVM prepared attempt failed")
 )
 
+// The most contradictory payouts one cycle passes over; a test lowers it.
+var preparedRecoveryPasses = 32
+
 const (
-	// The most contradictory payouts one cycle passes over.
-	preparedRecoveryPasses            = 32
 	recoveryMaxSignedTransactionBytes = 1 << 20
 	recoveryExpiredSafeCode           = "prepared_attempt_lease_expired"
 	recoveryInvalidSafeCode           = "prepared_evidence_invalid"
@@ -48,39 +49,61 @@ func (s *Store) RecoverExpiredPreparedAttemptForNetworks(
 	if err != nil {
 		return ErrInvalidPreparedRecovery
 	}
-	// A payout whose rows contradict each other is named every cycle and passed over, so the payouts behind it recover.
+	// A payout whose rows contradict each other is named and passed over, so the payouts behind it recover. A cycle
+	// that passed over as many as it may leaves where it stopped, and the next resumes after it, so no number of them
+	// stops the payouts behind; once none is left after it, the ones before come round again.
 	var invalid []error
 	var passed []uuid.UUID
+	after := s.preparedRecoveryAfter.Load()
 	for {
-		withdrawalID, err := s.recoverExpiredPreparedAttempt(ctx, recoveredBy, allowed, passed)
-		if !errors.Is(err, ErrInvalidPreparedRecoveryEvidence) || withdrawalID == uuid.Nil {
+		position, err := s.recoverExpiredPreparedAttempt(ctx, recoveredBy, allowed, passed, after)
+		switch {
+		case errors.Is(err, ErrInvalidPreparedRecoveryEvidence) && position != nil:
+			invalid = append(invalid, fmt.Errorf("%w: withdrawal %s", err, position.withdrawalID))
+			if passed = append(passed, position.withdrawalID); len(passed) >= preparedRecoveryPasses {
+				s.preparedRecoveryAfter.Store(position)
+				return errors.Join(invalid...)
+			}
+		case err == nil && position == nil && after != nil:
+			after = nil
+			s.preparedRecoveryAfter.Store(nil)
+		default:
 			return errors.Join(append(invalid, err)...)
-		}
-		invalid = append(invalid, fmt.Errorf("%w: withdrawal %s", err, withdrawalID))
-		if passed = append(passed, withdrawalID); len(passed) >= preparedRecoveryPasses {
-			return errors.Join(invalid...)
 		}
 	}
 }
 
-// The withdrawal comes back only with ErrInvalidPreparedRecoveryEvidence: the one whose evidence contradicts itself.
+// Where a candidate sits in the recovery's order.
+type preparedRecoveryPosition struct {
+	withdrawalID     uuid.UUID
+	leaseExpiresAt   time.Time
+	attemptCreatedAt time.Time
+	attemptID        uuid.UUID
+}
+
+// The candidate comes back once found, past after; err is ErrInvalidPreparedRecoveryEvidence when its evidence
+// contradicts itself.
 func (s *Store) recoverExpiredPreparedAttempt(
 	ctx context.Context,
 	recoveredBy string,
 	networkIDs []uuid.UUID,
 	passed []uuid.UUID,
-) (uuid.UUID, error) {
+	after *preparedRecoveryPosition,
+) (*preparedRecoveryPosition, error) {
 	recoveredBy = strings.TrimSpace(recoveredBy)
 	if s == nil || s.db == nil || ctx == nil || recoveredBy == "" || len(recoveredBy) > 255 {
-		return uuid.Nil, ErrInvalidPreparedRecovery
+		return nil, ErrInvalidPreparedRecovery
 	}
-	var invalid uuid.UUID
+	var position *preparedRecoveryPosition
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		candidate, found, err := recoveryLockCandidate(tx, networkIDs, passed)
+		candidate, found, err := recoveryLockCandidate(tx, networkIDs, passed, after)
 		if err != nil || !found {
 			return err
 		}
-		invalid = candidate.WithdrawalID
+		position = &preparedRecoveryPosition{
+			withdrawalID: candidate.WithdrawalID, leaseExpiresAt: candidate.WithdrawalLeaseExpiry,
+			attemptCreatedAt: candidate.AttemptCreatedAt, attemptID: candidate.AttemptID,
+		}
 		allocation, err := recoveryLockAllocation(tx, candidate)
 		if err != nil {
 			return err
@@ -114,17 +137,16 @@ func (s *Store) recoverExpiredPreparedAttempt(
 		}
 		return nil
 	})
-	if errors.Is(err, ErrInvalidPreparedRecoveryEvidence) {
-		return invalid, err
+	if err == nil || errors.Is(err, ErrInvalidPreparedRecoveryEvidence) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) {
+		return position, err
 	}
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return uuid.Nil, err
-	}
-	return uuid.Nil, ErrPreparedRecoveryFailed
+	return position, ErrPreparedRecoveryFailed
 }
 
 type recoveryCandidate struct {
 	AttemptID             uuid.UUID  `gorm:"column:attempt_id"`
+	AttemptCreatedAt      time.Time  `gorm:"column:attempt_created_at"`
 	AttemptToken          uuid.UUID  `gorm:"column:attempt_token"`
 	AttemptNumber         int        `gorm:"column:attempt_number"`
 	AttemptWorker         string     `gorm:"column:attempt_worker"`
@@ -157,15 +179,21 @@ func recoveryLockCandidate(
 	tx *gorm.DB,
 	networkIDs []uuid.UUID,
 	passed []uuid.UUID,
+	after *preparedRecoveryPosition,
 ) (recoveryCandidate, bool, error) {
 	var candidate recoveryCandidate
 	skipped := make([]string, 0, len(passed))
 	for _, id := range passed {
 		skipped = append(skipped, id.String())
 	}
+	resume := []any{true, time.Time{}, time.Time{}, uuid.Nil}
+	if after != nil {
+		resume = []any{false, after.leaseExpiresAt, after.attemptCreatedAt, after.attemptID}
+	}
 	result := tx.Raw(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT attempt.id AS attempt_id,
+		       attempt.created_at AS attempt_created_at,
 		       attempt.attempt_token,
 		       attempt.attempt_number,
 		       attempt.worker_id AS attempt_worker,
@@ -214,10 +242,13 @@ func recoveryLockCandidate(
 		   AND intent.protocol = 'evm'
 		   AND withdrawal.blockchain_id IN ?
 		   AND withdrawal.id <> ALL(?::uuid[])
+		   AND (?::boolean OR (withdrawal.lease_expires_at, attempt.created_at, attempt.id) >
+		                      (?::timestamptz, ?::timestamptz, ?::uuid))
 		 ORDER BY withdrawal.lease_expires_at, attempt.created_at, attempt.id
 		 FOR UPDATE OF attempt, intent, withdrawal SKIP LOCKED
 		 LIMIT 1
-	`, broadcastAttemptInitialSafeContext, networkIDs, sqlfrag.TextArray(skipped)).Scan(&candidate)
+	`, append([]any{broadcastAttemptInitialSafeContext, networkIDs, sqlfrag.TextArray(skipped)}, resume...)...).
+		Scan(&candidate)
 	if result.Error != nil {
 		return recoveryCandidate{}, false, result.Error
 	}

@@ -419,7 +419,7 @@ func (call tronTokenLegCall) stillPriced(leg *models.EVMSweepERC20PlanLeg) error
 		return nil
 	}
 	if leg.DependsOnLegID != nil {
-		return ErrExecutionConflict
+		return ErrTokenLegAboveItsCeiling
 	}
 	return ErrStalePlanEvidence
 }

@@ -36,9 +36,18 @@ var (
 
 var tenThousand = big.NewInt(10_000)
 
-// In sun at today's price: the dearer simulation, each opcode at the highest factor it can reach before the payout
-// expires. factor is the token's own, read this period; a nil newHolder is a token that refused one.
+// In sun at today's price: TRC20FeeLimitEnergy's energy.
 func TRC20FeeLimitSun(prices FeePrices, factor int64, own Energy, newHolder *Energy) (*big.Int, error) {
+	energy, err := TRC20FeeLimitEnergy(prices, factor, own, newHolder)
+	if err != nil {
+		return nil, err
+	}
+	return energy.Mul(energy, big.NewInt(prices.EnergyPerUnit)), nil
+}
+
+// The dearer simulation, each opcode at the highest factor it can reach before the transfer expires (one maintenance
+// period at most). factor is the token's own, read this period; a nil newHolder is a token that refused one.
+func TRC20FeeLimitEnergy(prices FeePrices, factor int64, own Energy, newHolder *Energy) (*big.Int, error) {
 	if prices.EnergyPerUnit <= 0 || prices.EnergyMaxFactor < 0 || prices.EnergyIncreaseFactor < 0 || factor < 0 {
 		return nil, fmt.Errorf("%w: energy=%d max factor=%d increase factor=%d token factor=%d", errUnusablePrices,
 			prices.EnergyPerUnit, prices.EnergyMaxFactor, prices.EnergyIncreaseFactor, factor)
@@ -58,8 +67,7 @@ func TRC20FeeLimitSun(prices FeePrices, factor int64, own Energy, newHolder *Ene
 		energy.Add(energy, scaledUp(big.NewInt(WriteFromZeroEnergy), reach))
 	}
 	// A call passes on at most 63/64 of the energy left, so the exact figure can starve a nested call.
-	energy.Add(energy, new(big.Int).Div(new(big.Int).Add(energy, big.NewInt(63)), big.NewInt(64)))
-	return energy.Mul(energy, big.NewInt(prices.EnergyPerUnit)), nil
+	return energy.Add(energy, new(big.Int).Div(new(big.Int).Add(energy, big.NewInt(63)), big.NewInt(64))), nil
 }
 
 // The TVM floors each opcode's penalty, so energy_used times a rise can fall short; base at the factor reached cannot.

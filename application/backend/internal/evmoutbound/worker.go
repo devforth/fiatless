@@ -672,7 +672,8 @@ func refusalAtHead(ctx context.Context, node NodeRPC, call ethereum.CallMsg, amo
 }
 
 // A revert (code 3), or an assert: Ethereum USDT's SafeMath fails on INVALID, which geth answers "invalid opcode:
-// INVALID" and reth -32003 "EVM error: InvalidFEOpcode".
+// INVALID" and reth -32003 "EVM error: InvalidFEOpcode". Hardhat and Ganache answer a revert -32603 "VM Exception
+// while processing transaction: ...", Hardhat also "Transaction reverted without a reason string".
 func IsTokenRefusal(err error) bool {
 	var rpcErr gethrpc.Error
 	if !errors.As(err, &rpcErr) {
@@ -680,7 +681,8 @@ func IsTokenRefusal(err error) bool {
 	}
 	message := strings.ToLower(rpcErr.Error())
 	return rpcErr.ErrorCode() == 3 || strings.Contains(message, "execution reverted") ||
-		strings.Contains(message, "invalid opcode") || strings.Contains(message, "invalidfeopcode")
+		strings.Contains(message, "invalid opcode") || strings.Contains(message, "invalidfeopcode") ||
+		strings.Contains(message, "vm exception") || strings.Contains(message, "transaction reverted")
 }
 
 func (w *Worker) requeue(ctx context.Context, lease Lease, code string) error {

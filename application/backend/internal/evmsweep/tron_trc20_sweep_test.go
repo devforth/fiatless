@@ -22,7 +22,8 @@ import (
 
 const trc20SweepFixtureContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
-// Stub prices 1000 SUN/byte and 420 SUN/energy, 1 energy per transfer: token 400*1000+420, top-up 320*1000.
+// Stub prices 1000 SUN/byte and 210 SUN/energy, 1 energy per transfer and a 64th more: token 400*1000+2*210, top-up
+// 320*1000.
 // The deposit starts with no TRX, so the top-up delivers the whole token ceiling; the hold is both ceilings.
 const (
 	trc20FixtureTokenCeilingSun = 400_420
@@ -36,6 +37,8 @@ type tronLedgerNode struct {
 	token          map[string]*big.Int
 	prices         TronFeePrices
 	referenceBlock tronoutbound.ReferenceBlock
+	// The token's dynamic energy factor, in 1/10000.
+	energyFactor int64
 }
 
 func (n *tronLedgerNode) NetworkReference(context.Context) (string, error) {
@@ -56,8 +59,12 @@ func (n *tronLedgerNode) TRC20BalanceAtHead(_ context.Context, _ string, holder 
 	return big.NewInt(0), nil
 }
 
-func (n *tronLedgerNode) EstimateEnergyAtHead(context.Context, string, string, []byte) (int64, error) {
-	return 1, nil
+func (n *tronLedgerNode) EstimateEnergyAtHead(context.Context, string, string, []byte) (tronoutbound.Energy, error) {
+	return tronoutbound.Energy{Used: 1}, nil
+}
+
+func (n *tronLedgerNode) EnergyFactorAtHead(context.Context, string) (int64, error) {
+	return n.energyFactor, nil
 }
 
 func (n *tronLedgerNode) FeePricesAtHead(context.Context) (TronFeePrices, error) {
@@ -155,7 +162,7 @@ func newTronTRC20SweepFixture(t *testing.T) *tronTRC20SweepFixture {
 		reference:      tronSweepFixtureReference,
 		trx:            map[string]*big.Int{treasury.Address(): big.NewInt(50_000_000)},
 		token:          map[string]*big.Int{deposit.Address(): big.NewInt(100_000_000)},
-		prices:         TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 420},
+		prices:         TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210},
 		referenceBlock: tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)},
 	}
 	observation, err := NewTronObservationNetwork(

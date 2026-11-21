@@ -83,12 +83,43 @@ func TestEnergyEstimateSimulatesTheCallInsteadOfBuildingIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("estimate: %v", err)
 	}
-	if energy != 13045 {
-		t.Fatalf("energy = %d, want the 13045 the simulation used", energy)
+	if energy != (tronoutbound.Energy{Used: 13045}) {
+		t.Fatalf("energy = %+v, want the 13045 the simulation used", energy)
 	}
 	if node.simulated != 1 || node.built != 0 {
 		t.Fatalf("the estimate simulated %d time(s) and built %d transaction(s); an estimate must only simulate",
 			node.simulated, node.built)
+	}
+}
+
+// A transfer simulation answering energy no transfer has.
+type energyAnswerTronNode struct {
+	api_tronpb.UnimplementedWalletServer
+	used, penalty int64
+}
+
+func (n energyAnswerTronNode) TriggerConstantContract(
+	context.Context, *core_tronpb.TriggerSmartContract,
+) (*api_tronpb.TransactionExtention, error) {
+	return &api_tronpb.TransactionExtention{
+		Transaction: &core_tronpb.Transaction{}, Result: &api_tronpb.Return{Result: true},
+		ConstantResult: [][]byte{trueWord()}, EnergyUsed: n.used, EnergyPenalty: n.penalty,
+	}, nil
+}
+
+// Such an answer is the node's, as the payout lane reads it, so the item waits uncharged.
+func TestAnUnusableEnergyAnswerIsTheNodesFailing(t *testing.T) {
+	ctx := context.Background()
+	for name, node := range map[string]energyAnswerTronNode{
+		"no energy":                 {},
+		"a negative penalty":        {used: 13_045, penalty: -1},
+		"a penalty past its energy": {used: 13_045, penalty: 13_045},
+	} {
+		energy, err := serveTronNode(t, node).EstimateEnergyAtHead(ctx, "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf",
+			"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", []byte{0xa9, 0x05, 0x9c, 0xbb})
+		if err == nil || !sweepBackPressure(ctx, err) {
+			t.Fatalf("%s: priced at %+v (%v), want the node's failure", name, energy, err)
+		}
 	}
 }
 
@@ -119,7 +150,7 @@ func TestATransferThatRevertsIsRefusedAsTheItemsFault(t *testing.T) {
 		"TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 		[]byte{0xa9, 0x05, 0x9c, 0xbb})
 	if err == nil || !strings.Contains(err.Error(), "REVERT opcode executed") {
-		t.Fatalf("a reverting transfer was priced at %d energy (err %v), want the revert refused", energy, err)
+		t.Fatalf("a reverting transfer was priced at %+v (err %v), want the revert refused", energy, err)
 	}
 	if sweepBackPressure(ctx, err) {
 		t.Fatalf("a revert reads as the node's failure, so the item would never leave its session: %v", err)
@@ -154,9 +185,11 @@ func TestATRC20TransferIsPricedOnlyOnTrueOrItsLoggedTransfer(t *testing.T) {
 		token := testutil.RecordedTronSimulation(t, name)
 		energy, err := serveTronNode(t, recordedTronNode{TronSimulation: token}).EstimateEnergyAtHead(
 			ctx, token.Owner, token.Contract, token.Data)
-		if err != nil || energy != token.Answer.EnergyUsed {
-			t.Fatalf("%s: priced at %d energy (%v), want the %d its simulation used",
-				name, energy, err, token.Answer.EnergyUsed)
+		// The penalty too: the base the token's factor raises is energy_used less it.
+		if err != nil || energy.Used != token.Answer.EnergyUsed || energy.Penalty != token.Answer.EnergyPenalty ||
+			energy.Foreign {
+			t.Fatalf("%s: priced at %+v (%v), want the %d its simulation used with its %d penalty",
+				name, energy, err, token.Answer.EnergyUsed, token.Answer.EnergyPenalty)
 		}
 	}
 
@@ -169,7 +202,7 @@ func TestATRC20TransferIsPricedOnlyOnTrueOrItsLoggedTransfer(t *testing.T) {
 		energy, err := serveTronNode(t, recordedTronNode{TronSimulation: simulation}).EstimateEnergyAtHead(
 			ctx, simulation.Owner, simulation.Contract, simulation.Data)
 		if err == nil || sweepBackPressure(ctx, err) {
-			t.Fatalf("%s: priced at %d energy (%v), want the transfer refused as the item's fault", name, energy, err)
+			t.Fatalf("%s: priced at %+v (%v), want the transfer refused as the item's fault", name, energy, err)
 		}
 	}
 	if _, err := serveTronNode(t, recordedTronNode{TronSimulation: frozen}).EstimateEnergyAtHead(
@@ -214,6 +247,43 @@ func (pricelessTronNode) GetChainParameters(
 	return &core_tronpb.ChainParameters{ChainParameter: []*core_tronpb.ChainParameters_ChainParameter{
 		{Key: "getTransactionFee", Value: 1000},
 	}}, nil
+}
+
+// What java-tron's GetContractInfo answers, or its failure.
+type contractInfoTronNode struct {
+	api_tronpb.UnimplementedWalletServer
+	answer *core_tronpb.SmartContractDataWrapper
+	fail   error
+}
+
+func (n contractInfoTronNode) GetContractInfo(
+	context.Context, *api_tronpb.BytesMessage,
+) (*core_tronpb.SmartContractDataWrapper, error) {
+	return n.answer, n.fail
+}
+
+// The token's factor, as the payout lane reads it; no contract, a negative factor or no answer is the node's, so the
+// item waits uncharged.
+func TestTheSweepReadsTheTokensEnergyFactor(t *testing.T) {
+	ctx := context.Background()
+	const usdt = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	at := func(factor int64) *core_tronpb.SmartContractDataWrapper {
+		return &core_tronpb.SmartContractDataWrapper{SmartContract: &core_tronpb.SmartContract{},
+			ContractState: &core_tronpb.ContractState{EnergyFactor: factor}}
+	}
+	if factor, err := serveTronNode(t, contractInfoTronNode{answer: at(34_000)}).EnergyFactorAtHead(ctx, usdt); err != nil ||
+		factor != 34_000 {
+		t.Fatalf("USDT's factor read %d (%v), want 34000", factor, err)
+	}
+	for name, node := range map[string]contractInfoTronNode{
+		"no contract":       {answer: &core_tronpb.SmartContractDataWrapper{}},
+		"a negative factor": {answer: at(-1)},
+		"no answer":         {fail: status.Error(codes.Unavailable, "unavailable")},
+	} {
+		if factor, err := serveTronNode(t, node).EnergyFactorAtHead(ctx, usdt); err == nil || !sweepBackPressure(ctx, err) {
+			t.Fatalf("%s: read %d (%v), want the node's failure", name, factor, err)
+		}
+	}
 }
 
 // A missing fee estimate says nothing about the item, so it must not spend the item's attempt.
