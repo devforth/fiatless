@@ -50,8 +50,13 @@ These checks need no second source:
   whatever the node quotes: `EVM_OUTBOUND_POLICIES_JSON`,
   `TRON_OUTBOUND_MAX_FEE_SUN`, `BITCOIN_OUTBOUND_MAX_FEE_RATE`, and XRPL's
   fixed `XRPL_OUTBOUND_FEE_DROPS`.
-- **Transport.** On mainnet, EVM and Tron nodes and Tronscan must be reached
-  over TLS unless they sit at a literal loopback or private IP address.
+- **Transport.** On mainnet every node, index and explorer URL must be
+  reached over TLS unless it sits at a literal loopback or private IP address
+  (a host name, a compose service name included, is not one); a URL with a
+  query is never sent over plain `http://`, and `ETHERSCAN_BASE_URL` is
+  `https://` alone. A network whose URL breaks the rule is left out, naming
+  the setting. No client follows a redirect: a URL that redirects fails every
+  call with `refused redirect` rather than reach another server.
 
 ## What a lying node can do
 
@@ -86,9 +91,9 @@ What each family takes on the node's word, beyond that list:
 | --- | --- |
 | EVM (Ethereum, BSC, console-added networks) | A transaction's sender, recipient, value, logs and traced internal transfers. They are not yet checked against the block header's transactions and receipts roots, so a provider can turn a real transaction into a credit under a genuine block. Binding them to the header comes with the multi-node check. |
 | Tron | Each transaction's result: its logs, internal transactions and fee. Which block is solidified. |
-| Bitcoin | The blocks and the coins their inputs spend (Bitcoin Core's `getblock` at verbosity 3). The Esplora index only names which blocks touched an address; their contents come from the node. With `BITCOIN_WALLET_ADDRESS_TYPE` p2tr (the default), p2wpkh or p2sh, every signature commits to the amount it spends (BIP143 for segwit v0, BIP341 for taproot), so a node that understates a coin cannot make Fiatless sign the difference away as fee. A legacy p2pkh signature does not. |
-| XRPL | Which ledgers are validated, and each transaction's metadata: the balance changes deposits are read from. |
-| Solana | Which blocks are finalized, and the balances before and after each transaction that the node renders: SOL and token deposits are read from them. |
+| Bitcoin | The coins each input spends, their values and addresses (Bitcoin Core's `getblock` at verbosity 3). Each block is held to its own proof: its header hashes to the hash the node named and meets the work its bits claim, within a retarget period's bounds, and its transactions' bytes hash to their txids and the header's merkle root, so on mainnet a node cannot invent a block (on signet and the testnets the work is cheap, and testnet3 and testnet4 skip the parent rule). The Esplora index only names which blocks touched an address; their contents come from the node. With `BITCOIN_WALLET_ADDRESS_TYPE` p2tr (the default), p2wpkh or p2sh, every signature commits to the amount it spends (BIP143 for segwit v0, BIP341 for taproot), so a node that understates a coin cannot make Fiatless sign the difference away as fee. A legacy p2pkh signature does not, so p2pkh is refused as the install's own address type; payouts to p2pkh addresses work. |
+| XRPL | Which ledgers are validated, and each transaction's metadata: the balance changes deposits are read from. A payout's `LastLedgerSequence` window starts at the node's validated ledger, never below the last ledger the scanner read and never more than 20 past it (the payout waits while the node is further ahead), so a node cannot keep a signed payout alive past what the scanner will read. |
+| Solana | Which blocks are finalized, and the balances before and after each transaction that the node renders: SOL and token deposits are read from them. A payout is signed under a blockhash the scanner read, its expiry counted from that block's height (plus 150), and a block's height is taken only as its parent's plus one; a dropped send is proven absent only once the scanner has read 32 blocks above the block past its expiry, so a node cannot shorten a payout's life into a second send. |
 
 ## Choosing a provider
 

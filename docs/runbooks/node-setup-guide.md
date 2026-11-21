@@ -15,8 +15,12 @@ network on the wrong node out, named in `/readyz`.
 For every node:
 
 - Reach it over `https://` unless it sits on your private network. On mainnet
-  Fiatless refuses plain `http://` to an EVM or Tron node, or to Tronscan,
-  unless it is at a literal loopback or private IP address.
+  Fiatless leaves out a network whose node, index or explorer URL is plain
+  `http://` to anything but a literal loopback or private IP address (a host
+  name, a compose service name included, is not one: give a Bitcoin Core node,
+  which speaks plain HTTP, as a private IP or put it behind TLS), or plain
+  `http://` with a query, and names the setting. No client follows a
+  redirect: set the URL the server answers at itself.
 - Keep its URL in a file named by `<SETTING>_FILE`: a provider's URL often
   holds its key.
 - Give it a rate (`*_RPS`) that its plan allows, divided by your replicas.
