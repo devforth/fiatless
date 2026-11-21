@@ -17,6 +17,7 @@ import (
 // Solana's height rule reads the newest 151 blocks of a network whose scanner holds a million, whatever the planner's
 // statistics: none, from before the blocks, or fresh. A plan that walked the network's blocks would grow by 216,000 a day.
 func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T) {
+	testutil.Budget(t)
 	if testing.Short() || raceDetector {
 		t.Skip("writes a million blocks")
 	}

@@ -459,6 +459,7 @@ func TestEveryDustEffectPostsOnceAcrossACutWriteAShutdownAndARestart(t *testing.
 // lock held longer) no longer cuts it on every try: held 4 s, a write cut at its 2 s lease (3 s with the run's) commits
 // under 4 s (5 s).
 func TestAConfirmationCutAtItsLeaseIsWrittenAgainUnderTwiceTheLease(t *testing.T) {
+	testutil.Budget(t)
 	f := seedEVMCustomersOn(t, "97")
 	dust := dustPayment(f, f.customerA, 5)
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -87,6 +88,7 @@ func busyLane(
 // pending with BSC's heads: not in 60 s). The late work now has its turn whatever is pending, and the pending
 // transactions keep theirs.
 func TestTheLateWorkHasItsTurnWhilePendingTransactionsKeepTheLaneBusy(t *testing.T) {
+	testutil.Budget(t)
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(f.db, "late-turn-test")
 	if err != nil {
@@ -107,6 +109,7 @@ func TestTheLateWorkHasItsTurnWhilePendingTransactionsKeepTheLaneBusy(t *testing
 
 // The same for the treasury gate: its catch-up waits for no idle run.
 func TestTheTreasuryGateOpensWhilePendingTransactionsKeepTheLaneBusy(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTreasuryNetwork(t, tronTreasury)
 	credit, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.foreign, amount: "-25"},
@@ -131,6 +134,7 @@ func TestTheTreasuryGateOpensWhilePendingTransactionsKeepTheLaneBusy(t *testing.
 // The turn walks about half a second of the queue, then the pending claims go: walked whole, a queue holding every
 // pending transaction (each new one is queued) kept the claims behind it, 227 a second against 470 at 1,000,000.
 func TestALateTurnWalksAboutHalfASecondOfItsQueue(t *testing.T) {
+	testutil.Budget(t)
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	runtime := runtimeConnection(t, f.db)
 	processor, err := NewProcessor(runtime, "bounded-late-turn")

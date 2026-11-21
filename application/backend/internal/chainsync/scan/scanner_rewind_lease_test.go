@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -153,6 +154,7 @@ func renewedLease(tx *gorm.DB) (time.Duration, error) {
 // the events it orphans and their effects; counted by events alone it was cut on every run at 2,000 transfers on a
 // database half a millisecond away.
 func TestARewindIsLeasedByTheTransactionsItTakesBackAndTheRowsItOrphans(t *testing.T) {
+	testutil.Budget(t)
 	fixture := reorgedFixtureOf(t, nil, 300)
 	config := fixture.config
 	config.Owner, config.LeaseDuration, config.CleanupTimeout = "counted-rewind", 2*time.Second, 500*time.Millisecond
@@ -178,6 +180,7 @@ func TestARewindIsLeasedByTheTransactionsItTakesBackAndTheRowsItOrphans(t *testi
 // Whatever makes a rewind slower than its count (a database farther away, CPU, locks), each one its lease cuts gives
 // the next twice the lease, so the network passes the reorg; a step that commits starts again from the sized lease.
 func TestARewindItsLeaseCutIsRetriedUnderTwiceTheLease(t *testing.T) {
+	testutil.Budget(t)
 	fixture := reorgedFixtureOf(t, nil, 50)
 	config := fixture.config
 	config.Owner, config.LeaseDuration, config.CleanupTimeout = "growing-rewind", time.Second, 250*time.Millisecond

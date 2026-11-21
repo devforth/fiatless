@@ -9,6 +9,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/testutil"
 
 	"gorm.io/gorm"
 )
@@ -41,6 +42,7 @@ func slowStatements(t *testing.T, db *gorm.DB, delay time.Duration) {
 // alone, 1.5 s here, the rewind was cut on every run and the network never passed the reorg (2,000 at 0.5 ms with the
 // live 15 s lease: 18-20 s).
 func TestARewindOfDepositsOnADatabaseAcrossANetworkFinishesInItsFirstRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedEVMCustomersOn(t, "97")
 	var payload []chainevm.Observation
 	for index := range 600 {

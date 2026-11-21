@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fiatless/internal/ops"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -125,6 +126,7 @@ func transactionReads(t *testing.T, tx *gorm.DB) int64 {
 // state, the first past the cursor, never the storm or the history, and the reading records inside its budget. A probe
 // by network read all 290,001 on the statistics from before the storm.
 func TestTheRecoveryReadingsDueRuleReadsOnlyWhatTheIngesterDoesNotHold(t *testing.T) {
+	testutil.Budget(t)
 	if testing.Short() {
 		t.Skip("seeds 290,000 transactions and 20,000 blocks")
 	}
