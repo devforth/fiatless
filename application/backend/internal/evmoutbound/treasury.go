@@ -106,6 +106,16 @@ func (s *Store) claimFundable(
 					 WHERE candidate.id = withdrawal.id AND `+treasuryHeldBack(reading)+`)`)
 }
 
+// A due payout the claim left: an operator's hold on payout sends is named at INFO, as the other lanes name it.
+func (s *Store) namePayoutSendHold(ctx context.Context) {
+	var held bool
+	if err := s.db.WithContext(ctx).Raw(`SELECT NOT ` + sqlfrag.NoPayoutSendHold).Scan(&held).Error; err != nil || !held {
+		return
+	}
+	applog.L().Info("a payout waits for an operator's hold on payout sends; release-payout-sends ends it "+
+		"(docs/runbooks/backup-restore-and-pitr.md)", "lane", "evm")
+}
+
 // Names why a payout waits: an unclaimed row records nothing on its own. Only assets this reading saw.
 func (s *Store) markTreasuryHeldBack(ctx context.Context, reading treasuryReading) error {
 	networkIDs, assetIDs := reading.ids()

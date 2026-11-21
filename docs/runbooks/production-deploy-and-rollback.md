@@ -492,6 +492,15 @@ node lied; if you doubt the node, let every Solana payout in `signing` or
 `broadcast` settle before you upgrade. Every earlier release refused Solana
 payouts and sweeps on mainnet, so no mainnet payout carries an older expiry.
 
+Migration 147 (`147_payout_sends_wait_while_an_operator_holds_them`) creates
+`payout_send_holds`, the one row behind `hold-payout-sends`
+([Holding payout sends](backup-restore-and-pitr.md#holding-payout-sends-for-a-planned-backup)).
+Its foreign key takes SHARE ROW EXCLUSIVE on `audit_events` for the
+milliseconds the job runs: audited writes wait that long. Replicas of the
+release before it and of this one may overlap, but an older replica's payout
+lanes do not read the hold: hold payout sends only once every replica runs
+this release.
+
 While a point-in-time recovery is open, finish a rolling update before you fail
 a restored payout or accept the recovery, and run `fail-payout` and every
 `recovery-` command with the new image: their checks are the image's, not the
@@ -503,6 +512,11 @@ transaction of the old database still pending (`TreasuryNonceDrift`), and its
 `recovery-accept` passes while a network whose chain family is off holds a
 payout its scanner has not read past
 ([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore)).
+One from before migration 147 accepts the recovery while that lane sees such a
+transaction pending on a network where no restored payout waits, which may be
+the old database's send of a payout requested after the point, on Solana
+once 5 minutes of block time have passed, whatever the cluster's height, and
+on Tron while a sweep leg the old database signed may still land.
 
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
@@ -707,7 +721,10 @@ One from before migration 144 holds a Tron token over its fee limit by writing
 each payout and opens no sweep session while one of its asset is open. One
 from before migration 141 also reads the EVM untraceable passes with a query
 that scans `chain_blocks` on every scanner cycle, and retries a Solana node's
-429 without waiting out its `Retry-After`.
+429 without waiting out its `Retry-After`. One from before migration 147
+claims payouts while payout sends are held: release the hold
+(`release-payout-sends`) before you roll back, or expect the older replicas to
+send.
 
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its

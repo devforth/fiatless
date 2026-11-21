@@ -196,6 +196,7 @@ func (w *Worker) processFundable(
 		execution, err = w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading)
 	}
 	if errors.Is(err, ErrNoWithdrawal) {
+		w.store.namePayoutSendHold(ctx)
 		return w.store.markTreasuryHeldBack(ctx, reading)
 	}
 	if err != nil {

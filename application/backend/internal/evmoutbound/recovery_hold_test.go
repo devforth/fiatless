@@ -35,6 +35,32 @@ func TestStoreClaimWaitsWhileARecoveryIsOpen(t *testing.T) {
 	}
 }
 
+// An operator's hold on payout sends (hold-payout-sends, for a planned backup): no claim, no attempt spent, until released.
+func TestStoreClaimWaitsWhileAnOperatorHoldsPayoutSends(t *testing.T) {
+	fixture := seedStoreFixture(t, fixtureOptions{
+		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
+	})
+	audit := uuid.New()
+	testutil.MustExec(t, fixture.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		VALUES (?, 'admin_user', 'cli:alice', 'payout_sends.held', 'payout_sends', 'every network', '{}', now())`, audit)
+	testutil.MustExec(t, fixture.db, `INSERT INTO payout_send_holds (held_by, hold_reason, audit_event_id)
+		VALUES ('cli:alice', 'a backup', ?)`, audit)
+	if execution, err := fixture.store.claimAllNetworks(t.Context(), "send-held-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) || execution != nil {
+		t.Fatalf("claim while sends are held = execution:%#v err:%v, want ErrNoWithdrawal", execution, err)
+	}
+	var state string
+	if err := fixture.db.Raw(`SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		fixture.withdrawalIDs[0]).Scan(&state).Error; err != nil || state != "queued/0" {
+		t.Fatalf("the held payout is %s (%v), want queued with no attempt spent", state, err)
+	}
+	testutil.MustExec(t, fixture.db, `DELETE FROM payout_send_holds`)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "send-held-worker", time.Minute)
+	if err != nil || execution == nil || execution.Lease.WithdrawalID != fixture.withdrawalIDs[0] {
+		t.Fatalf("claim after the release = execution:%#v err:%v", execution, err)
+	}
+}
+
 // recovery-accept takes the lane's checked treasury nonce as its proof that no transaction of the old database is
 // still coming or unread: an EVM send never expires. Only a nonce the lane would sign at counts. A restored payout
 // with every attempt spent is read too: its last attempt may be the transaction still coming.

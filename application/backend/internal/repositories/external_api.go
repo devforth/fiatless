@@ -1137,8 +1137,8 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'set_aside'
 	WHEN EXISTS (SELECT 1 FROM withdrawals AS candidate WHERE candidate.id = withdrawal.id AND ` + outbound.AccountFrozen + `)
 	THEN 'reorg_in_progress'
-	-- An operator recovering the database after a restore: no network sends until recovery-accept.
-	WHEN (SELECT public.recovery_hold_open()) THEN 'network_unavailable'
+	-- An operator recovering the database after a restore, or holding payout sends: none goes out until it ends.
+	WHEN (SELECT public.recovery_hold_open()) OR NOT ` + sqlfrag.NoPayoutSendHold + ` THEN 'network_unavailable'
 	-- The scanner rule at the revision its claim waits for (the newest activated where its capability says so, binds a
 	-- text[]), and no step this long: nothing scans the network, such as one left out at startup.
 	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, GREATEST(withdrawal.allowlist_revision,

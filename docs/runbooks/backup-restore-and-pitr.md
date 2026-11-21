@@ -34,9 +34,15 @@ measured against:
 Only continuous WAL archiving reaches an RPO of zero committed transactions. A
 dump on any schedule reaches its own interval at best: the nile2 testnet stack,
 dumped only before deploys, had gaps of 17 minutes to 4.5 days (restore drill,
-2026-10-13). That drill restored a 133 MB dump and served reads about a minute
-after the database container started; scanner catch-up after a real outage
-comes on top and was not measured.
+2026-10-13). Scanner catch-up, not the restore, sets the RTO. In the drill of
+2026-11-17, `pg_restore` of a 646 MB dump (a 5.8 GB database, 7.1 million
+`chain_blocks` rows) took 7 minutes 12 seconds, and the RTO to the last
+acceptance check was 41 minutes: BSC testnet started 6,253 blocks behind and
+was the last scanner to catch up. Estimate each network's catch-up
+as the blocks made since the recovery point divided by the rate its scanner
+reaches on your node. Where Tron runs, the recovery is accepted 35 minutes
+after it opens at the soonest, past a Tron sweep leg's life
+([Recovering after a restore](#recovering-after-a-restore), step 4).
 
 ## Recommended options
 
@@ -89,6 +95,34 @@ to S3 in a Glacier storage class. If you run it:
   `SLACK_WEBHOOK` (it reports every run, failed ones included) or alert on the
   age of the newest upload, and set `GLACIER_EXPIRE_AFTER` to your retention.
 
+## Holding payout sends for a planned backup
+
+A planned backup, a migration or a restore drill may need payouts to keep
+queueing while none goes out, so that the backup holds every payout as not
+yet sent. Switching a payout lane off (`EVM_OUTBOUND_ENABLED=false` and the
+like) does not do it: the asset then refuses new payout requests
+(`withdrawals off`). Hold the sends instead, from any terminal with the
+image's environment:
+
+```sh
+fiatless hold-payout-sends -operator alice -reason "dump before the 11-20 deploy"
+```
+
+No lane claims a payout until `release-payout-sends`; requests still queue,
+every replica follows at once, and both doors record an audit row. A payout
+already claimed finishes its send: the door prints how many are claimed, so
+take the backup once none is
+(`SELECT count(*) FROM withdrawals WHERE status = 'signing'` reads 0). While a
+due payout waits, each lane logs `a payout waits for an operator's hold on
+payout sends` at INFO every cycle, and the API shows it waiting as
+`network_unavailable`. Sweeps keep their own switches. A backup
+taken under the hold restores with it: once such a restore's recovery is
+accepted, payouts still wait for `release-payout-sends`. End the hold with:
+
+```sh
+fiatless release-payout-sends -operator alice -reason "the dump is verified"
+```
+
 ## Restoring Fiatless
 
 The service or tool restores a database. What Fiatless needs around it:
@@ -111,8 +145,8 @@ The service or tool restores a database. What Fiatless needs around it:
    superuser runs, such as its `ALTER ROLE` lines: create the roles and the
    database there by hand, with the attributes, owner and grants the script
    shows. Then, with the libpq variables (`PGHOST`, `PGPORT`, `PGSSLMODE`, a
-   password file) naming the new instance, restore as `fiatless_schema_owner`
-   and refresh the planner statistics a dump does not carry:
+   password file) naming the new instance, restore as `fiatless_schema_owner`,
+   which owns every object, and vacuum and analyze before the api starts:
 
    ```sh
    # A plain dump, such as a dump scheduler's .sql.gz:
@@ -120,8 +154,18 @@ The service or tool restores a database. What Fiatless needs around it:
    # A custom-format archive (pg_dump -Fc):
    PGUSER=fiatless_schema_owner pg_restore --exit-on-error -d fiatless fiatless.dump
 
-   PGUSER=fiatless_schema_owner psql -X -q -d fiatless -c ANALYZE
+   PGUSER=fiatless_schema_owner psql -X -q -d fiatless -c 'VACUUM (ANALYZE)'
    ```
+
+   A dump carries no planner statistics, and a restored table has no
+   visibility map. `ANALYZE` alone leaves the first `VACUUM` of `chain_blocks`
+   to autovacuum once the api runs: in the 2026-11-17 drill it took about 2.5
+   minutes of WAL writes (with the data checksums PostgreSQL 18 turns on by
+   default, setting hint bits writes WAL) while the scanners' commits waited,
+   just when catch-up sets the RTO. Count the `VACUUM` in the measured RTO.
+   Run it as the owner, as above: a role that owns neither the table nor the
+   database, and holds no `MAINTAIN` on it, skips it with a `WARNING` and
+   still exits 0.
 
    Both were checked on PostgreSQL 18.6: the restored schema equals the
    source's apart from how PostgreSQL re-prints some `IN (...)` lists, and
@@ -142,6 +186,11 @@ The service or tool restores a database. What Fiatless needs around it:
    fiatless recovery-begin -recovery-point 2026-10-27T09:30:00Z \
      -operator alice -reason "PITR to 09:30 after the primary was lost"
    ```
+
+   For a dump, the point is the time the dump started: `pg_dump` reads one
+   snapshot, taken when it starts, so a write committed while it ran is not in
+   it. A dump scheduler's file time is usually when it finished: use its log's
+   start time.
 
    Until `recovery-accept` no payout, sweep or new deposit address goes out;
    scanning, crediting and the API run. The api opens a recovery by itself
@@ -170,7 +219,10 @@ The service or tool restores a database. What Fiatless needs around it:
    `degraded` and names it
    ([A network nothing runs](production-deploy-and-rollback.md#a-network-nothing-runs)).
    While the recovery is open `/readyz` stays `ready` and `money_lanes` names
-   it.
+   it. Lane health is restored with the rest: opening the recovery, at the
+   api's start or by `recovery-begin`, clears the failure streaks the old
+   process recorded (the opening's audit row counts them), so `tasks` names
+   only a lane that fails here, after three cycles.
 6. **Reconcile, then accept**, as
    [Recovering after a restore](#recovering-after-a-restore) says.
 
@@ -199,7 +251,14 @@ database:
   it, but credited to no one. Find whose they were from the old instance or
   the merchants' records.
 - **Webhooks.** Merchants receive events again for the work redone after the
-  point. Tell them a recovery happened, and from which time.
+  point. Events not yet delivered at the point come again under their old
+  ids; a payout matched to the transfer that paid it announces its whole
+  lifecycle again (`withdrawal.signing` to `withdrawal.confirmed`) under new
+  ids, so a merchant that acts once per event id acts twice. A payment made
+  after the point is scanned again and announced under a new
+  `transaction_id`, with the same `tx_hash`. Tell them a recovery happened,
+  from which time, to key what they do with a payout on its id and status, not
+  on the event's id, and that a payment's `transaction_id` changed.
 
 This is why money state needs point-in-time recovery to the last second (B1),
 not a dump.
@@ -249,6 +308,13 @@ statistics as the schema owner
        does not count. This keeps the recovery open for an engineer: do not
        fail such a payout, since `fail-payout` tells the merchant nothing was
        sent.
+     - `scanner_not_current`: the payout's network's scanner was more than
+       its confirmation count behind its node at that moment, or reported an
+       error, and settling takes the same holds a payout's claim takes, which
+       wait for it (on XRPL with a count of 1 this happens for part of every
+       ledger). Nothing was written: run the same command again a few seconds
+       later. If it keeps refusing, the scanner is falling behind or failing:
+       its checkpoint's `scanner_lag` and `last_error` say which.
    - **Anything else**: a payout requested after the point, a top-up, a send
      by hand. `recovery-record-outflow -chain <uuid> -tx <hash>` records it as
      a treasury incident. When it pays a restored payout exactly and you
@@ -289,10 +355,12 @@ statistics as the schema owner
    `transfer_pays_this_payout`, naming `recovery-match-payout -withdrawal
    <uuid> -tx <hash>`, for a payout a listed transfer pays exactly, and
    `recovery_not_settled` while that network's scanner has not read the
-   recovery's first 5 minutes or does not run, while a transfer listed there
-   is undecided, on an EVM or Bitcoin network until its payout lane has read
-   that no send of the old database is still pending, on EVM also while that
-   lane has seen a treasury transaction pending since the recovery opened
+   recovery's first 5 minutes (and on Solana 151 blocks, on XRPL 21 ledgers,
+   made after them) or
+   does not run, while a transfer listed there is undecided, on an EVM or
+   Bitcoin network until its payout lane has read that no send of the old
+   database is still pending, on EVM also while that lane sees a treasury
+   transaction pending since the recovery opened that has not landed
    (`TreasuryNonceDrift`, step 4), or while the
    database changed and no recovery is open yet (an api start or
    `recovery-begin` opens one). A Bitcoin version a node dropped can still be
@@ -321,11 +389,28 @@ statistics as the schema owner
    the restored index says nothing was handed out after the point.
 4. **`recovery-accept`.** It refuses, naming what is left, until every scanner
    has read the blocks of the first 5 minutes after the recovery opened, past
-   every payout's validity window (Tron's 60 seconds, Solana's blockhash of at
-   most 150 blocks, about a minute, XRPL's 20 ledgers, about 80 seconds): every
-   scanner of a chain family that is on, and of a network that holds a payout
-   not yet final whatever its family's state, where at least one must run; every
-   listed transfer is decided; every network has a
+   a Tron payout's validity window of 60 seconds: every scanner of a chain
+   family that is on, and of a network that holds a payout not yet final
+   whatever its family's state, where at least one must run. A Solana
+   blockhash lives 150 blocks and an XRPL send 20 ledgers, counted in height,
+   not time, so a Solana scanner must also hold 151 blocks, and an XRPL
+   scanner 21 ledgers, made after those 5 minutes: a network that halted keeps
+   the recovery open until it has made them, however late its clock is. A
+   Tron sweep leg, a gas top-up from the treasury among them, lives 30
+   minutes, so a Tron scanner of a family that is on must also hold the blocks
+   of the 30 minutes after those 5: accepted earlier, the restored sweep lane
+   could sign such a leg again while the old database's still lands, and the
+   treasury would pay the top-up twice, the first paging
+   **TreasuryOutflowNotByTheGateway**. With Tron on, the accept therefore
+   comes 35 minutes after the opening at the soonest; `fail-payout` does not
+   wait for it, since no sweep leg pays a payout. A Tron family that is off is
+   not waited for: turn it on no sooner than 30 minutes after the old instance
+   stopped. Every count starts at the
+   opening by the database server's clock: keep it synchronized (NTP), since
+   one more than 5 minutes slow against the chains' block times would start
+   them early, possibly before the old database's last send. Every
+   listed transfer is decided; every
+   network has a
    floor; and, on each EVM network with a payout not yet sent (one whose
    every attempt is spent included, since it fails as unsent after the
    accept), the EVM payout lane has checked the treasury's nonce with no
@@ -334,11 +419,46 @@ statistics as the schema owner
    old database used once a block below the followed reorg depth shows them
    taken, and each EVM deposit address's next sweep does the same for a sweep
    the old database sent after the point, once the scanner holds that sweep
-   too, so no nonce cursor needs repair by hand. A treasury transaction stuck
-   in the mempool keeps the recovery open (`TreasuryNonceDrift`) while a
-   payout there is not yet sent, until it lands or is replaced: the lane reads
-   the nonce only while one waits, so the drift it last saw before the
-   network's last such payout was matched holds nothing. One sent from a
+   too, so no nonce cursor needs repair by hand. While the recovery is open
+   the lane reads the treasury nonce of every EVM network whose scanner is
+   current, at every cycle, payout or not, and a treasury transaction it sees
+   pending that has not landed
+   keeps the recovery open (`TreasuryNonceDrift`) wherever it was seen: it may
+   be the old database's send of a payout requested after the point, which
+   the restored database does not hold. Once it lands, step 1 lists it: decide
+   it. If the nodes drop it, the lane's next reading clears the drift. A sent
+   transaction that landed holds nothing more while its nonce is not yet
+   below the followed reorg depth. With `EVM_OUTBOUND_ENABLED` off, or the
+   network's node unanswered, the drift last seen stays and keeps the
+   recovery open. Where no payout waits to be sent, the accept does not wait
+   for a reading: with the lane off, or its node unanswered, since the
+   opening, a send of the old database still pending there is never seen.
+   The same holds on Bitcoin (below), whose lane records no drift: a reading
+   it does not record while a transaction of the old database spends a
+   treasury coin in the mempool is all that shows one. Before you accept,
+   list the EVM and Bitcoin networks of a family that is on that their payout
+   lane has neither read clean nor, on EVM, seen a drift on since the
+   opening, and run the lanes until none is listed. A Bitcoin network that
+   stays listed while its lane runs and its node answers holds such a
+   transaction (the api logs its txid at every cycle), or a treasury history
+   still owed: wait until it confirms and decide it in step 1, or finish the
+   walk, as below.
+
+   ```sql
+   SELECT network.name, runtime.namespace
+     FROM recovery_holds AS hold
+     JOIN chain_runtime_identities AS runtime ON runtime.namespace IN ('eip155', 'bip122')
+     JOIN blockchains AS network ON network.id = runtime.blockchain_id
+     JOIN chains AS family ON family.id = network.chain_id AND family.is_active
+    WHERE hold.accepted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+                       WHERE reading.hold_id = hold.id AND reading.blockchain_id = network.id)
+      AND NOT EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift
+                       WHERE drift.blockchain_id = network.id AND drift.observed_at > hold.opened_at)
+    ORDER BY 1;
+   ```
+
+   One sent from a
    deposit address holds only that
    address's sweeps until it lands (**DepositsNotSwept**, item 10, in
    [lane-backlog-alerts.md](lane-backlog-alerts.md#depositsnotswept)). A
@@ -397,19 +517,28 @@ statistics as the schema owner
    instance in step 2 as well. With `BITCOIN_OUTBOUND_ENABLED` (or, on EVM,
    `EVM_OUTBOUND_ENABLED`) off nothing reads it, and `fail-payout` waits for
    that reading too: turn it on (it claims no payout while the recovery is
-   open). A Tron sweep's gas top-up stays valid for 30 minutes, so
-   one the old database signed can still land after an early accept: a
-   counted treasury posts it as an outside outflow and raises an incident. A
+   open). A
    scanner that cannot catch up keeps the recovery open: fix its node. Switch
    no chain family off, and retire no network, while a recovery is open: a
    scanner runs only while the api runs its network. Where a family is off,
    now or at the point, and its network holds a payout not yet final, run the
    network until its scanner catches up: configure it and recreate the api,
-   which turns the family on; its payouts stay held until the accept.
+   which turns the family on; its payouts stay held until the accept. A
+   network nothing runs is not read at all: a transfer its old instance sent
+   after the point is listed only once it runs again, after the accept, as an
+   outside outflow. Retire one only when the old instance shows it sent
+   nothing there after the point, checked on an explorer, and it holds no
+   payout not yet final; then re-check the list of networks in
+   [Accepting a recovery](#accepting-a-recovery).
 5. **Tell your merchants** a recovery happened and from which time: they
-   receive some events again, and a payout they requested after the point is
-   not in this database. One the treasury paid is recorded as an incident
-   here, so they must not request it again.
+   receive some events again, a matched payout's lifecycle under new event
+   ids (key on the payout's id and status, not on the event's id), a payment
+   made after the point under a new `transaction_id`, and a
+   payout they requested after the point is not in this database. One the
+   treasury paid is recorded as an incident here (step 1), so they must not
+   request it again: tell them to wait for the accept, which holds while a
+   send of the old database may still land, and to request again only a
+   payout you found no incident for.
 
 `RecoveryHoldOpen` pages while a recovery is open. A failover to a promoted
 standby opens one too, since its timeline changes, and so does a move to
@@ -442,8 +571,11 @@ nothing. Accept a recovery only when:
     ORDER BY 1, 2, 3;
    ```
 
-3. deposit reconciliation raises no gap (`DepositGapsOpen`), and each
-   treasury's custody figure on the console matches the chain;
+3. deposit reconciliation raises no gap the restore added (`DepositGapsOpen`):
+   a gap already open in the old instance, such as an XRPL treasury's history
+   from before the network's first start, comes back with the restore and
+   counts only if it grew; each treasury's custody figure on the console
+   matches the chain, the same allowance made;
 4. `recovery-accept` succeeded (above), and `recovery-status` says no
    recovery is open;
 5. `/readyz` answers `ready`.
@@ -453,7 +585,8 @@ Measure the RTO to the last of these, not to the first `/readyz`.
 ## The local compose stack
 
 nile2 and other stacks on `application/deploy/local/compose.yml` run their own
-database container. Before a deploy, dump it:
+database container. Before a deploy, dump it. The file name carries the time
+the dump started, which is its recovery point:
 
 ```sh
 umask 077
@@ -461,16 +594,59 @@ docker exec <project>-db-1 sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES
   > <project>-pre-<commit>-$(date -u +%Y%m%dT%H%M%SZ).dump
 ```
 
-To restore it, stop the stack, start only `db` and `db-role-bootstrap` on a
-fresh volume (the bootstrap creates the roles with the stack's own passwords
-and the empty database), restore as the cluster superuser, refresh the
-statistics, and start the rest:
-
-```sh
-docker exec -i <project>-db-1 sh -c 'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error' \
-  < <the dump>
-docker exec <project>-db-1 sh -c 'exec psql -X -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c ANALYZE'
-```
-
 The dump holds password hashes and TOTP secrets of console users: keep it off
-shared storage.
+shared storage. Below, `dc` stands for
+`docker compose -p <project> -f application/deploy/local/compose.yml` with the
+stack's own override files and `--env-file`, and `fiatless` for the stack's
+`POSTGRES_USER`. To restore a dump:
+
+1. **Set the old database aside.** Its volume is the old instance that step 1
+   of [Restoring Fiatless](#restoring-fiatless) keeps while it still reads,
+   and its name is fixed (`<project>_fiatless_db_data`), so copy it, check that
+   the copy opens and reads, and only then remove the original (6.2 GB took 46
+   seconds in the 2026-11-17 drill; read the old instance later the same way):
+
+   ```sh
+   dc stop
+   docker volume create <project>_db_before_restore
+   docker run --rm -v <project>_fiatless_db_data:/from:ro -v <project>_db_before_restore:/to \
+     postgres:18.6-alpine3.24 cp -a /from/. /to/
+   docker run -d --name <project>-old-db -v <project>_db_before_restore:/var/lib/postgresql \
+     postgres:18.6-alpine3.24
+   docker exec <project>-old-db sh -c 'until pg_isready -q -h 127.0.0.1 -U fiatless; do sleep 1; done'
+   docker exec <project>-old-db psql -U fiatless -d fiatless -c 'SELECT count(*) FROM withdrawals'
+   docker rm -fv <project>-old-db
+   dc rm -f db
+   docker volume rm <project>_fiatless_db_data
+   ```
+
+2. **Restore into a fresh volume.** Start only `db` and `db-role-bootstrap`,
+   which creates the roles with the stack's own passwords and the empty
+   database. Restore as the cluster superuser, who took the dump and may set
+   every owner it names (production restores as `fiatless_schema_owner`,
+   which owns every object, so a managed service's admin role is not needed),
+   then vacuum and analyze as step 2 says:
+
+   ```sh
+   dc up -d --force-recreate db db-role-bootstrap
+   docker exec -i <project>-db-1 sh -c 'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error' \
+     < <the dump>
+   docker exec <project>-db-1 sh -c 'exec psql -X -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "VACUUM (ANALYZE)"'
+   ```
+
+3. **Migrate, then declare the restore before the api starts** (steps 3 and
+   4). The image's entrypoint is the `fiatless` binary, and the point is the
+   dump's start time from its name:
+
+   ```sh
+   dc run --rm --no-deps migrate
+   dc run --rm --no-deps fiatless recovery-begin -recovery-point 2026-11-17T04:20:52Z \
+     -operator alice -reason "restore of nile2-pre-17363695-20261117T042052Z.dump"
+   ```
+
+   Started without it, the api opens a recovery by itself that reaches back
+   to the api's last start, which can be well before the dump.
+
+4. **Start the rest** with `dc up -d`, and follow
+   [Recovering after a restore](#recovering-after-a-restore). Retire no
+   network while the recovery is open (its step 4 says why).

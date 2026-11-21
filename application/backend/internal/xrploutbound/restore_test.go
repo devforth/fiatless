@@ -269,10 +269,7 @@ func (f *fixture) matchAndAccept(t *testing.T, txHash, settled string) {
 	if got := f.scalar(t, settledPayout, f.withdrawalID); got != settled {
 		t.Fatalf("the restored database settled %s, the old one %s", got, settled)
 	}
-	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds)
-		+ interval '5 minutes 1 second' WHERE id IN (SELECT last_block_id FROM chain_sync_checkpoints)`)
-	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),
-		node_heads_observed_at = clock_timestamp()`)
+	f.scannedAfterTheMargin(t, 21)
 	if err := f.asDoor(t, func(db *gorm.DB) error {
 		_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
 		return err

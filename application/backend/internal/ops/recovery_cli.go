@@ -153,7 +153,8 @@ Payouts, sweeps and deposit addresses resume on each lane's next tick. Tell your
 merchants a recovery happened and from which time: they receive some events
 again, and a payout they requested after the point is not in this database.
 `, hold.ID, auditID)
-	return nil
+	_, err = printPayoutSendHold(db.WithContext(ctx), output)
+	return err
 }
 
 // recovery-status: what the open recovery waits for, with the command for each step.
@@ -162,6 +163,10 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 		return ErrInvalidRecovery
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		sendsHeld, err := printPayoutSendHold(tx, out)
+		if err != nil {
+			return err
+		}
 		hold, err := openHold(tx, "")
 		if err != nil {
 			return err
@@ -175,6 +180,10 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 				fmt.Fprintln(out, "No recovery is open, but the database is not the cluster this deployment recorded "+
 					"(a restore or a failover), so payouts, sweeps and new deposit addresses wait.\n"+
 					"Restart the api to open a recovery, or run recovery-begin -recovery-point <the restore's point>.")
+				return nil
+			}
+			if sendsHeld {
+				fmt.Fprintln(out, "No recovery is open; sweeps and deposit addresses run.")
 				return nil
 			}
 			fmt.Fprintln(out, "No recovery is open; payouts, sweeps and deposit addresses run.")
@@ -271,8 +280,14 @@ func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 		if outflow.Position != nil {
 			block = fmt.Sprintf("block %d", *outflow.Position)
 		}
+		recipient := outflow.Recipient
+		if recipient == "" {
+			if recipient, err = creditedOutsideTheTreasury(tx, outflow.TransactionID); err != nil {
+				return err
+			}
+		}
 		fmt.Fprintf(out, "  network %s  %s  %s %s  moved %s to %s\n", outflow.BlockchainID, outflow.TxHash,
-			outflow.State, block, strings.Join(moved, ", "), outflow.Recipient)
+			outflow.State, block, strings.Join(moved, ", "), recipient)
 		switch {
 		case outflow.Decision == "payout" && outflow.WithdrawalID != nil:
 			fmt.Fprintf(out, "      decided by %s: paid restored payout %s\n", outflow.DecidedBy, *outflow.WithdrawalID)
@@ -312,6 +327,30 @@ func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 			"-operator <you> -reason \"<what it was>\"\n", outflow.BlockchainID, outflow.TxHash, attest)
 	}
 	return nil
+}
+
+// The addresses the transfer credited outside the treasury, where the chain names no one recipient (Bitcoin's outputs).
+func creditedOutsideTheTreasury(tx *gorm.DB, transactionID uuid.UUID) (string, error) {
+	var credited []string
+	if err := tx.Raw(`
+		SELECT DISTINCT effect.address
+		  FROM chain_transactions AS transaction
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = transaction.blockchain_id
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = transaction.blockchain_id
+		  JOIN chain_events AS event
+		    ON event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+		  JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		 WHERE transaction.id = ? AND event.status <> 'orphaned' AND effect.amount > 0 AND NOT (`+effectAtTreasury+`)
+		 ORDER BY 1`, transactionID).Scan(&credited).Error; err != nil {
+		return "", fmt.Errorf("read whom the transfer paid: %w", err)
+	}
+	if len(credited) > 5 {
+		return strings.Join(credited[:5], ", ") + fmt.Sprintf(" and %d more", len(credited)-5), nil
+	}
+	if len(credited) == 0 {
+		return "no address outside the treasury", nil
+	}
+	return strings.Join(credited, ", "), nil
 }
 
 // Information only: a confirmed spend from a deposit address that no sweep here names, such as a sweep or consolidation

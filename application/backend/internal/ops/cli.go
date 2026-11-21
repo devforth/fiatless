@@ -364,12 +364,31 @@ the deposit addresses handed out after its point; the chain does not.
 
   recovery-accept
                Close the recovery once every scanner has read the blocks of
-               the first 5 minutes after it opened, every unknown transfer is
-               decided, every network has a floor, and the EVM payout lane has
+               the first 5 minutes after it opened (and on Solana 151 blocks,
+               on XRPL 21 ledgers, on Tron, for its sweeps, 30 minutes, made
+               after them), every unknown transfer is decided, every network
+               has a floor, and the EVM payout lane has
                checked the treasury nonce of each EVM network with a payout
-               not yet sent, with no transaction of the old database pending.
+               not yet sent, and sees no treasury transaction pending that has
+               not landed.
                -operator <name>     who is accountable
                -reason <text>       what you checked
+
+Holding payout sends for a planned backup or a drill.
+
+  hold-payout-sends
+               No lane claims a payout until release-payout-sends, while
+               payout requests still queue (a payout lane switched off closes
+               the request door too). A payout already claimed finishes its
+               send. Sweeps keep their own switches.
+               -operator <name>     who is accountable
+               -reason <text>       which backup or drill
+
+  release-payout-sends
+               End the hold: each lane claims the queued payouts on its next
+               tick.
+               -operator <name>     who is accountable
+               -reason <text>       why the hold ends
 
 With no command, fiatless runs the server.
 
@@ -446,6 +465,10 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runRecoveryIndexFloor(ctx, db, output, args[1:])
 	case "recovery-accept":
 		return runRecoveryAccept(ctx, db, output, args[1:])
+	case "hold-payout-sends":
+		return runPayoutSendHold(ctx, db, output, args[1:], true)
+	case "release-payout-sends":
+		return runPayoutSendHold(ctx, db, output, args[1:], false)
 	case "reanchor":
 		return runReanchor(ctx, db, output, args[1:])
 	case "evm-untraceable-pass":

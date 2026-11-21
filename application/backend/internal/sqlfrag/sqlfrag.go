@@ -32,10 +32,13 @@ const HealthyCheckpoint = `checkpoint.version > 0
 // Every claim of new money work: a point-in-time recovery holds it, unspent (the gate before the trigger's refusal).
 const NoRecoveryHold = `NOT (SELECT public.recovery_hold_open())`
 
+// Every payout claim too: an operator's hold on new sends (hold-payout-sends) keeps payouts queued, requests open.
+const NoPayoutSendHold = `NOT EXISTS (SELECT 1 FROM public.payout_send_holds)`
+
 // Every attempt spent, outside a recovery: during one the last may have paid after the point, so its match door decides.
 const WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempts AND ` + NoRecoveryHold + `)`
 
-// What a recovery's readings wait past after it opens: a payout send that expires has landed by then or never will.
+// What a recovery's readings wait past after it opens: a Tron payout send has landed by then or never will.
 const RecoveryReadMargin = "5 minutes"
 
 // No lane of ours signed, settled or linked alias transaction.

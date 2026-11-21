@@ -1286,10 +1286,12 @@ paths:
         point-in-time recovery is open it is also refused until the recovery
         shows the old database did not pay the payout: `recovery_not_settled`
         while the payout's network has not been read past the recovery's first
-        minutes or holds an undecided transfer, on an EVM or Bitcoin network
-        until its payout lane has read that no send of the old database is
-        still pending, on EVM also while that lane has seen a treasury
-        transaction pending since the recovery opened, or while the database
+        minutes (and on Solana 151 blocks, on XRPL 21 ledgers, made after
+        them) or holds an
+        undecided transfer, on an EVM or Bitcoin network until its payout lane
+        has read that no send of the old database is still pending, on EVM also
+        while that lane sees a treasury transaction pending since the recovery
+        opened that has not landed, or while the database
         changed and no recovery is open yet, and `transfer_pays_this_payout`
         when such a transfer pays it exactly, which `recovery-match-payout`
         settles instead.
@@ -2777,7 +2779,8 @@ components:
         tried again shortly. Each such attempt counts, and when none is left it
         ends with `withdrawal.attempts_exhausted`.
         While the operator recovers the gateway's database after a restore,
-        a queued payout waits as `network_unavailable` until it ends.
+        or holds every payout's send for a planned backup, a queued payout
+        waits as `network_unavailable` until it ends.
 
     Withdrawal:
       type: object

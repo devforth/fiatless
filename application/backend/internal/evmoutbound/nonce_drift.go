@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"fiatless/internal/applog"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -203,6 +205,21 @@ func RetireContradictedAnswers(
 	return nil
 }
 
+// While a recovery is open, every network with a current scanner: only this reading sees an old send land or drop.
+func (s *Store) recoveryNetworks(ctx context.Context, networkIDs []uuid.UUID) ([]uuid.UUID, error) {
+	var recovering []uuid.UUID
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT checkpoint.blockchain_id
+		  FROM chain_sync_checkpoints AS checkpoint
+		 WHERE checkpoint.blockchain_id IN ? AND checkpoint.stream = 'live:evm:canonical:v1'
+		   AND `+sqlfrag.HealthyCheckpoint+`
+		   AND (SELECT public.recovery_hold_open())
+		 ORDER BY checkpoint.blockchain_id`, networkIDs).Scan(&recovering).Error; err != nil {
+		return nil, fmt.Errorf("read the EVM networks an open recovery reads: %w", err)
+	}
+	return recovering, nil
+}
+
 // Names the out-of-band nonce for the alert and every payout it holds back.
 func (s *Store) recordNonceDrift(ctx context.Context, state treasuryNonceState, pending uint64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -252,18 +269,24 @@ func (s *Store) clearNonceDrift(ctx context.Context, state treasuryNonceState, c
 // tick and its drift row names why.
 func (w *Worker) readTreasuryNonces(ctx context.Context, reading treasuryReading) (map[uuid.UUID]treasuryNonce, error) {
 	networkIDs, _ := reading.ids()
+	recovering, recoveryErr := w.store.recoveryNetworks(ctx, w.networkIDs)
+	for _, networkID := range recovering {
+		if !slices.Contains(networkIDs, networkID) {
+			networkIDs = append(networkIDs, networkID)
+		}
+	}
 	nonces := make(map[uuid.UUID]treasuryNonce, len(networkIDs))
 	if len(networkIDs) == 0 {
-		return nonces, nil
+		return nonces, recoveryErr
 	}
 	states, err := w.store.treasuryNonceStates(ctx, networkIDs, w.reorgDepth)
 	if err != nil {
 		for _, networkID := range networkIDs {
 			reading.drop(networkID)
 		}
-		return nonces, err
+		return nonces, errors.Join(recoveryErr, err)
 	}
-	var failed []error
+	failed := []error{recoveryErr}
 	for _, state := range states {
 		nonce, drifted, err := w.readTreasuryNonce(ctx, state)
 		if err != nil || drifted {

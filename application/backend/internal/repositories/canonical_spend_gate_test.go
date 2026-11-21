@@ -208,6 +208,29 @@ func TestSpendGateHoldsTheCanonicalLaneWhileTheReservationIsWritten(t *testing.T
 	}
 }
 
+// Before: a payout an operator's hold on payout sends kept unclaimed read no waiting reason. Now it reads why, as the
+// recovery hold's do, and the reason goes once the hold is released.
+func TestAPayoutHeldByAnOperatorsHoldOnSendsSaysWhyItWaits(t *testing.T) {
+	fixture := seedSpendGateFixture(t)
+	before := fixture.waitingReason(t)
+	if before == "network_unavailable" {
+		t.Fatalf("premise: the fixture's payout already waits as %q", before)
+	}
+	audit := uuid.New()
+	fixture.exec(t, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		VALUES (?, 'admin_user', 'cli:alice', 'payout_sends.held', 'payout_sends', 'every network', '{}', now())`, audit)
+	fixture.exec(t, `INSERT INTO payout_send_holds (held_by, hold_reason, audit_event_id) VALUES ('cli:alice', 'a backup', ?)`,
+		audit)
+	if got := fixture.waitingReason(t); got != "network_unavailable" {
+		t.Fatalf("a payout held by an operator's hold on sends waits as %q, want network_unavailable", got)
+	}
+	fixture.exec(t, `DELETE FROM payout_send_holds`)
+	if got := fixture.waitingReason(t); got != before {
+		t.Fatalf("after the release the payout waits as %q, want %q", got, before)
+	}
+}
+
 func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	// Built by hand: a chain code is immutable, so the network must be non-canonical from the start.

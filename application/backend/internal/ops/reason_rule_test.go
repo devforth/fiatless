@@ -210,6 +210,11 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			_, _, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: operator, Reason: reason})
 			return err
 		},
+		// With no hold it refuses after the rule; hold-payout-sends shares the rule and the function.
+		"release-payout-sends": func(operator, reason string) error {
+			_, err := ReleasePayoutSends(ctx, db, PayoutSendHoldRequest{Operator: operator, Reason: reason})
+			return err
+		},
 		// Its rule sits in the terminal's runner, its only way in.
 		"reanchor": func(operator, reason string) error {
 			return Run(ctx, db, nil, io.Discard, []string{"reanchor", "-chain", id.String(), "-anchor", "1",

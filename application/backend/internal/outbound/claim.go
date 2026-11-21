@@ -83,10 +83,11 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
 		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 		Scanner      bool      `gorm:"column:scanner"`
 		Recovery     bool      `gorm:"column:recovery"`
+		Sends        bool      `gorm:"column:sends"`
 	}
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT candidate.blockchain_id, bool_or(NOT `+claimScannerReady+`) AS scanner,
-		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery
+		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery, NOT `+sqlfrag.NoPayoutSendHold+` AS sends
 		  FROM `+claimDue+`
 		 GROUP BY candidate.blockchain_id
 		 ORDER BY candidate.blockchain_id`, s.lane.Namespace, networkIDs).Scan(&held).Error; err != nil {
@@ -102,6 +103,10 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
 			applog.L().Info("a payout waits for the open recovery; recovery-status names what it waits for and "+
 				"recovery-accept ends it (docs/runbooks/backup-restore-and-pitr.md)",
 				"lane", s.lane.Name, "network_id", network.BlockchainID)
+		}
+		if network.Sends {
+			applog.L().Info("a payout waits for an operator's hold on payout sends; release-payout-sends ends it "+
+				"(docs/runbooks/backup-restore-and-pitr.md)", "lane", s.lane.Name, "network_id", network.BlockchainID)
 		}
 	}
 }
@@ -166,7 +171,7 @@ func (s *Store) Claim(
 			   -- the trigger would have admitted.
 			   AND `+claimScannerReady+`
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
-			   AND `+sqlfrag.NoRecoveryHold+`
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
 			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
 			   AND NOT `+AccountFrozen+options.CandidateFilter+`
 			 ORDER BY candidate.created_at, candidate.id

@@ -1136,7 +1136,11 @@ again, within a history task cycle.
 Withdrawals are accepted but not claimed. Customer-visible.
 
 1. Is the outbound lane heart-beating? If not, this is a lane alert, not a
-   withdrawal one.
+   withdrawal one. Are payout sends held? `fiatless recovery-status` names an
+   operator's hold (`hold-payout-sends`, for a planned backup; a restore of a
+   backup taken under it brings it back), and each lane logs `a payout waits
+   for an operator's hold on payout sends`. `release-payout-sends` ends it
+   ([Holding payout sends](backup-restore-and-pitr.md#holding-payout-sends-for-a-planned-backup)).
 2. Is the treasury funded? Withdrawals spend the treasury only, so a stalled
    consolidation lane starves them — see
    **ConsolidationSessionsNotDraining**. A Solana payout that waits with
@@ -2071,7 +2075,10 @@ signed above it could sit over a nonce nothing ever fills, and its live nonce
 would stop every payout on the network, so the network's payouts wait,
 unclaimed: no attempt is spent, `last_error` and the API's `waiting_reason` say
 `treasury_nonce_drift`, and other networks go on. The payout lane refreshes the reading on every cycle while
-payouts wait, and the series goes once the reading is 15 minutes old. For a
+payouts wait, and, while a point-in-time recovery is open, on every network whose scanner is current, where a drift
+that no landed transaction explains holds the recovery
+([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore), step 4). The series goes once
+the reading is 15 minutes old. For a
 stale count at or below that next nonce (below), the series is the nonce the
 confirmed block shows instead.
 
