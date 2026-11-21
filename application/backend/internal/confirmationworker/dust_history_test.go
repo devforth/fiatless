@@ -11,6 +11,7 @@ import (
 
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/depositrecon"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -105,6 +106,7 @@ func incidentShares(t *testing.T, db *gorm.DB, deposit, asset uuid.UUID) (amount
 // After 100,000 earlier 1-wei payments to a token-only address, on statistics older than them, the next one and an
 // honest deposit behind it confirm in the first EVM run: the confirmation follows its own payment only.
 func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *testing.T) {
+	testutil.Budget(t)
 	earlier := dustCount(100_000)
 	f := seedEVMCustomersOn(t, "97")
 	target := seedCustomers(t, f, "c9", 1, f.token)[0]

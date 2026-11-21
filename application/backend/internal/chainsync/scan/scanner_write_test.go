@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -123,6 +124,7 @@ func (p *onceSlowProjector) ReverseReorgTx(ctx context.Context, _ *gorm.DB, _ uu
 // R26-SCALE-DENSE: a block of more rows than the configured lease writes in, on any network, gets a lease its rows take,
 // and so does the rewind that takes it back; with the configured lease alone both are cut every run.
 func TestADenseBlocksWriteAndRewindGetALeaseSizedByTheirRows(t *testing.T) {
+	testutil.Budget(t)
 	fixture := newScannerFixture(t, 8, nil)
 	dense := transferBlock(2, testHash(2), testHash(1), testHash(300000))
 	for index := 1; index < 2000; index++ {

@@ -76,6 +76,8 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fiatless_admin')
 ALTER ROLE fiatless_schema_owner WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'schema_owner_password' VALID UNTIL 'infinity';
 ALTER ROLE fiatless_runtime WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'runtime_password' VALID UNTIL 'infinity';
 ALTER ROLE fiatless_admin WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'admin_password' VALID UNTIL 'infinity';
+-- On the role, since a pooler can drop the console's own -c jit=off startup option without a word.
+ALTER ROLE fiatless_admin SET jit = off;
 
 SELECT format('REVOKE %I FROM %I', granted.rolname, member.rolname)
 FROM pg_auth_members AS membership

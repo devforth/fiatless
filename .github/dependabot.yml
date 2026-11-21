@@ -1,0 +1,54 @@
+version: 2
+# Version updates wait out a cooldown, so a release pulled for being malicious is gone before it is proposed;
+# security updates are not delayed.
+updates:
+  - package-ecosystem: gomod
+    directory: /application/backend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      go-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # No upstream repository: a new version is adopted only by hand (.github/SECURITY.md, Dependencies).
+      - dependency-name: github.com/tyler-smith/go-bip39
+
+  - package-ecosystem: npm
+    directory: /application/frontend/admin-app
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      admin-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /application/frontend/docs-site
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      docs-site-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  # The production Dockerfile's base images, pinned by digest.
+  - package-ecosystem: docker
+    directory: /application/deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

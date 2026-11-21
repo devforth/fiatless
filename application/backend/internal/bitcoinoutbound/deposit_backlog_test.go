@@ -191,9 +191,7 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 // Attacker-sized: a dust storm of 156,000 coins at a deposit address, on the statistics from before it, read with no
 // run able to vouch for any of them and then with one that left them all. Either fits well inside the 3 s scrape.
 func TestTheDepositBacklogFitsTheScrapeUnderADustStorm(t *testing.T) {
-	if testing.Short() {
-		t.Skip("seeds 156,000 coins")
-	}
+	testutil.Budget(t)
 	f := newOutboundFixture(t)
 	_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	// Statistics of the network before the storm and its history: they say every table here is tiny.

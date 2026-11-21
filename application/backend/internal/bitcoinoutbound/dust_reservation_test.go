@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
@@ -49,9 +50,7 @@ func (f *outboundFixture) freezeYoungStatistics(t *testing.T) {
 // Whatever plan the young network's statistics choose, a cycle claims and reserves well inside its lease, holds back
 // every payout the coins cannot fund, and the treasury overview prices the coins, all inside the same budget.
 func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
-	if testing.Short() {
-		t.Skip("seeds 156,000 coins")
-	}
+	testutil.Budget(t)
 	budget := LeaseDuration / 4
 
 	t.Run("a consolidation takes its coins", func(t *testing.T) {

@@ -151,6 +151,9 @@ func markMoved(ctx context.Context) {
 	}
 }
 
+// The bursts' clock; a test sets its own, so a burst's length is not the host's load.
+var burstNow = time.Now
+
 // One item a run: a run that moved one runs again at once while the burst is younger than budget (0: no limit).
 func burst(task tasks.Task, budget time.Duration) tasks.Task {
 	var moved atomic.Bool
@@ -158,7 +161,7 @@ func burst(task tasks.Task, budget time.Duration) tasks.Task {
 	var identified atomic.Pointer[sync.Map]
 	step := task.Do
 	task.Do = func(ctx context.Context) error {
-		if began.CompareAndSwap(0, time.Now().UnixNano()) {
+		if began.CompareAndSwap(0, burstNow().UnixNano()) {
 			identified.Store(new(sync.Map))
 		}
 		moved.Store(false)
@@ -176,7 +179,7 @@ func burst(task tasks.Task, budget time.Duration) tasks.Task {
 		return err
 	}
 	task.Again = func() bool {
-		if moved.Load() && (budget <= 0 || time.Since(time.Unix(0, began.Load())) < budget) {
+		if moved.Load() && (budget <= 0 || burstNow().Sub(time.Unix(0, began.Load())) < budget) {
 			return true
 		}
 		began.Store(0)

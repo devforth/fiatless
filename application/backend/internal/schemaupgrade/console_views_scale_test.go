@@ -60,9 +60,7 @@ const clearStatistics = `
 // API page 100 µs per customer it can name) on statistics from before the airdrops, on none but one table's, on none and
 // on fresh ones. Pending airdrops carry no stored verdict.
 func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testing.T) {
-	if testing.Short() {
-		t.Skip("writes 2.2 million rows")
-	}
+	testutil.Budget(t)
 	t.Cleanup(startPostgres(t))
 	// 2.2 million rows: a server of its own on disk, never a server's memory.
 	testutil.StartOwnDiskPostgres(t)

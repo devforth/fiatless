@@ -55,9 +55,7 @@ func postingReads(t *testing.T, tx *gorm.DB) int64 {
 // once per payout (9.3 s at 156,000 postings and 50 payouts; 3.5 minutes at 1,000,000 and 500). The payout the
 // treasury can fund then pays inside the same budget.
 func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) {
-	if testing.Short() {
-		t.Skip("seeds 150,000 postings")
-	}
+	testutil.Budget(t)
 	budget := LeaseDuration / 4
 	f := newOutboundFixture(t)
 	f.freezeYoungStatistics(t)

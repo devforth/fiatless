@@ -72,7 +72,8 @@ func TestReservationAsksTheNetworksIdentityOnceABurst(t *testing.T) {
 		return f.scalar(t, `SELECT count(*) FROM evm_sweep_items WHERE blockchain_id = ? AND status = 'queued'`,
 			f.blockchainID)
 	}
-	// A 1 s tick: a 250 ms burst.
+	// A 1 s tick: a 250 ms burst of 13 runs.
+	fakeBurstClock(t, 10*time.Millisecond)
 	reserve := pacedTask(t, worker.Tasks(TronSweepTaskConfig{PollInterval: 3 * time.Second}), "reserve")
 	before := queued()
 	runTick(reserve)

@@ -81,9 +81,7 @@ func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
 // Attacker-sized: 20,000 dust credits on a swept asset, each in a transaction of its own, read on the statistics from
 // before them. Each credit's transaction is found by its key, never among every confirmed transaction of the network.
 func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
-	if testing.Short() {
-		t.Skip("seeds 20,000 credits")
-	}
+	testutil.Budget(t)
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)

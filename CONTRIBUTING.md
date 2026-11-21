@@ -12,6 +12,16 @@ before `go test`. Several worktrees may use it at once;
 that need a server to themselves call `testutil.StartOwnPostgres`. CI sets
 nothing and keeps a container per package.
 
+A test whose verdict is a wall-clock budget (a lease, a run, a scrape), or that
+seeds attacker-scale data, calls `testutil.Budget(t)` as its first statement:
+its result depends on the host's load, so the ordinary suite skips it.
+`.github/ci/budget-tests.sh` runs every such test alone, one at a time with
+`FIATLESS_BUDGET_TESTS=1`, as CI's budget job does; run it on a quiet host
+before you call a change to code they measure done, and give a new test of
+either kind the same first line. A logic test that only needs time to pass,
+or a time-boxed loop to last, takes a clock it controls instead (as the sweep
+bursts' `burstNow` does) and stays in the ordinary suite.
+
 ## Family rules in shared money code
 
 A rule for one family (EVM, Tron, Bitcoin, Solana or XRPL) enters shared money

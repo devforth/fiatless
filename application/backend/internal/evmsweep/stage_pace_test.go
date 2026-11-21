@@ -54,6 +54,15 @@ func (w *pacedLaneWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 	return w.move(ctx, "unpreparable")
 }
 
+// A burst clock that moves step each time it is read, so a burst lasts as many runs on a loaded host as on a quiet one.
+func fakeBurstClock(t *testing.T, step time.Duration) {
+	t.Helper()
+	var now atomic.Int64
+	now.Store(time.Now().UnixNano())
+	burstNow = func() time.Time { return time.Unix(0, now.Add(int64(step))) }
+	t.Cleanup(func() { burstNow = time.Now })
+}
+
 // As the scheduler runs one tick of a task.
 func runTick(task tasks.Task) {
 	for {
@@ -148,10 +157,12 @@ func TestOneReserveTickTakesPlannedWalletsBackToBack(t *testing.T) {
 			f.blockchainID)
 	}
 	before := queued()
-	// A 1 s tick: a 250 ms burst.
+	// A 1 s tick: a 250 ms burst, 20 ms of it a run (two clock reads).
+	fakeBurstClock(t, 10*time.Millisecond)
 	runTick(pacedTask(t, f.worker.Tasks(TronSweepTaskConfig{PollInterval: 3 * time.Second}), "reserve"))
-	if took := before - queued(); took < 3 {
-		t.Fatalf("one reserve tick took %d of %d planned wallets, want them back to back", took, before)
+	if took := before - queued(); took != 13 {
+		t.Fatalf("one reserve tick took %d of %d planned wallets, want the 13 its burst holds back to back", took,
+			before)
 	}
 }
 

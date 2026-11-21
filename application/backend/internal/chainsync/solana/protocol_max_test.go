@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/testutil"
 	solanaclient "fiatless/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
@@ -142,6 +143,7 @@ func readAsTheScannerDoes(t *testing.T, source *RPCSource, slot uint64) ([]scan.
 // memory that grows with what the scanner keeps, never with the answer. FIATLESS_SOLANA_PROTOCOL_MAX=1 reads
 // the protocol's maximum; by default a sixteenth of it, projected.
 func TestABlockAtTheProtocolsMaximumIsReadInsideTheRun(t *testing.T) {
+	testutil.Budget(t)
 	if raceDetector {
 		t.Skip("the race detector slows decoding several times over; the bound is measured without it")
 	}

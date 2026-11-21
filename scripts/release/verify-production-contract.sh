@@ -14,6 +14,10 @@
 #   PC7  retired with the backup tooling: Fiatless ships none (docs/runbooks/backup-restore-and-pitr.md)
 #   PC8  the rollback job renders an argv golang-migrate's down subcommand can parse
 #   PC9  the rendered composition passes every value through a required input, and sets no other field
+#   PC10 no documented command prints the whole compose render, or starts a "clean" shell that reads the profile
+#   PC11 the images build from base images pinned by digest, and CI's scanner images are pinned by digest
+#   PC12 the seed library is the reviewed go-bip39 v1.1.0, by its recorded hash
+#   PC13 the role bootstrap turns JIT off on the console's role, which no pooler can drop
 #
 # It reads files. It opens no network connection, needs no credential, starts
 # no container and touches no deployment. Everything it inspects is in this
@@ -53,6 +57,16 @@ FIXTURE_ENV=$PROD_DIR/fixture.env
 LOCAL_COMPOSE=$DEPLOY_DIR/local/compose.yml
 MIGRATIONS_DIR=$ROOT/application/backend/migrations
 MANIFEST=$MIGRATIONS_DIR/CHECKSUMS.txt
+DOCS_DIR=$ROOT/docs
+ROLE_BOOTSTRAP=$DEPLOY_DIR/bootstrap-db-roles.sh
+GO_MOD=$ROOT/application/backend/go.mod
+GO_SUM=$ROOT/application/backend/go.sum
+CI_WORKFLOW=$ROOT/.github/workflows/ci.yml
+
+# The seed library's reviewed release (CC-49: its upstream repository is gone), as go.sum and sum.golang.org record it.
+SEED_LIBRARY='github.com/tyler-smith/go-bip39'
+SEED_LIBRARY_SUM="$SEED_LIBRARY v1.1.0 h1:5eUemwrMargf3BSLRRCalXT93Ns6pQJIjYQN2nyfOP8=
+$SEED_LIBRARY v1.1.0/go.mod h1:gUYDtqQw1JS3ZJ8UWVcGTGqqr6YIN3CWg+kkNaLt55U="
 
 # A key whose NAME says it carries a secret. Used three ways: such a key must
 # be empty in the reference, must never be a literal in the composition, and
@@ -924,6 +938,138 @@ $(printf '%s\n' "$found" | sed 's/^/     /')"
     note PC9 "every service takes its values through required inputs and sets only the fields the contract allows, as docker compose renders them" "$entered"
 }
 
+# ---------------------------------------------------------------------------
+# PC10 — the documented commands print no secret
+# ---------------------------------------------------------------------------
+# A whole `docker compose config` render inlines every env_file value, the seed phrases with it. An interactive bash
+# reads ~/.bashrc, so a "clean" shell started without --norc brings back what the profile exports. Commands are the
+# lines of fenced blocks, comments included, joined over a trailing \ or |; prose that names a command is not one.
+# A jq read passes only for one field of one service, from a list that holds no value: a service's environment
+# holds every secret, and the migrate job's command its DSN with the password.
+check_runbook_commands() {
+    local entered=$FAILURES found
+    if [[ ! -d $DOCS_DIR ]]; then
+        fail PC10 "missing ${DOCS_DIR#"$ROOT"/}, so no documented command can be checked"
+        return
+    fi
+    # The runbooks and every other page under docs/, such as the definition of done's verification commands.
+    found=$(find "$DOCS_DIR" -type f -name '*.md' -print0 | LC_ALL=C xargs -0 -r awk '
+        FNR == 1 { fenced = 0; command = "" }
+        /^[[:space:]]*```/ { fenced = !fenced; command = ""; next }
+        !fenced { next }
+        {
+            if (command == "") start = FNR
+            command = command " " $0
+            if ($0 ~ /(\\|\|)[[:space:]]*$/) next
+            if (command ~ /docker[[:space:]]+compose[[:space:]]/ && command ~ /[[:space:]]config([[:space:]]|$)/ &&
+                command !~ /[[:space:]](--quiet|-q|--images|--services|--profiles|--volumes|--networks|--hash)([[:space:]=]|$)/ &&
+                command !~ />[[:space:]]*\/dev\/null/ &&
+                (command !~ /--format[[:space:]=]+json[^|]*\|[[:space:]]*jq[[:space:]]+(-[A-Za-z]+[[:space:]]+)*[\042\047]?\.services\.[A-Za-z0-9_-]+\.(image|volumes|ports|profiles|networks|depends_on)([^A-Za-z0-9_]|$)/ ||
+                 command ~ /\.services\..*\.services\./ || command ~ /\|[[:space:]]*jq[^|]*,/))
+                print FILENAME " line " start ": prints the whole render"
+            if (command ~ /env[[:space:]]+-i[[:space:]]/ && command ~ /[[:space:]]bash([[:space:]]|$)/ &&
+                !(command ~ /--noprofile/ && command ~ /--norc/))
+                print FILENAME " line " start ": starts a bash that reads the profile and ~/.bashrc"
+            command = ""
+        }')
+    if [[ -n $found ]]; then
+        fail PC10 "a documented command prints the composition's whole render, which inlines every env_file value, the seed
+     phrases with it, or starts a \"clean\" shell that reads ~/.bashrc and brings back what it exports. Validate with
+     config --quiet, read images with config --images and one field with config --format json | jq, and start the
+     shell with env -i ... bash --noprofile --norc:
+$(printf '%s\n' "$found" | sed "s|^$ROOT/||" | sed 's/^/     /')"
+    fi
+
+    note PC10 "no documented command prints the whole compose render or starts a shell that reads the profile" "$entered"
+}
+
+# ---------------------------------------------------------------------------
+# PC11 — base and scanner images are pinned by digest
+# ---------------------------------------------------------------------------
+# A tag can be moved to other bytes between two builds; a digest cannot. The Dockerfile's syntax frontend runs at
+# build time too. CI's scanner images run with the Docker socket mounted.
+check_pinned_images() {
+    local entered=$FAILURES found
+    require_file PC11 "$DOCKERFILE" || return
+    require_file PC11 "$CI_WORKFLOW" || return
+
+    found=$(awk '
+        function pinned(ref) { return ref ~ /@sha256:[0-9a-f]{64}$/ }
+        tolower($0) ~ /^#[[:space:]]*syntax[[:space:]]*=/ {
+            ref = $0
+            sub(/^#[^=]*=[[:space:]]*/, "", ref)
+            sub(/[[:space:]]+$/, "", ref)
+            if (!pinned(ref)) print "Dockerfile line " NR ": the syntax frontend " ref
+            next
+        }
+        toupper($1) == "FROM" {
+            for (i = 2; i <= NF && $i ~ /^--/; i++) {}
+            ref = $i
+            if (toupper($(i + 1)) == "AS") stage[tolower($(i + 2))] = 1
+            if (tolower(ref) in stage || ref == "scratch") next
+            if (!pinned(ref)) print "Dockerfile line " NR ": " ref
+        }' "$DOCKERFILE"
+        awk '
+            /^[[:space:]]*#/ { next }
+            /^[[:space:]]*[A-Za-z0-9_]*_IMAGE:[[:space:]]/ || /^[[:space:]]*image:[[:space:]]/ {
+                ref = $0
+                if (ref ~ /\|\|/) { sub(/.*\|\|[[:space:]]*/, "", ref); sub(/[[:space:]]*\}\}.*$/, "", ref) }
+                else sub(/^[^:]*:[[:space:]]*/, "", ref)
+                gsub(/["\047[:space:]]/, "", ref)
+                if (ref !~ /@sha256:[0-9a-f]{64}$/) print "ci.yml line " NR ": " ref
+            }' "$CI_WORKFLOW")
+    if [[ -n $found ]]; then
+        fail PC11 "an image is named by a tag a registry can move, not by digest. Pin it as name:tag@sha256:<digest>
+     (docker buildx imagetools inspect name:tag prints the digest); Dependabot proposes new digests:
+$(printf '%s\n' "$found" | sed 's/^/     /')"
+    fi
+
+    note PC11 "every base image, the Dockerfile frontend and CI's scanner images are pinned by digest" "$entered"
+}
+
+# ---------------------------------------------------------------------------
+# PC12 — the seed library is the reviewed release
+# ---------------------------------------------------------------------------
+# Every seed becomes keys through go-bip39, whose upstream repository is gone: a new version under its path could come
+# from whoever holds the name. An upgrade, a replacement or another hash fails here until it is reviewed by hand.
+check_seed_library() {
+    local entered=$FAILURES recorded
+    require_file PC12 "$GO_MOD" || return
+    require_file PC12 "$GO_SUM" || return
+
+    recorded=$(grep -F "$SEED_LIBRARY " "$GO_SUM")
+    if [[ $recorded != "$SEED_LIBRARY_SUM" ]]; then
+        fail PC12 "go.sum's lines for $SEED_LIBRARY are not the reviewed v1.1.0's. Its upstream repository is gone, so
+     a new version or hash under that path is read against v1.1.0's source and test vectors before it is adopted
+     (.github/SECURITY.md, Dependencies); then update SEED_LIBRARY_SUM here"
+    fi
+    if ! grep -qE "^[[:space:]]*(require[[:space:]]+)?$SEED_LIBRARY v1\.1\.0([[:space:]]|$)" "$GO_MOD" ||
+        grep -qE "^[[:space:]]*(replace[[:space:]]+)?$SEED_LIBRARY([[:space:]]+v[^[:space:]]+)?[[:space:]]+=>" "$GO_MOD"; then
+        fail PC12 "go.mod does not require $SEED_LIBRARY v1.1.0 as it is, or replaces it. Keep the reviewed release
+     (.github/SECURITY.md, Dependencies)"
+    fi
+
+    note PC12 "the seed library is go-bip39 v1.1.0 under its recorded hash" "$entered"
+}
+
+# ---------------------------------------------------------------------------
+# PC13 — the console's role carries JIT off
+# ---------------------------------------------------------------------------
+# The console asks for jit=off at connection start, which a pooler can drop without a word; a role setting applies on
+# every server connection. The bootstrap is the role set the deploy runbook tells operators to create.
+check_role_settings() {
+    local entered=$FAILURES
+    require_file PC13 "$ROLE_BOOTSTRAP" || return
+
+    if ! grep -qiE '^[[:space:]]*ALTER[[:space:]]+ROLE[[:space:]]+fiatless_admin[[:space:]]+SET[[:space:]]+jit[[:space:]]*(=|TO)[[:space:]]*off[[:space:]]*;' \
+        "$ROLE_BOOTSTRAP"; then
+        fail PC13 "${ROLE_BOOTSTRAP#"$ROOT"/} no longer runs ALTER ROLE fiatless_admin SET jit = off, so a pooler that
+     drops the console's -c jit=off startup option runs every console session with JIT on. Put the statement back"
+    fi
+
+    note PC13 "the role bootstrap turns JIT off on the console's role" "$entered"
+}
+
 run_checks() {
     check_migration_manifest
     check_image_hardening
@@ -933,6 +1079,10 @@ run_checks() {
     check_deploy_contract
     check_rollback_argv
     check_rendered_secrets
+    check_runbook_commands
+    check_pinned_images
+    check_seed_library
+    check_role_settings
 
     if [[ $FAILURES -gt 0 ]]; then
         printf '\n%d production contract check(s) failed.\n' "$FAILURES" >&2
@@ -949,7 +1099,7 @@ run_checks() {
 populate_sandbox() {
     local sandbox=$1 path
     for path in application/deploy application/backend/migrations application/backend/static \
-        scripts .github docs/runbooks; do
+        application/backend/go.mod application/backend/go.sum scripts .github docs; do
         [[ -e $ROOT/$path ]] || continue
         mkdir -p "$sandbox/$(dirname "$path")"
         cp -a "$ROOT/$path" "$sandbox/$path"
@@ -1187,6 +1337,30 @@ self_test() {
         "PC9|the api drops its seccomp profile|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    security_opt: [\"seccomp:unconfined\"]\n&|' application/deploy/production/compose.yml"
         "PC9|the api mounts the Docker socket|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]\n&|' application/deploy/production/compose.yml"
         "PASS|compose warns on stderr while the composition renders|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && sed -i 's|^name: fiatless\$|version: \"3.9\"\n&|' application/deploy/production/compose.yml"
+        "PC10|the deploy runbook prints the whole render again|grep -q 'compose.yml config --quiet\$' docs/runbooks/production-deploy-and-rollback.md && sed -i 's|compose.yml config --quiet\$|compose.yml config|' docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook pipes the whole render to jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq .|\" docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook pipes every service to jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services'|\" docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook reads a service's environment through jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.api.environment'|\" docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook reads the migrate job's command, its DSN with it, through jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.migrate.command'|\" docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook adds a second path to its jq read|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.migrate.volumes[].source, .services.api.environment'|\" docs/runbooks/production-deploy-and-rollback.md"
+        "PASS|a runbook reads another service's image through jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.api.image'|\" docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook writes the whole render to a file|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose --env-file operator.env -f compose.yml config -o render.yml\n\x60\x60\x60\n' >> docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|the definition of done prints the local render whole again|grep -q '^docker compose -f application/deploy/local/compose.yml config --quiet\$' docs/V1-DEFINITION-OF-DONE.md && sed -i 's|^\(docker compose -f application/deploy/local/compose.yml config\) --quiet\$|\1|' docs/V1-DEFINITION-OF-DONE.md"
+        "PC10|the clean shell reads ~/.bashrc again|grep -q 'bash --noprofile --norc' docs/runbooks/production-deploy-and-rollback.md && sed -i 's|bash --noprofile --norc|bash|' docs/runbooks/production-deploy-and-rollback.md"
+        "PASS|a runbook names compose config in prose|test -d docs/runbooks && printf '\nNever print docker compose config whole; it inlines every env_file.\n' >> docs/runbooks/production-deploy-and-rollback.md"
+        "PC11|a base image is pinned by tag again|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]*|FROM alpine:3.24|' application/deploy/Dockerfile"
+        "PC11|the Dockerfile syntax frontend floats again|grep -q '^# syntax=docker/dockerfile:1.7@sha256:' application/deploy/Dockerfile && sed -i 's|^# syntax=docker/dockerfile:1.7@sha256:[0-9a-f]*\$|# syntax=docker/dockerfile:1.7|' application/deploy/Dockerfile"
+        "PC11|a build stage starts from an ARG-named image|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]* AS api-runtime|ARG BASE=alpine:3.24\nFROM \${BASE} AS api-runtime|' application/deploy/Dockerfile"
+        "PC11|a CI scanner image floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/ci.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/ci.yml"
+        "PC11|a CI scanner digest is cut short|grep -q 'syft:v1.56.0@sha256:' .github/workflows/ci.yml && sed -i 's|\(syft:v1.56.0@sha256:[0-9a-f]\{12\}\)[0-9a-f]*|\1|' .github/workflows/ci.yml"
+        "PASS|a stage builds from an earlier stage|test -f application/deploy/Dockerfile && printf '\nFROM backend-builder AS extra\nRUN true\n' >> application/deploy/Dockerfile"
+        "PC12|the seed library's recorded hash changes|grep -q '^github.com/tyler-smith/go-bip39 v1.1.0 h1:' application/backend/go.sum && sed -i 's|^github.com/tyler-smith/go-bip39 v1.1.0 h1:.*|github.com/tyler-smith/go-bip39 v1.1.0 h1:AAAAmwrMargf3BSLRRCalXT93Ns6pQJIjYQN2nyfOP8=|' application/backend/go.sum"
+        "PC12|the seed library is upgraded|grep -q 'github.com/tyler-smith/go-bip39 v1.1.0' application/backend/go.mod && sed -i 's|github.com/tyler-smith/go-bip39 v1.1.0|github.com/tyler-smith/go-bip39 v1.1.1|' application/backend/go.mod application/backend/go.sum"
+        "PC12|the seed library is replaced by a fork|test -f application/backend/go.mod && printf '\nreplace github.com/tyler-smith/go-bip39 => github.com/someone/go-bip39 v1.1.0\n' >> application/backend/go.mod"
+        "PC12|the seed library is replaced in a block|test -f application/backend/go.mod && printf '\nreplace (\n\tgithub.com/tyler-smith/go-bip39 v1.1.0 => ../bip39\n)\n' >> application/backend/go.mod"
+        "PC12|a second version of the seed library joins go.sum|test -f application/backend/go.sum && printf 'github.com/tyler-smith/go-bip39 v1.1.1 h1:AAAA=\n' >> application/backend/go.sum"
+        "PC13|the role bootstrap stops turning the console's JIT off|grep -q '^ALTER ROLE fiatless_admin SET jit = off;' application/deploy/bootstrap-db-roles.sh && sed -i '/^ALTER ROLE fiatless_admin SET jit = off;/d' application/deploy/bootstrap-db-roles.sh"
+        "PC13|the console's JIT setting is only a comment|grep -q '^ALTER ROLE fiatless_admin SET jit = off;' application/deploy/bootstrap-db-roles.sh && sed -i 's|^ALTER ROLE fiatless_admin SET jit = off;|-- &|' application/deploy/bootstrap-db-roles.sh"
     )
 
     local entry

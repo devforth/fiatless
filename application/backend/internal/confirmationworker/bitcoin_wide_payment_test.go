@@ -39,6 +39,7 @@ const (
 // holds 60,000 more wallets, so a read keyed by the network shows. FIATLESS_BITCOIN_PROTOCOL_MAX=1 pays every
 // output; by default an eighth.
 func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInsideItsLanes(t *testing.T) {
+	testutil.Budget(t)
 	outputs := dustCount(bitcoinWidestPayment / 8)
 	if os.Getenv("FIATLESS_BITCOIN_PROTOCOL_MAX") == "1" {
 		outputs = bitcoinWidestPayment

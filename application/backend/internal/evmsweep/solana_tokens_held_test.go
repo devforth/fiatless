@@ -18,6 +18,7 @@ import (
 
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
+	"fiatless/internal/testutil"
 	solanaclient "fiatless/pkg/blockchains/solana/client"
 
 	"github.com/gagliardetto/solana-go"
@@ -93,9 +94,7 @@ func TestTheSolanaSweepReadsWhatEveryTokenAccountOfTheWalletHolds(t *testing.T) 
 // Lane rule 1: anyone can open token accounts for a wallet at 0.00203928 SOL each, and the read only happens while
 // the ledger is above the associated account. Read through the real client against the 20 s node budget.
 func TestTheHeldReadAtAttackerChosenAccountCountsFitsTheNodeBudget(t *testing.T) {
-	if testing.Short() {
-		t.Skip("reads up to 100,000 token accounts")
-	}
+	testutil.Budget(t)
 	owner, mint := solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey()
 	for _, count := range []int{1_000, 10_000, 100_000} {
 		node := heldNode(t, tokenAccountsAnswer(owner, mint, count, 1, false))

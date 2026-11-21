@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -70,6 +71,7 @@ func nextClaimBuffers(t *testing.T, runtime *gorm.DB, processor *Processor, bloc
 // Statistics are absent and a long reader holds a snapshot open throughout, as a backup does.
 // FIATLESS_SOLANA_PROTOCOL_MAX=1 writes the block's every transfer; by default an eighth.
 func TestASolanaBlockOfDustToCustomersCommitsAndConfirmsInsideItsLanes(t *testing.T) {
+	testutil.Budget(t)
 	transfers := dustCount(solanaDustTransfers / 8)
 	if os.Getenv("FIATLESS_SOLANA_PROTOCOL_MAX") == "1" {
 		transfers = solanaDustTransfers

@@ -34,8 +34,9 @@ test("a database refusal names the setting that clears it", () => {
   assert.equal(
     refused("08P01", "unsupported startup parameter: options"),
     cause("08P01", "unsupported startup parameter: options") +
-      "a pooler before the database refuses the options parameter the console turns JIT off with: let it pass or " +
-      "ignore it (PgBouncer: ignore_startup_parameters = options), or point DATABASE_URL at PostgreSQL.",
+      "a pooler before the database refuses the options parameter the console turns JIT off with: give the role " +
+      "JIT off (ALTER ROLE fiatless_admin SET jit = off), then let the pooler ignore the option (PgBouncer: " +
+      "ignore_startup_parameters = options), or point DATABASE_URL at PostgreSQL.",
   );
   assert.equal(
     refused("ECONNREFUSED", "connect ECONNREFUSED 127.0.0.1:1"),

@@ -1,10 +1,7 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-ARG GO_VERSION=1.27.1
-ARG NODE_VERSION=24.20.0
-ARG ALPINE_VERSION=3.24
-
-FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS backend-builder
+# Base images by digest, which a registry cannot move; Dependabot proposes new ones (the release contract's PC11).
+FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS backend-builder
 
 WORKDIR /src
 
@@ -19,7 +16,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/fiatless ./cmd/fiatless
 
-FROM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS admin-builder
+FROM node:24.20.0-alpine3.24@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf AS admin-builder
 
 ENV CI=true
 WORKDIR /code
@@ -38,7 +35,7 @@ COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig
 RUN npm run build && rm -rf .adminforth && mkdir .adminforth
 
 # The standalone API image is the production-oriented backend target.
-FROM alpine:${ALPINE_VERSION} AS api-runtime
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS api-runtime
 
 RUN apk add --no-cache ca-certificates libgcc libstdc++ tzdata \
     && addgroup -S fiatless \
@@ -58,7 +55,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
 ENTRYPOINT ["/app/fiatless"]
 
 # The standalone admin image uses the exact Node release used for bundling.
-FROM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS admin-runtime
+FROM node:24.20.0-alpine3.24@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf AS admin-runtime
 
 ENV NODE_ENV=production
 WORKDIR /code

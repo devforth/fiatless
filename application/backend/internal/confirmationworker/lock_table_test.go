@@ -264,6 +264,7 @@ func runbookQuery(t *testing.T, marker string) string {
 // keys it locks the incidents table as a follow does, so it fits PostgreSQL's default lock table (53200). The runbook's
 // queries that find the payment and list the oldest incidents fit the door's budgets on the same statistics.
 func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *testing.T) {
+	testutil.Budget(t)
 	testutil.StartOwnPostgres(t)
 	for _, c := range []struct {
 		outcome             string
@@ -344,6 +345,7 @@ func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *test
 // Five payments to the same 10,000 customers, accepted at once on statistics older than the payments: one Tron run
 // posts every credit once, reading each transaction's events first, not every deposit wallet against the network's.
 func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
@@ -427,6 +429,7 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 // Ten payments to the same 10,000 customers confirm in one Tron run on statistics older than the payments: each follow
 // reads every address's credits by index, not every credit against every address.
 func TestTenPaymentsToTheSameTenThousandAddressesConfirmInOneRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
@@ -487,6 +490,7 @@ func effectAndEventReads(t *testing.T, tx *gorm.DB) (int64, int64) {
 // once, not the token's history once per payment; each credit's event and payment by key, not every credit against
 // every payment; and the naming reads each address's movements by index, not the token's whole history.
 func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t *testing.T) {
+	testutil.Budget(t)
 	// 1.8 million rows: a server of its own, never a shared server's memory.
 	testutil.StartOwnPostgres(t)
 	f := seedTronUnrequested(t)

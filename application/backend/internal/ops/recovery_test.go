@@ -1083,8 +1083,9 @@ var raceDetector bool
 // of the recovery reads them all inside a minute and a half on statistics from before the dust, on none and on fresh
 // ones; then recovery-record-outflow decides the one treasury transfer among them and recovery-accept closes it.
 func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
+	testutil.Budget(t)
 	// One goroutine: the race detector would only slow its seeding past the race job's ten minutes.
-	if testing.Short() || raceDetector {
+	if raceDetector {
 		t.Skip("writes 4 million rows")
 	}
 	// Millions of rows: a server of its own on disk, never a server's memory.

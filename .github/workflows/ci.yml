@@ -13,12 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend:
-    name: Backend build, vet, and PostgreSQL 18 tests
+  backend-build:
+    name: Backend build and vet
     runs-on: ubuntu-latest
-    # One package at a time: on 2026-11-12 the packages' own times summed to 80 minutes on a 16-core host, three of
-    # them 12 to 18 minutes each. The webhook check below needs every package's observations in one job.
-    timeout-minutes: 150
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: application/backend
@@ -40,19 +38,123 @@ jobs:
       - name: Vet backend
         run: go vet -p=1 ./...
 
-      # The existing test harness starts postgres:18-alpine with testcontainers.
+      - name: The test shards hold every package once
+        run: ../../.github/ci/test-shard.sh --check 4
+
+  # One job at -p=1 summed the packages' times: 180 minutes on 2026-11-19 at load 30 on a 16-core host, past the job's
+  # old 150-minute timeout. Four shards balanced by .github/ci/test-weights.txt held about 29 minutes of package time
+  # each on that host, the longest package 21, without the budget tests the budget job runs.
+  backend:
+    name: Backend tests on PostgreSQL 18 (shard ${{ matrix.shard }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      # The existing test harness starts postgres:18-alpine with testcontainers, one server per package.
       # Repository tests include the migration down/up and role-boundary checks.
       # -timeout: internal/confirmationworker alone runs past go test's default 10 minutes.
-      - name: Run full tests and migration smoke
+      - name: Run this shard's tests and migration smoke
         env:
           FIATLESS_WEBHOOK_OBSERVED: ${{ runner.temp }}/webhooks
-        run: go test -count=1 -p=1 -timeout 30m ./...
+        run: |
+          set -euo pipefail
+          mkdir -p "$FIATLESS_WEBHOOK_OBSERVED"
+          packages=$(../../.github/ci/test-shard.sh "${{ matrix.shard }}" 4)
+          go test -count=1 -p=2 -timeout 60m $packages
 
-      # Check 2: every event type and field the catalog documents was emitted by some test above.
+      # Each test process names its observations by its pid, which a process on another shard's runner may share.
+      - name: Name this shard's webhook observations
+        if: ${{ !cancelled() }}
+        env:
+          FIATLESS_WEBHOOK_OBSERVED: ${{ runner.temp }}/webhooks
+        run: |
+          for file in "$FIATLESS_WEBHOOK_OBSERVED"/observed-*.txt; do
+            [ -e "$file" ] || continue
+            mv "$file" "$FIATLESS_WEBHOOK_OBSERVED/observed-shard${{ matrix.shard }}-${file##*/observed-}"
+          done
+
+      - name: Keep this shard's webhook observations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webhooks-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/webhooks
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # Check 2: every event type and field the catalog documents was emitted by some test of some shard.
+  webhook-coverage:
+    name: Every documented webhook was emitted
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Gather every shard's webhook observations
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: webhooks-shard-*
+          path: ${{ runner.temp }}/webhooks
+          merge-multiple: true
+
       - name: Every documented webhook was emitted
         env:
           FIATLESS_WEBHOOK_OBSERVED: ${{ runner.temp }}/webhooks
         run: go test -count=1 -tags docscoverage -run '^TestEveryDocumentedWebhookWasEmitted$' ./internal/webhooks
+
+  # The tests that call testutil.Budget: wall-clock budgets and attacker-scale data, measured on a 16-core host, so
+  # each runs alone here, one at a time. BUDGET_TESTS_RUNNER names a larger runner where 4 cores fall short.
+  budget:
+    name: Budget and scale tests, alone
+    runs-on: ${{ vars.BUDGET_TESTS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Run every budget test alone
+        run: ../../.github/ci/budget-tests.sh -timeout 60m
 
   race:
     name: Money-moving and canonical race tests
@@ -266,7 +368,8 @@ jobs:
       # change at 3am. Both severities are printed.
       - name: Scan images for vulnerabilities
         env:
-          TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:latest' }}
+          # By digest: this container gets the Docker socket. Dependabot does not move it; bump it by hand.
+          TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb' }}
         run: |
           set -euo pipefail
           for image in fiatless-api:ci fiatless-admin:ci; do
@@ -281,7 +384,7 @@ jobs:
       # human-owned mainnet release gate: nothing here signs or publishes anything.
       - name: Generate SBOMs
         env:
-          SYFT_IMAGE: ${{ vars.SYFT_IMAGE || 'anchore/syft:latest' }}
+          SYFT_IMAGE: ${{ vars.SYFT_IMAGE || 'anchore/syft:v1.56.0@sha256:697ae864af1299cfa43c54b161cea3dd65c6d54de82e3dba66ea3dccb3acc313' }}
         run: |
           set -euo pipefail
           mkdir -p sbom
@@ -324,7 +427,7 @@ jobs:
       # which literals those are and needs no allowlist to avoid crying wolf.
       - name: Scan the production surface for secrets
         env:
-          GITLEAKS_IMAGE: ${{ vars.GITLEAKS_IMAGE || 'ghcr.io/gitleaks/gitleaks:latest' }}
+          GITLEAKS_IMAGE: ${{ vars.GITLEAKS_IMAGE || 'ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f' }}
         run: |
           set -euo pipefail
           for surface in application/deploy/production scripts .github docs/runbooks; do
@@ -335,17 +438,22 @@ jobs:
       - name: Scan Go dependencies for known vulnerabilities
         working-directory: application/backend
         env:
-          GOVULNCHECK_VERSION: ${{ vars.GOVULNCHECK_VERSION || 'latest' }}
+          # A version, so the gate changes only by review; go.sum pins the module's hash.
+          GOVULNCHECK_VERSION: ${{ vars.GOVULNCHECK_VERSION || 'v1.9.0' }}
         run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
 
-      # Recorded, not gating, per the owner's explicit deferral in
-      # docs/V1-DEFINITION-OF-DONE.md. The debt does not disappear from the
-      # eventual mainnet risk sign-off.
-      - name: Record admin dependency findings
+      # High and critical advisories in what ships fail the job; the report goes to the summary either way.
+      - name: Audit the console's dependencies
         working-directory: application/frontend/admin-app
-        continue-on-error: true
         run: |
-          npm audit --omit=dev >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+          set -o pipefail
+          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit the docs site's dependencies
+        working-directory: application/frontend/docs-site
+        run: |
+          set -o pipefail
+          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   release-contract:
     name: Production and migration contracts
@@ -435,7 +543,7 @@ jobs:
 
       - name: Sign and attest the released digest
         env:
-          COSIGN_IMAGE: ${{ vars.COSIGN_IMAGE || 'ghcr.io/sigstore/cosign/cosign:latest' }}
+          COSIGN_IMAGE: ${{ vars.COSIGN_IMAGE || 'ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d' }}
           REGISTRY: ${{ vars.RELEASE_REGISTRY }}
           IMAGE_DIGEST: ${{ vars.RELEASE_IMAGE_DIGEST }}
         run: |

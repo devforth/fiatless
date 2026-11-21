@@ -25,9 +25,7 @@ import (
 // the network and a tenth as many of another, on statistics from before them, on none and on fresh ones, under custom
 // and generic plans, it reads a few pages, and the passed block commits. FIATLESS_PASS_WINDOW_BLOCKS sets the count.
 func TestTheUntraceablePassReadTouchesItsWindowAloneBesideMillionsOfBlocks(t *testing.T) {
-	if testing.Short() {
-		t.Skip("writes 2.2 million blocks")
-	}
+	testutil.Budget(t)
 	blocks := 2_000_000
 	if value := os.Getenv("FIATLESS_PASS_WINDOW_BLOCKS"); value != "" {
 		var err error

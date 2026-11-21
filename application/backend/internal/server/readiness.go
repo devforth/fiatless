@@ -198,8 +198,14 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 		var rows int
 		statement := fmt.Sprintf("SELECT count(*) FROM (%s) AS required_schema", capability.query)
 		if err := p.db.WithContext(ctx).Raw(statement).Scan(&rows).Error; err != nil {
-			// Class 42 names an object the schema lacks; a timeout or a dropped connection says nothing of the schema.
+			// Class 42 names an object the schema lacks, 42501 a grant the role lacks; a timeout or a dropped
+			// connection says nothing of the schema.
 			var refused *pgconn.PgError
+			if errors.As(err, &refused) && refused.Code == "42501" {
+				return logAndFail("schema", capability.name+" may not be read by the role the api connects as: "+
+					"connect as fiatless_runtime (DATABASE_USER), which the migrations grant it to, or restore the "+
+					"database with its grants (backup-restore-and-pitr.md, step 2)", err)
+			}
 			if errors.As(err, &refused) && strings.HasPrefix(refused.Code, "42") {
 				return logAndFail("schema", capability.name+" is missing", err)
 			}

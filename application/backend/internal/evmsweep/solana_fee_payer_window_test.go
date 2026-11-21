@@ -111,9 +111,7 @@ func TestAHeldSolanaTokenCannotCrowdThePayableSweepsOutOfTheWindow(t *testing.T)
 // Attacker-sized: 100,000 queued items of the held token, every one before the payable sweep in the window's order,
 // on statistics from before they arrived. The pass that leaves the token out still reaches the payable sweep at once.
 func TestAHeldSolanaTokenStormStillLetsThePassReachAPayableSweep(t *testing.T) {
-	if testing.Short() {
-		t.Skip("seeds 100,000 sweep items")
-	}
+	testutil.Budget(t)
 	const storm = 100_000
 	f := newSolanaSweepFixture(t, models.AssetStandardNative, false)
 	ctx := context.Background()

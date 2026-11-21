@@ -21,6 +21,12 @@ Every node must serve the network its variable names. Composition proves it
 out, named in `/readyz`. The CLI proves it the same way before it reads a
 token.
 
+Fiatless believes what its nodes say, so a node decides what is credited and
+paid ([node-trust-model.md](node-trust-model.md)). Run your own where you can,
+or a reputable provider's paid plan over TLS, never a free public endpoint;
+[node-setup-guide.md](node-setup-guide.md) says what each family's node needs
+and how to check it.
+
 ### Tron (`TRON_NODE_ADDRESS`, `TRON_NODE_TLS=true`)
 
 - **`vm.supportConstant = true`.** Without it java-tron answers no constant

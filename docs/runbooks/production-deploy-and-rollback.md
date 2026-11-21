@@ -99,10 +99,14 @@ In summary:
   on many managed services, put the CA bundle in each secrets directory and name
   it: `DATABASE_SSLROOTCERT` for the api, `sslrootcert=` in the console's and
   the migration job's URLs. Without it `verify-full` refuses the database.
-  The console asks for JIT off when it connects (startup option
-  `-c jit=off`): a pooler between it and the database must pass or ignore that
-  option (PgBouncer: `ignore_startup_parameters = options`), or the console
-  stops at start and names it.
+  The console runs with JIT off: it asks for it when it connects (startup
+  option `-c jit=off`), and its role carries it too (`ALTER ROLE
+  fiatless_admin SET jit = off`, in the role set below), because a pooler can
+  drop the option without a word. PgBouncer 1.25.2 in transaction mode ran the
+  console's sessions with JIT on both with `ignore_startup_parameters =
+  options` and with `track_extra_parameters = jit`. A pooler that refuses the
+  option stops the console at start, naming it: once the role carries the
+  setting, let the pooler ignore the option.
   Keep autovacuum on: the write, confirmation and incident paths plan on its
   statistics, so after provisioning thousands of deposit addresses at once run
   `ANALYZE wallets, wallet_meta, deposit_wallets`. PostgreSQL's default lock
@@ -124,7 +128,12 @@ In summary:
   but is guarded to local/demo use. The API connects only as
   `fiatless_runtime`, AdminForth only as `fiatless_admin`, and migrations only
   as `fiatless_schema_owner`; the runtime cannot migrate and the migrator does
-  not serve traffic.
+  not serve traffic. Give `fiatless_admin` JIT off on the role, as the script
+  does: `ALTER ROLE fiatless_admin SET jit = off;` (once, as a role that may
+  alter it; on an existing install too). It applies to sessions that start
+  after it: behind a pooler, close the pooler's open server connections once
+  (PgBouncer: `RECONNECT`), or they keep JIT on until their `server_lifetime`
+  (an hour by default) ends.
 - **A TLS terminator** in front of the two loopback ports.
 - **A wallet seed phrase per network**, through the API environment file like
   every other secret, or a file in its secrets directory that
@@ -155,17 +164,26 @@ cd application/deploy/production
 
 # Run every step from a clean shell: compose takes a variable your shell
 # exports before --env-file, so a leftover FIATLESS_MIGRATIONS_DIR or image
-# variable silently replaces the operator file's value. One way:
-# env -i PATH="$PATH" HOME="$HOME" bash (keep DOCKER_HOST or DOCKER_CONTEXT
-# if you use one).
+# variable silently replaces the operator file's value. One way, which reads
+# no profile and no ~/.bashrc (an interactive bash reads it and brings back
+# what it exports):
+#   env -i PATH="$PATH" HOME="$HOME" bash --noprofile --norc
+# Add NAME="$NAME" before bash for each of DOCKER_HOST, DOCKER_CONTEXT,
+# DOCKER_CONFIG, DOCKER_TLS_VERIFY, DOCKER_CERT_PATH and SSH_AUTH_SOCK you use.
+# In that shell, env | grep -E '^(FIATLESS_|COMPOSE_)' must print nothing.
 
 # 0. The contract must be intact before anything is deployed.
 ../../../scripts/release/verify-production-contract.sh
 
-# 1. Render with the real inputs and read it. This fails loudly on any missing
-#    value; check that the images and the directory mounted at /migrations
-#    are the ones you mean to deploy.
-docker compose --env-file /path/to/operator.env -f compose.yml config
+# 1. Check the render with the real inputs, never printing it whole: a full
+#    render inlines every env_file value, the seed phrases included. The first
+#    command fails loudly on any missing value and prints nothing else; the
+#    other two print only the images and the directory mounted at
+#    /migrations: check they are the ones you mean to deploy.
+docker compose --env-file /path/to/operator.env -f compose.yml config --quiet
+docker compose --env-file /path/to/operator.env -f compose.yml config --images
+docker compose --env-file /path/to/operator.env -f compose.yml config --format json |
+  jq -r '.services.migrate.volumes[].source'
 
 # 2. Prove the migration set matches the images you are about to run, in the
 #    directory step 1 shows mounted at /migrations. The manifest is the same
@@ -396,10 +414,9 @@ an index on the payouts' broadcast attempts without blocking their writes
 (`CREATE INDEX CONCURRENTLY`, one statement outside any transaction). It
 finishes only after every transaction older than it has ended, so a
 long-running transaction holds the job. A job that fails or is stopped while
-it builds leaves the stream at `139` and dirty, and an unusable index of that
-name behind. Drop it as the schema owner:
-`DROP INDEX CONCURRENTLY public.idx_outbound_broadcast_attempts_withdrawal;`
-then set the stream back to `138` (`force 138`) and run the job again.
+it builds leaves the stream at `139` and dirty: repair it as
+[A stopped index build](#a-stopped-index-build) says, for
+`idx_outbound_broadcast_attempts_withdrawal` and `force 138`.
 
 Migration 140 (`140_the_shared_spend_rule_names_the_legacy_evm_networks`)
 replaces `canonical_checkpoint_admits_spend` with the same rule, its EVM arm
@@ -428,9 +445,8 @@ alone, where by network and hash, statistics from a young network read every
 payout of the network for each transaction. It finishes only after every
 transaction older than it has ended, so a long-running transaction holds the
 job. A job that fails or is stopped while it builds leaves the stream at `142`
-and dirty, and an unusable index of that name behind. Drop it as the schema
-owner: `DROP INDEX CONCURRENTLY public.idx_signed_transaction_intents_tx_hash;`
-then set the stream back to `141` (`force 141`) and run the job again.
+and dirty: repair it as [A stopped index build](#a-stopped-index-build) says,
+for `idx_signed_transaction_intents_tx_hash` and `force 141`.
 
 Migration 143 (`143_the_console_and_the_custody_evaluation_read_kept_rows_by_key`)
 sums every wallet's movements per asset and transaction from the history into
@@ -688,6 +704,38 @@ Do one of the following for each named network.
      checkpoint, so silence that alert for the network's `network_id`.
    - A start that runs the family again sets it active again. A dynamic EVM
      network stays retired until you set `is_active` back to `true`.
+
+### A stopped index build
+
+Stopping a `migrate` job while it runs `CREATE INDEX CONCURRENTLY` (migrations
+139 and 142) does not stop the build: the database goes on with it, waiting
+for every transaction older than it, and can then finish it and leave the
+index valid. A `DROP INDEX CONCURRENTLY` waits for those same transactions,
+and for the build. So end them first, with a role that may signal other
+sessions (`pg_signal_backend`, such as your database's administrator; the
+schema owner may signal only its own):
+
+1. List the transactions older than the job, the build itself among them. A
+   dump in progress holds one for as long as it runs:
+
+   ```sql
+   SELECT pid, usename, state, now() - xact_start AS open_for, left(query, 60) AS query
+     FROM pg_stat_activity
+    WHERE datname = current_database() AND xact_start < now() - interval '10 seconds'
+    ORDER BY xact_start;
+   ```
+
+2. End each one that should not be there with `SELECT
+   pg_terminate_backend(<pid>)`, and the build, if it is still listed
+   (`CREATE INDEX CONCURRENTLY ...`), with `SELECT pg_cancel_backend(<pid>)`.
+3. As the schema owner, drop the index whether or not it ended valid:
+   `DROP INDEX CONCURRENTLY IF EXISTS public.<index>;`.
+4. Set the stream back to the version before (`force 138` for 139, `force 141`
+   for 142) as [A refused rollback](#a-refused-rollback) shows, and run the
+   deploy's step 4, the `migrate` job, again. Unlike
+   [a migration that failed halfway](#if-a-migration-failed-halfway), forcing
+   it back is safe here: the job's file holds that one statement, so with its
+   index dropped it applied nothing.
 
 ## Rollback
 

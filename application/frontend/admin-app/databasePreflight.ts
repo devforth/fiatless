@@ -23,7 +23,8 @@ export function describeDatabaseRefusal(error: unknown): string {
   }
   if (/startup parameter/i.test(String(message))) {
     return `${cause}: a pooler before the database refuses the options parameter the console turns JIT off with: ` +
-      "let it pass or ignore it (PgBouncer: ignore_startup_parameters = options), or point DATABASE_URL at PostgreSQL.";
+      "give the role JIT off (ALTER ROLE fiatless_admin SET jit = off), then let the pooler ignore the option " +
+      "(PgBouncer: ignore_startup_parameters = options), or point DATABASE_URL at PostgreSQL.";
   }
   return `${cause}: check DATABASE_URL's host, port and database name, and that the database is up and admits the console.`;
 }
