@@ -90,7 +90,7 @@ func (c *BitcoinClient) Call(method string, params interface{}) (*BitcoinRPCResp
 
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpclient.Do(c.httpClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}

@@ -143,6 +143,11 @@ payment to a customer never matches and would be skipped uncredited.
      -node <node HTTP API>
    ```
 
+   A URL that carries a provider key does not go in `-node`, since every local
+   user can read a command's arguments: leave the flag out and give it in
+   `FIATLESS_TRON_TRACE_NODE_URL`, or in a file named by
+   `FIATLESS_TRON_TRACE_NODE_URL_FILE`.
+
    It asks the node `gettransactionbyid` and `gettransactioninfobyid` with
    `"visible": true`, and `getblockbalance` for the block: the contract's
    fields as java-tron decoded them, the transaction's fee, logs and internal

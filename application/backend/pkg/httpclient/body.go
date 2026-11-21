@@ -23,6 +23,34 @@ func ReadBody(body io.Reader, limit int64) ([]byte, error) {
 	return payload, nil
 }
 
+// Ceiling refuses body by name once more than limit bytes of it are read: a reader that buffers a whole answer
+// (go-ethereum's) is held to limit, counted after the transport inflated it.
+func Ceiling(body io.ReadCloser, limit int64) io.ReadCloser {
+	return &ceilingBody{ReadCloser: body, left: limit, limit: limit}
+}
+
+type ceilingBody struct {
+	io.ReadCloser
+	left, limit int64
+}
+
+func (b *ceilingBody) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		// One byte more tells a body that ends at the limit from one that runs past it.
+		var probe [1]byte
+		if n, err := b.ReadCloser.Read(probe[:]); n == 0 {
+			return 0, err
+		}
+		return 0, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, b.limit)
+	}
+	if int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.left -= int64(n)
+	return n, err
+}
+
 var ErrTooManyRows = errors.New("response lists more rows than were asked for")
 
 // DecodeRows refuses an array past limit before decoding the rest: a large body of empty rows multiplies into

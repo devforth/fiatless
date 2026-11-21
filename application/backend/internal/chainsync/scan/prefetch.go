@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"fiatless/pkg/httpclient"
@@ -133,8 +134,16 @@ func (p *prefetcher) scheduleLocked(ctx context.Context, served uint64) {
 		p.inFlight[position] = result
 		go func(position uint64) {
 			defer cancel()
+			defer close(result.done)
+			// A decoder's panic on a node's answer fails this read, not the process: get reads the block again on
+			// the task's own goroutine, whose recover reports it as the task's error.
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					result.block, result.err = decodedBlock{}, fmt.Errorf("read block %d ahead panicked: %v",
+						position, recovered)
+				}
+			}()
 			result.block, result.err = p.read(fetch, position, prefetchBudget)
-			close(result.done)
 		}(position)
 	}
 }

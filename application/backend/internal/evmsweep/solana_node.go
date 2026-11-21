@@ -129,13 +129,16 @@ func (node *SolanaSweepNode) SPLBalanceAtHead(
 	if balance == nil || balance.Value == nil {
 		return nil, errors.New("Solana node returned no token account balance")
 	}
-	// The raw amount, never UiAmount: a float64 silently rounds a large u64.
-	amount, ok := new(big.Int).SetString(balance.Value.Amount, 10)
+	// The raw amount, never UiAmount: a float64 silently rounds a large u64. Its length first, a u64's 20 digits: a
+	// node's digit string parses in time that grows faster than its length.
+	raw := balance.Value.Amount
+	amount, ok := new(big.Int), len(raw) <= len("18446744073709551615")
+	if ok {
+		_, ok = amount.SetString(raw, 10)
+	}
 	if !ok || amount.Sign() < 0 {
-		return nil, fmt.Errorf(
-			"Solana token account balance %q is not a non-negative integer",
-			balance.Value.Amount,
-		)
+		return nil, fmt.Errorf("Solana token account balance %q (%d bytes) is not a non-negative u64",
+			raw[:min(len(raw), 24)], len(raw))
 	}
 	return amount, nil
 }

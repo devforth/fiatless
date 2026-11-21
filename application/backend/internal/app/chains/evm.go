@@ -1125,6 +1125,10 @@ func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, e
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, fmt.Errorf("canonical EVM chain %d requires an Etherscan API key", chainID)
 	}
+	// The client sends the key in every request's query.
+	if err := nodeTransportGate(c.cfg.Mode, "ETHERSCAN_BASE_URL", baseURL, true); err != nil {
+		return nil, err
+	}
 	if dynamic {
 		transport := httpclient.NewRestrictedTransport(allowPrivate)
 		c.indexerTransports = append(c.indexerTransports, transport)
@@ -1207,7 +1211,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	if err := spec.seed.refusal(c.cfg.Mode); err != nil {
 		return err
 	}
-	if err := evmNodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL); err != nil {
+	if err := nodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL, false); err != nil {
 		return err
 	}
 	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
@@ -1282,21 +1286,30 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	return nil
 }
 
-// Tron's rule (publicEndpoint); names the setting, never the URL, which may carry a provider key.
-func evmNodeTransportGate(mode config.Mode, setting, raw string) error {
+// Mainnet's one rule for every node, index and explorer URL: https, or plain http to a literal loopback or private
+// address (publicEndpoint) with no query, where a provider puts its key; keyInQuery is a client that adds its own
+// there. Names the setting, never the URL.
+func nodeTransportGate(mode config.Mode, setting, raw string, keyInQuery bool) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if mode != config.ModeMainnet || err != nil || parsed.Host == "" || parsed.Scheme == "https" ||
-		!publicEndpoint(parsed.Host) {
+	if mode != config.ModeMainnet || err != nil || parsed.Host == "" || parsed.Scheme == "https" {
 		return nil
 	}
-	next := "set the node's https:// URL and recreate the api with the new environment"
+	next := "set its https:// URL and recreate the api with the new environment"
 	if strings.HasPrefix(setting, "-") {
 		// A door's flag: the command, not the api, takes the new URL.
 		next = "run the command again with an https:// " + setting
 	}
-	return fmt.Errorf("mainnet %s must be an https:// URL: plain http is allowed only to a literal loopback or "+
-		"private address, since over a public network it would carry the provider key in the clear and let any "+
-		"hop alter what is credited; %s", setting, next)
+	// First, since no private address admits it either.
+	if keyInQuery || parsed.RawQuery != "" {
+		return fmt.Errorf("mainnet %s must be an https:// URL: over plain http the key in its query crosses the "+
+			"network in the clear, to a private address too; %s", setting, next)
+	}
+	if publicEndpoint(parsed.Host) {
+		return fmt.Errorf("mainnet %s must be an https:// URL: plain http is allowed only to a literal loopback or "+
+			"private address, since over a public network it would carry the provider key in the clear and let any "+
+			"hop alter what is credited; %s", setting, next)
+	}
+	return nil
 }
 
 func (c *evmChain) ethNetwork() models.EthereumNetwork {
@@ -1406,7 +1419,7 @@ func (c *evmChain) builtinNode(blockchainID uuid.UUID) (string, string, float64,
 // The network's configured node, proven to serve it; also returns the chain ID it serves.
 func (c *evmChain) dialBuiltinNode(ctx context.Context, blockchainID uuid.UUID) (*eth_client.EthereumClient, int64, error) {
 	name, nodeURL, rps, chainID := c.builtinNode(blockchainID)
-	if err := evmNodeTransportGate(c.cfg.Mode, name, nodeURL); err != nil {
+	if err := nodeTransportGate(c.cfg.Mode, name, nodeURL, false); err != nil {
 		return nil, 0, err
 	}
 	node, err := eth_client.NewRestrictedEthereumClient(nodeURL, rps, true)

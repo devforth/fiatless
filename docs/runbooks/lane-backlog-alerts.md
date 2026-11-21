@@ -250,7 +250,7 @@ SELECT task_name, state, consecutive_failures,
    `evm_node_slower_than_run` is a node too slow to read the next block inside
    the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
    `evm_node_history_unavailable`, `evm_node_slower_than_run`,
-   `evm_node_trace_failed`,
+   `evm_node_trace_failed`, `evm_node_response_too_large`,
    `bitcoin_node_response_too_large`, `bitcoin_node_block_unproven`, `solana_node_history_unavailable`,
    `solana_node_response_too_large`, `solana_node_answer_malformed`,
    `solana_node_slower_than_lease`, `solana_node_height_discontinuous`,
@@ -329,7 +329,9 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    next block's trace needs, or its receipts; `'evm_node_slower_than_run'`: it
    cannot read the next block inside the live scanner's 8 s run;
    `'evm_node_trace_failed'`: it served the next block and its receipts, not
-   its trace. The scanner waits on that block and never skips it; see "A
+   its trace; `'evm_node_response_too_large'`: it answered the next block or
+   its receipts with more than 256 MiB, which no block below some 280M gas
+   holds. The scanner waits on that block and never skips it; see "A
    scanner waiting on its node" in
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    its `fiatless reanchor` section when no reachable node serves the gap, and
@@ -359,7 +361,8 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    can hold, on XRPL one transaction listing more affected ledger entries than
    any metadata holds, or on Bitcoin one transaction of more inputs and outputs
    than a block can hold. On Tron it is a block or its transaction info past
-   256 MiB.
+   256 MiB, one listing more entries than its size holds in any valid answer,
+   or a contract larger than the 500 KiB java-tron takes in a transaction.
    Point `BITCOIN_NODE_URL`, `SOLANA_NODE_URL`, `TRON_NODE_ADDRESS` or
    `XRPL_NODE_URL` at another node and recreate the `api` as above; if a
    healthy node answers the same, report it. On XRPL, `'decode_failed'` with
@@ -506,7 +509,12 @@ lane failing with `tron_contract_unreadable` is no dependency fault: follow
 "A Tron contract the scanner cannot read" in
 [halted-chain-recovery.md](halted-chain-recovery.md). A Solana live lane failing
 with `solana_transaction_unreadable` may be one, a node that mangles its
-answers: follow "A Solana transaction the scanner cannot read" there. An EVM
+answers: follow "A Solana transaction the scanner cannot read" there. A live
+lane whose `task_health.last_error` begins `task panic:` met a node answer its
+decoder does not survive; it fails that lane's runs alone, never the process.
+Point the network's node setting at another node and recreate the `api`; if a
+healthy node answers the same, report it with the `task panic recovered` log
+line, which carries the stack. An EVM
 live lane whose `task_health.last_error` begins `the trace of the next block`
 asks for that trace again only after a pause once it failed twice in a row,
 and the runs between record a heartbeat, so its count grows once per try:
@@ -1036,7 +1044,9 @@ valid answer holds is refused (past 256 MiB in an Esplora row, 64 MiB in an
 XRPL transaction or a Bitcoin input or output, 1 MiB in a Solana transaction),
 or an `account_tx` page of more than 1,000 transactions; a Tronscan
 transaction page and a Tron node's block or transaction info are refused past
-256 MiB, far above any answer about standard transactions; a Tronscan or
+256 MiB, far above any answer about standard transactions, and a Tron node's
+also when it lists more entries than its size holds in any valid answer or a
+contract larger than a transaction; a Tronscan or
 Etherscan page is refused when it lists more rows than were asked for. So the
 node, the index or a proxy in front of it is broken:
 point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL`,

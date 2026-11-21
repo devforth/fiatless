@@ -65,7 +65,7 @@ func (p *ChainIDNetworkProvider) GetAvailableChains(ctx context.Context) ([]EVMC
 		return nil, err
 	}
 
-	resp, err := (&http.Client{Transport: httpclient.DefaultTransport}).Do(req)
+	resp, err := httpclient.Do(&http.Client{Transport: httpclient.DefaultTransport}, req)
 	if err != nil {
 		return nil, err
 	}

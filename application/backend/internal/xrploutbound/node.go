@@ -389,7 +389,7 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 		return fmt.Errorf("build XRPL %s request: %w", method, err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, err := n.client.Do(request)
+	response, err := httpclient.Do(n.client, request)
 	if err != nil {
 		return fmt.Errorf("call XRPL %s: %w", method, err)
 	}

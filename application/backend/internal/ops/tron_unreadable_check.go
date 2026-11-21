@@ -30,6 +30,8 @@ const (
 	tronMainnetReference = "0x2b6653dc"
 	// A node's answer past this is refused unread.
 	tronAnswerLimit = 256 << 20
+	// -node's setting, as ArchiveURLSetting is -archive's.
+	TronTraceURLSetting = "FIATLESS_TRON_TRACE_NODE_URL"
 )
 
 var (
@@ -37,10 +39,8 @@ var (
 	ErrTronPassUnproven     = errors.New("the node did not give every answer the proof needs")
 )
 
-// The operator's own node is often private; a redirect into another host is refused, never followed.
-var tronNodeClient = &http.Client{
-	Transport: httpclient.NewRestrictedTransport(true), CheckRedirect: httpclient.RefuseRedirect,
-}
+// The operator's own node is often private; httpclient.Do refuses a redirect into another host.
+var tronNodeClient = &http.Client{Transport: httpclient.NewRestrictedTransport(true)}
 
 type TronUnreadableCheckRequest struct {
 	TxID, BlockHash, NodeURL string
@@ -78,7 +78,8 @@ func CheckTronUnreadable(
 	}
 	node, err := url.Parse(strings.TrimSpace(request.NodeURL))
 	if err != nil || node.Hostname() == "" || (node.Scheme != "https" && node.Scheme != "http") {
-		return result, errors.New("-node must be the http(s) URL of a java-tron node's HTTP API on this network")
+		return result, errors.New("-node, or " + TronTraceURLSetting + " or its _FILE when -node is left out, must be " +
+			"the http(s) URL of a java-tron node's HTTP API on this network")
 	}
 	if db == nil {
 		return result, errors.New("the check requires a database")
@@ -100,10 +101,13 @@ func CheckTronUnreadable(
 	references := make([]string, 0, len(networks))
 	for _, network := range networks {
 		references = append(references, network.Reference)
-		// As every mainnet node: plain http only where no hop can rewrite the answers the proof rests on.
-		if network.Reference == tronMainnetReference && node.Scheme == "http" && publicHost(node.Hostname()) {
-			return result, errors.New("-node on mainnet must be an https:// URL, or plain http to a loopback or " +
-				"private address: over a public network any hop could rewrite the answers this proof rests on")
+		// As every mainnet node: plain http only where no hop can rewrite the answers the proof rests on, and with no
+		// query, where a provider puts its key.
+		if network.Reference == tronMainnetReference && node.Scheme == "http" &&
+			(publicHost(node.Hostname()) || node.RawQuery != "") {
+			return result, errors.New("-node on mainnet must be an https:// URL, or plain http with no query to a " +
+				"loopback or private address: over a public network any hop could rewrite the answers this proof rests " +
+				"on, and a key in a query crosses any network in the clear")
 		}
 	}
 
@@ -235,13 +239,8 @@ func askTronNode(ctx context.Context, node *url.URL, method string, body map[str
 			return nil, err
 		}
 		call.Header.Set("Content-Type", "application/json")
-		response, err := tronNodeClient.Do(call)
+		response, err := httpclient.Do(tronNodeClient, call)
 		if err != nil {
-			// Not the URL: its path or query may carry a provider key.
-			var failed *url.Error
-			if errors.As(err, &failed) {
-				return nil, failed.Err
-			}
 			return nil, err
 		}
 		defer response.Body.Close()
@@ -412,7 +411,7 @@ func runTronUnreadableCheck(ctx context.Context, db *gorm.DB, output io.Writer, 
 		return err
 	}
 	checked, err := CheckTronUnreadable(ctx, db, TronUnreadableCheckRequest{
-		TxID: *txID, BlockHash: *block, NodeURL: *node,
+		TxID: *txID, BlockHash: *block, NodeURL: flagOrSetting(*node, TronTraceURLSetting),
 	})
 	if len(checked.Seen) > 0 {
 		fmt.Fprintf(output, "addresses in the node's answers (%d):\n", len(checked.Seen))

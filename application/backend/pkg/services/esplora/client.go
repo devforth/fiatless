@@ -88,7 +88,7 @@ func (c *Client) ListAddressTransactions(
 	if err != nil {
 		return nil, fmt.Errorf("esplora %s: build request: %w", path, err)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := httpclient.Do(c.http, req)
 	if err != nil {
 		return nil, fmt.Errorf("esplora %s: %w", path, err)
 	}
@@ -141,7 +141,7 @@ func (c *Client) TipHeight(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("esplora tip height: build request: %w", err)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := httpclient.Do(c.http, req)
 	if err != nil {
 		return 0, fmt.Errorf("esplora tip height: %w", err)
 	}

@@ -70,6 +70,8 @@ func (e *restrictedRPCStatusError) HTTPStatusCode() int {
 type restrictedRPCEndpointTransport struct {
 	endpoint *url.URL
 	base     http.RoundTripper
+	// MaxAnswerBytes; a test lowers it.
+	maxAnswer int64
 }
 
 func (t *restrictedRPCEndpointTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -93,8 +95,15 @@ func (t *restrictedRPCEndpointTransport) RoundTrip(req *http.Request) (*http.Res
 		}
 		return nil, &RPCRuntimeTransportError{cause: &restrictedRPCStatusError{statusCode: response.StatusCode}}
 	}
+	if !httpclient.Streamed(req.Context()) {
+		response.Body = httpclient.Ceiling(response.Body, t.maxAnswer)
+	}
 	return response, nil
 }
+
+// go-ethereum holds an answer whole, read before any check. A block's receipts at a 120M gas limit, all of them the
+// cheapest logs, run to some 110 MB; StreamCall's answers (traces) are read a value at a time and never meet this.
+const MaxAnswerBytes = 256 << 20
 
 func (e *RPCTransportError) Error() string { return "ethereum RPC transport initialization failed" }
 func (e *RPCTransportError) Unwrap() error {
@@ -115,8 +124,9 @@ func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) 
 	rateTransport := httpclient.NewRateLimitedTransport(rps, restrictedTransport)
 	httpClient := &http.Client{
 		Transport: &restrictedRPCEndpointTransport{
-			endpoint: parsed,
-			base:     rateTransport,
+			endpoint:  parsed,
+			base:      rateTransport,
+			maxAnswer: MaxAnswerBytes,
 		},
 		CheckRedirect: httpclient.RefuseRedirect,
 	}

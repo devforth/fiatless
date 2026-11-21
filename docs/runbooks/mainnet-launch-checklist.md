@@ -271,9 +271,9 @@ history, which the process reads from Tronscan: set `TRONSCAN_BASE_URL` to
 `https://apilist.tronscanapi.com`, Tronscan's own API, written with no trailing
 slash and no `/api` (the process trims either), or to your own
 Tronscan-compatible endpoint, and `TRONSCAN_API_KEY` to your Tronscan API key.
-On mainnet `TRONSCAN_BASE_URL` must be `https://`, or plain `http://` to a
-literal loopback or private address; anything else leaves Tron out, naming the
-setting, since the key rides on every request. While Tronscan fails, Tron
+On mainnet `TRONSCAN_BASE_URL` must be `https://`, or plain `http://` with no
+query to a literal loopback or private address; anything else leaves Tron out,
+naming the setting, since the key rides on every request. While Tronscan fails, Tron
 deposits are credited but not swept and `/readyz` stays `ready`: an outage
 clears by itself, so it fails no task cycle. The `api` logs each failed read
 as a `WARN` line, `history backfill retry scheduled, spending no attempt`,
@@ -309,10 +309,14 @@ each one. Replace every placeholder the pilot uses (`DATABASE_HOST`,
 `ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`)
 and empty the rest: `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`,
 `SOLANA_NODE_URL` and `XRPL_NODE_URL`, whose networks the pilot leaves unset,
-and `ETHERSCAN_BASE_URL`, which `node_state` never reads. Ethereum and BSC node
-URLs are `https://`: mainnet leaves out a network whose node URL is plain
-`http://` to anything but a literal loopback or private address, naming the
-setting.
+and `ETHERSCAN_BASE_URL`, which `node_state` never reads. Node, index and
+explorer URLs are `https://`: mainnet leaves out a network whose node, index or
+explorer URL is plain `http://` to anything but a literal loopback or private
+address (a host name, a compose service name included, is not one), or plain
+`http://` with a query, naming the setting; and
+`ETHERSCAN_BASE_URL`, whose key rides in every request's query, is `https://`
+alone. No client follows a redirect, so set the URL the server answers at
+itself: one that redirects fails each call with `refused redirect`.
 
 ## 4. Deploy, bind each treasury, recreate the api
 

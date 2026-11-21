@@ -238,11 +238,11 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 			"Esplora-compatible endpoint you run over your own node, then recreate the api with the new environment")
 	}
 	if strings.TrimSpace(c.cfg.HistoryIndexURL) != "" {
-		if err := nodeURLGate("BITCOIN_HISTORY_INDEX_URL", c.cfg.HistoryIndexURL); err != nil {
+		if err := nodeURLGate(c.cfg.Mode, "BITCOIN_HISTORY_INDEX_URL", c.cfg.HistoryIndexURL); err != nil {
 			return err
 		}
 	}
-	if err := nodeURLGate("BITCOIN_NODE_URL", c.cfg.NodeUrl); err != nil {
+	if err := nodeURLGate(c.cfg.Mode, "BITCOIN_NODE_URL", c.cfg.NodeUrl); err != nil {
 		return err
 	}
 	node, err := bitcoinsync.NewNodeClient(bitcoinsync.NodeConfig{

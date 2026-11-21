@@ -11,6 +11,7 @@ import (
 	"math"
 	"math/big"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,7 +47,8 @@ type ReanchorNodeOpener func(ctx context.Context, blockchainID uuid.UUID, archiv
 var ReanchorNodes ReanchorNodeOpener
 
 // The reasons a live EVM scanner records for a block its node no longer keeps.
-var retentionReasons = []string{chainevm.NodeStateUnavailable, chainevm.NodeHistoryUnavailable}
+var retentionReasons = []string{chainevm.NodeStateUnavailable, chainevm.NodeHistoryUnavailable,
+	chainevm.NodeResponseTooLarge}
 
 const (
 	DefaultReanchorLogSpan = 1000
@@ -691,7 +693,8 @@ func truncate(text string, limit int) string {
 func endpointHost(raw string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return "", errors.New("-archive must be the http(s) URL of an archive node of this network")
+		return "", errors.New("-archive, or " + ArchiveURLSetting + " or its _FILE when -archive is left out, must be " +
+			"the http(s) URL of an archive node of this network")
 	}
 	return parsed.Hostname(), nil
 }
@@ -702,6 +705,17 @@ func addressDigest(addresses []common.Address) string {
 		digest.Write(address.Bytes())
 	}
 	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// The process list shows every argument to every local user: a door's node URL, whose path or query may carry a
+// provider key, may come from a setting (or NAME_FILE, read at startup) instead of its flag.
+const ArchiveURLSetting = "FIATLESS_ARCHIVE_URL"
+
+func flagOrSetting(flagValue, setting string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return strings.TrimSpace(os.Getenv(setting))
 }
 
 func runReanchor(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
@@ -716,6 +730,7 @@ func runReanchor(ctx context.Context, db *gorm.DB, output io.Writer, args []stri
 	if err := set.Parse(args); err != nil {
 		return err
 	}
+	*archive = flagOrSetting(*archive, ArchiveURLSetting)
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
 		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)

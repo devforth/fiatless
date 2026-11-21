@@ -251,8 +251,9 @@ Operator actions (each records an audit_events row):
   reanchor     Move an EVM live scanner (Ethereum, BSC or a network added
                from the console) that waits on a block its node no longer
                keeps (evm_node_state_unavailable or
-               evm_node_history_unavailable) to a finalized block, skipping the
-               blocks between. Refused unless the archive endpoint proves that
+               evm_node_history_unavailable), or answers past the client's
+               ceiling (evm_node_response_too_large), to a finalized block,
+               skipping the blocks between. Refused unless the archive endpoint proves that
                nothing of this deployment moved in them: every tracked address
                has the same native balance, nonce and token balances at both
                ends, and no listed token's transfer touches one. Nothing in the
@@ -263,7 +264,9 @@ Operator actions (each records an audit_events row):
                                     the newest, so it still keeps the next
                -archive <url>       an archive node of the network, not its
                                     configured node: state at any block,
-                                    eth_getLogs over the gap
+                                    eth_getLogs over the gap; left out, from
+                                    FIATLESS_ARCHIVE_URL or its _FILE, so a
+                                    key in it stays out of the process list
                -log-span <blocks>   blocks per eth_getLogs call (1000)
                -operator <name>     who is accountable
                -reason <text>       why the gap may be skipped
@@ -286,7 +289,9 @@ Operator actions (each records an audit_events row):
                                     none when each traces alone
                -archive <url>       an archive node of the network, not its
                                     configured node, that answers
-                                    debug_traceTransaction with prestateTracer
+                                    debug_traceTransaction with prestateTracer;
+                                    left out, from FIATLESS_ARCHIVE_URL or its
+                                    _FILE
                -uncredited <wei>    what a refusal named them paying tracked
                                     addresses, left uncredited
                -operator <name>     who is accountable
@@ -308,6 +313,9 @@ Operator actions (each records an audit_events row):
                                     storage.balance.history.lookup was true
                                     when it processed the block; https on
                                     mainnet unless the address is private
+                                    and the URL has no query; left out,
+                                    from FIATLESS_TRON_TRACE_NODE_URL
+                                    or its _FILE
 
 Recovery after a point-in-time restore. A restore forgets the payouts sent and
 the deposit addresses handed out after its point; the chain does not.

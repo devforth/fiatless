@@ -192,7 +192,7 @@ func (c *Client) get(ctx context.Context, action string, q url.Values) ([]byte, 
 	if err != nil {
 		return nil, redactedTransportError(action, "build request", err)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := httpclient.Do(c.http, req)
 	if err != nil {
 		return nil, redactedTransportError(action, "transport request", err)
 	}

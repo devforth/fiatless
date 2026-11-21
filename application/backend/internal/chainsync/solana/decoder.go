@@ -529,6 +529,10 @@ func parseAtomic(field, value string) (*big.Int, error) {
 	if len(trimmed) > 1 && strings.HasPrefix(trimmed, "0") {
 		return nil, observationError(field + " must not have leading zeros")
 	}
+	// Before parsing, which grows faster than the digits: a token amount is a u64, 20 digits at most.
+	if len(trimmed) > len("18446744073709551615") {
+		return nil, observationError(field + " is longer than a u64")
+	}
 	parsed, ok := new(big.Int).SetString(trimmed, 10)
 	if !ok {
 		return nil, observationError(field + " is not a base-10 integer")

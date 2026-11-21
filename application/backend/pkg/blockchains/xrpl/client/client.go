@@ -28,7 +28,7 @@ func (plaintextNodeWarning) Write(p []byte) (int, error) {
 
 func NewXRPLClient(cfg *xrpl_rpc.Config, rps float64) *XRPLClient {
 	xrpl_rpc.SetLogger(log.New(plaintextNodeWarning{}, "", 0))
-	rlClient := &http.Client{Transport: httpclient.NewRateLimitedTransport(rps, nil)}
+	rlClient := &http.Client{Transport: httpclient.NewRateLimitedTransport(rps, nil), CheckRedirect: httpclient.RefuseRedirect}
 
 	// NewClientConfig fills the fee and retry defaults Autofill relies on; a literal Config leaves them zero.
 	rpcCfg, err := xrpl_rpc.NewClientConfig(cfg.URL, xrpl_rpc.WithHTTPClient(rlClient))

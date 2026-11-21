@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,8 +35,9 @@ func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 
 func newRPC(endpoint string, requestsPerSecond float64, maximumBytes int64) *solana_rpc.Client {
 	httpClient := &http.Client{
-		Timeout:   requestTimeout,
-		Transport: &boundedTransport{next: httpclient.DefaultTransport, maximumBytes: maximumBytes},
+		Timeout:       requestTimeout,
+		Transport:     &boundedTransport{next: httpclient.DefaultTransport, maximumBytes: maximumBytes},
+		CheckRedirect: httpclient.RefuseRedirect,
 	}
 	client := jsonrpc.NewClientWithOpts(endpoint, &jsonrpc.RPCClientOpts{HTTPClient: httpClient})
 	guarded := &guardedRPC{client: client}
@@ -144,8 +144,6 @@ func retryAfter(value string, now time.Time) time.Duration {
 	return 0
 }
 
-var endpointPattern = regexp.MustCompile(`https?://[^\s"'()]+`)
-
 // solana-go's RPCError.Error() is spew.Sdump; lazy, so two joined refusals stay two matches.
 var dumpPattern = regexp.MustCompile(`(?s)\(\*jsonrpc\.RPCError\)\(0x[0-9a-f]+\)\(\{(.*?)\n\}\)\n?`)
 
@@ -188,14 +186,7 @@ func redact(err error) error {
 		return nil
 	}
 	text := err.Error()
-	redacted := compactDumps(text)
-	redacted = endpointPattern.ReplaceAllStringFunc(redacted, func(raw string) string {
-		parsed, parseErr := url.Parse(raw)
-		if parseErr != nil || parsed.Host == "" {
-			return "<endpoint>"
-		}
-		return parsed.Scheme + "://" + parsed.Host
-	})
+	redacted := httpclient.RedactURLs(compactDumps(text))
 	if redacted == text {
 		return err
 	}

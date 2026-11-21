@@ -140,10 +140,13 @@ func TestMainnetTronscanMustBeHTTPSUnlessLocal(t *testing.T) {
 	for _, refused := range []string{
 		"http://apilist.tronscanapi.com", "http://203.0.113.7:9000", "http://tronscan.internal",
 		"apilist.tronscanapi.com", "ftp://127.0.0.1/", "https://",
+		// The one rule for every node, index and explorer URL: no key in a query over plain http.
+		"http://10.0.3.9/?apikey=query-secret",
 	} {
 		err := tronscanTransportGate(config.ModeMainnet, refused)
 		if err == nil || !strings.Contains(err.Error(), "mainnet TRONSCAN_BASE_URL must be an https:// URL") ||
-			!strings.Contains(err.Error(), "recreate the api with the new environment") {
+			!strings.Contains(err.Error(), "recreate the api with the new environment") ||
+			strings.Contains(err.Error(), "query-secret") {
 			t.Fatalf("mainnet TRONSCAN_BASE_URL=%s gave %v, want a refusal naming the setting", refused, err)
 		}
 	}

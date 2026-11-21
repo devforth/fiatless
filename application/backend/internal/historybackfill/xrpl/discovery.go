@@ -189,7 +189,7 @@ func (d *NodeDiscovery) call(
 	// No transparent gzip: the value ceiling counts what crossed the wire, not what a few bytes inflate to.
 	request.Header.Set("Accept-Encoding", "identity")
 
-	response, err := d.client.Do(request)
+	response, err := httpclient.Do(d.client, request)
 	if err != nil {
 		return fmt.Errorf("call XRPL %s: %w", method, err)
 	}

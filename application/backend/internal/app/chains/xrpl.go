@@ -386,7 +386,7 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 
 	// Before the client: xrpl-go logs a plaintext endpoint as given.
 	if c.cfg.NodeUrl != "" {
-		if err := nodeURLGate("XRPL_NODE_URL", c.cfg.NodeUrl); err != nil {
+		if err := nodeURLGate(c.cfg.Mode, "XRPL_NODE_URL", c.cfg.NodeUrl); err != nil {
 			return false, err
 		}
 	}

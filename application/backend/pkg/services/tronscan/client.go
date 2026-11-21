@@ -380,7 +380,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 	if c.apiKey != "" {
 		req.Header.Set(apiKeyHeader, c.apiKey)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := httpclient.Do(c.http, req)
 	if err != nil {
 		return fmt.Errorf("tronscan %s: %w", path, err)
 	}

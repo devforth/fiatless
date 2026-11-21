@@ -987,14 +987,23 @@ steps 2 and 3 with a node that answers one.
 `evm_node_trace_failed` is a node that served the block and its receipts but
 not its trace: see "A block its node cannot trace" below.
 
+`evm_node_response_too_large` is the same wait for a node that answered the
+block or its receipts with more than 256 MiB, counted after the transport
+inflated a compressed answer: go-ethereum holds an answer whole, so the client
+stops reading there. No block of a network below about 280M gas a block answers
+that much, so the node or a proxy in front of it is likely broken: take steps 2
+and 3 with another node. If a healthy node answers the same, the network's
+blocks outgrow this release: `fiatless reanchor` (below) moves the scanner past
+them once an archive proves that nothing of this deployment moved in them.
+
 ### A gap no node you can reach serves: `fiatless reanchor`
 
 When no node you can point the network at serves the blocks the scanner waits
 on, `fiatless reanchor` moves an EVM scanner (Ethereum, BSC or a dynamic
-network, section 2A) waiting as `evm_node_state_unavailable` or
-`evm_node_history_unavailable` to a finalized block, and skips the blocks
-between. It writes nothing unless an archive node proves that nothing of this
-deployment moved in them:
+network, section 2A) waiting as `evm_node_state_unavailable`,
+`evm_node_history_unavailable` or `evm_node_response_too_large` to a finalized
+block, and skips the blocks between. It writes nothing unless an archive node
+proves that nothing of this deployment moved in them:
 
 - the archive answers with the same chain: the scanner's last block and the
   anchor have the hashes the database and the configured node give them;
@@ -1017,6 +1026,13 @@ fiatless reanchor -chain <blockchain UUID> -anchor <finalized block> \
   -archive https://<archive node> -log-span <the provider's eth_getLogs range> \
   -operator <you> -reason "<what wedged it, and why the gap may be skipped>"
 ```
+
+Every local user can read a command's arguments in the process list, so an
+archive URL that carries a provider key does not go in `-archive`: leave the
+flag out and give the URL in `FIATLESS_ARCHIVE_URL`, or in a file in the api's
+secrets directory named by `FIATLESS_ARCHIVE_URL_FILE`
+(`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps -e FIATLESS_ARCHIVE_URL_FILE=/run/secrets/fiatless_api/<file holding the archive URL> api reanchor ...`).
+`evm-untraceable-pass` reads its `-archive` the same way.
 
 The proof reads the archive one call at a time (at most 10 a second):
 `addresses x 2 x (2 + tokens)` state reads and

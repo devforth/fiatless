@@ -40,6 +40,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 
 	// Spelled out: the runbook and an operator's alert rules match these names.
 	for _, reason := range []string{
+		"evm_node_response_too_large",
 		"evm_node_state_unavailable", "evm_node_no_trace_method", "evm_node_trace_refused", "evm_node_slower_than_run",
 		"evm_node_history_unavailable", "evm_node_trace_failed", "bitcoin_node_response_too_large",
 		"solana_node_history_unavailable",

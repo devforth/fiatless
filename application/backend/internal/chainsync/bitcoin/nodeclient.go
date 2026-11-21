@@ -225,7 +225,7 @@ func (c *NodeClient) post(ctx context.Context, method string, params ...any) (*h
 	if c.username != "" || c.password != "" {
 		request.SetBasicAuth(c.username, c.password)
 	}
-	response, err := c.http.Do(request)
+	response, err := httpclient.Do(c.http, request)
 	if err != nil {
 		return nil, fmt.Errorf("call %s: %w", method, err)
 	}

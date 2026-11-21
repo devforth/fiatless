@@ -90,7 +90,7 @@ func ReanchorNodes(cfg *config.Config, db *gorm.DB) func(context.Context, uuid.U
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := evmNodeTransportGate(cfg.Mode, "-archive", archiveURL); err != nil {
+		if err := nodeTransportGate(cfg.Mode, "-archive or FIATLESS_ARCHIVE_URL", archiveURL, false); err != nil {
 			configured.Close()
 			return nil, nil, err
 		}

@@ -134,7 +134,7 @@ func TestReanchorNodesRefuseWhatTheScannerWouldNotRead(t *testing.T) {
 		t.Setenv("ETHEREUM_NODE_URL", testutil.NewFakeEVMChain(t, 1, 5).PrunedURL())
 		_, _, err := ReanchorNodes(&config.Config{Mode: config.ModeMainnet}, nil)(context.Background(),
 			constants.GetEthereumBlockchainID(models.EthereumMainnet), "http://archive.example.com/v1/key")
-		if err == nil || !strings.Contains(err.Error(), "mainnet -archive must be an https:// URL") ||
+		if err == nil || !strings.Contains(err.Error(), "mainnet -archive or FIATLESS_ARCHIVE_URL must be an https:// URL") ||
 			strings.Contains(err.Error(), "/v1/key") {
 			t.Fatalf("error = %v, want plain http refused without the URL", err)
 		}

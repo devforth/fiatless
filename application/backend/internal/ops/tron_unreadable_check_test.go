@@ -81,6 +81,8 @@ type fakeTronHTTP struct {
 	answers map[string]map[string]string // method -> transaction id or block hash -> answer
 	mu      sync.Mutex
 	asked   []string
+	// Mainnet refuses a query over plain http, so its key rides in the path alone.
+	pathKeyOnly bool
 }
 
 func (f *fakeTronHTTP) serve(t *testing.T) string {
@@ -92,7 +94,7 @@ func (f *fakeTronHTTP) serve(t *testing.T) string {
 		_ = decoder.Decode(&body)
 		// A provider's key rides in the path or the query and must reach it.
 		method, keyed := strings.CutPrefix(r.URL.Path, "/secret-key-path/wallet/")
-		if !keyed || r.URL.Query().Get("apikey") != "secret-key-query" {
+		if !keyed || (!f.pathKeyOnly && r.URL.Query().Get("apikey") != "secret-key-query") {
 			http.Error(w, "no key", http.StatusForbidden)
 			return
 		}
@@ -118,6 +120,9 @@ func (f *fakeTronHTTP) serve(t *testing.T) string {
 		}
 	}))
 	t.Cleanup(server.Close)
+	if f.pathKeyOnly {
+		return server.URL + "/secret-key-path"
+	}
 	// A path and a query, as a provider key would ride: never printed.
 	return server.URL + "/secret-key-path?apikey=secret-key-query"
 }
@@ -293,6 +298,7 @@ func TestTheUnreadableCheckReadsMainnetOnlyOverTLSOrAPrivateNetwork(t *testing.T
 		gated           bool
 	}{
 		"mainnet over plain http to a public address": {"0x2b6653dc", "http://203.0.113.10:8090", true},
+		"mainnet over plain http with a query":        {"0x2b6653dc", "http://10.0.3.9:8090/?apikey=k", true},
 		"mainnet over https":                          {"0x2b6653dc", "https://tron-node.invalid", false},
 		"Nile over plain http":                        {"0xcd8690dc", "http://tron-node.invalid:8090", false},
 	} {
@@ -402,7 +408,7 @@ func TestTheUnreadableCheckRefusesWithoutEveryAnswer(t *testing.T) {
 	}{
 		// round 22b: api.trongrid.io answered no getblockbalance for any block probed.
 		"mainnet TronGrid keeps no balance trace": {func(node *fakeTronHTTP) {
-			node.genesis = mainnetGenesisID
+			node.genesis, node.pathKeyOnly = mainnetGenesisID, true
 			node.answers = map[string]map[string]string{
 				"gettransactionbyid":     {mainnetUSDT: recorded(t, "mainnet-2404b5f4-gettransactionbyid.json")},
 				"gettransactioninfobyid": {mainnetUSDT: recorded(t, "mainnet-2404b5f4-gettransactioninfobyid.json")},

@@ -365,6 +365,7 @@ func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args
 	if err := set.Parse(args); err != nil {
 		return err
 	}
+	*archive = flagOrSetting(*archive, ArchiveURLSetting)
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
 		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)

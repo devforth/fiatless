@@ -271,7 +271,7 @@ func (s *Source) post(ctx context.Context, method string, params map[string]any)
 	// No transparent gzip: the ceilings count what crossed the wire, not what a few bytes inflate to.
 	request.Header.Set("Accept-Encoding", "identity")
 
-	response, err := s.client.Do(request)
+	response, err := httpclient.Do(s.client, request)
 	if err != nil {
 		return nil, fmt.Errorf("read XRPL %s: %w", method, err)
 	}

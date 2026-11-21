@@ -27,6 +27,12 @@ func Unbudgeted(ctx context.Context) context.Context {
 	return context.WithValue(ctx, readBudgetKey{}, (*ReadBudget)(nil))
 }
 
+// Streamed reports a call Unbudgeted marked: its answer is read a value at a time, so no whole-answer limit applies.
+func Streamed(ctx context.Context) bool {
+	budget, marked := ctx.Value(readBudgetKey{}).(*ReadBudget)
+	return marked && budget == nil
+}
+
 // ReadBudgetOf is ctx's budget, or nil when its reads are not counted.
 func ReadBudgetOf(ctx context.Context) *ReadBudget {
 	budget, _ := ctx.Value(readBudgetKey{}).(*ReadBudget)

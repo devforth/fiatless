@@ -70,7 +70,7 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		return requireCanonical(
 			"Solana", c.cfg.Canonical.Enabled, "SOLANA_CANONICAL_ENABLED")
 	}
-	if err := nodeURLGate("SOLANA_NODE_URL", c.nodeURL()); err != nil {
+	if err := nodeURLGate(c.cfg.Mode, "SOLANA_NODE_URL", c.nodeURL()); err != nil {
 		return err
 	}
 	config := c.cfg.Canonical
@@ -463,6 +463,9 @@ func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 }
 
 func (c *solanaChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta.Describer, func(), error) {
+	if err := nodeURLGate(c.cfg.Mode, "SOLANA_NODE_URL", c.nodeURL()); err != nil {
+		return nil, nil, err
+	}
 	node := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
 	if err := solanaruntime.VerifyGenesis(ctx, node, c.canonicalReference()); err != nil {
 		return nil, nil, fmt.Errorf("verify the Solana node at SOLANA_NODE_URL: %w", err)

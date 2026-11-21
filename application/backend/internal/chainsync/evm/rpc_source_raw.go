@@ -1,6 +1,7 @@
 package evm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/pkg/httpclient"
 )
 
 // A wider fan-out trips hosted rate limits sooner than it saves time.
@@ -26,10 +28,16 @@ const receiptWorkers = 8
 // geth's core/history.PrunedHistoryError: the node expired that block's body or receipts.
 const prunedHistoryCode = 4444
 
+// A block or its receipts answered past the client's ceiling, more than such an answer holds below some 280M gas.
+const NodeResponseTooLarge = "evm_node_response_too_large"
+
 func namedHistoryError(err error) error {
 	var rpcErr gethrpc.Error
 	if errors.As(err, &rpcErr) && rpcErr.ErrorCode() == prunedHistoryCode {
 		return &scan.ReadFailure{Reason: NodeHistoryUnavailable, Err: err}
+	}
+	if errors.Is(err, httpclient.ErrResponseTooLarge) {
+		return &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: err}
 	}
 	return err
 }
@@ -48,6 +56,33 @@ type rpcTransaction struct {
 	BlockHash        *common.Hash    `json:"blockHash"`
 	BlockNumber      *hexutil.Big    `json:"blockNumber"`
 	TransactionIndex *hexutil.Uint64 `json:"transactionIndex"`
+}
+
+// Decoded one at a time, each refused at once without the hash every transaction has: a node's list of empty
+// entries would otherwise decode whole first, some 140 times its size.
+type rpcTransactions []rpcTransaction
+
+func (list *rpcTransactions) UnmarshalJSON(data []byte) error {
+	// A repeated key keeps its last list, as a plain slice would.
+	*list = nil
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token == nil {
+		return err
+	} else if token != json.Delim('[') {
+		return fmt.Errorf("transactions is %v, not an array", token)
+	}
+	for decoder.More() {
+		var transaction rpcTransaction
+		if err := decoder.Decode(&transaction); err != nil {
+			return err
+		}
+		if transaction.Hash == (common.Hash{}) {
+			return fmt.Errorf("transaction %d: zero transaction hash", len(*list))
+		}
+		*list = append(*list, transaction)
+	}
+	_, err := decoder.Token()
+	return err
 }
 
 func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) (nodeTransaction, error) {
@@ -127,8 +162,8 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 		return blockRead{}, fmt.Errorf("decode block header: %w", err)
 	}
 	var body struct {
-		Hash         common.Hash      `json:"hash"`
-		Transactions []rpcTransaction `json:"transactions"`
+		Hash         common.Hash     `json:"hash"`
+		Transactions rpcTransactions `json:"transactions"`
 	}
 	if err := json.Unmarshal(payload, &body); err != nil {
 		return blockRead{}, fmt.Errorf("decode block transactions: %w", err)
@@ -216,6 +251,18 @@ func (s *RPCSource) readBlockReceipts(
 	return receipts, rollup, nil
 }
 
+// A worker goroutine is past the task's recover: a panic reading the node's answer fails this read, not the process.
+func (s *RPCSource) recoveredReceipt(
+	ctx context.Context, hash common.Hash,
+) (receipt *types.Receipt, fields rollupReceiptFields, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			receipt, fields, err = nil, rollupReceiptFields{}, fmt.Errorf("read receipt %s panicked: %v", hash.Hex(), recovered)
+		}
+	}()
+	return s.transactionReceipt(ctx, hash)
+}
+
 // Raw when the node speaks it, so an OP-stack receipt keeps its l1Fee.
 func (s *RPCSource) transactionReceipt(
 	ctx context.Context, hash common.Hash,
@@ -285,7 +332,7 @@ func (s *RPCSource) receiptsOneByOne(
 		go func(index int) {
 			defer group.Done()
 			defer func() { <-slots }()
-			receipt, fields, err := s.transactionReceipt(workCtx, transactions[index].Hash)
+			receipt, fields, err := s.recoveredReceipt(workCtx, transactions[index].Hash)
 			if err != nil {
 				mu.Lock()
 				if firstErr == nil {

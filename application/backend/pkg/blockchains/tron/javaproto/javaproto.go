@@ -14,6 +14,12 @@ import (
 // protobuf-java refuses the bytes as well, so no transaction java-tron executed carries them.
 var ErrRefused = errors.New("protobuf-java refuses this encoding")
 
+// java-tron refuses a transaction past 500 KiB (TRANSACTION_MAX_BYTE_SIZE), and a body of empty entries decodes to
+// some 40 times its size: a larger one is a node's, refused before it decodes.
+const maxBodyBytes = 500 << 10
+
+var ErrBodyTooLarge = errors.New("the contract body is larger than any transaction java-tron takes (500 KiB)")
+
 // CodedInputStream's default; nested messages and unknown groups both count against it.
 const recursionLimit = 100
 
@@ -22,8 +28,12 @@ var (
 	errRecursion = errors.New("too many levels of nesting")
 )
 
-// Unmarshal decodes b into m as protobuf-java would, and returns ErrRefused where java refuses.
+// Unmarshal decodes b into m as protobuf-java would, and returns ErrRefused where java refuses, ErrBodyTooLarge past
+// a transaction's size.
 func Unmarshal(b []byte, m proto.Message) error {
+	if len(b) > maxBodyBytes {
+		return fmt.Errorf("%w: %d bytes", ErrBodyTooLarge, len(b))
+	}
 	canonical, err := message(b, m.ProtoReflect().Descriptor(), 0)
 	if err == nil {
 		err = proto.Unmarshal(canonical, m)

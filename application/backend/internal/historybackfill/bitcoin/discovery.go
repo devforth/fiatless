@@ -100,7 +100,7 @@ func (d *EsploraDiscovery) addressStats(ctx context.Context, address string) (ad
 	if err != nil {
 		return addressStats{}, fmt.Errorf("esplora address stats: build request: %w", err)
 	}
-	response, err := d.http.Do(request)
+	response, err := httpclient.Do(d.http, request)
 	if err != nil {
 		return addressStats{}, fmt.Errorf("esplora address stats: %w", err)
 	}
@@ -169,7 +169,7 @@ func (d *EsploraDiscovery) BlockHashAt(ctx context.Context, height int64) (strin
 	if err != nil {
 		return "", fmt.Errorf("esplora block hash: build request: %w", err)
 	}
-	response, err := d.http.Do(request)
+	response, err := httpclient.Do(d.http, request)
 	if err != nil {
 		return "", fmt.Errorf("esplora block hash: %w", err)
 	}

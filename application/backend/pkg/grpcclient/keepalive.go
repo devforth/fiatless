@@ -37,7 +37,7 @@ type channel struct {
 type connAddress struct{}
 
 func NewClient(target string, options ...grpc.DialOption) (*Conn, error) {
-	c := &Conn{target: target, options: append([]grpc.DialOption{keepaliveParams, maxResponse}, options...)}
+	c := &Conn{target: target, options: append([]grpc.DialOption{keepaliveParams, maxResponse, maxHeaders}, options...)}
 	current, err := c.open()
 	if err != nil {
 		return nil, err

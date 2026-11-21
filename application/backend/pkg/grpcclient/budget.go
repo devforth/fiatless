@@ -23,7 +23,7 @@ func budgeted(
 		return invoke(opts)
 	}
 	err := invoke(append(opts, grpc.MaxCallRecvMsgSize(int(left))))
-	if ResponseTooLarge(err) {
+	if pastReceiveLimit(err) {
 		// Not the client's ceiling: the answer may be valid, and the caller reads it without a budget.
 		return fmt.Errorf("%w: the answer passed the %d bytes left", httpclient.ErrOverReadBudget, left)
 	}

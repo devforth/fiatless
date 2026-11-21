@@ -52,7 +52,7 @@ func TestABlockPastTheReceiveLimitIsANamedWait(t *testing.T) {
 		_, err = source.Block(context.Background(), 8)
 		var named *scan.ReadFailure
 		if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge ||
-			!strings.Contains(err.Error(), "TRON_NODE_ADDRESS") || !strings.Contains(err.Error(), "256 MiB") {
+			!strings.Contains(err.Error(), "TRON_NODE_ADDRESS") || !strings.Contains(err.Error(), "larger than max") {
 			t.Fatalf("%s past the receive limit = %v, want the named wait and its next step", name, err)
 		}
 	}

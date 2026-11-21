@@ -786,12 +786,12 @@ func tronKeyHeaderGate(header string) error {
 		"new environment")
 }
 
-// The EVM node rule: Tronscan receives TRONSCAN_API_KEY with every request. Names the setting, never the URL.
+// The node rule: Tronscan receives TRONSCAN_API_KEY with every request. Names the setting, never the URL.
 func tronscanTransportGate(mode config.Mode, raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if mode != config.ModeMainnet || (err == nil && parsed.Host != "" &&
-		(parsed.Scheme == "https" || (parsed.Scheme == "http" && !publicEndpoint(parsed.Host)))) {
-		return nil
+		(parsed.Scheme == "https" || parsed.Scheme == "http")) {
+		return nodeTransportGate(mode, "TRONSCAN_BASE_URL", raw, false)
 	}
 	return errors.New("mainnet TRONSCAN_BASE_URL must be an https:// URL: plain http is allowed only to a literal " +
 		"loopback or private address, since over a public network it would carry TRONSCAN_API_KEY in the clear and " +
@@ -811,10 +811,11 @@ func withoutUserInfo(err error, address string) error {
 }
 
 // net/http quotes a value that is no URL in its error, and a key may be pasted here by mistake: refused by name.
-func nodeURLGate(setting, raw string) error {
+// Then mainnet's transport rule.
+func nodeURLGate(mode config.Mode, setting, raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err == nil && parsed.Host != "" && (parsed.Scheme == "https" || parsed.Scheme == "http") {
-		return nil
+		return nodeTransportGate(mode, setting, raw, false)
 	}
 	return fmt.Errorf("%s is not an http:// or https:// URL with a host: set the node's URL and recreate the api with "+
 		"the new environment", setting)

@@ -35,13 +35,13 @@ const ContractUnreadable = "tron_contract_unreadable"
 const NodeResponseTooLarge = "tron_node_response_too_large"
 
 func namedIfTooLarge(err error) error {
-	if !grpcclient.ResponseTooLarge(err) {
+	if !grpcclient.ResponseTooLarge(err) && !errors.Is(err, javaproto.ErrBodyTooLarge) {
 		return err
 	}
 	return &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: fmt.Errorf(
-		"%w: more than %d MiB, more than any Tron block and its transaction info have held, so the node or a proxy "+
-			"in front of it is likely broken; point TRON_NODE_ADDRESS at another node, and report it if a healthy "+
-			"node answers the same", err, grpcclient.MaxResponseBytes>>20)}
+		"%w: no Tron block, transaction or transaction info has held that much, so the node or a proxy in front of "+
+			"it is likely broken; point TRON_NODE_ADDRESS at another node, and report it if a healthy node answers "+
+			"the same", err)}
 }
 
 type RPCSource struct {
@@ -157,7 +157,7 @@ func (s *RPCSource) Block(
 				Err: fmt.Errorf("Tron block %d %s: %w", header.Position, header.Hash, err)}
 		}
 		if err != nil {
-			return scan.BlockEnvelope[Observation]{}, err
+			return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(err)
 		}
 		if include {
 			envelope.Observations = append(envelope.Observations, observation)
