@@ -122,8 +122,9 @@ type readinessProbe struct {
 
 // Bitcoin's, Solana's, Tron's and XRPL's node waits, told in lane-backlog-alerts.md rather than the EVM runbook.
 var scannerBehindHeadWaits = []string{
-	chainbitcoin.NodeResponseTooLarge, chainsolana.NodeHistoryUnavailable, chainsolana.NodeResponseTooLarge,
-	chainsolana.NodeAnswerMalformed, chainsolana.NodeSlowerThanLease, chainsolana.NodeHeightDiscontinuous,
+	chainbitcoin.NodeResponseTooLarge, chainbitcoin.NodeBlockUnproven, chainsolana.NodeHistoryUnavailable,
+	chainsolana.NodeResponseTooLarge, chainsolana.NodeAnswerMalformed, chainsolana.NodeSlowerThanLease,
+	chainsolana.NodeHeightDiscontinuous,
 	chaintron.NodeResponseTooLarge, chainxrpl.NodeResponseTooLarge,
 }
 
