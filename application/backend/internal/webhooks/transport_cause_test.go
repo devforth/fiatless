@@ -9,6 +9,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"io"
+	"log"
 	"log/slog"
 	"math/big"
 	"net"
@@ -33,6 +35,8 @@ func TestAnUnreachableDeliveryLogsItsTransportCause(t *testing.T) {
 		writer.WriteHeader(http.StatusOK)
 	}))
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{endpoint}}
+	// The refused handshake's log line comes from the server's goroutine: kept off the default logger the test reads.
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	roots := x509.NewCertPool()
