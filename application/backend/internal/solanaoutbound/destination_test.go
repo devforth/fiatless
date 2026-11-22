@@ -101,6 +101,125 @@ func TestAnUnsignableAmountIsParkedRatherThanSpun(t *testing.T) {
 	}
 }
 
+// Answers by address: what accounts holds, nothing anywhere else; every read fails while err is set.
+type byAddressRPC struct {
+	RPC
+	accounts map[solana.PublicKey]*solanarpc.Account
+	err      error
+}
+
+func (r byAddressRPC) GetAccountInfoWithOpts(
+	_ context.Context, account solana.PublicKey, _ *solanarpc.GetAccountInfoOpts,
+) (*solanarpc.GetAccountInfoResult, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	if found, ok := r.accounts[account]; ok {
+		return &solanarpc.GetAccountInfoResult{Value: found}, nil
+	}
+	return nil, solanarpc.ErrNotFound
+}
+
+// Codex F06 (round 30): a customer's token account given as wallet_owner was never read, so the payout opened and paid
+// the nested account derived from it, which only RecoverNested could empty. The owner is read first and must be a
+// wallet: an account of either token program, or one holding data, is refused; a wallet, funded or not, is paid.
+func TestAnOwnerThatIsNoWalletIsRefusedBeforeItsTokenAccountIsPriced(t *testing.T) {
+	mint, customer := solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey()
+	customerATA, err := AssociatedTokenAccount(customer.String(), mint.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := solana.MustPublicKeyFromBase58(customerATA)
+	for name, test := range map[string]struct {
+		account *solanarpc.Account
+		refused string
+	}{
+		"the customer's own token account": {
+			accountAt(solana.TokenProgramID, tokenAccountData(mint, customer, token.Initialized)), "TokenkegQ"},
+		"a Token-2022 account": {
+			accountAt(solana.Token2022ProgramID, tokenAccountData(mint, customer, token.Initialized)), "TokenzQd"},
+		"another program's account holding data": {
+			accountAt(solana.NewWallet().PublicKey(), make([]byte, 8)), "holding 8 bytes"},
+		// The program alone decides: a node may render a token account's data empty.
+		"a Token account holding no data":      {accountAt(solana.TokenProgramID, nil), "TokenkegQ"},
+		"a Token-2022 account holding no data": {accountAt(solana.Token2022ProgramID, nil), "TokenzQd"},
+		"a funded wallet":                      {fundedAddress(5_000_000, nil), ""},
+		"a wallet nobody funded yet":           {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			accounts := map[solana.PublicKey]*solanarpc.Account{}
+			if test.account != nil {
+				accounts[given] = test.account
+			}
+			node, err := NewNodeRPC(byAddressRPC{accounts: accounts}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = node.DestinationOwner(context.Background(), given.String())
+			if test.refused == "" {
+				if err != nil {
+					t.Fatalf("a wallet as the owner was refused: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrDestinationAccountUnusable) || !strings.Contains(err.Error(), test.refused) {
+				t.Fatalf("owner read = %v, want it refused as unusable naming %q", err, test.refused)
+			}
+		})
+	}
+	// An unanswered read is not the owner's fault: back-pressure, not a refusal.
+	node, err := NewNodeRPC(byAddressRPC{err: errors.New("429 Too Many Requests")}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := node.DestinationOwner(context.Background(), given.String()); err == nil ||
+		errors.Is(err, ErrDestinationAccountUnusable) {
+		t.Fatalf("an unanswered owner read = %v, want a node error", err)
+	}
+}
+
+// fakeNode, its owner read the real node's.
+type ownerReadNode struct {
+	*fakeNode
+	owner *NodeRPC
+}
+
+func (n ownerReadNode) DestinationOwner(ctx context.Context, owner string) error {
+	return n.owner.DestinationOwner(ctx, owner)
+}
+
+// The lane asks before it prices the token account: a token account named as the destination never reaches the rent.
+func TestATokenPayoutToATokenAccountIsRefusedBeforeAnyRent(t *testing.T) {
+	f := newSPLFixture(t)
+	destination := solana.MustPublicKeyFromBase58(destinationPubkey)
+	owner, err := NewNodeRPC(byAddressRPC{accounts: map[solana.PublicKey]*solanarpc.Account{
+		destination: accountAt(solana.TokenProgramID, tokenAccountData(
+			solana.MustPublicKeyFromBase58(f.mint), solana.NewWallet().PublicKey(), token.Initialized)),
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := NewWorker(f.store, ownerReadNode{&fakeNode{}, owner}, f.signer, WorkerConfig{
+		Owner: "worker-1", NetworkIDs: []uuid.UUID{f.blockchainID},
+		LeaseDuration: time.Minute, FeeLamports: 5000,
+		RetryDelay: time.Hour, ProviderID: "solana-rpc",
+	})
+	if err != nil {
+		t.Fatalf("build the worker: %v", err)
+	}
+	if err := worker.ProcessNext(context.Background()); !errors.Is(err, ErrDestinationAccountUnusable) ||
+		!strings.Contains(err.Error(), "not a wallet") {
+		t.Fatalf("cycle = %v, want the token account refused as the owner", err)
+	}
+	if got := f.scalar(t, `
+		SELECT status || ' ' || COALESCE(last_error, '-') || ' ' ||
+		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || ' ' ||
+		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID); got != "queued destination_token_account_unusable 0 0" {
+		t.Fatalf("status last_error intents holds = %q, want it queued, named and nothing signed or held", got)
+	}
+}
+
 func TestAnUnusableDestinationStopsTheLaneBeforeSigning(t *testing.T) {
 	f := newSPLFixture(t)
 	node := &fakeNode{rentErr: fmt.Errorf("%w: it is frozen", ErrDestinationAccountUnusable)}

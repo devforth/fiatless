@@ -114,6 +114,32 @@ func (n *NodeRPC) DestinationAccountRent(
 	return int64(minimum - min(funded, minimum)), true, nil
 }
 
+// Codex F06: a token account, or any account holding data, given as a payout's owner derives a nested account only its
+// own program can move; refused before rent is held. An address nobody funded yet is a wallet.
+func (n *NodeRPC) DestinationOwner(ctx context.Context, owner string) error {
+	key, err := solana.PublicKeyFromBase58(owner)
+	if err != nil {
+		return fmt.Errorf("%w: unusable owner %q: %v", ErrDestinationAccountUnusable, owner, err)
+	}
+	info, err := n.rpc.GetAccountInfoWithOpts(ctx, key,
+		&solanarpc.GetAccountInfoOpts{Commitment: n.commitment})
+	switch {
+	case errors.Is(err, solanarpc.ErrNotFound), err == nil && (info == nil || info.Value == nil):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the Solana destination owner: %w", err)
+	}
+	held := 0
+	if info.Value.Data != nil {
+		held = len(info.Value.Data.GetBinary())
+	}
+	if program := info.Value.Owner; program == solana.TokenProgramID || program == solana.Token2022ProgramID || held > 0 {
+		return fmt.Errorf("%w: the destination %s is an account of program %s holding %d bytes, not a wallet; pay "+
+			"the wallet that owns it", ErrDestinationAccountUnusable, owner, program, held)
+	}
+	return nil
+}
+
 // Lamports sent to an address nobody opened yet: the System program owns it and it holds no data.
 func prefunded(account *solanarpc.Account) bool {
 	return account.Owner == solana.SystemProgramID && account.Data != nil && len(account.Data.GetBinary()) == 0
@@ -160,6 +186,8 @@ type TreasuryBalance struct {
 	TokenAccountRentLamports uint64
 	// Atomic, per SPL asset of a due payout, read beside it; an asset not read counts as none.
 	Tokens map[uuid.UUID]uint64
+	// SPL assets of due payouts whose balance the node did not answer: those payouts wait, the rest are paid.
+	Unread []uuid.UUID
 }
 
 func (n *NodeRPC) Treasury(ctx context.Context, address string) (TreasuryBalance, error) {

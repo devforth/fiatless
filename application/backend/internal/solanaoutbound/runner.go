@@ -24,6 +24,8 @@ type Node interface {
 	TokenBalance(ctx context.Context, owner, mint string) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
 	DestinationAccountRent(ctx context.Context, owner, mint string) (rent int64, missing bool, err error)
+	// Nil when owner is a wallet a token account can be derived for.
+	DestinationOwner(ctx context.Context, owner string) error
 	// The dry run of an unsigned transaction: nil if it would succeed, else Solana's TransactionError.
 	Simulate(ctx context.Context, transaction []byte) (any, error)
 }
@@ -103,7 +105,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 	w.storeRent(treasury)
-	if treasury.Tokens, err = w.treasuryTokens(ctx); err != nil {
+	if treasury.Tokens, treasury.Unread, err = w.treasuryTokens(ctx); err != nil {
 		return err
 	}
 	execution, err := w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
@@ -119,7 +121,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	// Asked before the blockhash: the lookup is slow and the blockhash is perishable.
 	if execution.Mint != "" {
 		var missing bool
-		_, missing, err = w.node.DestinationAccountRent(ctx, execution.DestinationAddress, execution.Mint)
+		if err = w.node.DestinationOwner(ctx, execution.DestinationAddress); err == nil {
+			_, missing, err = w.node.DestinationAccountRent(ctx, execution.DestinationAddress, execution.Mint)
+		}
 		if err != nil {
 			read := fmt.Errorf("read the Solana destination token account: %w", err)
 			// Unusable is an answer and spends the attempt; unknown is back-pressure and does not.
@@ -282,13 +286,15 @@ func judgeDryRun(failure any, tokenTransfer int) dryRunAnswer {
 	return dryRunRefuses
 }
 
-// The treasury's account for every mint a due payout sends; a mint that will not parse stays unread, so held back.
-func (w *Worker) treasuryTokens(ctx context.Context) (map[uuid.UUID]uint64, error) {
+// The treasury's account for every mint a due payout sends; a mint that will not parse is left out, so held back. A
+// read the node does not answer leaves that mint's payouts waiting on it, never the others' (C-21).
+func (w *Worker) treasuryTokens(ctx context.Context) (map[uuid.UUID]uint64, []uuid.UUID, error) {
 	due, err := w.store.dueSPLAssets(ctx, w.config.NetworkIDs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tokens := make(map[uuid.UUID]uint64, len(due))
+	var unread []uuid.UUID
 	for _, asset := range due {
 		mint, err := chainsolana.NormalizeAddress(asset.Mint)
 		if err != nil {
@@ -296,11 +302,14 @@ func (w *Worker) treasuryTokens(ctx context.Context) (map[uuid.UUID]uint64, erro
 		}
 		balance, err := w.node.TokenBalance(ctx, w.signer.Address(), mint)
 		if err != nil {
-			return nil, fmt.Errorf("read the Solana treasury's %s balance: %w", mint, err)
+			applog.L().Warn("the Solana treasury's token balance was not read; that mint's payouts wait",
+				"mint", mint, "error", err)
+			unread = append(unread, asset.ChainAssetID)
+			continue
 		}
 		tokens[asset.ChainAssetID] = balance
 	}
-	return tokens, nil
+	return tokens, unread, nil
 }
 
 // A claim whose worker died before signing has no intent, so nothing below would find it.

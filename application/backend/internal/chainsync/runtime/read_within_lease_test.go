@@ -66,6 +66,16 @@ func composeLeasedStub(
 	t *testing.T, source slowSource, drain time.Duration, prefetch int, lease time.Duration, slowerThanLease string,
 ) (*chainruntime.Bundle[stubObservation], *gorm.DB, uuid.UUID) {
 	t.Helper()
+	return composeSourced(t, scan.Envelopes[stubObservation](source), stubDecoder{}, drain, prefetch, lease,
+		slowerThanLease)
+}
+
+// A stub network whose scanner reads source through decoder.
+func composeSourced(
+	t *testing.T, source scan.Source[stubObservation], decoder scan.Decoder[stubObservation], drain time.Duration,
+	prefetch int, lease time.Duration, slowerThanLease string,
+) (*chainruntime.Bundle[stubObservation], *gorm.DB, uuid.UUID) {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	for _, row := range []any{
@@ -82,11 +92,11 @@ func composeLeasedStub(
 	bundle, err := chainruntime.New(db, chainruntime.Spec[stubObservation]{
 		Name: "stub", Label: "Stub", Namespace: stubNamespace,
 		References: []string{stubReference}, NativeDecimals: 6,
-		Stream: stubStream, Provider: stubProvider, Source: scan.Envelopes[stubObservation](source),
+		Stream: stubStream, Provider: stubProvider, Source: source,
 		VerifyIdentity: func(context.Context) error { return nil },
 		LoadAssets: func(context.Context) (chainruntime.Assets[stubObservation], error) {
 			return chainruntime.Assets[stubObservation]{
-				Revision: newestActivatedRevision(t, db, blockchainID), Decoder: stubDecoder{},
+				Revision: newestActivatedRevision(t, db, blockchainID), Decoder: decoder,
 			}, nil
 		},
 		SlowerThanLease: slowerThanLease,

@@ -176,6 +176,18 @@ func TestABlockAtTheProtocolsMaximumIsReadInsideTheRun(t *testing.T) {
 		if limit := uint64(count)*6<<10 + 8<<20; grown > limit {
 			t.Errorf("the live heap grew %d MiB, past %d MiB: the answer, not what is kept, is held", grown>>20, limit>>20)
 		}
+		// N-01: the scanner keeps a block's transactions and effects up to the source's foreground budget.
+		weight := 0
+		for _, decoded := range kept {
+			weight++
+			for _, event := range decoded.Events {
+				weight += len(event.Effects)
+			}
+		}
+		if budget, _ := source.ForegroundBudget(); weight*(protocolMaxTransactions/count) > budget {
+			t.Errorf("the protocol's maximum keeps %d transactions and effects, past the %d the scanner keeps of a block",
+				weight*(protocolMaxTransactions/count), budget)
+		}
 		if projected <= solanaReadBound*3/4 || count == protocolMaxTransactions {
 			break
 		}

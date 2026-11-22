@@ -37,6 +37,8 @@ func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int6
 	return 0, false, errors.New("recovery must not price a token account")
 }
 
+func (n *fakeNode) DestinationOwner(context.Context, string) error { return nil }
+
 // The horizon is the height our own scanner stored, never a node's figure; the block one past the expiry still counts.
 func TestRecoveryMeasuresItsHorizonAtTheScannersOwnBlock(t *testing.T) {
 	f := newFixture(t)

@@ -51,6 +51,7 @@ func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 	                       AND sweep.status = 'active'), 0)
 	              < 0
 	         THEN 'treasury_rent_exempt_minimum_insufficient'
+	         WHEN %s THEN 'node_not_ready'
 	         WHEN asset.standard = 'solana_spl'
 	              AND COALESCE(%s, 0) / power(10::numeric, asset.decimals) - COALESCE((
 	                    SELECT sum(hold.amount)
@@ -65,7 +66,19 @@ func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 	  FROM chain_assets AS asset
 	 WHERE asset.id = candidate.chain_asset_id)`,
 		treasury.Lamports, treasury.RentExemptLamports, keptForConsolidation(feeLamports), feeLamports,
-		treasury.TokenAccountRentLamports, tokenAtomic(treasury.Tokens))
+		treasury.TokenAccountRentLamports, unreadAsset(treasury.Unread), tokenAtomic(treasury.Tokens))
+}
+
+// C-21: a mint whose balance the node did not answer holds only its own payouts, as a node wait; never a zero.
+func unreadAsset(unread []uuid.UUID) string {
+	if len(unread) == 0 {
+		return "false"
+	}
+	quoted := make([]string, 0, len(unread))
+	for _, assetID := range unread {
+		quoted = append(quoted, "'"+assetID.String()+"'::uuid")
+	}
+	return "candidate.chain_asset_id IN (" + strings.Join(quoted, ", ") + ")"
 }
 
 // UUIDs and integers only: nothing formatted here is input.

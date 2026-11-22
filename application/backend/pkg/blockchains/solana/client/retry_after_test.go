@@ -72,6 +72,64 @@ func TestTheNodesRetryAfterHoldsEveryCallOfTheClient(t *testing.T) {
 	}
 }
 
+// R30F-SOL-PACE: providers cap getBlock per method, and its 429's Retry-After stopped the head reads too, so the
+// scanner could not even see how far behind it was. getBlock's pause holds getBlock alone, another method's the
+// others alone, and each group keeps its own rate.
+func TestAGetBlockRetryAfterHoldsGetBlockAlone(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	calls := map[string]int{}
+	refusing := map[string]bool{}
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		var asked struct{ Method string }
+		_ = json.NewDecoder(request.Body).Decode(&asked)
+		mu.Lock()
+		calls[asked.Method]++
+		refuse := refusing[asked.Method]
+		refusing[asked.Method] = false
+		mu.Unlock()
+		if refuse {
+			w.Header().Set("Retry-After", "10")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":7}`))
+	}))
+	t.Cleanup(node.Close)
+	prefetch := httpclient.WithBackgroundPriority(context.Background())
+	for refused, other := range map[string]string{"getBlock": "getLatestBlockhash", "getLatestBlockhash": "getBlock"} {
+		client := NewRPC(node.URL, 20)
+		call := func(method string) error {
+			var answer uint64
+			return client.RPCCallForInto(prefetch, &answer, method, nil)
+		}
+		mu.Lock()
+		refusing[refused] = true
+		mu.Unlock()
+		if err := call(refused); !Refused(err) {
+			t.Fatalf("%s refused with Retry-After: 10: %v", refused, err)
+		}
+		if err := call(refused); !errors.Is(err, ErrNodeAskedToWait) {
+			t.Fatalf("%s during its own pause: %v, want it held", refused, err)
+		}
+		started := time.Now()
+		for range 4 {
+			if err := call(other); err != nil {
+				t.Fatalf("%s during %s's pause: %v, want it answered", other, refused, err)
+			}
+		}
+		// Four at 20 a second each side: about 150 ms, never the other side's pause.
+		if took := time.Since(started); took < 100*time.Millisecond || took > 2*time.Second {
+			t.Fatalf("four %s calls took %s, want their own rate", other, took)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls["getBlock"] != 5 || calls["getLatestBlockhash"] != 5 {
+		t.Fatalf("the node saw %v, want each method's refused call and four answered", calls)
+	}
+}
+
 func deadlineIn(t *testing.T, after time.Duration) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), after)

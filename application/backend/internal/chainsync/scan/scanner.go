@@ -128,6 +128,9 @@ type Config struct {
 	ReadWithinLease bool
 	// The family's check of a block against its parent's stored metadata; its error fails the step, the block unread.
 	FollowsParent func(parent json.RawMessage, child BlockHeader) error
+	// Transactions plus effects a step's own read keeps, zero for any; past it the read fails as ForegroundRefusal.
+	ForegroundBudget  int
+	ForegroundRefusal string
 }
 
 type Outcome string
@@ -221,9 +224,14 @@ func (s *Scanner[O]) readBlock(ctx context.Context, position uint64, heads Heads
 	return s.prefetch.get(ctx, position, s.Revision())
 }
 
-// Decodes each observation as the source reads it and keeps what carries events; past budget (zero:
-// none) it stops. A refused transaction stops the decoding, not the read, which still names the block.
+// Decodes each observation as the source reads it and keeps what carries events; past budget it stops. Zero is a
+// step's own read, under the foreground budget. A refused transaction stops the decoding, not the read.
 func (s *Scanner[O]) decodeBlock(ctx context.Context, position uint64, budget int) (decodedBlock, error) {
+	// A prefetch keeps no more than the step would, so a block past the family's budget is refused on either path.
+	foreground := budget == 0
+	if limit := s.config.ForegroundBudget; foreground || limit > 0 && limit < budget {
+		budget = limit
+	}
 	s.mu.RLock()
 	decoder, revision := s.decoder, s.revision
 	s.mu.RUnlock()
@@ -250,6 +258,12 @@ func (s *Scanner[O]) decodeBlock(ctx context.Context, position uint64, budget in
 			weight += len(event.Effects)
 		}
 		if budget > 0 && weight > budget {
+			if foreground {
+				return &ReadFailure{Reason: s.config.ForegroundRefusal, Err: fmt.Errorf("block %d holds more than %d "+
+					"transactions and effects, more than any valid block of its network does, so its node or a proxy in "+
+					"front of it is broken; the scanner reads the block again every cycle and never skips it "+
+					"(docs/runbooks/lane-backlog-alerts.md, ScannerBehindHead)", position, budget)}
+			}
 			return errOverPrefetchBudget
 		}
 		block.transactions = append(block.transactions, decoded)

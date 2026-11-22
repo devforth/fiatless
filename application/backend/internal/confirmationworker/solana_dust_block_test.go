@@ -109,11 +109,14 @@ func TestASolanaBlockOfDustToCustomersCommitsAndConfirmsInsideItsLanes(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Solana's own foreground budget, as its runtime gives the scanner: the protocol's largest dust block stays under it.
+	budget, refusal := (*chainsolana.RPCSource)(nil).ForegroundBudget()
 	scanner, err := scan.NewScanner[chainsolana.Observation](runtime, scan.Envelopes[chainsolana.Observation](node),
 		decoder, writer, scan.Config{
 			Stream: chainsolana.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "solana-live",
 			Provider: "solana-rpc", LeaseDuration: solanaLease, MaxReorgDepth: 32, ReorgProjector: processor,
 			AddressMode: canonical.AddressExact, ReadWithinLease: true,
+			ForegroundBudget: budget, ForegroundRefusal: refusal,
 		})
 	if err != nil {
 		t.Fatal(err)

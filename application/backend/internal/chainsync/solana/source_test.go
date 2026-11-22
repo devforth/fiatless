@@ -142,7 +142,9 @@ func TestSkippedSlotIsNotANodeFailure(t *testing.T) {
 	if _, err := source.Header(ctx, 101); !errors.Is(err, ErrSlotSkipped) {
 		t.Fatalf("empty slot error = %v, want ErrSlotSkipped", err)
 	}
+	// Another source: one that proved the slot empty keeps that finalized fact and asks no more.
 	rpc.fetchErr = map[uint64]error{102: unreachable}
+	source = testSource(t, rpc)
 	if _, err := source.Header(ctx, 101); errors.Is(err, ErrSlotSkipped) || !errors.Is(err, unreachable) {
 		t.Fatalf("an empty slot proven without its next block = %v, want the read of that block's failure", err)
 	}
@@ -197,7 +199,9 @@ func TestASlotIsSkippedOnlyWhenTheNextBlocksParentIsBelowIt(t *testing.T) {
 		}
 	}
 
+	// Other sources: each node state is asked afresh, never answered from what another proved.
 	rpc.firstAvailable = 108
+	source = testSource(t, rpc)
 	for _, slot := range []uint64{104, 106, 107} {
 		_, err := source.Header(ctx, slot)
 		var named *scan.ReadFailure
@@ -209,7 +213,7 @@ func TestASlotIsSkippedOnlyWhenTheNextBlocksParentIsBelowIt(t *testing.T) {
 
 	rpc.firstAvailable = 0
 	rpc.parentSlot = map[uint64]uint64{103: 0}
-	if _, err := source.Header(ctx, 101); errors.Is(err, ErrSlotSkipped) {
+	if _, err := testSource(t, rpc).Header(ctx, 101); errors.Is(err, ErrSlotSkipped) {
 		t.Fatal("a next block reporting no parent slot proved an empty slot")
 	}
 }

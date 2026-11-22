@@ -99,7 +99,7 @@ func assertChainMode(t *testing.T, chain Chain, mode config.Mode) {
 		if chain.cfg.Mode != mode {
 			t.Fatalf("Solana mode = %q, want %q", chain.cfg.Mode, mode)
 		}
-		if mode == config.ModeMainnet && (chain.network() != models.SolanaMainnet || chain.nodeURL() != "https://api.mainnet-beta.solana.com") {
+		if mode == config.ModeMainnet && (chain.network() != models.SolanaMainnet || chain.nodeURL() != "") {
 			t.Fatalf("Solana mainnet defaults = %q/%q", chain.network(), chain.nodeURL())
 		}
 		if mode == config.ModeTestnet && (chain.network() != models.SolanaDevnet || chain.nodeURL() != "https://api.devnet.solana.com") {

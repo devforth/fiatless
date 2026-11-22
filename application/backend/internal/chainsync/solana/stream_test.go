@@ -2,6 +2,8 @@ package solana
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -254,6 +256,62 @@ func TestAPanicInTheReadIsTheTransactionsRefusal(t *testing.T) {
 		!strings.Contains(err.Error(), "transaction 2: reading it panicked: a decoder bug") || visits != 2 {
 		t.Fatalf("a visit that panics at transaction 2 = %v after %d visits, want %s naming it", err, visits,
 			TransactionUnreadable)
+	}
+}
+
+// Codex R12: a read that panics on a transaction every time is named solana_transaction_unreadable, and the operator's
+// SOLANA_CANONICAL_PASS_UNREADABLE entry for its signature in that block now clears it, in the decode as in the visit;
+// another block's entry, or none, still holds the read.
+func TestAPanickingTransactionIsPassedOnlyByItsEntryForThatBlock(t *testing.T) {
+	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
+	panicking := solanago.Signature{2, 1}
+	at := blockRef{position: 100, blockhash: solanago.MustHashFromBase58(streamedBlockhash)}
+	at.hash = "0x" + hex.EncodeToString(at.blockhash[:])
+	for _, test := range []struct {
+		name, pass string
+		passed     bool
+	}{
+		{"no entry", "", false},
+		{"its entry", panicking.String() + "@" + streamedBlockhash, true},
+		{"another block's entry", panicking.String() + "@" + streamedParent, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pass, err := ParsePassUnreadable(test.pass)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := NewRPCSource(answering(streamedBlock(head, 20, func(index int) string {
+				return streamedTransaction(solanago.Signature{byte(index), 1}, plainMeta)
+			}, `,"blockTime":1`)), RPCSourceConfig{PassUnreadable: pass})
+			if err != nil {
+				t.Fatal(err)
+			}
+			visited := 0
+			_, err = source.Block(context.Background(), 100, func(observation Observation) error {
+				if observation.Signature == panicking.String() {
+					panic("a decoder bug")
+				}
+				visited++
+				return nil
+			})
+			var named *scan.ReadFailure
+			refused := errors.As(err, &named) && named.Reason == TransactionUnreadable
+			if refused == test.passed || test.passed && (err != nil || visited != 19) {
+				t.Fatalf("a visit panicking on transaction 2 = %v after %d visits, want passed %t", err, visited,
+					test.passed)
+			}
+
+			raw := json.RawMessage(streamedTransaction(panicking, plainMeta))
+			passed, err := source.recoverRead(at, 2, func() string { return firstSignature(raw) }, func() (bool, error) {
+				panic("a decoder bug")
+			})
+			var read settled
+			refused = errors.As(err, &read) && errors.As(read.err, &named) && named.Reason == TransactionUnreadable
+			if passed != test.passed || refused == test.passed {
+				t.Fatalf("a decode panicking on transaction 2 = passed %t, %v; want passed %t", passed, err,
+					test.passed)
+			}
+		})
 	}
 }
 

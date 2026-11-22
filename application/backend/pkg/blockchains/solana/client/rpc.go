@@ -28,7 +28,8 @@ const requestTimeout = 5 * time.Minute
 
 var ErrResponseTooLarge = errors.New("Solana node response exceeded the size this client reads")
 
-// The rate limit is per client, and each lane composes its own.
+// The rate limit is per client, and each lane composes its own: getBlock calls at requestsPerSecond, and the other
+// methods at requestsPerSecond of their own.
 func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 	return newRPC(endpoint, requestsPerSecond, MaximumResponseBytes)
 }
@@ -42,7 +43,8 @@ func newRPC(endpoint string, requestsPerSecond float64, maximumBytes int64) *sol
 	client := jsonrpc.NewClientWithOpts(endpoint, &jsonrpc.RPCClientOpts{HTTPClient: httpClient})
 	guarded := &guardedRPC{client: client}
 	if requestsPerSecond > 0 {
-		guarded.limiter = rate.NewLimiter(rate.Limit(requestsPerSecond), 1)
+		guarded.blocks.limiter = rate.NewLimiter(rate.Limit(requestsPerSecond), 1)
+		guarded.others.limiter = rate.NewLimiter(rate.Limit(requestsPerSecond), 1)
 	}
 	return solana_rpc.NewWithCustomRPCClient(guarded)
 }
@@ -113,13 +115,26 @@ func (b *boundedBody) Close() error { return b.inner.Close() }
 // solana-go's rate limiter, reimplemented because its constructor hardcodes an unbounded client,
 // plus redaction: providers put the key in the URL and solana-go prints the URL in its errors.
 type guardedRPC struct {
-	client     jsonrpc.RPCClient
+	client jsonrpc.RPCClient
+	// Providers cap getBlock per method, so its 429 pauses getBlock alone and never the head reads.
+	blocks, others lane
+}
+
+// A rate and the node's latest Retry-After for one group of methods.
+type lane struct {
 	limiter    *rate.Limiter
 	background sync.Mutex
 
 	mu sync.Mutex
 	// When the latest Retry-After a 429 carried ends.
 	pausedUntil time.Time
+}
+
+func (r *guardedRPC) lane(method string) *lane {
+	if method == "getBlock" {
+		return &r.blocks
+	}
+	return &r.others
 }
 
 // Nothing is sent while the node's Retry-After runs: a refused call counts against the provider's quota too.
@@ -223,7 +238,7 @@ func Refused(err error) bool {
 
 // Absorbed here, not in the scanner: a failed step forfeits the drain budget and sets scanner_stale,
 // which also stops Solana payouts. A prefetch's refusal is a miss its step reads again, so it is never retried.
-func (r *guardedRPC) attempt(ctx context.Context, call func(context.Context) error) error {
+func (r *lane) attempt(ctx context.Context, call func(context.Context) error) error {
 	background := httpclient.IsBackground(ctx)
 	var err error
 	for try := 0; ; try++ {
@@ -256,7 +271,7 @@ func (r *guardedRPC) attempt(ctx context.Context, call func(context.Context) err
 
 // A token, then the node's Retry-After: the scanner's own reads take a token ahead of all prefetches but one, and a
 // prefetch, or a call whose deadline ends first, is not sent while the pause runs.
-func (r *guardedRPC) wait(ctx context.Context, background bool) error {
+func (r *lane) wait(ctx context.Context, background bool) error {
 	if r.limiter != nil {
 		if err := httpclient.AwaitToken(ctx, r.limiter, &r.background); err != nil {
 			return err
@@ -295,7 +310,7 @@ func withRefusal(ctx context.Context, method string, call func(context.Context) 
 func (r *guardedRPC) CallForInto(
 	ctx context.Context, out any, method string, params []any,
 ) error {
-	return redact(r.attempt(ctx, func(ctx context.Context) error {
+	return redact(r.lane(method).attempt(ctx, func(ctx context.Context) error {
 		return withRefusal(ctx, method, func(ctx context.Context) error {
 			return r.client.CallForInto(ctx, &out, method, params)
 		})
@@ -307,7 +322,7 @@ func (r *guardedRPC) CallWithCallback(
 	ctx context.Context, method string, params []any,
 	callback func(*http.Request, *http.Response) error,
 ) error {
-	return redact(r.attempt(ctx, func(ctx context.Context) error {
+	return redact(r.lane(method).attempt(ctx, func(ctx context.Context) error {
 		return withRefusal(ctx, method, func(ctx context.Context) error {
 			return r.client.CallWithCallback(ctx, method, params, callback)
 		})
@@ -318,7 +333,7 @@ func (r *guardedRPC) CallBatch(
 	ctx context.Context, requests jsonrpc.RPCRequests,
 ) (jsonrpc.RPCResponses, error) {
 	var responses jsonrpc.RPCResponses
-	err := r.attempt(ctx, func(ctx context.Context) error {
+	err := r.others.attempt(ctx, func(ctx context.Context) error {
 		return withRefusal(ctx, "a batch", func(ctx context.Context) error {
 			var callErr error
 			responses, callErr = r.client.CallBatch(ctx, requests)

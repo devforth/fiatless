@@ -54,7 +54,7 @@ func TestSolanaNodeURLByMode(t *testing.T) {
 		cfg      solanaConfig
 		expected string
 	}{
-		{"mainnet default", solanaConfig{Mode: config.ModeMainnet}, "https://api.mainnet-beta.solana.com"},
+		{"mainnet has none", solanaConfig{Mode: config.ModeMainnet}, ""},
 		{"testnet default", solanaConfig{Mode: config.ModeTestnet}, "https://api.devnet.solana.com"},
 		{"override wins on mainnet", solanaConfig{Mode: config.ModeMainnet, NodeUrl: "http://localhost:8899"}, "http://localhost:8899"},
 	}

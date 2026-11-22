@@ -82,6 +82,15 @@ func correctSetting(setting string) string {
 // Each prefetched block is a rate-limited request, and a block fetched before a reorg deepens it.
 const MaximumLivePrefetchDepth = 64
 
+// What a step's read keeps of a family whose source names no foreground budget, until its protocol-maximum read is
+// measured under one.
+const DefaultForegroundBudget = 1 << 20
+
+// A source that names its foreground budget: what a step's read of one block keeps, and the code past it.
+type foregroundBudgeted interface {
+	ForegroundBudget() (weight int, refusal string)
+}
+
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
@@ -192,6 +201,11 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The default is refused as the family's own node_response_too_large code.
+	budget, refusal := DefaultForegroundBudget, b.spec.Name+"_node_response_too_large"
+	if named, ok := b.spec.Source.(foregroundBudgeted); ok {
+		budget, refusal = named.ForegroundBudget()
+	}
 	scanner, err := scan.NewScanner[O](b.db, b.spec.Source, assets.Decoder, b.writer, scan.Config{
 		Stream:       b.spec.Stream,
 		BlockchainID: b.network.BlockchainID, AllowlistRevision: assets.Revision,
@@ -204,6 +218,8 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 		HeadsReuse:      b.config.LiveHeadsReuse,
 		ReadWithinLease: true,
 		FollowsParent:   b.spec.FollowsParent,
+
+		ForegroundBudget: budget, ForegroundRefusal: refusal,
 	})
 	if err != nil {
 		return fmt.Errorf("compose canonical %s scanner: %w", b.spec.Label, err)

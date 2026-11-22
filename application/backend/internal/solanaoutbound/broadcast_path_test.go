@@ -33,6 +33,11 @@ func (n *broadcastNode) DestinationAccountRent(context.Context, string, string) 
 	return n.rent, n.rent > 0, nil
 }
 
+func (n *broadcastNode) DestinationOwner(context.Context, string) error {
+	n.trace = append(n.trace, "owner")
+	return nil
+}
+
 func (n *broadcastNode) Send(_ context.Context, encoded string) (SendOutcome, string, error) {
 	n.trace = append(n.trace, "send")
 	n.sent = encoded
@@ -66,10 +71,10 @@ func TestTheSPLWithdrawalPathPricesRentThenTakesABlockhashThenSendsTheRecordedBy
 	}
 
 	// A blockhash lives ~1 minute; taking it before the slow rent lookup or the dry run wastes that window.
-	// The treasury and its token account are read first: the claim's gate needs them.
-	if !slices.Equal(node.trace, []string{"treasury", "tokens", "rent", "simulate", "send"}) {
-		t.Fatalf("the lane called %v, want the treasury and its tokens read, the rent priced and the transfer run "+
-			"dry before the send", node.trace)
+	// The treasury and its token account are read first: the claim's gate needs them. The owner before any rent.
+	if !slices.Equal(node.trace, []string{"treasury", "tokens", "owner", "rent", "simulate", "send"}) {
+		t.Fatalf("the lane called %v, want the treasury and its tokens read, the owner read, the rent priced and the "+
+			"transfer run dry before the send", node.trace)
 	}
 	if got := f.intentScalar(t, "recent_blockhash || '@' || signed_at_block_height"); got !=
 		newest+"@100001" {

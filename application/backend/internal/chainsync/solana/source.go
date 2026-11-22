@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +55,15 @@ const maxTransactionBytes = 1 << 20
 // 1,020 CU), is under 100,000; past this the answer is no block.
 const maxBlockTransactions = 200_000
 
+// Transactions plus effects a step's read keeps of one block: an effect needs a write lock (300 CU) and an account
+// carries at most three (lamports, a token owner's two sides), a transaction two more, so 100M CU holds under 1M.
+const foregroundBudget = 1 << 20
+
+// The scanner's own read of a block keeps at most this; past it the block is refused as NodeResponseTooLarge.
+func (s *RPCSource) ForegroundBudget() (weight int, refusal string) {
+	return foregroundBudget, NodeResponseTooLarge
+}
+
 type RPC interface {
 	// The head: the newest block at the commitment, its slot and its hash, in one call that is not getBlock.
 	GetLatestBlockhash(
@@ -91,6 +101,81 @@ type RPCSource struct {
 	clock          func() time.Time
 	commitment     solanarpc.CommitmentType
 	passUnreadable map[string]string
+	empty          emptySlots
+}
+
+// What finalized answers proved of empty slots (SOL-02): a block names its parent, so every slot between is empty,
+// and the last getBlocks list names the block whose read, which the scanner makes anyway, proves a slot it skips.
+// Each slot of a gap cost four getBlock calls; once its gap is proved it costs none, and a gap the list names none.
+type emptySlots struct {
+	mu sync.Mutex
+	// (parent, block): every slot strictly between is empty. The newest few; the scanner reads in order.
+	gaps [64][2]uint64
+	next int
+	// The last getBlocks answer, ascending, for slots from listedFrom on.
+	listedFrom uint64
+	listed     []uint64
+	// Full reads in flight, each closed once it ends.
+	reading map[uint64]chan struct{}
+}
+
+func (e *emptySlots) record(block, parent uint64) {
+	// An omitted parentSlot decodes as 0 and proves nothing.
+	if parent == 0 || parent+1 >= block {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.gaps[e.next%len(e.gaps)] = [2]uint64{parent, block}
+	e.next++
+}
+
+func (e *emptySlots) proven(slot uint64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, gap := range e.gaps {
+		if gap[0] < slot && slot < gap[1] {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *emptySlots) list(from uint64, slots []uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.listedFrom, e.listed = from, slices.Sorted(slices.Values(slots))
+}
+
+// For a slot the last list skips: the next block it lists and that block's read in flight, if any.
+func (e *emptySlots) awaited(slot uint64) (next uint64, read <-chan struct{}) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	index, listed := slices.BinarySearch(e.listed, slot)
+	if listed || slot < e.listedFrom || index == len(e.listed) {
+		return 0, nil
+	}
+	return e.listed[index], e.reading[e.listed[index]]
+}
+
+// Marks slot's full read in flight until the returned func runs.
+func (e *emptySlots) reads(slot uint64) func() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, already := e.reading[slot]; already {
+		return func() {}
+	}
+	if e.reading == nil {
+		e.reading = map[uint64]chan struct{}{}
+	}
+	done := make(chan struct{})
+	e.reading[slot] = done
+	return func() {
+		e.mu.Lock()
+		delete(e.reading, slot)
+		e.mu.Unlock()
+		close(done)
+	}
 }
 
 type RPCSourceConfig struct {
@@ -178,7 +263,12 @@ func (s *RPCSource) Block(
 	position uint64,
 	visit func(Observation) error,
 ) (scan.BlockHeader, error) {
+	if err := s.knownEmpty(ctx, position); err != nil {
+		return scan.BlockHeader{}, err
+	}
+	done := s.empty.reads(position)
 	header, err := s.streamBlock(ctx, position, visit)
+	done()
 	var read settled
 	if errors.As(err, &read) {
 		return scan.BlockHeader{}, read.err
@@ -335,6 +425,7 @@ func (s *RPCSource) readBlock(
 	if err != nil {
 		return scan.BlockHeader{}, settled{err}
 	}
+	s.recordParent(position, block.ParentSlot)
 	return header, nil
 }
 
@@ -411,10 +502,11 @@ func (s *RPCSource) readTransactions(
 		decoders.Go(func() {
 			for next := range jobs {
 				var result decoded
-				result.err = recoverRead(at, next.index, func() (err error) {
-					result.observation, result.passed, err = s.decodeTransaction(next.raw, at, next.index)
-					return err
-				})
+				result.passed, result.err = s.recoverRead(at, next.index,
+					func() string { return firstSignature(next.raw) }, func() (passed bool, err error) {
+						result.observation, passed, err = s.decodeTransaction(next.raw, at, next.index)
+						return passed, err
+					})
 				next.out <- result
 			}
 		})
@@ -430,12 +522,13 @@ func (s *RPCSource) readTransactions(
 			case result.err != nil:
 				first = result.err
 			default:
-				first = recoverRead(at, int(result.observation.TransactionIndex), func() error {
-					if err := visit(result.observation); err != nil {
-						return settled{err}
-					}
-					return nil
-				})
+				_, first = s.recoverRead(at, int(result.observation.TransactionIndex),
+					func() string { return result.observation.Signature }, func() (bool, error) {
+						if err := visit(result.observation); err != nil {
+							return false, settled{err}
+						}
+						return false, nil
+					})
 			}
 			if first != nil {
 				failed.Store(true)
@@ -474,16 +567,42 @@ func (s *RPCSource) readTransactions(
 var errVisitEnded = errors.New("the block's read stopped at a refused transaction")
 
 // A panic in a goroutine passes every recover but its own and ends the process (CC-50): here it is the transaction's
-// refusal.
-func recoverRead(at blockRef, index int, read func() error) (err error) {
+// refusal, or passed when the operator's pass names its signature in this block.
+func (s *RPCSource) recoverRead(
+	at blockRef, index int, signature func() string, read func() (bool, error),
+) (passed bool, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if s.passes(signature(), at) {
+				passed, err = true, nil
+				return
+			}
 			err = settled{&scan.ReadFailure{Reason: TransactionUnreadable, Err: fmt.Errorf(
 				"Solana slot %d block %s transaction %d: reading it panicked: %v (docs/runbooks/halted-chain-recovery.md, "+
 					"A Solana transaction the scanner cannot read)", at.position, at.blockhash, index, recovered)}}
 		}
 	}()
 	return read()
+}
+
+// The operator proved this transaction, by signature, in this block alone, touches no tracked address.
+func (s *RPCSource) passes(signature string, at blockRef) bool {
+	key, err := NormalizeSignature(signature)
+	passed, ok := s.passUnreadable[key]
+	return err == nil && ok && passed == at.hash
+}
+
+// The answer's first signature, "" when even that cannot be read.
+func firstSignature(raw json.RawMessage) string {
+	var entry struct {
+		Transaction struct {
+			Signatures []string `json:"signatures"`
+		} `json:"transaction"`
+	}
+	if json.Unmarshal(raw, &entry) != nil || len(entry.Transaction.Signatures) == 0 {
+		return ""
+	}
+	return entry.Transaction.Signatures[0]
 }
 
 // passed: an unreadable transaction the operator proved harmless, skipped.
@@ -503,8 +622,7 @@ func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index in
 	}
 	if err != nil {
 		// Passed only while still unreadable, and only in the block the operator's proof named.
-		passKey, _ := NormalizeSignature(signature)
-		if passed, ok := s.passUnreadable[passKey]; ok && passed == at.hash {
+		if s.passes(signature, at) {
 			return Observation{}, true, nil
 		}
 		return Observation{}, false, settled{&scan.ReadFailure{Reason: TransactionUnreadable,
@@ -597,6 +715,9 @@ func (s *RPCSource) blockAt(
 	position uint64,
 	details solanarpc.TransactionDetailsType,
 ) (*solanarpc.GetBlockResult, error) {
+	if err := s.knownEmpty(ctx, position); err != nil {
+		return nil, err
+	}
 	block, err := s.getBlock(ctx, position, details)
 	if err == nil && block != nil {
 		return block, nil
@@ -605,6 +726,33 @@ func (s *RPCSource) blockAt(
 		err = solanarpc.ErrNotConfirmed
 	}
 	return nil, s.unavailable(ctx, position, err)
+}
+
+// nil when position must be read: ErrSlotSkipped for a slot a block's parent already proved empty, after waiting for
+// the read in flight that will prove one the last list skips; a prefetch does not read such a slot, its step does.
+func (s *RPCSource) knownEmpty(ctx context.Context, position uint64) error {
+	next, read := s.empty.awaited(position)
+	if read != nil {
+		select {
+		case <-read:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	switch {
+	case s.empty.proven(position):
+		return fmt.Errorf("%w: slot %d", ErrSlotSkipped, position)
+	case next > 0 && read == nil && httpclient.IsBackground(ctx):
+		return fmt.Errorf("Solana slot %d is not listed: its step reads it once block %d is read", position, next)
+	}
+	return nil
+}
+
+// Only at finalized: a confirmed block's parent and list can still change.
+func (s *RPCSource) recordParent(block, parent uint64) {
+	if s.commitment == solanarpc.CommitmentFinalized {
+		s.empty.record(block, parent)
+	}
 }
 
 // Why the node served no block at position: the slot was skipped, the node lacks it, or the read failed.
@@ -626,6 +774,13 @@ func (s *RPCSource) unavailable(ctx context.Context, position uint64, err error)
 	if listErr != nil {
 		return errors.Join(fetchErr,
 			fmt.Errorf("confirm whether Solana slot %d was skipped: %w", position, listErr))
+	}
+	if s.commitment == solanarpc.CommitmentFinalized {
+		s.empty.list(position, slots)
+	}
+	// The next block's read in flight, which its step needs anyway, proves the gap without a call of ours.
+	if err := s.knownEmpty(ctx, position); err != nil {
+		return err
 	}
 	next := uint64(0)
 	for _, slot := range slots {
@@ -666,12 +821,16 @@ func (s *RPCSource) getBlock(
 	ctx context.Context, slot uint64, details solanarpc.TransactionDetailsType,
 ) (*solanarpc.GetBlockResult, error) {
 	// json: the validator's own parse; a wire encoding needs a decoder of ours to agree with Agave's forever.
-	return s.rpc.GetBlockWithOpts(ctx, slot, &solanarpc.GetBlockOpts{
+	block, err := s.rpc.GetBlockWithOpts(ctx, slot, &solanarpc.GetBlockOpts{
 		Encoding:                       solanago.EncodingJSON,
 		Commitment:                     s.commitment,
 		TransactionDetails:             details,
 		MaxSupportedTransactionVersion: &maxSupportedTransactionVersion,
 	})
+	if err == nil && block != nil {
+		s.recordParent(slot, block.ParentSlot)
+	}
+	return block, err
 }
 
 func blockHeaderOf(position uint64, block *solanarpc.GetBlockResult) (scan.BlockHeader, error) {

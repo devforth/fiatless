@@ -38,8 +38,10 @@ type solanaConfig struct {
 	Mnemonic   string `env:"SOLANA_WALLET_MNEMONIC"`
 	Passphrase string `env:"SOLANA_WALLET_PASSPHRASE"`
 	// No static default: the endpoint depends on MODE (nodeURL).
-	NodeUrl string  `env:"SOLANA_NODE_URL"`
-	RPS     float64 `env:"SOLANA_RPS, default=10"`
+	NodeUrl string `env:"SOLANA_NODE_URL"`
+	// getBlock calls a second, and as many other calls: just under the common cap of 6 getBlock, since at a cap a
+	// call lands on a whole-second window's edge and its 429 pauses getBlock for the second.
+	RPS float64 `env:"SOLANA_RPS, default=5.8"`
 
 	Canonical solanaruntime.Config
 
@@ -395,12 +397,10 @@ func (c *solanaChain) network() models.SolanaNetwork {
 	return models.SolanaDevnet
 }
 
+// Mainnet never falls back: its public endpoint is rate-limited and not for production, so unset leaves Solana out.
 func (c *solanaChain) nodeURL() string {
-	if c.cfg.NodeUrl != "" {
+	if c.cfg.NodeUrl != "" || c.network() == models.SolanaMainnet {
 		return c.cfg.NodeUrl
-	}
-	if c.network() == models.SolanaMainnet {
-		return "https://api.mainnet-beta.solana.com"
 	}
 	return "https://api.devnet.solana.com"
 }

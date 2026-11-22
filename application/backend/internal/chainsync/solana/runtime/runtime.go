@@ -40,8 +40,9 @@ type Config struct {
 	// The composition root refuses false.
 	Enabled bool `env:"SOLANA_CANONICAL_ENABLED, default=true"`
 	Owner   string
-	// One: the source reads at finalized, and a rooted slot never rolls back.
-	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=1"`
+	// Eight, about 3 s: the spend gate admits a payout while the scanner is fewer behind, and at one it had to sit
+	// at the head. Seeded once, so an installed network keeps its policy until the console's policy door moves it.
+	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=8"`
 	// Small: at finalized any fork is already an incident that needs a human. At most MaxReorgDepthCeiling.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
 	// docs/runbooks/halted-chain-recovery.md: "<signature>@<block hash>" entries an operator proved harmless.
@@ -129,7 +130,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	if err != nil {
 		return nil, fmt.Errorf("SOLANA_CANONICAL_PASS_UNREADABLE: %w", err)
 	}
-	// Reads at finalized; not a knob, since RequiredConfirmations=1 is only honest there.
+	// Reads at finalized; not a knob: a rooted slot never rolls back, so any count is honest there.
 	source, err := solana.NewRPCSource(rpc, solana.RPCSourceConfig{PassUnreadable: passUnreadable})
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana source: %w", err)

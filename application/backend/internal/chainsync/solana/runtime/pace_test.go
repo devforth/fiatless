@@ -26,6 +26,7 @@ import (
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
+	"github.com/sethvargo/go-envconfig"
 )
 
 func paceSetting(name string, fallback float64) float64 {
@@ -35,8 +36,31 @@ func paceSetting(name string, fallback float64) float64 {
 	return fallback
 }
 
+// A provider's limit counted in fixed windows opened by the first call after the last one ended; past it a 429 with
+// Retry-After to the window's end, and a refused call counts too.
+type window struct {
+	length time.Duration
+	limit  int
+	opened time.Time
+	used   int
+}
+
+func (w *window) spend(now time.Time, cost int) (refused bool, wait int) {
+	if w.limit <= 0 {
+		return false, 0
+	}
+	if now.Sub(w.opened) >= w.length {
+		w.opened, w.used = now, 0
+	}
+	w.used += cost
+	return w.used > w.limit, int(math.Ceil(w.opened.Add(w.length).Sub(now).Seconds()))
+}
+
+// Alchemy's compute units a call, read 2026-11-21 (PROV-50); the rest of the methods 10.
+var computeUnits = map[string]int{"getBlock": 40, "getLatestBlockhash": 20, "getBlocks": 10}
+
 // A node making rate slots a second, answering getBlock in blockMin..blockMax and other calls in otherMin..otherMax,
-// and letting cap getBlock calls through a second (a 429 with Retry-After past it; a refused call counts too).
+// under a per-method cap on getBlock and a compute budget every method spends.
 type pacedNode struct {
 	genesis            solanago.Hash
 	start              time.Time
@@ -44,16 +68,15 @@ type pacedNode struct {
 	rate               float64
 	blockMin, blockMax time.Duration
 	otherMin, otherMax time.Duration
-	cap                int
 	// Every skipEvery-th slot holds no block (0: none); mainnet skips about one in 25.
 	skipEvery uint64
 
-	mu      sync.Mutex
-	opened  time.Time
-	used    int
-	rng     *rand.Rand
-	calls   map[string]int
-	refused atomic.Int64
+	mu sync.Mutex
+	// getBlock calls a second, as api.devnet.solana.com's tier counts them; and compute units every call spends.
+	cap, budget window
+	rng         *rand.Rand
+	calls       map[string]int
+	refused     atomic.Int64
 }
 
 func (n *pacedNode) head(now time.Time) uint64 {
@@ -89,18 +112,17 @@ func (n *pacedNode) sleep(lo, hi time.Duration) {
 	time.Sleep(pause)
 }
 
-// Under the cap, or the refusal the cap answers with; true when it refused.
-func (n *pacedNode) capped(w http.ResponseWriter, id json.RawMessage) bool {
-	if n.cap <= 0 {
-		return false
-	}
+// Within the cap and the budget, or the refusal either answers with; true when it refused.
+func (n *pacedNode) limited(w http.ResponseWriter, id json.RawMessage, method string) bool {
 	now := time.Now()
 	n.mu.Lock()
-	if now.Sub(n.opened) >= time.Second {
-		n.opened, n.used = now, 0
+	refused, wait := n.budget.spend(now, cmp.Or(computeUnits[method], 10))
+	if method == "getBlock" {
+		capped, capWait := n.cap.spend(now, 1)
+		if capped && !refused {
+			refused, wait = true, capWait
+		}
 	}
-	n.used++
-	refused, wait := n.used > n.cap, int(math.Ceil(n.opened.Add(time.Second).Sub(now).Seconds()))
 	n.mu.Unlock()
 	if !refused {
 		return false
@@ -125,6 +147,9 @@ func (n *pacedNode) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	n.mu.Lock()
 	n.calls[asked.Method]++
 	n.mu.Unlock()
+	if n.limited(w, asked.ID, asked.Method) {
+		return
+	}
 	var result any
 	var refusal map[string]any
 	switch asked.Method {
@@ -151,9 +176,6 @@ func (n *pacedNode) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		}
 		result = blocks
 	case "getBlock":
-		if n.capped(w, asked.ID) {
-			return
-		}
 		n.sleep(n.blockMin, n.blockMax)
 		slot, _ := strconv.ParseUint(string(asked.Params[0]), 10, 64)
 		if slot > n.head(time.Now()) {
@@ -187,50 +209,115 @@ func (n *pacedNode) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	_ = json.NewEncoder(w).Encode(answer)
 }
 
-// D-SOL-1 (SOL-25) measured: the live task as tasks.Schedule runs it (45 s runs, the next one at the next 1 s tick)
-// against a paced node. FIATLESS_SOLANA_PACE=1 runs it; the defaults are devnet's (4.2 slots/s, one in 25 skipped,
-// getBlock 150-400 ms, 6 getBlock a second, SOLANA_RPS 6), and FIATLESS_SOLANA_PACE_{SLOTS,SKIP,BLOCK_MIN_MS,
-// BLOCK_MAX_MS,OTHER_MIN_MS,OTHER_MAX_MS,CAP,RPS,HISTORY_RPS,BEHIND,SECONDS} change them. HISTORY_RPS is a second
-// client's getBlock calls a second under the same cap, as the history lane's own client makes them.
-// Codex R10: a scanner that stayed 600 slots behind passed. It passes only once the spend gate admits payouts (the
-// lag under the network's confirmations at its last head read, sampled four times a second as a claim meets it) and
-// still admits them in the run's last 30 s. Measured 2026-11-21: the defaults fail (admitted 1% of the time, the
-// scanner falling behind); 0.3-1 s blocks at mainnet's 2.5 slots/s under the cap kept pace and still failed (2%).
-// No cap passed: 150-400 ms at devnet's pace (14%), 50-150 ms at mainnet's (85%).
-func TestTheLiveScannerKeepsPaceWithAPacedNode(t *testing.T) {
-	if os.Getenv("FIATLESS_SOLANA_PACE") != "1" {
-		t.Skip("a wall-clock measurement of minutes; FIATLESS_SOLANA_PACE=1 runs it")
-	}
+// A devnet-paced node (4.2 slots/s, one in 25 skipped, getBlock 150-400 ms) under its limits; FIATLESS_SOLANA_PACE_
+// {SLOTS,SKIP,BLOCK_MIN_MS,BLOCK_MAX_MS,OTHER_MIN_MS,OTHER_MAX_MS} change them.
+func newPacedNode(t *testing.T, getBlockCap, computeBudget int) *pacedNode {
+	t.Helper()
 	ms := func(name string, fallback float64) time.Duration {
 		return time.Duration(paceSetting(name, fallback)) * time.Millisecond
 	}
-	duration := time.Duration(paceSetting("SECONDS", 150)) * time.Second
-	db := testutil.NewPostgresDB(t)
-	blockchainID := seedNetwork(t, db)
-	node := &pacedNode{
+	return &pacedNode{
 		genesis: clusterGenesis(t, solanaruntime.DevnetReference), start: time.Now(), base: 523_000_000,
 		rate: paceSetting("SLOTS", 4.2), skipEvery: uint64(paceSetting("SKIP", 25)),
 		blockMin: ms("BLOCK_MIN_MS", 150), blockMax: ms("BLOCK_MAX_MS", 400),
 		otherMin: ms("OTHER_MIN_MS", 40), otherMax: ms("OTHER_MAX_MS", 130),
-		cap: int(paceSetting("CAP", 6)), rng: rand.New(rand.NewSource(30)), calls: map[string]int{},
-		opened: time.Now(),
+		cap:    window{length: time.Second, limit: getBlockCap},
+		budget: window{length: 10 * time.Second, limit: 10 * computeBudget},
+		rng:    rand.New(rand.NewSource(30)), calls: map[string]int{},
 	}
+}
+
+// SOLANA_RPS's default (app/chains/solana.go). At 6 under the cap of 6 it never caught up: 92 refusals in 415 s.
+const shippedRPS = 5.8
+
+// The confirmation count a new network is seeded with.
+func shippedConfirmations(t *testing.T) int64 {
+	t.Helper()
+	var shipped solanaruntime.Config
+	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
+		Target: &shipped, Lookuper: envconfig.MapLookuper(map[string]string{}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return shipped.RequiredConfirmations
+}
+
+// D-SOL-1 (SOL-25) measured: the live task as tasks.Schedule runs it (45 s runs, the next one at the next 1 s tick)
+// against a devnet-paced node, at the shipped client rate and confirmation count. R30F-SOL-PACE: under a cap of 6
+// getBlock a second the scanner read 3.6-3.8 of devnet's 4.2 slots a second and never caught up from 600 behind, a
+// skipped slot costing four getBlock calls and every 429 pausing the head reads too. Started 600 behind, under that
+// cap, under Alchemy's free 300 compute units a second and uncapped, the lag now falls at 1.5 slots a second or more
+// to 20 or less within 400 s, then stays there with the spend gate admitting payouts (the lag under the count at its
+// last head read, sampled four times a second as a claim meets it). FIATLESS_SOLANA_PACE_{BEHIND,HOLD,RPS,
+// HISTORY_RPS} change the start, the time held at the tip, the rate and a second client's getBlock calls a second.
+func TestTheLiveScannerCatchesUpAndKeepsPaceUnderAProvidersLimits(t *testing.T) {
+	testutil.Budget(t)
+	rps, confirmations := paceSetting("RPS", shippedRPS), shippedConfirmations(t)
+	for _, limits := range []struct {
+		name                  string
+		getBlockCap, computes int
+	}{
+		{"a cap of 6 getBlock a second", 6, 0},
+		{"300 compute units a second", 0, 300},
+		{"no cap", 0, 0},
+	} {
+		t.Run(limits.name, func(t *testing.T) {
+			t.Parallel()
+			node := newPacedNode(t, limits.getBlockCap, limits.computes)
+			result := runPace(t, node, rps, confirmations, paceSetting("BEHIND", 600),
+				time.Duration(paceSetting("HOLD", 45))*time.Second)
+			switch {
+			case result.caughtUp == 0:
+				t.Errorf("the lag fell from %d to %d in %s, never to 20: %s", result.startLag, result.endLag,
+					result.ran.Round(time.Second), result.summary)
+			case result.catchUp < 1.5:
+				t.Errorf("the lag fell at %.2f slots a second, want 1.5 or more: %s", result.catchUp, result.summary)
+			case result.caughtUp > 400*time.Second:
+				t.Errorf("the lag reached 20 at %s, past 400 s: %s", result.caughtUp.Round(time.Second), result.summary)
+			case result.worstHeld > 20:
+				t.Errorf("caught up, the lag reached %d, past 20: %s", result.worstHeld, result.summary)
+			case result.admitted < 0.9:
+				t.Errorf("caught up, the spend gate admitted %.0f%% of samples, want 90%% or more: %s",
+					100*result.admitted, result.summary)
+			}
+		})
+	}
+}
+
+type paceResult struct {
+	startLag, endLag int64
+	// When the lag first reached 20, the slots a second it fell until then, and the worst lag and the share of
+	// samples the gate admitted from 10 s later on.
+	caughtUp  time.Duration
+	catchUp   float64
+	worstHeld int64
+	admitted  float64
+	ran       time.Duration
+	summary   string
+}
+
+// Runs the live task, behind slots behind the node, until the lag reaches 20 or 400 s pass, then hold longer.
+func runPace(
+	t *testing.T, node *pacedNode, rps float64, confirmations int64, behind float64, hold time.Duration,
+) paceResult {
+	t.Helper()
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedNetwork(t, db)
 	server := httptest.NewServer(node)
 	t.Cleanup(server.Close)
-	bundle, err := solanaruntime.New(db, solanaclient.NewRPC(server.URL, paceSetting("RPS", 6)),
-		solanaruntime.Network{BlockchainID: blockchainID, Reference: solanaruntime.DevnetReference},
-		testConfig("solana-pace"))
+	config := testConfig("solana-pace")
+	config.RequiredConfirmations = confirmations
+	bundle, err := solanaruntime.New(db, solanaclient.NewRPC(server.URL, rps),
+		solanaruntime.Network{BlockchainID: blockchainID, Reference: solanaruntime.DevnetReference}, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := bundle.Provision(context.Background()); err != nil {
 		t.Fatalf("provision: %v", err)
 	}
-	if behind := paceSetting("BEHIND", 0); behind > 0 {
-		node.mu.Lock()
-		node.start = node.start.Add(-time.Duration(behind / node.rate * float64(time.Second)))
-		node.mu.Unlock()
-	}
+	node.mu.Lock()
+	node.start = node.start.Add(-time.Duration(behind / node.rate * float64(time.Second)))
+	node.mu.Unlock()
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	if rate := paceSetting("HISTORY_RPS", 0); rate > 0 {
@@ -246,42 +333,52 @@ func TestTheLiveScannerKeepsPaceWithAPacedNode(t *testing.T) {
 	live := tasksByName(t, bundle, blockchainID)["canonical-solana-live"]
 	type sample struct {
 		at       time.Duration
-		next     int64
-		head     uint64
+		lag      int64
 		admitted bool
 	}
 	// The spend gate's own lag rule, on the checkpoint as the step left it.
 	read := func(at time.Duration) sample {
-		s := sample{at: at, head: node.head(time.Now())}
+		head := node.head(time.Now())
+		var next int64
+		s := sample{at: at}
 		if err := db.Raw(`SELECT next_position, scanner_stale IS FALSE AND last_error IS NULL AND
 			       COALESCE(scanner_lag_within_confirmations(blockchain_id, scanner_lag), false) AS admitted
 			  FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`, blockchainID, chainsolana.Stream).
-			Row().Scan(&s.next, &s.admitted); err != nil {
+			Row().Scan(&next, &s.admitted); err != nil {
 			// Read from the sampler's goroutine too, where Fatal may not run.
 			t.Error(err)
 		}
+		s.lag = int64(head) - (next - 1)
 		return s
 	}
 	began := time.Now()
-	// As a payout's claim meets the gate: at any moment of the run, four times a second.
-	var samplesMu sync.Mutex
+	var mu sync.Mutex
 	samples := []sample{read(0)}
+	caughtUp := time.Duration(0)
 	sampled := make(chan struct{})
 	go func() {
 		defer close(sampled)
 		for tick := time.NewTicker(250 * time.Millisecond); ctx.Err() == nil; <-tick.C {
 			s := read(time.Since(began))
-			samplesMu.Lock()
+			mu.Lock()
 			if s.at.Truncate(10*time.Second) != samples[len(samples)-1].at.Truncate(10*time.Second) {
-				t.Logf("t=%5.1fs next=%d head=%d lag=%d admitted=%t", s.at.Seconds(), s.next, s.head,
-					int64(s.head)-(s.next-1), s.admitted)
+				t.Logf("t=%5.1fs lag=%d admitted=%t", s.at.Seconds(), s.lag, s.admitted)
+			}
+			if caughtUp == 0 && s.lag <= 20 {
+				caughtUp = s.at
 			}
 			samples = append(samples, s)
-			samplesMu.Unlock()
+			mu.Unlock()
 		}
 	}()
 	failures := map[string]int{}
-	for time.Since(began) < duration {
+	for {
+		mu.Lock()
+		reached := caughtUp
+		mu.Unlock()
+		if elapsed := time.Since(began); elapsed > 400*time.Second || reached > 0 && elapsed > reached+hold {
+			break
+		}
 		run := time.Now()
 		runCtx, cancel := tasks.RunContext(context.Background(), 45*time.Second)
 		if err := live(runCtx); err != nil {
@@ -293,40 +390,33 @@ func TestTheLiveScannerKeepsPaceWithAPacedNode(t *testing.T) {
 	}
 	stop()
 	<-sampled
-	end := samples[len(samples)-1]
-	warm := samples[0]
-	var caughtUp, lastOpen time.Duration
+	result := paceResult{startLag: samples[0].lag, endLag: samples[len(samples)-1].lag, caughtUp: caughtUp,
+		ran: time.Since(began)}
+	open, held := 0, 0
 	for _, s := range samples {
-		if s.at >= 20*time.Second && warm.at < 20*time.Second {
-			warm = s
-		}
-		if s.admitted {
-			caughtUp, lastOpen = cmp.Or(caughtUp, s.at), s.at
-		}
-	}
-	scanner := float64(end.next-warm.next) / (end.at - warm.at).Seconds()
-	chain := float64(end.head-warm.head) / (end.at - warm.at).Seconds()
-	open, counted := 0, 0
-	for _, s := range samples {
-		if caughtUp > 0 && s.at >= caughtUp {
-			counted++
+		// Settled: the lag still falls past 20 a moment after first reaching it.
+		if caughtUp > 0 && s.at >= caughtUp+10*time.Second {
+			held++
+			result.worstHeld = max(result.worstHeld, s.lag)
 			if s.admitted {
 				open++
 			}
 		}
 	}
+	if caughtUp > 0 {
+		result.catchUp = float64(result.startLag-20) / caughtUp.Seconds()
+		result.admitted = float64(open) / float64(max(held, 1))
+	}
 	node.mu.Lock()
 	calls := fmt.Sprint(node.calls)
 	node.mu.Unlock()
-	t.Logf("RESULT scanner %.2f slots/s against the chain's %.2f; lag %d at start, %d at the end; payouts admitted "+
-		"from %.1fs, then in %d of %d samples (%.0f%%); getBlock refused %d; calls %s; failed runs %v", scanner, chain,
-		int64(samples[0].head)-(samples[0].next-1), int64(end.head)-(end.next-1), caughtUp.Seconds(), open, counted,
-		100*float64(open)/float64(max(counted, 1)), node.refused.Load(), calls, failures)
-	switch lag := int64(end.head) - (end.next - 1); {
-	case caughtUp == 0:
-		t.Errorf("the spend gate never admitted a payout in %s: the scanner ends %d slots behind", duration, lag)
-	case lag > 20 || end.at-lastOpen > 30*time.Second:
-		t.Errorf("the scanner ends %d slots behind, the spend gate last admitting a payout at %.0fs of %.0fs", lag,
-			lastOpen.Seconds(), end.at.Seconds())
+	reachedAt := "never"
+	if caughtUp > 0 {
+		reachedAt = fmt.Sprintf("at %.1fs (%.2f slots/s)", caughtUp.Seconds(), result.catchUp)
 	}
+	result.summary = fmt.Sprintf("lag %d at the start, 20 %s, then at most %d 10 s on, %d at the end; admitted in %d "+
+		"of %d samples from 10 s on; refused %d; calls %s; failed runs %v", result.startLag, reachedAt,
+		result.worstHeld, result.endLag, open, held, node.refused.Load(), calls, failures)
+	t.Logf("RESULT %s", result.summary)
+	return result
 }

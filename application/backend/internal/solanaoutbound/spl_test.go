@@ -25,34 +25,55 @@ const destinationRentLamports int64 = 2_039_280
 
 func newSPLFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := newNetworkFixture(t)
-	f.mint = solanago.NewWallet().PublicKey().String()
-	identity, err := assetidentity.NewSolanaFungible(
-		string(assetidentity.SolanaOriginalTokenProgram), f.mint)
-	if err != nil {
-		t.Fatalf("canonical SPL identity: %v", err)
-	}
-	assetKey := identity.Key().String()
-	tokenID := provisioning.DeriveCanonicalAssetID(f.blockchainID, assetKey)
+	f, _ := newSPLFixtureOf(t, 1)
+	return f
+}
 
+type splToken struct {
+	assetID uuid.UUID
+	mint    string
+}
+
+// A network listing count SPL tokens at revision 2, each with a funded account; the fixture's asset and withdrawal
+// are the first token's.
+func newSPLFixtureOf(t *testing.T, count int) (*fixture, []splToken) {
+	t.Helper()
+	f := newNetworkFixture(t)
 	var nativeIdentity, coinID string
 	if err := f.db.Raw(`
 		SELECT identity::text, coin_id::text FROM chain_assets WHERE id = ?
 	`, f.nativeAssetID).Row().Scan(&nativeIdentity, &coinID); err != nil {
 		t.Fatalf("load the native asset: %v", err)
 	}
-	manifest, err := json.Marshal([]map[string]any{
-		{
-			"asset_id": f.nativeAssetID, "asset_key": "native", "standard": "native",
-			"amount_model": "atomic_integer", "decimals": 9,
-			"identity": json.RawMessage(nativeIdentity),
-		},
-		{
-			"asset_id": tokenID, "asset_key": assetKey, "standard": "solana_spl",
+	entries := []map[string]any{{
+		"asset_id": f.nativeAssetID, "asset_key": "native", "standard": "native",
+		"amount_model": "atomic_integer", "decimals": 9,
+		"identity": json.RawMessage(nativeIdentity),
+	}}
+	type listed struct {
+		splToken
+		key      string
+		identity json.RawMessage
+	}
+	var tokens []listed
+	for range count {
+		mint := solanago.NewWallet().PublicKey().String()
+		identity, err := assetidentity.NewSolanaFungible(
+			string(assetidentity.SolanaOriginalTokenProgram), mint)
+		if err != nil {
+			t.Fatalf("canonical SPL identity: %v", err)
+		}
+		key := identity.Key().String()
+		token := listed{splToken{provisioning.DeriveCanonicalAssetID(f.blockchainID, key), mint}, key,
+			identity.IdentityJSON()}
+		tokens = append(tokens, token)
+		entries = append(entries, map[string]any{
+			"asset_id": token.assetID, "asset_key": key, "standard": "solana_spl",
 			"amount_model": "atomic_integer", "decimals": splDecimals,
-			"identity": identity.IdentityJSON(),
-		},
-	})
+			"identity": token.identity,
+		})
+	}
+	manifest, err := json.Marshal(entries)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,23 +82,26 @@ func newSPLFixture(t *testing.T) *fixture {
 		INSERT INTO asset_allowlist_revisions (
 			blockchain_id, revision, manifest, asset_count, content_hash,
 			created_by, activated_at, created_at
-		) VALUES (?, 2, ?::jsonb, 2, ?, 'solana-test', now(), now() - interval '1 second')`,
-		f.blockchainID, string(manifest), hex.EncodeToString(sum[:]))
-	mustExec(t, f.db, `
-		INSERT INTO chain_assets (
-			id, coin_id, blockchain_id, asset_key, standard, amount_model,
-			decimals, identity, registered_revision
-		) VALUES (?, ?::uuid, ?, ?, 'solana_spl', 'atomic_integer', ?, ?::jsonb, 2)`,
-		tokenID, coinID, f.blockchainID, assetKey, splDecimals,
-		string(identity.IdentityJSON()))
-	mustExec(t, f.db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			sweep_enabled, allowlist_revision, verified_position, verification,
-			created_at, updated_at
-		) VALUES (?, ?, 'active', true, true, false, 2, ?,
-			'{"source":"test"}'::jsonb, now(), now())`,
-		tokenID, f.blockchainID, watermarkSlot)
+		) VALUES (?, 2, ?::jsonb, ?, ?, 'solana-test', now(), now() - interval '1 second')`,
+		f.blockchainID, string(manifest), len(entries), hex.EncodeToString(sum[:]))
+	var listedTokens []splToken
+	for _, token := range tokens {
+		mustExec(t, f.db, `
+			INSERT INTO chain_assets (
+				id, coin_id, blockchain_id, asset_key, standard, amount_model,
+				decimals, identity, registered_revision
+			) VALUES (?, ?::uuid, ?, ?, 'solana_spl', 'atomic_integer', ?, ?::jsonb, 2)`,
+			token.assetID, coinID, f.blockchainID, token.key, splDecimals, string(token.identity))
+		mustExec(t, f.db, `
+			INSERT INTO chain_asset_states (
+				chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
+				sweep_enabled, allowlist_revision, verified_position, verification,
+				created_at, updated_at
+			) VALUES (?, ?, 'active', true, true, false, 2, ?,
+				'{"source":"test"}'::jsonb, now(), now())`,
+			token.assetID, f.blockchainID, watermarkSlot)
+		listedTokens = append(listedTokens, token.splToken)
+	}
 
 	// Publishing a revision without adopting it makes the spend gate refuse every reservation.
 	mustExec(t, f.db, `
@@ -85,10 +109,12 @@ func newSPLFixture(t *testing.T) *fixture {
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ?`, f.blockchainID)
 
-	f.assetID = tokenID
-	f.seedAccount(t, tokenID)
-	f.withdrawalID = f.seedWithdrawal(t, tokenID, 2, destinationPubkey)
-	return f
+	f.assetID, f.mint = listedTokens[0].assetID, listedTokens[0].mint
+	for _, token := range listedTokens {
+		f.seedAccount(t, token.assetID)
+	}
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 2, destinationPubkey)
+	return f, listedTokens
 }
 
 func (f *fixture) splRequest(height, lastValid uint64, rent int64) SigningRequest {

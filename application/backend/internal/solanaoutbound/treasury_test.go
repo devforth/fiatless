@@ -37,10 +37,11 @@ type treasuryNode struct {
 	rent     int64
 	// Missing at no rent: an outsider funded the account's address to the minimum.
 	missing bool
-	// The treasury's balance of every mint, atomic.
-	tokens uint64
-	reads  int
-	sent   int
+	// The treasury's balance of every mint, atomic, but a mint whose read fails.
+	tokens    uint64
+	tokenErrs map[string]error
+	reads     int
+	sent      int
 	// A read after the claim that the node does not answer.
 	rentErr error
 	// The dry run's TransactionError, or no answer.
@@ -59,7 +60,10 @@ func (n *treasuryNode) Treasury(context.Context, string) (TreasuryBalance, error
 	return n.treasury, n.readErr
 }
 
-func (n *treasuryNode) TokenBalance(context.Context, string, string) (uint64, error) {
+func (n *treasuryNode) TokenBalance(_ context.Context, _ string, mint string) (uint64, error) {
+	if err := n.tokenErrs[mint]; err != nil {
+		return 0, err
+	}
 	return n.tokens, nil
 }
 
@@ -71,6 +75,8 @@ func (n *treasuryNode) Send(context.Context, string) (SendOutcome, string, error
 func (n *treasuryNode) DestinationAccountRent(context.Context, string, string) (int64, bool, error) {
 	return n.rent, n.rent > 0 || n.missing, n.rentErr
 }
+
+func (n *treasuryNode) DestinationOwner(context.Context, string) error { return nil }
 
 // Runs the lane as the role it has in production; the fixture was seeded as the owner.
 func (f *fixture) asRuntime(t *testing.T, node Node, run func(store *Store, worker *Worker)) {
