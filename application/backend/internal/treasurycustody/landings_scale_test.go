@@ -18,6 +18,7 @@ const settledPayouts = 20000
 // postings stays a handful of rows. Before migration 143 it read every intent of the network and probed each one's
 // transaction and postings (R28-SCALE-CUSTODY-HISTORY).
 func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
+	testutil.Budget(t)
 	n := seedTotalsNetwork(t, "tron", "TLandingsScaleTreasury00000000001",
 		[]string{"TLandingsScaleDeposit000000000001"}, "TLandingsScaleStranger0000000001", 1450)
 	db := n.db

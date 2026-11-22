@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { assistantSettings } from "./assistant.js";
+import { SPA_PINS, bundleConsole, pinSpaPackages } from "./spaBundle.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 test("the SPA builds inside this checkout, not in the tmpdir every checkout on the host shares", async () => {
   const { admin } = await import("./index.js");
   assert.equal(admin.codeInjector.spaTmpPath(), path.join(here, ".adminforth", "spa_tmp"));
+  // Served from where the image built it for this plugin set, outside the working copy a start rewrites.
+  const set = assistantSettings(process.env) ? "assistant" : "console";
+  assert.equal(admin.config.customization.spaServeDir, path.join(here, ".spa", set));
 });
 
 test("the head stores the dark theme where App.vue reads it, so a first load never paints light", async () => {
@@ -19,4 +25,55 @@ test("the head stores the dark theme where App.vue reads it, so a first load nev
   const spa = (file: string) => readFileSync(path.join(here, "node_modules/adminforth/dist/spa/src", file), "utf8");
   assert.ok(spa("App.vue").includes("theme.value = window.localStorage.getItem(lsKey('theme')) || 'light';"), "App.vue reads the theme elsewhere");
   assert.ok(spa("utils/storageKey.ts").includes("return `af_${import.meta.env.VITE_ADMINFORTH_BRAND_SLUG}_${name}`;"), "the key format changed");
+});
+
+// SS-01: AdminForth bakes a page's meta into the SPA, so a mode there made mainnet's SPA another build than the one
+// the image carried, and its start ran npm install. Pages read the mode at run time (deploymentMode.ts runtimeModeMeta).
+test("the SPA is one build for both modes: no page carries the mode or reads it from its route", async () => {
+  const { admin } = await import("./index.js");
+  for (const page of admin.config.customization.customPages ?? []) {
+    const meta = typeof page.component === "string" ? {} : (page.component.meta ?? {});
+    assert.ok(!("mode" in meta), `${page.path} bakes the mode into the SPA`);
+  }
+  const reader = /route\.meta\.mode|(resolveDeploymentMode|serverListingNote|serverSweepPolicyNote|showsSweepCases)\(route\.meta\b/;
+  for (const file of readdirSync(path.join(here, "custom")).filter((name) => name.endsWith(".vue"))) {
+    assert.doesNotMatch(readFileSync(path.join(here, "custom", file), "utf8"), reader, `${file} reads the mode its route no longer carries`);
+  }
+});
+
+test("AdminForth installs no package whose version it does not name, and never moves the SPA's DOMPurify back", async () => {
+  const { admin } = await import("./index.js");
+  const { packages } = await (admin.codeInjector as unknown as { prepareSources(): Promise<{ packages: string[] }> }).prepareSources();
+  assert.ok(packages.some((spec) => spec.startsWith("@iconify-prerendered/vue-hugeicons")), `premise: ${packages}`);
+  for (const spec of packages) {
+    assert.match(spec, /^(@[^@/]+\/)?[^@/]+@\d+\.\d+\.\d+$/, `${spec} installs whatever is newest when the image builds`);
+  }
+  const lock = JSON.parse(readFileSync(path.join(here, "node_modules/adminforth/dist/spa/package-lock.json"), "utf8"));
+  assert.equal(SPA_PINS.dompurify, lock.packages["node_modules/dompurify"].version, "the pin is no longer the SPA's own");
+
+  const injector = { prepareSources: async () => ({ hash: "h", icons: [], packages: ["marked@18.0.0", "dompurify@3.3.3", "qrcode@1.5.4", "@iconify-prerendered/vue-token"] }) };
+  pinSpaPackages({ codeInjector: injector });
+  assert.deepEqual((await injector.prepareSources()).packages,
+    [`marked@${SPA_PINS.marked}`, `dompurify@${SPA_PINS.dompurify}`, "qrcode@1.5.4", `@iconify-prerendered/vue-token@${SPA_PINS["@iconify-prerendered/vue-token"]}`]);
+});
+
+test("a production start runs no npm: an SPA built for something else refuses to start instead of installing", async () => {
+  const started = (environment: Record<string, string>) => {
+    const injector = { ran: [] as string[], runPackageManagerShell: async ({ command }: { command: string }) => { injector.ran.push(command); } };
+    const bundled: { hotReload: boolean }[] = [];
+    // AdminForth's own path on a mismatch: install, then build.
+    const admin = { codeInjector: injector, bundleNow: async (options: { hotReload: boolean; buildTime: boolean }) => {
+      bundled.push(options);
+      await injector.runPackageManagerShell({ command: "install --frozen-lockfile" });
+    } };
+    return { run: bundleConsole(admin, environment), injector, bundled };
+  };
+  const production = started({ NODE_ENV: "production" });
+  await assert.rejects(production.run, /would run npm install --frozen-lockfile/);
+  assert.deepEqual(production.injector.ran, []);
+  const development = started({ NODE_ENV: "development" });
+  await development.run;
+  assert.deepEqual([development.injector.ran, development.bundled], [["install --frozen-lockfile"], [{ hotReload: true, buildTime: false }]]);
+  const index = readFileSync(path.join(here, "index.ts"), "utf8");
+  assert.ok(index.includes("await bundleConsole(admin, process.env);") && !index.includes(".bundleNow("), "index.ts bundles around the guard");
 });

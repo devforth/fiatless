@@ -80,7 +80,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
 import { useCoreStore } from '@/stores/core';
 import { callAdminForthApi } from '@/utils';
 import AddToken from './AddToken.vue';
@@ -92,17 +91,17 @@ import { chainLogoSrc } from './chainLogo';
 import { catalogResource, runtimeCatalog } from './catalogData';
 import { deploymentsFor, networkLabel, type CatalogNetwork, type CatalogToken, type CoinDeployment } from './coinDeployments';
 import { assetStateLabel, serverListingNote, type NetworkAsset } from './addToken';
+import { runtimeModeMeta } from './deploymentMode';
 import type { Rate, RatesResponse } from './rates';
 import { formatAssetAmount } from './exactDecimal';
 import { formatConsoleDateTime } from './consoleDate';
 
 type Coin = { id: string; name: string; symbol: string; code: string; logo_url: string; is_active: boolean; meta: unknown };
 const core = useCoreStore();
-const route = useRoute();
 const user = computed(() => core.adminUser);
 const mayRead = computed(() => can(user.value, 'coins:list'));
 // Mainnet mounts no coin or listing route.
-const listingNote = computed(() => serverListingNote(route.meta));
+const listingNote = computed(() => serverListingNote(runtimeModeMeta(core.config)));
 const coins = ref<Coin[]>([]);
 const tokens = ref<CatalogToken[]>([]);
 const networks = ref<CatalogNetwork[]>([]);

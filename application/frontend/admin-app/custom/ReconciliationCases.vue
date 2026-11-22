@@ -79,7 +79,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
 import { useCoreStore } from '@/stores/core';
 import { callAdminForthApi } from '@/utils';
 import { can } from './can';
@@ -89,6 +88,7 @@ import { formatAssetAmount } from './exactDecimal';
 import { CONSOLE_BASE_URL } from './consoleUrl';
 import { CONSUMED_NONCE_DOOR, offersConsumedNonceExit } from './consumedNonce';
 import { loadSweepCases, showsSweepCases, sweepCaseLine, type SweepCase } from './sweeps';
+import { runtimeModeMeta } from './deploymentMode';
 import FailConsumedPayout from './FailConsumedPayout.vue';
 import LedgerChain from './LedgerChain.vue';
 import PageHeader from './PageHeader.vue';
@@ -101,8 +101,7 @@ const core = useCoreStore();
 const mayRead = computed(() => can(core.adminUser, 'outbound_reconciliation_cases:list'));
 const mayFilter = computed(() => can(core.adminUser, 'outbound_reconciliation_cases:filter'));
 const mayFail = computed(() => can(core.adminUser, CONSUMED_NONCE_DOOR));
-const route = useRoute();
-const sweepsShown = computed(() => showsSweepCases(route.meta, mayRead.value));
+const sweepsShown = computed(() => showsSweepCases(runtimeModeMeta(core.config), mayRead.value));
 const sweepCases = ref<SweepCase[] | null>(null);
 const sweepTotal = ref(0);
 const sweepError = ref('');

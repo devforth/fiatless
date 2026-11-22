@@ -7,3 +7,6 @@ node_modules/
 
 # AdminForth SPA build folder (spaBuildDir in index.ts)
 .adminforth/
+
+# The SPA builds AdminForth serves (spaServeDir in index.ts), one per plugin set
+.spa/

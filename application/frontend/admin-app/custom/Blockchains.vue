@@ -48,7 +48,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import PageHeader from "./PageHeader.vue";
@@ -62,7 +61,7 @@ import { TONES } from "./consoleTone";
 import { networkLabel } from "./coinDeployments";
 import { runtimeCatalog } from "./catalogData";
 import { isMainnetNetwork } from "./networkMode";
-import { resolveDeploymentMode } from "./deploymentMode";
+import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, sweepingLabel, type ChainRow, type ConfirmationRule, type SweepSnapshot } from "./chainStatus";
 import { answerOf, loadSweepAssets, serverSweepPolicyNote } from "./sweeps";
 import { serverListingNote } from "./addToken";
@@ -71,12 +70,12 @@ type Network = { id: string; name: string; network: string };
 type Status = { checkpoints: ChainRow[]; history: ChainRow[] };
 
 const core = useCoreStore();
-const route = useRoute();
 const user = computed(() => core.adminUser);
-const mode = computed(() => resolveDeploymentMode(route.meta));
+const modeMeta = computed(() => runtimeModeMeta(core.config));
+const mode = computed(() => resolveDeploymentMode(modeMeta.value));
 const otherMode = computed(() => (mode.value === "mainnet" ? "testnet" : "mainnet"));
-const sweepNote = computed(() => serverSweepPolicyNote(route.meta));
-const listingNote = computed(() => serverListingNote(route.meta));
+const sweepNote = computed(() => serverSweepPolicyNote(modeMeta.value));
+const listingNote = computed(() => serverListingNote(modeMeta.value));
 
 const networks = ref<Network[]>([]);
 const status = ref<Status | null>(null);

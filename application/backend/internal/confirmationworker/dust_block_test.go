@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -230,6 +231,7 @@ func TestADustTransactionReincludedAfterAReorgCommitsInsideTheBSCRun(t *testing.
 
 // A full BSC block of ordinary traffic: 2000 transfers between outsiders and 600 deposits to our customers.
 func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
+	testutil.Budget(t)
 	f, traffic := honestFullBlock(t)
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12}, payload: traffic,
 		stamp: stampEVM, prefix: "0x", started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}

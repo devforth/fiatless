@@ -7,6 +7,15 @@ export function resolveDeploymentMode(meta?: { mode?: unknown } | null): Deploym
   return raw.trim().toLowerCase() === "mainnet" ? "mainnet" : "testnet";
 }
 
+type ModeCarrier = { meta?: { mode?: unknown } | null } | null | undefined;
+
+// One SPA serves both modes (index.ts), so a page reads the mode from /get_config: the login panel's meta carries it.
+export function runtimeModeMeta(
+  config?: { loginPageInjections?: { panelHeader?: readonly ModeCarrier[] | null } | null } | null,
+): { mode?: unknown } {
+  return { mode: config?.loginPageInjections?.panelHeader?.find((injection) => injection?.meta?.mode !== undefined)?.meta?.mode };
+}
+
 export function deploymentModeLabel(mode: DeploymentMode): string {
   return mode === "mainnet" ? "Mainnet" : "Testnet";
 }

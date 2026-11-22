@@ -15,6 +15,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"fiatless/internal/db"
+	"fiatless/internal/testutil"
 )
 
 // The process's own path: DATABASE_ settings, then gorm's driver, which reads TimeZone from the string itself.
@@ -22,7 +23,7 @@ func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
 	// gorm takes the first timezone= anywhere in the string, a password's included.
 	const password = `gen pass'w"rd\#=1\ timezone=Mars&`
 	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, "postgres:18-alpine",
+	container, err := tcpostgres.Run(ctx, testutil.PostgresImage,
 		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername(runtimeDatabaseRole),
 		tcpostgres.WithPassword(password),
 		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),

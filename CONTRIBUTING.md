@@ -10,7 +10,11 @@ interfaces, and a browser cancels the page loads in flight):
 before `go test`. Several worktrees may use it at once;
 `scripts/test-postgres.sh stop` removes it with every database on it. Tests
 that need a server to themselves call `testutil.StartOwnPostgres`. CI sets
-nothing and keeps a container per package.
+nothing and keeps a container per package. Each of these servers runs
+`testutil.PostgresImage`, a PostgreSQL release pinned by digest, and so does
+every script, CI job and demo stack that starts one
+(`TestEveryPostgresPinIsTheTestServers`); a running shared server keeps the
+release it started with until `stop` and `start`.
 
 A test whose verdict is a wall-clock budget (a lease, a run, a scrape), or that
 seeds attacker-scale data, calls `testutil.Budget(t)` as its first statement:

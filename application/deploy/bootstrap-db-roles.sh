@@ -92,7 +92,8 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db_name')
 \gexec
 
 ALTER DATABASE :"db_name" OWNER TO fiatless_schema_owner;
-REVOKE ALL ON DATABASE :"db_name" FROM PUBLIC;
+-- The roles too: a reused database keeps any CREATE or TEMPORARY granted to them directly.
+REVOKE ALL ON DATABASE :"db_name" FROM PUBLIC, fiatless_runtime, fiatless_admin;
 GRANT CONNECT ON DATABASE :"db_name" TO fiatless_schema_owner, fiatless_runtime, fiatless_admin;
 SQL
 
@@ -101,6 +102,7 @@ SQL
 # objects owned by the PostgreSQL bootstrap superuser.
 psql -X --dbname="$DB_NAME" --set=ON_ERROR_STOP=1 <<'SQL'
 ALTER SCHEMA public OWNER TO fiatless_schema_owner;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC, fiatless_runtime, fiatless_admin;
 
 SELECT format(
   'ALTER %s %I.%I OWNER TO fiatless_schema_owner',

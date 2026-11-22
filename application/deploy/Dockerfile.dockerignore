@@ -8,3 +8,4 @@ application/frontend/admin-app/.env
 application/frontend/admin-app/.env.local
 application/frontend/admin-app/.env.prod
 application/frontend/admin-app/.adminforth
+application/frontend/admin-app/.spa

@@ -18,6 +18,9 @@ import (
 
 const hashAloneSlug = "_a_payouts_status_change_and_a_customers_payments_read_by_key"
 
+// By digest, as testutil.PostgresImage: a tag moves under the test.
+const postgres17Image = "postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+
 // The migration's guard block, as the job sends it.
 func hashAloneGuard(t *testing.T) string {
 	t.Helper()
@@ -34,7 +37,7 @@ func hashAloneGuard(t *testing.T) string {
 func TestTheHashAloneMigrationRefusesAServerOlderThanPostgreSQL18(t *testing.T) {
 	guard := hashAloneGuard(t)
 	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, "postgres:17-alpine",
+	container, err := tcpostgres.Run(ctx, postgres17Image,
 		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("version-guard"),
 		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw"}),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").

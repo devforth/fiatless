@@ -55,11 +55,12 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { useCoreStore } from '@/stores/core';
 import { Select, Input, Dialog, Button } from '@/afcl';
 import { can } from './can';
 import InfoTip from './InfoTip.vue';
 import { serverListingNote } from './addToken';
+import { runtimeModeMeta } from './deploymentMode';
 import {
   DEFAULT_EVM_SLIP44,
   REQUIRED_NATIVE_DECIMALS,
@@ -70,10 +71,10 @@ import {
 } from './addEVMChain';
 
 const props = defineProps<{ adminUser?: unknown }>();
-const route = useRoute();
+const core = useCoreStore();
 
 // The console route and the backend enforce the same key; this only decides rendering. Mainnet has no such route.
-const mayConfigure = computed(() => !serverListingNote(route.meta) && can(props.adminUser, 'custom:blockchains.configure'));
+const mayConfigure = computed(() => !serverListingNote(runtimeModeMeta(core.config)) && can(props.adminUser, 'custom:blockchains.configure'));
 
 const availableChains = ref<RegistryChain[]>([]);
 const selectedChainId = ref<number | ''>('');

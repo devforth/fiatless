@@ -6,7 +6,8 @@
 # WHAT IT CHECKS, AND WHY EACH ONE IS HERE
 #
 #   PC1  the migration set is checksum-frozen and the manifest matches disk
-#   PC2  the production images run non-root and declare their own health check
+#   PC2  the production images run non-root and declare their own health check, and the composition runs them
+#        read-only with every capability dropped and no new privileges
 #   PC3  no test or default credential, and no seed phrase, can reach a production-mode artifact
 #   PC4  every externally supplied secret is an interface, never a value, and none mainnet needs is missing
 #   PC5  mainnet transport admission is declared for ingress and every provider
@@ -349,7 +350,24 @@ check_image_hardening() {
         fi
     done
 
-    note PC2 "api-runtime and admin-runtime are non-root with health checks" "$entered"
+    # SS-06: what the image holds is root's, and the composition keeps it so at run time.
+    local rendered loose
+    if require_file PC2 "$PROD_COMPOSE" && require_tools PC2; then
+        if ! rendered=$(docker compose -f "$PROD_COMPOSE" --profile '*' config --no-interpolate \
+            --no-path-resolution --format json 2>/dev/null); then
+            fail PC2 "docker compose cannot render ${PROD_COMPOSE#"$ROOT"/}, so how its services run cannot be checked"
+        elif ! loose=$(printf '%s' "$rendered" | jq -r '.services as $all | ("api", "admin") |
+            select(($all[.] // {}) | .read_only == true and ((.cap_drop // []) | index("ALL")) != null and
+                ((.security_opt // []) | index("no-new-privileges:true")) != null | not)'); then
+            fail PC2 "the rendered composition is not the JSON this check reads"
+        elif [[ -n $loose ]]; then
+            fail PC2 "a production service can write its image, keeps a capability or can gain privileges. Run it with
+     read_only: true (tmpfs for what it writes), cap_drop: [ALL] and security_opt: [no-new-privileges:true]:
+$(printf '%s\n' "$loose" | sed 's/^/     services./')"
+        fi
+    fi
+
+    note PC2 "api-runtime and admin-runtime are non-root with health checks, and run read-only with no capability" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -896,9 +914,15 @@ check_rendered_secrets() {
             # Only these fields: the images own entrypoints, users and health checks, nothing is built here, and no
             # service shares a host namespace or loosens its isolation (network_mode: host would pass ports by).
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
-                    "profiles", "restart", "secrets", "stop_grace_period") or
+                    "profiles", "restart", "secrets", "stop_grace_period", "read_only", "tmpfs", "cap_drop",
+                    "security_opt") or
                 (($service == "migrate" or $service == "migrate-down") and IN("command", "volumes")) | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
+            # The isolation fields only tighten: a read-only root, tmpfs paths, and no new privileges.
+            (select($spec | has("read_only") and .read_only != true) | "services.\($service).read_only"),
+            (($spec.tmpfs // []) | if type == "array" then .[] else . end | select(type != "string") |
+                "services.\($service).tmpfs"),
+            (($spec.security_opt // []) | .[] | select(. != "no-new-privileges:true") | "services.\($service).security_opt"),
             # A secret mounts at /run/secrets/<name>, never over a file the image owns.
             (($spec.secrets // []) | if type == "array" then .[] else . end |
                 select(type == "string" or (type == "object" and ((keys - ["source", "target"]) | length) == 0 and
@@ -925,7 +949,8 @@ check_rendered_secrets() {
         fail PC9 "the production composition passes a value where only a required input belongs, or sets a field
      the contract does not allow. As compose renders it, every environment value and env_file path is exactly
      one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
-     profiles, networks, secrets and stop_grace_period, so none builds an image, sets an entrypoint, a user, a health check or a
+     profiles, networks, secrets, stop_grace_period, read_only: true, tmpfs, cap_drop and no-new-privileges:true,
+     so none builds an image, sets an entrypoint, a user, a health check or a
      hook, shares the host's network, process or IPC namespace, or gains a privilege or capability; only
      migrate and migrate-down also take volumes and a command, of -path=/migrations, -database=\${VAR:?message},
      up or down, and \${VAR:?message}; a service's secret mounts at /run/secrets/<name>, and each secret is a
@@ -1196,6 +1221,9 @@ self_test() {
         "PC2|the api image goes back to running as root|sed -i 's/^USER fiatless$/USER root/' application/deploy/Dockerfile"
         "PC2|the admin image loses its health check|sed -i '/^HEALTHCHECK.*$/,+1d' application/deploy/Dockerfile"
         "PC2|the api image runs as uid 0 in another group|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/USER 0:hunter2/' application/deploy/Dockerfile"
+        "PC2|the api can write its image|grep -q '^    read_only: true\$' application/deploy/production/compose.yml && sed -i '0,/^    read_only: true\$/{//d}' application/deploy/production/compose.yml"
+        "PC2|the console keeps its capabilities|grep -q '/code/.adminforth:' application/deploy/production/compose.yml && sed -i '/\/code\/\.adminforth:/,/- ALL\$/s/- ALL\$/- NET_RAW/' application/deploy/production/compose.yml"
+        "PC2|the api can gain privileges|grep -q '^      - no-new-privileges:true\$' application/deploy/production/compose.yml && sed -i '0,/^      - no-new-privileges:true\$/{//d}' application/deploy/production/compose.yml"
         "PC3|a demo secret is pasted into the production composition|sed -i 's|name: fiatless|name: local-development-secret-change-me-hunter2|' application/deploy/production/compose.yml"
         "PC3|the demo stack is switched to mainnet|sed -i 's/MODE: testnet/MODE: mainnet/' application/deploy/local/compose.yml"
         "PC3|the demo stack ships a first-boot admin password again|sed -i 's|ADMINFORTH_BOOTSTRAP_PASSWORD: \${ADMINFORTH_BOOTSTRAP_PASSWORD:-}|ADMINFORTH_BOOTSTRAP_PASSWORD: hunter2|' application/deploy/local/compose.yml"
@@ -1267,12 +1295,12 @@ self_test() {
         "PC4|a secret's name is split across an empty continuation line|grep -q '^ENV NODE_ENV=production\$' application/deploy/Dockerfile && sed -i 's/^ENV NODE_ENV=production\$/& \\\\\n    BSC_WALLET_MNEM\\\\\n\nONIC=hunter2/' application/deploy/Dockerfile"
         "PC4|the Dockerfile's last line continues past the end of the file|test -f application/deploy/Dockerfile && printf 'ENV SOLANA_WALLET_MNEMONIC=hunter2 \\\\\n' >> application/deploy/Dockerfile"
         "PC4|the Dockerfile sets an escape parser directive in capitals|grep -q '^# syntax=' application/deploy/Dockerfile && sed -i 's|^# syntax=.*|&\n# ESCAPE=\`|' application/deploy/Dockerfile"
-        "PC4|admin-start.sh exports a secret|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/export ADMINFORTH_SECRET=hunter2\n&/' application/deploy/admin-start.sh"
-        "PC4|admin-start.sh splits a secret's name with a backslash|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/export ETHEREUM_WALLET_MNEM\\\\ONIC=hunter2\n&/' application/deploy/admin-start.sh"
+        "PC4|admin-start.sh exports a secret|grep -q '^exec ' application/deploy/admin-start.sh && sed -i 's/^exec /export ADMINFORTH_SECRET=hunter2\n&/' application/deploy/admin-start.sh"
+        "PC4|admin-start.sh splits a secret's name with a backslash|grep -q '^exec ' application/deploy/admin-start.sh && sed -i 's/^exec /export ETHEREUM_WALLET_MNEM\\\\ONIC=hunter2\n&/' application/deploy/admin-start.sh"
         "PC4|admin-start.sh's last line continues past the end of the file|test -f application/deploy/admin-start.sh && printf 'export ADMINFORTH_SECRET=hunter2 \\\\\n' >> application/deploy/admin-start.sh"
-        "PC4|admin-start.sh builds a name from a variable|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/P=ETHEREUM_WALLET_MNEM\nexport \${P}ONIC=hunter2\n&/' application/deploy/admin-start.sh"
-        "PC4|admin-start.sh builds a name with a command|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/export ETHEREUM_WALLET_MNEM\`printf ONIC\`=hunter2\n&/' application/deploy/admin-start.sh"
-        "PC4|admin-start.sh gives a setting a default|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/export MODE=\"\${MODE:-hunter2}\"\n&/' application/deploy/admin-start.sh"
+        "PC4|admin-start.sh builds a name from a variable|grep -q '^exec ' application/deploy/admin-start.sh && sed -i 's/^exec /P=ETHEREUM_WALLET_MNEM\nexport \${P}ONIC=hunter2\n&/' application/deploy/admin-start.sh"
+        "PC4|admin-start.sh builds a name with a command|grep -q '^exec ' application/deploy/admin-start.sh && sed -i 's/^exec /export ETHEREUM_WALLET_MNEM\`printf ONIC\`=hunter2\n&/' application/deploy/admin-start.sh"
+        "PC4|admin-start.sh gives a setting a default|grep -q '^exec ' application/deploy/admin-start.sh && sed -i 's/^exec /export MODE=\"\${MODE:-hunter2}\"\n&/' application/deploy/admin-start.sh"
         "PC4|a lower-case secret name holds a value in the operator interface|test -f application/deploy/production/production.env.reference && printf 'ethereum_wallet_mnemonic=hunter2\n' >> application/deploy/production/production.env.reference"
         "PC4|a lower-case secret name is a literal in the composition|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      tron_wallet_mnemonic: hunter2\n&|' application/deploy/production/compose.yml"
         "PC4|the api image bakes a lower-case secret name into an ENV|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/ENV ethereum_wallet_mnemonic=hunter2\n&/' application/deploy/Dockerfile"
@@ -1334,7 +1362,8 @@ self_test() {
         "PC9|the api runs as root|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    user: root\n&|' application/deploy/production/compose.yml"
         "PC9|the admin runs privileged|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    privileged: true|' application/deploy/production/compose.yml"
         "PC9|the admin gains a capability|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    cap_add: [SYS_ADMIN]|' application/deploy/production/compose.yml"
-        "PC9|the api drops its seccomp profile|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    security_opt: [\"seccomp:unconfined\"]\n&|' application/deploy/production/compose.yml"
+        "PC9|the api drops its seccomp profile|grep -q '^      - no-new-privileges:true\$' application/deploy/production/compose.yml && sed -i '0,/^      - no-new-privileges:true\$/s//      - no-new-privileges:true\n      - seccomp:unconfined/' application/deploy/production/compose.yml"
+        "PC9|the services' roots go writable|grep -q '^    read_only: true\$' application/deploy/production/compose.yml && sed -i 's/^    read_only: true\$/    read_only: false/' application/deploy/production/compose.yml"
         "PC9|the api mounts the Docker socket|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]\n&|' application/deploy/production/compose.yml"
         "PASS|compose warns on stderr while the composition renders|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && sed -i 's|^name: fiatless\$|version: \"3.9\"\n&|' application/deploy/production/compose.yml"
         "PC10|the deploy runbook prints the whole render again|grep -q 'compose.yml config --quiet\$' docs/runbooks/production-deploy-and-rollback.md && sed -i 's|compose.yml config --quiet\$|compose.yml config|' docs/runbooks/production-deploy-and-rollback.md"

@@ -19,6 +19,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM node:24.20.0-alpine3.24@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf AS admin-builder
 
 ENV CI=true
+# No dependency runs an install script, here or in the SPA's own install.
+ENV NPM_CONFIG_IGNORE_SCRIPTS=true
 WORKDIR /code
 
 COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json ./
@@ -31,20 +33,26 @@ COPY application/frontend/admin-app/resources ./resources
 # *.test.ts at this level by explicit path, and a runner given a missing path
 # skips it silently, so an enumerated COPY would drop tests without failing.
 COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
-# spaBuildDir ships empty: the runtime refills it at start, and user node cannot create it in /code.
-RUN npm run build && rm -rf .adminforth && mkdir .adminforth
+# The SPA of each plugin set, without and with the assistant, so a start installs and builds nothing. Each keeps the
+# tree it was built from for CI's audit; the working copy ships empty, for the runtime's comparison.
+RUN --mount=type=cache,target=/root/.npm npm run build \
+    && cp .adminforth/spa_tmp/package.json .adminforth/spa_tmp/package-lock.json .spa/console/ \
+    && CONSOLE_SPA=assistant npm run bundle \
+    && cp .adminforth/spa_tmp/package.json .adminforth/spa_tmp/package-lock.json .spa/assistant/ \
+    && rm -rf .adminforth && mkdir .adminforth
 
 # The standalone API image is the production-oriented backend target.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS api-runtime
 
+# No home: /app and everything in it is root's, so the service cannot replace its own binary or migrations.
 RUN apk add --no-cache ca-certificates libgcc libstdc++ tzdata \
     && addgroup -S fiatless \
-    && adduser -S -G fiatless -h /app fiatless
+    && adduser -S -D -H -G fiatless -h /app fiatless
 
 WORKDIR /app
-COPY --from=backend-builder --chown=fiatless:fiatless /out/fiatless ./fiatless
-COPY --from=backend-builder --chown=fiatless:fiatless /src/static ./static
-COPY --from=backend-builder --chown=fiatless:fiatless /src/migrations ./migrations
+COPY --from=backend-builder --chmod=0555 /out/fiatless ./fiatless
+COPY --from=backend-builder --chmod=0555 /src/static ./static
+COPY --from=backend-builder --chmod=0555 /src/migrations ./migrations
 
 USER fiatless
 EXPOSE 8080
@@ -59,9 +67,11 @@ FROM node:24.20.0-alpine3.24@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b64130
 
 ENV NODE_ENV=production
 WORKDIR /code
-COPY --from=admin-builder --chown=node:node /code/ /code/
-COPY application/deploy/admin-start.sh /usr/local/bin/admin-start
-RUN chmod 0555 /usr/local/bin/admin-start
+# Root's, so the console changes none of it but the SPA's working copy, which a start rewrites to compare with the
+# build it serves. Not 0555: AdminForth gives each source it copies there that source's mode, then writes to it.
+COPY --from=admin-builder /code/ /code/
+COPY --chmod=0555 application/deploy/admin-start.sh /usr/local/bin/admin-start
+RUN chown node:node /code/.adminforth && chmod 0700 /code/.adminforth
 
 USER node
 EXPOSE 3500
@@ -70,4 +80,3 @@ EXPOSE 3500
 HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1:3500/admin || exit 1
 ENTRYPOINT ["/usr/local/bin/admin-start"]
-

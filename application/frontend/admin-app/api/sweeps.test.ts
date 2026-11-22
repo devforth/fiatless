@@ -375,14 +375,16 @@ test("mainnet's Networks page names the terminal's sweep-policy commands instead
     assert.equal(serverSweepPolicyNote(meta), "", JSON.stringify(meta));
   }
   const page = readFileSync(new URL("../custom/Blockchains.vue", import.meta.url), "utf8");
-  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(route\.meta\)\);/);
+  assert.match(page, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
+  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(modeMeta\.value\)\);/);
   assert.match(page, /\bsweeps: \(\) => [^\n]*!sweepNote\.value && loadSweeps\(\),/, "mainnet still reads the unmounted sweep route");
   assert.match(page, /<p v-if="sweepNote"[^>]*>\{\{ sweepNote \}\}<\/p>/, "the note is not shown");
 });
 
 test("mainnet's network page reads no sweep route and shows the same note where its sweeping was", () => {
   const page = readFileSync(new URL("../custom/NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(route\.meta\)\);/);
+  assert.match(page, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
+  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(modeMeta\.value\)\);/);
   assert.match(page, /\bsweep: \(\) => [^\n]*!sweepNote\.value && loadSweep\(\),/, "mainnet still reads /sweeps/assets");
   assert.match(page, /<SweepPanel v-if="[^"]*&& !sweepNote"/, "mainnet still reads /sweeps/sessions");
   assert.match(page, /<SweepNow v-if="sweep\?\.lane_enabled"/, "Sweep now shows without the sweep read");

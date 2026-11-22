@@ -49,7 +49,7 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { runtimeCatalog } from "./catalogData";
 import { type CatalogNetwork, networkLabel } from "./coinDeployments";
-import { resolveDeploymentMode } from "./deploymentMode";
+import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 
 onMounted(() => setPageTitle("Confirmation policy"));
 
@@ -75,7 +75,7 @@ const submitting = ref(false);
 const submitError = ref("");
 
 // Mainnet mounts no policy route.
-const onMainnet = computed(() => resolveDeploymentMode(route.meta) === "mainnet");
+const onMainnet = computed(() => resolveDeploymentMode(runtimeModeMeta(core.config)) === "mainnet");
 const mayConfigure = computed(() => !onMainnet.value && policy.value?.mode === "count" && can(user.value, "custom:confirmation_policy.configure"));
 const lowering = computed(() => Number(nextCount.value) > 0 && Number(nextCount.value) < (policy.value?.required_confirmation_count ?? 0));
 const canSubmit = computed(() => mayConfigure.value && !submitting.value && reason.value.trim() !== ""

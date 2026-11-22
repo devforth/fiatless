@@ -67,7 +67,7 @@ jobs:
           go-version-file: application/backend/go.mod
           cache-dependency-path: application/backend/go.sum
 
-      # The existing test harness starts postgres:18-alpine with testcontainers, one server per package.
+      # The test harness starts testutil.PostgresImage with testcontainers, one server per package.
       # Repository tests include the migration down/up and role-boundary checks.
       # -timeout: internal/confirmationworker alone runs past go test's default 10 minutes.
       - name: Run this shard's tests and migration smoke
@@ -350,7 +350,8 @@ jobs:
   images:
     name: API and admin images
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # Two console SPAs build into the admin image, and it starts three times offline.
+    timeout-minutes: 50
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -362,6 +363,25 @@ jobs:
 
       - name: Build admin image
         run: docker build --progress=plain --target admin-runtime --tag fiatless-admin:ci --file application/deploy/Dockerfile .
+
+      # The console fetches nothing at start: its SPA ships built, and a start that would run npm refuses instead.
+      - name: Start the admin image offline under the production composition's isolation
+        run: .github/ci/admin-offline-start.sh fiatless-admin:ci
+
+      # What each shipped SPA was built from. Build tools (dev and optional: vite, sass, rolldown) never reach the
+      # browser, so they are left out; a high or critical advisory in the rest fails the job.
+      - name: Audit the SPA trees the admin image ships
+        run: |
+          set -euo pipefail
+          container=$(docker create fiatless-admin:ci)
+          for spa in console assistant; do
+            mkdir -p "$RUNNER_TEMP/spa-$spa"
+            docker cp "$container:/code/.spa/$spa/package.json" "$RUNNER_TEMP/spa-$spa/"
+            docker cp "$container:/code/.spa/$spa/package-lock.json" "$RUNNER_TEMP/spa-$spa/"
+            (cd "$RUNNER_TEMP/spa-$spa" && npm audit --omit=dev --omit=optional --audit-level=high) 2>&1 |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          docker rm -v "$container" >/dev/null
 
       # Container scanning. Gating on CRITICAL only: a HIGH that appears in a
       # base image overnight must be visible, but must not block an unrelated

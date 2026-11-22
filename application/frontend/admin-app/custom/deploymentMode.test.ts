@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { deploymentModeLabel, resolveDeploymentMode, seedCustodyWarning } from "./deploymentMode.js";
+import { deploymentModeLabel, resolveDeploymentMode, runtimeModeMeta, seedCustodyWarning } from "./deploymentMode.js";
+
+test("a page reads the mode the login panel's meta carries at run time, and warns without it", () => {
+  const config = (meta: unknown) => ({ loginPageInjections: { panelHeader: [{ file: "@@/Other.vue" }, { file: "@@/LoginMode.vue", meta }] } }) as never;
+  assert.equal(resolveDeploymentMode(runtimeModeMeta(config({ mode: "mainnet" }))), "mainnet");
+  assert.equal(resolveDeploymentMode(runtimeModeMeta(config({ mode: "testnet" }))), "testnet");
+  for (const missing of [undefined, null, {}, { loginPageInjections: {} }, config({}), config(null)]) {
+    assert.equal(resolveDeploymentMode(runtimeModeMeta(missing as never)), "testnet", JSON.stringify(missing));
+  }
+});
 
 test("a mainnet deployment resolves to mainnet", () => {
   assert.equal(resolveDeploymentMode({ mode: "mainnet" }), "mainnet");

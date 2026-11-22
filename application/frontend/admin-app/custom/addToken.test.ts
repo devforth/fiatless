@@ -35,27 +35,28 @@ test("mainnet names the CLI that lists and enables tokens instead of the console
 
 test("on mainnet every listing door hides itself, and each page that held one says where listing happens", () => {
   for (const [file, gate] of [
-    ["AddEVMChain.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(route\.meta\) && can\(props\.adminUser, 'custom:blockchains\.configure'\)\);/],
-    ["AddToken.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(route\.meta\) && can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
+    ["AddEVMChain.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, 'custom:blockchains\.configure'\)\);/],
+    ["AddToken.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
     ["AssetsPanel.vue", /const mayConfigure = computed\(\(\) => !listingNote\.value && can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
   ] as const) {
     const page = source(file);
-    assert.match(page, /const route = useRoute\(\);/, file);
+    assert.match(page, /const core = useCoreStore\(\);/, file);
     assert.match(page, gate, `${file} still offers its door on mainnet`);
   }
   assert.match(source("AddEVMChain.vue"), /<span v-if="mayConfigure"/);
   assert.match(source("AddToken.vue"), /<span v-if="mayConfigure"/);
   const panel = source("AssetsPanel.vue");
-  assert.match(panel, /const listingNote = computed\(\(\) => serverListingNote\(route\.meta\)\);/);
+  assert.match(panel, /const listingNote = computed\(\(\) => serverListingNote\(runtimeModeMeta\(core\.config\)\)\);/);
   assert.match(panel, /<Button v-if="mayConfigure && canEnable\(asset\.state\)"/);
   assert.match(panel, /<p v-if="listingNote && assets\.some\(\(asset\) => canEnable\(asset\.state\)\)"[^>]*>\{\{ listingNote \}\}<\/p>/,
     "an asset waiting to be enabled on mainnet gets no word on how");
 
   const networks = source("Blockchains.vue");
-  assert.match(networks, /const listingNote = computed\(\(\) => serverListingNote\(route\.meta\)\);/);
+  assert.match(networks, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
+  assert.match(networks, /const listingNote = computed\(\(\) => serverListingNote\(modeMeta\.value\)\);/);
   assert.match(networks, /<p v-if="listingNote"[^>]*>\{\{ listingNote \}\}<\/p>/);
   const assets = source("Coins.vue");
-  assert.match(assets, /const listingNote = computed\(\(\) => serverListingNote\(route\.meta\)\);/);
+  assert.match(assets, /const listingNote = computed\(\(\) => serverListingNote\(runtimeModeMeta\(core\.config\)\)\);/);
   assert.match(assets, /<a v-if="can\(user, 'coins:create'\) && !listingNote"[^>]*>New asset<\/a>/, "New asset still shows on mainnet");
   assert.match(assets, /<p v-if="listingNote"[^>]*>\{\{ listingNote \}\}<\/p>/);
 });

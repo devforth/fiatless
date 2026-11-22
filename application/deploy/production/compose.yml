@@ -87,6 +87,14 @@ services:
     # A stop drains requests for up to 15 s, then waits up to 12 s for running
     # tasks: killed sooner, a cut claim waits out its lease.
     stop_grace_period: 30s
+    # The image is root's and read-only to the service (PC2): no capability, no privilege a setuid file could add.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   admin:
     image: ${FIATLESS_ADMIN_IMAGE:?supply the pinned admin-runtime image digest}
@@ -104,6 +112,15 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+    # Writable: /tmp, and the SPA's working copy a start rewrites to compare with the build the image serves.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /code/.adminforth:uid=1000,gid=1000,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
 # Directories your secret store renders, each mounted read-only at /run/secrets/<name> in the services that list
 # it. Empty is fine while every secret stays in the env files.

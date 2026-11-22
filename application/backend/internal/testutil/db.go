@@ -56,6 +56,8 @@ const (
 	templateDBName      = "fiatless_template"
 	// A running server's superuser DSN (scripts/test-postgres.sh env): StartSharedPostgres then starts no container.
 	postgresDSNEnv = "FIATLESS_TEST_POSTGRES_DSN"
+	// Every test server, the scripts' and the demo stack's too (TestEveryPostgresPinIsTheTestServers).
+	PostgresImage = "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
 )
 
 type sharedState struct {
@@ -148,7 +150,7 @@ func startPostgresContainer(inMemory bool) (*sharedState, func(), error) {
 		// Nothing a test writes must outlive the container, so it never reaches the disk.
 		options = append(options, testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}))
 	}
-	container, err := tcpostgres.Run(ctx, "postgres:18-alpine", options...)
+	container, err := tcpostgres.Run(ctx, PostgresImage, options...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("start postgres test container: %w", err)
 	}

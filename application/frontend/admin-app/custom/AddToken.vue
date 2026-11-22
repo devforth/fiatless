@@ -101,7 +101,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useCoreStore } from "@/stores/core";
 import { Button, Dialog, Input, Select } from "@/afcl";
 import { can } from "./can";
 import {
@@ -117,12 +117,13 @@ import {
   type NetworkRow,
   type TokenDescription,
 } from "./addToken";
+import { runtimeModeMeta } from "./deploymentMode";
 
 const props = defineProps<{ adminUser?: unknown }>();
-const route = useRoute();
+const core = useCoreStore();
 
 // The console route and the backend enforce the same key; this only decides rendering. Mainnet has no such route.
-const mayConfigure = computed(() => !serverListingNote(route.meta) && can(props.adminUser, "custom:blockchains.configure"));
+const mayConfigure = computed(() => !serverListingNote(runtimeModeMeta(core.config)) && can(props.adminUser, "custom:blockchains.configure"));
 
 const networks = ref<NetworkRow[]>([]);
 const coins = ref<CoinRow[]>([]);

@@ -286,7 +286,6 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
 import { Button, Dialog, Input } from "@/afcl";
 import { useCoreStore } from "@/stores/core";
 import { can } from "./can";
@@ -306,12 +305,12 @@ import {
   type SourceRow,
   type SourceState,
 } from "./rates";
+import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 
-const route = useRoute();
 // A routed page gets no adminUser prop, so read the store; this only decides rendering, the route enforces the key.
 const coreStore = useCoreStore();
 const mayConfigure = computed(() => can(coreStore.adminUser, "custom:rate_sources.configure"));
-const testnet = computed(() => route.meta.mode !== "mainnet");
+const testnet = computed(() => resolveDeploymentMode(runtimeModeMeta(coreStore.config)) !== "mainnet");
 const snapshot = ref<RatesResponse | null>(null);
 const loading = ref(false);
 const error = ref("");

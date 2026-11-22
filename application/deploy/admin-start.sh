@@ -7,4 +7,5 @@ cd /code/
 
 export NODE_ENV="${NODE_ENV:-production}"
 
-exec npm run prod
+# package.json's prod script without npm, which would want a writable home.
+exec ./node_modules/.bin/tsx index.ts

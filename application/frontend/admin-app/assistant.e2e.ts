@@ -104,7 +104,7 @@ before(async () => {
   docker(
     "run", "-d", "--name", `${RUN}-pg`, "--network", `${RUN}-net`,
     "-e", "POSTGRES_USER=bootstrap", "-e", `POSTGRES_PASSWORD=${BOOTSTRAP_PASSWORD}`, "-e", "POSTGRES_DB=postgres",
-    "postgres:18.6-alpine3.24",
+    "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
   );
   for (let tries = 0; ; tries += 1) {
     // Over TCP: the image's init server listens on the socket only, then restarts.

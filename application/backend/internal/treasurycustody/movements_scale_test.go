@@ -97,6 +97,7 @@ func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 // Addresses provisioned in one statement count their movements once for the statement (migration 143): per row, each
 // wallet's recount was planned again, 15 s for 10,000 wallets against 0.22 s.
 func TestWalletsWrittenInOneStatementCountTheirMovementsOnce(t *testing.T) {
+	testutil.Budget(t)
 	n := seedTotalsNetwork(t, "tron", "TProvisionedTreasury00000000001", []string{"TProvisionedDeposit000000000001"},
 		"TProvisionedStranger00000000001", 1453)
 	started := time.Now()

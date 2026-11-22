@@ -28,7 +28,7 @@ start)
         failed=$(docker run -d --rm --name "$NAME" -p "127.0.0.1:$PORT:5432" --shm-size=1g \
             --tmpfs /var/lib/postgresql:rw \
             -e POSTGRES_USER=fiatless -e POSTGRES_PASSWORD=fiatless -e POSTGRES_DB=fiatless \
-            postgres:18-alpine \
+            postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 \
             -c full_page_writes=off -c max_wal_size=64MB -c max_connections=1000 2>&1 >/dev/null) || true
     fi
     for _ in $(seq 120); do

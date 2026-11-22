@@ -69,6 +69,7 @@ import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.
 import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
 import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
 import { withTwoFactor } from "./twoFactor.js";
+import { bundleConsole, pinSpaPackages } from "./spaBundle.js";
 
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 // AdminForth imports this module to bundle the SPA; the placeholder URL is never used to connect.
@@ -79,21 +80,26 @@ const runtimeConfig = isDirectRun
       mode: "testnet" as const,
     };
 const appMode = runtimeConfig.mode;
+// The image bundles both plugin sets (Dockerfile): CONSOLE_SPA=assistant bundles the assistant's with a key never sent.
+const assistant = assistantPlugins(
+  isDirectRun || process.env.CONSOLE_SPA !== "assistant" ? process.env : { ANTHROPIC_API_KEY: "bundle-only" },
+);
 
+// No mode in a page's meta: AdminForth bakes it into the SPA, which is one build for both modes (runtimeModeMeta).
 const CONSOLE_PAGES: {
   path: string;
-  component: { file: string; meta: { mode: string; resourceId?: string; catalog?: CatalogSection[] } };
+  component: { file: string; meta: { resourceId?: string; catalog?: CatalogSection[] } };
   meta?: { title: string };
 }[] = [
   // Never path "/": AdminForth adds its own "/" redirect to the homepage, so a root customPage makes two routes.
   {
     path: "/overview",
-    component: { file: "@@/Overview.vue", meta: { mode: appMode } },
+    component: { file: "@@/Overview.vue", meta: {} },
     meta: { title: "Home" },
   },
   {
     path: "/rates",
-    component: { file: "@@/Rates.vue", meta: { mode: appMode } },
+    component: { file: "@@/Rates.vue", meta: {} },
     meta: { title: "Prices" },
   },
   ...[
@@ -108,32 +114,32 @@ const CONSOLE_PAGES: {
     ["admin_users", "Users", "Users"],
   ].map(([resource, component, title]) => ({
     path: `/resource/${resource}`,
-    component: { file: `@@/${component}.vue`, meta: { mode: appMode } },
+    component: { file: `@@/${component}.vue`, meta: {} },
     meta: { title },
   })),
   {
     path: "/resource/confirmation_policy_heads/show/:networkId",
-    component: { file: "@@/ConfirmationPolicies.vue", meta: { mode: appMode } },
+    component: { file: "@@/ConfirmationPolicies.vue", meta: {} },
     meta: { title: "Confirmation Policy" },
   },
   {
     path: "/resource/withdrawals/show/:id",
-    component: { file: "@@/WithdrawalDetail.vue", meta: { mode: appMode } },
+    component: { file: "@@/WithdrawalDetail.vue", meta: {} },
     meta: { title: "Payout" },
   },
   {
     path: "/resource/payments/show/:id",
-    component: { file: "@@/TransactionDetail.vue", meta: { mode: appMode, resourceId: "payments" } },
+    component: { file: "@@/TransactionDetail.vue", meta: { resourceId: "payments" } },
     meta: { title: "Payment" },
   },
   {
     path: "/resource/wallet_transactions/show/:id",
-    component: { file: "@@/TransactionDetail.vue", meta: { mode: appMode, resourceId: "wallet_transactions" } },
+    component: { file: "@@/TransactionDetail.vue", meta: { resourceId: "wallet_transactions" } },
     meta: { title: "Movement" },
   },
   {
     path: "/resource/blockchains/show/:id",
-    component: { file: "@@/NetworkDetail.vue", meta: { mode: appMode } },
+    component: { file: "@@/NetworkDetail.vue", meta: {} },
     meta: { title: "Network" },
   },
 ];
@@ -342,6 +348,8 @@ export const admin = new AdminForth({
     vueUsesFile: "@@/vue-uses.ts",
     // Per checkout: the default, os.tmpdir()/adminforth/fiatless, is shared by every checkout on the host.
     spaBuildDir: fileURLToPath(new URL(".adminforth", import.meta.url)),
+    // Where the image keeps this plugin set's SPA, built (Dockerfile); read-only at run time.
+    spaServeDir: fileURLToPath(new URL(assistant.length > 0 ? ".spa/assistant" : ".spa/console", import.meta.url)),
   },
   dataSources: [
     {
@@ -351,8 +359,9 @@ export const admin = new AdminForth({
   ],
   resources: consoleResources,
   menu: withMenuVisibility(CONSOLE_MENU),
-  globalPlugins: [consoleSessionsPlugin(consoleSessions, () => admin), ...assistantPlugins(process.env)],
+  globalPlugins: [consoleSessionsPlugin(consoleSessions, () => admin), ...assistant],
 });
+pinSpaPackages(admin);
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
 registerAssistantHomeTool(admin);
 // AdminForth 4's "Delete checked" deletes every record whose hook passes and reports only the first refusal.
@@ -412,9 +421,7 @@ async function startAdminApp(): Promise<void> {
     console.log(reveal);
   }
 
-  await admin.bundleNow({
-    hotReload: process.env.NODE_ENV === "development",
-  });
+  await bundleConsole(admin, process.env);
   console.log("Bundling AdminForth SPA done.");
 
   admin.express.serve(app);

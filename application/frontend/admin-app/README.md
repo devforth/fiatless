@@ -18,25 +18,19 @@ Copy `.env.local.example` to `.env.local` and fill it in (it stays untracked), t
 npm run dev
 ```
 
-## Deployment tips
+## Deployment
 
-You have Dockerfile ready for production deployment. You can test the build with:
+The console image is the `admin-runtime` target of
+[application/deploy/Dockerfile](../../deploy/Dockerfile), built from the
+repository root:
 
 ```bash
-docker build -t admin-app-image .
-docker run -p 3500:3500 \
-  -e ADMINFORTH_SECRET="$(openssl rand -hex 32)" \
-  -e ADMINFORTH_BOOTSTRAP_EMAIL="owner@example.com" \
-  -e ADMINFORTH_BOOTSTRAP_PASSWORD="$(openssl rand -base64 24)" \
-  -v $(pwd)/db:/code/db admin-app-image
+docker build --target admin-runtime --file application/deploy/Dockerfile --tag fiatless-admin .
 ```
 
-The bootstrap email and password are required only while `admin_users` is
-empty. Store all three values in your secret manager; never commit them to an
-environment file or reuse the generated bootstrap password.
-
-To set non-sensitive environment variables in production, use `.env.prod` file.
-For sensitive variables, use direct docker environment variables or secrets from your vault.
+It carries the console's SPA built, with and without the assistant, so a start
+installs and builds nothing. The production composition and its settings are in
+[the production deploy runbook](../../../docs/runbooks/production-deploy-and-rollback.md).
 
 ## Two-factor sign-in
 

@@ -178,6 +178,8 @@ services:
       BITCOIN_CANONICAL_CONFIRMATIONS: "2"
       BITCOIN_CANONICAL_MAX_REORG_DEPTH: "1"
       BITCOIN_OUTBOUND_ENABLED: "true"
+      # Signet prices the default target 6 above BITCOIN_OUTBOUND_MAX_FEE_RATE: payouts would wait as network_fee_above_limit.
+      BITCOIN_OUTBOUND_CONFIRMATION_TARGET: "144"
       BITCOIN_SWEEP_ENABLED: "true"
       BITCOIN_SWEEP_MINIMUM_SAT: "20000"
       DEPOSIT_WALLET_WORKER_ENABLED: "true"

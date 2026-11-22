@@ -73,7 +73,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useCoreStore } from "@/stores/core";
 import { Button, Checkbox, Input } from "@/afcl";
 import InfoTip from "./InfoTip.vue";
 import LiveUpdates from "./LiveUpdates.vue";
@@ -82,14 +82,15 @@ import { chainLogoSrc } from "./chainLogo";
 import { sweepPolicyText } from "./chainStatus";
 import { buildEnableRequest, canEnable, describeErrorText, serverListingNote, type NetworkAsset } from "./addToken";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
+import { runtimeModeMeta } from "./deploymentMode";
 
 // `sweep` is the parent's read of /sweeps/assets; this panel asks it to re-read after a change.
 // Mainnet mounts no sweep route, so there the note replaces the policy column.
 const props = defineProps<{ networkId: string; adminUser?: unknown; sweep: { assets: SweepAsset[] } | null; sweepPolicyNote?: string }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
-const route = useRoute();
+const core = useCoreStore();
 // Nor an enable route, so there a note replaces the Enable button.
-const listingNote = computed(() => serverListingNote(route.meta));
+const listingNote = computed(() => serverListingNote(runtimeModeMeta(core.config)));
 
 // Routes and the backend enforce the same keys; these only decide rendering.
 const mayConfigure = computed(() => !listingNote.value && can(props.adminUser, "custom:blockchains.configure"));

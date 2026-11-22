@@ -28,6 +28,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"fiatless/internal/db"
+	"fiatless/internal/testutil"
 )
 
 type privateCAPostgres struct {
@@ -43,7 +44,7 @@ func startPrivateCAPostgres(t *testing.T) privateCAPostgres {
 	t.Helper()
 	const password = "private-ca-test-password"
 	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, "postgres:18-alpine",
+	container, err := tcpostgres.Run(ctx, testutil.PostgresImage,
 		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername(runtimeDatabaseRole),
 		tcpostgres.WithPassword(password),
 		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),

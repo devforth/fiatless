@@ -10,6 +10,7 @@ import (
 
 	chainevm "fiatless/internal/chainsync/evm"
 	chaintron "fiatless/internal/chainsync/tron"
+	"fiatless/internal/testutil"
 )
 
 // R19B-M1: 1 unit to the counted treasury beside 5,000 self-transfers, with 5,000 customer addresses on the network:
@@ -83,6 +84,7 @@ func TestTheBranchFindsAnEIP55AddressOfOursByItsLowercaseEffects(t *testing.T) {
 // The same on Tron, whose base58 addresses compare exactly: with 20,000 customer addresses the payment confirms
 // within a quarter of one Tron run, which ends caught up instead of spent on it.
 func TestTreasuryDustBesideSelfTransfersConfirmsEarlyInATronRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	seedTronCustomers(t, f, dustCount(20000))
 	mustExec(t, f.db, `INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)

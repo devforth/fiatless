@@ -278,7 +278,7 @@ test("the network page offers the Count and the start only through countOffer, a
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
   assert.match(page, /count: countOffer\(user\.value, asset\)/);
   assert.match(page, /<TreasuryCount :offer="view\.count"/);
-  assert.match(page, /const mode = computed\(\(\) => resolveDeploymentMode\(route\.meta\)\)/);
+  assert.match(page, /const mode = computed\(\(\) => resolveDeploymentMode\(modeMeta\.value\)\)/);
   assert.match(page, /<td class="px-4 pt-2 text-right"><Amount :value="view\.asset\.payable" \/><\/td>/);
   assert.match(page, /staked: stakedText\(asset\)/);
   assert.match(page, /\{\{ view\.staked\.text \}\}/);
