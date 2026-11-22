@@ -718,15 +718,22 @@ func (n *xrplForkNode) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 		_, _ = writer.Write([]byte(`{"result":{"status":"error","error":"lgrNotFound"}}`))
 		return
 	}
+	transactions := n.transactionsAt(position)
+	// The transaction tree's root, all zeros only for a ledger of none, as the scanner requires.
+	tree := strings.Repeat("0", 64)
+	if len(transactions) > 0 {
+		tree = strings.Repeat("AB", 32)
+	}
 	_ = json.NewEncoder(writer).Encode(map[string]any{"result": map[string]any{
 		"validated": true, "ledger_hash": hash, "ledger_index": position,
 		"ledger": map[string]any{
-			"ledger_hash":  hash,
-			"ledger_index": strconv.FormatUint(position, 10),
-			"parent_hash":  parent,
-			"close_time":   time.Now().Add(-time.Minute).Unix() - rippleEpochOffset,
-			"closed":       true,
-			"transactions": n.transactionsAt(position),
+			"ledger_hash":      hash,
+			"ledger_index":     strconv.FormatUint(position, 10),
+			"parent_hash":      parent,
+			"close_time":       time.Now().Add(-time.Minute).Unix() - rippleEpochOffset,
+			"closed":           true,
+			"transaction_hash": tree,
+			"transactions":     transactions,
 		},
 	}})
 }

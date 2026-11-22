@@ -38,8 +38,9 @@ func testHash(seed byte) string {
 	return strings.ToUpper(hex.EncodeToString(raw))
 }
 
+// As XRPL hashes are stored: rippled's own bare uppercase hex.
 func canonicalHash(seed byte) string {
-	return "0x" + strings.ToLower(testHash(seed))
+	return testHash(seed)
 }
 
 func testDecoder(t *testing.T) (*Decoder, uuid.UUID) {
@@ -190,6 +191,36 @@ func TestDecodePaymentSplitsTheFeeOutOfTheSendersDelta(t *testing.T) {
 	}
 }
 
+// The payout match compares the tag a payment named: none, zero and a number are three answers.
+func TestDecodeStoresTheDestinationTagThePaymentNamed(t *testing.T) {
+	decoder, _ := testDecoder(t)
+	zero, tag := uint32(0), uint32(4_294_967_295)
+	for want, named := range map[string]*uint32{
+		`{"destination_tag":null}`: nil, `{"destination_tag":0}`: &zero, `{"destination_tag":4294967295}`: &tag,
+	} {
+		destination := recipientAddress
+		decoded, err := decoder.Decode(Observation{
+			TxHash: testHash(1), LedgerHash: testHash(2), LedgerIndex: 90_000_000, Account: senderAddress,
+			Destination: &destination, DestinationTag: named, TransactionType: "Payment", FeeDrops: "12",
+			TransactionResult: ResultSuccess, AffectedNodes: []AffectedNode{
+				accountRoot(senderAddress, "100000000", "98999988"),
+				accountRoot(recipientAddress, "20000000", "21000000"),
+			},
+		})
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if string(decoded.Metadata) != want {
+			t.Fatalf("metadata = %s, want %s", decoded.Metadata, want)
+		}
+		block := uuid.New()
+		if transaction, err := scan.CanonicalTransaction(decoded, &block, nil, "xrpl"); err != nil ||
+			string(transaction.Metadata) != want {
+			t.Fatalf("the canonical transaction carries %s (%v), want %s", transaction.Metadata, err, want)
+		}
+	}
+}
+
 func TestDecodeFailedTransactionPostsOnlyTheFee(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	destination := recipientAddress
@@ -315,11 +346,11 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 		because string
 		mutate  func(*Observation)
 	}{
-		{"zero transaction hash", "zero hash",
+		{"zero transaction hash", "all zero",
 			func(o *Observation) { o.TxHash = strings.Repeat("0", 64) }},
-		{"short transaction hash", "want 64",
+		{"short transaction hash", "not 32-byte hex",
 			func(o *Observation) { o.TxHash = "ABCD" }},
-		{"non-hex ledger hash", "not hexadecimal",
+		{"non-hex ledger hash", "not 32-byte hex",
 			func(o *Observation) { o.LedgerHash = strings.Repeat("Z", 64) }},
 		{"missing transaction result", "transaction result is required",
 			func(o *Observation) { o.TransactionResult = "" }},

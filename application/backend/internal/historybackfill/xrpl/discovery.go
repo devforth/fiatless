@@ -49,8 +49,8 @@ type accountTxResult struct {
 	LedgerIndexMin int64
 	LedgerIndexMax int64
 	Status         string
-	Error          string
-	ErrorMessage   string
+	// The code alone: the free-text error_message can quote a keyed path into stored errors and logs.
+	Error string
 }
 
 // Both api_version layouts: v2 hoists ledger_index onto the entry, v1 leaves it inside tx.
@@ -116,7 +116,7 @@ func (d *NodeDiscovery) LedgersForAccount(
 		return DiscoveryPage{}, err
 	}
 	if result.Error != "" || result.Status == "error" {
-		err := fmt.Errorf("XRPL node rejected account_tx: %s %s", result.Error, result.ErrorMessage)
+		err := fmt.Errorf("XRPL node rejected account_tx: %q", result.Error)
 		// Only these refuse the request itself; lgrNotFound, noNetwork or a foreign marker may pass on retry.
 		if result.Error == "actMalformed" || result.Error == "invalidParams" {
 			return DiscoveryPage{}, fmt.Errorf("%w: %w", ErrAccountRejected, err)
@@ -164,8 +164,6 @@ func readAccountTx(stream *httpclient.JSONStream, account string, result *accoun
 			return stream.Decode(&result.Status)
 		case "error":
 			return stream.Decode(&result.Error)
-		case "error_message":
-			return stream.Decode(&result.ErrorMessage)
 		}
 		return stream.Skip()
 	})

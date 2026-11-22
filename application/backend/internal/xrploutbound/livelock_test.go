@@ -108,9 +108,9 @@ func (f *fixture) signAndSendQueued(t *testing.T, worker *Worker) {
 	t.Helper()
 	for pass := 0; pass < 4; pass++ {
 		if f.scalar(t, `
-			SELECT count(*)::text FROM withdrawals
+			SELECT count(*)::text FROM withdrawals AS candidate
 			 WHERE blockchain_id = ? AND status = 'queued'
-			   AND attempt_count < max_attempts`, f.blockchainID) == "0" {
+			   AND attempt_count < max_attempts`+unparked("candidate"), f.blockchainID) == "0" {
 			return
 		}
 		if err := worker.ProcessNext(context.Background()); err != nil {
@@ -145,11 +145,13 @@ func (f *fixture) closeOldestWindow(t *testing.T, node *simulatedNode) {
 	}
 }
 
-func (f *fixture) drainRecovery(t *testing.T) {
+// Recovery asks node for the treasury, as the worker's recovery does.
+func (f *fixture) drainRecovery(t *testing.T, node ReserveReader) {
 	t.Helper()
+	treasury := func(ctx context.Context) (AccountState, error) { return node.AccountState(ctx, treasuryAddress) }
 	for {
 		err := f.store.Recover(context.Background(), "recovery-1",
-			[]uuid.UUID{f.blockchainID}, 0)
+			[]uuid.UUID{f.blockchainID}, 0, treasury)
 		if errors.Is(err, ErrNothingToRecover) {
 			return
 		}
@@ -203,7 +205,7 @@ func TestADeadNeighbourDoesNotPushTheSequenceUpForever(t *testing.T) {
 		converged = f.statusOf(t, a) == "confirmed" && f.statusOf(t, b) == "confirmed"
 		if !converged {
 			f.closeOldestWindow(t, node)
-			f.drainRecovery(t)
+			f.drainRecovery(t, node)
 		}
 	}
 	if !converged {

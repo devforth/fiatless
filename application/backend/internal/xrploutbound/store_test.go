@@ -2,8 +2,10 @@ package xrploutbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/chainhash"
 
 	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
 	"github.com/google/uuid"
@@ -54,6 +57,11 @@ func (s *fakeSigner) Sign(payment map[string]any) (string, string, error) {
 		return "", "", err
 	}
 	return treasury.Sign(payment)
+}
+
+// An honest node that applied none of the sends a test signs: no sequence of theirs is used, every window closed.
+func untouchedTreasury(context.Context) (AccountState, error) {
+	return AccountState{Sequence: 1, ValidatedLedger: math.MaxUint32, BalanceDrops: 1_000_000_000}, nil
 }
 
 type fixture struct {
@@ -122,7 +130,7 @@ func newFixture(t *testing.T) *fixture {
 // 1000, the validated ledger the tests' nodes answer: a signing counts its window from no further than that.
 func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
-	hash := "0x" + strings.Repeat("1", 64)
+	hash := strings.Repeat("1", 64)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
@@ -245,9 +253,8 @@ func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 	if f.signer.seen["Account"] != treasuryAddress {
 		t.Fatalf("signed Account = %v", f.signer.seen["Account"])
 	}
-	if !strings.HasPrefix(prepared.TxHash, "0x") ||
-		prepared.TxHash != strings.ToLower(prepared.TxHash) {
-		t.Fatalf("tx hash %q is not 0x-prefixed lowercase", prepared.TxHash)
+	if !chainhash.ValidTransaction(chainhash.XRPL, prepared.TxHash) {
+		t.Fatalf("tx hash %q is not rippled's bare uppercase hex", prepared.TxHash)
 	}
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM xrpl_transaction_intents WHERE withdrawal_id = ?
@@ -344,14 +351,14 @@ func (f *fixture) observeOutcomeAt(
 	t *testing.T, txHash string, feeDrops int64, succeeded bool, position int64,
 ) {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("7a", 28) + fmt.Sprintf("%08x", position)
+	blockHash := strings.Repeat("7A", 28) + fmt.Sprintf("%08X", position)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("7b", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("7B", 32))
 
 	var policyID uuid.UUID
 	var required, version int
@@ -364,18 +371,35 @@ func (f *fixture) observeOutcomeAt(
 		t.Fatalf("load the confirmation policy head: %v", err)
 	}
 	feeDisplay := decimal.NewFromInt(feeDrops).Shift(-xrpDecimals).String()
+	// As the decoder records a payment: its destination, and the tag it named (null for none).
+	var named struct {
+		Destination *string `gorm:"column:destination_address"`
+		Tag         *int64  `gorm:"column:destination_tag"`
+	}
+	if err := f.db.Raw(`
+		SELECT intent.destination_address, intent.destination_tag
+		  FROM xrpl_transaction_intents AS intent
+		  JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
+		 WHERE signed.tx_hash = ?`, txHash).Scan(&named).Error; err != nil {
+		t.Fatalf("read the signed payment's destination: %v", err)
+	}
+	metadata, err := json.Marshal(map[string]*int64{"destination_tag": named.Tag})
+	if err != nil {
+		t.Fatal(err)
+	}
 	txID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
+			inclusion_block_hash, state, succeeded, sender_address, recipient_address, metadata, fee, raw_fee,
 			effective_policy_id, effective_policy_version, confirmation_mode,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?::jsonb, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, f.blockchainID, txHash, blockID, position, blockHash, succeeded, treasuryAddress,
+		named.Destination, string(metadata),
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
 	// A payout's success moved its amount; another sender's transaction is no payout of ours.
 	if succeeded && f.scalar(t, `SELECT count(*) FROM signed_transaction_intents WHERE tx_hash = ?`, txHash) == "1" {

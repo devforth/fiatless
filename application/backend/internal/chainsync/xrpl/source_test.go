@@ -54,7 +54,7 @@ func testBlockHeader() scan.BlockHeader {
 
 func paymentMetadata(sender, recipient string) string {
 	return fmt.Sprintf(`{
-		"TransactionIndex": 3,
+		"TransactionIndex": 0,
 		"TransactionResult": "tesSUCCESS",
 		"AffectedNodes": [
 			{"ModifiedNode": {
@@ -101,7 +101,7 @@ func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 	observation := fromV1[0]
 	if observation.TxHash != hash || observation.Account != senderAddress ||
 		observation.Destination == nil || *observation.Destination != recipientAddress ||
-		observation.FeeDrops != "12" || observation.TransactionIndex != 3 ||
+		observation.FeeDrops != "12" || observation.TransactionIndex != 0 ||
 		observation.TransactionResult != ResultSuccess {
 		t.Fatalf("observation = %#v", observation)
 	}
@@ -196,7 +196,7 @@ func TestObservationsKeepTheirTransactionIndexInTheNodesOrder(t *testing.T) {
 			senderAddress, hash, meta))
 	}
 	observations, err := observationsOf(header, []json.RawMessage{
-		entry(testHash(31), 7), entry(testHash(32), 2), entry(testHash(33), 5),
+		entry(testHash(31), 2), entry(testHash(32), 0), entry(testHash(33), 1),
 	})
 	if err != nil {
 		t.Fatalf("parse ledger: %v", err)
@@ -205,8 +205,8 @@ func TestObservationsKeepTheirTransactionIndexInTheNodesOrder(t *testing.T) {
 	for _, observation := range observations {
 		indexes = append(indexes, observation.TransactionIndex)
 	}
-	if !reflect.DeepEqual(indexes, []uint64{7, 2, 5}) {
-		t.Fatalf("transaction indexes = %v, want the node's order 7, 2, 5", indexes)
+	if !reflect.DeepEqual(indexes, []uint64{2, 0, 1}) {
+		t.Fatalf("transaction indexes = %v, want the node's order 2, 0, 1", indexes)
 	}
 }
 
@@ -226,10 +226,18 @@ func observationsOf(header scan.BlockHeader, entries []json.RawMessage) ([]Obser
 func ledgerAnswer(header scan.BlockHeader, entries []json.RawMessage) []byte {
 	transactions, _ := json.Marshal(entries)
 	return []byte(fmt.Sprintf(`{"result":{"ledger":{"close_time":%d,"closed":true,"ledger_hash":%q,`+
-		`"ledger_index":"%d","parent_hash":%q,"transactions":%s},"ledger_hash":%q,"ledger_index":%d,`+
-		`"status":"success","validated":true}}`,
-		header.BlockTime.Unix()-rippleEpochOffset, header.Hash, header.Position, header.ParentHash, transactions,
-		header.Hash, header.Position))
+		`"ledger_index":"%d","parent_hash":%q,"transaction_hash":%q,"transactions":%s},"ledger_hash":%q,`+
+		`"ledger_index":%d,"status":"success","validated":true}}`,
+		header.BlockTime.Unix()-rippleEpochOffset, header.Hash, header.Position, header.ParentHash,
+		transactionTree(len(entries)), transactions, header.Hash, header.Position))
+}
+
+// The transaction_hash a ledger of count transactions carries: zero only for none.
+func transactionTree(count int) string {
+	if count == 0 {
+		return strings.Repeat("0", 64)
+	}
+	return strings.Repeat("AB", 32)
 }
 
 func TestHeaderOfNormalizesIdentityAndTime(t *testing.T) {
@@ -324,8 +332,8 @@ func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 	)
 	header := scan.BlockHeader{
 		Position:   20443073,
-		Hash:       "0x810cdaa27c5e473baa5153cf608b5affa3e4fd283fec9b5457fc95a83b46e809",
-		ParentHash: "0xc20bc4652712ac890be7c4e2b11971a3c681905862bd8a8c52a2e67b30f24751",
+		Hash:       "810CDAA27C5E473BAA5153CF608B5AFFA3E4FD283FEC9B5457FC95A83B46E809",
+		ParentHash: "C20BC4652712AC890BE7C4E2B11971A3C681905862BD8A8C52A2E67B30F24751",
 		BlockTime:  time.Unix(841729922+rippleEpochOffset, 0).UTC(),
 	}
 	observations, err := observationsOf(header, []json.RawMessage{json.RawMessage(feeReturnedOfferCreate)})
@@ -337,7 +345,7 @@ func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 	}
 	observation := observations[0]
 	if observation.TxHash != txHash || observation.Account != issuer ||
-		observation.FeeDrops != "12" || observation.TransactionIndex != 2 {
+		observation.FeeDrops != "12" || observation.TransactionIndex != 0 {
 		t.Fatalf("observation = %#v", observation)
 	}
 
@@ -394,7 +402,8 @@ func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 	}
 }
 
-// Testnet transaction 30F3CD0E..., exactly as rippled (v1 layout) expands it in ledger 20443073.
+// Testnet transaction 30F3CD0E..., as rippled (v1 layout) expands it in ledger 20443073, at TransactionIndex 0 for 2:
+// read alone, a ledger lists its transactions from 0.
 const feeReturnedOfferCreate = `{
  "Account": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
  "Fee": "12",
@@ -546,7 +555,7 @@ const feeReturnedOfferCreate = `{
     }
    }
   ],
-  "TransactionIndex": 2,
+  "TransactionIndex": 0,
   "TransactionResult": "tesSUCCESS"
  }
 }`

@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/testutil"
 	"fiatless/internal/xrploutbound"
 	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
+	"fiatless/pkg/chainhash"
 
 	binarycodec "github.com/Peersyst/xrpl-go/binary-codec"
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
@@ -200,13 +201,13 @@ func newXRPLSweepFixture(t *testing.T) *xrplSweepFixture {
 func (f *xrplSweepFixture) advanceChain(t *testing.T, position int64) {
 	t.Helper()
 	blockID := uuid.New()
-	blockHash := "0x" + strings.Repeat("7e", 32)
+	blockHash := strings.Repeat("7E", 32)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("7f", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("7F", 32))
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints
 		   SET version = version + 1, next_position = ?, last_block_id = ?,
@@ -276,7 +277,7 @@ func (f *xrplSweepFixture) sweepToBroadcast(t *testing.T) string {
 		    ON execution.id = intent.evm_sweep_leg_execution_id
 		 WHERE execution.blockchain_id = ? AND execution.status = 'broadcast'
 	`, f.blockchainID)
-	if !strings.HasPrefix(hash, "0x") || len(hash) != 66 {
+	if !chainhash.ValidTransaction(chainhash.XRPL, hash) {
 		t.Fatalf("no broadcast XRPL consolidation intent: %q", hash)
 	}
 	return hash
@@ -732,7 +733,7 @@ func (f *xrplSweepFixture) insertNativePlan(
 		f.deposit.address, f.treasury.address,
 		xrplSweepConfirmedDrops, retainDrops,
 		xrplSweepFixtureProvider, XRPLFeePolicyDigest(xrplSweepFeeDrops),
-		"0x"+strings.Repeat("ab", 32),
+		strings.Repeat("AB", 32),
 		xrplSweepFeeDrops, amountDrops, f.sessionID).Error
 }
 
@@ -1035,7 +1036,7 @@ func TestTheXRPLSweepFixtureSeedsWhatIngestionWrites(t *testing.T) {
 		t.Fatalf("decode a consolidation Payment: %v", err)
 	}
 
-	canonicalHash := "0x" + strings.ToLower(txHash)
+	canonicalHash := txHash
 	var fees []scanEventShape
 	for _, event := range decoded.Events {
 		if event.EventKind != xrplFeeEventKind {

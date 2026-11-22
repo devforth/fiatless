@@ -94,7 +94,9 @@ func TestASigningCommittedDuringTheRecoveryLockIsNotStranded(t *testing.T) {
 	waiters(1, signed, "the signing's commit")
 	f.awaitLeaseExpiry(t)
 	recovered := make(chan error, 1)
-	go func() { recovered <- recoverer.Recover(context.Background(), "recovery-1", networks, 0) }()
+	go func() {
+		recovered <- recoverer.Recover(context.Background(), "recovery-1", networks, 0, untouchedTreasury)
+	}()
 	waiters(2, recovered, "the recovery's lock statement")
 
 	lock(`SELECT pg_advisory_unlock($1)`, racePauseCommitKey)
@@ -110,7 +112,7 @@ func TestASigningCommittedDuringTheRecoveryLockIsNotStranded(t *testing.T) {
 		t.Fatalf("payout %s with %s active holds, want signing with both: its bytes may still land", status, holds)
 	}
 	// The next pass sees the signing at its lock, and its open window keeps it parked.
-	if err := recoverer.Recover(context.Background(), "recovery-1", networks, 0); !errors.Is(err, ErrNothingToRecover) {
+	if err := recoverer.Recover(context.Background(), "recovery-1", networks, 0, untouchedTreasury); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("the next pass = %v, want ErrNothingToRecover", err)
 	}
 	if status, holds := f.status(t), f.activeHolds(t); status != "signing" || holds != "2" {

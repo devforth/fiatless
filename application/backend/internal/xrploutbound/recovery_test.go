@@ -75,7 +75,7 @@ func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
 		t.Fatalf("claim of a parked withdrawal = %v, want ErrNoWork", err)
 	}
 	if err := f.store.Recover(context.Background(), "worker-1",
-		[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
+		[]uuid.UUID{f.blockchainID}, time.Second, untouchedTreasury); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery of an open window = %v, want ErrNothingToRecover", err)
 	}
 	if got := f.scalar(t, `
@@ -106,7 +106,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		// The intent's LastLedgerSequence of 1020 is read, but the scanner may still rewind it.
 		f.ingestThrough(t, closedAfter(1020)-1)
 		if err := f.store.Recover(context.Background(), "worker-1",
-			[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
+			[]uuid.UUID{f.blockchainID}, time.Second, untouchedTreasury); !errors.Is(err, ErrNothingToRecover) {
 			t.Fatalf("recovery one ledger short of the window = %v, want ErrNothingToRecover", err)
 		}
 		if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
@@ -121,7 +121,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
 		f.ingestThrough(t, closedAfter(1020))
 		if err := f.store.Recover(context.Background(), "worker-1",
-			[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
+			[]uuid.UUID{f.blockchainID}, time.Second, untouchedTreasury); !errors.Is(err, ErrNothingToRecover) {
 			t.Fatalf("recovery of a landed transaction = %v, want ErrNothingToRecover", err)
 		}
 		if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
@@ -136,7 +136,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		f.ingestThrough(t, closedAfter(1020))
 		// No retry delay, or the re-sign claimed below would see no work.
 		if err := f.store.Recover(context.Background(), "worker-1",
-			[]uuid.UUID{f.blockchainID}, 0); err != nil {
+			[]uuid.UUID{f.blockchainID}, 0, untouchedTreasury); err != nil {
 			t.Fatalf("recovery of a provably unsent transaction: %v", err)
 		}
 		if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,

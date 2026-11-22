@@ -931,7 +931,7 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 		t.Fatalf("load the native asset: %v", err)
 	}
 
-	hash := "0x" + strings.Repeat("1", 64)
+	hash := strings.Repeat("1", 64)
 	blockID := uuid.New()
 	mustExec(t, db, `
 		INSERT INTO chain_blocks (
@@ -976,14 +976,14 @@ func observeXRPLInclusion(
 	t *testing.T, fixture *xrplReorgFixture, txHash string, feeDrops int64, succeeded bool,
 ) uuid.UUID {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("7a", 32)
+	blockHash := strings.Repeat("7A", 32)
 	blockID := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 7, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, fixture.blockchainID, blockHash, "0x"+strings.Repeat("7b", 32))
+		blockID, fixture.blockchainID, blockHash, strings.Repeat("7B", 32))
 
 	policyID, required, version := confirmationPolicyHead(t, fixture.db, fixture.blockchainID)
 	feeDisplay := decimal.NewFromInt(feeDrops).Shift(-xrplDecimals).String()

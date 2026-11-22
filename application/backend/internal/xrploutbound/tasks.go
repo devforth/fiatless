@@ -55,8 +55,8 @@ func (w *Worker) Recover(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	err := w.store.Recover(
-		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay)
+	err := w.store.Recover(ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay,
+		func(ctx context.Context) (AccountState, error) { return w.node.AccountState(ctx, w.signer.Address()) })
 	if errors.Is(err, ErrNothingToRecover) {
 		return nil
 	}

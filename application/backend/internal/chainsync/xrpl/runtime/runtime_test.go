@@ -66,7 +66,16 @@ func nodeHash(seed byte) string {
 	return strings.ToUpper(hex.EncodeToString(raw))
 }
 
-func canonicalHash(seed byte) string { return "0x" + strings.ToLower(nodeHash(seed)) }
+// XRPL hashes are stored as rippled spells them.
+func canonicalHash(seed byte) string { return nodeHash(seed) }
+
+// The transaction_hash of a ledger of count transactions: zero only for none.
+func transactionTree(count int) string {
+	if count == 0 {
+		return strings.Repeat("0", 64)
+	}
+	return strings.Repeat("AB", 32)
+}
 
 // 1 XRP plus a 12-drop fee; the sender's AccountRoot delta is their sum.
 func payment(hash string) string {
@@ -106,7 +115,7 @@ type fakeRippled struct {
 	mu      sync.Mutex
 	ledgers map[uint64]fakeLedger
 	head    uint64
-	// nil is a pre-1.11 rippled, which omits network_id.
+	// nil is a rippled whose rippled.cfg sets no [network_id], which omits network_id.
 	networkID *uint32
 }
 
@@ -209,7 +218,9 @@ func (f *fakeRippled) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 			"parent_hash":  ledger.parentHash,
 			"close_time":   time.Now().Add(-time.Minute).Unix() - rippleEpochOffset,
 			"closed":       true,
-			"transactions": transactions,
+			// The transaction tree's root: zero only for a ledger of none.
+			"transaction_hash": transactionTree(len(ledger.transactions)),
+			"transactions":     transactions,
 		},
 	}})
 }
@@ -540,7 +551,7 @@ func TestProvisionRefusesANodeThatCannotNameItsNetwork(t *testing.T) {
 	blockchainID := seedNetwork(t, db)
 
 	node := newFakeRippled()
-	node.networkID = nil // a pre-1.11 rippled
+	node.networkID = nil // rippled.cfg sets no [network_id]
 	node.set(100, fakeLedger{hash: nodeHash(100), parentHash: nodeHash(99)})
 	// Configured for the network it serves, so the refusal comes from the silence, not a mismatch.
 	bundle := newBundle(t, db, blockchainID, node, "xrpl-silent-node")
@@ -549,8 +560,8 @@ func TestProvisionRefusesANodeThatCannotNameItsNetwork(t *testing.T) {
 	if !errors.Is(err, chainxrpl.ErrNetworkIDUnavailable) {
 		t.Fatalf("provision returned %v, want ErrNetworkIDUnavailable", err)
 	}
-	if !strings.Contains(err.Error(), "1.11") {
-		t.Fatalf("error %q does not name the rippled version requirement", err)
+	if !strings.Contains(err.Error(), "rippled.cfg sets [network_id]") {
+		t.Fatalf("error %q does not name rippled.cfg's [network_id]", err)
 	}
 	if bundle.Ready() || len(bundle.Tasks()) != 0 {
 		t.Fatal("a runtime that refused its node still contributed tasks")

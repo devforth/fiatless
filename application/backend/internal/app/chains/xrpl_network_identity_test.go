@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	chainxrpl "fiatless/internal/chainsync/xrpl"
@@ -32,9 +33,10 @@ func TestXRPLProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 			want: xrplruntime.ErrNetworkMismatch,
 		},
 		{
-			// rippled before 1.11 omits network_id, and an absent int decodes to 0, which is Mainnet.
+			// A current rippled omits network_id unless rippled.cfg sets [network_id]; an absent int decodes to 0,
+			// which is Mainnet.
 			name: "no network_id at all",
-			info: map[string]any{"build_version": "1.9.4"},
+			info: map[string]any{"build_version": "2.2.0"},
 			want: chainxrpl.ErrNetworkIDUnavailable,
 		},
 	} {
@@ -53,6 +55,10 @@ func TestXRPLProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 			}
 			if !errors.Is(err, node.want) {
 				t.Fatalf("provision returned %v, want %v", err, node.want)
+			}
+			if node.want == chainxrpl.ErrNetworkIDUnavailable && !strings.Contains(err.Error(),
+				"rippled names its network only when rippled.cfg sets [network_id]") {
+				t.Fatalf("the refusal %q does not send the operator to rippled.cfg's [network_id]", err)
 			}
 			requireNoProvisionResidue(
 				t, db, "chain_runtime_identities", "chain_sync_checkpoints")

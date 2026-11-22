@@ -341,6 +341,8 @@ func TestTwoRejectedPayoutsDoNotHoldEachOtherBackForever(t *testing.T) {
 		}
 
 		f.ingestThrough(t, closedAfter(1020))
+		// The node has read the ledgers that closed the windows: before them it cannot say whether a send applied.
+		node.ledger = uint32(closedAfter(1020)) - 900
 		for cycle := 0; cycle < 2; cycle++ {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("closed windows, cycle %d: %v", cycle, err)

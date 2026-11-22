@@ -111,7 +111,7 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 		t.Fatalf("second settlement pass = %v, want ErrNothingToSettle", err)
 	}
 	if err := f.store.Recover(context.Background(), "recovery-1",
-		[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
+		[]uuid.UUID{f.blockchainID}, time.Second, untouchedTreasury); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery pass = %v, want ErrNothingToRecover", err)
 	}
 }

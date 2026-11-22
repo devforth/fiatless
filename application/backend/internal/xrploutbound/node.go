@@ -3,6 +3,7 @@ package xrploutbound
 
 import (
 	"fiatless/internal/outbound"
+	"fiatless/pkg/chainhash"
 	"fiatless/pkg/httpclient"
 
 	"bytes"
@@ -314,11 +315,12 @@ func classifyEngineResult(code string) SendOutcome {
 	}
 }
 
-// rippled's refusal of a request itself, inside a 200.
-type commandError struct{ method, code, message string }
+// rippled's refusal of a request itself, inside a 200: its error code alone, as its free-text error_message can quote a
+// keyed path into stored errors and logs.
+type commandError struct{ method, code string }
 
 func (e *commandError) Error() string {
-	return fmt.Sprintf("XRPL %s failed: %s (%s)", e.method, e.code, e.message)
+	return fmt.Sprintf("XRPL %s failed: %q", e.method, e.code)
 }
 
 // A proxy that withholds a method answers 403.
@@ -355,9 +357,8 @@ func (n *NodeRPC) Simulate(ctx context.Context, payment map[string]any) (string,
 func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string, error) {
 	var reply struct {
 		Result struct {
-			EngineResult  string `json:"engine_result"`
-			EngineMessage string `json:"engine_result_message"`
-			TxJSON        struct {
+			EngineResult string `json:"engine_result"`
+			TxJSON       struct {
 				Hash string `json:"hash"`
 			} `json:"tx_json"`
 		} `json:"result"`
@@ -372,8 +373,8 @@ func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string,
 	if outcome == SendAccepted {
 		return outcome, hash, nil
 	}
-	return outcome, hash, fmt.Errorf("XRPL submit was %s: %s (%s)",
-		outcome, code, reply.Result.EngineMessage)
+	// The code alone, as for a refused request: the free-text engine_result_message is the node's to write.
+	return outcome, hash, fmt.Errorf("XRPL submit was %s: %q", outcome, code)
 }
 
 func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any, out any) error {
@@ -413,16 +414,15 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 	// rippled reports command failures inside a 200 with status "error".
 	var status struct {
 		Result struct {
-			Status       string `json:"status"`
-			Error        string `json:"error"`
-			ErrorMessage string `json:"error_message"`
+			Status string `json:"status"`
+			Error  string `json:"error"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(payload, &status); err != nil {
 		return fmt.Errorf("XRPL %s returned malformed JSON: %w", method, err)
 	}
 	if status.Result.Status == "error" || status.Result.Error != "" {
-		failed := &commandError{method: method, code: status.Result.Error, message: status.Result.ErrorMessage}
+		failed := &commandError{method: method, code: status.Result.Error}
 		if failed.code == "actNotFound" {
 			return fmt.Errorf("%w: %w", ErrAccountNotFound, failed)
 		}
@@ -434,14 +434,10 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 	return nil
 }
 
-// rippled's uppercase bare hex to the 0x-prefixed lowercase spelling the hash CHECKs enforce.
+// XRPL hashes are stored as rippled spells them, bare uppercase hex (pkg/chainhash); what is no hash stays as given.
 func NormalizeHash(hash string) string {
-	trimmed := strings.ToLower(strings.TrimSpace(hash))
-	if trimmed == "" {
-		return ""
+	if canonical, err := chainhash.Transaction(chainhash.XRPL, hash); err == nil {
+		return canonical
 	}
-	if strings.HasPrefix(trimmed, "0x") {
-		return trimmed
-	}
-	return "0x" + trimmed
+	return strings.TrimSpace(hash)
 }

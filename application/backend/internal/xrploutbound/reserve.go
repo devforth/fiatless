@@ -83,7 +83,7 @@ func (s *Store) claimFundable(
 	if feeDrops <= 0 {
 		return nil, ErrInvalidStore
 	}
-	return s.claim(ctx, owner, networkIDs, leaseDuration, `
+	return s.claim(ctx, owner, networkIDs, leaseDuration, unparked("candidate")+`
 			          AND NOT `+heldBackFor(feeDrops, unfunded))
 }
 
@@ -113,11 +113,11 @@ const feeFloorHeldBackCode = "fee_below_node_floor"
 // Names an unclaimed wait on every due payout.
 func (s *Store) markWaiting(ctx context.Context, networkIDs []uuid.UUID, code string) error {
 	if err := s.db.WithContext(ctx).Exec(`
-		UPDATE withdrawals
+		UPDATE withdrawals AS waiting
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE blockchain_id IN ? AND status = 'queued'
 		   AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		   AND last_error IS DISTINCT FROM ?`, code, networkIDs, code).Error; err != nil {
+		   AND last_error IS DISTINCT FROM ?`+unparked("waiting"), code, networkIDs, code).Error; err != nil {
 		return fmt.Errorf("record the XRPL payouts waiting as %s: %w", code, err)
 	}
 	return nil
@@ -133,7 +133,7 @@ func (s *Store) markHeldBack(
 		  FROM (SELECT candidate.id, `+heldBackReasonFor(feeDrops, unfunded)+` AS reason
 		          FROM withdrawals AS candidate
 		         WHERE candidate.blockchain_id IN ? AND candidate.status = 'queued'
-		           AND `+outbound.LedgerCovers(big.NewInt(feeDrops))+`) AS held
+		           AND `+outbound.LedgerCovers(big.NewInt(feeDrops))+unparked("candidate")+`) AS held
 		 WHERE target.id = held.id AND held.reason IS NOT NULL
 		   AND target.last_error IS DISTINCT FROM held.reason`, networkIDs).Error; err != nil {
 		return fmt.Errorf("record the XRPL payouts waiting on the treasury: %w", err)
@@ -148,10 +148,10 @@ func (s *Store) needsTreasuryRead(
 	var needed bool
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT (? AND EXISTS (
-		           SELECT 1 FROM withdrawals
+		           SELECT 1 FROM withdrawals AS due
 		            WHERE blockchain_id IN ? AND status = 'queued'
 		              AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		              AND attempt_count < max_attempts))
+		              AND attempt_count < max_attempts`+unparked("due")+`))
 		    OR (SELECT count(*) FROM xrpl_account_reserves
 		         WHERE blockchain_id IN ? AND account_address = ?
 		           AND observed_at > clock_timestamp() - interval '10 minutes') < ?
@@ -180,8 +180,7 @@ func (s *Store) dueIssuedAssets(ctx context.Context, networkIDs []uuid.UUID) ([]
 		   AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
 		   AND withdrawal.attempt_count < withdrawal.max_attempts
 		   AND asset.identity ->> 'currency' IS NOT NULL
-		   AND asset.identity ->> 'issuer' IS NOT NULL
-	`, networkIDs).Scan(&assets).Error; err != nil {
+		   AND asset.identity ->> 'issuer' IS NOT NULL`+unparked("withdrawal"), networkIDs).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("list the XRPL issued payouts that are due: %w", err)
 	}
 	return assets, nil

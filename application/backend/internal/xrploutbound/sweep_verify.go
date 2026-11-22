@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // XRPL's signed-transaction hash prefix, 'TXN\0'.
@@ -21,7 +22,7 @@ func HashSignedBlob(raw []byte) (string, error) {
 	digest.Write(transactionIDPrefix[:])
 	digest.Write(raw)
 	sum := digest.Sum(nil)
-	return "0x" + hex.EncodeToString(sum[:32]), nil
+	return strings.ToUpper(hex.EncodeToString(sum[:32])), nil
 }
 
 func RequireBlobHash(raw []byte, txHash string) error {

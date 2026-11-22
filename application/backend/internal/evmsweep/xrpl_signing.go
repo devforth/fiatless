@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/models"
 	"fiatless/internal/xrploutbound"
+	"fiatless/pkg/chainhash"
 
 	"gorm.io/gorm"
 )
@@ -162,9 +163,9 @@ func validXRPLSigningInput(
 		return errors.New("XRPL sweep signing requires a valid provider id")
 	}
 	signed := input.Signed
-	if !matchesPOSIX(`^0x[0-9a-f]{64}$`, signed.TxHash) {
+	if !chainhash.ValidTransaction(chainhash.XRPL, signed.TxHash) {
 		return fmt.Errorf(
-			"%w: XRPL sweep transaction hash %q is not 0x-prefixed 64 hex",
+			"%w: XRPL sweep transaction hash %q is not rippled's bare uppercase 64 hex",
 			ErrExecutionSigning, signed.TxHash,
 		)
 	}

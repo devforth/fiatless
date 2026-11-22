@@ -94,10 +94,19 @@ type SigningRequest struct {
 	ProviderID   string
 }
 
+// An open operator case owns the payout: nothing claims it, waits on it or reads the node for it.
+func unparked(withdrawal string) string {
+	return `
+			          AND NOT EXISTS (
+			              SELECT 1 FROM outbound_reconciliation_cases AS parked
+			               WHERE parked.withdrawal_id = ` + withdrawal + `.id
+			                 AND parked.status NOT IN ('resolved', 'cancelled'))`
+}
+
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*Execution, error) {
-	return s.claim(ctx, owner, networkIDs, leaseDuration, "")
+	return s.claim(ctx, owner, networkIDs, leaseDuration, unparked("candidate"))
 }
 
 func (s *Store) claim(

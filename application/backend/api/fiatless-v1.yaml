@@ -493,9 +493,9 @@ paths:
           in: query
           required: false
           description: >-
-            The hash as `tx_hash` spells it. On XRPL that is `0x` and 64
-            lowercase hex characters, which XRPL nodes and explorers name
-            without the `0x`.
+            The hash as `tx_hash` spells it. On XRPL that is the 64
+            uppercase hex characters XRPL nodes and explorers name it by,
+            with no `0x`.
           schema:
             type: string
             minLength: 1

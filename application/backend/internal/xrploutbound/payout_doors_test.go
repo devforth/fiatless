@@ -217,12 +217,12 @@ func TestThePayoutDoorWaitsUntilARejectedXRPLSendIsProvenAbsent(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'confirmed')`,
-		blockID, f.blockchainID, prepared.LastLedgerSequence+1, "0x"+strings.Repeat("2", 64), "0x"+strings.Repeat("3", 64))
+		blockID, f.blockchainID, prepared.LastLedgerSequence+1, strings.Repeat("2", 64), strings.Repeat("3", 64))
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET next_position = ?, last_block_id = ?, last_block_hash = ?,
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND stream = 'live:xrpl:canonical:v1'`,
-		prepared.LastLedgerSequence+2, blockID, "0x"+strings.Repeat("2", 64), f.blockchainID)
+		prepared.LastLedgerSequence+2, blockID, strings.Repeat("2", 64), f.blockchainID)
 	failed, err := door()
 	if err != nil || failed.ReleasedHolds != 2 {
 		t.Fatalf("once the send is proven absent: %+v, %v; want failed with both holds released", failed, err)

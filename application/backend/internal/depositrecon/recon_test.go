@@ -569,6 +569,44 @@ func TestAnInvalidReadingIsDroppedAndItsWalletCountsAsUnread(t *testing.T) {
 	}
 }
 
+// Readings only move forward: one a node placed far past the scanner would hold the wallet's comparison there. It is
+// refused by name, and the next honest one applies.
+func TestAReadingFarPastTheScannerIsRefusedAndTheNextHonestOneApplies(t *testing.T) {
+	f := seed(t)
+	f.scanThrough(t, 6)
+	ahead, honest := at(1006, map[uuid.UUID]string{f.native: "8"}), at(5, map[uuid.UUID]string{f.native: "8"})
+	leading := func(c *chain, lead int64) Reader {
+		return func(ctx context.Context, wallets []Wallet) ([]Reading, error) {
+			readings, err := c.read(ctx, wallets)
+			for i := range readings {
+				readings[i].MaxLead = lead
+			}
+			return readings, err
+		}
+	}
+	if err := f.runReader(t, leading(ahead, 20)); !errors.Is(err, ErrReadingAheadOfScanner) ||
+		!strings.Contains(err.Error(), "read at 1006, the scanner's last is 6") {
+		t.Fatalf("a reading 1,000 past the scanner = %v, want it refused by name", err)
+	}
+	f.age(t, "16 minutes")
+	if err := f.runReader(t, leading(honest, 20)); err != nil {
+		t.Fatalf("the honest reading: %v", err)
+	}
+	var position string
+	if err := f.db.Raw(`SELECT string_agg(to_position::text, ',') FROM deposit_balance_readings
+		WHERE deposit_wallet_id = ? AND chain_asset_id = ?`, f.deposit, f.native).Row().Scan(&position); err != nil {
+		t.Fatal(err)
+	}
+	if position != "5" {
+		t.Fatalf("the wallet's reading stands at %s, want the honest 5", position)
+	}
+	// Within the lead, or from a reader that bounds none, a reading past the scanner is a reading.
+	f.age(t, "16 minutes")
+	if err := f.runReader(t, leading(at(26, map[uuid.UUID]string{f.native: "8"}), 20)); err != nil {
+		t.Fatalf("a reading at the lead's edge: %v", err)
+	}
+}
+
 // The comparison takes the wallet's lock before it reads the ledger: a credit the door holds uncommitted is compared
 // once it commits, never left out.
 func TestAComparisonWaitsForALedgerChangeHeldUnderTheWalletLock(t *testing.T) {

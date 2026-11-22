@@ -1170,13 +1170,13 @@ func validSweepRebroadcastAuthorization(
 		authorization.AttemptNumber > 1
 }
 
-// Tron is checked by chainhash (bare hex); the EVM, XRPL and Solana writers store 0x-lowercase hex.
-// A garbage filter only: callers compare against the exact hash and per-family CHECKs pin the format.
+// Tron and XRPL are checked by chainhash (bare lower and bare upper hex); the EVM and Solana writers store 0x-lowercase
+// hex. A garbage filter only: callers compare against the exact hash and per-family CHECKs pin the format.
 func canonicalSweepTransactionHash(value string) bool {
-	if chainhash.ValidTransaction(chainhash.Tron, value) {
+	if chainhash.ValidTransaction(chainhash.Tron, value) || chainhash.ValidTransaction(chainhash.XRPL, value) {
 		return true
 	}
-	// 66 chars for a 32-byte id (EVM, XRPL), 130 for Solana's 64-byte signature: a set, not a range.
+	// 66 chars for a 32-byte id (EVM), 130 for Solana's 64-byte signature: a set, not a range.
 	if (len(value) != 66 && len(value) != 130) ||
 		!strings.HasPrefix(value, "0x") ||
 		value != strings.ToLower(value) {

@@ -381,6 +381,12 @@ func TestXRPLReadsAtTheValidatedLedgerAndAnUnfundedAccountAsEmpty(t *testing.T) 
 	if got := summary(readings); !maps.Equal(got, want) {
 		t.Fatalf("readings = %v, want %v", got, want)
 	}
+	for _, reading := range readings {
+		if reading.MaxLead != xrploutbound.MaxLedgerLead {
+			t.Fatalf("the reading at %d allows %d ledgers past the scanner, want %d", reading.To, reading.MaxLead,
+				xrploutbound.MaxLedgerLead)
+		}
+	}
 	if readings, err := read(t, XRPL(&xrplNode{}), withAssets(funded, xrp)); !errors.Is(err, depositrecon.ErrNotRead) ||
 		err == depositrecon.ErrNotRead || len(readings) != 0 {
 		t.Fatalf("with no validated ledger read %v, %v; want nothing read, and why", readings, err)

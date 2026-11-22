@@ -118,6 +118,14 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return errors.Join(unread, w.processFundable(ctx, account, unfunded))
 }
 
+func logSequenceHold(withdrawalID uuid.UUID) {
+	applog.L().Warn("an XRPL payout is set aside with its holds: the treasury used the sequence of a send of it that "+
+		"the scanner never saw land, and no recorded transaction used it", "withdrawal_id", withdrawalID,
+		"code", sequenceUsedUnseenCode, "next_step", "find the treasury's transaction at that sequence on an explorer "+
+			"and close the payout's outbound_reconciliation_cases row with resolve-case once it is not this payout's; "+
+			"if it is, leave the case open: the node dropped it from its ledger (docs/runbooks/lane-backlog-alerts.md)")
+}
+
 func logScannerWait(networkIDs []uuid.UUID, err error) {
 	applog.L().Warn("an XRPL payout waits, uncharged, for the scanner to read up to its node's validated ledger",
 		"network_ids", networkIDs, "error", err,
@@ -149,6 +157,16 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 	}
 	if err != nil {
 		return err
+	}
+	// Before anything signs it again or fails it: an earlier send of it may have landed without the scanner seeing it.
+	switch check, err := w.store.holdIfSequenceUsed(ctx, execution.Lease, account); {
+	case err != nil:
+		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+	case check == sequencePending:
+		return w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode)
+	case check == sequenceHeld:
+		logSequenceHold(execution.Lease.WithdrawalID)
+		return nil
 	}
 
 	// An unfunded account holds no line and pays nothing the node could run.

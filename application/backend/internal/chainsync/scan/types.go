@@ -102,6 +102,8 @@ type DecodedTransaction struct {
 	Fee              *ledger.ExactAmount
 	RawFee           *string
 	Events           []Event
+	// The transaction's own JSON object, such as the destination tag an XRPL payment named; nil stores {}.
+	Metadata json.RawMessage
 }
 
 type Event struct {
@@ -142,6 +144,10 @@ func CanonicalTransaction(
 		eventTime = &utc
 	}
 	succeeded := decoded.Succeeded
+	metadata := emptyMetadata
+	if len(decoded.Metadata) > 0 {
+		metadata = decoded.Metadata
+	}
 	transaction := canonical.Transaction{
 		TxHash: decoded.TxHash,
 		Block: canonical.BlockReference{
@@ -155,7 +161,7 @@ func CanonicalTransaction(
 		Fee:              decoded.Fee,
 		RawFee:           decoded.RawFee,
 		Succeeded:        &succeeded,
-		Metadata:         append(json.RawMessage(nil), emptyMetadata...),
+		Metadata:         append(json.RawMessage(nil), metadata...),
 		Events:           make([]canonical.Event, 0, len(decoded.Events)),
 	}
 	for _, decodedEvent := range decoded.Events {

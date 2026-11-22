@@ -61,11 +61,11 @@ type consolidationCore struct {
 	suffix       string
 }
 
-// blockHash spells a block hash as this family's scanner stores it: bare hex on Tron, 0x elsewhere.
+// blockHash spells a block hash as this family's scanner stores it: pkg/chainhash on Tron and XRPL, 0x elsewhere.
 func (seed consolidationSeed) blockHash(t *testing.T, fill string) string {
 	t.Helper()
 	raw := strings.Repeat(fill, 32)
-	if protocol := chainhash.Protocol(seed.keyPrefix); protocol == chainhash.Tron {
+	if protocol := chainhash.Protocol(seed.keyPrefix); protocol == chainhash.Tron || protocol == chainhash.XRPL {
 		normalized, err := chainhash.Block(protocol, raw)
 		if err != nil {
 			t.Fatalf("canonical %s block hash: %v", protocol, err)
@@ -236,7 +236,7 @@ func (c *consolidationCore) creditWallet(t *testing.T, walletID uuid.UUID, addre
 	}
 	txID, eventID := uuid.New(), uuid.New()
 	txHash := "0x" + strings.Repeat(key, c.seed.txHashWidth)
-	if protocol := chainhash.Protocol(c.seed.keyPrefix); protocol == chainhash.Tron {
+	if protocol := chainhash.Protocol(c.seed.keyPrefix); protocol == chainhash.Tron || protocol == chainhash.XRPL {
 		normalized, err := chainhash.Transaction(protocol, strings.Repeat(key, c.seed.txHashWidth))
 		if err != nil {
 			t.Fatalf("canonical %s transaction hash: %v", protocol, err)

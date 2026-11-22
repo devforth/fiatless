@@ -81,7 +81,7 @@ func TestAPayoutUnderTheNodesFeeFloorWaitsUnclaimed(t *testing.T) {
 				last := node.validated + 20
 				f.ingestThrough(t, last+1)
 				node.validated = last + 2
-				f.drainRecovery(t)
+				f.drainRecovery(t, node)
 			}
 			if got := f.scalar(t, `SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '')
 				FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued/0/"+feeFloorHeldBackCode ||

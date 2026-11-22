@@ -3,6 +3,7 @@ package xrpl
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,19 @@ var errTooManyAffectedNodes = errors.New("more affected ledger entries than any 
 // The scanner's named wait on a node whose answer is larger than this source reads.
 const NodeResponseTooLarge = "xrpl_node_response_too_large"
 
+// The scanner's named wait on a ledger answer that is not the whole ledger: an absence proof reads every ledger whole.
+const NodeLedgerIncomplete = "xrpl_node_ledger_incomplete"
+
+// The scanner's refusal of a ledger holding more decoded transactions and effects than its foreground read keeps.
+const LedgerTooLarge = "xrpl_ledger_too_large"
+
+// What the foreground read keeps, in the scanner's weight (a kept transaction plus its effects): 200 transactions at
+// rippled's metadata cap weigh 347,200 (FIATLESS_XRPL_PROTOCOL_MAX=1), past what fee escalation lets one ledger close.
+const ledgerWeightBudget = 400_000
+
+// The empty transaction tree's root: rippled names it for a ledger of no transactions, and only for one.
+var emptyTransactionTree = strings.Repeat("0", 64)
+
 // Shared, so wallet history names a ledger too large to read as it names an account_tx page.
 var errResponseTooLarge = httpclient.ErrResponseTooLarge
 
@@ -59,6 +73,11 @@ type SourceConfig struct {
 	// The deployment's rate-limited transport; nil is refused, not defaulted.
 	Client *http.Client
 	Clock  func() time.Time
+}
+
+// The scanner keeps a ledger's decoded transactions until it ends; past this weight it refuses the ledger by name.
+func (s *Source) ForegroundBudget() (weight int, refusal string) {
+	return ledgerWeightBudget, LedgerTooLarge
 }
 
 func NewSource(config SourceConfig) (*Source, error) {
@@ -129,7 +148,8 @@ func (s *Source) readLedger(body io.Reader, position uint64, visit func(Observat
 	var result ledgerResult
 	var status nodeStatus
 	var header *scan.BlockHeader
-	count := 0
+	count, lists := 0, 0
+	var highest uint64
 	seen := map[uint64]struct{}{}
 	readTransaction := func() error {
 		if count == s.maxTransactions {
@@ -153,10 +173,10 @@ func (s *Source) readLedger(body io.Reader, position uint64, visit func(Observat
 			return err
 		}
 		if _, duplicate := seen[observation.TransactionIndex]; duplicate {
-			return fmt.Errorf("XRPL ledger %d reports transaction index %d twice",
-				position, observation.TransactionIndex)
+			return incomplete(position, fmt.Sprintf("reports transaction index %d twice", observation.TransactionIndex))
 		}
 		seen[observation.TransactionIndex] = struct{}{}
+		highest = max(highest, observation.TransactionIndex)
 		return visit(observation)
 	}
 	err := readResult(stream, func(key string) error {
@@ -169,12 +189,23 @@ func (s *Source) readLedger(body io.Reader, position uint64, visit func(Observat
 				if key != "transactions" {
 					return result.Ledger.read(stream, key)
 				}
+				// One list, [] for a ledger of none: a null or second one is not the ledger.
+				if lists++; lists > 1 {
+					return incomplete(position, "lists its transactions twice")
+				}
 				hash, err := normalizeHash("ledger hash", result.Ledger.LedgerHash)
 				if err != nil {
 					return fmt.Errorf("XRPL node listed ledger %d's transactions before its hash: %w", position, err)
 				}
 				header = &scan.BlockHeader{Position: position, Hash: hash}
-				return stream.Array(readTransaction)
+				token, err := stream.Token()
+				if err != nil {
+					return err
+				}
+				if token != json.Delim('[') {
+					return incomplete(position, fmt.Sprintf("lists its transactions as %v, not a list", token))
+				}
+				return stream.Elements(readTransaction)
 			})
 		case "ledger_hash":
 			return stream.Decode(&result.LedgerHash)
@@ -202,7 +233,20 @@ func (s *Source) readLedger(body io.Reader, position uint64, visit func(Observat
 		return scan.BlockHeader{}, err
 	}
 	if header == nil {
-		return scan.BlockHeader{}, fmt.Errorf("XRPL ledger %d came without its transactions", position)
+		return scan.BlockHeader{}, incomplete(position, "came without its transactions")
+	}
+	// The indexes are distinct, so the highest names a gap; a list missing only its last is caught at payout signing.
+	if count > 0 && highest != uint64(count-1) {
+		return scan.BlockHeader{}, incomplete(position, fmt.Sprintf(
+			"lists %d transactions, but not each TransactionIndex from 0 to %d", count, count-1))
+	}
+	tree := result.Ledger.TransactionHash
+	if raw, err := hex.DecodeString(tree); err != nil || len(raw) != 32 {
+		return scan.BlockHeader{}, incomplete(position, fmt.Sprintf("names no transaction tree (%q)", tree))
+	}
+	if (count == 0) != (tree == emptyTransactionTree) {
+		return scan.BlockHeader{}, incomplete(position, fmt.Sprintf(
+			"lists %d transactions under the transaction tree %s", count, tree))
 	}
 	if read.Hash != header.Hash {
 		return scan.BlockHeader{}, fmt.Errorf("XRPL node named ledger %d both %s and %s", position, read.Hash, header.Hash)
@@ -215,6 +259,13 @@ func tooLarge(position uint64, err error) error {
 		"read XRPL ledger %d: the answer holds %w, more than any validated ledger or transaction does, so the node "+
 			"or a proxy in front of it is broken; point XRPL_NODE_URL at another node, and report it if a healthy "+
 			"node answers the same", position, err)}
+}
+
+func incomplete(position uint64, what string) error {
+	return &scan.ReadFailure{Reason: NodeLedgerIncomplete, Err: fmt.Errorf(
+		"read XRPL ledger %d: the node's answer %s, where rippled lists a validated ledger's transactions once each, "+
+			"indexed from 0, under its transaction_hash (all zeros only for a ledger of none), so the node or a proxy "+
+			"in front of it is broken; point XRPL_NODE_URL at another node", position, what)}
 }
 
 func headerAt(result ledgerResult, position uint64) (scan.BlockHeader, error) {
@@ -237,7 +288,7 @@ func (s *Source) ledger(ctx context.Context, params map[string]any) (ledgerResul
 	return result, nil
 }
 
-// rippled < 1.11 omits network_id; never read that as 0, which is Mainnet's id.
+// rippled names network_id only when rippled.cfg sets [network_id]; never read its absence as 0, which is Mainnet's id.
 var ErrNetworkIDUnavailable = errors.New("XRPL node did not report a network_id")
 
 // Not a genesis check: mainnet history below ledger 32570 is lost.
@@ -247,7 +298,8 @@ func (s *Source) NetworkID(ctx context.Context) (uint32, error) {
 		return 0, err
 	}
 	if result.Info.NetworkID == nil {
-		return 0, fmt.Errorf("%w (node build %q): rippled 1.11 or newer is required",
+		return 0, fmt.Errorf("%w (node build %q): rippled names its network only when rippled.cfg sets "+
+			"[network_id]; set it to main or testnet, the network the node follows, and restart the node",
 			ErrNetworkIDUnavailable, result.Info.BuildVersion)
 	}
 	return *result.Info.NetworkID, nil
@@ -335,11 +387,11 @@ func readResult(stream *httpclient.JSONStream, field func(key string) error) err
 	return err
 }
 
-// rippled reports failures inside a 200; the status alone would read lgrNotFound as an empty ledger.
+// rippled reports failures inside a 200; the status alone would read lgrNotFound as an empty ledger. Its free-text
+// error_message is never read: it can quote a keyed path into stored errors and logs.
 type nodeStatus struct {
-	Status       string `json:"status"`
-	Error        string `json:"error"`
-	ErrorMessage string `json:"error_message"`
+	Status string `json:"status"`
+	Error  string `json:"error"`
 }
 
 func (n *nodeStatus) read(stream *httpclient.JSONStream, key string) error {
@@ -348,15 +400,13 @@ func (n *nodeStatus) read(stream *httpclient.JSONStream, key string) error {
 		return stream.Decode(&n.Status)
 	case "error":
 		return stream.Decode(&n.Error)
-	case "error_message":
-		return stream.Decode(&n.ErrorMessage)
 	}
 	return stream.Skip()
 }
 
 func (n nodeStatus) refused(method string) error {
 	if n.Error != "" || n.Status == "error" {
-		return fmt.Errorf("XRPL node rejected the %s request: %s %s", method, n.Error, n.ErrorMessage)
+		return fmt.Errorf("XRPL node rejected the %s request: %q", method, n.Error)
 	}
 	return nil
 }
@@ -400,10 +450,14 @@ type ledgerBody struct {
 	ParentHash  string      `json:"parent_hash"`
 	CloseTime   int64       `json:"close_time"`
 	Closed      bool        `json:"closed"`
+	// The root of the ledger's transaction tree.
+	TransactionHash string `json:"transaction_hash"`
 }
 
 func (l *ledgerBody) read(stream *httpclient.JSONStream, key string) error {
 	switch key {
+	case "transaction_hash":
+		return stream.Decode(&l.TransactionHash)
 	case "ledger_hash":
 		return stream.Decode(&l.LedgerHash)
 	case "ledger_index":

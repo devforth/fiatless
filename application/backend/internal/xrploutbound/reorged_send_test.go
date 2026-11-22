@@ -83,13 +83,13 @@ func (f *fixture) revert(t *testing.T, txHash string) {
 func (f *fixture) reappear(t *testing.T, txHash string, position int64) {
 	t.Helper()
 	blockID := uuid.New()
-	blockHash := "0x" + strings.Repeat("7c", 28) + fmt.Sprintf("%08x", position)
+	blockHash := strings.Repeat("7C", 28) + fmt.Sprintf("%08X", position)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("7d", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("7D", 32))
 	mustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'confirmed', reverted_at = NULL, confirmed_at = now(),

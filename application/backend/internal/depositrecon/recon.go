@@ -59,7 +59,13 @@ type Reading struct {
 	From, To                      int64
 	BlockHash                     string
 	Balance                       ledger.ExactAmount
+	// How far past the scanner's last position its reader may answer; 0 bounds nothing. A reading only moves forward,
+	// so one a node placed past this would hold the wallet's comparison there.
+	MaxLead int64
 }
+
+// A reading further past the scanner's last position than its reader's MaxLead: dropped, and its wallet counts unread.
+var ErrReadingAheadOfScanner = errors.New("the node answered for a position further past the scanner than its reader allows")
 
 // Reads every asset of every wallet; one it could not read is left out and named in the error.
 type Reader func(ctx context.Context, wallets []Wallet) ([]Reading, error)
@@ -119,8 +125,18 @@ func reconcile(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reade
 		var readings []Reading
 		// The scanner's requests wait behind at most one of these.
 		readings, readErr = read(httpclient.WithBackgroundPriority(ctx), wallets)
-		// Not a balance: its wallet counts as unread.
+		scanned, err := scannedThrough(ctx, db, networkID)
+		if err != nil {
+			return errors.Join(readErr, err)
+		}
+		// Not a balance, or past what the scanner can have read: its wallet counts as unread.
 		readings = slices.DeleteFunc(readings, func(reading Reading) bool {
+			if reading.MaxLead > 0 && reading.To > scanned+reading.MaxLead {
+				readErr = errors.Join(readErr, fmt.Errorf("%w: wallet %s read at %d, the scanner's last is %d and "+
+					"its reader allows %d past it", ErrReadingAheadOfScanner, reading.DepositWalletID, reading.To,
+					scanned, reading.MaxLead))
+				return true
+			}
 			if reading.From >= 0 && reading.To >= reading.From && reading.Balance.Coefficient().Sign() >= 0 {
 				return false
 			}
@@ -226,6 +242,17 @@ func due(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Wallet, error
 		})
 	}
 	return wallets, nil
+}
+
+// The live scanner's last position; -1 before it read any.
+func scannedThrough(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (int64, error) {
+	var scanned int64
+	if err := db.WithContext(ctx).Raw(`
+		SELECT COALESCE(max(next_position) - 1, -1) FROM chain_sync_checkpoints
+		 WHERE blockchain_id = ? AND stream ~ '^live:[a-z0-9-]+:canonical:v1$'`, networkID).Row().Scan(&scanned); err != nil {
+		return 0, fmt.Errorf("read the scanner's last position: %w", err)
+	}
+	return scanned, nil
 }
 
 // The reading before becomes the pair's earlier half; one at an older position than the last is dropped.

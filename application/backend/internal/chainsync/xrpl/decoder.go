@@ -4,6 +4,7 @@ package xrpl
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	xrpladdress "fiatless/pkg/blockchains/xrpl/address"
+	"fiatless/pkg/chainhash"
 
 	"github.com/google/uuid"
 )
@@ -93,7 +95,7 @@ type Observation struct {
 	TransactionIndex uint64
 	Account          string
 	Destination      *string
-	// Never persisted: every deposit wallet is its own account, so tags are unused.
+	// Stored in the transaction's metadata for the payout match; deposits ignore it, each wallet being its own account.
 	DestinationTag  *uint32
 	TransactionType string
 	FeeDrops        string
@@ -208,6 +210,11 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		return scan.DecodedTransaction{}, err
 	}
 
+	// A payout's transfer match compares it; null is a transaction that named no tag, and an older row has no key.
+	tag, err := json.Marshal(map[string]*uint32{"destination_tag": observation.DestinationTag})
+	if err != nil {
+		return scan.DecodedTransaction{}, observationError(fmt.Errorf("destination tag: %w", err))
+	}
 	decoded := scan.DecodedTransaction{
 		TxHash:           txHash,
 		BlockHash:        ledgerHash,
@@ -216,6 +223,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		SenderAddress:    account,
 		RecipientAddress: destination,
 		Succeeded:        succeeded,
+		Metadata:         tag,
 	}
 	var feeEffect *scan.Effect
 	if fee.Sign() > 0 {
@@ -538,23 +546,13 @@ func canonicalIssuedCurrency(value string) (string, error) {
 // Must match assets.NewXRPLIssued.
 const standardCurrencyCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789?!@#$%^&*<>(){}[]|"
 
-// rippled's uppercase bare hex becomes 0x-prefixed lowercase, as XRPL hashes are stored.
+// Stored as rippled spells it, bare uppercase hex (pkg/chainhash), transaction and ledger hashes alike.
 func normalizeHash(label, value string) (string, error) {
-	trimmed := strings.TrimPrefix(strings.TrimSpace(value), "0x")
-	if len(trimmed) != 64 {
-		return "", observationError(fmt.Errorf(
-			"%s is %d hex characters, want 64", label, len(trimmed)))
+	hash, err := chainhash.Transaction(chainhash.XRPL, value)
+	if err != nil {
+		return "", observationError(fmt.Errorf("%s: %v", label, err))
 	}
-	lowered := strings.ToLower(trimmed)
-	for _, character := range lowered {
-		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
-			return "", observationError(fmt.Errorf("%s is not hexadecimal", label))
-		}
-	}
-	if lowered == strings.Repeat("0", 64) {
-		return "", observationError(fmt.Errorf("%s is the zero hash", label))
-	}
-	return "0x" + lowered, nil
+	return hash, nil
 }
 
 // Never folds case. Accepts ACCOUNT_ZERO: pseudo-transactions in every flag ledger are signed by it.

@@ -203,7 +203,8 @@ func Solana(node treasuryreaders.SolanaNode) depositrecon.Reader {
 }
 
 // The XRPL reserve observer's reads, at the validated ledger; a line the account does not hold is zero. An account
-// the ledger never funded holds nothing at a validated ledger between the two read around the cycle.
+// the ledger never funded holds nothing at a validated ledger between the two read around the cycle. No reading lands
+// further past the scanner than a signing may count from (xrploutbound.MaxLedgerLead).
 type XRPLNode interface {
 	ValidatedLedger(ctx context.Context) (uint32, error)
 	AccountState(ctx context.Context, address string) (xrploutbound.AccountState, error)
@@ -232,6 +233,7 @@ func XRPL(node XRPLNode) depositrecon.Reader {
 						wallet.DepositWalletID, asset.ID, err))
 					continue
 				}
+				reading.MaxLead = xrploutbound.MaxLedgerLead
 				readings = append(readings, reading)
 			}
 		}
@@ -245,7 +247,7 @@ func XRPL(node XRPLNode) depositrecon.Reader {
 					fmt.Errorf("read the validated ledger after the deposit balances: %w", err))...)
 			}
 			for _, reading := range unfunded {
-				reading.From, reading.To = int64(before), int64(after)
+				reading.From, reading.To, reading.MaxLead = int64(before), int64(after), xrploutbound.MaxLedgerLead
 				readings = append(readings, reading)
 			}
 		}

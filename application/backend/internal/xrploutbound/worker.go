@@ -37,6 +37,7 @@ func (s *Store) Broadcast(
 
 type strandedWithdrawal struct {
 	WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	Status       string    `gorm:"column:status"`
 	Fence        int64     `gorm:"column:lease_fencing_token"`
 	LandedHash   string    `gorm:"column:landed_hash"`
@@ -49,18 +50,41 @@ const (
 	exhaustedCode     = outbound.AttemptsExhaustedCode
 )
 
+// The first pass found a payout whose earlier sends need the treasury's sequence from the node.
+var errTreasuryNeeded = errors.New("the XRPL treasury's account state is needed")
+
 // Acts only on the ingested chain, never a node's validated index, which can run ahead of the scanner.
 // An expired lease only makes a `signing` row eligible; it proves nothing.
+// treasury is read only for a payout whose earlier sends need it, and outside the transaction.
 func (s *Store) Recover(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration,
+	treasury func(context.Context) (AccountState, error),
+) error {
+	err := s.recover(ctx, owner, networkIDs, retryDelay, nil)
+	if !errors.Is(err, errTreasuryNeeded) {
+		return err
+	}
+	if treasury == nil {
+		return fmt.Errorf("%w: recovery has no treasury reader", ErrInvalidStore)
+	}
+	account, err := treasury(ctx)
+	if err != nil {
+		return fmt.Errorf("read the XRPL treasury's account sequence: %w", err)
+	}
+	return s.recover(ctx, owner, networkIDs, retryDelay, &account)
+}
+
+func (s *Store) recover(
+	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration, account *AccountState,
 ) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" || len(networkIDs) == 0 {
 		return ErrInvalidStore
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var held uuid.UUID
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var candidate strandedWithdrawal
 		result := tx.Raw(`
-			SELECT withdrawal.id AS withdrawal_id, withdrawal.status,
+			SELECT withdrawal.id AS withdrawal_id, withdrawal.blockchain_id, withdrawal.status,
 			       withdrawal.lease_fencing_token,
 			       COALESCE(landed.tx_hash, '') AS landed_hash,
 			       `+sqlfrag.WithdrawalExhausted+` AS exhausted
@@ -79,7 +103,7 @@ func (s *Store) Recover(
 			       LIMIT 1
 			  ) AS landed ON TRUE
 			 WHERE withdrawal.blockchain_id IN @networks
-			   AND withdrawal.status IN ('queued', 'signing', 'broadcast')
+			   AND withdrawal.status IN ('queued', 'signing', 'broadcast')`+unparked("withdrawal")+`
 			   AND (withdrawal.status <> 'signing' OR
 			        withdrawal.lease_expires_at < clock_timestamp())
 			   AND (
@@ -119,11 +143,27 @@ func (s *Store) Recover(
 			// Signed while the lock ran: its window or its landing decides it later.
 			return ErrNothingToRecover
 		}
+		check, intentID, err := checkUsedSequences(tx, candidate.WithdrawalID, candidate.BlockchainID, account)
+		switch {
+		case err != nil:
+			return err
+		case check == sequencePending && account == nil:
+			return errTreasuryNeeded
+		case check == sequencePending:
+			return ErrNothingToRecover
+		case check == sequenceHeld:
+			held = candidate.WithdrawalID
+			return holdForOperator(tx, candidate.WithdrawalID, candidate.BlockchainID, intentID, candidate.Fence, owner)
+		}
 		if candidate.Exhausted {
 			return outbound.FailExhausted(tx, candidate.WithdrawalID, candidate.Fence, owner)
 		}
 		return requeueStranded(tx, candidate, owner, retryDelay)
 	})
+	if err == nil && held != uuid.Nil {
+		logSequenceHold(held)
+	}
+	return err
 }
 
 // Judged again after the lock: its snapshot misses a signing that committed while it ran, which never updates the row.
@@ -140,6 +180,58 @@ func stillStranded(tx *gorm.DB, withdrawalID uuid.UUID) (bool, error) {
 		return false, fmt.Errorf("re-read the stranded XRPL withdrawal: %w", err)
 	}
 	return stranded, nil
+}
+
+// Sets the payout aside for an operator, queued with its holds, so it reads set_aside until the case closes.
+func holdForOperator(tx *gorm.DB, withdrawalID, blockchainID, intentID uuid.UUID, fence int64, owner string) error {
+	caseID := uuid.New()
+	if err := tx.Exec(`
+		INSERT INTO outbound_reconciliation_cases (
+			id, blockchain_id, withdrawal_id, signed_transaction_intent_id, reason_code, status, created_by)
+		VALUES (?, ?, ?, ?, ?, 'pending', ?)
+	`, caseID, blockchainID, withdrawalID, intentID, sequenceUsedUnseenCode, owner).Error; err != nil {
+		return fmt.Errorf("open the XRPL operator case: %w", err)
+	}
+	parked := tx.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET status = 'operator_attention', next_attempt_at = NULL,
+		       attention_reason_code = ?, attention_requested_at = clock_timestamp(),
+		       last_safe_error_code = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'pending'
+	`, sequenceUsedUnseenCode, sequenceUsedUnseenCode, caseID)
+	if parked.Error != nil {
+		return fmt.Errorf("fence the XRPL operator case: %w", parked.Error)
+	}
+	// ck_withdrawals_prebroadcast refuses a queued row that keeps tx_hash or broadcast_at.
+	held := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'queued', next_attempt_at = clock_timestamp(), tx_hash = NULL, broadcast_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status IN ('queued', 'signing', 'broadcast') AND lease_fencing_token = ?
+	`, sequenceUsedUnseenCode, withdrawalID, fence)
+	if held.Error != nil {
+		return fmt.Errorf("set the XRPL payout aside: %w", held.Error)
+	}
+	if parked.RowsAffected != 1 || held.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+// Under the claim, before anything signs the payout again or fails it: a hold spends only the attempt the claim took.
+func (s *Store) holdIfSequenceUsed(ctx context.Context, lease Lease, account AccountState) (sequenceCheck, error) {
+	var check sequenceCheck
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var intentID uuid.UUID
+		var err error
+		check, intentID, err = checkUsedSequences(tx, lease.WithdrawalID, lease.BlockchainID, &account)
+		if err != nil || check != sequenceHeld {
+			return err
+		}
+		return holdForOperator(tx, lease.WithdrawalID, lease.BlockchainID, intentID, lease.FencingToken, lease.Owner)
+	})
+	return check, err
 }
 
 // attempt_count is untouched: adopting evidence is not a delivery attempt.

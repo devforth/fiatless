@@ -98,7 +98,7 @@ var (
 		"validate_project_asset_posting_reference()":      18,
 		"validate_signed_transaction_intent()":            1,
 		"validate_withdrawal_confirmation_project_link()": 3,
-		"withdrawal_transfer_movement(uuid,uuid)":         4,
+		"withdrawal_transfer_movement(uuid,uuid)":         5, // XRPL's tag arm, by name: xrpl_transfer_names_payout
 		"withdrawal_transfer_shortfall(uuid,uuid)":        5,
 	}
 )

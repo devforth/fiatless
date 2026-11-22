@@ -38,9 +38,7 @@ var chainhashAdoption = []struct {
 		protocol:   chainhash.XRPL,
 		table:      "xrpl_sweep_transaction_intents",
 		constraint: "xrpl_sweep_transaction_intents_transaction_hash_check",
-		stored:     `^0x[0-9a-f]{64}$`,
-		why: "internal/xrploutbound/node.go NormalizeHash emits \"0x\" + lowercase; " +
-			"chainhash declares bare uppercase, which is what rippled returns",
+		stored:     `^[0-9A-F]{64}$`,
 	},
 	{
 		protocol:   chainhash.Bitcoin,
@@ -93,12 +91,12 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 
 	sort.Strings(converted)
 	sort.Strings(pending)
-	if got, want := strings.Join(converted, ","), "tron"; got != want {
+	if got, want := strings.Join(converted, ","), "tron,xrpl"; got != want {
 		t.Errorf("converted families = %q, want %q -- if a family just converted, "+
 			"move it and update this expectation; if one regressed, that is a bug",
 			got, want)
 	}
-	if got, want := strings.Join(pending, ","), "bitcoin,solana,xrpl"; got != want {
+	if got, want := strings.Join(pending, ","), "bitcoin,solana"; got != want {
 		t.Errorf("unconverted families = %q, want %q", got, want)
 	}
 

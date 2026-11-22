@@ -290,6 +290,92 @@ func allocateAccountSequence(
 	return uint32(row.Sequence), nil
 }
 
+// The hold's case code: a payout's earlier send may have landed where the scanner did not see it.
+const sequenceUsedUnseenCode = "xrpl_sequence_used_unseen"
+
+type sequenceCheck int
+
+const (
+	sequenceClear sequenceCheck = iota
+	// Another payout's send at that sequence, or a node behind the window, may still explain it: the scanner decides.
+	sequencePending
+	sequenceHeld
+)
+
+// Before a provably absent payout is signed again, failed or freed: a send of it whose sequence the account has used
+// with nothing recorded using it may have paid it unseen, as a ledger list that drops its last transaction hides one.
+// A nil account asks only whether the node's answer is needed.
+func checkUsedSequences(
+	tx *gorm.DB, withdrawalID, blockchainID uuid.UUID, account *AccountState,
+) (sequenceCheck, uuid.UUID, error) {
+	var nodeSequence, nodeLedger int64
+	if account != nil {
+		nodeSequence, nodeLedger = int64(account.Sequence), int64(account.ValidatedLedger)
+	}
+	var sends []struct {
+		IntentID uuid.UUID `gorm:"column:intent_id"`
+		Used     bool      `gorm:"column:used"`
+		Pending  bool      `gorm:"column:pending"`
+	}
+	if err := tx.Raw(`
+		SELECT mine.signed_transaction_intent_id AS intent_id,
+		       mine.account_sequence < @sequence AS used,
+		       -- the node answered from before the window closed, or another payout's send there may still land
+		       @ledger < mine.last_ledger_sequence OR EXISTS (
+		           SELECT 1 FROM xrpl_transaction_intents AS other
+		            WHERE other.blockchain_id = mine.blockchain_id
+		              AND other.source_address = mine.source_address
+		              AND other.account_sequence = mine.account_sequence
+		              AND other.withdrawal_id <> mine.withdrawal_id
+		              AND NOT EXISTS (
+		                  SELECT 1 FROM chain_sync_checkpoints AS checkpoint
+		                   WHERE checkpoint.blockchain_id = other.blockchain_id
+		                     AND checkpoint.stream = 'live:xrpl:canonical:v1'
+		                     AND checkpoint.next_position > other.last_ledger_sequence + 1)) AS pending
+		  FROM xrpl_transaction_intents AS mine
+		 WHERE mine.withdrawal_id = @withdrawal
+		   AND mine.blockchain_id = @blockchain
+		   AND xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
+		   -- no other payout's send that landed used it
+		   AND NOT EXISTS (
+		       SELECT 1
+		         FROM xrpl_transaction_intents AS other
+		         JOIN signed_transaction_intents AS signed ON signed.id = other.signed_transaction_intent_id
+		         JOIN chain_transactions AS landed
+		           ON landed.blockchain_id = signed.blockchain_id
+		          AND landed.tx_hash = signed.tx_hash
+		          AND landed.state <> 'reverted'
+		        WHERE other.blockchain_id = mine.blockchain_id
+		          AND other.source_address = mine.source_address
+		          AND other.account_sequence = mine.account_sequence
+		          AND other.withdrawal_id <> mine.withdrawal_id)
+		   -- nor did an operator rule on it
+		   AND NOT EXISTS (
+		       SELECT 1 FROM outbound_reconciliation_cases AS ruled
+		        WHERE ruled.signed_transaction_intent_id = mine.signed_transaction_intent_id
+		          AND ruled.status IN ('resolved', 'cancelled'))
+		 ORDER BY mine.account_sequence
+	`, map[string]any{
+		"withdrawal": withdrawalID, "blockchain": blockchainID,
+		"sequence": nodeSequence, "ledger": nodeLedger,
+	}).Scan(&sends).Error; err != nil {
+		return 0, uuid.Nil, fmt.Errorf("check the XRPL payout's used sequences: %w", err)
+	}
+	if account == nil && len(sends) > 0 {
+		return sequencePending, uuid.Nil, nil
+	}
+	check := sequenceClear
+	for _, send := range sends {
+		switch {
+		case send.Used && !send.Pending:
+			return sequenceHeld, send.IntentID, nil
+		case send.Pending:
+			check = sequencePending
+		}
+	}
+	return check, uuid.Nil, nil
+}
+
 // The trigger admits a second intent only at the same sequence or once the previous is provably absent.
 func insertXRPLIntent(
 	tx *gorm.DB, prepared outbound.Prepared, execution Execution, feeDrops int64,

@@ -98,7 +98,8 @@ func oversizeLedgerNode(t *testing.T, position uint64, count int) (*httptest.Ser
 			served.Add(int64(written))
 		}
 		write([]byte(fmt.Sprintf(`{"result":{"ledger":{"close_time":800000000,"closed":true,"ledger_hash":%q,`+
-			`"ledger_index":"%d","parent_hash":%q,"transactions":[`, hash, position, fmt.Sprintf("%064X", 0xabb))))
+			`"ledger_index":"%d","parent_hash":%q,"transaction_hash":%q,"transactions":[`, hash, position,
+			fmt.Sprintf("%064X", 0xabb), strings.Repeat("AB", 32))))
 		for index := 0; index < count; index++ {
 			if index > 0 {
 				write([]byte{','})
@@ -171,10 +172,14 @@ func TestALedgerOfTransactionsAtTheMetadataCapIsReadInsideTheRun(t *testing.T) {
 		t.Fatalf("read %d of %d transactions, header %+v: %v", len(kept), count, header, err)
 	}
 	grown := peak - min(peak, base)
-	t.Logf("%d transactions at the metadata cap, %d MiB answered, %d effects kept: read and decoded in %s, "+
-		"live heap grew %d MiB; %s per transaction against the %s run and the %s a read may take",
-		count, served.Load()>>20, effects, elapsed.Round(time.Millisecond), grown>>20,
+	weight, _ := source.ForegroundBudget()
+	t.Logf("%d transactions at the metadata cap, %d MiB answered, %d effects kept (weight %d of the scanner's %d): "+
+		"read and decoded in %s, live heap grew %d MiB; %s per transaction against the %s run and the %s a read may take",
+		count, served.Load()>>20, effects, count+effects, weight, elapsed.Round(time.Millisecond), grown>>20,
 		(elapsed / time.Duration(count)).Round(time.Microsecond), xrplRun, xrplReadBound)
+	if count+effects > weight {
+		t.Errorf("the ledger weighs %d, past the scanner's foreground budget of %d", count+effects, weight)
+	}
 	// What is kept is each transaction's 1,733 balance changes, about 300 bytes each, beside the one being read.
 	if limit := uint64(effects)*600 + uint64(served.Load())/uint64(count) + 8<<20; grown > limit {
 		t.Errorf("the live heap grew %d MiB, past %d MiB: the answer, not what is kept, is held", grown>>20, limit>>20)
@@ -183,5 +188,37 @@ func TestALedgerOfTransactionsAtTheMetadataCapIsReadInsideTheRun(t *testing.T) {
 	if perTransaction := elapsed / time.Duration(count); perTransaction > xrplReadBound/500 {
 		t.Errorf("%s per transaction at the metadata cap: 500 of them would not fit the %s a read may take",
 			perTransaction, xrplReadBound)
+	}
+}
+
+// The scanner keeps a ledger's decoded transactions to its end: its foreground budget must hold the protocol-max read's
+// 200 transactions at the metadata cap and refuse round 30's hostile ledger, 200 transactions of 5,000 balances each.
+func TestTheForegroundBudgetHoldsTheLargestLedgerAndRefusesAHostileOne(t *testing.T) {
+	weight, refusal := (&Source{}).ForegroundBudget()
+	if refusal != "xrpl_ledger_too_large" {
+		t.Fatalf("the refusal is named %q", refusal)
+	}
+	node, _ := oversizeLedgerNode(t, 90_000_001, 1)
+	source, err := NewSource(SourceConfig{URL: node.URL, Client: node.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder, _ := testDecoder(t)
+	perTransaction := 0
+	if _, err := source.Block(context.Background(), 90_000_001, func(observation Observation) error {
+		decoded, err := decoder.Decode(observation)
+		perTransaction++
+		for _, event := range decoded.Events {
+			perTransaction += len(event.Effects)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if largest := 200 * perTransaction; largest > weight {
+		t.Errorf("200 transactions at the metadata cap weigh %d, past the budget %d", largest, weight)
+	}
+	if hostile := 200 * (1 + 5000 + 1); hostile <= weight {
+		t.Errorf("the hostile ledger's weight %d fits the budget %d", hostile, weight)
 	}
 }

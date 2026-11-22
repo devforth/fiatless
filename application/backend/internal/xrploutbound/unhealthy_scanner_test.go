@@ -60,7 +60,7 @@ func (f *fixture) recoverAsRuntime(t *testing.T) error {
 		if buildErr != nil {
 			t.Fatalf("build the store: %v", buildErr)
 		}
-		err = store.Recover(context.Background(), "recovery-1", []uuid.UUID{f.blockchainID}, 0)
+		err = store.Recover(context.Background(), "recovery-1", []uuid.UUID{f.blockchainID}, 0, untouchedTreasury)
 	})
 	return err
 }

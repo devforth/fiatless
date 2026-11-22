@@ -101,6 +101,8 @@ func TestARejectedPayoutTheLedgerNoLongerCoversKeepsItsHoldsUntilItsSendIsProvab
 		}
 
 		f.ingestThrough(t, closedAfter(1020))
+		// The node has read the ledgers that closed the window: before them it cannot say whether the send applied.
+		node.ledger = uint32(closedAfter(1020)) - 900
 		f.due(t, f.withdrawalID)
 		if err := worker.ProcessNext(context.Background()); err != nil {
 			t.Fatalf("a re-sign once the send is provably absent: %v", err)

@@ -54,7 +54,7 @@ func (f *fixture) recover(t *testing.T) error {
 	t.Helper()
 	// No retry delay, or the claim that follows would see no work.
 	return f.store.Recover(
-		context.Background(), "recovery-1", []uuid.UUID{f.blockchainID}, 0)
+		context.Background(), "recovery-1", []uuid.UUID{f.blockchainID}, 0, untouchedTreasury)
 }
 
 func (f *fixture) activeHolds(t *testing.T) string {
