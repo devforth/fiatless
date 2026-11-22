@@ -48,7 +48,7 @@ var (
 		"internal/ops/fail_payout.go":                   3,
 		"internal/ops/payment_arrivals.go":              5,
 		"internal/ops/reanchor.go":                      1,
-		"internal/ops/recovery.go":                      8, // effectAtTreasury, pendingSendReadings, recoveryExpiryBlocks (2), recoverySweepWindows, the coin and issuer checks
+		"internal/ops/recovery.go":                      8, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), recoverySweepWindows, the coin and issuer checks
 		"internal/ops/reorg_case.go":                    1,
 		"internal/ops/spent_payout.go":                  1,
 		"internal/ops/unrequested_arrival.go":           1,
