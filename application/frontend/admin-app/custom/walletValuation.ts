@@ -156,6 +156,13 @@ export function valueWallet(
   };
 }
 
+// A history is valued at today's price only: no past price is kept, so every point takes the one that values now.
+export function valueAtTodaysPrice(amounts: readonly string[] | null, rate: Rate | undefined, now: number): string[] | null {
+  const price = rate?.price;
+  if (amounts === null || !rate || !price || !referenceState(rate, now).eligible) return null;
+  return amounts.map((amount) => multiplyExactDecimals(amount, price));
+}
+
 // A list cell's tooltip: what its total leaves out or rests on. Empty when nothing needs saying.
 export function valuationCaveat(valuation: WalletValuation, historySyncStatus: string | null): string {
   if (!valuation.rows.length) return historySyncStatus === "completed" ? "" : "History not synced";

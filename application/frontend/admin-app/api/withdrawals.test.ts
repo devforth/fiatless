@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CONSOLE_API_BASE, proxyToFiatless } from "./fiatless.js";
-import { initWithdrawalsApi } from "./withdrawals.js";
+import { QUEUED_SQL } from "./overview.js";
+import { PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
 
 process.env.FIATLESS_API_KEY = "console-service-key";
 
@@ -38,7 +39,7 @@ function consoleWith(
   options: {
     audit?: { ok: boolean; error?: string };
     backend?: () => Response;
-    ownRows?: Array<Record<string, unknown>> | Error;
+    ownRows?: Array<Record<string, unknown>> | Error | ((sql: string) => Array<Record<string, unknown>>);
   } = {},
 ) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
@@ -57,7 +58,7 @@ function consoleWith(
         return { dataConnector: { client: { async query(sql: string, params: unknown[]) {
           queries.push({ sql, params });
           if (options.ownRows instanceof Error) throw options.ownRows;
-          return { rows: options.ownRows ?? [] };
+          return { rows: typeof options.ownRows === "function" ? options.ownRows(sql) : options.ownRows ?? [] };
         } } } };
       }
       assert.equal(id, "audit_events");
@@ -144,6 +145,7 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
     [
       `GET ${CONSOLE_API_BASE}/assets`,
       `GET ${CONSOLE_API_BASE}/networks`,
+      `GET ${CONSOLE_API_BASE}/withdrawals/:id/shortfall`,
       `GET ${CONSOLE_API_BASE}/withdrawals/destination-check`,
       `POST ${CONSOLE_API_BASE}/withdrawals`,
     ],
@@ -359,4 +361,53 @@ test("the destination check needs custom:withdrawals.create, a network id and an
   const answer = await check(broken, { network_id: NETWORK_ID, address: ADDRESS });
   assert.equal(answer.status, 503);
   assert.deepEqual(answer.body, { error: "The destination check is unavailable" });
+});
+
+const PAYOUT_ID = "c17401b0-2256-438c-b9fd-4b860c9216a7";
+const treasuryOverview = (payable: string) => () => Response.json({ networks: [{ network_id: NETWORK_ID, name: "Tron", namespace: "tron", assets: [
+  { asset_id: ASSET_ID, symbol: "USDT", payable },
+] }] });
+const shortOf = (status: string) => (sql: string) => sql === PAYOUT_SQL
+  ? [{ blockchain_id: NETWORK_ID, chain_asset_id: ASSET_ID, status }]
+  : sql === QUEUED_SQL ? [{ blockchain_id: NETWORK_ID, chain_asset_id: ASSET_ID, queued_count: 1, queued: "125.500000" }] : [];
+const shortfallOf = (c: ReturnType<typeof consoleWith>, who: unknown, id: unknown = PAYOUT_ID) =>
+  call(c, c.routes.find((r) => r.path.endsWith("/:id/shortfall"))!, { adminUser: who, params: { id } });
+
+test("a queued payout's own read names what its asset's queue is short, and who may top up", async () => {
+  const merchant = session("merchant", ["withdrawals:show", "custom:balances.read", "custom:treasury.receive"]);
+  const observer = session("observer", ["withdrawals:show", "custom:balances.read"]);
+  for (const [who, canTopUp] of [[merchant, true], [observer, false]] as const) {
+    const c = consoleWith({ ownRows: shortOf("queued"), backend: treasuryOverview("100.25") });
+    const answer = await shortfallOf(c, who);
+    assert.equal(answer.status, 200);
+    assert.equal(answer.headers["cache-control"], "no-store");
+    assert.deepEqual(answer.body, { can_top_up: canTopUp, shortfalls: [{
+      network_id: NETWORK_ID, asset_id: ASSET_ID, symbol: "USDT", queued: "125.500000", queued_count: 1, payable: "100.25", shortfall: "25.25",
+    }] });
+  }
+  // A payout past the queue, or an asset the treasury can fund, is short of nothing.
+  assert.deepEqual((await shortfallOf(consoleWith({ ownRows: shortOf("broadcast"), backend: treasuryOverview("1") }), merchant)).body,
+    { shortfalls: [], can_top_up: true });
+  assert.deepEqual((await shortfallOf(consoleWith({ ownRows: shortOf("queued"), backend: treasuryOverview("125.5") }), merchant)).body,
+    { shortfalls: [], can_top_up: true });
+});
+
+test("the payout shortfall needs withdrawals:show, a payout id, and the balances key to read a balance", async () => {
+  const c = consoleWith({ ownRows: shortOf("queued"), backend: treasuryOverview("1") });
+  const refused = await shortfallOf(c, session("merchant", ["custom:balances.read", "custom:treasury.receive", "withdrawals:list"]));
+  assert.equal(refused.status, 403);
+  assert.equal((await shortfallOf(c, session("operator", ["withdrawals:show"]), "not-a-uuid")).status, 400);
+  // Unknown, not none: without the balances key the payable is not this session's to read.
+  const blind = await shortfallOf(c, session("auditor", ["withdrawals:show", "custom:treasury.receive"]));
+  assert.deepEqual(blind.body, { shortfalls: null, can_top_up: true });
+  assert.deepEqual([c.queries, c.requests], [[], []], "a refused or blind read reached the database or the backend");
+
+  const missing = consoleWith({ ownRows: [], backend: treasuryOverview("1") });
+  assert.equal((await shortfallOf(missing, session("operator", ["withdrawals:show", "custom:balances.read"]))).status, 404);
+  const broken = consoleWith({ ownRows: shortOf("queued"), backend: () => new Response("db.internal refused", { status: 500 }) });
+  const realError = console.error;
+  console.error = () => {};
+  const failed = await shortfallOf(broken, session("operator", ["withdrawals:show", "custom:balances.read"])).finally(() => { console.error = realError; });
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(JSON.stringify(failed.body), /db\.internal/);
 });

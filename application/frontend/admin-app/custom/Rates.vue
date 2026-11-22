@@ -10,7 +10,7 @@
     </PageHeader>
 
     <p v-if="testnet" class="rounded border border-l-4 border-pillWarningEdge bg-consoleRaised px-3 py-2 text-sm text-consoleWarning">
-      Mainnet prices; testnet coins have no USD value.
+      Mainnet prices. Testnet balances are valued at them for scale; the coins are not real money.
     </p>
     <p v-if="error" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">
       {{ error }}<span v-if="snapshot"> Displayed values are from the last successful refresh.</span>

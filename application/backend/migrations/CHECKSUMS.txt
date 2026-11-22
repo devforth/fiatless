@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 158 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 159 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 159.
+# NEXT repair starts at version 160.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -209,6 +209,8 @@ d01d6ffb3cb0533bd97d298f96dd177bcdc66c4366a25b27d84c934ab1be5da5  156_only_the_c
 ee89a83a05232cbe944c485f56bbb4aa5180e09810f5b342f1ca26a47c3c2042  157_a_disabled_webhook_endpoint_stays_disabled.up.sql
 d23f9a359ce6750c2dc6e6515b10481d343a677fe70b8a79e1bb45f7dd45ba56  158_a_gap_credit_its_late_chain_effect_repeats_is_reversed.down.sql
 1d205f69a5b2174db0b7d2062fc7b91578d14544fb666602fd3e7c061cf5e21a  158_a_gap_credit_its_late_chain_effect_repeats_is_reversed.up.sql
+e9f415597a4bc5e6b529960efc0ba104333191a8d6ada8434cab54ba1b1398fd  159_the_seeded_operator_and_merchant_may_top_up_the_treasury.down.sql
+cc594b25c785430fb9582260a81c349e4aef1d12d352caf409753af0020d3401  159_the_seeded_operator_and_merchant_may_top_up_the_treasury.up.sql
 9247a10efa50613b7c54350989acf7528938615ccc8deaccb3f56acfc11ed631  15_wallet_balances_carry_their_coin_code.down.sql
 bd7a6dc789ffd68d92ea3c2d993ac0b675f89ea246a924b96be3eb50a7c2d08e  15_wallet_balances_carry_their_coin_code.up.sql
 b78f9387c5757e0cae6416a91bc197ad073dc9456c10f3ed73e952d3c4b45efd  16_assets_drop_the_unread_yahoo_ticker.down.sql

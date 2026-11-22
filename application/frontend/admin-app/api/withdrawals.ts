@@ -9,6 +9,9 @@ import {
 // The import cycle with fiatless.ts is inert: neither side runs anything at load time.
 import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
 import { ownAddressOf } from "../custom/withdrawalForm.js";
+import { RECEIVE_KEY } from "../custom/treasuryReceive.js";
+import { sessionCan } from "../permissions.js";
+import { readShortfalls } from "./overview.js";
 
 // The withdrawal has no id yet: the submission id (the Idempotency-Key) joins this row to it via idempotency_keys.
 export function withdrawalAudit(
@@ -55,10 +58,48 @@ const OWN_ADDRESS_SQL = `
    WHERE chain.id = $1
 `;
 
+export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1`;
+
 export function initWithdrawalsApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const queryOf = (req: IAdminUserExpressRequest) =>
     ((req as unknown as express.Request).query ?? {}) as Record<string, unknown>;
+  const query = async (sql: string, params: unknown[] = []) =>
+    (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Record<string, unknown>[];
+
+  // A queued payout's own page says what its asset's queue is short, as Home does; unknown (null) without the balances key.
+  app.get(
+    `${CONSOLE_API_BASE}/withdrawals/:id/shortfall`,
+    admin.express.authorize(
+      requireAction("withdrawals:show", async (req, res) => {
+        const id = (req as unknown as express.Request).params?.id;
+        if (!isUuid(id)) {
+          res.status(400).json({ error: "Not a payout id" });
+          return;
+        }
+        res.setHeader("Cache-Control", "no-store");
+        const canTopUp = sessionCan(req.adminUser, RECEIVE_KEY);
+        if (!sessionCan(req.adminUser, "custom:balances.read")) {
+          res.json({ shortfalls: null, can_top_up: canTopUp });
+          return;
+        }
+        try {
+          const [payout] = await query(PAYOUT_SQL, [id]);
+          if (!payout) {
+            res.status(404).json({ error: "No such payout" });
+            return;
+          }
+          const shortfalls = payout.status !== "queued" ? [] : (await readShortfalls(query)).filter((item) =>
+            item.network_id === payout.blockchain_id && item.asset_id === payout.chain_asset_id);
+          res.json({ shortfalls, can_top_up: canTopUp });
+        } catch (error: unknown) {
+          // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
+          console.error(`payout shortfall failed: ${error instanceof Error ? error.message : String(error)}`);
+          res.status(503).json({ error: "The payout's shortfall is unavailable" });
+        }
+      }),
+    ),
+  );
 
   app.get(
     `${CONSOLE_API_BASE}/assets`,

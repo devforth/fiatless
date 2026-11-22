@@ -1,5 +1,7 @@
 <template>
   <button v-if="offer" type="button" class="whitespace-nowrap text-consoleLink hover:underline" @click="openDialog">{{ offer === 'start' ? 'Start counting…' : 'Count…' }}</button>
+  <!-- Present before it speaks, and outside the dialog: the page is inert while the dialog is open. -->
+  <span role="status" class="block text-xs text-consolePositive">{{ counted }}</span>
   <Teleport to="body">
     <dialog
       ref="dialog"
@@ -55,7 +57,7 @@ import { computed, nextTick, ref, useId } from "vue";
 import { chainPosition } from "./chainStatus";
 import { formatConsoleDateTime } from "./consoleDate";
 import type { DeploymentMode } from "./deploymentMode";
-import { checkCountReason, countBody, countRefusal, parseCountSubmission, typedBack, type CountOffer, type TreasuryAsset } from "./treasuryCount";
+import { checkCountReason, countBody, countedMessage, countRefusal, parseCountSubmission, typedBack, type CountOffer, type TreasuryAsset } from "./treasuryCount";
 
 // offer: countOffer. The dialog outlives it, so a refresh that closes the gap does not whisk away an open refusal.
 const props = defineProps<{ networkId: string; asset: TreasuryAsset; mode: DeploymentMode; offer: CountOffer }>();
@@ -70,6 +72,8 @@ const reason = ref("");
 const typed = ref("");
 const sending = ref(false);
 const failure = ref("");
+// What the last Count credited; kept after the refresh that closes the gap removes the button.
+const counted = ref("");
 const starting = computed(() => shown.value?.gap_state === "none");
 
 const check = computed(() => shown.value
@@ -88,6 +92,7 @@ async function openDialog() {
   reason.value = "";
   typed.value = "";
   failure.value = "";
+  counted.value = "";
   await nextTick();
   dialog.value?.showModal();
 }
@@ -110,8 +115,10 @@ async function submit() {
     });
     const body: unknown = await response.json().catch(() => null);
     if (response.ok) {
+      const message = countedMessage(body, shown.value.symbol, starting.value);
       sending.value = false;
       dialog.value?.close();
+      counted.value = message;
       emit("counted");
       return;
     }

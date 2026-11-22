@@ -37,12 +37,15 @@ const OPERATOR_DOORS = [
   "sweeps.run",
   "treasury_incidents.acknowledge",
   "lane_items.return",
+  "treasury.receive",
 ] as const;
 
 // Merchant staff (finance, support): the money screens, paying out included, and nothing technical.
+// treasury.receive: a payout waiting for funds needs someone who can top the treasury up. A migration grants it to the
+// seeded roles of an existing install that nobody saved.
 const MERCHANT_RESOURCES = new Set(["payments", "withdrawals", "deposit_wallets"]);
 const MERCHANT_PAGES = new Set(["/overview"]);
-const MERCHANT_DOORS = ["reference.read", "balances.read", "withdrawals.create"] as const;
+const MERCHANT_DOORS = ["reference.read", "balances.read", "withdrawals.create", "treasury.receive"] as const;
 const MERCHANT_FIELDS = new Set([
   "deposit_wallets.address",
   "payments.deposit_address",

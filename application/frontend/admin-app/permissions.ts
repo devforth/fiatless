@@ -100,6 +100,12 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "treasury.receive",
+    label: "Top up the treasury",
+    description: "Shows the treasury's address to send money to, and what is arriving there. Each address shown is audited.",
+    risk: "high",
+  },
+  {
     door: "deposit_gaps.credit",
     label: "Credit a deposit gap",
     description: "Credits a customer with money their address holds on chain that no decoded deposit accounts for, and tells the merchant.",

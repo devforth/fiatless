@@ -3,10 +3,13 @@
     <span
       class="inline-flex h-[22px] items-center whitespace-nowrap rounded-full border px-[9px] text-xs font-medium leading-none"
       :class="badgeClasses"
-      :aria-label="`Current mode: ${modeLabel}`"
+      :title="plate ? TESTNET_PRICES : undefined"
     >
-      <span class="hidden sm:inline font-medium opacity-75">Mode:</span>
-      <span class="sm:ml-1">{{ modeLabel }}</span>
+      <template v-if="plate">{{ plate }}</template>
+      <template v-else>
+        <span class="hidden sm:inline font-medium opacity-75">Mode:</span>
+        <span class="sm:ml-1">{{ modeLabel }}</span>
+      </template>
     </span>
     <span
       v-if="custody"
@@ -23,7 +26,7 @@
 import { computed } from "vue";
 
 import { TONES } from "./consoleTone";
-import { deploymentModeLabel, resolveDeploymentMode, seedCustodyWarning } from "./deploymentMode";
+import { TESTNET_PRICES, deploymentModeLabel, resolveDeploymentMode, seedCustodyWarning, testnetPlate } from "./deploymentMode";
 
 const props = defineProps<{
   meta?: {
@@ -35,6 +38,9 @@ const props = defineProps<{
 const normalizedMode = computed(() => resolveDeploymentMode(props.meta));
 
 const modeLabel = computed(() => deploymentModeLabel(normalizedMode.value));
+
+// The header's plate on every page: testnet's dollars are mainnet prices on coins that are not money.
+const plate = computed(() => testnetPlate(props.meta));
 
 const custody = computed(() => seedCustodyWarning(props.meta));
 

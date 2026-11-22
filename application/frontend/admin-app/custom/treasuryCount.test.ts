@@ -6,6 +6,7 @@ import {
   checkCountReason,
   COUNT_DOOR,
   countBody,
+  countedMessage,
   countOffer,
   countRefusal,
   gapLine,
@@ -289,4 +290,29 @@ test("the network page offers the Count and the start only through countOffer, a
   assert.match(dialog, /const starting = computed\(\(\) => shown\.value\?\.gap_state === "none"\)/);
   assert.match(dialog, /v-if="mode === 'mainnet' && !starting"/);
   assert.match(dialog, /From now on, \{\{ shown\.symbol \}\} top-ups and outside spends count by themselves\./);
+});
+
+test("a landed Count says what it credited, from the backend's answer", () => {
+  assert.equal(countedMessage({ gap: "61.889039", counted: "2000" }, "TRX", false), "Counted 61.889039 TRX.");
+  assert.equal(countedMessage({ gap: "0.123456789" }, "ETH", false), "Counted 0.12345678… ETH.");
+  // A start credits nothing; an answer without a gap does not invent one.
+  assert.equal(countedMessage({ gap: "0" }, "ETH", true), "ETH top-ups now count by themselves.");
+  for (const body of [null, {}, { gap: "0" }, { gap: "junk" }, "text"]) {
+    assert.equal(countedMessage(body, "BTC", false), "Counted BTC.", JSON.stringify(body));
+  }
+});
+
+test("the Count's message speaks from the page once the dialog has closed, and outlives the button", () => {
+  const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
+  const template = dialog.slice(0, dialog.indexOf("</template>\n\n<script"));
+  // Outside the Teleport (the page is inert while the dialog is open), and rendered even when there is no offer.
+  const status = template.indexOf('<span role="status"');
+  assert.ok(status > 0 && status < template.indexOf("<Teleport"), "the status is not on the page beside the button");
+  assert.match(template, /<span role="status" class="[^"]*">\{\{ counted \}\}<\/span>/);
+  assert.doesNotMatch(template.slice(status, template.indexOf(">", status)), /v-if/);
+  const landed = dialog.slice(dialog.indexOf("if (response.ok) {"), dialog.indexOf("failure.value = countRefusal"));
+  assert.match(landed, /const message = countedMessage\(body, shown\.value\.symbol, starting\.value\);/);
+  assert.ok(landed.indexOf("dialog.value?.close();") < landed.indexOf("counted.value = message;"), "the message was set into the inert page");
+  assert.ok(landed.indexOf("counted.value = message;") < landed.indexOf('emit("counted");'));
+  assert.match(dialog.slice(dialog.indexOf("async function openDialog"), dialog.indexOf("function closeDialog")), /counted\.value = "";/);
 });

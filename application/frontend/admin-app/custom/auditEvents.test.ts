@@ -55,6 +55,7 @@ test("every action a writer records falls in a filter group", () => {
     "admin_console.confirmation_policy.configure", "admin_console.blockchains.configure",
     "admin_console.rate_sources.configure", "admin_console.admin_users.delete", "admin_console.admin_roles.edit",
     "admin_console.treasury_incidents.acknowledge", "admin_console.treasury.count", "treasury.count",
+    "admin_console.treasury.receive",
     "admin_console.withdrawals.fail_consumed_nonce", "withdrawal.failed_on_consumed_nonce",
     "admin_console.withdrawals.fail", "withdrawal.failed_by_operator",
     "admin_console.admin_roles.seed", "admin_console.admin_users.twofa_locked",
@@ -72,6 +73,7 @@ test("audit sentences never print the raw action code", () => {
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.treasury_incidents.acknowledge" }), "An operator acknowledged a treasury incident.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.treasury.count" }), "An operator requested a treasury count.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "treasury.count" }), "An operator counted treasury money.");
+  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.treasury.receive" }), "An operator viewed a treasury's address to top it up.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.fail_consumed_nonce" }), "An operator asked to fail a payout whose nonce was taken.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "withdrawal.failed_on_consumed_nonce" }), "An operator failed a payout whose nonce was taken.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.fail" }), "An operator asked to fail a payout that could never be paid.");

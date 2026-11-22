@@ -1,7 +1,55 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { deploymentModeLabel, resolveDeploymentMode, runtimeModeMeta, seedCustodyWarning } from "./deploymentMode.js";
+import {
+  TESTNET_PRICES,
+  deploymentModeLabel,
+  resolveDeploymentMode,
+  runtimeModeMeta,
+  seedCustodyWarning,
+  testnetPlate,
+} from "./deploymentMode.js";
+
+const source = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+
+test("testnet and an unreadable mode carry the plate; exactly mainnet carries none", () => {
+  for (const meta of [{ mode: "testnet" }, { mode: " Testnet " }, {}, undefined, null, { mode: 1 }, { mode: "main" }]) {
+    assert.equal(testnetPlate(meta as never), "Testnet · not real money", JSON.stringify(meta));
+  }
+  for (const meta of [{ mode: "mainnet" }, { mode: " MAINNET " }]) assert.equal(testnetPlate(meta), "");
+  assert.match(TESTNET_PRICES, /not real money/);
+  assert.match(TESTNET_PRICES, /mainnet prices/);
+});
+
+test("the header plate is on every page with the console's chrome, from the mode the server sends at run time", async () => {
+  const { admin } = await import("../index.js");
+  const header = (admin.config.customization.globalInjections?.header ?? []) as { file?: string; meta?: { mode?: unknown } }[];
+  const badge = header.find((injection) => String(injection.file).endsWith("ModeBadge.vue"));
+  assert.ok(badge, "the header injection lost its mode badge");
+  assert.equal(resolveDeploymentMode(badge.meta), "testnet", "the bundling config's mode, which the server replaces at run time");
+  // Every page of ours, each of which can show dollars, has the header; only the sign-in plugin's steps go without.
+  let ours = 0;
+  for (const page of admin.config.customization.customPages ?? []) {
+    if (typeof page.component === "string" || String(page.component.file).startsWith("@@/plugins/")) continue;
+    ours += 1;
+    const meta = (page.component.meta ?? {}) as { sidebarAndHeader?: unknown };
+    assert.notEqual(meta.sidebarAndHeader, "none", `${page.path} hides the header and its plate`);
+  }
+  assert.ok(ours >= 10, `premise: found only ${ours} of the console's pages`);
+
+  const badgeSource = source("./ModeBadge.vue");
+  assert.match(badgeSource, /const plate = computed\(\(\) => testnetPlate\(props\.meta\)\);/);
+  assert.match(badgeSource, /<template v-if="plate">\{\{ plate \}\}<\/template>/);
+  assert.match(badgeSource, /:title="plate \? TESTNET_PRICES : undefined"/);
+  assert.doesNotMatch(badgeSource, /route\.meta|import\.meta\.env/);
+});
+
+test("the Prices page says testnet balances use these prices and the coins are not money", () => {
+  const rates = source("./Rates.vue");
+  assert.match(rates, /Testnet balances are valued at them for scale; the coins are not real money\./);
+  assert.doesNotMatch(rates, /no USD value/);
+});
 
 test("a page reads the mode the login panel's meta carries at run time, and warns without it", () => {
   const config = (meta: unknown) => ({ loginPageInjections: { panelHeader: [{ file: "@@/Other.vue" }, { file: "@@/LoginMode.vue", meta }] } }) as never;

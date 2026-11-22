@@ -239,6 +239,15 @@ const REFUSALS: Record<string, string> = {
   negative_gap: "Nothing was counted: the ledger counts more than the treasury holds. That is an alarm, not a count.",
 };
 
+// What a landed Count did, from the backend's answer: a start credits nothing.
+export function countedMessage(body: unknown, symbol: string, starting: boolean): string {
+  if (starting) return `${symbol} top-ups now count by themselves.`;
+  const gap = (body as { gap?: unknown } | null)?.gap;
+  if (!isPositiveExactDecimal(gap)) return `Counted ${symbol}.`;
+  const amount = formatAssetAmount(gap);
+  return `Counted ${amount.text}${amount.truncated ? "…" : ""} ${symbol}.`;
+}
+
 export function countRefusal(status: number, body: unknown): string {
   const error = (body as { error?: unknown } | null)?.error;
   if (status === 409 && error !== null && typeof error === "object") {

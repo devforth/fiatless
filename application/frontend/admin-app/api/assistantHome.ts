@@ -5,8 +5,7 @@ import { sessionCan } from "../permissions.js";
 import { homeBalanceRows, waited, type ArrivingRow, type TreasuryRow } from "../custom/homeBalances.js";
 import { NOT_SETTLED, type TreasuryNetwork } from "../custom/treasuryCount.js";
 import { PAYOUT_FAILURE_CODES } from "../custom/withdrawalState.js";
-import { callFiatless } from "./fiatless.js";
-import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
+import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL, treasuryNetworks } from "./overview.js";
 import { OPEN_INCIDENTS_SQL } from "./treasuryIncidents.js";
 
 export const HOME_TOOL_PATH = "/assistant/home_overview";
@@ -124,16 +123,6 @@ function notSettledReason(reason: unknown): { code: string | null; text: string 
 
 function failed(what: string, error: unknown) {
   console.error(`assistant ${what} read failed: ${error instanceof Error ? error.message : String(error)}`);
-}
-
-// One fixed path and no model input: the service key behind callFiatless can also queue payouts.
-async function treasuryNetworks(): Promise<TreasuryNetwork[]> {
-  const upstream = await callFiatless("/api/v1/admin/treasury", "GET");
-  if (!upstream.ok) throw new Error(upstream.error);
-  if (!upstream.response.ok) throw new Error(`the backend answered ${upstream.response.status}`);
-  const { networks } = (await upstream.response.json()) as { networks?: unknown };
-  if (!Array.isArray(networks)) throw new Error("the backend listed no networks");
-  return networks as TreasuryNetwork[];
 }
 
 function homeOverview(

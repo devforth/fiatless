@@ -38,6 +38,7 @@ export function auditFilters(input: AuditFilters): Filter[] {
 const VERBS: Record<string, string> = {
   "admin_console.treasury_incidents.acknowledge": "acknowledged a treasury incident",
   "admin_console.treasury.count": "requested a treasury count",
+  "admin_console.treasury.receive": "viewed a treasury's address to top it up",
   "treasury.count": "counted treasury money",
   "withdrawal.canonical_reorg_detected": "opened a reorg case",
   "withdrawal.canonical_reorg_resolved": "resolved a reorg case",

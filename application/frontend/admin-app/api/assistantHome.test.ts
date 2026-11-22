@@ -59,9 +59,12 @@ const NETWORKS = [{
   ],
 }];
 
+// Home's attention rows carry the lanes' last error, which can quote a node's URL or an address.
+const NODE_ERROR = "rpc https://node.internal:8545 refused TSecretLastErrorAddress0000000";
 const payout = (): Row => ({
   id: PAYOUT, blockchain_id: NETWORK, chain_asset_id: USDT, status: "failed", failure_code: "node_rejected",
   tx_hash: "0xfeed", amount: "25.5", waiting_since: FAILED_AT, chain_name: "Tron", network: "NILE", destination_address: DESTINATION,
+  last_error: NODE_ERROR,
 });
 
 function homeRows(sql: string): Row[] {
@@ -281,7 +284,7 @@ test("a turn reads Home exactly as the page shows it, with no address, and the r
   for (const value of [EXACT, "61.889039", "Waiting for a treasury movement to confirm", "node_rejected", PAYOUT, INCIDENT, "outside_outflow", "token_refuses_the_treasury", REFUSED_AT]) {
     assert.ok(seen.includes(value), `the model did not get ${value}:\n${seen}`);
   }
-  for (const secret of [TREASURY_ADDRESS, DEPOSIT_ADDRESS, DESTINATION, COUNTED_BY, INCIDENT_HASH]) {
+  for (const secret of [TREASURY_ADDRESS, DEPOSIT_ADDRESS, DESTINATION, COUNTED_BY, INCIDENT_HASH, "node.internal", "TSecretLastErrorAddress"]) {
     assert.ok(!seen.includes(secret), `${secret} reached the model`);
   }
   assert.equal(audited.length, 1);

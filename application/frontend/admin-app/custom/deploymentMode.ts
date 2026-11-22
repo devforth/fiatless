@@ -20,6 +20,14 @@ export function deploymentModeLabel(mode: DeploymentMode): string {
   return mode === "mainnet" ? "Mainnet" : "Testnet";
 }
 
+// Testnet coins are valued at mainnet prices, so every page that can show dollars carries this plate in its header.
+// Empty only on exactly mainnet: an unreadable mode keeps the plate.
+export function testnetPlate(meta?: { mode?: unknown } | null): string {
+  return resolveDeploymentMode(meta) === "mainnet" ? "" : "Testnet · not real money";
+}
+
+export const TESTNET_PRICES = "Testnet coins are not real money; dollar figures use mainnet prices.";
+
 // The API's startup warning, here too. Silent only on exactly testnet, so an unreadable mode still warns.
 export function seedCustodyWarning(meta?: { mode?: unknown } | null): string {
   const raw = meta?.mode;
