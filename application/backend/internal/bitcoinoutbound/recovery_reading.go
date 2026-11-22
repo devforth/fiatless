@@ -40,14 +40,22 @@ func (n *NodeRPC) MempoolSpenders(ctx context.Context, outpoints []Outpoint) ([]
 		return nil, err
 	}
 	var answers []struct {
-		Spender string `json:"spendingtxid"`
+		TxID    string  `json:"txid"`
+		Vout    *uint32 `json:"vout"`
+		Spender string  `json:"spendingtxid"`
 	}
 	if err := json.Unmarshal(raw, &answers); err != nil || len(answers) != len(outpoints) {
 		return nil, fmt.Errorf("bitcoin gettxspendingprevout answered %d of %d outpoints: %v",
 			len(answers), len(outpoints), err)
 	}
 	var spenders []string
-	for _, answer := range answers {
+	for index, answer := range answers {
+		// Core answers each outpoint where it was asked: one repeated or left out would read as unspent.
+		if asked := outpoints[index]; answer.Vout == nil || *answer.Vout != asked.Vout ||
+			!strings.EqualFold(strings.TrimPrefix(answer.TxID, "0x"), strings.TrimPrefix(asked.TxID, "0x")) {
+			return nil, fmt.Errorf("bitcoin gettxspendingprevout answered for another outpoint than %s:%d at %d",
+				asked.TxID, asked.Vout, index)
+		}
 		if answer.Spender != "" {
 			spenders = append(spenders, normalizeNodeTxID(answer.Spender))
 		}

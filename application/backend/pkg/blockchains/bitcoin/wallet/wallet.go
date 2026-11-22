@@ -4,7 +4,6 @@ import (
 	"crypto/ecdsa"
 	"fiatless/pkg/blockchains/bitcoin/address"
 	"fiatless/pkg/blockchains/bitcoin/client"
-	bitcoin_models "fiatless/pkg/blockchains/bitcoin/models"
 	"fiatless/pkg/blockchains/kernel"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -26,14 +25,4 @@ func NewBitcoinWallet(privateKey *ecdsa.PrivateKey, client *client.Bitcoin, netw
 		},
 		client: client,
 	}
-}
-
-func (w *BitcoinWallet) GetBalance() (*bitcoin_models.BitcoinWalletBalance, error) {
-	balance, err := w.client.GetBalance(*w.GetAddress())
-	if err != nil {
-		return nil, err
-	}
-	return &bitcoin_models.BitcoinWalletBalance{
-		Balance: balance,
-	}, nil
 }

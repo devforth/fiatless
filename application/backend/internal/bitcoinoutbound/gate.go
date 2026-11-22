@@ -84,23 +84,20 @@ func (s *Store) markHeldBack(ctx context.Context, networkIDs []uuid.UUID, gate f
 	return nil
 }
 
-// The node prices payouts above the ceiling: each queued one names it until fees fall (over false clears the name), and
-// one waiting on the treasury keeps that reason.
+// The node prices payouts above the ceiling: each queued one that names no other reason names it until fees fall, and
+// over false clears that name alone, so a payout waiting on the treasury or a scheduled retry keeps its own.
 func (s *Store) markOverTheFeeLimit(ctx context.Context, networkIDs []uuid.UUID, over bool) error {
 	query := `
 		UPDATE withdrawals
 		   SET last_error = NULL, last_error_at = NULL, updated_at = clock_timestamp()
 		 WHERE blockchain_id IN ? AND status = 'queued' AND last_error = ?`
+	arguments := []any{networkIDs, outbound.FeeAboveLimitCode}
 	if over {
 		query = `
 		UPDATE withdrawals
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE blockchain_id IN ? AND status = 'queued'
-		   AND last_error IS DISTINCT FROM ? AND last_error IS DISTINCT FROM '` + string(CodeTreasuryFundsInsufficient) + `'`
-	}
-	arguments := []any{networkIDs, outbound.FeeAboveLimitCode}
-	if over {
-		arguments = []any{outbound.FeeAboveLimitCode, networkIDs, outbound.FeeAboveLimitCode}
+		 WHERE blockchain_id IN ? AND status = 'queued' AND last_error IS NULL`
+		arguments = []any{outbound.FeeAboveLimitCode, networkIDs}
 	}
 	if err := s.db.WithContext(ctx).Exec(query, arguments...).Error; err != nil {
 		return fmt.Errorf("record the Bitcoin payouts waiting for the network fee to fall: %w", err)

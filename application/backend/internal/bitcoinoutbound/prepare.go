@@ -19,7 +19,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// One transaction, so coins are never held by nothing. No expiry: time never proves a Bitcoin non-send.
+// One transaction, so coins are never held by nothing, committed before any byte leaves (the dry run is the send's).
+// No expiry: time never proves a Bitcoin non-send.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context,
 	lease Lease,
@@ -139,16 +140,6 @@ func (s *Store) PrepareSignedTransaction(
 				"%w: signer computed a %d sat fee but the reservation holds %d",
 				ErrSigningFailed, signed.FeeSat, reservation.FeeSat)
 		}
-		// A refusal rolls back the coins this claim reserved: nothing signed is left to wait for.
-		if request.DryRun != nil {
-			coins := make([]uuid.UUID, 0, len(reservation.Coins))
-			for _, coin := range reservation.Coins {
-				coins = append(coins, coin.ID)
-			}
-			if err := request.DryRun(ctx, signed.Wire, coins); err != nil {
-				return outbound.Signed{}, err
-			}
-		}
 
 		principal, err := ledger.ParseExactAmount(execution.Amount)
 		if err != nil {
@@ -209,10 +200,8 @@ func (s *Store) PrepareSend(
 	}
 	if request.FeeRateSatPerVByte > topRate.Int64 {
 		prepared, err := s.PrepareSignedTransaction(ctx, lease, signer, request)
-		// A dearer version the node will not take yet, or at all, leaves the one it was given before.
-		var refused nodeRefused
 		if !errors.Is(err, errSignedAlready) && !errors.Is(err, bitcoinutxo.ErrInsufficientFunds) &&
-			!outbound.IsInsufficientBalance(err) && !errors.Is(err, errNotNow) && !errors.As(err, &refused) {
+			!outbound.IsInsufficientBalance(err) {
 			return prepared, err
 		}
 	}

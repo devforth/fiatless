@@ -98,16 +98,22 @@ func SolanaBalance(ctx context.Context, node SolanaNode, owner solana.PublicKey,
 	if out == nil {
 		return 0, nil, errors.New("the node returned no token accounts")
 	}
-	total := new(big.Int)
+	total, counted := new(big.Int), map[solana.PublicKey]bool{}
 	for _, account := range out.Value {
 		if account == nil {
 			return 0, nil, errors.New("the node returned an empty token account")
 		}
-		// A token account starts with its mint, its owner and its amount, a little-endian u64.
+		// A token account starts with its mint, its owner and its amount, a little-endian u64; a token program holds it.
 		data := account.Account.Data.GetBinary()
-		if len(data) < 165 || !bytes.Equal(data[:32], mint[:]) || !bytes.Equal(data[32:64], owner[:]) {
+		if len(data) < 165 || !bytes.Equal(data[:32], mint[:]) || !bytes.Equal(data[32:64], owner[:]) ||
+			account.Account.Owner != solana.TokenProgramID && account.Account.Owner != solana.Token2022ProgramID {
 			return 0, nil, fmt.Errorf("%w: %s", errForeignTokenAccount, account.Pubkey)
 		}
+		// Listed twice, it holds its amount once.
+		if counted[account.Pubkey] {
+			continue
+		}
+		counted[account.Pubkey] = true
 		total.Add(total, new(big.Int).SetUint64(binary.LittleEndian.Uint64(data[64:72])))
 	}
 	slot, err := solanaSlot(out.Context.Slot)

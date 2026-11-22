@@ -108,7 +108,10 @@ const (
 // A refusal over the node's own state or fee floor says nothing about the bytes.
 func refusalCode(err error) string {
 	var refusal *chainbitcoin.RPCError
+	var later notNow
 	switch {
+	case errors.As(err, &later):
+		return later.code
 	case errors.As(err, &refusal) && refusal.Code == rpcInWarmup:
 		return sweepNodeNotReady
 	case err != nil && (strings.Contains(err.Error(), "fee not met") || strings.Contains(err.Error(), "insufficient fee")):

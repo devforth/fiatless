@@ -63,7 +63,41 @@ func tokenAccountOf(size int, mint, owner string, amount uint64) *rpc.TokenAccou
 	binary.LittleEndian.PutUint64(data[64:72], amount)
 	return &rpc.TokenAccount{
 		Pubkey:  solana.NewWallet().PublicKey(),
-		Account: rpc.Account{Data: rpc.DataBytesOrJSONFromBytes(data)},
+		Account: rpc.Account{Owner: solana.TokenProgramID, Data: rpc.DataBytesOrJSONFromBytes(data)},
+	}
+}
+
+// Round 30 sec-node C-13 (SPL arm): the reading summed what the node listed, so one genuine account listed twice, or
+// its data under an account no token program holds, counted again. Each account counts once, held by a token program.
+func TestSolanaCountsEachTokenAccountOnceAndOnlyUnderATokenProgram(t *testing.T) {
+	genuine := tokenAccount(solanaFamily.token, solanaFamily.treasury, 4_000_000)
+	extended := tokenAccountOf(182, solanaFamily.token, solanaFamily.treasury, 250_000)
+	extended.Account.Owner = solana.Token2022ProgramID
+	forged := *genuine
+	forged.Pubkey, forged.Account.Owner = solana.NewWallet().PublicKey(), solana.SystemProgramID
+	for name, tc := range map[string]struct {
+		accounts []*rpc.TokenAccount
+		want     string
+	}{
+		"listed twice":                {[]*rpc.TokenAccount{genuine, genuine}, "4"},
+		"a Token-2022 account too":    {[]*rpc.TokenAccount{genuine, extended, extended}, "4.25"},
+		"a copy no token program has": {[]*rpc.TokenAccount{genuine, &forged}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := seedNetwork(t, solanaFamily)
+			err := f.readSolana(t, &solanaNode{slot: 5000, tokenSlot: 5001, lamports: 1, accounts: tc.accounts})
+			if tc.want == "" {
+				if !errors.Is(err, errForeignTokenAccount) {
+					t.Fatalf("read = %v, want %v", err, errForeignTokenAccount)
+				}
+				f.requireNoCustody(t, f.token)
+				return
+			}
+			if err != nil {
+				t.Fatalf("read the Solana treasury: %v", err)
+			}
+			f.requireCustody(t, f.token, 5001, "", tc.want)
+		})
 	}
 }
 

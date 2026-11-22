@@ -1,8 +1,13 @@
 package bitcoinoutbound
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
@@ -42,6 +47,56 @@ func TestSendErrorClassification(t *testing.T) {
 			outcome, _, _ := classifySendError(testCase.err)
 			if outcome != testCase.want {
 				t.Fatalf("classified %v as %s, want %s", testCase.err, outcome, testCase.want)
+			}
+		})
+	}
+}
+
+// Round 30 Codex C-05: the answers were mapped by count alone, so an answer as long as the question that repeated or
+// left out an outpoint read as a mempool spending none of the coins asked about.
+func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
+	first, second, spender := strings.Repeat("a1", 32), strings.Repeat("b2", 32), strings.Repeat("c3", 32)
+	asked := []Outpoint{{TxID: "0x" + first, Vout: 0}, {TxID: "0x" + second, Vout: 3}}
+	answer := func(txid string, vout uint32, spender string) string {
+		if spender != "" {
+			spender = fmt.Sprintf(`,"spendingtxid":%q`, spender)
+		}
+		return fmt.Sprintf(`{"txid":%q,"vout":%d%s}`, txid, vout, spender)
+	}
+	for name, tc := range map[string]struct {
+		answers []string
+		want    string
+	}{
+		"each outpoint its own answer":   {[]string{answer(first, 0, ""), answer(second, 3, spender)}, "0x" + spender},
+		"no outpoint spent":              {[]string{answer(first, 0, ""), answer(second, 3, "")}, ""},
+		"one outpoint answered twice":    {[]string{answer(first, 0, ""), answer(first, 0, "")}, "refused"},
+		"one outpoint left out":          {[]string{answer(first, 0, ""), answer(first, 1, "")}, "refused"},
+		"an answer naming no output":     {[]string{answer(first, 0, ""), fmt.Sprintf(`{"txid":%q}`, second)}, "refused"},
+		"answers out of the order asked": {[]string{answer(second, 3, spender), answer(first, 0, "")}, "refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"result":[`+strings.Join(tc.answers, ",")+`],"error":null,"id":1}`)
+			}))
+			t.Cleanup(server.Close)
+			client, err := chainbitcoin.NewNodeClient(chainbitcoin.NodeConfig{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			node, err := NewNodeRPC(client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spenders, err := node.MempoolSpenders(context.Background(), asked)
+			got := strings.Join(spenders, ",")
+			if err != nil {
+				got = "refused"
+				if !strings.Contains(err.Error(), "answered for another outpoint") {
+					t.Fatalf("MempoolSpenders = %v, want the outpoint refusal", err)
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("MempoolSpenders = %q, want %q", got, tc.want)
 			}
 		})
 	}

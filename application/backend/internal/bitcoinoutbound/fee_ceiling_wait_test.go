@@ -8,6 +8,11 @@ import (
 
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/outbound"
+	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Signet's estimate of 1,999 sat/vB against a 500 ceiling held payouts that read waiting_reason null: each now names
@@ -36,6 +41,52 @@ func TestAPayoutHeldByTheFeeCeilingNamesItAndGoesOnceItFits(t *testing.T) {
 	}
 	if got := f.scalar(t, `SELECT count(*) FROM withdrawals WHERE last_error = ?`, outbound.FeeAboveLimitCode); got != "0" {
 		t.Fatalf("%s payouts still name the fee ceiling", got)
+	}
+}
+
+// Round 30 merge [8]: the ceiling's name overwrote a scheduled retry's reason and its clearing left none, so the payout
+// read waiting_reason null after the episode. The ceiling now names only a payout that names nothing else.
+func TestARetryScheduledPayoutKeepsItsReasonThroughAFeeCeilingEpisode(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	retried := f.seedWithdrawal(t, "0.005")
+	mustExec(t, f.db, `UPDATE withdrawals SET last_error = ?, last_error_at = now(),
+		next_attempt_at = now() + interval '1 hour' WHERE id = ?`, codeNodeRejected, retried)
+	waiting := func() string {
+		var reasons []string
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			api, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{f.blockchainID},
+				map[uuid.UUID]string{f.blockchainID: "p2tr"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []uuid.UUID{retried, f.withdrawalID} {
+				shown, err := api.GetWithdrawal(context.Background(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reason := "-"
+				if shown.WaitingReason != nil {
+					reason = string(*shown.WaitingReason)
+				}
+				reasons = append(reasons, reason)
+			}
+		})
+		return strings.Join(reasons, ",")
+	}
+	fees := &stubFees{err: fmt.Errorf("%w: node estimated 1999 sat/vB, ceiling is 500", bitcoinutxo.ErrFeeRateOutOfPolicy)}
+	f.asRuntime(t, &stubNode{outcome: SendAccepted}, fees, func(worker *Worker) {
+		f.cycles(t, worker, 2)
+		if got := waiting(); got != "retry_scheduled,network_unavailable" {
+			t.Fatalf("over the ceiling the retried and the fresh payout wait as %s, want retry_scheduled,network_unavailable",
+				got)
+		}
+		fees.err, fees.rate = nil, 10
+		f.cycles(t, worker, 1)
+	})
+	if got := waiting(); got != "retry_scheduled,-" ||
+		f.scalar(t, `SELECT last_error FROM withdrawals WHERE id = ?`, retried) != codeNodeRejected {
+		t.Fatalf("once fees fit the payouts wait as %s, want the retry still scheduled and the fresh one sent", got)
 	}
 }
 

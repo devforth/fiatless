@@ -1,7 +1,9 @@
 package chains
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
@@ -313,6 +316,28 @@ type bitcoinNodeServer struct {
 
 const bitcoinNodeTip = 800000
 
+// Mainnet proves the anchor it provisions on, so its tip sits the reorg depth (5) past its real checkpoint block, served
+// as Core does at verbosity 1: chainsync/bitcoin's checkpoint, 975,744.
+const (
+	mainnetCheckpointHeight = 975_744
+	mainnetCheckpointHeader = "00800820d8d0cab226457cc80a9c4fdc0aa45c33090948b566d001000000000000000000bf9072bf5d103441e0" +
+		"e44e084403b61cebd2303fbfa75b681273e699076b00a47aebf76a7316021700d87f1c"
+)
+
+func mainnetCheckpoint() (string, map[string]any) {
+	raw, err := hex.DecodeString(mainnetCheckpointHeader)
+	var header wire.BlockHeader
+	if err != nil || header.Deserialize(bytes.NewReader(raw)) != nil {
+		panic("the checkpoint header is not 80 bytes of header")
+	}
+	hash := header.BlockHash().String()
+	return hash, map[string]any{
+		"hash": hash, "height": mainnetCheckpointHeight, "version": header.Version, "time": header.Timestamp.Unix(),
+		"merkleroot": header.MerkleRoot.String(), "nonce": header.Nonce, "bits": fmt.Sprintf("%08x", header.Bits),
+		"previousblockhash": header.PrevBlock.String(), "tx": []any{},
+	}
+}
+
 func newBitcoinNodeServer(t *testing.T, genesisPrefix string) *bitcoinNodeServer {
 	t.Helper()
 	server := &bitcoinNodeServer{recorded: make(chan string, 64)}
@@ -356,8 +381,13 @@ func (s *bitcoinNodeServer) calls() []string {
 }
 
 func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
+	mainnet := strings.HasPrefix(genesis, bitcoinruntime.MainnetReference)
+	checkpoint, checkpointHeader := mainnetCheckpoint()
 	switch method {
 	case "getblockcount":
+		if mainnet {
+			return mainnetCheckpointHeight + 5, nil
+		}
 		return bitcoinNodeTip, nil
 	case "getnetworkinfo":
 		return map[string]any{"version": 250000}, nil
@@ -368,9 +398,15 @@ func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("getblockhash without a height")
 		}
+		if mainnet && height == mainnetCheckpointHeight {
+			return checkpoint, nil
+		}
 		return bitcoinNodeHash(genesis, uint64(height)), nil
 	case "getblock":
 		hash, _ := params[0].(string)
+		if mainnet && hash == checkpoint {
+			return checkpointHeader, nil
+		}
 		height, err := bitcoinNodeHeight(genesis, hash)
 		if err != nil {
 			return nil, err

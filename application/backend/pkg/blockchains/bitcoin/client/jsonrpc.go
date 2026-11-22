@@ -4,15 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fiatless/pkg/httpclient"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/shopspring/decimal"
 )
 
 // A full block with witness data is the largest legitimate answer.
@@ -115,71 +111,6 @@ func (c *BitcoinClient) Call(method string, params interface{}) (*BitcoinRPCResp
 	}
 
 	return &response, nil
-}
-
-// sat/vB (Core reports BTC/kvB); errors when the node lacks data, so callers can fall back.
-func (c *BitcoinClient) EstimateSmartFee(confTarget int) (decimal.Decimal, error) {
-	response, err := c.Call("estimatesmartfee", []interface{}{confTarget})
-	if err != nil {
-		return decimal.Zero, fmt.Errorf("estimatesmartfee failed: %w", err)
-	}
-
-	var result struct {
-		FeeRate *decimal.Decimal `json:"feerate"`
-		Errors  []string         `json:"errors"`
-		Blocks  int64            `json:"blocks"`
-	}
-	if err := json.Unmarshal(response.Result, &result); err != nil {
-		return decimal.Zero, fmt.Errorf("failed to parse estimatesmartfee response: %w", err)
-	}
-
-	if result.FeeRate == nil || !result.FeeRate.IsPositive() {
-		if len(result.Errors) > 0 {
-			return decimal.Zero, fmt.Errorf("estimatesmartfee: %s", strings.Join(result.Errors, "; "))
-		}
-		return decimal.Zero, errors.New("estimatesmartfee returned no usable fee rate")
-	}
-
-	const btcPerKvByteToSatPerVByte = 100_000 // 1e8 sat/BTC ÷ 1000 vB/kvB
-	return result.FeeRate.Mul(decimal.NewFromInt(btcPerKvByteToSatPerVByte)), nil
-}
-
-func (c *BitcoinClient) GetBalance(address string) (decimal.Decimal, error) {
-	params := []interface{}{0, 9999999, []string{address}}
-
-	response, err := c.Call("listunspent", params)
-	if err != nil {
-		return decimal.Zero, fmt.Errorf("listunspent failed: %w", err)
-	}
-
-	var utxos []struct {
-		Amount decimal.Decimal `json:"amount"`
-	}
-
-	if err := json.Unmarshal(response.Result, &utxos); err != nil {
-		return decimal.Zero, fmt.Errorf("failed to parse listunspent response: %w", err)
-	}
-
-	balance := decimal.Zero
-	for _, utxo := range utxos {
-		balance = balance.Add(utxo.Amount)
-	}
-
-	return balance, nil
-}
-
-func (c *BitcoinClient) GetWalletBalance() (decimal.Decimal, error) {
-	response, err := c.Call("getbalance", []interface{}{})
-	if err != nil {
-		return decimal.Zero, fmt.Errorf("getbalance failed: %w", err)
-	}
-
-	var balance decimal.Decimal
-	if err := json.Unmarshal(response.Result, &balance); err != nil {
-		return decimal.Zero, fmt.Errorf("failed to parse balance: %w", err)
-	}
-
-	return balance, nil
 }
 
 func (c *BitcoinClient) GetBlockchainInfo() (map[string]interface{}, error) {

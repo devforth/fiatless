@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -149,31 +150,13 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 
 	// From here on every failure path must release the claim, or the withdrawal stays in `signing` forever.
-	var passed bool
 	prepared, err := w.store.PrepareSend(ctx, execution.Lease, w.signer,
 		SigningRequest{
 			FeeRateSatPerVByte: feeRate,
 			CoinLeaseDuration:  w.config.CoinLeaseDuration,
 			ProviderID:         w.config.ProviderID,
-			DryRun:             w.dryRun(&passed),
 		})
-	// Outside the signing transaction: a version the node would take clears its asset's refusal.
-	if passed {
-		if err := treasurycustody.RecordTransferRefusal(
-			ctx, w.store.db, execution.Lease.BlockchainID, execution.Lease.ChainAssetID, false); err != nil {
-			applog.L().Warn("the Bitcoin payout's cleared refusal was not recorded; payouts continue", "error", err)
-		}
-	}
 	if err != nil {
-		var unseen unseenCoins
-		if errors.As(err, &unseen) {
-			if gone, readErr := w.store.coinsGone(ctx, unseen.coins); readErr != nil {
-				err = errors.Join(err, readErr)
-			} else if gone {
-				err = nodeRefused(unseen.reason)
-			}
-		}
-		var refused nodeRefused
 		switch {
 		case outbound.IsInsufficientBalance(err):
 			// A precondition, not a delivery: fail now rather than retry to the same answer.
@@ -182,13 +165,6 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		case errors.Is(err, bitcoinutxo.ErrDustPayment):
 			// The destination's script sets the dust limit, so no later claim can pay it.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease, CodeAmountBelowDustLimit, amountBelowDustMessage)
-		case errors.As(err, &refused):
-			code, message, markErr := treasurycustody.NodeRefusal(ctx, w.store.db, execution.Lease.WithdrawalID,
-				execution.Lease.BlockchainID, execution.Lease.ChainAssetID, "testmempoolaccept answered "+string(refused))
-			return errors.Join(markErr, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
-		case errors.Is(err, errNotNow):
-			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
-				ctx, execution.Lease, resendBackoff, "rpc_estimate_failed"))
 		case outbound.IsCheckpointUnavailable(err):
 			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
 				ctx, execution.Lease, w.config.RetryDelay, outbound.CheckpointUnavailableCode))
@@ -210,7 +186,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return errors.Join(err, w.release(ctx, execution.Lease, CodeSigningFailed))
 	}
 
-	return w.send(ctx, prepared)
+	return w.send(ctx, execution.Lease, prepared)
 }
 
 // recovery-accept's Bitcoin reading; a failure or a pending spender only keeps the recovery open, named, never the lane.
@@ -252,8 +228,15 @@ func (w *Worker) readRecoveryMempool(ctx context.Context) {
 }
 
 // Only a replica past this worker's lease closes the attempt or moves the payout, so a conflict is its to record.
-func (w *Worker) send(ctx context.Context, prepared PreparedTransaction) error {
-	_, err := w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.SendRaw)
+func (w *Worker) send(ctx context.Context, lease Lease, prepared PreparedTransaction) error {
+	_, err := w.store.Broadcast(ctx, prepared, w.config.RetryDelay,
+		func(ctx context.Context, wire []byte) (SendOutcome, string, error) {
+			// The node's answer to the committed bytes is the send's: a refusal spends the attempt, "not now" waits.
+			if err := w.dryRun(ctx, lease, prepared.CoinReservationID, wire); err != nil {
+				return SendRejected, "", err
+			}
+			return w.node.SendRaw(ctx, wire)
+		})
 	if errors.Is(err, ErrStateConflict) {
 		applog.L().Warn("a Bitcoin payout send answered after its worker's lease; another replica already took the "+
 			"payout over, so this answer is dropped", "withdrawal", prepared.WithdrawalID, "txid", prepared.TxID)
@@ -269,8 +252,18 @@ func (w *Worker) release(ctx context.Context, lease Lease, code safeErrorCode) e
 	return nil
 }
 
-// The node takes the bytes only later, or did not answer: the payout waits with its attempt refunded.
-var errNotNow = errors.New("the Bitcoin node takes this payout only later")
+// The node takes the bytes only later, or did not answer: the send waits about a block, refunded under code, which
+// the schema refunds only for a Bitcoin version's own send.
+type notNow struct {
+	code   string
+	reason error
+}
+
+func (n notNow) Error() string {
+	return "the Bitcoin node takes this payout only later: " + n.reason.Error()
+}
+
+func (n notNow) Unwrap() error { return n.reason }
 
 // The node refuses the bytes for good, in its own words.
 type nodeRefused string
@@ -279,9 +272,15 @@ func (reason nodeRefused) Error() string {
 	return "the Bitcoin node refuses the payout: " + string(reason)
 }
 
-// The node takes these later: its fee floor, a full mempool, a chain or conflict to clear, a coinbase still maturing.
-var notNowReasons = []string{"fee not met", "insufficient fee", "mempool full", "too-long-mempool-chain",
-	"txn-mempool-conflict", "premature-spend-of-coinbase"}
+// The node takes these later: under its fee floor, or once a chain or conflict clears or a coinbase matures.
+var notNowReasons = map[string]string{
+	"fee not met": codeFeeBelowNodeFloor, "insufficient fee": codeFeeBelowNodeFloor, "mempool full": codeFeeBelowNodeFloor,
+	"too-long-mempool-chain": sweepNodeNotReady, "txn-mempool-conflict": sweepNodeNotReady,
+	"premature-spend-of-coinbase": sweepNodeNotReady,
+}
+
+// The node holds these bytes already, in its mempool or its chain: the send says so.
+var heldReasons = []string{"txn-already-in-mempool", "txn-same-nonwitness-data-in-mempool", "txn-already-known"}
 
 // testmempoolaccept's answer for a coin it has not seen (sendrawtransaction says bad-txns-inputs-missingorspent).
 const missingInputs = "missing-inputs"
@@ -289,31 +288,19 @@ const missingInputs = "missing-inputs"
 // A coin the node still calls missing this many blocks after it first did is gone, not unseen.
 const unseenCoinBlocks = 6
 
-// Waits like errNotNow; the claim then reads, outside the signing transaction, whether the coins are gone.
-type unseenCoins struct {
-	coins  []uuid.UUID
-	reason string
-}
-
-func (u unseenCoins) Error() string {
-	return "the Bitcoin node has not seen a coin of the payout: testmempoolaccept answered " + u.reason
-}
-
-func (u unseenCoins) Unwrap() error { return errNotNow }
-
 // Gone six blocks after the node first called them missing, unless the scanner holds a spend the UTXO ingester will apply.
-func (s *Store) coinsGone(ctx context.Context, coins []uuid.UUID) (bool, error) {
+func (s *Store) coinsGone(ctx context.Context, reservationID uuid.UUID) (bool, error) {
 	if err := s.db.WithContext(ctx).Exec(`
 		UPDATE bitcoin_utxos AS coin
 		   SET node_missing_since_position = GREATEST(checkpoint.next_position, checkpoint.observed_position + 1),
 		       updated_at = clock_timestamp()
 		  FROM chain_sync_checkpoints AS checkpoint
 		 WHERE checkpoint.blockchain_id = coin.blockchain_id AND checkpoint.stream = ?
-		   AND coin.id IN ? AND coin.status = 'available'
+		   AND coin.reserved_by_reservation_id = ? AND coin.status = 'reserved'
 		   -- An answer twice the wait old is an earlier episode: the coin may have come back since.
 		   AND (coin.node_missing_since_position IS NULL
 		        OR checkpoint.next_position - coin.node_missing_since_position >= 2 * ?)`,
-		chainbitcoin.Stream, coins, unseenCoinBlocks).Error; err != nil {
+		chainbitcoin.Stream, reservationID, unseenCoinBlocks).Error; err != nil {
 		return false, fmt.Errorf("record when the node first called the Bitcoin payout's coins missing: %w", err)
 	}
 	var gone bool
@@ -336,45 +323,65 @@ func (s *Store) coinsGone(ctx context.Context, coins []uuid.UUID) (bool, error) 
 		  JOIN chain_assets AS native ON native.blockchain_id = coin.blockchain_id AND native.standard = 'native'
 		  JOIN chain_sync_checkpoints AS checkpoint
 		    ON checkpoint.blockchain_id = coin.blockchain_id AND checkpoint.stream = ?
-		 WHERE coin.id IN ?`, unseenCoinBlocks, chainbitcoin.Stream, coins).Row().Scan(&gone); err != nil {
+		 WHERE coin.reserved_by_reservation_id = ?`,
+		unseenCoinBlocks, chainbitcoin.Stream, reservationID).Row().Scan(&gone); err != nil {
 		return false, fmt.Errorf("read how long the node has called the Bitcoin payout's coins missing: %w", err)
 	}
 	return gone, nil
 }
 
-// Inside the signing transaction, which holds the treasury's ledger rows meanwhile.
+// Bounds the node's check of one send.
 const dryRunTimeout = 20 * time.Second
 
-// Runs a new version past the node's mempool before anything is held or recorded; passed says the node would take it.
-func (w *Worker) dryRun(passed *bool) func(context.Context, []byte, []uuid.UUID) error {
-	return func(ctx context.Context, wire []byte, coins []uuid.UUID) error {
-		ctx, cancel := context.WithTimeout(ctx, dryRunTimeout)
-		defer cancel()
-		reason, err := w.node.TestMempoolAccept(ctx, wire)
-		var refusal *chainbitcoin.RPCError
-		switch {
-		// Core's rpcwhitelist withholds a method with a bare 403; either way the send decides, as before.
-		case errors.As(err, &refusal) && requestRefusals[refusal.Code],
-			err != nil && strings.Contains(err.Error(), "node returned HTTP 403"):
-			applog.L().Warn("the Bitcoin node will not run testmempoolaccept; the payout goes to the send unchecked",
-				"error", err)
-			return nil
-		case errors.As(err, &refusal) && bytesRefusals[refusal.Code]:
-			return nodeRefused(refusal.Error())
-		case err != nil:
-			return fmt.Errorf("%w: %w", errNotNow, err)
-		case reason == "":
-			*passed = true
-			return nil
+// Each send of a version, committed with its coins and holds, first goes past the node's mempool, which never relays
+// it: nil sends it, an error is the send's refusal.
+func (w *Worker) dryRun(ctx context.Context, lease Lease, reservationID uuid.UUID, wire []byte) error {
+	checked, cancel := context.WithTimeout(ctx, dryRunTimeout)
+	defer cancel()
+	reason, err := w.node.TestMempoolAccept(checked, wire)
+	var refusal *chainbitcoin.RPCError
+	switch {
+	// Core's rpcwhitelist withholds a method with a bare 403; either way the send decides, as before.
+	case errors.As(err, &refusal) && requestRefusals[refusal.Code],
+		err != nil && strings.Contains(err.Error(), "node returned HTTP 403"):
+		applog.L().Warn("the Bitcoin node will not run testmempoolaccept; the payout goes to the send unchecked",
+			"error", err)
+		return nil
+	case errors.As(err, &refusal) && bytesRefusals[refusal.Code]:
+		return w.refused(ctx, lease, refusal.Error())
+	case err != nil:
+		return notNow{code: sweepNodeNotReady, reason: err}
+	case reason == "" || slices.ContainsFunc(heldReasons, func(held string) bool { return strings.Contains(reason, held) }):
+		// A version the node would take clears its asset's refusal.
+		if err := treasurycustody.RecordTransferRefusal(
+			ctx, w.store.db, lease.BlockchainID, lease.ChainAssetID, false); err != nil {
+			applog.L().Warn("the Bitcoin payout's cleared refusal was not recorded; payouts continue", "error", err)
 		}
-		if strings.Contains(reason, missingInputs) {
-			return unseenCoins{coins: coins, reason: reason}
-		}
-		for _, wait := range notNowReasons {
-			if strings.Contains(reason, wait) {
-				return fmt.Errorf("%w: testmempoolaccept answered %s", errNotNow, reason)
-			}
-		}
-		return nodeRefused(reason)
+		return nil
 	}
+	answer := fmt.Errorf("testmempoolaccept answered %s", reason)
+	if strings.Contains(reason, missingInputs) {
+		gone, err := w.store.coinsGone(ctx, reservationID)
+		if err != nil || !gone {
+			return notNow{code: sweepNodeNotReady, reason: errors.Join(answer, err)}
+		}
+		return w.refused(ctx, lease, reason)
+	}
+	for wait, code := range notNowReasons {
+		if strings.Contains(reason, wait) {
+			return notNow{code: code, reason: answer}
+		}
+	}
+	return w.refused(ctx, lease, reason)
+}
+
+// The asset reads unpayable until a dry run passes; the payout keeps its coins, as the bytes may still be mined.
+func (w *Worker) refused(ctx context.Context, lease Lease, answer string) error {
+	applog.L().Warn("the Bitcoin node refuses a payout's signed bytes; it keeps its coins and spends an attempt",
+		"withdrawal_id", lease.WithdrawalID, "network_id", lease.BlockchainID, "answer", answer)
+	if err := treasurycustody.RecordTransferRefusal(
+		ctx, w.store.db, lease.BlockchainID, lease.ChainAssetID, true); err != nil {
+		applog.L().Warn("the Bitcoin asset's refusal was not recorded; the payout still waits", "error", err)
+	}
+	return nodeRefused(answer)
 }

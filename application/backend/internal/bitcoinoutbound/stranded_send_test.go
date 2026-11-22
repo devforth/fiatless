@@ -94,7 +94,7 @@ func TestALateAnswerToAClosedPayoutSendFailsNoCycle(t *testing.T) {
 	}
 	worker := f.worker(t, &stubNode{outcome: SendRejected, err: errors.New("-26: insufficient priority")},
 		&stubFees{rate: 10})
-	if err := worker.send(context.Background(), prepared); err != nil {
+	if err := worker.send(context.Background(), dying.Lease, prepared); err != nil {
 		t.Fatalf("a late answer to a closed send failed the cycle: %v", err)
 	}
 	if got := f.scalar(t, `SELECT status FROM outbound_broadcast_attempts WHERE id = ?`,

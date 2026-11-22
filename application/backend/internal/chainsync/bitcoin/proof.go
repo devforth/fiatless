@@ -25,7 +25,7 @@ import (
 // The scanner's named wait on a block that does not prove itself: its header, work, merkle root or transaction bytes.
 const NodeBlockUnproven = "bitcoin_node_block_unproven"
 
-// A transaction is at most a block's 4,000,000 weight units, so 4 MB of bytes, 8 MB of hex.
+// A block's transactions together, and so each, are at most 4,000,000 weight units: 4 MB of bytes, 8 MB of hex.
 const maxTransactionHex = 8_000_000
 
 // What the network made can be checked without trusting the node: a block's header hashes to its hash under work its
@@ -71,6 +71,48 @@ func provenHeader(params *chaincfg.Params, raw rpcHeader) (wire.BlockHeader, err
 		return wire.BlockHeader{}, fmt.Errorf("its hash is above the target its bits %08x name", header.Bits)
 	}
 	return header, nil
+}
+
+// Mainnet's checkpoint, the first block of the retarget period current at the release: a node cannot anchor the scanner,
+// or serve a history read, on a chain of less work than this one's, eased only as fast as retargets allow.
+const (
+	checkpointHeight = 975_744
+	checkpointHash   = "0000000000000000000123e2681e2f82acdcb9430a15eec24cc85b400691d479"
+	checkpointBits   = 0x17021673
+)
+
+// The easiest target mainnet allows at a height: the checkpoint's, 4x easier per retarget between them (Core's clamp,
+// either way; below it one bit more, for the compact form's rounding), never past the limit. Nil elsewhere.
+func workFloor(params *chaincfg.Params, height uint64) *big.Int {
+	if params.Net != wire.MainNet {
+		return nil
+	}
+	interval := uint64(params.TargetTimespan / params.TargetTimePerBlock)
+	from, at := uint64(checkpointHeight)/interval, height/interval
+	shift := 2 * (max(from, at) - min(from, at))
+	if at < from {
+		shift++
+	}
+	floor := new(big.Int).Lsh(compactTarget(checkpointBits), uint(min(shift, 256)))
+	if floor.Cmp(params.PowLimit) > 0 {
+		return params.PowLimit
+	}
+	return floor
+}
+
+// A proven header on mainnet is held to the floor at its height, and at the checkpoint is the checkpoint.
+func meetsFloor(params *chaincfg.Params, height uint64, header wire.BlockHeader) error {
+	floor := workFloor(params, height)
+	switch {
+	case floor == nil:
+		return nil
+	case compactTarget(header.Bits).Cmp(floor) > 0:
+		return fmt.Errorf("its bits %08x ask less work than mainnet held near height %d (checkpoint %d)",
+			header.Bits, height, checkpointHeight)
+	case height == checkpointHeight && header.BlockHash().String() != checkpointHash:
+		return fmt.Errorf("it is not mainnet's checkpoint block %s", checkpointHash)
+	}
+	return nil
 }
 
 // Work can drop only at a retarget, by at most the network's factor.

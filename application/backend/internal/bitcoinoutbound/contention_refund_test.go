@@ -3,6 +3,7 @@ package bitcoinoutbound
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,24 +17,20 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// Holds the signing transaction open in the dry run until the test lets the node answer.
-type heldDryRunNode struct {
-	entered chan struct{}
-	release chan struct{}
-}
-
-func (n *heldDryRunNode) SendRaw(context.Context, []byte) (SendOutcome, string, error) {
-	return SendAccepted, "", nil
-}
-
-func (n *heldDryRunNode) TestMempoolAccept(ctx context.Context, _ []byte) (string, error) {
-	close(n.entered)
-	select {
-	case <-n.release:
-		return "", nil
-	case <-ctx.Done():
-		return "", ctx.Err()
+// Holds a replica's signing transaction open at its intent, after its coins and holds, until the test lets it go on.
+func holdSigningAtTheIntent(t *testing.T, db *gorm.DB) (entered, release chan struct{}) {
+	t.Helper()
+	entered, release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	if err := db.Callback().Raw().Before("gorm:raw").Register("test:hold-at-the-intent", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "INSERT INTO bitcoin_transaction_intents") {
+			once.Do(func() { close(entered) })
+			<-release
+		}
+	}); err != nil {
+		t.Fatal(err)
 	}
+	return entered, release
 }
 
 // A replica of the payout lane logged in as fiatless_runtime on its own pool, so two replicas really race.
@@ -77,7 +74,7 @@ func (f *outboundFixture) waitFor(t *testing.T, what, query, want string, args .
 	}
 }
 
-// Replica A signs over the treasury's only coin and holds its transaction open in the dry run; replica B claims the
+// Replica A signs over the treasury's only coin and holds its transaction open at the intent; replica B claims the
 // next payout, whose gate saw that coin, and loses it. Ten such races leave B's payout queued with every attempt.
 func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *testing.T) {
 	f := newOutboundFixture(t)
@@ -92,16 +89,16 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 		// The payout's retry delay is still running, so replica A's claim takes the competitor.
 		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour' WHERE id = ?`,
 			payout)
-		node := &heldDryRunNode{entered: make(chan struct{}), release: make(chan struct{})}
-		replicaA, _ := f.replica(t, "replica-a", node)
+		replicaA, runtimeA := f.replica(t, "replica-a", &stubNode{outcome: SendAccepted})
+		entered, release := holdSigningAtTheIntent(t, runtimeA)
 		var wg sync.WaitGroup
 		var errA, errB error
 		wg.Add(1)
 		go func() { defer wg.Done(); errA = replicaA.ProcessNext(ctx) }()
 		select {
-		case <-node.entered:
+		case <-entered:
 		case <-time.After(30 * time.Second):
-			t.Fatalf("round %d: replica A never reached the dry run", round)
+			t.Fatalf("round %d: replica A never reached its intent", round)
 		}
 		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, payout)
 		wg.Add(1)
@@ -112,7 +109,7 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 		f.waitFor(t, "replica B's lock wait", `
 			SELECT (count(*) > 0)::text FROM pg_locks AS lock JOIN pg_stat_activity AS session ON session.pid = lock.pid
 			 WHERE NOT lock.granted AND session.datname = current_database()`, "true")
-		close(node.release)
+		close(release)
 		wg.Wait()
 		if errA != nil || errB != nil {
 			t.Fatalf("round %d: replica A %v, replica B %v", round, errA, errB)

@@ -119,7 +119,33 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	if err := json.Unmarshal(raw, &header); err != nil {
 		return scan.BlockHeader{}, fmt.Errorf("decode Bitcoin block %d header: %w", position, err)
 	}
-	return headerOf(position, header)
+	read, err := headerOf(position, header)
+	if err != nil || s.params == nil || workFloor(s.params, position) == nil {
+		return read, err
+	}
+	// On mainnet the anchor a scanner provisions on, and each header a reorg walk compares, proves itself first.
+	if err := s.provenAt(position, nodeHash, header, nil); err != nil {
+		return scan.BlockHeader{}, err
+	}
+	return read, nil
+}
+
+// The header hashes to the hash the node named at position, under work its network allows and mainnet's floor there.
+func (s *RPCSource) provenAt(position uint64, nodeHash string, raw rpcHeader, into *wire.BlockHeader) error {
+	proven, err := provenHeader(s.params, raw)
+	if err == nil && !strings.EqualFold(bare(raw.Hash), bare(nodeHash)) {
+		err = errors.New("the node answered for another block than the one it named at that height")
+	}
+	if err == nil {
+		err = meetsFloor(s.params, position, proven)
+	}
+	if err != nil {
+		return unproven(position, err)
+	}
+	if into != nil {
+		*into = proven
+	}
+	return nil
 }
 
 // All or nothing: an unresolved input is a debit the ledger would never see. Each input and output is
@@ -138,7 +164,7 @@ func (s *RPCSource) Block(
 	var txids []btchash.Hash
 	err = s.rpc.StreamBlock(ctx, nodeHash, func(stream *httpclient.JSONStream) error {
 		var raw rpcHeader
-		count := 0
+		count, hexRead := 0, 0
 		err := stream.Fields(func(key string) error {
 			switch key {
 			case "hash":
@@ -164,11 +190,8 @@ func (s *RPCSource) Block(
 				}
 				// Before any transaction is read: an invented block costs no more than its header.
 				if s.params != nil {
-					if proven, err = provenHeader(s.params, raw); err == nil && !strings.EqualFold(bare(raw.Hash), bare(nodeHash)) {
-						err = errors.New("the node answered for another block than the one it named at that height")
-					}
-					if err != nil {
-						return unproven(position, err)
+					if err := s.provenAt(position, nodeHash, raw, &proven); err != nil {
+						return err
 					}
 				}
 				header = &read
@@ -180,6 +203,10 @@ func (s *RPCSource) Block(
 					transaction, err := readTransaction(stream, false, s.params == nil)
 					if err != nil {
 						return err
+					}
+					// Before the merkle root can refuse them: a block's 4 MB of bytes is 8 MB of hex in all.
+					if hexRead += len(transaction.Hex); hexRead > maxTransactionHex {
+						return tooLarge(position, fmt.Errorf("more than %d hex characters of transactions", maxTransactionHex))
 					}
 					observation, err := observationOf(read, uint64(count-1), transaction)
 					if err != nil {
