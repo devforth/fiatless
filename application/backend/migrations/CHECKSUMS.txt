@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 150 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 151 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 151.
+# NEXT repair starts at version 152.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -193,6 +193,8 @@ b79d5af028a061621336b778f05f1cf62341c236d393ccb1f2652029efe58def  149_a_payouts_
 ebbfbf12078efa287a27dbba629d7616b8430dcbe610245dc9e6b76182300eeb  14_market_rate_sources_record_their_suspension.up.sql
 e3ee8aa15c9c182e84703c7ae9340e1990fc93e54d19099866e0c6a3f63fc8e3  150_the_console_reads_a_held_tokens_hold.down.sql
 72b8019bdf4d910d5765056a20806f88c5ec6369bb271034ef6004b4734d4128  150_the_console_reads_a_held_tokens_hold.up.sql
+15d9b5bca77fea8b1c800bd607f6f55b9a4b42cc9dc082ef49ff6d8b680a79c7  151_a_payout_an_outside_outflow_already_paid_waits.down.sql
+699045e9975bb012972a813d5ef5279425b77880d58fe6c7bd7af21e628f239a  151_a_payout_an_outside_outflow_already_paid_waits.up.sql
 9247a10efa50613b7c54350989acf7528938615ccc8deaccb3f56acfc11ed631  15_wallet_balances_carry_their_coin_code.down.sql
 bd7a6dc789ffd68d92ea3c2d993ac0b675f89ea246a924b96be3eb50a7c2d08e  15_wallet_balances_carry_their_coin_code.up.sql
 b78f9387c5757e0cae6416a91bc197ad073dc9456c10f3ed73e952d3c4b45efd  16_assets_drop_the_unread_yahoo_ticker.down.sql

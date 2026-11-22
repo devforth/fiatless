@@ -262,7 +262,8 @@ func (s *Store) claim(
 					 WHERE candidate.id = withdrawal.id AND `+outbound.AccountFrozen+`
 				   )
 				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
-				   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+filter+`
+				   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
+				   AND `+sqlfrag.NoRepeatHold("withdrawal")+filter+`
 				 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED
 				 FOR KEY SHARE OF checkpoint
@@ -329,6 +330,9 @@ func (s *Store) claim(
 				 WHERE lane.blockchain_id = withdrawal.blockchain_id
 				   AND lane.address = ?
 			   )
+			   -- Read again after the lane lock: a hold committed while the claim waited holds it.
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
+			   AND `+sqlfrag.NoRepeatHold("withdrawal")+`
 			 RETURNING withdrawal.id AS withdrawal_id,
 			           withdrawal.lease_owner,
 			           withdrawal.lease_fencing_token,

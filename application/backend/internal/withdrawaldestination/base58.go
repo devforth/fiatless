@@ -42,6 +42,9 @@ func validateSolana(input string) (string, error) {
 		return "", fmt.Errorf("%w: Solana System Program", ErrUnsafeDestination)
 	}
 	canonical := btcbase58.Encode(decoded)
+	if solanaBurnAddresses[canonical] {
+		return "", fmt.Errorf("%w: Solana burn address", ErrUnsafeDestination)
+	}
 	if canonical != input {
 		return "", fmt.Errorf("%w: non-canonical Solana base58 encoding", ErrInvalidAddress)
 	}

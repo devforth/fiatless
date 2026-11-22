@@ -16,6 +16,9 @@ func validateEVM(input string) (string, error) {
 		return "", fmt.Errorf("%w: zero EVM address", ErrUnsafeDestination)
 	}
 	canonical := address.Hex()
+	if evmBurnAddresses[canonical] {
+		return "", fmt.Errorf("%w: EVM burn address", ErrUnsafeDestination)
+	}
 	if input != canonical {
 		return "", fmt.Errorf("%w: %w: expected EIP-55 address %s", ErrInvalidAddress, ErrInvalidChecksum, canonical)
 	}

@@ -14,5 +14,8 @@ func validateXRPL(input string) (string, error) {
 	if allZero(accountID) {
 		return "", fmt.Errorf("%w: XRPL ACCOUNT_ZERO", ErrUnsafeDestination)
 	}
+	if xrplBurnAddresses[input] {
+		return "", fmt.Errorf("%w: XRPL black hole account", ErrUnsafeDestination)
+	}
 	return input, nil
 }

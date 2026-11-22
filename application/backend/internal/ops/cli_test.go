@@ -87,6 +87,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		"recovery-accept",
 		"hold-payout-sends",
 		"release-payout-sends",
+		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
 	} {
@@ -132,6 +133,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		"recovery-accept",
 		"hold-payout-sends",
 		"release-payout-sends",
+		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
 	} {

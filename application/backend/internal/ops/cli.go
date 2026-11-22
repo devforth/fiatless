@@ -66,13 +66,25 @@ Operator actions (each records an audit_events row):
                -reason <text>       what the chain shows, and why it decides
 
   fail-payout  Fail a queued payout that can never be paid: one its lane set
-               aside, or one requested more than an hour ago. Its holds go back to
-               the project and the merchant gets withdrawal.failed with
+               aside, one a treasury incident's transaction already paid
+               exactly, or one requested more than an hour ago. Its holds go
+               back to the project and the merchant gets withdrawal.failed with
                failed_by_operator. Refused while anything it signed can still
                land.
                -withdrawal <uuid>   the queued withdrawal
                -operator <name>     who is accountable
                -reason <text>       why it can never be paid
+
+  release-repeated-payout
+               Send a queued payout that a treasury incident's transaction
+               pays exactly (its waiting_reason is set_aside): no lane claims
+               it until this door or fail-payout, acknowledged incident or
+               not. Check on chain first that the transaction paid something
+               else; if it paid this payout, fail-payout fails it instead.
+               -withdrawal <uuid>   the queued withdrawal
+               -operator <name>     who is accountable
+               -reason <text>       what the transaction paid, and how you
+                                    checked
 
   fail-spent-payout
                Fail a Bitcoin payout, queued, broadcast or left signing by a
@@ -473,6 +485,8 @@ func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runSettlePayout(ctx, db, output, args[1:])
 	case "fail-payout":
 		return runFailPayout(ctx, db, output, args[1:])
+	case "release-repeated-payout":
+		return runReleaseRepeatedPayout(ctx, db, output, args[1:])
 	case "fail-spent-payout":
 		return runFailSpentPayout(ctx, db, output, args[1:])
 	case "settle-spent-payout":

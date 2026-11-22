@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/outbound"
 	"fiatless/internal/routes"
+	"fiatless/internal/sqlfrag"
 )
 
 // Backlog series only; scrapes are cached so an aggressive interval cannot load the database.
@@ -60,7 +61,7 @@ const withdrawalsOverTheFeeLimitSQL = `
 	      JOIN withdrawals AS payout
 	        ON payout.blockchain_id = held.blockchain_id AND payout.chain_asset_id = held.chain_asset_id
 	       AND payout.status = 'queued' AND payout.last_error IS DISTINCT FROM '` + outbound.FeeAboveLimitCode + `'
-	     WHERE held.held_until > clock_timestamp()
+	     WHERE ` + sqlfrag.FeeLimitHoldActive + `
 	     GROUP BY held.blockchain_id) AS waiting
 	 GROUP BY network_id`
 

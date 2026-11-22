@@ -118,6 +118,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"recovery_nonce_readings":    "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
 		// Migration 147: hold-payout-sends inserts the hold and release-payout-sends deletes it; both are audited.
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
+		// Migration 151: release-repeated-payout appends an operator's release beside its audit row.
+		"repeated_payout_releases": "an operator's release is evidence; the door inserts it and nothing edits it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -158,7 +160,7 @@ func deleteWithheld() map[string]string {
 		"xrpl_sweep_transaction_intents", "xrpl_transaction_intents", "xrpl_trust_lines",
 		"withdrawal_settlement_rulings",
 		"database_identities", "recovery_holds", "recovery_index_floors", "recovery_outflow_decisions",
-		"recovery_nonce_readings",
+		"recovery_nonce_readings", "repeated_payout_releases",
 	} {
 		withheld[table] = evidence
 	}

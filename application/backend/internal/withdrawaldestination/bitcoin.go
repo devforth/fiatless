@@ -38,6 +38,9 @@ func validateBitcoin(input string, network kernel.BitcoinNetwork) (string, Addre
 	default:
 		return "", "", nil, fmt.Errorf("%w: bitcoin %T", ErrUnsupportedType, decoded)
 	}
+	if allZero(decoded.ScriptAddress()) || bitcoinBurnAddresses[decoded.EncodeAddress()] {
+		return "", "", nil, fmt.Errorf("%w: bitcoin burn address", ErrUnsafeDestination)
+	}
 	script, err := txscript.PayToAddrScript(decoded)
 	if err != nil {
 		return "", "", nil, fmt.Errorf("%w: bitcoin: %v", ErrInvalidAddress, err)

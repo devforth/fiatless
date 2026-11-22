@@ -35,6 +35,38 @@ const NoRecoveryHold = `NOT (SELECT public.recovery_hold_open())`
 // Every payout claim too: an operator's hold on new sends (hold-payout-sends) keeps payouts queued, requests open.
 const NoPayoutSendHold = `NOT EXISTS (SELECT 1 FROM public.payout_send_holds)`
 
+// The incidents public.payout_repeats_outflow reads (alias incident); their transactions' effects in the incident's
+// asset, by key alone (OFFSET 0) whatever the statistics say (alias moved); and the asset's issuer, if any.
+const (
+	RepeatIncidents = ` FROM treasury_incidents AS incident
+	 WHERE incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')`
+	repeatMoves = ` FROM (SELECT incident.chain_transaction_id, incident.chain_asset_id` + RepeatIncidents + `) AS incident
+	 CROSS JOIN LATERAL (SELECT event.id FROM chain_events AS event
+	        WHERE event.chain_transaction_id = incident.chain_transaction_id OFFSET 0) AS event
+	 CROSS JOIN LATERAL (SELECT moved.amount, moved.address FROM chain_effects AS moved
+	        WHERE moved.event_id = event.id AND moved.chain_asset_id = incident.chain_asset_id OFFSET 0) AS moved`
+	repeatIssuers = ` FROM (SELECT incident.chain_asset_id` + RepeatIncidents + `) AS incident
+	 JOIN chain_assets AS asset ON asset.id = incident.chain_asset_id
+	 CROSS JOIN LATERAL (SELECT asset.identity ->> 'issuer' AS address) AS issuer
+	 WHERE issuer.address IS NOT NULL`
+)
+
+// Every payout claim and its mirrors: the payout (alias) repeats no outflow, public.payout_repeats_outflow, asked only
+// of a payout whose asset, amount and destination an incident's transaction moved, or paid to that asset's issuer
+// ('paid' needs one or the other). The arrays are read once per statement, so a scan of many payouts asks it of few.
+func NoRepeatHold(payout string) string {
+	return `(` + payout + `.chain_asset_id <> ALL (ARRAY(SELECT incident.chain_asset_id` + RepeatIncidents + `))
+	OR (` + payout + `.amount <> ALL (ARRAY(SELECT abs(moved.amount)` + repeatMoves + `))
+	    OR lower(` + payout + `.destination_address) <> ALL (ARRAY(SELECT lower(moved.address)` + repeatMoves + `)))
+	   AND ` + payout + `.destination_address <> ALL (ARRAY(SELECT issuer.address` + repeatIssuers + `))
+	OR NOT public.payout_repeats_outflow(` + payout + `.id))`
+}
+
+// The Tron lane's token hold over its fee limit (alias held) still holds: unlapsed, and its own payout still waits. A
+// subquery, never a join: each hold reads its payout by key whatever the statistics say.
+const FeeLimitHoldActive = `(held.held_until > clock_timestamp()
+	AND (SELECT holder.status FROM withdrawals AS holder WHERE holder.id = held.withdrawal_id) IN ('queued', 'signing'))`
+
 // Every attempt spent, outside a recovery: during one the last may have paid after the point, so its match door decides.
 const WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempts AND ` + NoRecoveryHold + `)`
 

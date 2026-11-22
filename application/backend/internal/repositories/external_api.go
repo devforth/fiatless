@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/sqlfrag"
 	"fiatless/internal/withdrawaldestination"
 	"fiatless/pkg/blockchains/bitcoin/txsize"
+	"fiatless/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -841,7 +842,12 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 		dbQuery = dbQuery.Where("chain_tx.scanner_stale = ?", *query.ScannerStale)
 	}
 	if query.TxHash != "" {
-		dbQuery = dbQuery.Where("chain_tx.tx_hash = ?", query.TxHash)
+		// As sent, or in rippled's spelling, which XRPL rows store: the query names no network.
+		spellings := []string{query.TxHash}
+		if xrpl, err := chainhash.Transaction(chainhash.XRPL, query.TxHash); err == nil {
+			spellings = append(spellings, xrpl)
+		}
+		dbQuery = dbQuery.Where("chain_tx.tx_hash IN ?", spellings)
 	}
 	if query.Source != "" {
 		dbQuery = dbQuery.Where(`EXISTS (
@@ -1134,6 +1140,8 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	WHEN NOT ` + quarantine.Filter("withdrawal.id", "", quarantine.Payout) + ` OR EXISTS (
 	    SELECT 1 FROM outbound_reconciliation_cases AS parked
 	     WHERE parked.withdrawal_id = withdrawal.id AND parked.status NOT IN ('resolved', 'cancelled'))
+	  -- A treasury incident's transaction already paid it: fail-payout or release-repeated-payout ends the wait.
+	  OR NOT ` + sqlfrag.NoRepeatHold("withdrawal") + `
 	THEN 'set_aside'
 	WHEN EXISTS (SELECT 1 FROM withdrawals AS candidate WHERE candidate.id = withdrawal.id AND ` + outbound.AccountFrozen + `)
 	THEN 'reorg_in_progress'
@@ -1167,7 +1175,7 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	WHEN withdrawal.last_error IN (` + sqlStrings(networkBackPressureCodes...) + `) OR EXISTS (
 	    SELECT 1 FROM outbound_fee_limit_holds AS held
 	     WHERE held.blockchain_id = withdrawal.blockchain_id AND held.chain_asset_id = withdrawal.chain_asset_id
-	       AND held.held_until > clock_timestamp())
+	       AND ` + sqlfrag.FeeLimitHoldActive + `)
 	THEN 'network_unavailable'
 	WHEN withdrawal.last_error = '` + outbound.AccountFrozenCode + `' THEN 'reorg_in_progress'
 	WHEN withdrawal.last_error IS NOT NULL AND withdrawal.next_attempt_at > clock_timestamp() THEN 'retry_scheduled'
@@ -1436,11 +1444,12 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 	}
 
 	response, err := s.createQueuedWithdrawal(ctx, claim, params)
+	// A concurrent create took the external_id first and committed: once more, its payout answers.
+	if isConstraint(err, "uq_withdrawals_external_id") {
+		response, err = s.createQueuedWithdrawal(ctx, claim, params)
+	}
 	if isConstraint(err, "uq_idempotency_keys_key") {
 		return s.replayIdempotency(ctx, claim)
-	}
-	if isConstraint(err, "uq_withdrawals_external_id") {
-		return s.replayWithdrawalReference(ctx, params)
 	}
 	return response, classifyExternalWriteError(err)
 }
@@ -1458,14 +1467,19 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		if replay, found, err := loadWithdrawalReference(tx, params); err != nil {
 			return err
 		} else if found {
+			// The presenting key keeps this answer, so it refuses another body as any used key does.
 			response = replay
-			return nil
+			if err := createProcessingClaim(tx, claim); err != nil {
+				return err
+			}
+			return completeClaim(tx, claim, "withdrawal", replay)
 		}
 		asset, err := loadWithdrawalAsset(tx, params.AssetID, s.enabledNetworkIDs, s.runtimeAssetCapabilities)
 		if err != nil {
 			return err
 		}
-		if err := validateAssetAmount(params.Amount, asset.AmountModel, asset.Decimals); err != nil {
+		if err := validateAssetAmount(params.Amount, asset.AmountModel, asset.Decimals,
+			ledger.MaxTransferAtomic(asset.ChainCode, string(asset.Standard))); err != nil {
 			return err
 		}
 		validatedDestination, err := validateWithdrawalDestination(asset, params)
@@ -1594,25 +1608,6 @@ func loadWithdrawalReference(tx *gorm.DB, params CreateWithdrawalParams) (Stored
 
 func equalPointers[T comparable](a, b *T) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
-}
-
-// A concurrent create took the external_id first; it committed, so its payout answers.
-func (s *SQLExternalAPIStore) replayWithdrawalReference(
-	ctx context.Context, params CreateWithdrawalParams,
-) (StoredCommandResponse, error) {
-	var response StoredCommandResponse
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		loaded, found, err := loadWithdrawalReference(tx, params)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return errors.New("external_id race resolved without a persisted payout")
-		}
-		response = loaded
-		return nil
-	})
-	return response, err
 }
 
 func (s *SQLExternalAPIStore) replayIdempotency(ctx context.Context, claim IdempotencyClaim) (StoredCommandResponse, error) {
@@ -1853,14 +1848,20 @@ func validateAboveDust(amount ledger.ExactAmount, decimals *int, script []byte) 
 	return nil
 }
 
-func validateAssetAmount(amount ledger.ExactAmount, model ledger.AmountModel, decimals *int) error {
+func validateAssetAmount(amount ledger.ExactAmount, model ledger.AmountModel, decimals *int, maxAtomic *big.Int) error {
 	switch model {
 	case ledger.AmountModelAtomicInteger:
 		if decimals == nil || *decimals < 0 {
 			return fmt.Errorf("%w: missing atomic decimals", ErrAmountPrecision)
 		}
-		if _, err := amount.AtomicUnits(uint32(*decimals)); err != nil {
+		atomic, err := amount.AtomicUnits(uint32(*decimals))
+		if err != nil {
 			return fmt.Errorf("%w: %v", ErrAmountPrecision, err)
+		}
+		// Past what its signer can carry, a payout would wait forever.
+		if atomic.Cmp(maxAtomic) > 0 {
+			return fmt.Errorf("%w: amount is %s atomic units, and one transfer carries at most %s", ErrExternalAPIInvalid,
+				atomic, maxAtomic)
 		}
 		return nil
 	case ledger.AmountModelXRPLDecimal:

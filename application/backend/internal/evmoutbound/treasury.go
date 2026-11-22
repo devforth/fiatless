@@ -106,8 +106,22 @@ func (s *Store) claimFundable(
 					 WHERE candidate.id = withdrawal.id AND `+treasuryHeldBack(reading)+`)`)
 }
 
-// A due payout the claim left: an operator's hold on payout sends is named at INFO, as the other lanes name it.
+// A due payout the claim left: an operator's hold on payout sends, or an outflow that already paid it, is named at
+// INFO, as the other lanes name them.
 func (s *Store) namePayoutSendHold(ctx context.Context) {
+	var repeated []uuid.UUID
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT DISTINCT withdrawal.blockchain_id FROM withdrawals AS withdrawal
+		  JOIN chain_runtime_identities AS runtime
+		    ON runtime.blockchain_id = withdrawal.blockchain_id AND runtime.namespace = 'eip155'
+		 WHERE withdrawal.status = 'queued' AND withdrawal.next_attempt_at <= clock_timestamp()
+		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		   AND NOT ` + sqlfrag.NoRepeatHold("withdrawal")).Scan(&repeated).Error; err != nil {
+		applog.L().Warn("could not read what holds a payout back", "lane", "evm", "error", err)
+	}
+	for _, network := range repeated {
+		applog.L().Info(outbound.RepeatHoldWaiting, "lane", "evm", "network_id", network)
+	}
 	var held bool
 	if err := s.db.WithContext(ctx).Raw(`SELECT NOT ` + sqlfrag.NoPayoutSendHold).Scan(&held).Error; err != nil || !held {
 		return

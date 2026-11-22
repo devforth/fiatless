@@ -75,7 +75,9 @@ const claimScannerReady = `EXISTS (
 	   AND checkpoint.allowlist_revision >= candidate.allowlist_revision
 	   AND ` + sqlfrag.HealthyCheckpoint + `)`
 
-// A due payout the claim's scanner or recovery gate holds back is back-pressure, not an idle lane: named at INFO.
+// A due payout the claim's scanner, recovery or repeat gate holds back is back-pressure, not an idle lane: named at
+// INFO. One pass: the scanner gate is asked once per network and revision, and the repeat hold reads its incidents
+// once (sqlfrag.NoRepeatHold).
 func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
 	ctx, cancel := RecordContext(ctx)
 	defer cancel()
@@ -84,11 +86,16 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
 		Scanner      bool      `gorm:"column:scanner"`
 		Recovery     bool      `gorm:"column:recovery"`
 		Sends        bool      `gorm:"column:sends"`
+		Repeats      bool      `gorm:"column:repeats"`
 	}
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT candidate.blockchain_id, bool_or(NOT `+claimScannerReady+`) AS scanner,
+		       bool_or(candidate.repeats) AS repeats,
 		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery, NOT `+sqlfrag.NoPayoutSendHold+` AS sends
-		  FROM `+claimDue+`
+		  FROM (SELECT candidate.blockchain_id, candidate.allowlist_revision,
+		               bool_or(NOT `+sqlfrag.NoRepeatHold("candidate")+`) AS repeats
+		          FROM `+claimDue+`
+		         GROUP BY candidate.blockchain_id, candidate.allowlist_revision) AS candidate
 		 GROUP BY candidate.blockchain_id
 		 ORDER BY candidate.blockchain_id`, s.lane.Namespace, networkIDs).Scan(&held).Error; err != nil {
 		applog.L().Warn("could not read what holds a payout back", "lane", s.lane.Name, "error", err)
@@ -108,8 +115,15 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
 			applog.L().Info("a payout waits for an operator's hold on payout sends; release-payout-sends ends it "+
 				"(docs/runbooks/backup-restore-and-pitr.md)", "lane", s.lane.Name, "network_id", network.BlockchainID)
 		}
+		if network.Repeats {
+			applog.L().Info(RepeatHoldWaiting, "lane", s.lane.Name, "network_id", network.BlockchainID)
+		}
 	}
 }
+
+// What a lane logs while a due payout repeats an outflow a treasury incident names (sqlfrag.NoRepeatHold).
+const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction already paid it exactly; fail-payout " +
+	"ends it, or release-repeated-payout if that transaction paid something else (docs/runbooks/lane-backlog-alerts.md)"
 
 type ClaimOptions struct {
 	Before func(tx *gorm.DB) error
@@ -171,7 +185,7 @@ func (s *Store) Claim(
 			   -- the trigger would have admitted.
 			   AND `+claimScannerReady+`
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
-			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+sqlfrag.NoRepeatHold("candidate")+`
 			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
 			   AND NOT `+AccountFrozen+options.CandidateFilter+`
 			 ORDER BY candidate.created_at, candidate.id
@@ -201,6 +215,8 @@ func (s *Store) Claim(
 			       attempt_count = target.attempt_count + 1,
 			       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE target.id = ?
+			   -- Read again: a hold committed since the candidate's read holds it.
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+sqlfrag.NoRepeatHold("target")+`
 			RETURNING target.id, target.blockchain_id,
 			          target.chain_asset_id, target.lease_fencing_token,
 			          target.attempt_count, target.lease_expires_at
@@ -232,8 +248,10 @@ func (s *Store) Claim(
 	if errors.Is(err, ErrNoWork) && head.ID == uuid.Nil {
 		s.nameHeldPayouts(ctx, networkIDs)
 	}
-	// A claim that rolled back spent nothing and leaves the same payout first in line, so it is counted apart.
-	if err != nil && head.ID != uuid.Nil && !quarantine.Transient(err) && !errors.Is(err, ErrStateConflict) {
+	// A claim that rolled back spent nothing and leaves the same payout first in line, so it is counted apart; one a
+	// hold took before its write is no refusal.
+	if err != nil && head.ID != uuid.Nil && !quarantine.Transient(err) && !errors.Is(err, ErrStateConflict) &&
+		!errors.Is(err, ErrNoWork) {
 		if failErr := quarantine.Fail(s.db.WithContext(ctx), quarantine.Item{
 			Lane: quarantine.Payout, ID: head.ID, BlockchainID: head.BlockchainID,
 		}, payoutClaimCode(err)); failErr != nil {

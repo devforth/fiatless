@@ -90,6 +90,8 @@ test("a submission is re-validated at the boundary and becomes exactly the contr
     amount: "125.500000",
     destination: { type: "address", address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA" },
     fee_policy: "normal",
+    // Codex F02: the backend replays a reference at any age, so a Retry past the key's 24 hours cannot pay twice.
+    external_id: `console:${submission.submission_id}`,
   });
 
   const tagged = parseWithdrawalSubmission({

@@ -3,12 +3,11 @@ package repositories_test
 import (
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // R27-SCALE-HOLDBACK: a token held over its fee limit leaves its payouts unwritten, so the merchant's waiting_reason
-// reads the token's one row: network_unavailable while it holds, nothing once it lapses.
+// reads the token's one row: network_unavailable while it holds, nothing once it lapses or its own payout leaves the
+// queue (MONEYPOLISH-HOLD-ROW).
 func TestAPayoutOfATokenHeldOverItsFeeLimitWaitsAsNetworkUnavailable(t *testing.T) {
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	payout := f.queuePayout(t, "0.05")
@@ -26,13 +25,30 @@ func TestAPayoutOfATokenHeldOverItsFeeLimitWaitsAsNetworkUnavailable(t *testing.
 	if got := reason(); got != "" {
 		t.Fatalf("premise: the payout waits as %q before any hold", got)
 	}
+	holder := f.queuePayout(t, "0.06")
 	if err := f.db.Exec(`INSERT INTO outbound_fee_limit_holds (blockchain_id, chain_asset_id, withdrawal_id, held_until)
 		VALUES (?, ?, ?, clock_timestamp() + interval '10 minutes')`,
-		f.asset.BlockchainID, f.asset.NativeAssetID, uuid.New()).Error; err != nil {
+		f.asset.BlockchainID, f.asset.NativeAssetID, holder.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got := reason(); got != "network_unavailable" {
 		t.Fatalf("a payout of a held token waits as %q, want network_unavailable", got)
+	}
+	// As the lane reads it: a hold whose own payout left the queue holds nothing, though it has not lapsed.
+	if err := f.db.Exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
+		failure_message = 'test', failure_retryable = FALSE, next_attempt_at = NULL, completed_at = clock_timestamp(),
+		updated_at = clock_timestamp() WHERE id = ?`, holder.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := reason(); got != "" {
+		t.Fatalf("a payout of a token whose hold's payout left the queue waits as %q, want nothing", got)
+	}
+	if err := f.db.Exec(`UPDATE outbound_fee_limit_holds SET withdrawal_id = ?`, f.queuePayout(t, "0.07").ID).
+		Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := reason(); got != "network_unavailable" {
+		t.Fatalf("a payout of a token held again waits as %q, want network_unavailable", got)
 	}
 	if err := f.db.Exec(`UPDATE outbound_fee_limit_holds SET held_until = clock_timestamp() - interval '1 second'`).
 		Error; err != nil {

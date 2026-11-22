@@ -57,6 +57,12 @@ func TestTheFeeLimitGaugeCountsPayoutsWaitingOnTheirFee(t *testing.T) {
 	mustSeed(t, db, `INSERT INTO outbound_fee_limit_holds (blockchain_id, chain_asset_id, withdrawal_id, held_until)
 		VALUES (?, ?, ?, now() + interval '10 minutes')`, n.blockchainID, n.assetID, held)
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 4, 0)
+	// As the lane reads it: a row whose own payout was sent holds nothing, though it has not lapsed.
+	mustSeed(t, db, `UPDATE outbound_fee_limit_holds SET withdrawal_id = ?`,
+		n.payout(t, "broadcast", time.Hour, time.Minute, n.hash()))
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 2, 0)
+	mustSeed(t, db, `UPDATE outbound_fee_limit_holds SET withdrawal_id = ?`, held)
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 4, 0)
 	mustSeed(t, db, `UPDATE outbound_fee_limit_holds SET held_until = now() - interval '1 second'`)
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 2, 0)
 }

@@ -217,6 +217,7 @@ test("the backend receives exactly the contract's request, with the key in the h
     amount: "125.500000",
     destination: { type: "address", address: ADDRESS },
     fee_policy: "normal",
+    external_id: `console:${SUBMISSION_ID}`,
   });
 
   const tagged = consoleWith();

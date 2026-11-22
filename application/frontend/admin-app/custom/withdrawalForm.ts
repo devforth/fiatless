@@ -79,6 +79,8 @@ export interface CreateWithdrawalRequest {
   amount: string;
   destination: { type: DestinationType; address: string; tag?: number };
   fee_policy: FeePolicy;
+  /** console:<submission id>: the backend replays a reference at any age, the key for 24 hours only. */
+  external_id: string;
 }
 
 export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalSubmission> {
@@ -133,6 +135,7 @@ export function toCreateWithdrawalRequest(submission: WithdrawalSubmission): Cre
     amount: submission.amount,
     destination: tag === null ? { type, address } : { type, address, tag },
     fee_policy: submission.fee_policy,
+    external_id: `console:${submission.submission_id}`,
   };
 }
 

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"fiatless/internal/models"
+	"fiatless/internal/withdrawaldestination"
 )
 
 type ProtocolProfile struct {
@@ -80,7 +81,7 @@ var SolanaProfile = ProtocolProfile{
 	AddressPattern:      `^[1-9A-HJ-NP-Za-km-z]{35,44}$`,
 	FoldAddressCase:     false,
 	CoinType:            501,
-	BurnAddress:         "1nc1nerator11111111111111111111111111111111",
+	BurnAddress:         withdrawaldestination.SolanaIncinerator,
 	ChainCodePattern:    `^(solana|solana-[a-z0-9-]+)$`,
 	CheckpointStream:    "live:solana:canonical:v1",
 	TokenAssetKeyPrefix: "solana:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA:",

@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/outbound"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -290,11 +291,7 @@ const feeLimitHold = 10 * time.Minute
 // A token held over its fee limit leaves its payouts unclaimed, but for the one whose check held it; a hold whose
 // payout left the queue (failed or reaped) holds nothing, so the next payout asks the price.
 func notHeldOverTheFeeLimit(payout string) string {
-	// A subquery, never a join: each hold reads its payout by key whatever the statistics say.
-	holds := ` FROM outbound_fee_limit_holds AS held
-		 WHERE held.held_until > clock_timestamp()
-		   AND (SELECT holder.status FROM withdrawals AS holder WHERE holder.id = held.withdrawal_id) IN
-		       ('queued', 'signing')`
+	holds := ` FROM outbound_fee_limit_holds AS held WHERE ` + sqlfrag.FeeLimitHoldActive
 	return `
 		AND (` + payout + `.chain_asset_id <> ALL (ARRAY(SELECT held.chain_asset_id` + holds + `))
 		     OR ` + payout + `.id = ANY (ARRAY(SELECT held.withdrawal_id` + holds + `)))`
