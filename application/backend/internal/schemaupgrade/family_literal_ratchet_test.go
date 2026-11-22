@@ -40,6 +40,7 @@ var (
 		"internal/constants/chains.go":                  6,
 		"internal/depositrecon/recon.go":                6,
 		"internal/historybackfill/activation.go":        1,
+		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
 		"internal/models/chain_event_foundation.go":     6,
 		"internal/ops/assets.go":                        1,
 		"internal/ops/cli.go":                           2, // each family door's command name
@@ -55,7 +56,7 @@ var (
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         12,
 		"internal/routes/blockchains/routes.go":         1,
-		"internal/sqlfrag/sqlfrag.go":                   1,
+		"internal/sqlfrag/sqlfrag.go":                   2, // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
 		"internal/treasurycustody/evaluate.go":          2,
 		"internal/treasurycustody/overview.go":          16,
 		"internal/treasurycustody/payable.go":           5,
