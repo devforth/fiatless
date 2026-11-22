@@ -24,6 +24,14 @@ type TronPlanningNetwork struct {
 	provider     string
 	node         TronSweepRPC
 	policyDigest string
+	// The most a token leg may sign as its fee limit (TRON_OUTBOUND_FEE_LIMIT_SUN); zero leaves it uncapped.
+	feeLimitSun int64
+}
+
+// A payout of the token waits past this limit, and so does its sweep (WithFeeLimit's caller is the composition root).
+func (network TronPlanningNetwork) WithFeeLimit(sun int64) TronPlanningNetwork {
+	network.feeLimitSun = sun
+	return network
 }
 
 func NewTronPlanningNetwork(

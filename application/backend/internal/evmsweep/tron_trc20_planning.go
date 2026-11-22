@@ -17,6 +17,9 @@ import (
 var (
 	ErrTronTRC20PlanNode         = errors.New("Tron TRC-20 sweep planning node identity is invalid")
 	ErrTronTRC20PlanUnaffordable = errors.New("Tron TRC-20 sweep plan cannot fund its own fees")
+	// Back-pressure: the token's sweeps wait unplanned, uncharged, until the price falls or the limit rises.
+	ErrTronTokenLegOverTheFeeLimit = errors.New("a Tron token sweep needs a fee limit above " +
+		"TRON_OUTBOUND_FEE_LIMIT_SUN at today's energy price")
 )
 
 // Shortfall funded by a TRX top-up: resource delegation would need staking and a reclaim lifecycle.
@@ -88,6 +91,15 @@ func priceTronTRC20Plan(
 		ctx, network.node, prices, claim.Item.SourceAddress, claim.Item.TokenContractAddress, transferData)
 	if err != nil {
 		return erc20PlanEvidence{}, err
+	}
+	// The fee limit the leg would sign (its ceiling less its bandwidth): a node's quote alone sets the treasury's
+	// top-up, so the payouts' limit caps it.
+	bandwidthSun, err := tronMultiply(tronTRC20TransferBytes, prices.BandwidthPerByte)
+	if err != nil {
+		return erc20PlanEvidence{}, err
+	}
+	if network.feeLimitSun > 0 && tokenFeeSun-bandwidthSun > network.feeLimitSun {
+		return erc20PlanEvidence{}, ErrTronTokenLegOverTheFeeLimit
 	}
 
 	blockHash := claim.Observation.BlockHash

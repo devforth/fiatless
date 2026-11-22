@@ -359,7 +359,7 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	}
 
 	if _, err := fixture.store.ResolveExpiredTransaction(
-		context.Background(), execution.Lease, time.Second,
+		context.Background(), execution.Lease, time.Second, agreeingTronscan{},
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("resolving inside the window = %v, want ErrStillLive", err)
 	}
@@ -375,7 +375,7 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	expireTronTransaction(t, fixture)
 
 	dead, err := fixture.store.ResolveExpiredTransaction(
-		context.Background(), execution.Lease, 0)
+		context.Background(), execution.Lease, 0, agreeingTronscan{})
 	if err != nil {
 		t.Fatalf("resolve expired Tron transaction: %v", err)
 	}
@@ -430,7 +430,7 @@ func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 	seedTronLandedTransaction(t, fixture, prepared.TxHash)
 
 	if _, err := fixture.store.ResolveExpiredTransaction(
-		context.Background(), execution.Lease, time.Second,
+		context.Background(), execution.Lease, time.Second, agreeingTronscan{},
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("resolving a landed transaction = %v, want refusal", err)
 	}
@@ -566,7 +566,7 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 	networks := []uuid.UUID{fixture.blockchainID}
 
 	if _, err := fixture.store.RecoverNext(
-		context.Background(), "recovery", networks, 0,
+		context.Background(), "recovery", networks, 0, agreeingTronscan{},
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("recovery during a started attempt = %v, want ErrStillLive", err)
 	}
@@ -579,7 +579,7 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 	}
 
 	if _, err := fixture.store.RecoverNext(
-		context.Background(), "recovery", networks, 0,
+		context.Background(), "recovery", networks, 0, agreeingTronscan{},
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("recovery inside the expiration window = %v, want ErrStillLive", err)
 	}
@@ -587,7 +587,7 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 	expireTronTransaction(t, fixture)
 
 	dead, err := fixture.store.RecoverNext(
-		context.Background(), "recovery", networks, 0)
+		context.Background(), "recovery", networks, 0, agreeingTronscan{})
 	if err != nil {
 		t.Fatalf("recover a provably dead transaction: %v", err)
 	}
@@ -610,7 +610,7 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 	}
 
 	if _, err := fixture.store.RecoverNext(
-		context.Background(), "recovery", networks, 0,
+		context.Background(), "recovery", networks, 0, agreeingTronscan{},
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("second recovery pass = %v, want ErrStillLive", err)
 	}
@@ -633,7 +633,7 @@ func TestTronRecoveryIgnoresOtherNetworks(t *testing.T) {
 	expireTronTransaction(t, fixture)
 
 	if _, err := fixture.store.RecoverNext(
-		context.Background(), "recovery", []uuid.UUID{uuid.New()}, 0,
+		context.Background(), "recovery", []uuid.UUID{uuid.New()}, 0, agreeingTronscan{},
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("recovery on a foreign network = %v, want ErrStillLive", err)
 	}
@@ -763,3 +763,8 @@ func TestTronWithdrawalSettles(t *testing.T) {
 		t.Fatalf("posted fee %s, want the fee actually charged %s", postedFee, want)
 	}
 }
+
+// Tronscan agreeing with the node: these tests prove the node-side absence proof.
+type agreeingTronscan struct{}
+
+func (agreeingTronscan) ConfirmAbsent(context.Context, int64, []string) error { return nil }

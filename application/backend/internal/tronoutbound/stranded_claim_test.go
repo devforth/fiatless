@@ -168,6 +168,7 @@ func TestAClaimCutByAGracefulStopIsDeferredAtOnce(t *testing.T) {
 			Owner: "tron-worker-being-stopped", NetworkIDs: f.networks(),
 			LeaseDuration: time.Second, ExpirationWindow: 500 * time.Millisecond,
 			MaximumFeeSun: big.NewInt(treasuryMaximumFeeSun), FeeLimitSun: treasuryFeeLimitSun, ProviderID: "tron-node",
+			Absence: agreeingTronscan{},
 		})
 	if err != nil {
 		t.Fatal(err)

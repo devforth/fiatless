@@ -36,7 +36,7 @@ func (f adoptionFixture) sendTRC20WithShippedDefaults(t *testing.T) (uuid.UUID, 
 			t.Fatal(err)
 		}
 		worker, err := NewWorker(store, &treasuryNode{trx: plentySun, tokens: plentySun}, f.signer,
-			config.WorkerConfig(f.blockchainID))
+			witnessed(config.WorkerConfig(f.blockchainID)))
 		if err != nil {
 			t.Fatalf("the shipped defaults compose no worker: %v", err)
 		}
@@ -56,7 +56,7 @@ func (f adoptionFixture) settleWithShippedDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		worker, err := NewWorker(store, &treasuryNode{}, f.signer, config.WorkerConfig(f.blockchainID))
+		worker, err := NewWorker(store, &treasuryNode{}, f.signer, witnessed(config.WorkerConfig(f.blockchainID)))
 		if err != nil {
 			t.Fatal(err)
 		}

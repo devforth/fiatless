@@ -24,7 +24,7 @@ type TronSweepRPC interface {
 	EstimateEnergyAtHead(ctx context.Context, owner, contract string, data []byte) (tronoutbound.Energy, error)
 	// The token's dynamic energy factor this maintenance period, in 1/10000.
 	EnergyFactorAtHead(ctx context.Context, contract string) (int64, error)
-	// The fork binding: Tron rejects a transaction whose reference block is not on its chain.
+	// The node's head: only its height is read, to bound the scanner's lag; the scanner names the reference block.
 	ReferenceBlockAtHead(context.Context) (tronoutbound.ReferenceBlock, error)
 	FeePricesAtHead(context.Context) (TronFeePrices, error)
 }

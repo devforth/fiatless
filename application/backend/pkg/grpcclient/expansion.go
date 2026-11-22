@@ -70,11 +70,18 @@ func countEntries(wire []byte, message protoreflect.MessageDescriptor, depth int
 			return 0, protowire.ParseError(n)
 		}
 		wire = wire[n:]
+		// An unknown field is kept as its bytes.
+		field := message.Fields().ByNumber(number)
+		repeated := field != nil && field.Cardinality() == protoreflect.Repeated
 		if kind != protowire.BytesType {
 			if n = protowire.ConsumeFieldValue(number, kind, wire); n < 0 {
 				return 0, protowire.ParseError(n)
 			}
 			wire = wire[n:]
+			// An unpacked repeated scalar: one element per tag.
+			if repeated {
+				entries++
+			}
 			continue
 		}
 		value, n := protowire.ConsumeBytes(wire)
@@ -82,8 +89,6 @@ func countEntries(wire []byte, message protoreflect.MessageDescriptor, depth int
 			return 0, protowire.ParseError(n)
 		}
 		wire = wire[n:]
-		// An unknown field is kept as its bytes.
-		field := message.Fields().ByNumber(number)
 		switch {
 		case field == nil:
 		case field.Message() != nil:
@@ -92,10 +97,29 @@ func countEntries(wire []byte, message protoreflect.MessageDescriptor, depth int
 				return 0, err
 			}
 			entries += 1 + inner
-		case field.Cardinality() == protoreflect.Repeated &&
-			(field.Kind() == protoreflect.BytesKind || field.Kind() == protoreflect.StringKind):
+		case repeated && (field.Kind() == protoreflect.BytesKind || field.Kind() == protoreflect.StringKind):
 			entries++
+		case repeated:
+			entries += packedElements(field.Kind(), value)
 		}
 	}
 	return entries, nil
+}
+
+// A packed run decodes to one 4- or 8-byte element per value, from as little as one byte on the wire.
+func packedElements(kind protoreflect.Kind, run []byte) int {
+	switch kind {
+	case protoreflect.Fixed32Kind, protoreflect.Sfixed32Kind, protoreflect.FloatKind:
+		return len(run) / 4
+	case protoreflect.Fixed64Kind, protoreflect.Sfixed64Kind, protoreflect.DoubleKind:
+		return len(run) / 8
+	}
+	// A varint ends on its first byte below 0x80.
+	ends := 0
+	for _, b := range run {
+		if b < 0x80 {
+			ends++
+		}
+	}
+	return ends
 }

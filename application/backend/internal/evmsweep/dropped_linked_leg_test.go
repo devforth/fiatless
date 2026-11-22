@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/chainsync/tron"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/confirmationworker"
@@ -456,7 +457,7 @@ var droppedLinkedLegs = []struct {
 		hash := p.linkThenRevert(t, f.sweepToBroadcast(t))
 		f.advanceChain(t, uint64(f.scalar(t, `
 			SELECT last_valid_block_height FROM solana_sweep_transaction_intents WHERE blockchain_id = ?`,
-			f.blockchainID))+1)
+			f.blockchainID))+1+solanaruntime.MaxReorgDepthCeiling)
 		return p, hash
 	}},
 	{"xrpl", func(t *testing.T) (provenExpiry, string) {

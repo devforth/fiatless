@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -29,6 +30,8 @@ type TronSweepWorker struct {
 	broadcaster TronSweepBroadcaster
 	// Tokens whose treasury probe went unanswered, warned once until it answers.
 	unansweredProbes *sync.Map
+	// Tokens whose sweeps wait on the fee limit, warned once until one plans.
+	feeLimitWaits *sync.Map
 }
 
 func NewTronSweepWorker(
@@ -56,6 +59,7 @@ func NewTronSweepWorker(
 	}
 	worker := &TronSweepWorker{
 		observation: observation, planning: planning, broadcaster: broadcaster, unansweredProbes: new(sync.Map),
+		feeLimitWaits: new(sync.Map),
 	}
 	inner, err := newChainSweepWorker(
 		store, executions, TronProfile, observation.blockchainID, worker, config,
@@ -94,6 +98,19 @@ func (w *TronSweepWorker) reserve(
 		_, _, err = w.store.ReserveLatestTronNativePlan(planningContext, request, w.planning)
 	} else {
 		_, _, err = w.store.ReserveLatestTronTRC20Plan(planningContext, request, w.planning)
+	}
+	if errors.Is(err, ErrTronTokenLegOverTheFeeLimit) {
+		// Named once a wait, as the token's payouts are; its other items need as much, so the pass moves past it.
+		if _, waiting := w.feeLimitWaits.LoadOrStore(candidate.ChainAssetID, struct{}{}); !waiting {
+			applog.L().Warn("a Tron token's sweeps wait, unplanned and uncharged: their fee limit passes "+
+				"TRON_OUTBOUND_FEE_LIMIT_SUN at today's energy price; they plan once the price falls, or raise the "+
+				"limit as for its payouts (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)",
+				"network_id", w.planning.blockchainID, "asset_id", candidate.ChainAssetID)
+		}
+		return errAssetSitsThePassOut
+	}
+	if err == nil {
+		w.feeLimitWaits.Delete(candidate.ChainAssetID)
 	}
 	return err
 }

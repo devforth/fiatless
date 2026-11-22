@@ -11,6 +11,8 @@ import (
 	"google.golang.org/grpc/mem"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 func decodeBounded(wire []byte, into proto.Message) error {
@@ -107,5 +109,46 @@ func TestABlockOfEmptyAuthsAtTheProtocolsLimitDecodes(t *testing.T) {
 	err := decodeBounded(block, &decoded)
 	if err != nil || len(decoded.Transactions) != 4 || len(decoded.Transactions[3].Transaction.RawData.Auths) != 250_000 {
 		t.Fatalf("a %d-byte block of 1,000,000 empty auths = %v, want it decoded whole", len(block), err)
+	}
+}
+
+// A packed run of one-byte varints decodes to 4 bytes an element: 32 MiB of them passed as one entry (N-03).
+func TestAPackedRunOfScalarsIsRefusedBeforeItDecodes(t *testing.T) {
+	path := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), make([]byte, 32<<20))
+	wire := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), path)
+	var decoded descriptorpb.SourceCodeInfo
+	if err := decodeBounded(wire, &decoded); !errors.Is(err, errAnswerExpands) || len(decoded.Location) != 0 {
+		t.Fatalf("32 MiB of packed int32s = %v with %d locations decoded, want it refused before it decodes", err,
+			len(decoded.Location))
+	}
+}
+
+// Each element counts, packed or one per tag, beside the location that holds them.
+func TestRepeatedScalarsCountAnEntryPerElementPackedOrNot(t *testing.T) {
+	defer func(kept int) { maxAnswerEntries = kept }(maxAnswerEntries)
+	maxAnswerEntries = 1000
+	for elements, refused := range map[int]bool{maxAnswerEntries - 1: false, maxAnswerEntries: true} {
+		var unpacked, run []byte
+		for range elements {
+			unpacked = protowire.AppendVarint(protowire.AppendTag(unpacked, 1, protowire.VarintType), 300)
+			run = protowire.AppendVarint(run, 300)
+		}
+		packed := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), run)
+		for name, location := range map[string][]byte{"unpacked": unpacked, "packed": packed} {
+			var decoded descriptorpb.SourceCodeInfo
+			err := decodeBounded(protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), location),
+				&decoded)
+			if errors.Is(err, errAnswerExpands) != refused || (!refused && (err != nil ||
+				len(decoded.Location[0].Path) != elements)) {
+				t.Fatalf("%d %s int32s = %v, want refused = %v", elements, name, err, refused)
+			}
+		}
+	}
+	for kind, width := range map[protoreflect.Kind]int{
+		protoreflect.Fixed32Kind: 4, protoreflect.FloatKind: 4, protoreflect.Sfixed64Kind: 8, protoreflect.DoubleKind: 8,
+	} {
+		if got := packedElements(kind, make([]byte, 40)); got != 40/width {
+			t.Fatalf("40 packed bytes of %s = %d elements, want %d", kind, got, 40/width)
+		}
 	}
 }

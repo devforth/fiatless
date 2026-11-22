@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
 
@@ -63,8 +64,9 @@ func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 		SELECT id::text FROM evm_sweep_leg_executions WHERE blockchain_id = ? AND status = 'reconciliation_required'
 	`, fixture.blockchainID)
 
-	// At the horizon's own height nothing may end the leg, neither the exit nor a direct write.
-	fixture.advanceChain(t, horizon)
+	// Up to the deepest rewind past the block after the horizon nothing may end the leg, neither the exit nor a direct
+	// write: the scanner may still replace that block (version 154).
+	fixture.advanceChain(t, horizon+solanaruntime.MaxReorgDepthCeiling)
 	if err := fixture.worker.TerminaliseExpired(ctx); err != nil {
 		t.Fatalf("the exit before the horizon: %v", err)
 	}
@@ -77,7 +79,7 @@ func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 		UPDATE evm_sweep_leg_executions SET status = 'expired_unsent', updated_at = clock_timestamp() WHERE id = ?
 	`, executionID).Error, "55000", "horizon")
 
-	fixture.advanceChain(t, horizon+1)
+	fixture.advanceChain(t, horizon+1+solanaruntime.MaxReorgDepthCeiling)
 
 	if err := fixture.worker.TerminaliseExpired(ctx); err != nil {
 		t.Fatalf("terminalise the refused Solana consolidation: %v", err)

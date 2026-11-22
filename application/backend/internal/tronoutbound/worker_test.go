@@ -20,7 +20,7 @@ func workerConfig() WorkerConfig {
 		Owner: "tron-worker", NetworkIDs: []uuid.UUID{uuid.New()},
 		LeaseDuration: 2 * time.Minute, ExpirationWindow: time.Minute,
 		MaximumFeeSun: big.NewInt(1_100_000), FeeLimitSun: 700_000,
-		RetryDelay: time.Second, ProviderID: "tron-node",
+		RetryDelay: time.Second, ProviderID: "tron-node", Absence: agreeingTronscan{},
 	}
 }
 
@@ -82,6 +82,7 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	}{
 		{"no owner", func(c *WorkerConfig) { c.Owner = "" }},
 		{"no provider", func(c *WorkerConfig) { c.ProviderID = "" }},
+		{"no second source for an expired payout's absence", func(c *WorkerConfig) { c.Absence = nil }},
 		{"no networks", func(c *WorkerConfig) { c.NetworkIDs = nil }},
 		{"no lease", func(c *WorkerConfig) { c.LeaseDuration = 0 }},
 		{"no expiration window", func(c *WorkerConfig) { c.ExpirationWindow = 0 }},

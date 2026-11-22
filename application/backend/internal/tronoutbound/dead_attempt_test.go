@@ -85,6 +85,7 @@ func (f adoptionFixture) shortWindowWorker(t *testing.T, store *Store, node Node
 	worker, err := NewWorker(store, node, f.signer, WorkerConfig{
 		Owner: owner, NetworkIDs: f.networks(), LeaseDuration: 3 * time.Second, ExpirationWindow: 2 * time.Second,
 		MaximumFeeSun: big.NewInt(treasuryMaximumFeeSun), FeeLimitSun: treasuryFeeLimitSun, ProviderID: "tron-node",
+		Absence: agreeingTronscan{},
 	})
 	if err != nil {
 		t.Fatalf("build the worker: %v", err)

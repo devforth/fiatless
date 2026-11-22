@@ -20,6 +20,7 @@ import (
 )
 
 type Node interface {
+	// Only its height is read: the reference block is the scanner's (ScannedReference).
 	NowBlock(context.Context) (*api.BlockExtention, error)
 	// An unknown outcome is an error, never a rejection.
 	BroadcastRaw(ctx context.Context, wire []byte) (accepted bool, reference string, err error)
@@ -42,6 +43,8 @@ type WorkerConfig struct {
 	FeeLimitSun      int64
 	RetryDelay       time.Duration
 	ProviderID       string
+	// Asked before an expired payout is signed again or failed: the node alone may hide a landing.
+	Absence AbsenceWitness
 }
 
 type Worker struct {
@@ -68,7 +71,7 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	}
 	config.Owner = strings.TrimSpace(config.Owner)
 	config.ProviderID = strings.TrimSpace(config.ProviderID)
-	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" ||
+	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" || config.Absence == nil ||
 		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
 		config.RetryDelay < 0 || config.FeeLimitSun < 0 ||
 		config.MaximumFeeSun == nil || config.MaximumFeeSun.Sign() <= 0 {
@@ -138,10 +141,19 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 			fmt.Errorf("read Tron reference block: %w", err),
 			w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
 	}
-	reference, err := ReferenceBlockOf(block)
+	head, err := ReferenceBlockOf(block)
 	if err != nil {
 		return errors.Join(err,
 			w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
+	}
+	reference, err := ScannedReference(ctx, w.store.db, execution.Lease.BlockchainID, head.Number)
+	if errors.Is(err, ErrReferenceUnscanned) {
+		applog.L().Info("a payout waits for the scanner's next block to sign under", "lane", "tron",
+			"network_id", execution.Lease.BlockchainID, "node_head", head.Number, "reason", err)
+		return w.deferClaim(ctx, execution.Lease, "reference_block_unavailable")
+	}
+	if err != nil {
+		return errors.Join(err, w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
 	}
 
 	request := SigningRequest{
@@ -357,7 +369,7 @@ func (w *Worker) recoverSigned(ctx context.Context) error {
 		return err
 	}
 	_, err := w.store.RecoverNext(
-		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay)
+		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay, w.config.Absence)
 	if errors.Is(err, ErrStillLive) {
 		return nil
 	}

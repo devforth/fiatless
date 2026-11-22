@@ -116,7 +116,7 @@ func (f adoptionFixture) treasuryWorkerAs(t *testing.T, store *Store, node Node,
 		Owner: owner, NetworkIDs: f.networks(),
 		LeaseDuration: 2 * time.Minute, ExpirationWindow: time.Minute,
 		MaximumFeeSun: big.NewInt(treasuryMaximumFeeSun), FeeLimitSun: treasuryFeeLimitSun,
-		RetryDelay: 0, ProviderID: "tron-node",
+		RetryDelay: 0, ProviderID: "tron-node", Absence: agreeingTronscan{},
 	})
 	if err != nil {
 		t.Fatalf("build the treasury worker: %v", err)

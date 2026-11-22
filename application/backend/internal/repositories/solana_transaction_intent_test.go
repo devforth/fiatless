@@ -155,7 +155,8 @@ func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
 	}
 }
 
-// Past last_valid_block_height the old tx can never land, so re-signing is safe.
+// Past last_valid_block_height, and the 32 blocks the scanner may rewind above the block after it, the old tx can
+// never land, so re-signing is safe (version 154).
 func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
 	f := seedSolanaIntentFixture(t)
 	if err := f.sign(t, solanaIntent{
@@ -164,7 +165,7 @@ func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
 		t.Fatalf("first signing: %v", err)
 	}
 	if err := f.sign(t, solanaIntent{
-		blockhash: solanaDestination, signedAtHeight: 100_101, lastValid: 100_200, seed: 2,
+		blockhash: solanaDestination, signedAtHeight: 100_101 + 32, lastValid: 100_200, seed: 2,
 	}); err != nil {
 		t.Fatalf("re-signing after the blockhash aged out must be allowed: %v", err)
 	}

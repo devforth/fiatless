@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,19 @@ const ContractUnreadable = "tron_contract_unreadable"
 
 // The scanner's named wait on a node that answers a block past the client's receive limit.
 const NodeResponseTooLarge = "tron_node_response_too_large"
+
+// The scanner's named waits on lists the block's header does not carry (TRON-39); only txTrieRoot binds them, and
+// its merkle root is not recomputed here.
+const (
+	// An info for a transaction the block does not list: the body may have lost a landed transaction.
+	NodeInfoUnlisted = "tron_node_info_unlisted"
+	// [] under a non-zero txTrieRoot, or transactions under the zero one an empty block carries.
+	NodeListUnrooted = "tron_node_list_unrooted"
+	// A listed transaction with no info at the head: java-tron keeps infos only under storage.transHistory.switch.
+	NodeInfosUnkept = "tron_node_infos_unkept"
+)
+
+var errInfoMissing = errors.New("has no transaction info")
 
 func namedIfTooLarge(err error) error {
 	if !grpcclient.ResponseTooLarge(err) && !errors.Is(err, javaproto.ErrBodyTooLarge) {
@@ -114,6 +128,24 @@ func (s *RPCSource) Block(
 	ctx context.Context,
 	position uint64,
 ) (scan.BlockEnvelope[Observation], error) {
+	return s.block(ctx, position, true)
+}
+
+// The history lane's reads: a missing info there may be an old block the node applied with no infos kept, which its
+// settings today cannot change, so it is not named as them; the read still refuses it.
+func (s *RPCSource) History() HistoryBlocks { return HistoryBlocks{source: s} }
+
+type HistoryBlocks struct{ source *RPCSource }
+
+func (h HistoryBlocks) Block(ctx context.Context, position uint64) (scan.BlockEnvelope[Observation], error) {
+	return h.source.block(ctx, position, false)
+}
+
+func (s *RPCSource) block(
+	ctx context.Context,
+	position uint64,
+	head bool,
+) (scan.BlockEnvelope[Observation], error) {
 	block, err := s.blockAt(ctx, position)
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, err
@@ -122,11 +154,23 @@ func (s *RPCSource) Block(
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, err
 	}
+	// java-tron roots an empty block at zero (BlockCapsule.calcMerkleRoot): any other pairing is not its block.
+	rooted := slices.ContainsFunc(block.BlockHeader.RawData.TxTrieRoot, func(b byte) bool { return b != 0 })
+	if rooted != (len(block.Transactions) > 0) {
+		return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeListUnrooted, Err: fmt.Errorf(
+			"Tron block %d %s lists %d transactions under txTrieRoot %x: the node or a proxy in front of it answered a "+
+				"body its header does not carry; point TRON_NODE_ADDRESS at another node",
+			header.Position, header.Hash, len(block.Transactions), block.BlockHeader.RawData.TxTrieRoot)}
+	}
 
 	infos, err := s.rpc.GetTransactionInfoByBlockNum(ctx, int64(position))
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(fmt.Errorf(
 			"read Tron transaction info for block %d: %w", position, err))
+	}
+	listed := make(map[string]struct{}, len(block.Transactions))
+	for _, transaction := range block.Transactions {
+		listed[hex.EncodeToString(transaction.GetTxid())] = struct{}{}
 	}
 	byTxID := make(map[string]*core.TransactionInfo, len(infos))
 	for _, info := range infos {
@@ -134,7 +178,15 @@ func (s *RPCSource) Block(
 			return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
 				"Tron block %d returned a transaction info without an id", position)
 		}
-		byTxID[hex.EncodeToString(info.Id)] = info
+		id := hex.EncodeToString(info.Id)
+		// One way only: java-tron leaves out an info it never stored, never lists one of another block.
+		if _, ok := listed[id]; !ok {
+			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeInfoUnlisted, Err: fmt.Errorf(
+				"Tron block %d %s has an info for transaction %s it does not list: the node or a proxy in front of it "+
+					"may have left a landed transaction out of the block; point TRON_NODE_ADDRESS at another node",
+				header.Position, header.Hash, id)}
+		}
+		byTxID[id] = info
 	}
 
 	envelope := scan.BlockEnvelope[Observation]{
@@ -148,6 +200,11 @@ func (s *RPCSource) Block(
 				"Tron block %d has an unreasonable transaction count", position)
 		}
 		observation, include, err := observationOf(header, uint64(index), transaction, byTxID)
+		if head && errors.Is(err, errInfoMissing) {
+			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeInfosUnkept, Err: fmt.Errorf(
+				"%w: java-tron keeps transaction infos only with storage.transHistory.switch on; turn it on, or point "+
+					"TRON_NODE_ADDRESS at a node that keeps them", err)}
+		}
 		if errors.Is(err, javaproto.ErrRefused) {
 			// Passed only while still unreadable, and only in the block the operator's proof named.
 			if s.passUnreadable[hex.EncodeToString(transaction.GetTxid())] == header.Hash {
@@ -246,7 +303,7 @@ func observationOf(
 	info, ok := infos[txID]
 	if !ok {
 		return Observation{}, false, fmt.Errorf(
-			"Tron block %d transaction %s has no transaction info", header.Position, txID)
+			"Tron block %d transaction %s %w", header.Position, txID, errInfoMissing)
 	}
 
 	contract := transaction.Transaction.RawData.Contract[0]

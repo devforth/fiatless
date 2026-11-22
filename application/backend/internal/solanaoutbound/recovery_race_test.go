@@ -99,7 +99,7 @@ func (f *fixture) reSignDuringRecovery(t *testing.T, execution *Execution) (Prep
 	f.awaitRecovery(t, recovered)
 	// B: a fresh blockhash, includable until height 100_250.
 	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(100_101, 100_250))
+		context.Background(), execution.Lease, f.signer, f.request(pastExpiry, 100_250))
 	release()
 	if err != nil {
 		t.Fatalf("sign B: %v", err)
@@ -249,7 +249,7 @@ func TestBackToBackRecoveriesNeverReleaseAReSignInFlight(t *testing.T) {
 					}
 				}()
 			}
-			_, prepareErr := f.store.PrepareSignedTransaction(ctx, execution.Lease, signer, f.request(100_101, 100_250))
+			_, prepareErr := f.store.PrepareSignedTransaction(ctx, execution.Lease, signer, f.request(pastExpiry, 100_250))
 			time.Sleep(10 * time.Millisecond)
 			close(stop)
 			replicas.Wait()

@@ -370,7 +370,7 @@ func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 		}
 		restoreChain := waitForTronExpiration(t, fixture.db, fixture.blockchainID, prepared.Expiration)
 		if _, err := fixture.store.RecoverNext(context.Background(), "tron-recovery",
-			[]uuid.UUID{fixture.blockchainID}, 0); err != nil {
+			[]uuid.UUID{fixture.blockchainID}, 0, agreeingTronscan{}); err != nil {
 			t.Fatalf("recover the expired Tron attempt: %v", err)
 		}
 		restoreChain()
@@ -1374,3 +1374,8 @@ func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 			postgresError.Code, postgresError.Message, code, message)
 	}
 }
+
+// Tronscan agreeing with the node: this lane's reorg is the subject, not the absence's second source.
+type agreeingTronscan struct{}
+
+func (agreeingTronscan) ConfirmAbsent(context.Context, int64, []string) error { return nil }

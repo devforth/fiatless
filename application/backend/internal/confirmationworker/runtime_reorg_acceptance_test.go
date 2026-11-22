@@ -276,6 +276,8 @@ func (n *tronForkNode) forkedBlock(number int64) *api.BlockExtention {
 	}
 	if n.reappearance != nil && uint64(number) == n.reappearAt {
 		block.Transactions = []*api.TransactionExtention{n.reappearance}
+		// Rooted, as java-tron roots a listed block: the scanner refuses transactions under the zero root.
+		block.BlockHeader.RawData.TxTrieRoot = bytes.Repeat([]byte{0x7e}, 32)
 	}
 	return block
 }

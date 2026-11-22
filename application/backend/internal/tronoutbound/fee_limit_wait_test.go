@@ -205,7 +205,7 @@ func TestATronTokenPayoutLeavesItsHoldTodaysBandwidth(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				worker, err := NewWorker(store, node, f.signer, config.WorkerConfig(f.blockchainID))
+				worker, err := NewWorker(store, node, f.signer, witnessed(config.WorkerConfig(f.blockchainID)))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/models"
 	"fiatless/internal/tasks"
@@ -37,7 +38,7 @@ var provenExpiries = []struct {
 		f.sendAmbiguously(t)
 		f.advanceChain(t, uint64(f.scalar(t, `
 			SELECT last_valid_block_height FROM solana_sweep_transaction_intents WHERE blockchain_id = ?`,
-			f.blockchainID))+1)
+			f.blockchainID))+1+solanaruntime.MaxReorgDepthCeiling)
 		return provenExpiry{f.core(), SolanaProfile.CheckpointStream, f.laneTasks()}
 	}},
 	{"xrpl", func(t *testing.T) provenExpiry {

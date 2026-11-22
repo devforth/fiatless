@@ -110,7 +110,7 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 			return VerifyGenesis(ctx, rpc, network.Reference)
 		},
 		LoadAssets: func(ctx context.Context) (chainruntime.Assets[tron.Observation], error) {
-			return loadAssets(ctx, db, source, network, config)
+			return loadAssets(ctx, db, source.History(), network, config)
 		},
 	}, chainruntime.Network{
 		BlockchainID: network.BlockchainID, Reference: network.Reference,

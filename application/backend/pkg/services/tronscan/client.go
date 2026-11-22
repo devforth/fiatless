@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/pkg/chainhash"
 	"fiatless/pkg/httpclient"
 )
 
@@ -147,6 +148,8 @@ type TRC20Page struct {
 
 // startTS and endTS are milliseconds (0 means unbounded); start is the page offset.
 func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract string, startTS, endTS int64, start, limit int) (TRC20Page, error) {
+	// A history read: a payout's lookup on the same limiter goes first.
+	ctx = httpclient.WithBackgroundPriority(ctx)
 	q := url.Values{
 		"relatedAddress":   {address},
 		"contract_address": {contract},
@@ -245,6 +248,8 @@ type TransactionPage struct {
 
 // Every contract type (TRC-10 and freezes too); extra blocks are safe, importBlocks keeps only the wallet's transactions.
 func (c *Client) ListTransactions(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TransactionPage, error) {
+	// A history read: a payout's lookup on the same limiter goes first.
+	ctx = httpclient.WithBackgroundPriority(ctx)
 	q := url.Values{
 		"address": {address},
 		"start":   {strconv.Itoa(start)},
@@ -278,6 +283,31 @@ func (c *Client) ListTransactions(ctx context.Context, address string, startTS, 
 }
 
 const transactionsPath = "/api/transaction"
+
+const transactionInfoPath = "/api/transaction-info"
+
+// TransactionKnown asks for one transaction by id. Tronscan answers {} for an id it does not hold and for a held id
+// spelled in upper case, so the id is asked in Tron's spelling; an answer that is neither {} nor that transaction is
+// no answer.
+func (c *Client) TransactionKnown(ctx context.Context, txID string) (bool, error) {
+	id, err := chainhash.Transaction(chainhash.Tron, txID)
+	if err != nil {
+		return false, fmt.Errorf("tronscan %s: %w", transactionInfoPath, err)
+	}
+	var answer map[string]json.RawMessage
+	if err := c.get(ctx, transactionInfoPath, url.Values{"hash": {id}}, &answer); err != nil {
+		return false, err
+	}
+	// Not nil: a null body is no answer.
+	if answer != nil && len(answer) == 0 {
+		return false, nil
+	}
+	var hash string
+	if raw, named := answer["hash"]; !named || json.Unmarshal(raw, &hash) != nil || !strings.EqualFold(hash, id) {
+		return false, fmt.Errorf("tronscan %s: the answer names no transaction %s", transactionInfoPath, id)
+	}
+	return true, nil
+}
 
 // LatestBlock is the newest block Tronscan has indexed.
 func (c *Client) LatestBlock(ctx context.Context) (int64, error) {
@@ -335,6 +365,8 @@ type TRXPage struct {
 }
 
 func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TRXPage, error) {
+	// A history read: a payout's lookup on the same limiter goes first.
+	ctx = httpclient.WithBackgroundPriority(ctx)
 	q := url.Values{
 		"address":   {address},
 		"start":     {strconv.Itoa(start)},

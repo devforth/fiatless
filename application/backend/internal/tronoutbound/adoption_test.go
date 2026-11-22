@@ -158,17 +158,17 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, 'tron-block-1', 'tron-block-0', now(),
-			'canonical', 'finalized', now(), now())`, blockID, blockchainID)
+		) VALUES (?, ?, 1, ?, ?, now(),
+			'canonical', 'finalized', now(), now())`, blockID, blockchainID, tronBlockID(1), tronBlockID(0))
 	mustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id,
 			last_block_hash, allowlist_revision, version, observed_position,
 			observed_hash, node_heads_observed_at, last_successful_scan_at,
 			scanner_stale, scanner_lag, created_at, updated_at
-		) VALUES (?, ?, 'live:tron:canonical:v1', 2, ?, 'tron-block-1', 1, 1, 1,
-			'tron-block-1', now(), now(), false, 0, now(), now())`,
-		uuid.New(), blockchainID, blockID)
+		) VALUES (?, ?, 'live:tron:canonical:v1', 2, ?, ?, 1, 1, 1,
+			?, now(), now(), false, 0, now(), now())`,
+		uuid.New(), blockchainID, blockID, tronBlockID(1), tronBlockID(1))
 
 	store, err := NewStore(db)
 	if err != nil {
@@ -178,6 +178,11 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 		db: db, store: store, signer: signer, blockchainID: blockchainID,
 		assetID: assetID, withdrawalID: withdrawalID,
 	}
+}
+
+// A block id as the scanner stores it: bare hex, the height in its first eight bytes.
+func tronBlockID(position int64) string {
+	return fmt.Sprintf("%016x", position) + strings.Repeat("b1", 24)
 }
 
 func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
@@ -252,7 +257,7 @@ func (f adoptionFixture) workerWith(t *testing.T, node Node) *Worker {
 		Owner: "tron-recovery", NetworkIDs: f.networks(),
 		LeaseDuration: 2 * time.Minute, ExpirationWindow: time.Minute,
 		MaximumFeeSun: big.NewInt(1_100_000), RetryDelay: 0,
-		ProviderID: "tron-node",
+		ProviderID: "tron-node", Absence: agreeingTronscan{},
 	})
 	if err != nil {
 		t.Fatalf("build the recovery worker: %v", err)
@@ -276,9 +281,9 @@ func (f adoptionFixture) seedDetectedTransaction(t *testing.T, txHash string) {
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, 'detected', ?, 1, 'tron-block-1', ?, 1, 'count',
+		) VALUES (?, ?, ?, 'detected', ?, 1, ?, ?, 1, 'count',
 			20, 0, 20, 0, now(), false, now(), now())`,
-		uuid.New(), f.blockchainID, txHash, blockID, f.confirmationPolicyID(t))
+		uuid.New(), f.blockchainID, txHash, blockID, tronBlockID(1), f.confirmationPolicyID(t))
 }
 
 func (f adoptionFixture) confirmationPolicyID(t *testing.T) uuid.UUID {
@@ -404,8 +409,7 @@ func (f adoptionFixture) ingestBlockAt(t *testing.T, blockTime time.Time) {
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'finalized', now(), now())`,
-		uuid.New(), f.blockchainID, position, fmt.Sprintf("tron-block-%d", position),
-		fmt.Sprintf("tron-block-%d", position-1), blockTime)
+		uuid.New(), f.blockchainID, position, tronBlockID(position), tronBlockID(position-1), blockTime)
 	testutil.MoveCheckpoint(t, f.db, f.blockchainID, "live:tron:canonical:v1", position)
 }
 

@@ -79,9 +79,14 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 				return nil, normalizeExecutionError(err)
 			}
 		}
-		reference, err = network.node.ReferenceBlockAtHead(ctx)
+		head, err := network.node.ReferenceBlockAtHead(ctx)
 		if err != nil {
 			return nil, normalizeExecutionError(err)
+		}
+		// The scanner's newest block, never the node's head: back-pressure until it holds one.
+		reference, err = tronoutbound.ScannedReference(ctx, s.db, lease.BlockchainID, head.Number)
+		if err != nil {
+			return nil, normalizeExecutionError(fmt.Errorf("%w: %w", ErrCheckpointUnavailable, err))
 		}
 	}
 

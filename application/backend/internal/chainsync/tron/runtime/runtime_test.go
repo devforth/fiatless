@@ -74,10 +74,15 @@ func addressBytes(seed byte) []byte {
 }
 
 func block(number int64, id, parent byte, txs ...*api.TransactionExtention) *api.BlockExtention {
+	// Any non-zero bytes root a listed block: the scanner refuses transactions under an empty block's zero root.
+	var root []byte
+	if len(txs) > 0 {
+		root = hash(0x7e)
+	}
 	return &api.BlockExtention{
 		Blockid: hash(id),
 		BlockHeader: &core.BlockHeader{RawData: &core.BlockHeaderRaw{
-			Number: number, ParentHash: hash(parent),
+			Number: number, ParentHash: hash(parent), TxTrieRoot: root,
 			Timestamp: time.Now().UTC().Add(-time.Minute).UnixMilli(),
 		}},
 		Transactions: txs,

@@ -1,6 +1,7 @@
 package tron
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -65,12 +66,20 @@ func testBlock(number int64, id, parent byte, transactions ...*api.TransactionEx
 		Blockid: rawHash(id),
 		BlockHeader: &core.BlockHeader{
 			RawData: &core.BlockHeaderRaw{
-				Number: number, ParentHash: rawHash(parent),
+				Number: number, ParentHash: rawHash(parent), TxTrieRoot: trieRoot(transactions),
 				Timestamp: time.Date(2026, 7, 26, 0, 0, 0, 0, time.UTC).UnixMilli(),
 			},
 		},
 		Transactions: transactions,
 	}
+}
+
+// Zero for an empty block, as java-tron roots one; any other bytes for a listed one (the root is not recomputed).
+func trieRoot(transactions []*api.TransactionExtention) []byte {
+	if len(transactions) == 0 {
+		return make([]byte, 32)
+	}
+	return bytes.Repeat([]byte{0x7e}, 32)
 }
 
 func transferTransaction(t *testing.T, txID byte, from, to byte, amount int64) *api.TransactionExtention {

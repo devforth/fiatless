@@ -88,6 +88,7 @@ type tronChain struct {
 	custody          *treasuryreaders.Tron
 	// The custody reader's solidity node, which the deposit reconciliation reads through too.
 	solidity *treasuryreaders.TronSolidity
+	tronscan *tronscan.Client
 
 	sweepAssetKeys []string
 
@@ -333,6 +334,7 @@ func (c *tronChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
+	planning = planning.WithFeeLimit(c.cfg.Outbound.FeeLimitSun)
 
 	store, err := evmsweep.NewStore(c.deps.DB, policies)
 	if err != nil {
@@ -382,9 +384,21 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 	if err != nil {
 		return nil, err
 	}
+	config := c.cfg.Outbound.WorkerConfig(networkID)
+	// Owner, round 31: an expired payout is signed again only once Tronscan also shows its send absent.
+	if config.Absence, err = tronoutbound.NewTronscanWitness(c.tronscanClient(), c.canonicalReference()); err != nil {
+		return nil, err
+	}
 	return tronoutbound.NewWorker(
-		store, tronOutboundNode{tronoutbound.NewNodeRPC(c.grpcClient), treasury}, signer,
-		c.cfg.Outbound.WorkerConfig(networkID))
+		store, tronOutboundNode{tronoutbound.NewNodeRPC(c.grpcClient), treasury}, signer, config)
+}
+
+// One client, so a payout's lookups and the history reads share one rate limiter and the payout's go first.
+func (c *tronChain) tronscanClient() *tronscan.Client {
+	if c.tronscan == nil {
+		c.tronscan = tronscan.NewClient(c.tronscanBaseURL(), c.cfg.TronscanAPIKey, c.cfg.TronscanRPS, nil)
+	}
+	return c.tronscan
 }
 
 // Sends through the outbound node, reads the treasury through the sweep lane's read-only one.
@@ -539,13 +553,13 @@ func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 	}, nil
 }
 
-// Its own client, so no other lane shares its rate limiter. The gap says why history was left out.
+// The gap says why history was left out.
 func (c *tronChain) historyDiscovery(ctx context.Context) (historytron.Discovery, string) {
 	base := c.tronscanBaseURL()
 	if strings.TrimSpace(base) == "" {
 		return nil, ""
 	}
-	client := tronscan.NewClient(base, c.cfg.TronscanAPIKey, c.cfg.TronscanRPS, nil)
+	client := c.tronscanClient()
 	var host string
 	if parsed, err := url.Parse(strings.TrimSpace(base)); err == nil {
 		host = parsed.Hostname()
@@ -831,8 +845,8 @@ func publicEndpoint(address string) bool {
 	if host == "" {
 		return true
 	}
-	if strings.EqualFold(host, "localhost") ||
-		strings.HasSuffix(strings.ToLower(host), ".localhost") {
+	// The name alone: a resolver may send any other name, node.localhost included, off the host.
+	if strings.EqualFold(host, "localhost") {
 		return false
 	}
 	parsed, err := netip.ParseAddr(host)

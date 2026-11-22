@@ -35,7 +35,7 @@ func (f adoptionFixture) recordCustody(t *testing.T, token trc20Payout) {
 	t.Helper()
 	for asset, balance := range map[uuid.UUID]string{f.assetID: "50", token.assetID: "500"} {
 		if err := treasurycustody.Record(context.Background(), f.db, treasurycustody.Reading{
-			BlockchainID: f.blockchainID, ChainAssetID: asset, Position: 1, BlockHash: "tron-block-1",
+			BlockchainID: f.blockchainID, ChainAssetID: asset, Position: 1, BlockHash: tronBlockID(1),
 			Source: treasurycustody.SourceNode, TreasuryBalance: balance,
 		}); err != nil {
 			t.Fatalf("record custody: %v", err)
@@ -52,7 +52,8 @@ func (f adoptionFixture) payable(t *testing.T, assetID uuid.UUID) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		worker, err := NewWorker(store, &treasuryNode{}, f.signer, shippedTaskConfig(t).WorkerConfig(f.blockchainID))
+		worker, err := NewWorker(store, &treasuryNode{}, f.signer,
+			witnessed(shippedTaskConfig(t).WorkerConfig(f.blockchainID)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +80,7 @@ func (f adoptionFixture) shippedWorker(t *testing.T, node *treasuryNode, run fun
 		if err != nil {
 			t.Fatal(err)
 		}
-		worker, err := NewWorker(store, node, f.signer, shippedTaskConfig(t).WorkerConfig(f.blockchainID))
+		worker, err := NewWorker(store, node, f.signer, witnessed(shippedTaskConfig(t).WorkerConfig(f.blockchainID)))
 		if err != nil {
 			t.Fatal(err)
 		}

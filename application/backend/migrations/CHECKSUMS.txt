@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 153 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 154 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 154.
+# NEXT repair starts at version 155.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -199,6 +199,8 @@ de683798cc43ed4f814f3992b8fac0c2671a513b4db8c569bc526cdb83c29e71  152_an_xrpl_tr
 8ea797aa1aa954743c092e3d34c2ebe633c8dba40bed150c768fa662cf8479ca  152_an_xrpl_transfer_pays_a_payout_only_with_its_destination_tag.up.sql
 9b943079ed5cfefb9853bf39783b3e93f6391477dd35dd0c6844fc4f4ad1b160  153_xrpl_hashes_take_rippleds_spelling.down.sql
 00f7316d246090f94ebf2193f085387d42d2e9a26908777d746ba2ae3fbb142d  153_xrpl_hashes_take_rippleds_spelling.up.sql
+948c82f3f8b763d04417fdf07a18c489cf4060746dec2aefb50e785c960a287b  154_a_solana_send_is_signed_again_or_ended_only_below_the_deepest_rewind.down.sql
+b50f7a1260e5e0496934d150f636f8a0d3e7b178667edb2b202200d9fafb80c1  154_a_solana_send_is_signed_again_or_ended_only_below_the_deepest_rewind.up.sql
 9247a10efa50613b7c54350989acf7528938615ccc8deaccb3f56acfc11ed631  15_wallet_balances_carry_their_coin_code.down.sql
 bd7a6dc789ffd68d92ea3c2d993ac0b675f89ea246a924b96be3eb50a7c2d08e  15_wallet_balances_carry_their_coin_code.up.sql
 b78f9387c5757e0cae6416a91bc197ad073dc9456c10f3ed73e952d3c4b45efd  16_assets_drop_the_unread_yahoo_ticker.down.sql

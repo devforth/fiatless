@@ -109,15 +109,17 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 		t.Fatalf("testnet plaintext was refused: %v", err)
 	}
 	for _, local := range []string{
-		"127.0.0.1:50051", "localhost:50051", "10.0.3.9:50051",
+		"127.0.0.1:50051", "127.0.0.2:50051", "localhost:50051", "LOCALHOST:50051", "10.0.3.9:50051",
 		"192.168.1.20:50051", "[::1]:50051",
 	} {
 		if err := tronTransportGate(config.ModeMainnet, "TRON_NODE_ADDRESS", local, false, ""); err != nil {
 			t.Fatalf("a local mainnet node at %s was refused: %v", local, err)
 		}
 	}
+	// A name is resolved elsewhere: only the literal localhost stays on the host.
 	for _, remote := range []string{
 		"tron-node.internal:50051", "203.0.113.7:50051", "grpc.example.test:50051",
+		"node.localhost:50051", "LOCALHOST.:50051",
 	} {
 		if err := tronTransportGate(
 			config.ModeMainnet, "TRON_NODE_ADDRESS", remote, false, "",
@@ -139,7 +141,7 @@ func TestMainnetTronscanMustBeHTTPSUnlessLocal(t *testing.T) {
 	}
 	for _, refused := range []string{
 		"http://apilist.tronscanapi.com", "http://203.0.113.7:9000", "http://tronscan.internal",
-		"apilist.tronscanapi.com", "ftp://127.0.0.1/", "https://",
+		"http://node.localhost:9000", "apilist.tronscanapi.com", "ftp://127.0.0.1/", "https://",
 		// The one rule for every node, index and explorer URL: no key in a query over plain http.
 		"http://10.0.3.9/?apikey=query-secret",
 	} {

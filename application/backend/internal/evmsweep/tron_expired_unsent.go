@@ -381,7 +381,8 @@ func expiredUnsentCandidates() string {
 		       )
 		       OR (
 		           -- Proof four, Solana: the newest canonical block the scanner
-		           -- committed is past lastValidBlockHeight. A HEIGHT, read from the
+		           -- committed is past lastValidBlockHeight by the 32 blocks it may
+		           -- rewind (version 154). A HEIGHT, read from the
 		           -- block row's metadata (the Solana source records it): slots skip
 		           -- and heights do not, so no checkpoint position can stand in.
 		           solana_sidecar.last_valid_block_height IS NOT NULL
@@ -404,7 +405,7 @@ func expiredUnsentCandidates() string {
 		                  AND (block.metadata->>'block_height') IS NOT NULL
 		                ORDER BY block.position DESC
 		                LIMIT 1
-		           ) > solana_sidecar.last_valid_block_height
+		           ) > solana_sidecar.last_valid_block_height + 32
 		       )
 		   )`
 }
