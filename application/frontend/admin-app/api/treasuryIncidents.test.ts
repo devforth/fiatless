@@ -196,7 +196,7 @@ test("an acknowledgement the audit trail cannot record, or cannot attribute, is 
   const refused = harness(opened, { ok: false, error: "audit_events is full" });
   const reply = await refused.call(ACK, acknowledging("seen"));
   assert.equal(reply.status, 503);
-  assert.match(reply.body.error, /audit_events is full/);
+  assert.match(reply.body.error, /^This change could not be recorded/);
   assert.deepEqual(refused.order, ["audit"]);
 
   const nameless = harness(opened);

@@ -99,6 +99,27 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "The network's node would refuse this payout, so it was never signed and paid no fee. The server log names the node's answer (\"the node refuses a payout\"); its payouts fail until a payout's dry run passes.",
     broadcast: false,
   },
+  // The XRPL node's dry run refused these for the destination (xrploutbound/runner.go destinationRefusals).
+  destination_account_below_reserve: {
+    reason: "Too small to open the account · funds untouched",
+    why: "The destination account does not exist yet, and a payment that opens it must carry at least the network's base reserve, so it was never signed and paid no fee. Send at least the reserve, or ask the recipient to open the account first.",
+    broadcast: false,
+  },
+  destination_account_not_found: {
+    reason: "No such destination account · funds untouched",
+    why: "The destination account does not exist, and only an XRP payment of at least the network's base reserve opens one, so it was never signed and paid no fee. Check the address with the recipient.",
+    broadcast: false,
+  },
+  destination_tag_required: {
+    reason: "Destination needs a tag · funds untouched",
+    why: "The destination account takes only payments that carry a destination tag, so it was never signed and paid no fee. Ask the recipient for its tag and request the payout again with it.",
+    broadcast: false,
+  },
+  destination_refuses_the_sender: {
+    reason: "Recipient refuses the treasury · funds untouched",
+    why: "The destination account takes payments only from senders it has authorized, and the treasury is not one, so it was never signed and paid no fee. Ask the recipient to authorize the treasury, then request the payout again.",
+    broadcast: false,
+  },
 };
 
 export const PAYOUT_FAILURE_CODES = Object.keys(FAILURES);
@@ -134,6 +155,8 @@ const NODE_WAIT = {
   reason: "Waiting for the node",
   why: `The network's node did not answer what this payout needs. ${REFUNDED} It goes out once the node answers (${QUEUE_RUNBOOK}).`,
 };
+const SCANNED_BLOCK = "Waiting for the scanner's next block";
+const SCANNER_RUNBOOK = "ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md";
 
 // Codes the payout lanes stamp on a queued payout that waits rather than fails; the merchant API reads the refunded
 // ones as network_unavailable (repositories/external_api.go networkBackPressureCodes).
@@ -148,14 +171,21 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   rpc_estimate_failed: { reason: "Waiting for the node", why: `The node did not answer this payout's fee estimate, or priced it past the fee ceiling. ${REFUNDED} It goes out once the node answers and the price fits (${QUEUE_RUNBOOK}).` },
   canonical_checkpoint_unavailable: { reason: "Waiting for the scanner", why: `The network's scanner is too far behind for a payout to be signed safely. ${REFUNDED} It goes out once the scanner catches up (ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md).` },
   signing_interrupted: { reason: "Waiting to sign again", why: `A cycle ended before its signing finished. ${REFUNDED} It goes out once a cycle finishes; if every cycle ends so, the database answers slower than the lane (${QUEUE_RUNBOOK}).` },
-  reference_block_unavailable: NODE_WAIT,
-  blockhash_unavailable: NODE_WAIT,
+  // Both sign under a block the scanner has read, never the node's word alone.
+  reference_block_unavailable: { reason: SCANNED_BLOCK, why: `A Tron payout signs under the newest block the scanner has read, and it held none close enough to the node's head, or the node did not answer. ${REFUNDED} It goes out once both are ready (${SCANNER_RUNBOOK}).` },
+  blockhash_unavailable: { reason: SCANNED_BLOCK, why: `A Solana payout signs under a block the scanner has read, and the newest one is too old to sign under or was signed under already. ${REFUNDED} It goes out once the scanner reads the next block (${SCANNER_RUNBOOK}).` },
+  // Set aside with its holds and an operator case (xrploutbound/worker.go holdForOperator).
+  xrpl_sequence_used_unseen: { reason: "Set aside for an operator", why: "The treasury used this payout's XRPL sequence for a transaction the scanner never saw, so an earlier send of it may have landed. It keeps its holds and is not sent again until an operator finds the treasury's transaction at that sequence on an explorer and, if it is not this payout's, closes the payout's case with resolve-case (docs/runbooks/lane-backlog-alerts.md)." },
+  // Requeued after the node refused its send, the attempt spent; Bitcoin keeps the coins those bytes spend.
+  node_rejected: { reason: "Node refused its send · sending again", why: "The network's node refused the payout's signed transaction, and that attempt was spent. It is sent again after a pause, until its attempts run out. A Bitcoin payout keeps the coins it signed, since those bytes may still be mined." },
   destination_token_account_unknown: NODE_WAIT,
   trust_line_unavailable: NODE_WAIT,
   send_outcome_unknown: NODE_WAIT,
   node_not_ready: NODE_WAIT,
   validated_ledger_unchanged: NODE_WAIT,
 };
+
+export const PAYOUT_WAITING_CODES = Object.keys(WAITING);
 
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
   const status = text(record?.status);

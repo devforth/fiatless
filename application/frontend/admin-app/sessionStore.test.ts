@@ -412,7 +412,7 @@ test("each revoke is audited before it runs, and refused when the audit row cann
   live.state.auditFails = true;
   assert.deepEqual(await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk: target.pk }), {
     status: 503,
-    output: { error: "Could not record console audit evidence: audit trail unavailable" },
+    output: { error: "This change could not be recorded, so it was not made. Try again." },
   });
   assert.equal((await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: target.pk })).status, 503);
   assert.deepEqual(live.table.log, [

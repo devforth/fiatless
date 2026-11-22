@@ -1,8 +1,13 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { exactCommand, isFlag, isText, orNull } from "./command.js";
 import { CONSOLE_API_BASE, callFiatless, isUuid, proxyToFiatless, requireAction, testnetOnly } from "./fiatless.js";
 import { acknowledgementReason } from "./treasuryIncidents.js";
+
+// The backend's request types (routes/sweeps): what is audited is what it reads. The reason's own rule follows.
+const SESSION_FIELDS = { network_id: isText };
+const POLICY_FIELDS = { sweep_enabled: orNull(isFlag), minimum_sweep_amount: isText, retain_amount: isText, reason: () => true };
 
 const MAINNET_SWEEPING = "On mainnet, sweep policies are set on the server with fiatless set-sweep-policy and " +
   "fiatless remove-sweep-policy, and sweeping runs on its own.";
@@ -108,7 +113,12 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
     `${CONSOLE_API_BASE}/sweeps/sessions`,
     admin.express.authorize(
       requireAction("custom:sweeps.run", testnetOnly(MAINNET_SWEEPING, async (req, res) => {
-        const body = (request(req).body ?? {}) as Record<string, unknown>;
+        const command = exactCommand(request(req).body, SESSION_FIELDS);
+        if (!command.ok) {
+          res.status(400).json({ error: command.error });
+          return;
+        }
+        const body = command.value;
         if (!isUuid(body.network_id)) {
           res.status(400).json({ error: "Not a network id" });
           return;
@@ -118,7 +128,7 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
           res.status(503).json({ error: recorded.error });
           return;
         }
-        await proxyToFiatless(req, res, "/api/v1/sweeps/sessions", "POST");
+        await proxyToFiatless({ body }, res, "/api/v1/sweeps/sessions", "POST");
       })),
     ),
   );
@@ -132,13 +142,18 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
           res.status(400).json({ error: "Not a chain asset id" });
           return;
         }
+        const command = exactCommand(request(req).body, POLICY_FIELDS);
+        if (!command.ok) {
+          res.status(400).json({ error: command.error });
+          return;
+        }
         // The backend's own reason rule, first: the audit row and the backend then hold the same reason.
-        const reason = acknowledgementReason(request(req).body?.reason);
+        const reason = acknowledgementReason(command.value.reason);
         if (reason === null) {
           res.status(400).json({ error: "A reason is required: 1 to 200 printable characters" });
           return;
         }
-        const body = { ...(request(req).body ?? {}), reason } as Record<string, unknown>;
+        const body = { ...command.value, reason };
         const recorded = await guardWithAudit(
           auditEvents(),
           sweepPolicyAudit(req.adminUser, chainAssetId, body),

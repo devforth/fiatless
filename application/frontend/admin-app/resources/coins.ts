@@ -47,6 +47,10 @@ async function createCoinThroughBackend({
   // Mainnet's backend mounts no coin route: refused before the audit row.
   if (onMainnet()) return { ok: false, error: MAINNET_LISTING };
   const body = coinRequestFromRecord(record);
+  // The backend takes text instruments only: anything else would stay in the audit row it then refuses.
+  if (!Object.values(body.rate_sources).every((instrument) => typeof instrument === "string")) {
+    return { ok: false, error: "Each price source names its provider's instrument as text." };
+  }
 
   // Audit first (the service key cannot name a person), naming the code as the backend will normalise it.
   const code = body.code.trim().toLowerCase();

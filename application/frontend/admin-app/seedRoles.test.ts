@@ -192,7 +192,7 @@ test("a seed the roles editor would refuse, or one whose audit fails, is not wri
   const fake = fakeConsole(config, placeholder(), { auditFails: true });
   const boot = await seedConsoleRoles(fake.store, seeds.filter((seed) => seed.name === "operator"));
   assert.equal(boot.failed.length, 1);
-  assert.match(boot.failed[0].error, /audit store down/);
+  assert.match(boot.failed[0].error, /^This change could not be recorded/);
   assert.deepEqual(fake.calls, ["audit operator"]);
   assert.deepEqual(fake.roles.get("operator")?.permissions, []);
 });

@@ -112,6 +112,15 @@ test("an empty key for the chosen provider installs nothing", () => {
   assert.equal(assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: "gemini", ANTHROPIC_API_KEY: "sk-test" }), null);
 });
 
+// Round 30 SS-05: the log quoted the setting's value, which may be a secret pasted into the wrong variable.
+test("an unknown provider is named by its setting and the allowed values, never by its value", (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  assert.equal(assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: "AdPw9c26-Sentinel", ANTHROPIC_API_KEY: "sk-test" }), null);
+  const lines = logged.mock.calls.map((call) => String(call.arguments.join(" ")));
+  assert.deepEqual(lines, ["CONSOLE_ASSISTANT_PROVIDER must be anthropic or openai; the assistant is off."]);
+  assert.ok(!lines.join("\n").toLowerCase().includes("sentinel"), "the value reached the log");
+});
+
 test("Claude is the default provider; the provider and the model come from the environment", () => {
   assert.deepEqual(assistantSettings({ ANTHROPIC_API_KEY: "sk-test" }), {
     provider: "anthropic",

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  AUDIT_UNWRITTEN,
   CONSOLE_AUDIT_ACTION_PREFIX,
   actorOf,
   buildConsoleAuditRow,
@@ -134,7 +135,42 @@ test("secrets never reach the audit table", () => {
   assert.deepEqual(redactSecrets({ safe: 1 }), { safe: 1 });
 });
 
-test("a mutation is refused when its evidence cannot be written", async () => {
+// Round 30 F11: names were redacted at the top level only.
+test("a secret-named value is redacted at any depth, and other values keep their own form", () => {
+  const at = new Date("2026-11-22T00:00:00Z");
+  assert.deepEqual(redactSecrets({
+    rate_sources: { kraken: { pair: "XBTUSD", api_secret: "SENTINEL-1" } },
+    keys: [{ token: "SENTINEL-2", name: "a" }, ["plain", { password: "SENTINEL-3" }]],
+    at,
+    count: 2,
+  }), {
+    rate_sources: { kraken: { pair: "XBTUSD", api_secret: "[redacted]" } },
+    keys: [{ token: "[redacted]", name: "a" }, ["plain", { password: "[redacted]" }]],
+    at,
+    count: 2,
+  });
+  // The top level is a row however it was built: its names are read whatever its prototype.
+  const row = Object.assign(Object.create({ kind: "connector row" }), { email: "a@example.com", password_hash: "SENTINEL-5" });
+  assert.deepEqual(redactSecrets(row), { email: "a@example.com", password_hash: "[redacted]" });
+  // A member named __proto__ stays data: it neither sets the copy's prototype nor survives as a secret.
+  const parsed = JSON.parse('{"__proto__": {"secret": "SENTINEL-4"}}');
+  const kept = redactSecrets(parsed)!;
+  assert.equal(Object.getPrototypeOf(kept), Object.prototype);
+  assert.ok(!JSON.stringify(kept).includes("SENTINEL-4"));
+});
+
+// Round 30 F20: a 300-character coin code made the insert fail in varchar(255).
+test("a target id longer than its column is cut to the column's 255 characters, counted as PostgreSQL counts them", () => {
+  const entry = (targetId: string) => buildConsoleAuditRow({ adminUser: humanSession, action: "rate_sources.configure", targetType: "rate_source", targetId });
+  assert.equal(entry("x".repeat(300)).target_id, "x".repeat(255));
+  assert.equal(entry("x".repeat(255)).target_id, "x".repeat(255));
+  // One character to PostgreSQL, two UTF-16 units to JavaScript.
+  assert.equal(entry("𝔵".repeat(300)).target_id, "𝔵".repeat(255));
+});
+
+// Round 30 F20: the store's own words went back to the operator in the 503.
+test("a mutation is refused when its evidence cannot be written, in fixed words, the cause kept for the log", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
   const refusing = sink({ ok: false, error: "permission denied for table audit_events" });
   const outcome = await guardWithAudit(refusing, {
     adminUser: humanSession,
@@ -142,8 +178,12 @@ test("a mutation is refused when its evidence cannot be written", async () => {
     targetType: "admin_user",
     targetId: "abc",
   });
-  assert.equal(outcome.ok, false);
-  assert.match(String(outcome.error), /permission denied for table audit_events/);
+  assert.deepEqual(outcome, { ok: false, error: AUDIT_UNWRITTEN });
+  assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /admin_console\.admin_users\.create was not written: permission denied for table audit_events/);
+  const throwing = { async create(): Promise<{ ok: boolean }> { throw new Error('value too long for type character varying(255)'); } };
+  assert.deepEqual(await guardWithAudit(throwing, { adminUser: humanSession, action: "x.y", targetType: "t", targetId: "abc" }),
+    { ok: false, error: AUDIT_UNWRITTEN });
+  assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /varying\(255\)/);
 
   await assert.rejects(
     recordConsoleAudit(refusing, {

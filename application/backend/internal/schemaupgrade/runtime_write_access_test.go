@@ -120,6 +120,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
 		// Migration 151: release-repeated-payout appends an operator's release beside its audit row.
 		"repeated_payout_releases": "an operator's release is evidence; the door inserts it and nothing edits it",
+		// Migration 156: only the append-only trigger stopped these before.
+		"audit_events": "the trail is append-only; the runtime inserts and nothing edits",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -171,6 +173,8 @@ func deleteWithheld() map[string]string {
 	// Migration 138: a kept total follows its history through triggers; a row is set to zero, never removed.
 	withheld["chain_address_balances"] = "a kept custody total; only its triggers write it"
 	withheld["treasury_posted_balances"] = "a kept treasury count; only its triggers write it"
+	// Migration 156.
+	withheld["audit_events"] = "the trail is append-only; the runtime inserts and nothing erases"
 	return withheld
 }
 

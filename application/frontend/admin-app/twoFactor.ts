@@ -1,9 +1,12 @@
 // A second sign-in factor (TOTP) for every console account: no skip, no switch that turns it off.
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import Plugin from "@adminforth/two-factors-auth";
 import { RateLimiter } from "adminforth";
-import type { AdminForthResourceInput, AdminUserAuthorizeFunction, IAdminForth, IHttpServer } from "adminforth";
+import type {
+  AdminForthResource, AdminForthResourceInput, AdminUserAuthorizeFunction, BeforeLoginConfirmationFunction, IAdminForth,
+  IHttpServer,
+} from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { deploymentModeLabel, resolveDeploymentMode } from "./custom/deploymentMode.js";
 import { SERVER_ONLY_FIELDS, doorKey } from "./permissions.js";
@@ -33,6 +36,29 @@ export const STEP_UP_PATHS: readonly string[] = ["/plugin/twofa/verify", "/plugi
 // Atomic, so two requests carrying one code cannot both pass (migration 47).
 export const SPEND_STEP_SQL = `UPDATE public.admin_users SET twofa_last_step = $2
    WHERE id = $1 AND (twofa_last_step IS NULL OR twofa_last_step < $2) RETURNING id`;
+
+// Only into an empty slot, under the password the sign-in started with, spending the code, with its audit row.
+export const ENROL_SQL = `WITH enrolled AS (
+  UPDATE public.admin_users SET twofa_secret = $2, twofa_last_step = $3
+   WHERE id = $1 AND twofa_secret IS NULL AND password_hash = $4 AND (twofa_last_step IS NULL OR twofa_last_step < $3)
+  RETURNING id, email, role)
+INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata)
+SELECT $5::uuid, 'admin_user', enrolled.email, 'admin_console.admin_users.twofa_enrolled', 'admin_user', enrolled.id::text,
+       jsonb_build_object('actor_role', enrolled.role)
+  FROM enrolled RETURNING target_id`;
+
+export const SIGN_IN_AGAIN = "This sign-in has ended. Sign in again.";
+export const FACTOR_ON_RECORD = "This account already has an authenticator, or its password changed. Sign in again.";
+
+// A keyed fingerprint, since the pending token is readable: a new password ends a sign-in still at its second step.
+export function credentialOf(account: unknown): string | null {
+  const hash = (account as Record<string, unknown> | null | undefined)?.password_hash;
+  return typeof hash === "string" && hash !== ""
+    ? createHmac("sha256", process.env.ADMINFORTH_SECRET ?? "").update(hash).digest("base64url")
+    : null;
+}
+
+type Pending = { pk: string; newSecret?: string; credential?: string | null };
 
 const stepOf = (ms: number) => Math.floor(ms / 30_000);
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -76,12 +102,29 @@ type Endpoint = Parameters<IHttpServer["endpoint"]>[0];
 
 // Same class name as upstream: AdminForth keys component paths and plugin lookups by it.
 class TwoFactorsAuthPlugin extends Plugin {
+  // The password each password step checked, by the response that carries its pending token.
+  private readonly issuedUnder = new WeakMap<object, string | null>();
+
+  activate(resourceConfig: AdminForthResource, adminforth: IAdminForth): void {
+    // Ahead of the plugin's own hook, which issues the pending token.
+    (adminforth.config.auth!.beforeLoginConfirmation as BeforeLoginConfirmationFunction[]).push(async (input) => {
+      if (input?.extra?.response) this.issuedUnder.set(input.extra.response, credentialOf(input.adminUser.dbUser));
+      return { body: {} };
+    });
+    super.activate(resourceConfig, adminforth);
+    const issue = this.cookieService.setTotpTemporary.bind(this.cookieService);
+    this.cookieService.setTotpTemporary = (response, payload) =>
+      issue(response, { ...payload, credential: this.issuedUnder.get(response) ?? null } as typeof payload);
+  }
+
   modifyResourceConfig(adminforth: IAdminForth, resourceConfig: Parameters<Plugin["modifyResourceConfig"]>[1]): void {
     super.modifyResourceConfig(adminforth, resourceConfig);
     // The plugin's own check, behind its replay map and limits, matches codes by RFC 6238 too.
     (this.totpService as unknown as { findCodeStep(secret: string, code: unknown): number | null }).findCodeStep =
       (secret, code) => totpStep(secret, code, this.options.timeStepWindow ?? 1);
-    // A connector update publishes its raw values to the record's show page, so enrolling would send the secret there.
+    // The confirm wrapper enrols (ENROL_SQL); the plugin's own write would replace a factor already on record.
+    this.totpService.saveSecret = async () => {};
+    // A connector update publishes its raw values to the record's show page; a server-only column never goes there.
     const broker = adminforth.websocket as unknown as { publish(topic: string, data: unknown, filter?: unknown): Promise<void> };
     const publish = broker.publish.bind(broker);
     broker.publish = (topic, data, filter) => publish(topic, withoutServerOnlyUpdates(topic, data), filter);
@@ -97,7 +140,7 @@ class TwoFactorsAuthPlugin extends Plugin {
     const wrap = (endpoint: Endpoint): Endpoint => endpoint.path !== CONFIRM_LOGIN_PATH ? endpoint : ({
       ...endpoint,
       handler: async (input: Parameters<Endpoint["handler"]>[0]) => {
-        const pending = await this.cookieService.verifyTotpTemporary(input.cookies);
+        const pending = (await this.cookieService.verifyTotpTemporary(input.cookies)) as Pending | null;
         // Tries this account has left after this one; -1 when it is locked already.
         const left = pending
           ? await attempts.rateLimiter.consume(String(pending.pk)).then((taken) => taken.remainingPoints, () => -1)
@@ -106,10 +149,11 @@ class TwoFactorsAuthPlugin extends Plugin {
           input.response.setStatus(429);
           return { error: "Too many codes for this account. Wait 15 minutes, then sign in again." };
         }
-        if (pending && !(await this.spendStep(pending, (input.body as { code?: unknown } | undefined)?.code))) {
+        const refusal = pending ? await this.admit(pending, (input.body as { code?: unknown } | undefined)?.code) : null;
+        if (pending && refusal) {
           if (left === 0) await this.auditLock(String(pending.pk));
           input.response.setStatus(403);
-          return { error: REPLAYED_CODE };
+          return { error: refusal };
         }
         const result = await (endpoint.handler as (input: unknown) => Promise<unknown>)(input);
         // Counted before the check so parallel guesses cannot pass the limit; an accepted code is given back.
@@ -137,17 +181,25 @@ class TwoFactorsAuthPlugin extends Plugin {
       targetId: account,
       metadata: { limit: CODE_ATTEMPTS },
     });
-    if (!recorded.ok) console.error(`two-factor lock of ${account} was not audited: ${recorded.error}`);
+    // guardWithAudit logged why; the lock stands either way.
+    if (!recorded.ok) console.error(`two-factor lock of ${account} was not audited`);
   }
 
-  // Spent before the plugin issues a session; a wrong code is left for the plugin to refuse.
-  private async spendStep(pending: { pk: string; newSecret?: string }, code: unknown): Promise<boolean> {
-    const user = pending.newSecret ? null : await this.userRepository.getAuthUser(pending.pk);
-    const secret = pending.newSecret ?? (user ? this.userRepository.getSecret(user) : null);
+  // Before the plugin issues a session: the refusal, or null. A wrong code is left for the plugin to refuse.
+  private async admit(pending: Pending, code: unknown): Promise<string | null> {
+    const user = await this.userRepository.getAuthUser(pending.pk);
+    const credential = credentialOf(user);
+    if (credential === null || pending.credential !== credential) return SIGN_IN_AGAIN;
+    const secret = pending.newSecret ?? this.userRepository.getSecret(user);
     const step = secret ? totpStep(secret, code, this.options.timeStepWindow ?? 1) : null;
-    if (step === null) return true;
-    const { rows } = await this.adminforth.resource("admin_users").dataConnector.client.query(SPEND_STEP_SQL, [pending.pk, step]);
-    return rows.length > 0;
+    if (step === null) return null;
+    const client = this.adminforth.resource("admin_users").dataConnector.client;
+    if (pending.newSecret) {
+      const { rows } = await client.query(ENROL_SQL, [pending.pk, pending.newSecret, step, user.password_hash, randomUUID()]);
+      return rows.length > 0 ? null : FACTOR_ON_RECORD;
+    }
+    const { rows } = await client.query(SPEND_STEP_SQL, [pending.pk, step]);
+    return rows.length > 0 ? null : REPLAYED_CODE;
   }
 }
 

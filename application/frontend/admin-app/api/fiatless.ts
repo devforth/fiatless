@@ -8,6 +8,7 @@ import { resolveDeploymentMode } from "../custom/deploymentMode.js";
 import { MAINNET_LISTING } from "../custom/addToken.js";
 import { initWithdrawalsApi } from "./withdrawals.js";
 import { initAssetsApi } from "./assets.js";
+import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -37,6 +38,14 @@ export const AUDITED_BLOCKCHAIN_FIELDS = [
   "node_profile",
   "indexer_profile",
 ] as const;
+
+const RATE_SOURCE_FIELDS = { coin_code: isText, provider: isText, enabled: orNull(isFlag), reason: isText };
+const BLOCKCHAIN_FIELDS = {
+  name: isText, symbol: isText, chain_id: isWhole, explorer_url: isText, native_name: isText, native_symbol: isText,
+  native_decimals: orNull(isWhole), slip44: orNull(isWhole), signer_profile: isText, node_profile: isText,
+  indexer_profile: isText,
+};
+const CONFIRMATION_POLICY_FIELDS = { required_confirmation_count: isWhole, change_reason: isText };
 
 // The refusal names the missing key, never a role: a role name tells a caller which account to go after.
 export function requireAction(
@@ -143,13 +152,17 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
     `${CONSOLE_API_BASE}/rates/sources`,
     admin.express.authorize(
       requireAction("custom:rate_sources.configure", async (req, res) => {
-        const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
-        const recorded = await guardWithAudit(auditEvents(), rateSourceAudit(req.adminUser, body));
+        const command = exactCommand((req as unknown as express.Request).body, RATE_SOURCE_FIELDS);
+        if (!command.ok) {
+          res.status(400).json({ error: command.error });
+          return;
+        }
+        const recorded = await guardWithAudit(auditEvents(), rateSourceAudit(req.adminUser, command.value));
         if (!recorded.ok) {
           res.status(503).json({ error: recorded.error });
           return;
         }
-        await proxyToFiatless(req, res, "/api/v1/rates/sources", "POST");
+        await proxyToFiatless({ body: command.value }, res, "/api/v1/rates/sources", "POST");
       }),
     ),
   );
@@ -158,16 +171,20 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
     `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(
       requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
-        const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
+        const command = exactCommand((req as unknown as express.Request).body, BLOCKCHAIN_FIELDS);
+        if (!command.ok) {
+          res.status(400).json({ error: command.error });
+          return;
+        }
         const recorded = await guardWithAudit(
           auditEvents(),
-          blockchainConfigurationAudit(req.adminUser, body),
+          blockchainConfigurationAudit(req.adminUser, command.value),
         );
         if (!recorded.ok) {
           res.status(503).json({ error: recorded.error });
           return;
         }
-        await proxyToFiatless(req, res, "/api/v1/blockchains", "POST");
+        await proxyToFiatless({ body: command.value }, res, "/api/v1/blockchains", "POST");
       })),
     ),
   );
@@ -183,17 +200,21 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
           res.status(400).json({ error: "Blockchain id must be a uuid" });
           return;
         }
-        const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
+        const command = exactCommand((req as unknown as express.Request).body, CONFIRMATION_POLICY_FIELDS);
+        if (!command.ok) {
+          res.status(400).json({ error: command.error });
+          return;
+        }
         const recorded = await guardWithAudit(
           auditEvents(),
-          confirmationPolicyAudit(req.adminUser, blockchainId, body),
+          confirmationPolicyAudit(req.adminUser, blockchainId, command.value),
         );
         if (!recorded.ok) {
           res.status(503).json({ error: recorded.error });
           return;
         }
         await proxyToFiatless(
-          req,
+          { body: command.value },
           res,
           `/api/v1/blockchains/${encodeURIComponent(blockchainId)}/confirmation-policy`,
           "POST",

@@ -170,11 +170,17 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
   upstream = { status: 502, body: "bad gateway" };
   assert.deepEqual(await invoke(creator), { ok: false, error: "Backend answered 502" });
 
+  // Round 30 F11's class: a value the backend refuses never reaches the append-only trail first.
+  const kept = rows.length;
+  const nested = await invoke(creator, { ...record, meta: { rate_sources: { kraken: { pair: "USDXUSD", key: "SENTINEL" } } } });
+  assert.deepEqual(nested, { ok: false, error: "Each price source names its provider's instrument as text." });
+  assert.equal(rows.length, kept, "a mapping the backend refuses was audited");
+
   ({ rows, order, adminforth } = fakeAdminforth({ ok: false, error: "audit_events is unavailable" }));
   const before = fetchMock.mock.callCount();
   const refused = await invoke(creator);
   assert.equal(refused.ok, false);
-  assert.equal(refused.error, "Could not record console audit evidence: audit_events is unavailable");
+  assert.equal(refused.error, "This change could not be recorded, so it was not made. Try again.");
   assert.equal(refused.redirectToRecordId, undefined);
   assert.equal(fetchMock.mock.callCount(), before, "an unrecorded change reached the backend");
 

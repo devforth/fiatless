@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { AUDITED_BLOCKCHAIN_FIELDS, initInternalApi, type requireAction } from "./fiatless.js";
-import { CONSOLE_AUDIT_ACTION_PREFIX } from "../consoleAudit.js";
+import { AUDIT_UNWRITTEN, CONSOLE_AUDIT_ACTION_PREFIX } from "../consoleAudit.js";
 
 // The 400 text below is the one the Go handler test pins for a profile the catalog lacks.
 
@@ -155,7 +155,7 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
   const calls = fetchMock.mock.callCount();
   const unrecorded = await invoke(create, configurer, payload);
   assert.equal(unrecorded.statusCode, 503);
-  assert.deepEqual(unrecorded.result, { error: "Could not record console audit evidence: audit_events is read-only" });
+  assert.deepEqual(unrecorded.result, { error: AUDIT_UNWRITTEN });
   assert.equal(fetchMock.mock.callCount(), calls, "an unrecorded change reached the backend");
   audit.ok = true;
 
@@ -235,6 +235,72 @@ test("off mainnet a policy change is still audited first, then forwarded to its 
   assert.deepEqual(events, ["audit", "fetch"]);
   assert.equal(auditRows[0].action, `${CONSOLE_AUDIT_ACTION_PREFIX}confirmation_policy.configure`);
   assert.deepEqual(auditRows[0].after_state, policyChange);
+});
+
+// Round 30 F10: Go reads member names whatever their case and keeps the last, so the audit said 30 while 1 applied.
+test("a member the backend would read under another name, or of another type, is refused before an audit row or a call", async (t) => {
+  const events: string[] = [];
+  const auditRows: Array<Record<string, unknown>> = [];
+  const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
+  withMode(t, "testnet");
+  const priorKey = process.env.FIATLESS_API_KEY;
+  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
+    else process.env.FIATLESS_API_KEY = priorKey;
+  });
+  const forwarded: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (...[, options]: Parameters<typeof fetch>) => {
+    events.push("fetch");
+    forwarded.push(JSON.parse(String(options?.body)));
+    return Response.json({ version: 2 }, { status: 201 });
+  });
+  const send = async (route: string, body: unknown) => {
+    let statusCode = 200;
+    let result: { error?: unknown } | undefined;
+    const response = {
+      setHeader() {},
+      status(value: number) { statusCode = value; return response; },
+      json(value: { error?: unknown }) { result = value; },
+      send() {},
+      end() {},
+    };
+    await handlers.get(route)!({ adminUser: wildcard, params: { blockchainId: NETWORK }, body } as never, response as never);
+    return { statusCode, error: String(result?.error) };
+  };
+  const POLICY = "POST /admin/api/blockchains/:blockchainId/confirmation-policy";
+  const CHAIN = "POST /admin/api/blockchains";
+  const SOURCE = "POST /admin/api/rates/sources";
+
+  for (const [route, body] of [
+    [POLICY, JSON.parse('{"required_confirmation_count": 30, "change_reason": "raise Nile to 30", "REQUIRED_CONFIRMATION_COUNT": 1}')],
+    [POLICY, { ...policyChange, Change_Reason: "another" }],
+    // Go also folds Unicode: a long s (U+017F) reads as "s".
+    [POLICY, { ...policyChange, ["change_reaſon"]: "another" }],
+    [POLICY, { ...policyChange, required_confirmation_count: "30" }],
+    [POLICY, { ...policyChange, required_confirmation_count: 30.5 }],
+    [POLICY, [policyChange]],
+    [POLICY, null],
+    [CHAIN, { ...payload, CHAIN_ID: 1 }],
+    [CHAIN, { ...payload, rpc_url: "https://rpc.example/KEY" }],
+    [CHAIN, { ...payload, slip44: "60" }],
+    [SOURCE, JSON.parse('{"coin_code":"btc","provider":"bitstamp","enabled":false,"Enabled":true,"reason":"r"}')],
+    [SOURCE, { coin_code: "btc", provider: "kraken", enabled: "false", reason: "r" }],
+  ] as const) {
+    const answer = await send(route, body);
+    assert.equal(answer.statusCode, 400, `${route} ${JSON.stringify(body)}`);
+    assert.match(answer.error, /^This request takes a JSON object of /);
+  }
+  assert.deepEqual(events, [], "a refused body was recorded or forwarded");
+
+  // A repeated member keeps its last value, as Go does, so the audit and the backend read the same one.
+  const repeated = JSON.parse('{"required_confirmation_count": 1, "change_reason": "two epochs", "required_confirmation_count": 30}');
+  assert.equal((await send(POLICY, repeated)).statusCode, 201);
+  assert.deepEqual(forwarded, [{ required_confirmation_count: 30, change_reason: "two epochs" }]);
+  assert.deepEqual(auditRows.map((row) => row.after_state), [{ required_confirmation_count: 30, change_reason: "two epochs" }]);
+  // Null is a Go pointer field's absence: forwarded as sent, for the backend to refuse.
+  assert.equal((await send(SOURCE, { coin_code: "btc", provider: "kraken", enabled: null, reason: "r" })).statusCode, 201);
+  assert.deepEqual(forwarded.at(-1), { coin_code: "btc", provider: "kraken", enabled: null, reason: "r" });
 });
 
 test("on mainnet the confirmations page offers no Change and says how a policy changes there", () => {

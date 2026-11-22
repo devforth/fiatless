@@ -9,7 +9,10 @@ import { seedRoleGrants } from "./seedRoles.js";
 import {
   CODE_LIMIT_ACTOR,
   CONFIRM_LOGIN_PATH,
+  ENROL_SQL,
+  FACTOR_ON_RECORD,
   REPLAYED_CODE,
+  SIGN_IN_AGAIN,
   SPEND_STEP_SQL,
   TWO_FACTOR_RESET,
   TWO_FACTOR_SECRET,
@@ -101,6 +104,21 @@ const sessionClient = {
       if (!account || (last != null && last >= Number(params[1]))) return { rows: [] };
       account.twofa_last_step = Number(params[1]);
       return { rows: [{ id: key }] };
+    }
+    // ENROL_SQL's predicates as written; a Go test runs the statement itself as the console role.
+    if (sql === ENROL_SQL) {
+      const [, secret, step, hash, auditId] = params;
+      const account = rowsOf("admin_users").find((candidate) => candidate.id === key);
+      const last = account?.twofa_last_step as number | null | undefined;
+      if (!account || account[TWO_FACTOR_SECRET] != null || account.password_hash !== hash ||
+        (last != null && last >= Number(step))) return { rows: [] };
+      Object.assign(account, { [TWO_FACTOR_SECRET]: secret, twofa_last_step: Number(step) });
+      writes.push(`enrol admin_users ${key}`);
+      rowsOf("audit_events").push({
+        id: auditId, actor_type: "admin_user", actor_id: account.email, action: "admin_console.admin_users.twofa_enrolled",
+        target_type: "admin_user", target_id: String(account.id), metadata: { actor_role: account.role },
+      });
+      return { rows: [{ target_id: String(account.id) }] };
     }
     if (sql === SESSION_SQL.set) sessions.set(key, String(params[1]));
     else if (sql === SESSION_SQL.revoke) sessions.delete(key);
@@ -676,14 +694,20 @@ test("a show page is never sent a server-only column, even a socket that holds e
   t.after(() => onClose());
   await onMessage(Buffer.from(JSON.stringify({ type: "subscribe", topic: `/showPage/admin_users/${target.id}` })));
 
-  // Enrolling writes the new secret through the connector, which publishes its values to the show page.
   const { jar } = await secondStep(target);
   const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
   assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(setup.newSecret) }, jar })).body.allowedLogin, true);
   assert.equal(row(target.id)[TWO_FACTOR_SECRET], setup.newSecret);
+  // A new password goes through the connector, which publishes its values to the show page.
+  const saved = await call("/update_record", {
+    jar: await sessionOf(watcher), body: { resourceId: "admin_users", recordId: target.id, record: { password: "Changed-24680-Pass" } },
+  });
+  assert.equal(saved.body.ok, true, JSON.stringify(saved.body));
   assert.ok(received.length > 0, "the show page got no update at all, so nothing was checked");
   for (const message of received) {
-    assert.ok(!JSON.stringify(message).includes(setup.newSecret), "the new secret reached a show page");
+    for (const kept of [setup.newSecret, String(row(target.id).password_hash)]) {
+      assert.ok(!JSON.stringify(message).includes(kept), "a server-only value reached a show page");
+    }
     assert.deepEqual(Object.keys(message.updates ?? {}).filter((column) => SERVER_ONLY_FIELDS.some((field) => field.column === column)), []);
   }
 
@@ -1028,4 +1052,57 @@ test("a code signs in once: the same code, or an earlier step's, is refused unti
   assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code }, jar })).body.allowedLogin, true);
   const again = await call(CONFIRM_LOGIN_PATH, { body: { code }, jar: (await secondStep(fresh)).jar });
   assert.equal(again.body.error, REPLAYED_CODE);
+});
+
+// Round 30 R30-SECACC-01: an enrolment begun while the account had no factor replaced the one its owner set up.
+test("an enrolment begun before the owner enrolled is refused, and a new password ends a sign-in at its second step", async (t) => {
+  const { AUTH } = await harness();
+  const start = (Math.floor(Date.now() / 30_000) + 1) * 30_000 + 12_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const setupOf = async (jar: Jar) => payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
+  const enrolments = (id: string) => rowsOf("audit_events")
+    .filter((event) => event.action === "admin_console.admin_users.twofa_enrolled" && event.target_id === id);
+  const refused = (reply: Reply, error: string, what: string) => {
+    assert.equal(reply.status, 403, what);
+    assert.equal(reply.body.error, error, what);
+    assert.ok(!reply.cookies.has(AUTH), `${what} opened a session`);
+  };
+
+  // Someone who knows the password starts an enrolment and waits; the owner enrols meanwhile.
+  const peer = await account("operator", null);
+  const thief = (await secondStep(peer)).jar;
+  const stolen = await setupOf(thief);
+  const owner = (await secondStep(peer)).jar;
+  const own = await setupOf(owner);
+  writes.length = 0;
+  const enrolled = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(own.newSecret, start) }, jar: owner });
+  assert.equal(enrolled.body.allowedLogin, true, JSON.stringify(enrolled.body));
+  assert.deepEqual(writes.filter((write) => write.includes("admin_users")), [`enrol admin_users ${peer.id}`]);
+  assert.equal(row(peer.id)[TWO_FACTOR_SECRET], own.newSecret);
+  assert.deepEqual(enrolments(peer.id).map((event) => [event.actor_type, event.actor_id, event.metadata]),
+    [["admin_user", peer.email, { actor_role: "operator" }]]);
+  assert.ok(!JSON.stringify(enrolments(peer.id)).includes(own.newSecret), "the audit row carries the secret");
+
+  // A later step, so only the factor on record can refuse the waiting enrolment.
+  t.mock.timers.tick(30_000);
+  refused(await call(CONFIRM_LOGIN_PATH, { body: { code: totp(stolen.newSecret, start + 30_000) }, jar: thief }),
+    FACTOR_ON_RECORD, "the enrolment begun first");
+  assert.equal(row(peer.id)[TWO_FACTOR_SECRET], own.newSecret, "the waiting enrolment replaced the owner's factor");
+  assert.equal(enrolments(peer.id).length, 1, "a refused enrolment was audited");
+
+  // A new password, as the runbook advises, ends an enrolment or a code step begun under the old one.
+  const fresh = await account("operator", null);
+  const waiting = (await secondStep(fresh)).jar;
+  const late = await setupOf(waiting);
+  const holder = await account("operator");
+  const coding = (await secondStep(holder)).jar;
+  for (const changed of [fresh, holder]) {
+    row(changed.id).password_hash = await AdminForth.Utils.generatePasswordHash("Another-Horse-8-Battery");
+  }
+  refused(await call(CONFIRM_LOGIN_PATH, { body: { code: totp(late.newSecret, start + 30_000) }, jar: waiting }),
+    SIGN_IN_AGAIN, "an enrolment begun under the old password");
+  assert.equal(row(fresh.id)[TWO_FACTOR_SECRET], null);
+  assert.equal(enrolments(fresh.id).length, 0);
+  refused(await call(CONFIRM_LOGIN_PATH, { body: { code: totp(holder.secret!, start + 30_000) }, jar: coding }),
+    SIGN_IN_AGAIN, "a code step begun under the old password");
 });

@@ -27,6 +27,18 @@ Statuses: `queued`, `signing`, `broadcast` (sent, not yet in a block), `confirmi
 A queued payout that waits says why in `last_error`:
 - `treasury_funds_insufficient`, `treasury_reserve_insufficient` (the XRPL account reserve), `treasury_rent_exempt_minimum_insufficient` (the Solana rent-exempt minimum): it goes out once the treasury holds enough.
 - `project_account_frozen`: a reorg froze the account; it continues once the reorg is resolved.
+- `network_fee_above_limit` (also when `_fee_limit_held` is true), `fee_below_node_floor`: the network fee at today's price is above what this deployment may pay; it goes out once the fee falls or the limit is raised.
+- `treasury_nonce_drift`: the node reports an EVM treasury transaction pending that this gateway did not send; it goes out once that one is mined or dropped.
+- `rpc_estimate_failed`, `trust_line_unavailable`, `destination_token_account_unknown`, `send_outcome_unknown`, `node_not_ready`, `validated_ledger_unchanged`: the node did not answer, priced the payout past the fee ceiling, or will take it only later; it goes out once the node does.
+- `blockhash_unavailable` (Solana), `reference_block_unavailable` (Tron): it signs under a block the scanner has read, and the scanner has none new enough yet (on Tron, or the node did not answer); it goes out after the scanner's next block.
+- `canonical_checkpoint_unavailable`: the scanner is too far behind for a payout to be signed safely. `signing_interrupted`: a cycle ended before its signing finished.
+- `xrpl_sequence_used_unseen`: set aside for an operator with its holds: the treasury used its XRPL sequence for a transaction the scanner never saw, so an earlier send may have landed. An operator checks the treasury's transaction at that sequence and closes the payout's reconciliation case only if it is not this payout's.
+- `node_rejected`: the node refused its last send and that attempt was spent; it is sent again until its attempts run out. A Bitcoin payout keeps the coins it signed, as those bytes may still be mined.
+
+Some holds write nothing on the payout, so a queued payout can wait with no `last_error`:
+- an operator holds every payout send (`hold-payout-sends`, until `release-payout-sends`), or a restored database waits for its `recovery-accept`;
+- a treasury incident's transaction already moved this payout's asset and amount to its destination: it is set aside, and an operator decides with Fail payout (Payouts) or `release-repeated-payout`;
+- an expired Tron payout whose send the node's blocks show absent stays as it is, with its holds, until Tronscan also shows the send absent; if Tronscan holds the send, it may have paid, and an operator checks it.
 
 A failed payout names its cause in `failure_code`:
 - `insufficient_balance`, `signing_failed`, `rejected_before_send`, `unsigned_claim_lease_expired`, `network_not_wired`: nothing reached the network.
@@ -38,6 +50,7 @@ A failed payout names its cause in `failure_code`:
 - `nonce_consumed_elsewhere`: another treasury transaction took its nonce, so it was never paid; an operator failed it on the chain's proof and its amount and fee are available again.
 - `failed_by_operator`: it could never be paid (its lane set it aside, or it was requested over an hour ago and still waited in the queue), so an operator failed it; nothing it signed can land, and its amount and fee are available again.
 - `token_refuses_the_treasury`, `token_refuses_the_transfer`, `node_refuses_the_transfer`: a dry run before signing was refused, so nothing reached the network and no fee was paid. The token refuses every transfer from the treasury (settle it with the issuer), the token refuses this destination or amount, or the network's node refuses the payout (the server log names its answer).
+- `destination_account_below_reserve`, `destination_account_not_found`, `destination_tag_required`, `destination_refuses_the_sender`: the XRPL node's dry run refused the destination, so nothing reached the network and no fee was paid. The account does not exist and the payment is under the base reserve that opens it, the account does not exist and only an XRP payment of the reserve opens it, the account takes only payments with a destination tag, or it takes payments only from senders it authorized.
 
 # Cases
 

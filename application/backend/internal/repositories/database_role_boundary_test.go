@@ -3,6 +3,9 @@ package repositories_test
 import (
 	"context"
 	"math/big"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"testing"
 	"time"
@@ -40,7 +43,6 @@ var databaseRoleAdminBaselineReads = []string{
 	"tokens",
 	"transactions",
 	"wallet_meta",
-	"wallet_sync_cursors",
 	"wallets",
 }
 
@@ -427,6 +429,129 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 			t.Fatalf("AdminForth delete role: rows=%d err=%v", result.RowsAffected, result.Error)
 		}
 	})
+}
+
+// Round 30 F09 and F21: the runtime wrote a row shaped as a person's console decision and held UPDATE and DELETE on the
+// append-only trail, which only its trigger stopped; the console could read every wallet's raw history cursor.
+func TestDatabaseRoleBoundaryKeepsTheConsoleNamespaceAndTheTrailToTheirWriters(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	write := func(as *gorm.DB, action string) error {
+		return as.Session(&gorm.Session{NewDB: true}).Exec(`
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+			VALUES (?, 'admin_user', 'owner@example.com', ?, 'blockchain', 'boundary', '{}', clock_timestamp())`,
+			uuid.New(), action).Error
+	}
+	// The test's own connection is the schema owner's.
+	insert := func(role, action string) error {
+		if role == testutil.PostgresSchemaOwner {
+			return write(db, action)
+		}
+		var err error
+		testutil.WithPostgresRole(t, db, role, func(roleDB *gorm.DB) { err = write(roleDB, action) })
+		return err
+	}
+	for _, action := range []string{"admin_console.treasury.count", "ADMIN_CONSOLE.treasury.count", "admin_console"} {
+		requireConsoleRefusal(t, insert(testutil.PostgresRuntimeRole, action), "42501",
+			"the runtime may not record admin_console.* actions", "the runtime recording "+action)
+	}
+	// Controls: the runtime's own actions, the console's, and the schema owner's fixtures still write.
+	for _, write := range []struct{ role, action string }{
+		{testutil.PostgresRuntimeRole, "withdrawal.failed_by_operator"},
+		{testutil.PostgresAdminRole, "admin_console.treasury.count"},
+		{testutil.PostgresSchemaOwner, "admin_console.treasury.count"},
+	} {
+		if err := insert(write.role, write.action); err != nil {
+			t.Fatalf("%s recording %s: %v", write.role, write.action, err)
+		}
+	}
+
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		for _, statement := range []string{
+			"UPDATE audit_events SET actor_id = 'someone-else' WHERE false",
+			"DELETE FROM audit_events WHERE false",
+		} {
+			requireConsoleRefusal(t, runtime.Session(&gorm.Session{NewDB: true}).Exec(statement).Error,
+				"42501", "permission denied for table audit_events", "the runtime: "+statement)
+		}
+	})
+	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
+		requireConsoleRefusal(t, admin.Session(&gorm.Session{NewDB: true}).
+			Exec("SELECT count(*) FROM wallet_sync_cursors").Error,
+			"42501", "permission denied for table wallet_sync_cursors", "the console reading the history cursors")
+	})
+}
+
+// Round 30 R30-SECACC-01: the console's enrolment statement, as twoFactor.ts holds it, run as the console's login. It
+// fills only an empty slot, under the password the sign-in started with, spending its code, beside its own audit row.
+func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "twoFactor.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement := regexp.MustCompile("(?s)\nexport const ENROL_SQL = `([^`]*)`;").FindSubmatch(source)
+	if statement == nil {
+		t.Fatal("twoFactor.ts no longer holds ENROL_SQL as a literal")
+	}
+	db := testutil.NewPostgresDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	console, err := pgx.Connect(ctx, testutil.PostgresRoleDSN(t, db, testutil.PostgresAdminRole))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close(context.Background())
+
+	account := func(secret *string, lastStep *int64) uuid.UUID {
+		id := uuid.New()
+		if err := db.Exec(`INSERT INTO admin_users (id, email, password_hash, role, twofa_secret, twofa_last_step)
+			VALUES (?, ?, 'hash-one', 'security_admin', ?, ?)`, id, id.String()+"@example.com", secret, lastStep).Error; err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	enrol := func(id uuid.UUID, secret string, step int64, hash string) int {
+		rows, err := console.Query(ctx, string(statement[1]), id.String(), secret, step, hash, uuid.NewString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		enrolled := 0
+		for rows.Next() {
+			enrolled++
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("enrol %s: %v", id, err)
+		}
+		return enrolled
+	}
+	state := func(id uuid.UUID) string {
+		var got string
+		if err := db.Raw(`SELECT coalesce(twofa_secret, '-') || '/' || coalesce(twofa_last_step::text, '-') || '/' ||
+			(SELECT count(*) FROM audit_events WHERE target_id = ?::text AND action = 'admin_console.admin_users.twofa_enrolled'
+			    AND actor_type = 'admin_user' AND actor_id = ?::text || '@example.com'
+			    AND metadata = '{"actor_role": "security_admin"}' AND occurred_at IS NOT NULL)
+			FROM admin_users WHERE id = ?`, id, id, id).Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	empty := account(nil, nil)
+	if got := enrol(empty, "SECRETONE", 100, "hash-one"); got != 1 || state(empty) != "SECRETONE/100/1" {
+		t.Fatalf("an empty slot: %d rows, state %s, want 1 and SECRETONE/100/1", got, state(empty))
+	}
+	if got := enrol(empty, "SECRETTWO", 101, "hash-one"); got != 0 || state(empty) != "SECRETONE/100/1" {
+		t.Fatalf("a factor on record was replaced: %d rows, state %s", got, state(empty))
+	}
+	renamed := account(nil, nil)
+	if got := enrol(renamed, "SECRETONE", 100, "hash-before"); got != 0 || state(renamed) != "-/-/0" {
+		t.Fatalf("a sign-in begun under another password enrolled: %d rows, state %s", got, state(renamed))
+	}
+	spent := int64(100)
+	replayed := account(nil, &spent)
+	if got := enrol(replayed, "SECRETONE", 100, "hash-one"); got != 0 || state(replayed) != "-/100/0" {
+		t.Fatalf("a spent code enrolled: %d rows, state %s", got, state(replayed))
+	}
 }
 
 func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsTheRuntimeRole(t *testing.T) {

@@ -194,7 +194,7 @@ test("when the evidence cannot be written, the backend is never called", async (
   const c = consoleWith({ audit: { ok: false, error: "permission denied for table audit_events" } });
   const outcome = await post(c, submission());
   assert.equal(outcome.status, 503);
-  assert.match(String((outcome.body as { error: string }).error), /permission denied/);
+  assert.match(String((outcome.body as { error: string }).error), /^This change could not be recorded/);
   assert.deepEqual(c.order, ["audit"]);
 });
 

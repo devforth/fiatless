@@ -2,52 +2,58 @@ import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "../consoleAudit.js";
 import { MAINNET_LISTING } from "../custom/addToken.js";
+import { exactCommand, isFlag, isText, isWhole, orNull, type Field } from "./command.js";
 import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction, testnetOnly } from "./fiatless.js";
 
 // Describing a contract changes nothing, so it writes no audit row; mainnet mounts none of these but the asset list.
 
 type Body = Record<string, unknown>;
+type Fields = Readonly<Record<string, Field>>;
+
+// The backend's request types (routes/coins, routes/assets); rate_sources maps a provider to its instrument.
+const isTextMap = (value: unknown) =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(isText);
+const COIN_FIELDS = { code: isText, name: isText, symbol: isText, logo_url: isText, is_active: isFlag, rate_sources: isTextMap };
+const ADMIT_FIELDS = { contract: isText, coin: isText, decimals: orNull(isWhole), reason: isText };
+const ENABLE_FIELDS = { deposit: isFlag, withdraw: isFlag, verified_by: isText, reason: isText };
+
+// What the trail keeps of a body: these names, each of its type, and nothing else it carries.
+const projected = (body: Body, fields: Fields): Body =>
+  Object.fromEntries(Object.entries(fields).filter(([name, field]) => Object.hasOwn(body, name) && field(body[name]))
+    .map(([name]) => [name, body[name]]));
+
+function assetAudit(
+  adminUser: IAdminUserExpressRequest["adminUser"], action: string, targetType: string, targetId: string,
+  body: Body, fields: Fields,
+) {
+  const after = projected(body, fields);
+  return { adminUser: adminUser as never, action, targetType, targetId, after, metadata: { submitted_fields: Object.keys(after) } };
+}
 
 /** The same action string the native create hook writes (resources/coins.ts). */
 export function coinCreateAudit(adminUser: IAdminUserExpressRequest["adminUser"], body: Body) {
   const code = typeof body.code === "string" ? body.code.trim().toLowerCase() : "";
-  return {
-    adminUser: adminUser as never,
-    action: "coins.create",
-    targetType: "coin",
-    targetId: code === "" ? "unspecified" : code,
-    after: body,
-    metadata: { submitted_fields: Object.keys(body) },
-  };
+  return assetAudit(adminUser, "coins.create", "coin", code === "" ? "unspecified" : code, body, COIN_FIELDS);
 }
 
 /** Admission names the network: the asset does not exist until the backend answers. */
 export function assetAdmitAudit(adminUser: IAdminUserExpressRequest["adminUser"], blockchainId: string, body: Body) {
-  return {
-    adminUser: adminUser as never,
-    action: "assets.admit",
-    targetType: "blockchain",
-    targetId: blockchainId,
-    after: body,
-    metadata: { submitted_fields: Object.keys(body) },
-  };
+  return assetAudit(adminUser, "assets.admit", "blockchain", blockchainId, body, ADMIT_FIELDS);
 }
 
 export function assetEnableAudit(adminUser: IAdminUserExpressRequest["adminUser"], chainAssetId: string, body: Body) {
-  return {
-    adminUser: adminUser as never,
-    action: "assets.enable",
-    targetType: "chain_asset",
-    targetId: chainAssetId,
-    after: body,
-    metadata: { submitted_fields: Object.keys(body) },
-  };
+  return assetAudit(adminUser, "assets.enable", "chain_asset", chainAssetId, body, ENABLE_FIELDS);
 }
 
 export function initAssetsApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
-  const bodyOf = (req: IAdminUserExpressRequest) => (request(req).body ?? {}) as Body;
+  /** Exactly the backend's request, or a 400 before anything is recorded. */
+  const commandOf = (req: IAdminUserExpressRequest, res: express.Response, fields: Fields): Body | null => {
+    const command = exactCommand(request(req).body, fields);
+    if (!command.ok) res.status(400).json({ error: command.error });
+    return command.ok ? command.value : null;
+  };
   /** Evidence first; a row that cannot be written stops the call. */
   const recorded = async (res: express.Response, entry: ConsoleAuditEntry): Promise<boolean> => {
     const outcome = await guardWithAudit(auditEvents(), entry);
@@ -115,8 +121,9 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
     `${CONSOLE_API_BASE}/coins`,
     admin.express.authorize(
       requireAction("coins:create", testnetOnly(MAINNET_LISTING, async (req, res) => {
-        if (!(await recorded(res, coinCreateAudit(req.adminUser, bodyOf(req))))) return;
-        await proxyToFiatless(req, res, "/api/v1/coins", "POST");
+        const body = commandOf(req, res, COIN_FIELDS);
+        if (!body || !(await recorded(res, coinCreateAudit(req.adminUser, body)))) return;
+        await proxyToFiatless({ body }, res, "/api/v1/coins", "POST");
       })),
     ),
   );
@@ -130,8 +137,9 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
           res.status(400).json({ error: "Not a network id" });
           return;
         }
-        if (!(await recorded(res, assetAdmitAudit(req.adminUser, blockchainId, bodyOf(req))))) return;
-        await proxyToFiatless(req, res, `/api/v1/blockchains/${blockchainId}/assets`, "POST");
+        const body = commandOf(req, res, ADMIT_FIELDS);
+        if (!body || !(await recorded(res, assetAdmitAudit(req.adminUser, blockchainId, body)))) return;
+        await proxyToFiatless({ body }, res, `/api/v1/blockchains/${blockchainId}/assets`, "POST");
       })),
     ),
   );
@@ -149,9 +157,10 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
           res.status(400).json({ error: "Not a chain asset id" });
           return;
         }
-        if (!(await recorded(res, assetEnableAudit(req.adminUser, chainAssetId, bodyOf(req))))) return;
+        const body = commandOf(req, res, ENABLE_FIELDS);
+        if (!body || !(await recorded(res, assetEnableAudit(req.adminUser, chainAssetId, body)))) return;
         await proxyToFiatless(
-          req,
+          { body },
           res,
           `/api/v1/blockchains/${blockchainId}/assets/${chainAssetId}/enable`,
           "POST",

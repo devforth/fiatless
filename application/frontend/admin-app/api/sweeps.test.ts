@@ -146,7 +146,7 @@ test("a sweep the audit trail cannot record is not attempted", async () => {
   );
   assert.deepEqual(h.order, ["audit"], "the proxy ran after the audit was refused");
   assert.equal(captured.status, 503);
-  assert.match(String((captured.body as { error: string }).error), /audit_events is full/);
+  assert.match(String((captured.body as { error: string }).error), /^This change could not be recorded/);
 });
 
 test("a malformed network id reaches neither the audit trail nor the backend", async () => {
@@ -160,6 +160,24 @@ test("a malformed network id reaches neither the audit trail nor the backend", a
   );
   assert.deepEqual(h.order, []);
   assert.equal(captured.status, 400);
+});
+
+// Round 30 F10's class: Go reads a member under any case, so a variant was audited as one network and swept another.
+test("a member the backend would read under another name is refused before anything is recorded or sent", async () => {
+  const h = harness();
+  for (const [route, params, body] of [
+    ["sessions", {}, { network_id: NETWORK, NETWORK_ID: ASSET }],
+    ["sessions", {}, { network_id: NETWORK, project: "x" }],
+    ["assets/:chainAssetId", { chainAssetId: ASSET }, { sweep_enabled: false, Sweep_Enabled: true, reason: "stop" }],
+    ["assets/:chainAssetId", { chainAssetId: ASSET }, { sweep_enabled: "false", reason: "stop" }],
+  ] as const) {
+    const { captured, res } = response();
+    await withProxy(h.fetchStub as never, () =>
+      h.routes.get(`POST ${CONSOLE_API_BASE}/sweeps/${route}`)!({ adminUser: operator, params, body }, res));
+    assert.equal(captured.status, 400, JSON.stringify(body));
+    assert.match(String((captured.body as { error?: unknown }).error), /^This request takes a JSON object of /);
+  }
+  assert.deepEqual(h.order, [], "a refused body was recorded or sent");
 });
 
 test("only a session holding custom:sweeps.run may sweep; a reader is refused before anything is recorded", async () => {

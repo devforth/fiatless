@@ -151,7 +151,7 @@ test("a return the audit trail cannot record, or cannot attribute, is not made",
   const refused = harness(waiting, { ok: false, error: "audit_events is full" });
   const reply = await refused.call(RETRY, returning());
   assert.equal(reply.status, 503);
-  assert.match(reply.body.error, /audit_events is full/);
+  assert.match(reply.body.error, /^This change could not be recorded/);
   assert.deepEqual(refused.order, ["read", "audit"]);
 
   const nameless = harness(waiting);

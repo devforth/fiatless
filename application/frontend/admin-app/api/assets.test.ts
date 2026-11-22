@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { assetAdmitAudit, assetEnableAudit, coinCreateAudit, initAssetsApi } from "./assets.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
-import { buildConsoleAuditRow } from "../consoleAudit.js";
+import { AUDIT_UNWRITTEN, buildConsoleAuditRow } from "../consoleAudit.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -361,7 +361,7 @@ test("a change the audit trail cannot record is not attempted", async () => {
     const { captured, res } = response();
     await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res));
     assert.equal(captured.status, 503, route);
-    assert.match(String((captured.body as { error: string }).error), /audit_events is full/);
+    assert.equal((captured.body as { error: string }).error, AUDIT_UNWRITTEN, "the store's own words reached the operator");
   }
   assert.deepEqual(h.order, ["audit", "audit", "audit"], "the backend was called after the audit was refused");
 });
@@ -384,4 +384,41 @@ test("the audit builders name the target and produce rows in the console namespa
   assert.equal(enable.targetId, ASSET);
   assert.deepEqual(enable.after, enableBody);
   assert.equal(buildConsoleAuditRow(enable as never).action, "admin_console.assets.enable");
+});
+
+// Round 30 F11: these doors audited the raw body before the backend validated it, so a credential stayed in the trail.
+test("an asset door's audit keeps only the backend's fields, each of its type, so no credential a body carries is kept", () => {
+  const rowOf = (entry: unknown) => JSON.stringify(buildConsoleAuditRow(entry as never, "00000000-0000-4000-8000-000000000001"));
+  const admit = assetAdmitAudit(operator as never, NETWORK,
+    { contract: "0xabc", rate_sources: { coingecko: { api_key: "SENTINEL-NESTED" } }, apikey: "SENTINEL-TOP" });
+  assert.deepEqual(admit.after, { contract: "0xabc" });
+  assert.deepEqual(admit.metadata.submitted_fields, ["contract"]);
+  assert.ok(!rowOf(admit).includes("SENTINEL"), rowOf(admit));
+  const coin = coinCreateAudit(operator as never, { code: "usdt", api_key: "SENTINEL-TOPLEVEL-APIKEY",
+    meta: { rate_sources: { coinranking: { uuid: "x", key: "SENTINEL-NESTED-KEY" } } },
+    rate_sources: { kraken: { pair: "USDTUSD", api_secret: "SENTINEL-SECRET" } } });
+  assert.deepEqual(coin.after, { code: "usdt" });
+  assert.ok(!rowOf(coin).includes("SENTINEL"), rowOf(coin));
+  const probe = assetAdmitAudit(operator as never, NETWORK, { rpc_url: "https://rpc.example/KEY123", password: "p" });
+  assert.deepEqual(probe.after, {});
+  assert.ok(!rowOf(probe).includes("KEY123"));
+});
+
+test("a body the backend would not read as sent is refused before an audit row or a call", async () => {
+  const h = harness();
+  for (const [route, params, body] of [
+    [CREATE_COIN, {}, { ...coinBody, rate_sources: { kraken: { pair: "ZZUSD", api_secret: "S" } } }],
+    [CREATE_COIN, {}, { ...coinBody, apikey: "S" }],
+    [CREATE_COIN, {}, { ...coinBody, Code: "usdy" }],
+    [ADMIT, { blockchainId: NETWORK }, { ...admitBody, Decimals: 18 }],
+    [ADMIT, { blockchainId: NETWORK }, { ...admitBody, decimals: "6" }],
+    [ENABLE, { blockchainId: NETWORK, chainAssetId: ASSET }, { ...enableBody, Withdraw: true }],
+    [ENABLE, { blockchainId: NETWORK, chainAssetId: ASSET }, "deposit=true"],
+  ] as const) {
+    const { captured, res } = response();
+    await withProxy(h.fetchStub as never, () => h.routes.get(route)!({ adminUser: operator, params, body }, res));
+    assert.equal(captured.status, 400, `${route} ${JSON.stringify(body)}`);
+    assert.match(String((captured.body as { error?: unknown }).error), /^This request takes a JSON object of /);
+  }
+  assert.deepEqual(h.order, [], "a refused body was recorded or forwarded");
 });

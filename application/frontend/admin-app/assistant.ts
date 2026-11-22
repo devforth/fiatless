@@ -51,7 +51,8 @@ export type AssistantEnvironment = Readonly<Record<string, string | undefined>>;
 export function assistantSettings(env: AssistantEnvironment): AssistantSettings | null {
   const provider = env.CONSOLE_ASSISTANT_PROVIDER?.trim().toLowerCase() || "anthropic";
   if (provider !== "anthropic" && provider !== "openai") {
-    console.error(`CONSOLE_ASSISTANT_PROVIDER must be anthropic or openai, not "${provider}"; the assistant is off.`);
+    // Never the value: a key pasted into the wrong setting would land in the log.
+    console.error("CONSOLE_ASSISTANT_PROVIDER must be anthropic or openai; the assistant is off.");
     return null;
   }
   const apiKey = (provider === "anthropic" ? env.ANTHROPIC_API_KEY : env.OPENAI_API_KEY)?.trim() ?? "";

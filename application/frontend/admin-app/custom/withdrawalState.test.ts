@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PAYOUT_FAILURE_CODES, attemptsView, displayStatus, payoutSteps, withdrawalView } from "./withdrawalState.js";
+import {
+  PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES, attemptsView, displayStatus, payoutSteps, withdrawalView,
+} from "./withdrawalState.js";
 
 test("exhausted attempts report the lane's absence proof without denying broadcasts", () => {
   const view = withdrawalView({ status: "failed", failure_code: "attempts_exhausted" });
@@ -116,8 +118,8 @@ test("a payout handed back with its attempt refunded reads as waiting, never as 
     network_fee_above_limit: "Waiting for the network fee to fall",
     fee_below_node_floor: "Waiting for the network fee to fall",
     rpc_estimate_failed: "Waiting for the node",
-    reference_block_unavailable: "Waiting for the node",
-    blockhash_unavailable: "Waiting for the node",
+    reference_block_unavailable: "Waiting for the scanner's next block",
+    blockhash_unavailable: "Waiting for the scanner's next block",
     destination_token_account_unknown: "Waiting for the node",
     trust_line_unavailable: "Waiting for the node",
     send_outcome_unknown: "Waiting for the node",
@@ -188,6 +190,8 @@ test("every described failure has a one-line reason that fits under the pill", (
     "send_outcome_unknown", "unsigned_claim_lease_expired",
     "reconciliation_lease_expired", "network_not_wired", "nonce_consumed_elsewhere", "failed_by_operator",
     "token_refuses_the_treasury", "token_refuses_the_transfer", "node_refuses_the_transfer",
+    "destination_account_below_reserve", "destination_account_not_found", "destination_tag_required",
+    "destination_refuses_the_sender",
   ];
   assert.deepEqual([...PAYOUT_FAILURE_CODES].sort(), [...codes].sort());
   for (const code of codes) {
@@ -218,6 +222,52 @@ test("a payout refused in its dry run reads as unsent, names who refused it, and
     assert.match(refused.why, /never signed and paid no fee/);
     assert.equal(refused.tone, "negative");
   }
+});
+
+// Round 30's merge: XRPL's four destination refusals read as their raw codes.
+test("a payout the XRPL node refused for its destination reads as unsent and says what the destination needs", () => {
+  const view = (code: string) => withdrawalView({ status: "failed", failure_code: code });
+  const needs: Record<string, RegExp> = {
+    destination_account_below_reserve: /must carry at least the network's base reserve/,
+    destination_account_not_found: /does not exist, and only an XRP payment of at least the network's base reserve opens one/,
+    destination_tag_required: /only payments that carry a destination tag/,
+    destination_refuses_the_sender: /only from senders it has authorized/,
+  };
+  for (const [code, cause] of Object.entries(needs)) {
+    const refused = view(code);
+    assert.match(refused.why, cause, code);
+    assert.match(refused.why, /never signed and paid no fee/, code);
+    assert.match(refused.reason, /· funds untouched$/, code);
+    assert.equal(refused.chainProof, "Never broadcast", code);
+    assert.equal(refused.tone, "negative", code);
+  }
+});
+
+test("a payout waiting on the scanner's blocks says the scanner, not the node", () => {
+  const solana = withdrawalView({ status: "queued", last_error: "blockhash_unavailable" });
+  assert.match(solana.why, /signs under a block the scanner has read/);
+  assert.match(solana.why, /ScannerBehindHead/);
+  assert.doesNotMatch(solana.why, /node did not answer/);
+  const tron = withdrawalView({ status: "queued", last_error: "reference_block_unavailable" });
+  assert.match(tron.why, /the newest block the scanner has read/);
+  assert.match(tron.why, /or the node did not answer/);
+});
+
+test("XRPL's set-aside sequence case and Bitcoin's refused send each say what holds them and what ends it", () => {
+  const sequence = withdrawalView({ status: "queued", last_error: "xrpl_sequence_used_unseen" });
+  assert.equal(sequence.reason, "Set aside for an operator");
+  assert.match(sequence.why, /keeps its holds and is not sent again/);
+  assert.match(sequence.why, /closes the payout's case with resolve-case/);
+  assert.ok(!sequence.why.includes("xrpl_sequence_used_unseen"), "the code itself is shown");
+  const refused = withdrawalView({ status: "queued", last_error: "node_rejected" });
+  assert.equal(refused.reason, "Node refused its send · sending again");
+  assert.match(refused.why, /that attempt was spent/);
+  assert.match(refused.why, /keeps the coins it signed, since those bytes may still be mined/);
+  assert.notEqual(refused.tone, "negative");
+  // A failed payout keeps its failure's line.
+  assert.equal(withdrawalView({ status: "failed", failure_code: "node_rejected", last_error: "node_rejected" }).reason,
+    "Node refused the transaction");
+  assert.ok(PAYOUT_WAITING_CODES.includes("xrpl_sequence_used_unseen") && PAYOUT_WAITING_CODES.includes("node_rejected"));
 });
 
 test("a row with nothing wrong says nothing", () => {

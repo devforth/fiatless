@@ -5,7 +5,7 @@ import express from "express";
 import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
 
 import { ASSISTANT_KEY, ASSISTANT_TOOLS, READ_ACTION, assistantGate, pruneAssistantTools, toolNameOf } from "../assistant.js";
-import { PAYOUT_FAILURE_CODES } from "../custom/withdrawalState.js";
+import { PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES } from "../custom/withdrawalState.js";
 import { WILDCARD, catalogKeys } from "../permissions.js";
 import { HOME_TOOL_PATH } from "./assistantHome.js";
 import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
@@ -378,7 +378,9 @@ test("a gap state or a failure code off the known lists leaves as null, an addre
     ({ ...NETWORKS[0].assets[0], asset_id: `${TRX.slice(0, -2)}${String(index).padStart(2, "0")}`, gap_state: gapState });
   backend = async () => Response.json({ networks: [{ ...NETWORKS[0], assets: [...offList, ...known].map(withGap) }] });
   const skill = readFileSync(new URL("../custom/skills/fiatless_console/SKILL.md", import.meta.url), "utf8");
-  for (const code of [...known, ...PAYOUT_FAILURE_CODES]) assert.match(skill, new RegExp(`\`${code}\``), `the skill does not explain ${code}`);
+  for (const code of [...known, ...PAYOUT_FAILURE_CODES, ...PAYOUT_WAITING_CODES]) {
+    assert.match(skill, new RegExp(`\`${code}\``), `the skill does not explain ${code}`);
+  }
   const failures = [...offList, ...PAYOUT_FAILURE_CODES];
   // No arrivals, so every asset row is one of the above.
   rowsFor = (sql) =>

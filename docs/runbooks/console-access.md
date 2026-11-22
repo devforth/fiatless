@@ -72,9 +72,10 @@ SQL
 
 It must print `INSERT 0 1`, then `UPDATE 1`, then `UPDATE` with the number of
 sessions it ended (0 is fine). `INSERT 0 0` means the email did not match.
-Whoever signs in next with that password sets up the authenticator. So sign in
-straight away, and change the password once you are in if anyone else might
-know it.
+Whoever signs in next with that password sets up the authenticator, and once
+one is set up no other sign-in can replace it. So sign in straight away, and
+change the password once you are in if anyone else might know it: a new
+password also ends every sign-in still waiting at its second step.
 
 ## A lost password with nobody to set a new one
 

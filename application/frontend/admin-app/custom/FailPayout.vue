@@ -84,7 +84,8 @@ async function submit() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason: reason.value }),
       cache: "no-store",
-      signal: AbortSignal.timeout(30000),
+      // The backend's check reads every transfer of the payout's asset, which takes long on a busy network.
+      signal: AbortSignal.timeout(120000),
     });
     const answer: unknown = await response.json().catch(() => null);
     if (response.ok) {

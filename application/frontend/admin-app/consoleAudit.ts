@@ -20,19 +20,31 @@ export interface ConsoleAuditEntry {
   metadata?: Record<string, unknown>;
 }
 
-// The trail is append-only and readable by every console user, so these values never enter it.
+// The trail is append-only and readable by every console user, so these values never enter it, at any depth.
 const SECRET_KEY_PATTERN = /pass|secret|token|hash|credential/i;
+
+const redactedEntries = (value: object): Record<string, unknown> => Object.fromEntries(Object.entries(value)
+  .map(([key, inner]) => [key, SECRET_KEY_PATTERN.test(key) ? "[redacted]" : redacted(inner)]));
+
+// Below the top, plain objects and arrays only: a Date or a Buffer keeps its own serialisation.
+function redacted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redacted);
+  return value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+    ? redactedEntries(value)
+    : value;
+}
 
 export function redactSecrets(
   state: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | null {
-  if (!state) return null;
-  const safe: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(state)) {
-    safe[key] = SECRET_KEY_PATTERN.test(key) ? "[redacted]" : value;
-  }
-  return safe;
+  return state ? redactedEntries(state) : null;
 }
+
+// audit_events.target_id is varchar(255), which PostgreSQL counts in characters.
+const TARGET_ID_LIMIT = 255;
+
+// A door answers this when its evidence cannot be written: the store's own words can name tables, columns and roles.
+export const AUDIT_UNWRITTEN = "This change could not be recorded, so it was not made. Try again.";
 
 // No fallback to "system" or the service key: an unattributed row defeats the audit.
 export function actorOf(adminUser: ConsoleAuditEntry["adminUser"]): string {
@@ -67,7 +79,7 @@ export function buildConsoleAuditRow(
       ? action
       : `${CONSOLE_AUDIT_ACTION_PREFIX}${action}`,
     target_type: entry.targetType,
-    target_id: String(entry.targetId),
+    target_id: [...String(entry.targetId)].slice(0, TARGET_ID_LIMIT).join(""),
     before_state: redactSecrets(entry.before),
     after_state: redactSecrets(entry.after),
     metadata: {
@@ -97,10 +109,18 @@ export async function guardWithAudit(
   entry: ConsoleAuditEntry,
   id?: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  let row: Record<string, unknown>;
   try {
-    await recordConsoleAudit(events, entry, id);
+    row = buildConsoleAuditRow(entry, id);
   } catch (error: unknown) {
+    // The console's own refusal, such as an unattributed session: it names no database object.
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
-  return { ok: true };
+  const cause = await events.create(row).then(
+    (result) => (result?.ok ? null : result?.error || "no reason given"),
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+  if (cause === null) return { ok: true };
+  console.error(`console audit ${String(row.action)} was not written: ${cause}`);
+  return { ok: false, error: AUDIT_UNWRITTEN };
 }

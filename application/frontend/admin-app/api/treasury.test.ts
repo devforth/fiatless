@@ -194,7 +194,7 @@ test("a Count the audit trail cannot record is not attempted", async () => {
   const h = harness("testnet", { ok: false, error: "audit_events is full" });
   const reply = await h.call(COUNT, counting(valid));
   assert.equal(reply.status, 503);
-  assert.match(String((reply.body as { error: string }).error), /audit_events is full/);
+  assert.match(String((reply.body as { error: string }).error), /^This change could not be recorded/);
   assert.deepEqual(h.order, ["audit"], "the backend was called after the audit was refused");
 });
 
