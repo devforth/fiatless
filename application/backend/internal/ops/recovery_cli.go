@@ -2,10 +2,12 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +23,7 @@ func runRecoveryBegin(ctx context.Context, db *gorm.DB, output io.Writer, args [
 	point := set.String("recovery-point", "", "the point restored to, RFC 3339")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "which restore, and why")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*point))
@@ -52,7 +54,7 @@ func runRecoveryMatchPayout(ctx context.Context, db *gorm.DB, output io.Writer, 
 	txHash := set.String("tx", "", "the transfer that paid it")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what you checked")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*withdrawal)
@@ -83,7 +85,7 @@ func runRecoveryRecordOutflow(ctx context.Context, db *gorm.DB, output io.Writer
 		"you checked it paid none of the restored payouts it pays exactly")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what it was")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	blockchainID, err := uuid.Parse(*chain)
@@ -114,7 +116,7 @@ func runRecoveryIndexFloor(ctx context.Context, db *gorm.DB, output io.Writer, a
 	index := set.Int64("index", -1, "the highest index handed out before the failure")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "where the number comes from")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	blockchainID, err := uuid.Parse(*chain)
@@ -139,10 +141,14 @@ func runRecoveryAccept(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	set.SetOutput(output)
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what you checked")
-	if err := set.Parse(args); err != nil {
+	nonces := oldEVMNonces{}
+	set.Var(nonces, "old-evm-nonce", "<network id>=<n>, once per EVM network with a treasury: the highest nonce "+
+		"it used on the old instance or an explorer, or none")
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
-	hold, auditID, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: *operator, Reason: *reason})
+	hold, auditID, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{
+		Operator: *operator, Reason: *reason, OldEVMNonces: nonces})
 	if err != nil {
 		return err
 	}
@@ -155,6 +161,32 @@ again, and a payout they requested after the point is not in this database.
 `, hold.ID, auditID)
 	_, err = printPayoutSendHold(db.WithContext(ctx), output)
 	return err
+}
+
+// -old-evm-nonce <network id>=<n|none>, repeated.
+type oldEVMNonces map[uuid.UUID]*uint64
+
+func (nonces oldEVMNonces) String() string { return "" }
+
+func (nonces oldEVMNonces) Set(value string) error {
+	network, stated, found := strings.Cut(value, "=")
+	id, err := uuid.Parse(strings.TrimSpace(network))
+	if !found || err != nil {
+		return errors.New("write <network id>=<the highest nonce>, or <network id>=none")
+	}
+	if _, twice := nonces[id]; twice {
+		return fmt.Errorf("network %s is stated twice", id)
+	}
+	if stated = strings.TrimSpace(stated); stated == "none" {
+		nonces[id] = nil
+		return nil
+	}
+	nonce, err := strconv.ParseUint(stated, 10, 64)
+	if err != nil {
+		return fmt.Errorf("network %s: the nonce must be a whole number, or none", id)
+	}
+	nonces[id] = &nonce
+	return nil
 }
 
 // recovery-status: what the open recovery waits for, with the command for each step.

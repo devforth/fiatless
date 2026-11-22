@@ -88,7 +88,7 @@ func TestAnAssetEnabledWithoutPayoutsCanStillBePaidOut(t *testing.T) {
 	audit := `SELECT string_agg(actor_id || ' | ' || (metadata ->> 'reason') || ' | ' ||
 	                            (before_state ->> 'withdraw_enabled') || '>' || (after_state ->> 'withdraw_enabled'), ', ')
 	            FROM audit_events WHERE action = 'chain_asset.enable_withdraw' AND target_id = ?`
-	const audited = "alice | payouts too | false>true"
+	const audited = "cli:alice | payouts too | false>true"
 	var got string
 	if err := db.Raw(audit, asset[1]).Row().Scan(&got); err != nil || got != audited {
 		t.Fatalf("the door's audit is %q (%v), want %q", got, err, audited)

@@ -66,16 +66,28 @@ func TestACommandsErrorIsEscapedAndKeepsItsCause(t *testing.T) {
 	}
 }
 
-func TestTerminalSafeEscapesWhatWouldDriveATerminal(t *testing.T) {
-	for raw, want := range map[string]string{
-		"line one\n\tline two é 日本": "line one\n\tline two é 日本",
-		"\x1b[2K\r\a\x00\x7f":       `\x1b[2K\r\a\x00\x7f`,
-		"\u009b31m":                 `\u009b31m`, // the C1 CSI, as UTF-8
-		"\x9b31m":                   `\x9b31m`,   // the C1 CSI, as one raw byte
-		"pay \u202eredro":           `pay \u202eredro`,
+// Round 30 APISEC: node and merchant text a CLI command prints cannot drive the operator's terminal, in output or errors.
+func TestSecInputTerminalControlsAreEscapedInEveryForm(t *testing.T) {
+	for _, text := range []string{
+		"\x1b]8;;https://evil.example\x07click\x1b]8;;\x07", // OSC 8 hyperlink
+		"\x1b[2J\x1b[H",          // clear screen
+		"\x1b]0;title\x07",       // window title
+		"\u009b2J",               // C1 CSI, UTF-8
+		"\x9b2J",                 // C1 CSI, raw byte
+		"\u202eevil",             // right-to-left override
+		"line\rover",             // carriage return overwrite
+		"\x1bP+q544e\x1b\\",      // DCS request
+		"tab\tand\nnewline stay", // allowed
 	} {
-		if got := terminalSafe(raw); got != want {
-			t.Errorf("terminalSafe(%q) = %q, want %q", raw, got, want)
+		var out bytes.Buffer
+		if _, err := (terminalSafeWriter{&out}).Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if shown := out.String(); strings.ContainsAny(shown, "\x1b\x07\r\u009b\u202e") || strings.Contains(shown, "\x9b") {
+			t.Errorf("%q printed as %q: a control survived", text, shown)
+		}
+		if message := (terminalSafeError{errors.New(text)}).Error(); strings.ContainsAny(message, "\x1b\x07\r\u009b") {
+			t.Errorf("%q as an error prints %q", text, message)
 		}
 	}
 }

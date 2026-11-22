@@ -150,7 +150,7 @@ func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 		SELECT incident.decided_by || ' | ' || incident.decision_reason || ' | ' || audit.actor_id || ' | ' || audit.action
 		  FROM unrequested_arrival_incidents AS incident JOIN audit_events AS audit ON audit.id = incident.audit_event_id
 		 WHERE incident.id = ?`, incident); decided !=
-		"operator:alice | paid the token for an ether invoice | operator:alice | unrequested_arrival.accepted" {
+		"cli:operator:alice | paid the token for an ether invoice | cli:operator:alice | unrequested_arrival.accepted" {
 		t.Fatalf("the decision records %q", decided)
 	}
 	if requested := f.scalar(t, `SELECT count(*)::text FROM deposit_wallet_requested_assets

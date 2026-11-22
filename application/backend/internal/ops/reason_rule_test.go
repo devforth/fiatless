@@ -210,6 +210,11 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			_, _, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: operator, Reason: reason})
 			return err
 		},
+		"reverse-gap-credit": func(operator, reason string) error {
+			_, _, err := ReverseGapCredit(ctx, db, ReverseGapCreditRequest{IncidentID: id, CreditID: uuid.New(),
+				Amount: "1", Operator: operator, Reason: reason})
+			return err
+		},
 		// With no hold it refuses after the rule; hold-payout-sends shares the rule and the function.
 		"release-payout-sends": func(operator, reason string) error {
 			_, err := ReleasePayoutSends(ctx, db, PayoutSendHoldRequest{Operator: operator, Reason: reason})

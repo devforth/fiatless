@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"fiatless/internal/models"
+	"fiatless/internal/terminalsafe"
 	"fiatless/internal/tokenmeta"
 )
 
@@ -321,7 +319,10 @@ Operator actions (each records an audit_events row):
                address there, Base58 or hex (topics, ABI data, 41-prefixed
                values), and prints them. Refused, naming why, when one is
                tracked or the node lacks an answer: mainnet TronGrid keeps no
-               balance trace. Read-only: it records nothing.
+               balance trace. The network's configured node (TRON_NODE_ADDRESS)
+               must record the transaction alike, with the same contract in
+               the same block, or the pass is refused too. Read-only: it
+               records nothing.
                -tx <id>             the transaction the scanner names
                -block <hash>        the block the scanner names
                -node <url>          a java-tron HTTP API of this network whose
@@ -331,6 +332,22 @@ Operator actions (each records an audit_events row):
                                     and the URL has no query; left out,
                                     from FIATLESS_TRON_TRACE_NODE_URL
                                     or its _FILE
+
+  reverse-gap-credit
+               Reverse an operator's deposit gap credit that a decoder later
+               recorded again, when the ledger counts exactly that credit more
+               than the chain holds at the address (LedgerAboveChain). A
+               credit naming the transaction is reversed by itself as the
+               transaction posts; this is for one that named none, or another.
+               Refused, reversing nothing, unless the alarm is open, its
+               reading settled and unchanged, its amount the credit's, no
+               spend at the address names no wallet, and the asset's ledger
+               account is active.
+               -incident <uuid>     the open ledger_above_chain incident
+               -credit <uuid>       the credited deposit gap it counts again
+               -amount <amount>     what the alarm counts above the chain
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and what it showed
 
 Recovery after a point-in-time restore. A restore forgets the payouts sent and
 the deposit addresses handed out after its point; the chain does not.
@@ -387,13 +404,19 @@ the deposit addresses handed out after its point; the chain does not.
 
   recovery-accept
                Close the recovery once every scanner has read the blocks of
-               the first 5 minutes after it opened (and on Solana 151 blocks,
+               the first 5 minutes after it opened (and on Solana 183 blocks,
                on XRPL 21 ledgers, on Tron, for its sweeps, 30 minutes, made
                after them), every unknown transfer is decided, every network
                has a floor, and the EVM payout lane has
                checked the treasury nonce of each EVM network with a payout
                not yet sent, and sees no treasury transaction pending that has
-               not landed.
+               not landed, and each EVM treasury's stated nonce is below one
+               this database signed or a confirmed block shows taken.
+               -old-evm-nonce <network id>=<n>
+                                    the highest nonce the network's treasury
+                                    used on the old instance or an explorer,
+                                    or none if it never sent; once per EVM
+                                    network with a treasury
                -operator <name>     who is accountable
                -reason <text>       what you checked
 
@@ -436,7 +459,7 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 type terminalSafeWriter struct{ io.Writer }
 
 func (w terminalSafeWriter) Write(text []byte) (int, error) {
-	if _, err := io.WriteString(w.Writer, terminalSafe(string(text))); err != nil {
+	if _, err := io.WriteString(w.Writer, terminalsafe.Escape(string(text))); err != nil {
 		return 0, err
 	}
 	return len(text), nil
@@ -444,27 +467,9 @@ func (w terminalSafeWriter) Write(text []byte) (int, error) {
 
 type terminalSafeError struct{ error }
 
-func (e terminalSafeError) Error() string { return terminalSafe(e.error.Error()) }
+func (e terminalSafeError) Error() string { return terminalsafe.Escape(e.error.Error()) }
 
 func (e terminalSafeError) Unwrap() error { return e.error }
-
-// Escapes control and bidirectional formatting characters but newline and tab, and bytes that are not UTF-8.
-func terminalSafe(text string) string {
-	var safe strings.Builder
-	for index := 0; index < len(text); {
-		r, size := utf8.DecodeRuneInString(text[index:])
-		switch {
-		case r == utf8.RuneError && size == 1:
-			fmt.Fprintf(&safe, `\x%02x`, text[index])
-		case r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)):
-			safe.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
-		default:
-			safe.WriteString(text[index : index+size])
-		}
-		index += size
-	}
-	return safe.String()
-}
 
 func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
 	if len(args) == 0 {
@@ -516,12 +521,18 @@ func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 	case "approve-xrpl-issuer":
 		return runApproveXRPLIssuer(ctx, db, output, args[1:])
 	case "history":
+		if err := noFlags(args[0], output, args[1:]); err != nil {
+			return err
+		}
 		return runHistoryStatus(ctx, db, output)
 	case "history-resume":
 		return runHistoryResume(ctx, db, output, args[1:])
 	case "recovery-begin":
 		return runRecoveryBegin(ctx, db, output, args[1:])
 	case "recovery-status":
+		if err := noFlags(args[0], output, args[1:]); err != nil {
+			return err
+		}
 		return PrintRecoveryStatus(ctx, db, output)
 	case "recovery-match-payout":
 		return runRecoveryMatchPayout(ctx, db, output, args[1:])
@@ -540,11 +551,32 @@ func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 	case "evm-untraceable-pass":
 		return runPassUntraceable(ctx, db, output, args[1:])
 	case "tron-unreadable-check":
-		return runTronUnreadableCheck(ctx, db, output, args[1:])
+		return runTronUnreadableCheck(ctx, db, readers, output, args[1:])
+	case "reverse-gap-credit":
+		return runReverseGapCredit(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+// Every command takes flags alone: flag parsing stops at a stray word, so an unquoted -reason keeps its first word and
+// any flag after it would be dropped.
+func parseFlags(set *flag.FlagSet, args []string) error {
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	if set.NArg() > 0 {
+		return fmt.Errorf("%s takes flags only, and %q follows them: quote a value of several words, as "+
+			"-reason \"what you checked\"; nothing was changed", set.Name(), set.Arg(0))
+	}
+	return nil
+}
+
+func noFlags(name string, output io.Writer, args []string) error {
+	set := flag.NewFlagSet(name, flag.ContinueOnError)
+	set.SetOutput(output)
+	return parseFlags(set, args)
 }
 
 func runClearHalt(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
@@ -553,7 +585,11 @@ func runClearHalt(ctx context.Context, db *gorm.DB, output io.Writer, args []str
 	checkpoint := set.String("checkpoint", "", "halted chain_sync_checkpoints id")
 	operator := set.String("operator", "", "who is accountable for this change")
 	reason := set.String("reason", "", "why the halt is safe to clear")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*checkpoint)
@@ -562,7 +598,7 @@ func runClearHalt(ctx context.Context, db *gorm.DB, output io.Writer, args []str
 	}
 
 	result, err := ClearHalt(ctx, db, ClearHaltRequest{
-		CheckpointID: id, Operator: *operator, Reason: *reason,
+		CheckpointID: id, Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		switch {
@@ -596,7 +632,11 @@ func runResolveCase(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 	code := set.String("code", "", "the conclusion, e.g. confirmed_on_chain")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*caseID)
@@ -606,7 +646,7 @@ func runResolveCase(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 
 	result, err := ResolveCase(ctx, db, ResolveCaseRequest{
 		CaseID: id, Outcome: *outcome, Code: *code,
-		Operator: *operator, Reason: *reason,
+		Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		switch {
@@ -644,7 +684,11 @@ func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, a
 	caseID := set.String("case", "", "outbound_canonical_reorg_cases or evm_sweep_canonical_reorg_cases id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*caseID)
@@ -652,7 +696,7 @@ func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, a
 		return fmt.Errorf("-case must be a reorg case uuid: %w", err)
 	}
 	result, err := SupersedeReorgCase(ctx, db, SupersedeReorgCaseRequest{
-		CaseID: id, Operator: *operator, Reason: *reason,
+		CaseID: id, Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		return err
@@ -706,7 +750,11 @@ func runSettlePayout(ctx context.Context, db *gorm.DB, output io.Writer, args []
 	outcome := set.String("as", "", "delivered | failed")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what the chain shows, and why it decides")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*withdrawal)
@@ -714,7 +762,7 @@ func runSettlePayout(ctx context.Context, db *gorm.DB, output io.Writer, args []
 		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
 	}
 	ruled, err := RuleSettlement(ctx, db, RuleSettlementRequest{
-		WithdrawalID: id, Outcome: *outcome, Operator: *operator, Reason: *reason,
+		WithdrawalID: id, Outcome: *outcome, Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		return err
@@ -735,14 +783,18 @@ func runFailPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []st
 	withdrawal := set.String("withdrawal", "", "the queued withdrawal's id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why it can never be paid")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*withdrawal)
 	if err != nil {
 		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
 	}
-	failed, err := FailPayout(ctx, db, FailPayoutRequest{WithdrawalID: id, Operator: *operator, Reason: *reason})
+	failed, err := FailPayout(ctx, db, FailPayoutRequest{WithdrawalID: id, Operator: who, Reason: *reason})
 	if err != nil {
 		return err
 	}
@@ -766,7 +818,11 @@ func runFailSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, args
 	attested := set.Bool("spender-is-not-this-payout", false, "you checked that transaction did not pay it")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*withdrawal)
@@ -774,7 +830,7 @@ func runFailSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, args
 		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
 	}
 	failed, err := FailSpentPayout(ctx, db, FailSpentPayoutRequest{
-		WithdrawalID: id, SpenderIsNotThisPayout: *attested, Operator: *operator, Reason: *reason})
+		WithdrawalID: id, SpenderIsNotThisPayout: *attested, Operator: who, Reason: *reason})
 	if err != nil {
 		return err
 	}
@@ -798,7 +854,11 @@ func runSettleSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, ar
 	attested := set.Bool("spender-is-this-payout", false, "you checked that transaction paid it")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*withdrawal)
@@ -806,7 +866,7 @@ func runSettleSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, ar
 		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
 	}
 	settled, err := SettleSpentPayout(ctx, db, SettleSpentPayoutRequest{
-		WithdrawalID: id, SpenderIsThisPayout: *attested, Operator: *operator, Reason: *reason})
+		WithdrawalID: id, SpenderIsThisPayout: *attested, Operator: who, Reason: *reason})
 	if err != nil {
 		return err
 	}
@@ -830,7 +890,11 @@ func runFillNonceGap(ctx context.Context, db *gorm.DB, output io.Writer, args []
 	nonce := set.String("nonce", "", "the empty treasury nonce")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*withdrawal)
@@ -842,7 +906,7 @@ func runFillNonceGap(ctx context.Context, db *gorm.DB, output io.Writer, args []
 		return fmt.Errorf("-nonce must be a treasury nonce: %w", err)
 	}
 	requested, err := RequestNonceGapFill(ctx, db, NonceGapFillRequest{
-		WithdrawalID: id, Nonce: gap, Operator: *operator, Reason: *reason,
+		WithdrawalID: id, Nonce: gap, Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		return err
@@ -868,7 +932,11 @@ func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	decision := set.String("as", "", "accept | dismiss")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and why")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*incident)
@@ -876,7 +944,7 @@ func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args 
 		return fmt.Errorf("-incident must be an unrequested arrival incident uuid: %w", err)
 	}
 	resolved, decided, err := ResolveArrival(ctx, db, ResolveArrivalRequest{
-		IncidentID: id, Outcome: *decision, ExpectedAmount: *amount, Review: *review, Operator: *operator,
+		IncidentID: id, Outcome: *decision, ExpectedAmount: *amount, Review: *review, Operator: who,
 		Reason: *reason,
 	})
 	if err != nil {
@@ -910,7 +978,7 @@ func runPaymentArrivals(ctx context.Context, db *gorm.DB, output io.Writer, args
 	set := flag.NewFlagSet("payment-arrivals", flag.ContinueOnError)
 	set.SetOutput(output)
 	transaction := set.String("transaction", "", "the payment's chain_transactions row")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*transaction)
@@ -948,7 +1016,11 @@ func runResolvePaymentArrivals(ctx context.Context, db *gorm.DB, output io.Write
 	decision := set.String("as", "", "accept | dismiss")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and why")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*transaction)
@@ -961,7 +1033,7 @@ func runResolvePaymentArrivals(ctx context.Context, db *gorm.DB, output io.Write
 	}
 	resolved, decided, err := ResolvePaymentArrivals(ctx, db, ResolvePaymentArrivalsRequest{
 		TransactionID: id, ChainAssetID: assetID, Outcome: *decision, ExpectedIncidents: *incidents,
-		ExpectedAmount: *amount, Review: *review, Operator: *operator, Reason: *reason,
+		ExpectedAmount: *amount, Review: *review, Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		return err
@@ -1000,7 +1072,11 @@ func runAdmitAsset(ctx context.Context, db *gorm.DB, readers TokenReaders, outpu
 	coin := set.String("coin", "", "ledger coin code or uuid")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why this token is being listed")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	blockchainID, err := uuid.Parse(*chain)
@@ -1018,7 +1094,7 @@ func runAdmitAsset(ctx context.Context, db *gorm.DB, readers TokenReaders, outpu
 	request := AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandard(*standard),
 		Contract: *contract, TokenProgram: *tokenProgram, Decimals: *decimals,
-		Coin: *coin, Operator: *operator, Reason: *reason,
+		Coin: *coin, Operator: who, Reason: *reason,
 	}
 	if readers != nil {
 		reader, release, err := readers(ctx, blockchainID)
@@ -1057,7 +1133,11 @@ func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, ar
 		"the issuer sets the RequireAuth account flag")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why this issuer's paper may be held")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	blockchainID, err := uuid.Parse(*chain)
@@ -1068,7 +1148,7 @@ func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, ar
 		BlockchainID:          blockchainID,
 		Issuer:                *issuer,
 		RequiresAuthorization: *requiresAuth,
-		Operator:              *operator,
+		Operator:              who,
 		Reason:                *reason,
 	}); err != nil {
 		return err
@@ -1087,7 +1167,11 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 	verifiedBy := set.String("verified-by", "", "how the token was verified")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why it is safe to activate")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	blockchainID, err := uuid.Parse(*chain)
@@ -1102,7 +1186,7 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 	result, err := EnableAsset(ctx, db, EnableAssetRequest{
 		BlockchainID: blockchainID, ChainAssetID: assetID,
 		Deposit: *deposit, Withdraw: *withdraw,
-		Operator: *operator, Reason: *reason, VerificationSource: *verifiedBy,
+		Operator: who, Reason: *reason, VerificationSource: *verifiedBy,
 	})
 	if err != nil {
 		switch {
@@ -1137,7 +1221,11 @@ func runEnableCapability(ctx context.Context, db *gorm.DB, output io.Writer, arg
 	asset := set.String("asset", "", "chain asset id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", why)
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	assetID, err := uuid.Parse(*asset)
@@ -1145,7 +1233,7 @@ func runEnableCapability(ctx context.Context, db *gorm.DB, output io.Writer, arg
 		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
 	}
 	result, err := door(ctx, db, EnableCapabilityRequest{
-		ChainAssetID: assetID, Operator: *operator, Reason: *reason,
+		ChainAssetID: assetID, Operator: who, Reason: *reason,
 	})
 	if errors.Is(err, ErrAssetNotActive) {
 		return fmt.Errorf("%w — enable-asset activates an admitted asset with the capabilities you grant", err)
@@ -1173,7 +1261,7 @@ func runSetSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	retain := set.String("retain", "0", "what a sweep leaves in the wallet")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why this asset is swept")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	assetID, err := uuid.Parse(*asset)
@@ -1210,7 +1298,7 @@ func runRemoveSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, ar
 	asset := set.String("asset", "", "chain asset id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why sweeping stops")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	assetID, err := uuid.Parse(*asset)

@@ -44,6 +44,14 @@ var tronNodeClient = &http.Client{Transport: httpclient.NewRestrictedTransport(t
 
 type TronUnreadableCheckRequest struct {
 	TxID, BlockHash, NodeURL string
+	// Opens the network's configured node (TRON_NODE_ADDRESS): -node is the operator's choice, so a pass needs the
+	// deployment's own node to record the transaction alike.
+	Configured func(ctx context.Context, blockchainID uuid.UUID) (TronTransactionRecorder, func(), error)
+}
+
+// The type of a transaction's first contract and the block that executed it, as a node records them.
+type TronTransactionRecorder interface {
+	TronTransaction(ctx context.Context, txID string) (contract string, blockNumber int64, err error)
 }
 
 // An address the node's answers name, in Base58Check, and where it was first read.
@@ -200,7 +208,36 @@ func CheckTronUnreadable(
 		return result, fmt.Errorf("%w: %s; it moves this deployment's money, so it must be read, not skipped: do not "+
 			"pass it; report it and wait for a release that reads it", ErrTronPassMovesTracked, strings.Join(named, "; "))
 	}
-	return result, nil
+	return result, configuredAgrees(ctx, request.Configured, result)
+}
+
+// F03: answers of -node alone cleared a skip; the network's configured node must record the transaction alike.
+func configuredAgrees(
+	ctx context.Context, open func(context.Context, uuid.UUID) (TronTransactionRecorder, func(), error),
+	result TronUnreadableCheckResult,
+) error {
+	if open == nil {
+		return fmt.Errorf("%w: the network's configured node (TRON_NODE_ADDRESS) was not read to confirm "+
+			"-node's answers: run the check in the api's environment", ErrTronPassUnproven)
+	}
+	node, release, err := open(ctx, result.BlockchainID)
+	if err != nil {
+		return fmt.Errorf("%w: the network's configured node (TRON_NODE_ADDRESS) could not be read to confirm "+
+			"-node's answers: %s", ErrTronPassUnproven, nodeAnswer(err))
+	}
+	defer release()
+	contract, number, err := node.TronTransaction(ctx, result.TxID)
+	if err != nil {
+		return fmt.Errorf("%w: the configured node (TRON_NODE_ADDRESS) gave no record of transaction %s that "+
+			"-node reads in block %d: %s", ErrTronPassUnproven, result.TxID, result.BlockNumber, nodeAnswer(err))
+	}
+	if contract != result.Contract || number != result.BlockNumber {
+		return fmt.Errorf("%w: the configured node (TRON_NODE_ADDRESS) records transaction %s as %s in block %d, "+
+			"and -node as %s in block %d: one of them answers for another chain or another transaction, so the "+
+			"proof stands on neither", ErrTronPassUnproven, result.TxID, contract, number, result.Contract,
+			result.BlockNumber)
+	}
+	return nil
 }
 
 // As the scanner tracks them, keyed by the 20 bytes behind the 0x41 prefix in hex.
@@ -401,17 +438,20 @@ func publicHost(host string) bool {
 	return !address.IsLoopback() && !address.IsPrivate() && !address.IsLinkLocalUnicast() && !address.IsUnspecified()
 }
 
-func runTronUnreadableCheck(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+func runTronUnreadableCheck(
+	ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string,
+) error {
 	set := flag.NewFlagSet("tron-unreadable-check", flag.ContinueOnError)
 	set.SetOutput(output)
 	txID := set.String("tx", "", "the transaction the scanner names")
 	block := set.String("block", "", "the block the scanner names")
 	node := set.String("node", "", "a java-tron HTTP API of this network that keeps balance traces")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	checked, err := CheckTronUnreadable(ctx, db, TronUnreadableCheckRequest{
 		TxID: *txID, BlockHash: *block, NodeURL: flagOrSetting(*node, TronTraceURLSetting),
+		Configured: configuredTronNode(readers),
 	})
 	if len(checked.Seen) > 0 {
 		fmt.Fprintf(output, "addresses in the node's answers (%d):\n", len(checked.Seen))
@@ -439,4 +479,23 @@ A restart keeps the old environment file, so the scanner would not see the entry
 `, checked.TxID, checked.Contract, checked.BlockNumber, checked.BlockHash, checked.NodeHost, checked.Reference,
 		checked.BlockchainID, checked.Tracked, checked.Operations, checked.TxID, checked.BlockHash)
 	return nil
+}
+
+// The configured node, through the reader the CLI opens for a network's tokens.
+func configuredTronNode(readers TokenReaders) func(context.Context, uuid.UUID) (TronTransactionRecorder, func(), error) {
+	if readers == nil {
+		return nil
+	}
+	return func(ctx context.Context, blockchainID uuid.UUID) (TronTransactionRecorder, func(), error) {
+		reader, release, err := readers(ctx, blockchainID)
+		if err != nil {
+			return nil, nil, err
+		}
+		node, ok := reader.(TronTransactionRecorder)
+		if !ok {
+			release()
+			return nil, nil, errors.New("the reader of this network's node looks up no transaction")
+		}
+		return node, release, nil
+	}
 }

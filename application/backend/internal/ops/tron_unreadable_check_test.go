@@ -23,6 +23,7 @@ import (
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
+	"fiatless/internal/tokenmeta"
 )
 
 const (
@@ -151,6 +152,36 @@ func nileNode(t *testing.T) *fakeTronHTTP {
 	}}
 }
 
+// The deployment's configured node, recording a transaction as contract in block, or failing with err.
+type configuredTron struct {
+	contract string
+	block    int64
+	err      error
+}
+
+func (c configuredTron) TronTransaction(context.Context, string) (string, int64, error) {
+	return c.contract, c.block, c.err
+}
+
+func (configuredTron) Describe(context.Context, string) (tokenmeta.Description, error) {
+	return tokenmeta.Description{}, errors.New("no token here")
+}
+
+// As the CLI opens it for any network.
+func (c configuredTron) readers() TokenReaders {
+	return func(context.Context, uuid.UUID) (tokenmeta.Describer, func(), error) { return c, func() {}, nil }
+}
+
+func (c configuredTron) open(ctx context.Context, network uuid.UUID) (TronTransactionRecorder, func(), error) {
+	return configuredTronNode(c.readers())(ctx, network)
+}
+
+// What the configured node records of the two Nile transactions.
+var (
+	configuredUnreadable = configuredTron{contract: "TransferContract", block: 72441760}
+	configuredUSDT       = configuredTron{contract: "TriggerSmartContract", block: 72441760}
+)
+
 func checkAsRuntime(t *testing.T, db *gorm.DB, request TronUnreadableCheckRequest) (TronUnreadableCheckResult, error) {
 	t.Helper()
 	var result TronUnreadableCheckResult
@@ -183,7 +214,13 @@ func TestTheUnreadableCheckPassesATransferThatNamesNoTrackedAddress(t *testing.T
 	db := testutilDB(t)
 	network := seedTronPassNetwork(t, db, "0xcd8690dc", nileUSDTSender, tronBase58(t, nileUSDTRecipient))
 	node := nileNode(t)
-	output, err := cliAs(t, db, runbookUnreadableCheck(t, nileUnreadable, nileBlock, node.serve(t))...)
+	var out strings.Builder
+	var err error
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		err = Run(context.Background(), runtime, configuredUnreadable.readers(), &out,
+			runbookUnreadableCheck(t, nileUnreadable, nileBlock, node.serve(t)))
+	})
+	output := out.String()
 	if err != nil {
 		t.Fatalf("a transfer between two strangers was refused: %v\n%s", err, output)
 	}
@@ -263,7 +300,7 @@ func TestTheUnreadableCheckListsATokenPaymentsPartiesInBase58(t *testing.T) {
 		info["log"] = append(info["log"].([]any), map[string]any{"address": logContract})
 	})
 	result, err := checkAsRuntime(t, db, TronUnreadableCheckRequest{
-		TxID: nileUSDT, BlockHash: nileBlock, NodeURL: node.serve(t)})
+		TxID: nileUSDT, BlockHash: nileBlock, NodeURL: node.serve(t), Configured: configuredUSDT.open})
 	if err != nil {
 		t.Fatalf("a USDT payment between strangers: %v", err)
 	}
@@ -538,7 +575,7 @@ func TestTheUnreadableCheckReadsAnAttackerSizedTransaction(t *testing.T) {
 		node.answers["getblockbalance"][nileBlock+"@72441760"] = trace.String()
 		started := time.Now()
 		result, err := checkAsRuntime(t, db, TronUnreadableCheckRequest{
-			TxID: nileUnreadable, BlockHash: nileBlock, NodeURL: node.serve(t)})
+			TxID: nileUnreadable, BlockHash: nileBlock, NodeURL: node.serve(t), Configured: configuredUnreadable.open})
 		elapsed := time.Since(started)
 		t.Logf("%d tracked, %d logs, %d internal transfers, %d operations (%d MB of answers): %s, %v",
 			tracked, logs, internals, operations, (info.Len()+trace.Len())>>20, elapsed, err)
@@ -549,5 +586,42 @@ func TestTheUnreadableCheckReadsAnAttackerSizedTransaction(t *testing.T) {
 		if elapsed > 20*time.Second {
 			t.Errorf("the check took %s", elapsed)
 		}
+	}
+}
+
+// F03: -node is the operator's to choose, so its answers alone cleared a skip. The network's configured node must record
+// the transaction alike, in the same block, or the pass is refused.
+func TestTheUnreadableCheckPassesOnlyWhatTheConfiguredNodeRecordsAlike(t *testing.T) {
+	db := testutilDB(t)
+	seedTronPassNetwork(t, db, "0xcd8690dc", nileUSDTSender, tronBase58(t, nileUSDTRecipient))
+	url := nileNode(t).serve(t)
+	unreachable := func(context.Context, uuid.UUID) (TronTransactionRecorder, func(), error) {
+		return nil, nil, errors.New("dial tcp: connection refused")
+	}
+	for name, tc := range map[string]struct {
+		configured func(context.Context, uuid.UUID) (TronTransactionRecorder, func(), error)
+		want       string
+	}{
+		"another block": {configuredTron{contract: "TransferContract", block: 72441761}.open,
+			"records transaction " + nileUnreadable + " as TransferContract in block 72441761, and -node as " +
+				"TransferContract in block 72441760"},
+		"another contract": {configuredTron{contract: "TriggerSmartContract", block: 72441760}.open,
+			"as TriggerSmartContract in block 72441760, and -node as TransferContract"},
+		"no record": {configuredTron{err: errors.New("GetTransactionInfoById gave no record")}.open,
+			"gave no record of transaction " + nileUnreadable},
+		"no answer":     {unreachable, "could not be read to confirm"},
+		"not consulted": {nil, "was not read to confirm -node's answers"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := checkAsRuntime(t, db, TronUnreadableCheckRequest{
+				TxID: nileUnreadable, BlockHash: nileBlock, NodeURL: url, Configured: tc.configured})
+			if !errors.Is(err, ErrTronPassUnproven) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("check = %v, want the pass refused: %q", err, tc.want)
+			}
+		})
+	}
+	if _, err := checkAsRuntime(t, db, TronUnreadableCheckRequest{
+		TxID: nileUnreadable, BlockHash: nileBlock, NodeURL: url, Configured: configuredUnreadable.open}); err != nil {
+		t.Fatalf("the pass with the configured node agreeing: %v", err)
 	}
 }

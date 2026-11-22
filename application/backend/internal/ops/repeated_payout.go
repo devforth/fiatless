@@ -130,7 +130,7 @@ func runReleaseRepeatedPayout(ctx context.Context, db *gorm.DB, output io.Writer
 	withdrawal := set.String("withdrawal", "", "the queued withdrawal's id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what the outflow paid, and how you checked")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*withdrawal)

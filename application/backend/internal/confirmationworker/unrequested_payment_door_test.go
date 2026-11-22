@@ -139,7 +139,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 		       min(incident.decided_by) || ' ' || (min(audit.metadata ->> 'incidents')) || ' ' ||
 		       min(audit.metadata ->> 'review')
 		  FROM unrequested_arrival_incidents AS incident JOIN audit_events AS audit ON audit.id = incident.audit_event_id`)
-	if decision != "1 unrequested_arrival.payment_accepted "+paid.String()+" operator:alice 4 "+seen[0].Review {
+	if decision != "1 unrequested_arrival.payment_accepted "+paid.String()+" cli:operator:alice 4 "+seen[0].Review {
 		t.Fatalf("the decision records %q", decision)
 	}
 	if trail := f.secondTrail(t); trail != "4 requested, 4 named, 0 dismissed, 1 audited" {
@@ -162,7 +162,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 
 	again, decided, err := f.decidePayment(t, seen[0], ops.ArrivalAccept, uuid.Nil)
 	if err != nil || decided || again.Status != "accepted" || again.Incidents != 4 || again.Amount != "10" ||
-		again.DecidedBy != "operator:alice" {
+		again.DecidedBy != "cli:operator:alice" {
 		t.Fatalf("a second accept = %+v, decided %t, %v; want the first decision", again, decided, err)
 	}
 	if trail := f.secondTrail(t); trail != "4 requested, 4 named, 0 dismissed, 1 audited" {

@@ -67,7 +67,7 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 	if family.namespace == "tron" {
 		network, native = seedTronNetwork(t, db)
 	} else {
-		network, native = seedEVMRecoveryNetwork(t, db)
+		network, native = seedEVMRecoveryNetwork(t, db, "recovery test", "11155111")
 	}
 	path := fmt.Sprintf("m/44'/%d'/0'/0/0", family.coinType)
 	testutil.MustExec(t, db, `
@@ -123,8 +123,8 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 		position: 1}
 }
 
-// A provisioned EVM network; returns it and its native asset.
-func seedEVMRecoveryNetwork(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
+// A provisioned EVM network of that name and chain ID; returns it and its native asset.
+func seedEVMRecoveryNetwork(t *testing.T, db *gorm.DB, name, reference string) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	coinID, chainID, network := uuid.New(), uuid.New(), uuid.New()
 	suffix := network.String()[:8]
@@ -134,10 +134,10 @@ func seedEVMRecoveryNetwork(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Ethereum', 'ETH', ?, true)`,
 		chainID, "eip155-"+suffix, coinID)
 	testutil.MustExec(t, db, `
-		INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES (?, ?, 'recovery test', 'ETH', 'testnet')`,
-		network, chainID)
+		INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES (?, ?, ?, 'ETH', 'testnet')`,
+		network, chainID, name)
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
-		BlockchainID: network, Namespace: "eip155", Reference: "11155111", NativeDecimals: 18,
+		BlockchainID: network, Namespace: "eip155", Reference: reference, NativeDecimals: 18,
 		RequiredConfirmations: 1, ProvisioningReason: "recovery test", VerificationSource: "test",
 	}}, "recovery-test"); err != nil {
 		t.Fatalf("provision the network: %v", err)
@@ -883,6 +883,9 @@ func evmHash(seed string) string {
 // An Ethereum payout the old database paid settles the same way, whatever the spelling of its hash and addresses. An
 // EVM send never expires, so while a restored payout there is not yet sent the accept waits for the payout lane's
 // checked treasury nonce: one whose every attempt is spent too, since the reaper fails it as unsent after the accept.
+// C-05: a send another node's mempool still holds passed that clean reading, and a new send at the next nonce could
+// land beside it. The accept takes the highest nonce each EVM treasury used on the old instance and waits until the
+// nonces are known taken past it; a network with no EVM treasury needs no statement.
 func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 	f := newRecoveryFixtureOn(t, evmRecovery)
 	ctx := context.Background()
@@ -894,6 +897,8 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 		                         attempt_count, max_attempts)
 		VALUES (?, ?, ?, 1, 'treasury', 1, '1', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3)`,
 		uuid.New(), f.network, f.native, evmRecovery.destination)
+	// An EVM network without a treasury.
+	seedEVMRecoveryNetwork(t, f.db, "no treasury", "17000")
 	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
 		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
 	if err != nil {
@@ -917,22 +922,120 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.scanned(t)
-	accept := func() error {
+	five := uint64(5)
+	accept := func(stated map[uuid.UUID]*uint64) error {
 		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "done"})
+			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{
+				Operator: "alice", Reason: "done", OldEVMNonces: stated})
 			return hold, err
 		})
 		return err
 	}
-	if refusal := requireRecoveryRefusal(t, accept(), RecoveryNotSettled); !strings.Contains(refusal.Message,
-		"the EVM payout lane has not yet checked the treasury nonce on recovery test") {
+	if refusal := requireRecoveryRefusal(t, accept(map[uuid.UUID]*uint64{f.network: &five}), RecoveryNotSettled); !strings.Contains(
+		refusal.Message, "the EVM payout lane has not yet checked the treasury nonce on recovery test") {
 		t.Fatalf("the accept passes with no checked EVM treasury nonce: %s", refusal.Message)
 	}
 	// As the payout lane records it once the nonce it would sign at is checked.
 	testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 		begun.Hold.ID, f.network)
-	if err := accept(); err != nil {
-		t.Fatalf("accept with the treasury nonce checked: %v", err)
+	unstated := "no -old-evm-nonce " + f.network.String() + "=<n> states the highest nonce the recovery test treasury"
+	if refusal := requireRecoveryRefusal(t, accept(nil), RecoveryOldSendsUnstated); !strings.Contains(
+		refusal.Message, unstated) || strings.Contains(refusal.Message, "no treasury") {
+		t.Fatalf("the accept without a statement: %s", refusal.Message)
+	}
+	stranger := uuid.New()
+	if refusal := requireRecoveryRefusal(t, accept(map[uuid.UUID]*uint64{f.network: &five, stranger: nil}),
+		RecoveryOldSendsUnstated); !strings.Contains(refusal.Message, "-old-evm-nonce names "+stranger.String()+
+		", which holds no EVM treasury") {
+		t.Fatalf("a statement for a network with no EVM treasury: %s", refusal.Message)
+	}
+	// Nonce 5 used elsewhere: refused while the nonces are known taken below 5, and below 5 still at an answer of 5.
+	for _, answered := range []int64{0, 5} {
+		if answered > 0 {
+			f.nonceAnswered(t, answered)
+			f.scanned(t)
+		}
+		if refusal := requireRecoveryRefusal(t, accept(map[uuid.UUID]*uint64{f.network: &five}),
+			RecoveryOldSendsUnstated); !strings.Contains(refusal.Message, fmt.Sprintf(
+			"the recovery test treasury's nonces below %d alone are this database's own or proven taken, so "+
+				"nonce 5", answered)) {
+			t.Fatalf("the accept with the nonces taken below %d: %s", answered, refusal.Message)
+		}
+	}
+	f.nonceAnswered(t, 6)
+	f.scanned(t)
+	if out, err := cliAs(t, f.db, "recovery-accept", "-old-evm-nonce", f.network.String()+"=5", "-operator", "alice",
+		"-reason", "done"); err != nil {
+		t.Fatalf("accept with nonce 5 taken: %v\n%s", err, out)
+	}
+	if got := f.scalar(t, `SELECT metadata -> 'old_evm_nonces' ->> ? FROM audit_events WHERE action = 'recovery.accepted'`,
+		f.network.String()); got != "5" {
+		t.Fatalf("the accept's audit row records the statement %q, want 5", got)
+	}
+}
+
+// Every nonce below the restored database's cursor is one it signed or adopted, so it tracks the send there: a statement
+// below the cursor needs no answer from the chain.
+func TestTheRestoredCursorCountsTheNoncesBelowItTaken(t *testing.T) {
+	f := newRecoveryFixtureOn(t, evmRecovery)
+	ctx := context.Background()
+	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
+		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
+		t.Fatal(err)
+	}
+	f.scanned(t)
+	testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
+		begun.Hold.ID, f.network)
+	// The restored database signed through nonce 5 (the guard of the fixture's chain code steps aside).
+	testutil.WithTriggersDisabled(t, f.db, "evm_account_nonce_states", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce, observed_pending_nonce,
+			                                      observed_at)
+			VALUES (gen_random_uuid(), ?, ?, 6, 6, now())`, f.network, strings.ToLower(evmRecovery.treasury))
+	})
+	accept := func(nonce uint64) error {
+		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
+			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{
+				Operator: "alice", Reason: "done", OldEVMNonces: map[uuid.UUID]*uint64{f.network: &nonce}})
+			return hold, err
+		})
+		return err
+	}
+	if refusal := requireRecoveryRefusal(t, accept(6), RecoveryOldSendsUnstated); !strings.Contains(refusal.Message,
+		"nonces below 6 alone are this database's own or proven taken, so nonce 6") {
+		t.Fatalf("the accept with nonce 6 stated: %s", refusal.Message)
+	}
+	if err := accept(5); err != nil {
+		t.Fatalf("the accept with the old instance's highest nonce below the cursor: %v", err)
+	}
+}
+
+func TestTheOldEVMNonceFlagTakesANetworkAndANonceOrNone(t *testing.T) {
+	network := uuid.New()
+	stated := oldEVMNonces{}
+	for value, refused := range map[string]string{
+		network.String() + "=": "the nonce must be a whole number", "evm=3": "write <network id>=",
+		network.String() + "=-1": "the nonce must be a whole number", network.String(): "write <network id>=",
+	} {
+		if err := stated.Set(value); err == nil || !strings.Contains(err.Error(), refused) {
+			t.Errorf("-old-evm-nonce %s: %v, want %q", value, err, refused)
+		}
+	}
+	if err := stated.Set(" " + network.String() + " = 41 "); err != nil || stated[network] == nil ||
+		*stated[network] != 41 {
+		t.Fatalf("-old-evm-nonce with 41 read %v, %v", stated, err)
+	}
+	if err := stated.Set(network.String() + "=none"); err == nil || !strings.Contains(err.Error(), "stated twice") {
+		t.Fatalf("a second statement for one network: %v", err)
+	}
+	other := uuid.New()
+	if err := stated.Set(other.String() + "=none"); err != nil || stated[other] != nil {
+		t.Fatalf("-old-evm-nonce with none read %v, %v", stated, err)
 	}
 }
 
@@ -1518,8 +1621,11 @@ func TestADriftLeftOnceTheLastPayoutIsMatchedDoesNotHoldTheAccept(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("match: %v", err)
 	}
+	// T took nonce 7, the old database's highest.
+	seven := uint64(7)
 	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-		hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
+		hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "matched",
+			OldEVMNonces: map[uuid.UUID]*uint64{f.network: &seven}})
 		return hold, err
 	}); err != nil {
 		t.Fatalf("the accept with the last payout matched: %v", err)
@@ -1565,9 +1671,12 @@ func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *tes
 			if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil || !strings.Contains(status.String(), pending) {
 				t.Fatalf("recovery-status does not name the drift (%v):\n%s", err, status.String())
 			}
+			// X took nonce 8, the old database's highest.
+			eight := uint64(8)
 			accept := func() error {
 				_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-					hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "done"})
+					hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "done",
+						OldEVMNonces: map[uuid.UUID]*uint64{f.network: &eight}})
 					return hold, err
 				})
 				return err
@@ -1600,6 +1709,15 @@ func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *tes
 			// The lane's clean reading, once the nonce it adopts has sunk.
 			testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 				begun.Hold.ID, f.network)
+			if outcome != "it lands" {
+				// C-05: dropped by the nodes this one reads, X's bytes may still wait in another's mempool.
+				if refusal := requireRecoveryRefusal(t, accept(), RecoveryOldSendsUnstated); !strings.Contains(
+					refusal.Message, "so nonce 8, stated used elsewhere, may still land") {
+					t.Fatalf("the accept with nonce 8 not known taken: %s", refusal.Message)
+				}
+				// The operator spends nonce 8 by hand, as the restore runbook says.
+				f.nonceAnswered(t, 9)
+			}
 			if err := accept(); err != nil {
 				t.Fatalf("the accept once X %s: %v", map[bool]string{true: "is decided", false: "dropped"}[outcome ==
 					"it lands"], err)

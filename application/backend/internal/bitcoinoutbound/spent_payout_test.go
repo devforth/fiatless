@@ -83,7 +83,7 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 		t.Fatalf("the door printed %q", out.String())
 	}
 	const want = "failed/coins_spent_elsewhere/false/active=0/released=2/cases=cancelled:coins_spent_elsewhere" +
-		"/events=withdrawal.failed/audited=operator@example.test"
+		"/events=withdrawal.failed/audited=cli:operator@example.test"
 	if got := f.scalar(t, `
 		SELECT w.status || '/' || w.failure_code || '/' || w.failure_retryable ||
 		       '/active=' || (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id AND status = 'active') ||

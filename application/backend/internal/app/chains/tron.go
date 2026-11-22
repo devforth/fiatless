@@ -1,7 +1,9 @@
 package chains
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -716,7 +718,38 @@ func (c *tronChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta
 		_ = client.Close()
 		return nil, nil, fmt.Errorf("verify the Tron node at TRON_NODE_ADDRESS: %w", err)
 	}
-	return trontokenmeta.NewTRC20Describer(client.GetRawClient()), func() { _ = client.Close() }, nil
+	return tronCLIReader{trontokenmeta.NewTRC20Describer(client.GetRawClient()), client.GetRawClient()},
+		func() { _ = client.Close() }, nil
+}
+
+// The CLI's reader of the configured node: a token's contract, and a transaction as the node records it, for
+// tron-unreadable-check. Only the outer message is decoded: a contract's own bytes stay unread.
+type tronCLIReader struct {
+	*trontokenmeta.TRC20Describer
+	wallet tronapi.WalletClient
+}
+
+func (r tronCLIReader) TronTransaction(ctx context.Context, txID string) (string, int64, error) {
+	id, err := hex.DecodeString(txID)
+	if err != nil || len(id) != 32 {
+		return "", 0, fmt.Errorf("transaction id %q is not 32 bytes of hex", txID)
+	}
+	transaction, err := r.wallet.GetTransactionById(ctx, &tronapi.BytesMessage{Value: id})
+	if err != nil {
+		return "", 0, fmt.Errorf("GetTransactionById: %w", err)
+	}
+	contracts := transaction.GetRawData().GetContract()
+	if len(contracts) == 0 {
+		return "", 0, errors.New("GetTransactionById gave no transaction with a contract")
+	}
+	info, err := r.wallet.GetTransactionInfoById(ctx, &tronapi.BytesMessage{Value: id})
+	if err != nil {
+		return "", 0, fmt.Errorf("GetTransactionInfoById: %w", err)
+	}
+	if !bytes.Equal(info.GetId(), id) {
+		return "", 0, errors.New("GetTransactionInfoById gave no record of the transaction executing in a block")
+	}
+	return contracts[0].GetType().String(), info.GetBlockNumber(), nil
 }
 
 var (

@@ -39,7 +39,7 @@ func (f *fixture) scannedAfterTheMargin(t *testing.T, blocks int) {
 // expires by height. The old database sent the payout at height 100,000 (valid to 100,150) and the cluster halted; it
 // came back with its clock past the margin and its height inside that window, the accept passed, and the restored lane
 // signed the payout again under another blockhash, which nothing on Solana fences. Now the accept waits for 151 blocks
-// made after the margin, by which the old send has landed or never will.
+// made after the margin, by which the old send has landed or never will, and 32 more the scanner may still rewind.
 func TestTheAcceptWaitsForTheBlocksASolanaSendLivesNotItsMinutes(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -62,16 +62,16 @@ func TestTheAcceptWaitsForTheBlocksASolanaSendLivesNotItsMinutes(t *testing.T) {
 			return err
 		})
 	}
-	// The cluster resumes: every block it makes is past the margin by the clock, the 150th at height 100,150.
-	restored.scannedAfterTheMargin(t, 150)
+	// The cluster resumes: every block it makes is past the margin by the clock, the 182nd at height 100,182.
+	restored.scannedAfterTheMargin(t, 182)
 	var refusal *ops.RecoveryRefusal
 	if err := accept(); !errors.As(err, &refusal) || refusal.Code != ops.RecoveryNotSettled ||
 		!strings.Contains(refusal.Message, "Solana outbound test (live:solana:canonical:v1) has not yet read the "+
-			"blocks of the first 5 minutes after the recovery opened and 151 blocks made after them") {
-		t.Fatalf("the accept with the old send still able to land at height 100,150: %v", err)
+			"blocks of the first 5 minutes after the recovery opened and 183 blocks made after them") {
+		t.Fatalf("the accept with the old send's block still within a rewind at height 100,182: %v", err)
 	}
 	restored.scannedAfterTheMargin(t, 1)
 	if err := accept(); err != nil {
-		t.Fatalf("the accept at height 100,151, past the old send's window: %v", err)
+		t.Fatalf("the accept at height 100,183, past the old send's window and a rewind: %v", err)
 	}
 }

@@ -58,7 +58,7 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 			                            (before_state ->> 'deposit_enabled') || '>' ||
 			                            (after_state ->> 'deposit_enabled'), ', ')
 			            FROM audit_events WHERE action = 'chain_asset.enable_deposit' AND target_id = ?`
-			const audited = "operator:alice | the merchant takes it now | false>true"
+			const audited = "cli:operator:alice | the merchant takes it now | false>true"
 			if got := f.scalar(t, audit, f.token.String()); got != audited {
 				t.Fatalf("the door's audit is %q, want %q", got, audited)
 			}

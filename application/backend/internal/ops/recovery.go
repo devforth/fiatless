@@ -52,6 +52,7 @@ const (
 	RecoveryNotSettled         = "recovery_not_settled"
 	RecoveryTreasuryUnrecorded = "treasury_wallet_not_recorded"
 	RecoveryScannerNotCurrent  = "scanner_not_current"
+	RecoveryOldSendsUnstated   = "old_evm_sends_not_ruled_out"
 )
 
 var ErrInvalidRecovery = errors.New("invalid recovery request")
@@ -523,8 +524,9 @@ var recoveryNetworksSQL = `
 	 GROUP BY hold.id, blockchain.id, runtime.namespace, family.is_active, payouts.blockchain_id, payouts.unsent`
 
 // Namespaces whose sends expire by height: the newest blocks made after the margin that outlive any send signed before
-// the opening (Solana's blockhash 150 blocks past its own, XRPL's LastLedgerSequence 20 ledgers; each plus one).
-var recoveryExpiryBlocks = map[string]int{"solana": 151, "xrpl": 21}
+// the opening (Solana's blockhash 150 blocks past its own, XRPL's LastLedgerSequence 20 ledgers; each plus one). Solana
+// adds the 32 blocks its scanner may rewind (solanaruntime.MaxReorgDepthCeiling; importing it cycles).
+var recoveryExpiryBlocks = map[string]int{"solana": 151 + 32, "xrpl": 21}
 
 // The behind arm's height rule (aliases runtime, checkpoint, tip, hold), code constants only. Ten slots a block bound
 // the read: unbounded, young statistics sorted every block; a skip rate past nine in ten only waits longer.
@@ -1167,10 +1169,13 @@ func SetRecoveryIndexFloor(
 // never expire: their lanes' readings decide.
 const recoveryReadMargin = sqlfrag.RecoveryReadMargin
 
+// Its treasuries' nonces are stated at the accept (OldEVMNonces).
+const evmNamespace = "eip155"
+
 // The families whose payout sends never expire, by namespace, and why a recovery there waits: the payout lane records
 // in recovery_nonce_readings that none of the old database's sends is still pending.
 var pendingSendReadings = map[string]string{
-	"eip155": "the EVM payout lane has not yet checked the treasury nonce on %s since the recovery opened, and a " +
+	evmNamespace: "the EVM payout lane has not yet checked the treasury nonce on %s since the recovery opened, and a " +
 		"payout there is not yet sent: it checks it at every cycle while the recovery is open, with " +
 		"EVM_OUTBOUND_ENABLED on and its node answering; a transaction still in the mempool keeps it waiting " +
 		"(TreasuryNonceDrift)",
@@ -1273,6 +1278,73 @@ func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
 type AcceptRecoveryRequest struct {
 	Operator string
 	Reason   string
+	// Per EVM network with a treasury, the highest nonce its treasury used as the old instance or an explorer shows it;
+	// nil when it never sent.
+	OldEVMNonces map[uuid.UUID]*uint64
+}
+
+// A send another node's mempool still holds passes the payout lane's clean reading: the accept takes the operator's
+// statement of each EVM treasury's highest nonce, and waits until the gateway's cursor or a kept confirmed answer is past
+// it. Returns the statements for the audit row.
+func checkOldEVMNonces(tx *gorm.DB, stated map[uuid.UUID]*uint64) (map[string]string, error) {
+	var treasuries []struct {
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+		Network      string    `gorm:"column:network"`
+		Passed       uint64    `gorm:"column:passed"`
+	}
+	if err := tx.Raw(`
+		SELECT network.id AS blockchain_id, network.name AS network,
+		       GREATEST(COALESCE(state.next_nonce, 0), COALESCE((
+		           SELECT max(proof.account_nonce)
+		             FROM evm_nonce_consumption_proofs AS proof
+		             JOIN chain_blocks AS block
+		               ON block.id = proof.block_id AND block.blockchain_id = proof.blockchain_id
+		              AND block.position = proof.block_position AND block.block_hash = proof.block_hash
+		              AND block.status = 'canonical'
+		            WHERE proof.blockchain_id = network.id AND proof.address = lower(signer.main_address)
+		              AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired
+		                               WHERE retired.proof_id = proof.id)), 0)) AS passed
+		  FROM chain_signer_bindings AS signer
+		  JOIN blockchains AS network ON network.id = signer.blockchain_id
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = network.id AND runtime.namespace = ?
+		  LEFT JOIN evm_account_nonce_states AS state
+		    ON state.blockchain_id = network.id AND state.address = lower(signer.main_address)
+		 ORDER BY network.name, network.id`, evmNamespace).Scan(&treasuries).Error; err != nil {
+		return nil, fmt.Errorf("read the EVM treasuries' nonces: %w", err)
+	}
+	recorded := make(map[string]string, len(treasuries))
+	held := make(map[uuid.UUID]bool, len(treasuries))
+	var refusals []string
+	for _, treasury := range treasuries {
+		held[treasury.BlockchainID] = true
+		nonce, ok := stated[treasury.BlockchainID]
+		switch {
+		case !ok:
+			refusals = append(refusals, fmt.Sprintf("no -old-evm-nonce %s=<n> states the highest nonce the %s "+
+				"treasury used on the old instance or an explorer (none if it never sent): a send another node's "+
+				"mempool still holds could land beside a new one", treasury.BlockchainID, treasury.Network))
+		case nonce == nil:
+			recorded[treasury.BlockchainID.String()] = "none"
+		case treasury.Passed <= *nonce:
+			refusals = append(refusals, fmt.Sprintf("the %s treasury's nonces below %d alone are this database's "+
+				"own or proven taken, so nonce %d, stated used elsewhere, may still land beside a new send: wait until "+
+				"it lands, then decide the transfer recovery-status lists", treasury.Network, treasury.Passed, *nonce))
+		default:
+			recorded[treasury.BlockchainID.String()] = fmt.Sprint(*nonce)
+		}
+	}
+	var unknown []string
+	for network := range stated {
+		if !held[network] {
+			unknown = append(unknown, fmt.Sprintf("-old-evm-nonce names %s, which holds no EVM treasury", network))
+		}
+	}
+	slices.Sort(unknown)
+	if refusals = append(refusals, unknown...); len(refusals) > 0 {
+		return nil, &RecoveryRefusal{Code: RecoveryOldSendsUnstated, Message: "the recovery stays open:\n  - " +
+			strings.Join(refusals, "\n  - ")}
+	}
+	return recorded, nil
 }
 
 // recovery-accept: closes the hold once every scanner of an active family, or of a network holding a payout not yet
@@ -1314,9 +1386,14 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			return &RecoveryRefusal{Code: RecoveryNotSettled, Message: "the recovery stays open:\n  - " +
 				strings.Join(blockers, "\n  - ")}
 		}
+		statements, err := checkOldEVMNonces(tx, request.OldEVMNonces)
+		if err != nil {
+			return err
+		}
 		if auditID, err = recordAuditTx(tx, auditEntry{
 			Operator: operator, Action: "recovery.accepted", TargetType: "recovery_hold", TargetID: hold.ID.String(),
-			Before: map[string]any{"cause": hold.Cause}, Metadata: map[string]any{"reason": request.Reason},
+			Before:   map[string]any{"cause": hold.Cause},
+			Metadata: map[string]any{"reason": request.Reason, "old_evm_nonces": statements},
 		}); err != nil {
 			return err
 		}

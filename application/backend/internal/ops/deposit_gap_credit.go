@@ -148,7 +148,7 @@ func CreditDepositGap(
 			return fmt.Errorf("read the deposit gap: %w", err)
 		}
 		switch {
-		case gap.Status == "credited":
+		case gap.Status == "credited" || gap.Status == "superseded":
 			credit = gap.DepositGapCredit
 			return nil
 		case gap.Status != "open":

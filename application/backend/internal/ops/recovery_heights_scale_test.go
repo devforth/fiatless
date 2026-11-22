@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Solana's height rule reads the newest 151 blocks of a network whose scanner holds a million, whatever the planner's
+// Solana's height rule reads the newest 183 blocks of a network whose scanner holds a million, whatever the planner's
 // statistics: none, from before the blocks, or fresh. A plan that walked the network's blocks would grow by 216,000 a day.
 func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T) {
 	testutil.Budget(t)
@@ -48,13 +48,13 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 	// Statistics from before the blocks: the fixture analyzed, nothing since.
 	testutil.MustExec(t, db, `ANALYZE`)
 	testutil.MustExec(t, db, `ALTER TABLE chain_blocks SET (autovacuum_enabled = false)`)
-	// Every twentieth slot skipped; the newest 151 blocks made after the recovery's first 5 minutes.
+	// Every twentieth slot skipped; the newest 190 blocks made after the recovery's first 5 minutes.
 	for from := 1; from <= blocks; from += 250_000 {
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 			SELECT gen_random_uuid(), ?, slot, CASE WHEN slot % 20 = 0 THEN NULL ELSE '0x' || lpad(to_hex(slot), 64, '0') END,
 			       '0x' || lpad(to_hex(slot - 1), 64, '0'),
-			       CASE WHEN slot > ? - 160 THEN ?::timestamptz + interval '5 minutes 1 second'
+			       CASE WHEN slot > ? - 200 THEN ?::timestamptz + interval '5 minutes 1 second'
 			            ELSE ?::timestamptz - make_interval(secs => (? - slot) * 0.4) END,
 			       CASE WHEN slot % 20 = 0 THEN 'skipped' ELSE 'canonical' END, 'finalized'
 			  FROM generate_series(?::bigint, ?::bigint) AS slot`,
@@ -120,7 +120,7 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 		if took := time.Since(started); took > budget {
 			t.Errorf("%s: the accept's and fail-payout's checks took %s, over %s", statistics.name, took, budget)
 		}
-		// 152 of the newest blocks are past the margin: the network counts read, by both doors.
+		// 190 of the newest blocks are past the margin: the network counts read, by both doors.
 		if said := strings.Join(blockers, "\n"); strings.Contains(said, "the scanner of solana scale") {
 			t.Errorf("%s: the accept still waits for the scanner: %s", statistics.name, said)
 		}

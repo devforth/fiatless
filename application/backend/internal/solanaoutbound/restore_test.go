@@ -173,7 +173,7 @@ func (f *fixture) matchAndAccept(t *testing.T, txHash, settled string) {
 	if got := f.scalar(t, payoutPostings, f.withdrawalID); got != settled {
 		t.Fatalf("the restored database settled %s, the old one %s", got, settled)
 	}
-	f.scannedAfterTheMargin(t, 151)
+	f.scannedAfterTheMargin(t, 183)
 	if err := f.runtime(t, func(runtime *gorm.DB) error {
 		_, _, err := ops.AcceptRecovery(ctx, runtime, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
 		return err

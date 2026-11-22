@@ -362,7 +362,7 @@ func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args
 	uncredited := set.String("uncredited", "", "the wei the untraced transactions paid tracked addresses")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why the block may be passed")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	*archive = flagOrSetting(*archive, ArchiveURLSetting)

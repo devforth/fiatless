@@ -90,6 +90,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
+		"reverse-gap-credit",
 	} {
 		if !strings.Contains(Usage, command) {
 			t.Errorf("%q is not in the usage text, so an operator cannot discover it", command)
@@ -105,7 +106,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 
 // Flag names come from each subcommand's -h output; Parse handles -h, so the nil db is never touched.
 func TestEveryFlagIsInTheUsageText(t *testing.T) {
-	// "history" is absent deliberately: it takes no flags and no FlagSet.
+	// "history" and "recovery-status" are absent deliberately: they take no flags.
 	for _, command := range []string{
 		"clear-halt",
 		"resolve-case",
@@ -136,6 +137,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
+		"reverse-gap-credit",
 	} {
 		var out strings.Builder
 		_ = Run(context.Background(), nil, nil, &out, []string{command, "-h"})

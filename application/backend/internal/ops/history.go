@@ -361,7 +361,11 @@ func runHistoryResume(ctx context.Context, db *gorm.DB, output io.Writer, args [
 	wallet := set.String("wallet", "", "deposit wallet id, or a main wallet's id as `fiatless history` lists it, whose history failed")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why the failure is safe to retry")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
 		return err
 	}
 	id, err := uuid.Parse(*wallet)
@@ -370,7 +374,7 @@ func runHistoryResume(ctx context.Context, db *gorm.DB, output io.Writer, args [
 	}
 
 	result, err := ResumeWalletHistory(ctx, db, ResumeHistoryRequest{
-		DepositWalletID: id, Operator: *operator, Reason: *reason,
+		DepositWalletID: id, Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		if errors.Is(err, ErrHistoryNotFailed) {

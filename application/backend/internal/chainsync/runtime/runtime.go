@@ -206,7 +206,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if named, ok := b.spec.Source.(foregroundBudgeted); ok {
 		budget, refusal = named.ForegroundBudget()
 	}
-	scanner, err := scan.NewScanner[O](b.db, b.spec.Source, assets.Decoder, b.writer, scan.Config{
+	scanner, err := scan.NewScanner[O](b.db, headMarked[O]{b.spec.Source}, assets.Decoder, b.writer, scan.Config{
 		Stream:       b.spec.Stream,
 		BlockchainID: b.network.BlockchainID, AllowlistRevision: assets.Revision,
 		Owner: b.config.Owner, Provider: b.spec.Provider,
@@ -305,9 +305,12 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 			Do: func(ctx context.Context) error {
 				started := time.Now()
 				_, err := scan.Drain(ctx, b.scanner, b.config.LiveDrainMaxSteps)
-				// Cut by its own time, not a shutdown, and not a write: the node did not deliver the block in time.
+				// Cut by its own time, not a shutdown, a write or a head read: the node did not deliver the block in time.
+				var head headRead
 				if b.spec.SlowerThanLease != "" && errors.Is(err, scan.ErrStepInterrupted) &&
-					errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(err, scan.ErrWriteInterrupted) {
+					errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+					!errors.Is(err, scan.ErrWriteInterrupted) && !errors.Is(err, scan.ErrLeaseLost) &&
+					!errors.As(err, &head) {
 					return errors.Join(fmt.Errorf("%s: no block finished inside the live scanner's %s lease, so "+
 						"its node cannot deliver the next block in time; the scanner reads it again every cycle "+
 						"(docs/runbooks/lane-backlog-alerts.md, ScannerBehindHead): %w",
@@ -332,17 +335,17 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 	}
 }
 
-// A cut step marks nothing (scan.Scanner.fail), so the wait is named here; a step that succeeds clears it.
+// A cut step marks nothing (scan.Scanner.fail), so the wait is named here; a step that succeeds clears it. Only on a
+// checkpoint the cut step left as it was: no other name on it, no replica holding it since.
 func (b *Bundle[O]) nameSlowerThanLease(ctx context.Context, run time.Duration) error {
 	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := b.db.WithContext(write).Exec(`
 		UPDATE chain_sync_checkpoints SET last_error = ?, updated_at = CURRENT_TIMESTAMP
-		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND last_error IS DISTINCT FROM ?
+		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND last_error IS NULL AND lease_owner IS NULL
 		   AND (last_successful_scan_at IS NULL OR
 		        last_successful_scan_at < CURRENT_TIMESTAMP - ? * INTERVAL '1 microsecond')`,
-		b.spec.SlowerThanLease, b.network.BlockchainID, b.spec.Stream, b.spec.SlowerThanLease,
-		run.Microseconds()).Error; err != nil {
+		b.spec.SlowerThanLease, b.network.BlockchainID, b.spec.Stream, run.Microseconds()).Error; err != nil {
 		return fmt.Errorf("name the slow node on the checkpoint: %w", err)
 	}
 	return nil
@@ -378,4 +381,28 @@ func (b *Bundle[O]) ActivationHook() walletallocation.ActivationHook {
 		return nil
 	}
 	return history.Activation
+}
+
+// A failed read of the head, or of a header on a reorg walk: a step cut there was not reading its block.
+type headRead struct{ error }
+
+func (e headRead) Unwrap() error { return e.error }
+
+// The family's source, its head and header reads marked.
+type headMarked[O any] struct{ scan.Source[O] }
+
+func (s headMarked[O]) Heads(ctx context.Context) (scan.Heads, error) {
+	heads, err := s.Source.Heads(ctx)
+	if err != nil {
+		return heads, headRead{err}
+	}
+	return heads, nil
+}
+
+func (s headMarked[O]) Header(ctx context.Context, position uint64) (scan.BlockHeader, error) {
+	header, err := s.Source.Header(ctx, position)
+	if err != nil {
+		return header, headRead{err}
+	}
+	return header, nil
 }

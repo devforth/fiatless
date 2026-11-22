@@ -129,7 +129,7 @@ func runPayoutSendHold(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	set.SetOutput(output)
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	hold, err := payoutSendDoor(ctx, db, PayoutSendHoldRequest{Operator: *operator, Reason: *reason}, held)

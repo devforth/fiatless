@@ -969,6 +969,9 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 			return fmt.Errorf("reapply confirmed chain effect: %w", err)
 		}
 	}
+	if err := supersedeGapCredits(tx, p.workerID, transaction, now); err != nil {
+		return err
+	}
 	if treasury {
 		if err := raiseTreasuryIncidents(tx, transaction.ID); err != nil {
 			return err

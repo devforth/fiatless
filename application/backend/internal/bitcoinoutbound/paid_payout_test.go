@@ -146,7 +146,7 @@ func TestAPayoutAnotherTransactionPaidIsConfirmedOnItAndCountedOnce(t *testing.T
 		t.Fatalf("a second settlement = %v, want %s", err, ops.SpentPayoutNotAwaiting)
 	}
 	if got := f.scalar(t, `SELECT count(*)::text FROM audit_events WHERE target_id = ? AND
-		 action = 'withdrawal.confirmed_on_the_transaction_that_paid_it' AND actor_id = 'operator@example.test'`,
+		 action = 'withdrawal.confirmed_on_the_transaction_that_paid_it' AND actor_id = 'cli:operator@example.test'`,
 		f.withdrawalID.String()); got != "1" {
 		t.Fatalf("%s audit rows, want one under the operator's name", got)
 	}

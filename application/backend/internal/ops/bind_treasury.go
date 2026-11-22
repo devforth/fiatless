@@ -150,7 +150,7 @@ func runBindTreasury(ctx context.Context, db *gorm.DB, output io.Writer, args []
 	address := set.String("address", "", "the treasury address both of your offline tools derived")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why this treasury is bound")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	blockchainID, err := uuid.Parse(*chain)

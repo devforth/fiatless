@@ -727,7 +727,7 @@ func runReanchor(ctx context.Context, db *gorm.DB, output io.Writer, args []stri
 	span := set.Uint64("log-span", DefaultReanchorLogSpan, "blocks per eth_getLogs call")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why the gap may be skipped")
-	if err := set.Parse(args); err != nil {
+	if err := parseFlags(set, args); err != nil {
 		return err
 	}
 	*archive = flagOrSetting(*archive, ArchiveURLSetting)
