@@ -119,7 +119,8 @@ func (n *fakeNode) extendTo(head uint64) {
 	for position := n.blockNumber + 1; position <= head; position++ {
 		parent := n.headers[strconv.FormatUint(position-1, 10)]
 		header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).SetUint64(position),
-			GasLimit: parent.GasLimit, Time: parent.Time + 1, Extra: []byte(fmt.Sprintf("fiatless-runtime-test-%d", position))}
+			TxHash: types.EmptyTxsHash, GasLimit: parent.GasLimit, Time: parent.Time + 1,
+			Extra: []byte(fmt.Sprintf("fiatless-runtime-test-%d", position))}
 		n.headers[strconv.FormatUint(position, 10)] = header
 		n.blocks[position] = types.NewBlockWithHeader(header)
 	}

@@ -103,19 +103,18 @@ func appendExactPostingReversals(
 	return tx.Omit(clause.Associations).CreateInBatches(&reversals, postingChunk).Error
 }
 
-// Each posting's reversal chain locked to its leaf, one statement per depth; keyed by the posting's id.
+// Each posting's reversal chain locked to its leaf, one statement per depth; keyed by the posting's id. A chain grows
+// two links each time a reorg takes its effect back and it confirms again, so only a cycle is refused, never a length.
 func lockPostingChainLeaves(
 	tx *gorm.DB, roots []models.ProjectAssetPosting,
 ) (map[uuid.UUID]models.ProjectAssetPosting, error) {
 	leaves := make(map[uuid.UUID]models.ProjectAssetPosting, len(roots))
 	rootOf := make(map[uuid.UUID]uuid.UUID, len(roots))
+	walked := make(map[uuid.UUID]bool, len(roots))
 	for _, root := range roots {
-		leaves[root.ID], rootOf[root.ID] = root, root.ID
+		leaves[root.ID], rootOf[root.ID], walked[root.ID] = root, root.ID, true
 	}
-	for depth := 0; len(rootOf) > 0; depth++ {
-		if depth == 64 {
-			return nil, errors.New("outbound settlement reversal chain exceeds safety depth")
-		}
+	for len(rootOf) > 0 {
 		next := make(map[uuid.UUID]uuid.UUID)
 		for chunk := range slices.Chunk(slices.Collect(maps.Keys(rootOf)), postingChunk) {
 			var children []models.ProjectAssetPosting
@@ -124,6 +123,10 @@ func lockPostingChainLeaves(
 				return nil, fmt.Errorf("load outbound settlement reversal chain: %w", err)
 			}
 			for _, child := range children {
+				if walked[child.ID] {
+					return nil, fmt.Errorf("posting %s is reached twice in its own reversal chain: a cycle", child.ID)
+				}
+				walked[child.ID] = true
 				root := rootOf[*child.ReversesPostingID]
 				leaves[root], next[child.ID] = child, root
 			}

@@ -48,6 +48,18 @@ type untraceableDynamicChain struct {
 	url                 string
 }
 
+// Composition's header, with a transactions root other than the empty one where the block holds transactions.
+func (c *untraceableDynamicChain) header(height int64) *types.Header {
+	header := evmCompositionHeaderFor(c.chainID, height)
+	if height > untraceableDynamicPosition {
+		header.ParentHash = c.header(height - 1).Hash()
+	}
+	if listed := c.transactionsAt(height); len(listed) > 0 {
+		header.TxHash = crypto.Keccak256Hash(listed[0].Bytes())
+	}
+	return header
+}
+
 func (c *untraceableDynamicChain) transactionsAt(height int64) []common.Hash {
 	switch {
 	case height == untraceableDynamicPosition:
@@ -112,7 +124,7 @@ func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []j
 		return c.block(t, height), nil
 	case "eth_getBlockReceipts":
 		for height := int64(untraceableDynamicPosition); height <= c.last; height++ {
-			header := evmCompositionHeaderFor(c.chainID, height)
+			header := c.header(height)
 			if subject != header.Hash().Hex() {
 				continue
 			}
@@ -153,7 +165,7 @@ func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []j
 }
 
 func (c *untraceableDynamicChain) block(t *testing.T, height int64) map[string]any {
-	header := evmCompositionHeaderFor(c.chainID, height)
+	header := c.header(height)
 	encoded, err := json.Marshal(header)
 	if err != nil {
 		t.Errorf("marshal header %d: %v", height, err)

@@ -198,6 +198,22 @@ func TestDynamicProfileCatalogRejectsUnsafeIndexerAndStrictJSON(t *testing.T) {
 	}
 }
 
+// DES-196: netip calls an IPv4-compatible and a site-local IPv6 literal global unicast; admission refuses them as the
+// restricted dial does, and still admits a public literal.
+func TestAdmissionRefusesTheIPLiteralsTheRestrictedDialRefuses(t *testing.T) {
+	for _, kind := range []DynamicServiceKind{DynamicServiceNode, DynamicServiceIndexer} {
+		for _, host := range []string{"[::127.0.0.1]", "[fec0::1]"} {
+			err := ValidateDynamicServiceURL("https://"+host+"/rpc", DynamicEnvironmentTestnet, false, kind)
+			if err == nil || !strings.Contains(err.Error(), "requires explicit private-endpoint approval") {
+				t.Fatalf("service %d at %s = %v, want it refused as non-public", kind, host, err)
+			}
+		}
+		if err := ValidateDynamicServiceURL("https://8.8.8.8/rpc", DynamicEnvironmentTestnet, false, kind); err != nil {
+			t.Fatalf("service %d at a public literal = %v, want it admitted", kind, err)
+		}
+	}
+}
+
 // A value pasted into a catalog setting by mistake: refused by the setting's name and next step, never json's text.
 func TestAPastedCatalogIsRefusedByItsNameNeverQuoted(t *testing.T) {
 	parsers := map[string]func(string) error{

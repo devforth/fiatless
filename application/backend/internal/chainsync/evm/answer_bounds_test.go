@@ -93,7 +93,10 @@ func TestARepeatedTransactionListKeepsTheLast(t *testing.T) {
 	var body struct {
 		Transactions rpcTransactions `json:"transactions"`
 	}
-	entry := func(seed string) string { return `{"hash":"0x` + strings.Repeat(seed, 64) + `","value":"0x0"}` }
+	entry := func(seed string) string {
+		return `{"hash":"0x` + strings.Repeat(seed, 64) + `","from":"0x` + strings.Repeat("a", 40) +
+			`","value":"0x0","v":"0x1b"}`
+	}
 	raw := `{"transactions":[` + entry("1") + `,` + entry("2") + `],"transactions":[` + entry("3") + `]}`
 	if err := json.Unmarshal([]byte(raw), &body); err != nil || len(body.Transactions) != 1 ||
 		body.Transactions[0].Hash.Hex() != "0x"+strings.Repeat("3", 64) {

@@ -45,7 +45,7 @@ func namedHistoryError(err error) error {
 // Decoded field by field so an unknown transaction type is carried, not refused.
 type rpcTransaction struct {
 	Hash             common.Hash     `json:"hash"`
-	From             common.Address  `json:"from"`
+	From             *common.Address `json:"from"`
 	To               *common.Address `json:"to"`
 	Value            *hexutil.Big    `json:"value"`
 	Input            hexutil.Bytes   `json:"input"`
@@ -56,9 +56,11 @@ type rpcTransaction struct {
 	BlockHash        *common.Hash    `json:"blockHash"`
 	BlockNumber      *hexutil.Big    `json:"blockNumber"`
 	TransactionIndex *hexutil.Uint64 `json:"transactionIndex"`
+	// What the signature commits to, derived as the entry decodes.
+	signedChain *big.Int
 }
 
-// Decoded one at a time, each refused at once without the hash every transaction has: a node's list of empty
+// Decoded one at a time, each refused at once without a field its conversion needs: a node's list of incomplete
 // entries would otherwise decode whole first, some 140 times its size.
 type rpcTransactions []rpcTransaction
 
@@ -66,7 +68,7 @@ func (list *rpcTransactions) UnmarshalJSON(data []byte) error {
 	// A repeated key keeps its last list, as a plain slice would.
 	*list = nil
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	if token, err := decoder.Token(); err != nil || token == nil {
+	if token, err := decoder.Token(); err != nil {
 		return err
 	} else if token != json.Delim('[') {
 		return fmt.Errorf("transactions is %v, not an array", token)
@@ -76,8 +78,8 @@ func (list *rpcTransactions) UnmarshalJSON(data []byte) error {
 		if err := decoder.Decode(&transaction); err != nil {
 			return err
 		}
-		if transaction.Hash == (common.Hash{}) {
-			return fmt.Errorf("transaction %d: zero transaction hash", len(*list))
+		if err := transaction.complete(); err != nil {
+			return fmt.Errorf("transaction %d: %w", len(*list), err)
 		}
 		*list = append(*list, transaction)
 	}
@@ -85,10 +87,21 @@ func (list *rpcTransactions) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) (nodeTransaction, error) {
-	if t.Hash == (common.Hash{}) {
-		return nodeTransaction{}, errors.New("zero transaction hash")
+func (t *rpcTransaction) complete() (err error) {
+	switch {
+	case t.Hash == (common.Hash{}):
+		return errors.New("zero transaction hash")
+	case t.From == nil:
+		return fmt.Errorf("transaction %s has no sender", t.Hash.Hex())
+	case t.Value == nil:
+		return fmt.Errorf("transaction %s has no value", t.Hash.Hex())
 	}
+	t.signedChain, err = t.signedChainID()
+	return err
+}
+
+// For an entry complete accepted as it decoded.
+func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) (nodeTransaction, error) {
 	if t.BlockHash != nil && *t.BlockHash != blockHash {
 		return nodeTransaction{}, fmt.Errorf("transaction %s names block %s", t.Hash.Hex(), t.BlockHash.Hex())
 	}
@@ -98,16 +111,9 @@ func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) 
 	if t.TransactionIndex != nil && uint64(*t.TransactionIndex) != uint64(index) {
 		return nodeTransaction{}, fmt.Errorf("transaction %s reports index %d at position %d", t.Hash.Hex(), uint64(*t.TransactionIndex), index)
 	}
-	if t.Value == nil {
-		return nodeTransaction{}, fmt.Errorf("transaction %s has no value", t.Hash.Hex())
-	}
-	chainID, err := t.signedChainID()
-	if err != nil {
-		return nodeTransaction{}, err
-	}
 	converted := nodeTransaction{
-		Hash: t.Hash, From: t.From, To: t.To, Value: new(big.Int).Set(t.Value.ToInt()), Input: []byte(t.Input),
-		ChainID: chainID,
+		Hash: t.Hash, From: *t.From, To: t.To, Value: new(big.Int).Set(t.Value.ToInt()), Input: []byte(t.Input),
+		ChainID: t.signedChain,
 	}
 	if t.GasPrice != nil {
 		converted.GasPrice = new(big.Int).Set(t.GasPrice.ToInt())
@@ -162,8 +168,8 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 		return blockRead{}, fmt.Errorf("decode block header: %w", err)
 	}
 	var body struct {
-		Hash         common.Hash     `json:"hash"`
-		Transactions rpcTransactions `json:"transactions"`
+		Hash         common.Hash      `json:"hash"`
+		Transactions *rpcTransactions `json:"transactions"`
 	}
 	if err := json.Unmarshal(payload, &body); err != nil {
 		return blockRead{}, fmt.Errorf("decode block transactions: %w", err)
@@ -173,6 +179,14 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 	}
 	if computed := header.Hash(); computed != body.Hash {
 		return blockRead{}, fmt.Errorf("node block hash %s differs from the hash of its header %s", body.Hash.Hex(), computed.Hex())
+	}
+	// As go-ethereum's typed client checks: the list against the empty root alone, the root itself unrecomputed.
+	if body.Transactions == nil {
+		return blockRead{}, errors.New("node block has no transactions list, not even an empty one")
+	}
+	if listed, empty := len(*body.Transactions), header.TxHash == types.EmptyTxsHash; (listed == 0) != empty {
+		return blockRead{}, fmt.Errorf("node block lists %d transactions under transactions root %s", listed,
+			header.TxHash.Hex())
 	}
 	if body.Hash == (common.Hash{}) {
 		return blockRead{}, errors.New("zero hash")
@@ -184,10 +198,10 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 		return blockRead{}, errors.New("timestamp exceeds persistence range")
 	}
 	read := blockRead{
-		hash: body.Hash, parentHash: header.ParentHash, time: header.Time,
-		transactions: make([]nodeTransaction, 0, len(body.Transactions)),
+		hash: body.Hash, parentHash: header.ParentHash, time: header.Time, gasLimit: header.GasLimit,
+		transactions: make([]nodeTransaction, 0, len(*body.Transactions)),
 	}
-	for index, transaction := range body.Transactions {
+	for index, transaction := range *body.Transactions {
 		converted, err := transaction.node(body.Hash, position, index)
 		if err != nil {
 			return blockRead{}, fmt.Errorf("transaction %d: %w", index, err)
@@ -197,8 +211,42 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 	return read, nil
 }
 
-// Falls back to per-transaction receipts only when the method is missing or refused, not failing.
+// An empty LOG0 is the densest receipt per gas: some 380 bytes of JSON for 375 gas. Twice that, and a floor for
+// the receipts themselves, so no honest block reaches it; past one answer's ceiling (the client's MaxAnswerBytes,
+// which imports this package in its tests), that ceiling.
+const (
+	receiptBytesPerGas = 2
+	receiptBytesFloor  = 4 << 20
+	answerCeiling      = 256 << 20
+)
+
+// What one block's receipts may hold, read whole or one at a time.
+func receiptsBudget(gasLimit uint64) int64 {
+	if gasLimit >= (answerCeiling-receiptBytesFloor)/receiptBytesPerGas {
+		return answerCeiling
+	}
+	return receiptBytesFloor + int64(gasLimit)*receiptBytesPerGas
+}
+
+// Falls back to per-transaction receipts only when the method is missing or refused, not failing. A read ahead keeps
+// its own share; a step's read holds the block's receipts to the budget its gas limit gives.
 func (s *RPCSource) blockReceipts(
+	ctx context.Context, position uint64, block blockRead,
+) ([]*types.Receipt, []rollupReceiptFields, error) {
+	if httpclient.ReadBudgetOf(ctx) != nil {
+		return s.budgetedReceipts(ctx, position, block)
+	}
+	budget := receiptsBudget(block.gasLimit)
+	receipts, rollup, err := s.budgetedReceipts(httpclient.WithReadBudget(ctx, budget), position, block)
+	if errors.Is(err, httpclient.ErrOverReadBudget) {
+		return nil, nil, &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: fmt.Errorf(
+			"the receipts of %d transactions passed the %d bytes a block of gas limit %d holds: %w",
+			len(block.transactions), budget, block.gasLimit, err)}
+	}
+	return receipts, rollup, err
+}
+
+func (s *RPCSource) budgetedReceipts(
 	ctx context.Context, position uint64, block blockRead,
 ) ([]*types.Receipt, []rollupReceiptFields, error) {
 	raw, ok := s.rpc.(RawRPC)
@@ -226,10 +274,11 @@ func (s *RPCSource) readBlockReceipts(
 	if err := raw.CallContext(ctx, &payload, "eth_getBlockReceipts", block.hash); err != nil {
 		return nil, nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
 	}
-	var receipts []*types.Receipt
-	if err := decodeResult(payload, &receipts); err != nil {
+	list := receiptList{limit: len(block.transactions)}
+	if err := decodeResult(payload, &list); err != nil {
 		return nil, nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
 	}
+	receipts := list.receipts
 	if len(receipts) == 0 && len(block.transactions) > 0 {
 		return nil, nil, &scan.ReadFailure{Reason: NodeHistoryUnavailable,
 			Err: fmt.Errorf("node returned 0 receipts for %d transactions", len(block.transactions))}
@@ -249,6 +298,17 @@ func (s *RPCSource) readBlockReceipts(
 		}
 	}
 	return receipts, rollup, nil
+}
+
+// Decoded one at a time and refused past the block's count, not decoded whole before the count is checked.
+type receiptList struct {
+	limit    int
+	receipts []*types.Receipt
+}
+
+func (l *receiptList) UnmarshalJSON(data []byte) (err error) {
+	l.receipts, err = httpclient.DecodeRows[*types.Receipt](data, l.limit)
+	return err
 }
 
 // A worker goroutine is past the task's recover: a panic reading the node's answer fails this read, not the process.

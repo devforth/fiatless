@@ -455,6 +455,14 @@ func (w *Worker) heldAtConfirmedBlock(
 		warnStalePendingNonce(state.BlockchainID, pending, account, *state.BlockPosition)
 		return true, nil
 	}
+	// Nonces only grow: a newer block showing fewer taken contradicts the older answer, and the cursor never falls back.
+	if account < pending {
+		applog.L().Warn("the EVM treasury nonce at the confirmed block is below the one an older block showed, so no "+
+			"nonce is adopted; fix or replace the node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
+			"blockchain_id", state.BlockchainID, "provider", network.Provider, "pending_nonce", pending,
+			"account_nonce", account, "block_position", *state.BlockPosition)
+		return true, nil
+	}
 	return false, nil
 }
 

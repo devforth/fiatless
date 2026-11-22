@@ -27,15 +27,22 @@ func configuredSource(t *testing.T, rpc RPC, config RPCSourceConfig) *RPCSource 
 	return source
 }
 
+// Block 50 as an honest empty block: no transactions under the empty root.
 func emptyBlock50(t *testing.T, rpc *rawFakeRPC, fixture rpcSourceFixture) {
 	t.Helper()
-	var block map[string]any
-	if err := json.Unmarshal(rpc.results["eth_getBlockByNumber 0x32"], &block); err != nil {
+	header := types.CopyHeader(fixture.header)
+	header.TxHash, header.ReceiptHash = types.EmptyTxsHash, types.EmptyReceiptsHash
+	encoded, err := json.Marshal(header)
+	if err != nil {
 		t.Fatal(err)
 	}
-	block["transactions"] = []any{}
+	var block map[string]any
+	if err := json.Unmarshal(encoded, &block); err != nil {
+		t.Fatal(err)
+	}
+	block["hash"], block["transactions"], block["uncles"] = header.Hash(), []any{}, []any{}
 	rpc.set(t, "eth_getBlockByNumber 0x32", block)
-	rpc.set(t, "eth_getBlockReceipts "+fixture.block.Hash().Hex(), []any{})
+	rpc.set(t, "eth_getBlockReceipts "+header.Hash().Hex(), []any{})
 }
 
 func traceMethodOf(t *testing.T, source *RPCSource) string {

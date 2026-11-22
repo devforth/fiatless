@@ -610,6 +610,43 @@ func TestAnAdoptionWithNoConfirmedBlockToCheckWaits(t *testing.T) {
 	requireSentAtOne(t, fixture, withdrawalID, node)
 }
 
+// C-16: 5 taken at the block below the followed reorg depth, 0 at the newer confirmed one. Nonces only grow, so one
+// answer is false: adopting 5 moved the cursor past nonces no block can take before 0-4 are filled, for good.
+func TestAnAdoptionContradictedByTheNewerConfirmedBlockIsHeld(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 5, canonicalNonce: 0, gasPrice: big.NewInt(1_000_000_000),
+		noncesAt: map[common.Hash]uint64{hashes[proofPosition]: 5}}
+	logs := captureLaneLog(t)
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 1)
+	})
+	if state := payoutState(t, fixture, withdrawalID); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" ||
+		len(node.sent) != 0 {
+		t.Fatalf("the payout is %s after sends at %v, want it waiting unclaimed under %s", state,
+			sentNonces(t, node), treasuryNonceDriftCode)
+	}
+	var cursor string
+	if err := fixture.db.Raw(`SELECT COALESCE((SELECT next_nonce::text FROM evm_account_nonce_states
+		WHERE blockchain_id = ? AND address = ?), 'none')`, fixture.blockchainID, fixture.signerAddress).
+		Scan(&cursor).Error; err != nil {
+		t.Fatal(err)
+	}
+	if cursor != "none" && cursor != "0" {
+		t.Fatalf("the cursor moved to %s on a contradicted answer", cursor)
+	}
+	if drifts := loadNonceDrifts(t, fixture.db, fixture.blockchainID); len(drifts) != 1 || drifts[0].Pending != "5" {
+		t.Fatalf("the drift is recorded as %+v, want pending 5", drifts)
+	}
+	want := fmt.Sprintf("blockchain_id=%s provider=%s pending_nonce=5 account_nonce=0 block_position=%d",
+		fixture.blockchainID, preparationProviderID, proofTip)
+	if !strings.Contains(logs.String(), "below the one an older block showed") || !strings.Contains(logs.String(), want) {
+		t.Fatalf("logged %s; want the contradiction warned with %s", logs.String(), want)
+	}
+}
+
 // R4: a treasury nonce the gateway did not allocate holds back its own network's payouts and no other network's.
 func TestAnEVMTreasuryNonceDriftDoesNotStallAnotherNetwork(t *testing.T) {
 	drifted := seedPreparationFixture(t)
@@ -773,7 +810,9 @@ func TestAProofThatStopsHoldingUnderTheLockSpendsNoAttempt(t *testing.T) {
 	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: answering}, func(worker *Worker) {
 		cycle(t, worker, 1)
 	})
-	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+	// An honest node shows the nonce taken at every newer block too.
+	extended := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+	answering.noncesAt[extended[proofTip+1]] = 1
 	node := &proofOrphaningNode{
 		fakeOutboundNode: answering,
 		orphan: func() {

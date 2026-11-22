@@ -3,6 +3,7 @@ package confirmationworker
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"fiatless/internal/applog"
 	"fiatless/internal/dbclock"
@@ -377,8 +378,7 @@ func (p *Processor) openTreasuryGateIn(tx *gorm.DB, blockchainID uuid.UUID) (boo
 	if len(assets) == 0 {
 		return false, nil
 	}
-	// Exclusive, as a Count takes it: a Count never reads a backlog this posts but has not committed.
-	if err := treasurycustody.LockExclusive(tx, blockchainID); err != nil {
+	if locked, err := p.lockGate(tx, blockchainID); err != nil || !locked {
 		return false, err
 	}
 	for _, assetID := range assets {
@@ -405,6 +405,42 @@ func (p *Processor) openTreasuryGateIn(tx *gorm.DB, blockchainID uuid.UUID) (boo
 		return true, nil
 	}
 	return false, nil
+}
+
+// Late turns that leave a due gate to the next while the count key is held, before one waits gateWait for it.
+const (
+	gateTries = 3
+	gateWait  = 500 * time.Millisecond
+)
+
+// Exclusive, as a Count takes it: a Count never reads a backlog this posts but has not committed. A held key leaves the
+// gate to a later turn, as lateWorkChunk does, instead of holding the lane's run; every gateTries+1st turn waits for
+// it, queued ahead of later holders, so steady shared holders cannot keep it out and a long Count costs one short wait.
+func (p *Processor) lockGate(tx *gorm.DB, blockchainID uuid.UUID) (bool, error) {
+	p.mu.Lock()
+	busy := p.gateBusy[blockchainID]
+	p.mu.Unlock()
+	var locked bool
+	var err error
+	if busy < gateTries {
+		locked, err = treasurycustody.TryLockExclusive(tx, blockchainID)
+	} else {
+		locked, err = treasurycustody.LockExclusiveWithin(tx, blockchainID, gateWait)
+	}
+	if err != nil {
+		return false, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if locked || busy >= gateTries {
+		delete(p.gateBusy, blockchainID)
+	} else {
+		if p.gateBusy == nil {
+			p.gateBusy = map[uuid.UUID]int{}
+		}
+		p.gateBusy[blockchainID] = busy + 1
+	}
+	return locked, nil
 }
 
 // What a custody evaluation waits for: an effect at the treasury that an arm of ours will post.

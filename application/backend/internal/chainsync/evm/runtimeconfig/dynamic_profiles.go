@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"fiatless/internal/applog"
+	"fiatless/pkg/httpclient"
 )
 
 const DynamicEVMSchemaVersion = 1
@@ -343,10 +344,8 @@ func ValidateDynamicServiceURL(raw, environment string, allowPrivate bool, kind 
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
 		return errors.New("local service endpoint requires explicit private-endpoint approval")
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-			return errors.New("private or non-global service endpoint requires explicit private-endpoint approval")
-		}
+	if ip := net.ParseIP(host); ip != nil && !httpclient.IsPublicEndpointIP(ip) {
+		return errors.New("private or non-global service endpoint requires explicit private-endpoint approval")
 	}
 	return nil
 }

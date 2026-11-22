@@ -659,13 +659,17 @@ func (s *Scanner[O]) commitBlock(
 	transactions []canonical.Transaction,
 ) (Result, *canonical.ContentConflictError, error) {
 	position, _ := persistentPosition(header.Position)
-	finality := finalityAt(heads, header.Position)
 	var writeResult canonical.Result
 	var conflict *canonical.ContentConflictError
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockLease(tx, lease, advanceLock); err != nil {
 			return err
 		}
+		bound, err := boundTags(tx, s.config.BlockchainID, heads, &header)
+		if err != nil {
+			return err
+		}
+		finality := finalityAt(bound, header.Position)
 		// Read under the lease lock: wallet activation freezes its history boundary under FOR UPDATE, which this
 		// lock excludes, so a wallet this misses gets a boundary at or above this block.
 		tracked, err := s.trackedAddresses(tx)
@@ -1231,6 +1235,10 @@ func updateCheckpointSuccess(
 	lastBlockHash string,
 	lag int64,
 ) error {
+	heads, err := boundTags(tx, lease.BlockchainID, heads, nil)
+	if err != nil {
+		return err
+	}
 	observedPosition, safePosition, finalizedPosition, err := headPositions(heads)
 	if err != nil {
 		return err
@@ -1362,6 +1370,34 @@ func validateHeads(heads Heads) error {
 		}
 	}
 	return nil
+}
+
+// C-09: a tag counts only where its hash is the canonical block at its position, as a pool can answer one from
+// another branch; one past the blocks held binds nothing yet. block is the one a commit is writing, not yet stored.
+func boundTags(tx *gorm.DB, blockchainID uuid.UUID, heads Heads, block *BlockHeader) (Heads, error) {
+	for _, tag := range []**Head{&heads.Safe, &heads.Finalized} {
+		head := *tag
+		if head == nil {
+			continue
+		}
+		if block != nil && head.Position == block.Position {
+			if head.Hash != block.Hash {
+				*tag = nil
+			}
+			continue
+		}
+		var held int64
+		if err := tx.Raw(`
+			SELECT count(*) FROM chain_blocks
+			 WHERE blockchain_id = ? AND position = ? AND block_hash = ? AND status = 'canonical'`,
+			blockchainID, int64(min(head.Position, math.MaxInt64)), head.Hash).Scan(&held).Error; err != nil {
+			return Heads{}, fmt.Errorf("find a tagged head's block: %w", err)
+		}
+		if held == 0 {
+			*tag = nil
+		}
+	}
+	return heads, nil
 }
 
 func headPositions(heads Heads) (int64, *int64, *int64, error) {

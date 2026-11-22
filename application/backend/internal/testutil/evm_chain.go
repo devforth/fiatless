@@ -322,9 +322,14 @@ func (c *FakeEVMChain) header(position uint64) *types.Header {
 		if number >= c.forkAt {
 			root += c.salt
 		}
+		// A block with transactions has a root other than the empty one, as a node refuses to read otherwise.
+		transactions := types.EmptyTxsHash
+		if c.transactions[number] > 0 {
+			transactions = crypto.Keccak256Hash([]byte(fmt.Sprintf("transactions %d %d", number, c.transactions[number])))
+		}
 		c.headers = append(c.headers, &types.Header{
 			ParentHash: parent, UncleHash: types.EmptyUncleHash,
-			Root: common.BigToHash(big.NewInt(root)), TxHash: types.EmptyTxsHash, ReceiptHash: types.EmptyReceiptsHash,
+			Root: common.BigToHash(big.NewInt(root)), TxHash: transactions, ReceiptHash: types.EmptyReceiptsHash,
 			Difficulty: big.NewInt(0), Number: new(big.Int).SetUint64(number), GasLimit: 30_000_000,
 			Time: 1_700_000_000, Extra: []byte{}, BaseFee: big.NewInt(7),
 		})

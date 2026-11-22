@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/ledger"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -170,4 +171,36 @@ func LockExclusive(tx *gorm.DB, blockchainID uuid.UUID) error {
 		return fmt.Errorf("take the treasury count lock: %w", err)
 	}
 	return nil
+}
+
+// The catch-up's, while another holds it: it leaves the gate to a later turn instead of waiting in the lane's run.
+func TryLockExclusive(tx *gorm.DB, blockchainID uuid.UUID) (bool, error) {
+	var locked bool
+	if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(`+countLockKey+`)`, blockchainID).Row().Scan(&locked); err != nil {
+		return false, fmt.Errorf("try the treasury count lock: %w", err)
+	}
+	return locked, nil
+}
+
+// Waits at most wait, queued ahead of holders that ask after it, then reports the key busy; the transaction stays
+// usable, at the lock_timeout it had.
+func LockExclusiveWithin(tx *gorm.DB, blockchainID uuid.UUID, wait time.Duration) (bool, error) {
+	var previous string
+	if err := tx.Raw(`SELECT current_setting('lock_timeout')`).Row().Scan(&previous); err != nil {
+		return false, fmt.Errorf("read the lock timeout: %w", err)
+	}
+	if err := tx.SavePoint("treasury_count_lock").Error; err != nil {
+		return false, fmt.Errorf("mark the wait for the treasury count lock: %w", err)
+	}
+	err := tx.Exec(`SELECT set_config('lock_timeout', ?, true)`, fmt.Sprintf("%dms", max(wait.Milliseconds(), 1))).Error
+	if err == nil {
+		err = LockExclusive(tx, blockchainID)
+	}
+	if busy := new(pgconn.PgError); errors.As(err, &busy) && busy.Code == "55P03" {
+		return false, tx.RollbackTo("treasury_count_lock").Error
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, tx.Exec(`SELECT set_config('lock_timeout', ?, true)`, previous).Error
 }

@@ -335,6 +335,7 @@ type blockRead struct {
 	hash         common.Hash
 	parentHash   common.Hash
 	time         uint64
+	gasLimit     uint64
 	transactions []nodeTransaction
 }
 
@@ -362,7 +363,7 @@ func (s *RPCSource) readBlock(ctx context.Context, position uint64) (blockRead, 
 		return blockRead{}, errors.New("timestamp exceeds persistence range")
 	}
 	read := blockRead{
-		hash: block.Hash(), parentHash: block.ParentHash(), time: block.Time(),
+		hash: block.Hash(), parentHash: block.ParentHash(), time: block.Time(), gasLimit: block.GasLimit(),
 		transactions: make([]nodeTransaction, 0, len(block.Transactions())),
 	}
 	for index, transaction := range block.Transactions() {

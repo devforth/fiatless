@@ -79,7 +79,7 @@ func restrictedDialContext(
 				return nil, ErrNoResolvedAddress
 			}
 			if !allowPrivate {
-				if !isPublicEndpointIP(candidate.IP) {
+				if !IsPublicEndpointIP(candidate.IP) {
 					return nil, ErrNonPublicAddress
 				}
 			}
@@ -113,7 +113,7 @@ func restrictedDialer(allowPrivate bool) *net.Dialer {
 		if err != nil {
 			return ErrNoResolvedAddress
 		}
-		if ip := net.ParseIP(host); ip == nil || !isPublicEndpointIP(ip) {
+		if ip := net.ParseIP(host); ip == nil || !IsPublicEndpointIP(ip) {
 			return ErrNonPublicAddress
 		}
 		return nil
@@ -149,7 +149,8 @@ func addressMatchesNetwork(ip net.IP, network string) bool {
 	}
 }
 
-func isPublicEndpointIP(ip net.IP) bool {
+// The rule every restricted dial applies; an admission check that judges an IP literal uses it too.
+func IsPublicEndpointIP(ip net.IP) bool {
 	address, ok := netip.AddrFromSlice(ip)
 	if !ok {
 		return false

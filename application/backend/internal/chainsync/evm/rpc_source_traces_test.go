@@ -317,13 +317,7 @@ func TestAParityNodeThatDropsTracesIsAnError(t *testing.T) {
 func TestAnEmptyBlockIsNeverTraced(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	rpc := rawFixtureRPC(t, fixture)
-	var block map[string]any
-	if err := json.Unmarshal(rpc.results["eth_getBlockByNumber 0x32"], &block); err != nil {
-		t.Fatal(err)
-	}
-	block["transactions"] = []any{}
-	rpc.set(t, "eth_getBlockByNumber 0x32", block)
-	rpc.set(t, "eth_getBlockReceipts "+fixture.block.Hash().Hex(), []any{})
+	emptyBlock50(t, rpc, fixture)
 	rpc.errs["debug_traceBlockByNumber 0x32"] = errors.New("execution timeout")
 	rpc.errs["trace_block 0x32"] = errors.New("execution timeout")
 

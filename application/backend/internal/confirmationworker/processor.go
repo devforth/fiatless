@@ -95,6 +95,8 @@ type Processor struct {
 	lateAfter map[uuid.UUID]lateWorkPosition
 	// When each network's late work last had its turn (lateWorkShare).
 	lateTurn map[uuid.UUID]time.Time
+	// Late turns in a row each network's due treasury gate found the count key held (lockGate).
+	gateBusy map[uuid.UUID]int
 	// See AnnounceEveryPayout.
 	everyPayout bool
 }
