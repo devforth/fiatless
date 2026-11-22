@@ -47,7 +47,8 @@ func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
 
 	blocker := db.Begin()
 	defer blocker.Rollback()
-	if err := blocker.Exec(`LOCK TABLE chain_effects IN ACCESS EXCLUSIVE MODE`).Error; err != nil {
+	// The table the read reads: a lock on any other leaves the next read racing the scrape.
+	if err := blocker.Exec(`LOCK TABLE unswept_deposit_credits IN ACCESS EXCLUSIVE MODE`).Error; err != nil {
 		t.Fatal(err)
 	}
 	advance(unsweptRefresh)
