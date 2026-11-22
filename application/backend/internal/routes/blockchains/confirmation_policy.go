@@ -2,26 +2,26 @@ package blockchains
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-const operatorConsoleActor = "operator-console"
 
 // Console bounds: the floor guards against crediting on no finality; the ceiling only catches typos.
 const (
@@ -52,10 +52,15 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return apperr.E(apperr.Invalid, "blockchain id must be a uuid", err)
 	}
+	principal, ok := apiauth.PrincipalFromContext(r.Context())
+	if !ok {
+		return apperr.E(apperr.Unauthorized, "unauthorized", nil)
+	}
+	operator := "operator:" + principal.KeyID()
 
 	var request setConfirmationPolicyRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		return apperr.E(apperr.Invalid, "request body must be a JSON object", err)
+	if err := routes.DecodeJSON(r, &request); err != nil {
+		return err
 	}
 	reason := strings.TrimSpace(request.ChangeReason)
 	if reason == "" {
@@ -114,7 +119,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 		policy := models.ConfirmationPolicy{
 			ID: policyID, BlockchainID: blockchainID, Version: version,
 			Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-			CreatedBy: operatorConsoleActor, ChangeReason: reason,
+			CreatedBy: operator, ChangeReason: reason,
 			ActivatedAt: now, CreatedAt: now,
 		}
 		if err := tx.Create(&policy).Error; err != nil {
@@ -125,12 +130,19 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			Updates(map[string]any{
 				"policy_id":         policyID,
 				"policy_version":    version,
-				"activated_by":      operatorConsoleActor,
+				"activated_by":      operator,
 				"activation_reason": reason,
 				"activated_at":      now,
 				"updated_at":        now,
 			}).Error; err != nil {
 			return apperr.E(apperr.Internal, "could not activate the new confirmation policy", err)
+		}
+		if err := repositories.RecordOperatorAudit(tx, operator, "confirmation_policy.configure", "blockchain",
+			blockchainID.String(),
+			map[string]any{"version": current.Version, "required_confirmation_count": previous},
+			map[string]any{"version": version, "required_confirmation_count": required, "change_reason": reason},
+		); err != nil {
+			return apperr.E(apperr.Internal, "could not record the confirmation policy change", err)
 		}
 
 		response = setConfirmationPolicyResponse{

@@ -124,8 +124,7 @@ func (r *SQLStore) Claim(ctx context.Context, owner string, enabledNetworkIDs []
 		if result.RowsAffected == 0 || claimed.ID == uuid.Nil {
 			return ErrNoJob
 		}
-		job := claimed.job()
-		return appendTransitionEvent(tx, job, "wallet.allocation.started", fmt.Sprintf("attempt:%d", job.AttemptCount), "allocating", now)
+		return nil
 	})
 	if err != nil {
 		return nil, err

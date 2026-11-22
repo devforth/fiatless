@@ -27,7 +27,7 @@ func newCoinRouter(t *testing.T) (*routes.Router, *gorm.DB) {
 
 func call(t *testing.T, router http.Handler, method, path, body string) (int, map[string]any) {
 	t.Helper()
-	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request := testutil.AsAPIKey(t, httptest.NewRequest(method, path, strings.NewReader(body)), "console")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	var decoded map[string]any
@@ -216,5 +216,35 @@ func TestCreateCoinRefusesMalformedBodiesAndForeignLogos(t *testing.T) {
 		if status != http.StatusCreated || created["logoUrl"] != logo {
 			t.Errorf("logo %q: status %d body %v, want 201 echoing it", logo, status, created)
 		}
+	}
+}
+
+// The console's row names the person; the backend's names the key, in the transaction that created the coin.
+func TestCreateCoinRecordsTheKeyThatCreatedIt(t *testing.T) {
+	router, db := newCoinRouter(t)
+	audits := func() []string {
+		var rows []string
+		if err := db.Raw(`SELECT actor_id || ' ' || (after_state->>'id') FROM audit_events
+			WHERE action = 'coin.create' AND target_id = 'usdx'`).Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	for _, body := range []string{
+		`{"code":"usdx","name":"USD X","symbol":"USDX","CODE":"btc"}`,
+		`{"code":"usdx","name":"USD X","symbol":"USDX","rate_sources":{"kraken":"USDXUSD","kraken":"XBTUSD"}}`,
+	} {
+		if status, refused := call(t, router, "POST", "/api/v1/coins", body); status != http.StatusBadRequest {
+			t.Fatalf("%s = %d %v, want 400", body, status, refused)
+		}
+	}
+	if status, body := call(t, router, "POST", "/api/v1/coins", `{"code":"usdx","name":"USD X","symbol":"USDX"}`); status != http.StatusCreated {
+		t.Fatalf("create: status %d body %v", status, body)
+	}
+	if status, _ := call(t, router, "POST", "/api/v1/coins", `{"code":"usdx","name":"Other","symbol":"OTHER"}`); status != http.StatusConflict {
+		t.Fatalf("a second usdx = %d, want 409", status)
+	}
+	if rows := audits(); len(rows) != 1 || rows[0] != "operator:console "+constants.DeriveCoinID("usdx").String() {
+		t.Fatalf("coin.create rows %q, want one naming operator:console and the coin", rows)
 	}
 }

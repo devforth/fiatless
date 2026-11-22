@@ -862,7 +862,7 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 		dbQuery = dbQuery.Where("chain_tx.created_at >= ?", *query.CreatedFrom)
 	}
 	if query.CreatedTo != nil {
-		dbQuery = dbQuery.Where("chain_tx.created_at <= ?", *query.CreatedTo)
+		dbQuery = dbQuery.Where("chain_tx.created_at < ?", *query.CreatedTo)
 	}
 	if query.Cursor != nil {
 		dbQuery = dbQuery.Where(
@@ -1390,17 +1390,6 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, cla
 			return err
 		}
 		response = newStoredResponse(resourceID, "/api/v1/wallets/"+resourceID.String(), body)
-
-		payload, err := json.Marshal(map[string]any{
-			"wallet_id": resourceID, "network_id": params.NetworkID,
-			"external_id": params.ExternalID, "asset_ids": params.AssetIDs,
-		})
-		if err != nil {
-			return err
-		}
-		if err := createOutboxEvent(tx, "wallet.allocation.requested", "deposit_wallet", resourceID, payload, now); err != nil {
-			return err
-		}
 		return completeClaim(tx, claim, "deposit_wallet", response)
 	})
 	return response, err
@@ -2118,23 +2107,6 @@ func externalFailure(code, message *string, retryable *bool) *ExternalFailure {
 		return nil
 	}
 	return &ExternalFailure{Code: *code, Message: *message, Retryable: *retryable}
-}
-
-func createOutboxEvent(tx *gorm.DB, eventType, aggregateType string, aggregateID uuid.UUID, payload []byte, occurredAt time.Time) error {
-	deduplicationKey := aggregateType + ":" + aggregateID.String() + ":" + eventType
-	row := models.OutboxEvent{
-		ID:               uuid.New(),
-		DeduplicationKey: deduplicationKey,
-		EventType:        eventType,
-		AggregateType:    aggregateType,
-		AggregateID:      aggregateID.String(),
-		SchemaVersion:    1,
-		Payload:          datatypes.JSON(payload),
-		OccurredAt:       occurredAt,
-		AvailableAt:      occurredAt,
-		CreatedAt:        occurredAt,
-	}
-	return tx.Omit(clause.Associations).Create(&row).Error
 }
 
 func externalTransactionQuery(db *gorm.DB) *gorm.DB {

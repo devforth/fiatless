@@ -27,7 +27,7 @@ func stageDirectly(t *testing.T, db *gorm.DB, chainID int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, prepared); err != nil {
+	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
 		t.Fatalf("stage eip155:%d: %v", chainID, err)
 	}
 }
@@ -49,9 +49,9 @@ func runtimeStagingHandler(t *testing.T, db *gorm.DB, chainID int64, nodeChainID
 	return NewHandler(repositories.NewRepositories(runtime), dynamicProfileCatalog(t, chainID, node.URL), stagingAdmissionTimeout)
 }
 
-func capRequest(chainID int64) *http.Request {
+func capRequest(t *testing.T, chainID int64) *http.Request {
 	body, _ := json.Marshal(validDynamicEVMRequest(chainID))
-	return httptest.NewRequest(http.MethodPost, "/api/v1/blockchains", bytes.NewReader(body))
+	return testutil.AsAPIKey(t, httptest.NewRequest(http.MethodPost, "/api/v1/blockchains", bytes.NewReader(body)), "console")
 }
 
 var capRefusal = fmt.Sprintf(
@@ -118,9 +118,10 @@ func TestConcurrentStagingsCannotBothTakeTheLastPlace(t *testing.T) {
 	}
 
 	done := make(chan *httptest.ResponseRecorder, 1)
+	request := capRequest(t, 137)
 	go func() {
 		recorder := httptest.NewRecorder()
-		apperr.Wrap(handler.CreateEVMChain)(recorder, capRequest(137))
+		apperr.Wrap(handler.CreateEVMChain)(recorder, request)
 		done <- recorder
 	}()
 	if !awaitAdvisoryWait(db) {

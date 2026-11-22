@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
 	"fiatless/internal/applog"
 	"fiatless/internal/constants"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 type Handler struct {
@@ -53,6 +55,10 @@ var (
 
 // Writes exactly what the seed would: id derived from the code, rate_sources in meta.
 func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
+	principal, ok := apiauth.PrincipalFromContext(r.Context())
+	if !ok {
+		return apperr.E(apperr.Unauthorized, "unauthorized", nil)
+	}
 	var payload *CreateCoinRequestBody
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
@@ -64,7 +70,14 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apperr.E(apperr.Invalid, err.Error(), nil)
 	}
-	if err := h.repos.Coin.AddCoin(r.Context(), &coin); err != nil {
+	if err := h.repos.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := repositories.NewRepositories(tx).Coin.AddCoin(r.Context(), &coin); err != nil {
+			return err
+		}
+		return repositories.RecordOperatorAudit(tx, "operator:"+principal.KeyID(), "coin.create", "coin", coin.Code,
+			nil, map[string]any{"id": coin.ID, "code": coin.Code, "name": coin.Name, "symbol": coin.Symbol,
+				"logo_url": coin.LogoURL, "is_active": coin.IsActive, "meta": coin.Meta})
+	}); err != nil {
 		var appErr *apperr.Error
 		if errors.As(err, &appErr) && appErr.Kind == apperr.Conflict {
 			return apperr.E(apperr.Conflict, fmt.Sprintf("coin %q already exists", coin.Code), err)

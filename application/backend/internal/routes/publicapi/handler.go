@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"fiatless/internal/config"
@@ -58,6 +59,8 @@ type Handler struct {
 	now   func() time.Time
 	// nil without a signing key; the webhook routes then refuse rather than register unsignable destinations.
 	webhookSigner *webhooks.Signer
+	// Delivery dials private addresses too, so registration admits their literals.
+	allowPrivateEndpoints bool
 }
 
 func (Handler) String() string   { return "publicapi.Handler{redacted}" }
@@ -67,7 +70,7 @@ func NewHandler(
 	store Store,
 	webhookConfiguration config.WebhookConfig,
 ) *Handler {
-	handler := &Handler{store: store, now: time.Now}
+	handler := &Handler{store: store, now: time.Now, allowPrivateEndpoints: webhookConfiguration.AllowPrivateEndpoints}
 	if webhookConfiguration.Enabled() {
 		key, err := webhookConfiguration.DecodedSigningKey()
 		if err != nil {
@@ -118,7 +121,10 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
-	values := r.URL.Query()
+	values, err := queryValues(r)
+	if err != nil {
+		return err
+	}
 	if err := validateQuery(values, "network_id", "state"); err != nil {
 		return err
 	}
@@ -192,7 +198,10 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
-	values := r.URL.Query()
+	values, err := queryValues(r)
+	if err != nil {
+		return err
+	}
 	if err := validateQuery(values, "network_id", "external_id", "status"); err != nil {
 		return err
 	}
@@ -244,7 +253,10 @@ func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
-	values := r.URL.Query()
+	values, err := queryValues(r)
+	if err != nil {
+		return err
+	}
 	if err := validateQuery(values, "network_id"); err != nil {
 		return err
 	}
@@ -274,7 +286,10 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
-	values := r.URL.Query()
+	values, err := queryValues(r)
+	if err != nil {
+		return err
+	}
 	if err := validateQuery(
 		values,
 		"wallet_id",
@@ -586,7 +601,10 @@ func listPage[R, P any](
 	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
-	values := r.URL.Query()
+	values, err := queryValues(r)
+	if err != nil {
+		return err
+	}
 	if err := validateQuery(values); err != nil {
 		return err
 	}
@@ -631,9 +649,13 @@ func validatePlainValue(value string, maxLength int) error {
 	if value == "" || value != strings.TrimSpace(value) || utf8.RuneCountInString(value) > maxLength {
 		return errors.New("value is missing, padded, or too long")
 	}
+	if !utf8.ValidString(value) {
+		return errors.New("value is not UTF-8")
+	}
 	for _, character := range value {
-		if character < 0x20 || character == 0x7f {
-			return errors.New("value contains a control character")
+		// Cf holds the bidi controls and the zero-width characters, which reorder or hide what a reader sees.
+		if unicode.In(character, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return errors.New("value contains a control, format or separator character")
 		}
 	}
 	return nil

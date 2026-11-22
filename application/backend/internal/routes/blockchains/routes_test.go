@@ -207,10 +207,10 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, prepared); err != nil {
+	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
 		t.Fatalf("first provision: %v", err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, prepared); err != nil {
+	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
 		t.Fatalf("idempotent replay: %v", err)
 	}
 
@@ -220,7 +220,7 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, conflicting); !errors.Is(err, dynamicEVMConfigConflict) {
+	if err := provisionDynamicEVM(context.Background(), db, conflicting, "operator:test"); !errors.Is(err, dynamicEVMConfigConflict) {
 		t.Fatalf("conflicting immutable replay = %v, want conflict", err)
 	}
 
@@ -258,7 +258,7 @@ func TestProvisionDynamicEVMRollsBackAggregateOnLateFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepared.token.CoinID = uuid.New()
-	if err := provisionDynamicEVM(context.Background(), db, prepared); err == nil {
+	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err == nil {
 		t.Fatal("provision with invalid token FK succeeded")
 	}
 	for table, id := range map[string]uuid.UUID{
@@ -289,7 +289,7 @@ func TestProvisionDynamicEVMConcurrentReplay(t *testing.T) {
 	for range workers {
 		go func() {
 			start.Wait()
-			errs <- provisionDynamicEVM(context.Background(), db, prepared)
+			errs <- provisionDynamicEVM(context.Background(), db, prepared, "operator:test")
 		}()
 	}
 	start.Done()

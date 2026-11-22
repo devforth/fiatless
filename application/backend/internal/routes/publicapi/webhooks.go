@@ -71,6 +71,7 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 			Description:         request.Description,
 			RegisteredBy:        principal.KeyID(),
 			TransactionDetected: request.TransactionDetected,
+			AllowPrivateAddress: h.allowPrivateEndpoints,
 		})
 	if err != nil {
 		return err
@@ -206,7 +207,10 @@ func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) 
 	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
-	values := r.URL.Query()
+	values, err := queryValues(r)
+	if err != nil {
+		return err
+	}
 	if err := validateQuery(values, "endpoint_id", "status"); err != nil {
 		return err
 	}

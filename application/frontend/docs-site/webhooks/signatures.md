@@ -44,7 +44,7 @@ The real signer produced this request. Your code must accept it at its `"now"`, 
 
 ## Rotate the secret
 
-`rotateWebhookEndpointSecret` returns a new `secret`, and the old one stops signing at once. Until your server uses the new one, deliveries fail its check and are retried. Rotate also when you have lost the secret: no call returns an endpoint's current one, and registering its URL again answers without it.
+`rotateWebhookEndpointSecret` returns a new `secret`, and the old one stops signing at once. A delivery already on its way when you rotate the secret, or disable the endpoint, can still arrive up to 2 × {{ facts.webhook_timeout_s }} s later, signed with the old one. Until your server uses the new one, deliveries fail its check and are retried. Rotate also when you have lost the secret: no call returns an endpoint's current one, and registering its URL again answers without it.
 
 ::: danger
 Anyone who holds the `secret` can sign events your server will trust. Keep it out of logs and source code. Any key with `webhooks:manage` can rotate it and receive the new one, so keep that scope with the service that holds the secret, and read a payment with `getTransaction` before you credit it.

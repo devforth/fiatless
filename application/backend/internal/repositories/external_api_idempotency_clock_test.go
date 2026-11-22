@@ -73,8 +73,8 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	}).Scan(&stamps).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(stamps) != 11 {
-		t.Fatalf("read %d stamps, want 11: %+v", len(stamps), stamps)
+	if len(stamps) != 9 {
+		t.Fatalf("read %d stamps, want 9: %+v", len(stamps), stamps)
 	}
 	for _, stamp := range stamps {
 		if !stamp.At.Equal(started) {

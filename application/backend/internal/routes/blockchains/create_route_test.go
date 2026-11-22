@@ -46,7 +46,8 @@ func postBlockchain(t *testing.T, h *Handler, body any) (int, map[string]any) {
 		}
 		raw = string(encoded)
 	}
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/blockchains", bytes.NewReader([]byte(raw)))
+	request := testutil.AsAPIKey(t, httptest.NewRequest(http.MethodPost, "/api/v1/blockchains",
+		bytes.NewReader([]byte(raw))), "console")
 	recorder := httptest.NewRecorder()
 	apperr.Wrap(h.CreateEVMChain)(recorder, request)
 	var decoded map[string]any

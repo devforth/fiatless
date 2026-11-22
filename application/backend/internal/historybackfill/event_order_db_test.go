@@ -166,7 +166,7 @@ func TestAnAddressActivatedWithItsHistoryQueuedEndsActiveInEveryDeliveryOrder(t 
 		WHERE aggregate_type = 'deposit_wallet' AND aggregate_id = ?`, walletID.String()).Scan(&written).Error; err != nil {
 		t.Fatal(err)
 	}
-	if written != "wallet.allocation.started,wallet.history_sync.queued,wallet.history_sync.queued,wallet.activated" {
+	if written != "wallet.history_sync.queued,wallet.history_sync.queued,wallet.activated" {
 		t.Fatalf("the wallet's events read %s, want them in write order: both streams queued, then the activation", written)
 	}
 	assertNoTwoWalletEventsShareAMillisecond(t, fixture, walletID)

@@ -28,7 +28,7 @@ An XRPL address has no account until a payment of at least the network's base re
 
 ## Earlier transactions
 
-Once the address is active, the install reads its earlier transactions, in one or more reads. Each `wallet.history_sync.*` event reports one read, named by its `history_job_id`, so the newest one need not be the address's history status: a read can complete after another one has failed. The address's history status is `history_sync.status` in `getWallet`.
+Once the address is active, the install reads its earlier transactions, in one or more reads. Their `wallet.history_sync.queued` events can arrive a moment before `wallet.activated`: accept them for an address you requested. Each `wallet.history_sync.*` event reports one read, named by its `history_job_id`, so the newest one need not be the address's history status: a read can complete after another one has failed. The address's history status is `history_sync.status` in `getWallet`.
 
 A new address has no earlier transactions, unless the operator rebuilt the install from a seed an earlier install used: then the address's payments from before your `createWallet` are read too, and each arrives as a `transaction.confirmed` naming your new customer, though that customer never sent it. Ask your operator before you credit payments on an install rebuilt that way.
 

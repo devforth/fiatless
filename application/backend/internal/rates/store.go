@@ -190,10 +190,12 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 			return ErrUnmappedProvider
 		}
 		var stored struct {
-			Enabled   bool
-			Reason    string
-			ChangedAt time.Time
-			ChangedBy string
+			Enabled        bool
+			Reason         string
+			ChangedAt      time.Time
+			ChangedBy      string
+			PreviousState  bool
+			PreviousReason *string
 		}
 		// clock_timestamp(), not Go time: replica clock skew must not reorder operator changes.
 		written := tx.Raw(`
@@ -205,7 +207,8 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 			   SET enabled = EXCLUDED.enabled, reason = EXCLUDED.reason, detail = NULL,
 			       observed_price = NULL, peer_median = NULL, deviation_bps = NULL,
 			       changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by
-			RETURNING enabled, COALESCE(reason, '') AS reason, changed_at, changed_by
+			RETURNING new.enabled, COALESCE(new.reason, '') AS reason, new.changed_at, new.changed_by,
+			          COALESCE(old.enabled, true) AS previous_state, old.reason AS previous_reason
 		`, target.ID, provider, enabled, reason, changedBy).Scan(&stored)
 		if written.Error != nil {
 			return written.Error
@@ -216,7 +219,15 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 		changedAt := stored.ChangedAt
 		state.Enabled, state.Reason = stored.Enabled, stored.Reason
 		state.ChangedAt, state.ChangedBy = &changedAt, stored.ChangedBy
-		return nil
+		// old is the row this statement replaced, so a concurrent change cannot make the before-state stale.
+		return tx.Exec(`
+			INSERT INTO audit_events (
+				id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, occurred_at
+			) VALUES (gen_random_uuid(), 'admin_user', ?, 'rate_source.configure', 'rate_source', ?,
+			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text),
+			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text), clock_timestamp())
+		`, changedBy, coinCode+":"+provider, stored.PreviousState, stored.PreviousReason,
+			stored.Enabled, stored.Reason).Error
 	})
 	if err != nil {
 		if errors.Is(err, ErrUnknownCoin) || errors.Is(err, ErrUnmappedProvider) {

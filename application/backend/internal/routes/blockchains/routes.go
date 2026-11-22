@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
@@ -71,6 +72,10 @@ func (h *Handler) GetAvailableEVMChains(w http.ResponseWriter, r *http.Request) 
 
 // Takes profile references, never secret values; the network loads only at the next restart.
 func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
+	principal, ok := apiauth.PrincipalFromContext(r.Context())
+	if !ok {
+		return apperr.E(apperr.Unauthorized, "unauthorized", nil)
+	}
 	var payload *CreateEVMChainRequestBody
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
@@ -95,7 +100,7 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 			prepared.node.ID, payload.ChainID, h.admissionTimeout,
 		), err)
 	}
-	if err := provisionDynamicEVM(r.Context(), h.repos.DB, prepared); err != nil {
+	if err := provisionDynamicEVM(r.Context(), h.repos.DB, prepared, "operator:"+principal.KeyID()); err != nil {
 		if errors.Is(err, dynamicEVMConfigConflict) {
 			return apperr.E(apperr.Conflict, "Dynamic EVM configuration conflicts with the existing chain", err)
 		}
@@ -243,7 +248,7 @@ func (e *dynamicNodePreflightError) Unwrap() error {
 	return e.cause
 }
 
-func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCreate) error {
+func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCreate, operator string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// One staging at a time, or two could each see room under the cap.
 		if err := tx.Exec(
@@ -282,7 +287,11 @@ func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCr
 		if err := ensureExactToken(ctx, repos, prepared.token); err != nil {
 			return err
 		}
-		return nil
+		return repositories.RecordOperatorAudit(tx, operator, "blockchain.stage", "blockchain",
+			prepared.blockchain.ID.String(), nil, map[string]any{
+				"code": prepared.chain.Code, "name": prepared.blockchain.Name, "symbol": prepared.blockchain.Symbol,
+				"config_digest": prepared.digest,
+			})
 	})
 }
 

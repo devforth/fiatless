@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"fiatless/internal/models"
+	"fiatless/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -48,6 +53,8 @@ type RegisterWebhookEndpointParams struct {
 	RegisteredBy string
 	// Nil keeps a registered endpoint's choice, and gives a new one transaction.detected.
 	TransactionDetected *bool
+	// Only where delivery may dial one too (WEBHOOK_ALLOW_PRIVATE_ENDPOINTS): admits a non-public address literal.
+	AllowPrivateAddress bool
 }
 
 type WebhookEndpointListQuery struct {
@@ -63,7 +70,7 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	if s == nil || s.db == nil {
 		return WebhookEndpointRecord{}, false, errors.New("external API store is not initialized")
 	}
-	endpointURL, err := normalizeWebhookURL(params.URL)
+	endpointURL, storedSpelling, err := normalizeWebhookURL(params.URL, params.AllowPrivateAddress)
 	if err != nil {
 		return WebhookEndpointRecord{}, false, err
 	}
@@ -82,8 +89,8 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		record  WebhookEndpointRecord
 		created bool
 	)
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		existing, err := loadWebhookEndpointByURL(tx, endpointURL)
+	register := func(tx *gorm.DB) error {
+		existing, err := loadWebhookEndpointByURL(tx, endpointURL, storedSpelling)
 		if err != nil {
 			return err
 		}
@@ -140,7 +147,12 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		}
 		record, created = *stored, true
 		return nil
-	})
+	}
+	err = s.db.WithContext(ctx).Transaction(register)
+	// Another spelling of this URL committed first: once more, its row answers.
+	if isConstraint(err, "uq_webhook_endpoints_url") {
+		err = s.db.WithContext(ctx).Transaction(register)
+	}
 	if err != nil {
 		return WebhookEndpointRecord{}, false, err
 	}
@@ -279,6 +291,11 @@ func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 func auditWebhookEndpoint(
 	tx *gorm.DB, keyID, action string, endpointID uuid.UUID, before, after map[string]any,
 ) error {
+	return RecordOperatorAudit(tx, "operator:"+keyID, action, "webhook_endpoint", endpointID.String(), before, after)
+}
+
+// A door's audit row, written in its own transaction; operator is "operator:" and the calling key.
+func RecordOperatorAudit(tx *gorm.DB, operator, action, targetType, targetID string, before, after map[string]any) error {
 	var states [2]any
 	for index, state := range [2]map[string]any{before, after} {
 		if state == nil {
@@ -293,8 +310,8 @@ func auditWebhookEndpoint(
 	if err := tx.Exec(`
 		INSERT INTO audit_events (
 			id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, occurred_at
-		) VALUES (?, ?, ?, ?, 'webhook_endpoint', ?, ?::jsonb, ?::jsonb, clock_timestamp())
-	`, uuid.New(), models.AuditActorTypeAdminUser, "operator:"+keyID, action, endpointID.String(),
+		) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, clock_timestamp())
+	`, uuid.New(), models.AuditActorTypeAdminUser, operator, action, targetType, targetID,
 		states[0], states[1]).Error; err != nil {
 		return fmt.Errorf("record the audit row of %s: %w", action, err)
 	}
@@ -318,12 +335,13 @@ func loadWebhookEndpoint(tx *gorm.DB, endpointID uuid.UUID) (*WebhookEndpointRec
 	return &records[0], nil
 }
 
-func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL string) (*WebhookEndpointRecord, error) {
+// The canonical spelling first, then one an earlier release stored. Locked so a concurrent registration of the URL waits
+// and reads this one's change; NO KEY UPDATE, as delivery's foreign keys take FOR KEY SHARE.
+func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL, storedSpelling string) (*WebhookEndpointRecord, error) {
 	var records []WebhookEndpointRecord
-	if err := tx.Table("webhook_endpoints").
-		Select(webhookEndpointColumns).
-		Where("url = ?", endpointURL).
-		Limit(1).Scan(&records).Error; err != nil {
+	if err := tx.Raw(`SELECT `+webhookEndpointColumns+` FROM webhook_endpoints WHERE url IN (?, ?)
+		ORDER BY url <> ? LIMIT 1 FOR NO KEY UPDATE`, endpointURL, storedSpelling, endpointURL).
+		Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("load webhook endpoint by url: %w", err)
 	}
 	if len(records) == 0 {
@@ -332,22 +350,110 @@ func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL string) (*WebhookEndpoint
 	return &records[0], nil
 }
 
-func normalizeWebhookURL(raw string) (string, error) {
+// RFC 1123: a host name's last label is never all digits; WHATWG reads such a host, 0x forms too, as an IPv4 address.
+var numericHostLabel = regexp.MustCompile(`^(?:[0-9]+|0x[0-9a-f]*)$`)
+
+// Spellings RFC 3986 calls equal register one endpoint, so canonical is what is stored and looked up. storedSpelling
+// is what earlier releases stored for raw, so an endpoint registered then is found again.
+func normalizeWebhookURL(raw string, allowPrivate bool) (canonical, storedSpelling string, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 2048 {
-		return "", fmt.Errorf("%w: url is required and must be at most 2048 characters",
+		return "", "", fmt.Errorf("%w: url is required and must be at most 2048 characters",
 			ErrExternalAPIInvalid)
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("%w: url is not parseable", ErrExternalAPIInvalid)
+		return "", "", fmt.Errorf("%w: url is not parseable", ErrExternalAPIInvalid)
 	}
 	if parsed.Scheme != "https" {
-		return "", fmt.Errorf("%w: url must use https", ErrExternalAPIInvalid)
+		return "", "", fmt.Errorf("%w: url must use https", ErrExternalAPIInvalid)
 	}
 	if parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
-		return "", fmt.Errorf("%w: url must have a host and carry no credentials or fragment",
+		return "", "", fmt.Errorf("%w: url must have a host and carry no credentials or fragment",
 			ErrExternalAPIInvalid)
 	}
-	return parsed.String(), nil
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	if address, err := netip.ParseAddr(host); err == nil {
+		// The dialer refuses a non-public address; refused here, it takes no endpoint slot.
+		if address.Zone() != "" || !allowPrivate && !httpclient.IsPublicEndpointIP(address.AsSlice()) {
+			return "", "", fmt.Errorf("%w: url must name a public address", ErrExternalAPIInvalid)
+		}
+		if host = address.String(); address.Is6() {
+			host = "[" + host + "]"
+		}
+	} else if labels := strings.Split(host, "."); slices.Contains(labels, "") ||
+		numericHostLabel.MatchString(labels[len(labels)-1]) {
+		return "", "", fmt.Errorf("%w: url host is not a valid name or address", ErrExternalAPIInvalid)
+	}
+	if port := parsed.Port(); port != "" {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 {
+			return "", "", fmt.Errorf("%w: url port must be 1 to 65535", ErrExternalAPIInvalid)
+		}
+		if number != 443 {
+			host += ":" + strconv.Itoa(number)
+		}
+	}
+	path, pathErr := canonicalEscapes(parsed.EscapedPath())
+	query, queryErr := canonicalEscapes(parsed.RawQuery)
+	if pathErr != nil || queryErr != nil {
+		return "", "", fmt.Errorf("%w: url holds a malformed percent escape", ErrExternalAPIInvalid)
+	}
+	if path == "" {
+		path = "/"
+	}
+	// Removing them would also merge paths RFC 3986 keeps apart; no endpoint needs one.
+	if slices.ContainsFunc(strings.Split(path, "/"), func(segment string) bool {
+		return segment == "." || segment == ".."
+	}) {
+		return "", "", fmt.Errorf("%w: url path must hold no . or .. segment", ErrExternalAPIInvalid)
+	}
+	canonical = "https://" + host + path
+	if query != "" {
+		canonical += "?" + query
+	}
+	if len(canonical) > 2048 {
+		return "", "", fmt.Errorf("%w: url is required and must be at most 2048 characters",
+			ErrExternalAPIInvalid)
+	}
+	if strings.ContainsFunc(canonical, unicode.IsSpace) {
+		return "", "", fmt.Errorf("%w: url host holds a space", ErrExternalAPIInvalid)
+	}
+	return canonical, parsed.String(), nil
+}
+
+// RFC 3986 6.2.2: an escaped unreserved character is that character, escapes are upper case, and a byte no URL may
+// hold raw is escaped.
+func canonicalEscapes(text string) (string, error) {
+	var out strings.Builder
+	for index := 0; index < len(text); index++ {
+		character := text[index]
+		if character == '%' {
+			if index+2 >= len(text) {
+				return "", errors.New("truncated percent escape")
+			}
+			value, err := strconv.ParseUint(text[index+1:index+3], 16, 8)
+			if err != nil {
+				return "", err
+			}
+			index += 2
+			if character = byte(value); urlUnreserved(character) {
+				out.WriteByte(character)
+			} else {
+				fmt.Fprintf(&out, "%%%02X", character)
+			}
+			continue
+		}
+		if urlUnreserved(character) || strings.IndexByte("!$&'()*+,;=:@/?", character) >= 0 {
+			out.WriteByte(character)
+		} else {
+			fmt.Fprintf(&out, "%%%02X", character)
+		}
+	}
+	return out.String(), nil
+}
+
+func urlUnreserved(character byte) bool {
+	return 'a' <= character && character <= 'z' || 'A' <= character && character <= 'Z' ||
+		'0' <= character && character <= '9' || strings.IndexByte("-._~", character) >= 0
 }

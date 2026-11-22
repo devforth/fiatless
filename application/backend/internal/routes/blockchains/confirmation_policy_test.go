@@ -63,7 +63,7 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 		request := httptest.NewRequest(http.MethodPost,
 			"/api/v1/blockchains/"+network.String()+"/confirmation-policy", bytes.NewReader([]byte(body)))
 		request.SetPathValue("id", network.String())
-		return handler.SetConfirmationPolicy(httptest.NewRecorder(), request)
+		return handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request, "console"))
 	}
 	head := func(network uuid.UUID) string {
 		var value string
@@ -132,7 +132,7 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 		strings.NewReader(`{"required_confirmation_count":20,"change_reason":"clock test"}`))
 	request.SetPathValue("id", tron.String())
 	recorder := httptest.NewRecorder()
-	if err := handler.SetConfirmationPolicy(recorder, request); err != nil {
+	if err := handler.SetConfirmationPolicy(recorder, testutil.AsAPIKey(t, request, "console")); err != nil {
 		t.Fatalf("set the policy: %v", err)
 	}
 	if err := outer.Commit().Error; err != nil {

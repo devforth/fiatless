@@ -8,54 +8,6 @@ info:
     and withdrawal. A Go test validates every event the code emits against this file.
 
 webhooks:
-  wallet.allocation.requested:
-    post:
-      summary: Address requested
-      description: createWallet queued the customer address; the event repeats the request's external_id and asset_ids.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WalletEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a01
-              type: wallet.allocation.requested
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
-              occurred_at: '2026-09-24T09:00:02.184311Z'
-              data:
-                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                external_id: customer-42
-                asset_ids: [311d52dc-f56b-40b3-b77d-b68fab806e29]
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  wallet.allocation.started:
-    post:
-      summary: Allocation started
-      description: An attempt to allocate the address began.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WalletEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a02
-              type: wallet.allocation.started
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
-              occurred_at: '2026-09-24T09:00:03.517204Z'
-              data:
-                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: allocating
-                attempt: 1
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
   wallet.allocation.retry_scheduled:
     post:
       summary: Allocation retry scheduled
@@ -966,7 +918,7 @@ components:
           description: The network's id, as listNetworks reports it.
         external_id:
           type: string
-          description: Only in wallet.allocation.requested and wallet.deposit_credited.
+          description: Only in wallet.deposit_credited.
         credit_id:
           type: string
           format: uuid
@@ -992,12 +944,6 @@ components:
           description: >-
             The transaction the money came in, when the operator found it. Only in
             wallet.deposit_credited, and not always there.
-        asset_ids:
-          type: array
-          items:
-            type: string
-            format: uuid
-          description: The assets to credit. Only in wallet.allocation.requested.
         status:
           type: string
           enum: [queued, allocating, active, failed, pending, running, completed]
@@ -1009,7 +955,7 @@ components:
         attempt:
           type: integer
           minimum: 1
-          description: The allocation attempt. Only in wallet.allocation and wallet.activated events after the request.
+          description: The allocation attempt. Only in wallet.allocation and wallet.activated events.
         history_job_id:
           type: string
           format: uuid

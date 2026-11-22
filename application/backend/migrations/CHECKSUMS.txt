@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 156 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 157 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 157.
+# NEXT repair starts at version 158.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -205,6 +205,8 @@ b67a869c690e8a76dec826d682fb57ff51d7c43ab19a95d386afa9d9d2c2a905  155_a_nested_s
 8114e926fd781ffe8c711c9f49a99cf9568073a78135044b8ccf0f6741fafb6a  155_a_nested_segwit_treasury_posts_its_outside_credits.up.sql
 abb4092a05b68c174ed64bddc90fe664804a81e24774db3bdcfa733becf7e7f1  156_only_the_console_writes_its_audit_namespace.down.sql
 d01d6ffb3cb0533bd97d298f96dd177bcdc66c4366a25b27d84c934ab1be5da5  156_only_the_console_writes_its_audit_namespace.up.sql
+5a7bf4d5570ee0bfc622a3fb7ae102cf1b3480c6053696f3dc04488aac0f9f6e  157_a_disabled_webhook_endpoint_stays_disabled.down.sql
+ee89a83a05232cbe944c485f56bbb4aa5180e09810f5b342f1ca26a47c3c2042  157_a_disabled_webhook_endpoint_stays_disabled.up.sql
 9247a10efa50613b7c54350989acf7528938615ccc8deaccb3f56acfc11ed631  15_wallet_balances_carry_their_coin_code.down.sql
 bd7a6dc789ffd68d92ea3c2d993ac0b675f89ea246a924b96be3eb50a7c2d08e  15_wallet_balances_carry_their_coin_code.up.sql
 b78f9387c5757e0cae6416a91bc197ad073dc9456c10f3ed73e952d3c4b45efd  16_assets_drop_the_unread_yahoo_ticker.down.sql

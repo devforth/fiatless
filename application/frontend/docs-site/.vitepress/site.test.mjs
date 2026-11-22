@@ -185,10 +185,10 @@ test('each state lists the events whose catalog example announces it', () => {
     failed: ['withdrawal.failed', 'withdrawal.attempts_exhausted', 'withdrawal.refailed'],
     reconciliation_required: ['withdrawal.reorg_detected'],
   })
-  // wallet.allocation.requested repeats the request and announces no status.
+  // No event announces allocating: an attempt starting is internal, and getWallet shows it.
   assert.deepEqual(events('wallet'), {
     queued: ['wallet.allocation.retry_scheduled'],
-    allocating: ['wallet.allocation.started'],
+    allocating: [],
     active: ['wallet.activated'],
     failed: ['wallet.allocation.failed'],
   })

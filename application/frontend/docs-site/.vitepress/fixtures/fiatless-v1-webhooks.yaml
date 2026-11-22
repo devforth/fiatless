@@ -5,52 +5,6 @@ info:
   description: Stand-in for application/backend/api/fiatless-v1-webhooks.yaml. Never publish a site built from it.
 
 webhooks:
-  wallet.allocation.requested:
-    post:
-      summary: Address requested
-      description: createWallet queued the address; the event repeats the request.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WalletEvent' }
-            example:
-              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c01
-              type: wallet.allocation.requested
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
-              occurred_at: '2026-09-24T09:00:02Z'
-              data:
-                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                external_id: '8842'
-                asset_ids: [311d52dc-f56b-40b3-b77d-b68fab806e29]
-      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
-
-  wallet.allocation.started:
-    post:
-      summary: Allocation started
-      description: An attempt to derive the address began.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WalletEvent' }
-            example:
-              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c02
-              type: wallet.allocation.started
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
-              occurred_at: '2026-09-24T09:00:03Z'
-              data:
-                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: allocating
-                attempt: 1
-      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
-
   wallet.allocation.retry_scheduled:
     post:
       summary: Allocation retry scheduled
@@ -588,18 +542,11 @@ components:
         status:
           type: string
           enum: [queued, allocating, active, failed]
-          description: The address status after this event, or the history read's after wallet.history_sync.failed; omitted from wallet.allocation.requested.
+          description: The address status after this event, or the history read's after wallet.history_sync.failed.
         attempt:
           type: integer
           minimum: 1
-          description: The allocation attempt; omitted from wallet.allocation.requested.
-        external_id:
-          type: string
-          description: Only in wallet.allocation.requested.
-        asset_ids:
-          type: array
-          items: { type: string, format: uuid }
-          description: Only in wallet.allocation.requested.
+          description: The allocation attempt.
         history_job_id:
           type: string
           format: uuid

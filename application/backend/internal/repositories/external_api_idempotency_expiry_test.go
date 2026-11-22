@@ -112,7 +112,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 		"deposit_wallets":                 2,
 		"deposit_wallet_requested_assets": 2,
 		"idempotency_keys":                1,
-		"outbox_events":                   2,
+		"outbox_events":                   0,
 	} {
 		var got int64
 		if err := db.Table(table).Count(&got).Error; err != nil {
@@ -182,7 +182,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	for table, want := range map[string]int64{
 		"deposit_wallets":  1,
 		"idempotency_keys": 1,
-		"outbox_events":    1,
+		"outbox_events":    0,
 	} {
 		var got int64
 		if err := db.Table(table).Count(&got).Error; err != nil {
@@ -289,7 +289,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	for table, want := range map[string]int64{
 		"deposit_wallets":  2,
 		"idempotency_keys": 1,
-		"outbox_events":    2,
+		"outbox_events":    0,
 	} {
 		var got int64
 		if err := db.Table(table).Count(&got).Error; err != nil {

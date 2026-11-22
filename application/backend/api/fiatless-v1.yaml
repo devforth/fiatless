@@ -623,6 +623,9 @@ paths:
         the destination takes payments only from senders it authorized. A Bitcoin
         payout below its destination's dust limit is refused here with `422`
         and `amount_below_dust_limit`, since no node relays such an output.
+        An amount above what one transfer of the asset can carry (64 bits of
+        base units for BTC, XRP, TRX and Solana assets, 256 bits for EVM and
+        TRC-20 tokens) is refused with `400` and `invalid_request`.
 
         On Tron and EVM each token payout is simulated before it is signed.
         One the token refuses, as under its issuer's blacklist or pause, fails
@@ -757,7 +760,10 @@ paths:
 
         The same URL again answers `200` with the same endpoint and no secret,
         whichever key sends it, and sets `transaction_detected` when the body
-        sends it. To replace a lost secret, call `rotateWebhookEndpointSecret`.
+        sends it. Another spelling of it is the same URL too: another case of
+        the host, a trailing dot on it, `:443`, an escaped letter or an empty
+        `?`; `url` returns the one spelling the install stores. To replace a
+        lost secret, call `rotateWebhookEndpointSecret`.
         The call takes no `Idempotency-Key`, because a stored response would
         keep the secret. The install records which key registered an endpoint
         and which changed it.
@@ -888,7 +894,8 @@ paths:
       summary: Rotate endpoint secret
       description: |
         Events are signed with the new secret at once, so deploy it before the
-        next event arrives. Only this endpoint changes. This is also how to
+        next event arrives; only a delivery already on its way still carries
+        the old signature. Only this endpoint changes. This is also how to
         replace a lost secret: no call returns an endpoint's current one. A
         disabled endpoint answers `409`.
       x-required-scopes: [webhooks:manage]
@@ -1665,9 +1672,10 @@ components:
   responses:
     BadRequest:
       description: |
-        A malformed value, an unknown field or query parameter, a bad cursor,
-        or no `Idempotency-Key`. The codes are `invalid_request` and
-        `idempotency_key_required`.
+        A malformed value or query string, an unknown field or query
+        parameter, a body member sent twice or matching a field only in
+        another case, a bad cursor, or no `Idempotency-Key`. The codes are
+        `invalid_request` and `idempotency_key_required`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -2252,7 +2260,10 @@ components:
           type: string
           minLength: 1
           maxLength: 255
-          description: Your reference for the customer, unique per network.
+          description: >-
+            Your reference for the customer, unique per network. Control,
+            format (such as bidirectional or zero-width) and line separator
+            characters are refused.
         address_type:
           anyOf:
             - $ref: '#/components/schemas/AddressType'
@@ -2653,7 +2664,9 @@ components:
           description: |
             Your reference for the payout, unique across the install for good.
             A repeat with the same `external_id` and body returns the first
-            response at any age; with another body it answers `409`.
+            response at any age; with another body it answers `409`. Control,
+            format (such as bidirectional or zero-width) and line separator
+            characters are refused.
 
     WithdrawalSource:
       type: string
@@ -2779,7 +2792,11 @@ components:
         `spendable` is `false` meanwhile.
         `set_aside`: the payout failed the same way several times and waits for
         an operator, who returns it to the line or fails it with
-        `failed_by_operator`.
+        `failed_by_operator`. It also waits so when a treasury transaction
+        the gateway did not send already moved the payout's amount of its
+        asset to its destination: the operator fails it, so it is not paid
+        twice, or releases it once that transaction proves to pay something
+        else.
         `retry_scheduled`: an attempt ended without paying, and the payout is
         tried again shortly. Each such attempt counts, and when none is left it
         ends with `withdrawal.attempts_exhausted`.
@@ -3347,7 +3364,9 @@ components:
           description: |
             Must be `https`, with no credentials and no fragment. It must reach
             a public address: delivery refuses private address space, except on
-            a test install set up for local development.
+            a test install set up for local development. A private address
+            literal, a port outside 1 to 65535, a `.` or `..` path segment or
+            a malformed escape answers `400`.
         description:
           type: string
           maxLength: 255

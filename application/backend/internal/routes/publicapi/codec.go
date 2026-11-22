@@ -1,6 +1,7 @@
 package publicapi
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/pkg/utils"
 
 	"github.com/google/uuid"
@@ -99,8 +102,11 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, destination any) e
 		)
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maximumRequestBodyBytes)
-	decoder := json.NewDecoder(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maximumRequestBodyBytes))
+	if err != nil {
+		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request body", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request body", err)
@@ -110,6 +116,9 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, destination any) e
 		if err == nil {
 			err = errors.New("unexpected trailing JSON value")
 		}
+		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request body", err)
+	}
+	if err := routes.RefuseAmbiguousMembers(body, destination); err != nil {
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request body", err)
 	}
 	return nil
@@ -138,6 +147,15 @@ func parsePage(values map[string][]string) (pageRequest, error) {
 		page.Cursor = &cursor
 	}
 	return page, nil
+}
+
+// Not r.URL.Query(): it drops a malformed pair, and with it a filter the caller sent.
+func queryValues(r *http.Request) (url.Values, error) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid query string", err)
+	}
+	return values, nil
 }
 
 func validateQuery(values map[string][]string, allowed ...string) error {

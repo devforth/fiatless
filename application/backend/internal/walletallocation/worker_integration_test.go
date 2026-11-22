@@ -301,7 +301,7 @@ func TestWorkerCompletesAllocationWithLeaseAndOutbox(t *testing.T) {
 	if legacy.Address != *wallet.Address {
 		t.Fatalf("legacy/public addresses differ: %s / %s", legacy.Address, *wallet.Address)
 	}
-	assertEventTypes(t, fixture.db, jobID, "wallet.allocation.started", "wallet.activated")
+	assertEventTypes(t, fixture.db, jobID, "wallet.activated")
 }
 
 func TestCompletionIsIdempotentAndRollsBackWithoutOutbox(t *testing.T) {
@@ -325,7 +325,7 @@ func TestCompletionIsIdempotentAndRollsBackWithoutOutbox(t *testing.T) {
 		if err := store.Complete(context.Background(), *job, allocation); err != nil {
 			t.Fatalf("idempotent completion replay: %v", err)
 		}
-		assertEventTypes(t, fixture.db, jobID, "wallet.allocation.started", "wallet.activated")
+		assertEventTypes(t, fixture.db, jobID, "wallet.activated")
 	})
 
 	t.Run("outbox conflict rolls back activation", func(t *testing.T) {
@@ -418,9 +418,7 @@ func TestWorkerRecoversExpiredLeaseAfterWalletInsert(t *testing.T) {
 		t.Fatalf("crash recovery duplicated allocation: deposit=%#v count=%d last index=%d/%d",
 			deposit, walletCount, metaBefore.LastIndex, metaAfter.LastIndex)
 	}
-	assertEventTypes(t, fixture.db, jobID,
-		"wallet.allocation.started", "wallet.allocation.started", "wallet.activated",
-	)
+	assertEventTypes(t, fixture.db, jobID, "wallet.activated")
 }
 
 func TestStoreClaimsDistinctJobsAndEnforcesHeartbeatOwner(t *testing.T) {
@@ -529,10 +527,7 @@ func TestWorkerSchedulesDeterministicRetryThenFailsTerminally(t *testing.T) {
 		failed.FailureRetryable == nil || *failed.FailureRetryable || failed.CompletedAt == nil {
 		t.Fatalf("terminal state = %#v", failed)
 	}
-	assertEventTypes(t, fixture.db, jobID,
-		"wallet.allocation.started", "wallet.allocation.retry_scheduled",
-		"wallet.allocation.started", "wallet.allocation.failed",
-	)
+	assertEventTypes(t, fixture.db, jobID, "wallet.allocation.retry_scheduled", "wallet.allocation.failed")
 }
 
 func TestWorkerFailsClosedOnAddressTypeMismatch(t *testing.T) {
@@ -662,10 +657,7 @@ func TestCompletionRevalidatesPinnedAssetAndRecoversWhenRestored(t *testing.T) {
 	if active.Status != models.DepositWalletStatusActive || active.AttemptCount != 2 || metaAfter.LastIndex != metaBefore.LastIndex {
 		t.Fatalf("restored asset allocation = %#v, index=%d/%d", active, metaBefore.LastIndex, metaAfter.LastIndex)
 	}
-	assertEventTypes(t, fixture.db, jobID,
-		"wallet.allocation.started", "wallet.allocation.retry_scheduled",
-		"wallet.allocation.started", "wallet.activated",
-	)
+	assertEventTypes(t, fixture.db, jobID, "wallet.allocation.retry_scheduled", "wallet.activated")
 }
 
 func TestRequestedAssetValidationLocksConcurrentStateUpdate(t *testing.T) {
@@ -736,7 +728,7 @@ func TestCompletionBlocksUnimplementedAssetAccountActivation(t *testing.T) {
 				*failed.FailureCode != "asset_account_activation_required" || failed.CompletedAt == nil {
 				t.Fatalf("unimplemented activation was advertised ready: %#v", failed)
 			}
-			assertEventTypes(t, fixture.db, jobID, "wallet.allocation.started", "wallet.allocation.failed")
+			assertEventTypes(t, fixture.db, jobID, "wallet.allocation.failed")
 		})
 	}
 }
