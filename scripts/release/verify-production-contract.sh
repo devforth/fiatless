@@ -967,36 +967,87 @@ $(printf '%s\n' "$found" | sed 's/^/     /')"
 # PC10 — the documented commands print no secret
 # ---------------------------------------------------------------------------
 # A whole `docker compose config` render inlines every env_file value, the seed phrases with it. An interactive bash
-# reads ~/.bashrc, so a "clean" shell started without --norc brings back what the profile exports. Commands are the
-# lines of fenced blocks, comments included, joined over a trailing \ or |; prose that names a command is not one.
-# A jq read passes only for one field of one service, from a list that holds no value: a service's environment
-# holds every secret, and the migrate job's command its DSN with the password.
+# reads ~/.bashrc, so a "clean" shell started without --norc brings back what the profile exports. Every code form is
+# read: blocks fenced with ``` or ~~~, blocks indented four spaces or a tab after a blank line (their lines joined over
+# a trailing \ or |, comments included), and inline code spans, also across a line break; prose outside code is not.
+# Each is split at ;, &, && and || and every command judged alone. The render stays off the terminal only through
+# compose's own summary flags or its stdout sent to /dev/null; 2>/dev/null hides stderr alone. A jq read passes only
+# for one field of one service, from a list that holds no value: a service's environment holds every secret, and the
+# migrate job's command its DSN with the password. A variable as the command word may hold compose.
 check_runbook_commands() {
     local entered=$FAILURES found
     if [[ ! -d $DOCS_DIR ]]; then
         fail PC10 "missing ${DOCS_DIR#"$ROOT"/}, so no documented command can be checked"
         return
     fi
-    # The runbooks and every other page under docs/, such as the definition of done's verification commands.
-    found=$(find "$DOCS_DIR" -type f -name '*.md' -print0 | LC_ALL=C xargs -0 -r awk '
-        FNR == 1 { fenced = 0; command = "" }
-        /^[[:space:]]*```/ { fenced = !fenced; command = ""; next }
-        !fenced { next }
+    # The runbooks, every other page under docs/, and the repository's README and CONTRIBUTING.
+    found=$({ find "$DOCS_DIR" -type f -name '*.md' -print0
+        for page in README.md CONTRIBUTING.md; do [[ -f $ROOT/$page ]] && printf '%s\0' "$ROOT/$page"; done
+    } | LC_ALL=C xargs -0 -r awk '
+        function report(file, line, why) { print file " line " line ": " why }
+        function judge(text, file, line,    n, i, part, head, cut) {
+            gsub(/&>/, "\001", text); gsub(/>&/, "\002", text); gsub(/\|&/, "\003", text); gsub(/\|\|/, ";", text)
+            gsub(/&/, ";", text)
+            n = split(text, part, ";")
+            for (i = 1; i <= n; i++) {
+                gsub(/\001/, "\\&>", part[i]); gsub(/\002/, ">\\&", part[i]); gsub(/\003/, "|\\&", part[i])
+                if (part[i] ~ /env[[:space:]]+-i[[:space:]]/ && part[i] ~ /[[:space:]]bash([[:space:]]|$)/ &&
+                    !(part[i] ~ /--noprofile/ && part[i] ~ /--norc/))
+                    report(file, line, "starts a bash that reads the profile and ~/.bashrc")
+                # Compose sees only the words before the first pipe.
+                cut = index(part[i], "|"); head = cut ? substr(part[i], 1, cut - 1) : part[i]
+                if (head !~ /(^|[^A-Za-z0-9_.-])docker(-|([[:space:]]+[^[:space:]]+)*[[:space:]]+)compose([[:space:]]|$)/ &&
+                    head !~ /^[[:space:](]*[\042\047]?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[\042\047]?[[:space:]]/) continue
+                if (head !~ /(^|[^A-Za-z0-9_.-])(config|convert)([^A-Za-z0-9_.-]|$)/) continue
+                if (head ~ /[[:space:]](--quiet|-q|--images|--services|--profiles|--volumes|--networks|--hash)([[:space:]=]|$)/ ||
+                    head ~ /(^|[[:space:]])(1?>>?|&>>?|>&)[[:space:]]*\/dev\/null([^A-Za-z0-9_.\/-]|$)/) continue
+                if (part[i] ~ /--format[[:space:]=]+json[^|]*\|[[:space:]]*jq[[:space:]]+(-[A-Za-z]+[[:space:]]+)*[\042\047]?\.services\.[A-Za-z0-9_-]+\.(image|volumes|ports|profiles|networks|depends_on)([^A-Za-z0-9_]|$)/ &&
+                    part[i] !~ /\.services\..*\.services\./ && part[i] !~ /\|[[:space:]]*jq[^|]*,/) continue
+                report(file, line, "prints the whole render")
+            }
+        }
+        function lines(s) { return gsub(/\n/, "", s) }
+        function flush() { if (command != "") judge(command, cfile, cline); command = "" }
+        # Inline code spans of a paragraph: a run of backticks up to the next run of the same length.
+        function spans(    text, line, n, rest, span, unclosed, start) {
+            text = paragraph; line = pline; paragraph = ""
+            while (match(text, /`+/)) {
+                n = RLENGTH; line += lines(substr(text, 1, RSTART - 1)); text = substr(text, RSTART + n)
+                rest = text; span = ""; unclosed = 1
+                while (match(rest, /`+/)) {
+                    span = span substr(rest, 1, RSTART - 1)
+                    if (RLENGTH == n) { unclosed = 0; rest = substr(rest, RSTART + n); break }
+                    span = span substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
+                }
+                if (unclosed) continue
+                start = line; line += lines(span); gsub(/\n/, " ", span)
+                judge(span, pfile, start); text = rest
+            }
+        }
+        FNR == 1 { flush(); if (paragraph != "") spans(); fence = ""; indented = 0; blank = 1 }
+        fence != "" {
+            closer = $0; sub(/^[[:space:]]+/, "", closer); sub(/[[:space:]]+$/, "", closer)
+            if (length(closer) >= length(fence) && closer ~ (substr(fence, 1, 1) == "`" ? "^`+$" : "^~+$")) {
+                flush(); fence = ""; blank = 0; next
+            }
+        }
+        fence == "" && match($0, /^[[:space:]]*(```+|~~~+)/) {
+            opener = substr($0, RSTART, RLENGTH); flush(); if (paragraph != "") spans()
+            fence = opener; sub(/^[[:space:]]+/, "", fence); indented = 0; next
+        }
+        fence == "" && /^[[:space:]]*$/ { flush(); if (paragraph != "") spans(); blank = 1; next }
+        fence == "" && !((blank || indented) && /^(    |\t)/) {
+            flush(); indented = 0; blank = 0
+            if (paragraph == "") { pfile = FILENAME; pline = FNR; paragraph = $0 } else paragraph = paragraph "\n" $0
+            next
+        }
         {
-            if (command == "") start = FNR
+            if (fence == "") { indented = 1; blank = 0 }
+            if (command == "") { cfile = FILENAME; cline = FNR }
             command = command " " $0
-            if ($0 ~ /(\\|\|)[[:space:]]*$/) next
-            if (command ~ /docker[[:space:]]+compose[[:space:]]/ && command ~ /[[:space:]]config([[:space:]]|$)/ &&
-                command !~ /[[:space:]](--quiet|-q|--images|--services|--profiles|--volumes|--networks|--hash)([[:space:]=]|$)/ &&
-                command !~ />[[:space:]]*\/dev\/null/ &&
-                (command !~ /--format[[:space:]=]+json[^|]*\|[[:space:]]*jq[[:space:]]+(-[A-Za-z]+[[:space:]]+)*[\042\047]?\.services\.[A-Za-z0-9_-]+\.(image|volumes|ports|profiles|networks|depends_on)([^A-Za-z0-9_]|$)/ ||
-                 command ~ /\.services\..*\.services\./ || command ~ /\|[[:space:]]*jq[^|]*,/))
-                print FILENAME " line " start ": prints the whole render"
-            if (command ~ /env[[:space:]]+-i[[:space:]]/ && command ~ /[[:space:]]bash([[:space:]]|$)/ &&
-                !(command ~ /--noprofile/ && command ~ /--norc/))
-                print FILENAME " line " start ": starts a bash that reads the profile and ~/.bashrc"
-            command = ""
-        }')
+            if ($0 !~ /(\\|\|)[[:space:]]*$/) flush()
+        }
+        END { flush(); if (paragraph != "") spans() }')
     if [[ -n $found ]]; then
         fail PC10 "a documented command prints the composition's whole render, which inlines every env_file value, the seed
      phrases with it, or starts a \"clean\" shell that reads ~/.bashrc and brings back what it exports. Validate with
@@ -1124,7 +1175,7 @@ run_checks() {
 populate_sandbox() {
     local sandbox=$1 path
     for path in application/deploy application/backend/migrations application/backend/static \
-        application/backend/go.mod application/backend/go.sum scripts .github docs; do
+        application/backend/go.mod application/backend/go.sum scripts .github docs README.md CONTRIBUTING.md; do
         [[ -e $ROOT/$path ]] || continue
         mkdir -p "$sandbox/$(dirname "$path")"
         cp -a "$ROOT/$path" "$sandbox/$path"
@@ -1377,6 +1428,23 @@ self_test() {
         "PC10|the definition of done prints the local render whole again|grep -q '^docker compose -f application/deploy/local/compose.yml config --quiet\$' docs/V1-DEFINITION-OF-DONE.md && sed -i 's|^\(docker compose -f application/deploy/local/compose.yml config\) --quiet\$|\1|' docs/V1-DEFINITION-OF-DONE.md"
         "PC10|the clean shell reads ~/.bashrc again|grep -q 'bash --noprofile --norc' docs/runbooks/production-deploy-and-rollback.md && sed -i 's|bash --noprofile --norc|bash|' docs/runbooks/production-deploy-and-rollback.md"
         "PASS|a runbook names compose config in prose|test -d docs/runbooks && printf '\nNever print docker compose config whole; it inlines every env_file.\n' >> docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook hides only the render's stderr|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose --env-file o.env -f compose.yml config 2>/dev/null\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole after a quiet check on the same line|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --quiet && docker compose -f compose.yml config\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole when its quiet check fails|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --quiet || docker compose -f compose.yml config\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole after a jq read on the same line|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json | jq -r .services.api.image; docker compose -f compose.yml config\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole beside a quiet check sent to the background|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --quiet & docker compose -f compose.yml config\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole with docker-compose|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker-compose -f compose.yml config\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole with docker's own flags before compose|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker --context prod compose -f compose.yml config\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole through a variable|test -d docs/runbooks && printf '\x60\x60\x60sh\nDC=\"docker compose -f compose.yml\"\n\$DC config\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole inside a command substitution|test -d docs/runbooks && printf '\x60\x60\x60sh\necho \"\$(docker compose -f compose.yml config)\"\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole in a ~~~ fence|test -d docs/runbooks && printf '~~~sh\ndocker compose -f compose.yml config\n~~~\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole in an indented block|test -d docs/runbooks && printf 'Check it:\n\n    docker compose -f compose.yml config\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole in inline code|test -d docs/runbooks && printf 'Run \x60docker compose -f compose.yml config\x60 to see it.\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook renders whole in inline code across a line break|test -d docs/runbooks && printf 'Run \x60docker compose -f\ncompose.yml config\x60 to see it.\n' > docs/runbooks/zz-shape.md"
+        "PC10|the README renders whole|test -f README.md && printf '\n\x60\x60\x60sh\ndocker compose -f application/deploy/local/compose.yml config\n\x60\x60\x60\n' >> README.md"
+        "PC10|CONTRIBUTING renders whole|test -f CONTRIBUTING.md && printf '\n\x60\x60\x60sh\ndocker compose -f application/deploy/local/compose.yml config\n\x60\x60\x60\n' >> CONTRIBUTING.md"
+        "PASS|a runbook sends the render's stdout and stderr to /dev/null|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config >/dev/null 2>&1\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PASS|a runbook validates in inline code|test -d docs/runbooks && printf 'Validate with \x60docker compose -f compose.yml config --quiet\x60 first.\n' > docs/runbooks/zz-shape.md"
         "PC11|a base image is pinned by tag again|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]*|FROM alpine:3.24|' application/deploy/Dockerfile"
         "PC11|the Dockerfile syntax frontend floats again|grep -q '^# syntax=docker/dockerfile:1.7@sha256:' application/deploy/Dockerfile && sed -i 's|^# syntax=docker/dockerfile:1.7@sha256:[0-9a-f]*\$|# syntax=docker/dockerfile:1.7|' application/deploy/Dockerfile"
         "PC11|a build stage starts from an ARG-named image|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]* AS api-runtime|ARG BASE=alpine:3.24\nFROM \${BASE} AS api-runtime|' application/deploy/Dockerfile"

@@ -9,7 +9,7 @@
 #   scripts/test-postgres.sh stop             # removes the server and every database on it
 #
 # Every test binary builds its own template and databases there and drops them at its end; a killed run leaves its
-# databases until stop. Without the variable, suites start their own containers, as CI does.
+# databases until the next start, which drops them. Without the variable, suites start their own containers, as CI does.
 set -euo pipefail
 
 NAME=fiatless-test-postgres
@@ -17,6 +17,20 @@ PORT=55432
 failed=
 
 running() { [[ $(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null) == true ]]; }
+
+# The databases of test binaries that are gone: each name carries its binary's pid (t_<package>_<pid>_<n>_...).
+# A database still in use is never dropped. shortcut: pids are this host's, so a suite run in another pid namespace (a
+# container) loses its idle template here; name databases by something else before one shares this server.
+prune() {
+    local name
+    command -v ps >/dev/null || return 0
+    docker exec "$NAME" psql -U fiatless -d fiatless -XAtc 'SELECT datname FROM pg_database' | while read -r name; do
+        [[ $name =~ ^t_[a-z0-9_]+_([0-9]+)_[0-9]+_([0-9]+|template)$ ]] || continue
+        ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1 && continue
+        docker exec "$NAME" psql -U fiatless -d fiatless -Xqc "DROP DATABASE IF EXISTS $name" >/dev/null 2>&1 &&
+            echo "dropped $name: the test binary that made it is gone" >&2
+    done
+}
 
 case ${1:-} in
 start)
@@ -33,7 +47,10 @@ start)
     fi
     for _ in $(seq 120); do
         # Over TCP: the image's init server listens on the socket alone.
-        docker exec "$NAME" pg_isready -q -h 127.0.0.1 -U fiatless -d fiatless 2>/dev/null && exit 0
+        if docker exec "$NAME" pg_isready -q -h 127.0.0.1 -U fiatless -d fiatless 2>/dev/null; then
+            prune || true
+            exit 0
+        fi
         sleep 0.5
     done
     echo "$NAME is not ready after 60 s${failed:+: $failed}" >&2

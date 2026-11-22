@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Testcontainers' reaper would start by tag with the Docker socket; a hosted runner is discarded after its job.
+  TESTCONTAINERS_RYUK_DISABLED: "true"
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -133,9 +137,11 @@ jobs:
         run: go test -count=1 -tags docscoverage -run '^TestEveryDocumentedWebhookWasEmitted$' ./internal/webhooks
 
   # The tests that call testutil.Budget: wall-clock budgets and attacker-scale data, measured on a 16-core host, so
-  # each runs alone here, one at a time. BUDGET_TESTS_RUNNER names a larger runner where 4 cores fall short.
+  # each runs alone here, one at a time. BUDGET_TESTS_RUNNER names a larger runner where 4 cores fall short; a fork's
+  # pull request never runs there, since that runner would run the fork's code.
   budget:
     name: Budget and scale tests, alone
+    if: ${{ vars.BUDGET_TESTS_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ vars.BUDGET_TESTS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 150
     defaults:
@@ -265,6 +271,30 @@ jobs:
           ./internal/wallets/core
           ./pkg/blockchains/tron/client/grpc
 
+  # The server's handlers and metrics scrape run beside the lanes' goroutines. Its tests start none themselves, so
+  # TestEveryConcurrentPackageIsRaceTested cannot see it. Measured 2026-11-22: 208 s under -race on a 16-core host.
+  race-server:
+    name: Server race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Race-test the server
+        run: go test -race -count=1 -p=1 -timeout 30m ./internal/server
+
   admin:
     name: Admin and OpenAPI contract
     runs-on: ubuntu-latest
@@ -299,19 +329,18 @@ jobs:
       - name: Bundle admin
         run: node --input-type=module --eval "await (await import('./node_modules/adminforth/commands/bundle.js')).default();"
 
+      # The CLI is a devDependency, so the lock records its tree; npm exec --no runs it and installs nothing.
       - name: Validate OpenAPI 3.1 contract
-        working-directory: .
         env:
           REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
           REDOCLY_TELEMETRY: "off"
-        run: npx --yes @redocly/cli@2.40.0 lint application/backend/api/fiatless-v1.yaml --extends=minimal
+        run: npm exec --no -- redocly lint ../../backend/api/fiatless-v1.yaml --extends=minimal
 
       - name: Validate the webhook catalog
-        working-directory: .
         env:
           REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
           REDOCLY_TELEMETRY: "off"
-        run: npx --yes @redocly/cli@2.40.0 lint application/backend/api/fiatless-v1-webhooks.yaml --extends=minimal
+        run: npm exec --no -- redocly lint ../../backend/api/fiatless-v1-webhooks.yaml --extends=minimal
 
   docs:
     name: Docs site
@@ -433,6 +462,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The secret scan reads a pull request's commits.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -440,25 +471,30 @@ jobs:
           go-version-file: application/backend/go.mod
           cache-dependency-path: application/backend/go.sum
 
-      # Scoped to the production surface, where the contract says there are no
-      # credentials at all. The testnet demo stack deliberately ships fixed
-      # credentials; keeping them out of production artifacts is PC3's job in
-      # scripts/release/verify-production-contract.sh, which knows exactly
-      # which literals those are and needs no allowlist to avoid crying wolf.
-      - name: Scan the production surface for secrets
+      # The whole tree, and on a pull request each of its commits too: a key added and removed again inside the pull
+      # request is gone from the tree but not from its history. .github/ci/gitleaks.toml allows known fixtures by
+      # value. The demo stack's fixed credentials are PC3's to keep out of production artifacts.
+      - name: Scan for secrets
         env:
           GITLEAKS_IMAGE: ${{ vars.GITLEAKS_IMAGE || 'ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          for surface in application/deploy/production scripts .github docs/runbooks; do
-            docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" \
-              detect --no-git --redact --verbose --source "/repo/$surface"
-          done
+          scan() {
+            docker run --rm --network none -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" "$@" \
+              --config /repo/.github/ci/gitleaks.toml --redact --verbose --no-banner
+          }
+          scan dir /repo
+          if [ -n "$HEAD_SHA" ]; then
+            scan git --log-opts="$BASE_SHA..$HEAD_SHA" /repo
+          fi
 
       - name: Scan Go dependencies for known vulnerabilities
         working-directory: application/backend
         env:
-          # A version, so the gate changes only by review; go.sum pins the module's hash.
+          # A version, so the gate changes only by review. go run pkg@version reads no go.sum of this module; the Go
+          # checksum database verifies the tool's hash.
           GOVULNCHECK_VERSION: ${{ vars.GOVULNCHECK_VERSION || 'v1.9.0' }}
         run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
 
@@ -533,7 +569,7 @@ jobs:
 
   provenance:
     name: Artifact provenance and signing (operator hook)
-    needs: [images, release-contract]
+    needs: [images, release-contract, supply-chain]
     # Disabled until an operator selects a registry and an identity provider
     # and sets RELEASE_SIGNING_ENABLED. While this job is skipped, CI signs
     # nothing and attests nothing, and no run of this workflow may be cited as

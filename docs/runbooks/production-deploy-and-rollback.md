@@ -36,7 +36,7 @@ set are all acceptable; what must survive translation is the contract below.
 2. **No image is built at deploy time.** Images arrive as digest-pinned
    *inputs*. The repository invents no digest and vouches for none.
 3. **No value has a default.** Every input uses `${VAR:?...}`. A missing input
-   fails `docker compose config` before anything starts. A default is how a
+   fails `docker compose config --quiet` before anything starts. A default is how a
    test credential reaches production.
 4. **Nothing is published off loopback.** Both services bind `127.0.0.1`, so
    they are unreachable without the operator's TLS terminator in front of the
@@ -57,7 +57,7 @@ set are all acceptable; what must survive translation is the contract below.
    `stop_grace_period: 30s`; a translation must allow as long between SIGTERM
    and SIGKILL, or a payout or sweep claim a killed task held waits out its
    lease before anything retries it.
-7. **No value is written into the composition.** As `docker compose config`
+7. **No value is written into the composition.** As `docker compose config --quiet`
    reads it, every environment value and `env_file` path is one
    `${VAR:?message}` input; a service sets only `image`, `env_file`,
    `environment`, `ports`, `depends_on`, `restart`, `profiles`, `networks`,

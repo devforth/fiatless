@@ -1,0 +1,39 @@
+# CI's secret scan: gitleaks' own rules, less the values below, which its entropy rule takes for keys. Each is allowed
+# by its exact value, so a real key beside them is still found. A new fixture is added here, by value.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public chain identifiers: EVM contracts and addresses (20 bytes; a key is 32), Solana and Tron accounts and mints"
+targetRules = ["generic-api-key"]
+regexes = [
+    '''^0x[0-9a-fA-F]{40}$''',
+    '''^2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo$''',
+    '''^4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T$''',
+    '''^4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU$''',
+    '''^TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf$''',
+]
+
+[[allowlists]]
+description = "Code: a proto import path, key reference labels and SQL column names"
+targetRules = ["generic-api-key"]
+regexes = [
+    '''^fiatless/pkg/proto/tron/api$''',
+    '''^evm-(deposit|treasury)-wallet-v1$''',
+    '''^reservation\.erc20_plan_id$''',
+    '''^leg\.ERC20PlanID$''',
+]
+
+[[allowlists]]
+description = "Test fixtures, and the published webhook signature test vector"
+targetRules = ["generic-api-key"]
+regexes = [
+    '''^whsec_5db90cb49696125d60fd885faa26d4213bcb98c3d59c17733f0c435e05314cdf$''',
+    '''^ZZ25PASTEDKEY0123456789abcdefXYZ$''',
+    '''^hunter2-private-key-bytes$''',
+    '''^d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw$''',
+    '''^5f1e0a9c3b7d2e4f6a8c0b1d3e5f7a9c2b4d6e8f0a1c3e5b7d9f1a3c5e7b9d0f$''',
+    '''^Unique-Generated-Secret-42$''',
+    '''^Zq7Bn2Vk9Wr4Xd6Hy1Pu(3Ls8Ct5Mj0Ge7Af2Nb4Kv6R)?$''',
+    '''^UYYQVKBTIRHIJKMBZQZXCPH3DDHGMK22$''',
+]

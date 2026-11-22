@@ -8,7 +8,8 @@
 #   .github/ci/budget-tests.sh -list        # name them, run nothing
 #
 # A test is found by its line `testutil.Budget(t)` inside its own top-level `func Test...(t *testing.T)`. A call
-# anywhere else would skip a test this script never runs, so it fails the script.
+# anywhere else would skip a test this script never runs, so it fails the script. Each runs under go test -json and
+# passes only on a pass event that names it: one a build constraint compiles out, or that skips, fails the script.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../application/backend"
@@ -43,10 +44,18 @@ if [[ -n $list ]]; then
     printf '%s\n' "$found"
     exit 0
 fi
+command -v jq >/dev/null || { echo "jq is not on PATH: it prints the output of go test -json" >&2; exit 1; }
 
+events=$(mktemp)
+trap 'rm -f "$events"' EXIT
 status=0
 while read -r dir test; do
     echo "== $dir $test"
-    FIATLESS_BUDGET_TESTS=1 go test -count=1 -p=1 "$@" -run "^$test\$" "$dir" </dev/null || status=1
+    FIATLESS_BUDGET_TESTS=1 go test -json -count=1 -p=1 "$@" -run "^$test\$" "$dir" </dev/null | tee "$events" |
+        jq -j --unbuffered 'select(.Output) | .Output' || status=1
+    if ! jq -e --arg test "$test" 'select(.Action == "pass" and .Test == $test)' "$events" >/dev/null; then
+        echo "$dir $test did not pass: no pass event names it (it failed, skipped or never ran, or a build constraint left it out)" >&2
+        status=1
+    fi
 done <<<"$found"
 exit "$status"
