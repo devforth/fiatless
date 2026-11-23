@@ -621,9 +621,6 @@ html.dark .ledger-flow-addr { display: flex; align-items: center; gap: 8px; min-
 html.dark .ledger-flow-withheld,
 html.dark .ledger-flow-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; border-top: 1px solid #212B35; }
 
-/* Sign-in: "Forgot password?" under the button. */
-html.dark .login-help { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
-
 @media (max-width: 1100px) {
   html.dark .ledger-tx-facts.ledger-dgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   html.dark .ledger-flow-sides { grid-template-columns: minmax(0, 1fr); }
