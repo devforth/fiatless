@@ -24,10 +24,22 @@ export const OPEN_DEPOSIT_GAPS_SQL = `
   SELECT count(*)::int AS n FROM public.deposit_gaps WHERE kind = 'deposit_gap' AND status IN ('open')
 `;
 
+// The Arrivals tab's undecided rows: one per payment and asset, as each is decided (api/paymentArrivals.ts ARRIVALS_SQL).
+// The open incidents (uq_unrequested_arrival_incidents_open), then each one's shares by the payments' primary key: a
+// lateral, so the walk never starts from every payment ever shared.
+export const OPEN_ARRIVALS_SQL = `
+  SELECT count(DISTINCT (share.chain_transaction_id, incident.chain_asset_id))::int AS n
+    FROM public.unrequested_arrival_incidents AS incident
+   CROSS JOIN LATERAL (SELECT payment.chain_transaction_id FROM public.unrequested_arrival_payments AS payment
+                        WHERE payment.incident_id = incident.id OFFSET 0) AS share
+   WHERE incident.status IN ('open')
+`;
+
 export const CASE_BADGE_SQL: Readonly<Partial<Record<CaseKind["id"], string>>> = {
   payout_nonce: NONCE_CASES_SQL,
   treasury_incident: OPEN_INCIDENTS_COUNT_SQL,
   deposit_gap: OPEN_DEPOSIT_GAPS_SQL,
+  arrival: OPEN_ARRIVALS_SQL,
 };
 
 // When it failed is its completed_at (ck_withdrawals_terminal); updated_at moves on later writes.

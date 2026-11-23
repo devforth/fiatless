@@ -12,7 +12,7 @@ export const CASE_TABS: readonly { id: CaseTab; label: string }[] = [
 ];
 
 export type CaseKind = {
-  id: "payout_nonce" | "payout_review" | "payout_reorg" | "treasury_incident" | "deposit_gap" | "ledger_above_chain";
+  id: "payout_nonce" | "payout_review" | "payout_reorg" | "treasury_incident" | "deposit_gap" | "ledger_above_chain" | "arrival";
   tab: CaseTab;
   /** The table it lives in, and the statuses that wait for a person (an incident waits until acknowledged). */
   table: string;
@@ -29,6 +29,8 @@ export const CASE_KINDS: readonly CaseKind[] = [
   { id: "treasury_incident", tab: "treasury", table: "treasury_incidents", waiting: [], door: "custom:treasury_incidents.acknowledge" },
   { id: "deposit_gap", tab: "gaps", table: "deposit_gaps", waiting: ["open"], door: "custom:deposit_gaps.credit" },
   { id: "ledger_above_chain", tab: "gaps", table: "deposit_gaps", waiting: ["open"], door: null },
+  // One payment's undecided arrivals of one asset, decided at once (paymentArrivals.ts PAYMENT_ARRIVALS_DOOR).
+  { id: "arrival", tab: "arrivals", table: "unrequested_arrival_incidents", waiting: ["open"], door: "custom:unrequested_arrivals.decide" },
 ];
 
 // superseded (migration 158) is closed like the other two: never open, never counted.

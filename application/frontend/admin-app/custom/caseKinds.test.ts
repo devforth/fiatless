@@ -9,11 +9,13 @@ const viewer = (permissions: string[]) => ({ permissions });
 
 test("a viewer can act only on the kinds whose door it holds; a runbook-only kind is never actionable", () => {
   const ids = (permissions: string[]) => actionableKinds(viewer(permissions)).map((kind) => kind.id);
-  assert.deepEqual(ids(["*"]), ["payout_nonce", "treasury_incident", "deposit_gap"]);
+  assert.deepEqual(ids(["*"]), ["payout_nonce", "treasury_incident", "deposit_gap", "arrival"]);
+  assert.deepEqual(ids(["custom:unrequested_arrivals.decide"]), ["arrival"]);
   assert.deepEqual(ids(["custom:treasury_incidents.acknowledge"]), ["treasury_incident"]);
   assert.deepEqual(ids(["custom:deposit_gaps.credit", "custom:withdrawals.fail_consumed_nonce"]), ["payout_nonce", "deposit_gap"]);
   // List keys alone are reading, not acting: the observer's grants open no kind.
-  assert.deepEqual(ids(["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"]), []);
+  assert.deepEqual(ids(["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list",
+    "chain_transactions:list"]), []);
   assert.deepEqual(ids([]), []);
   for (const kind of CASE_KINDS) {
     if (kind.door === null) assert.ok(!ids(["*"]).includes(kind.id), kind.id);

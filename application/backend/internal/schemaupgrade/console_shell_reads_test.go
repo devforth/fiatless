@@ -37,6 +37,7 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 			"nonce cases":           badgeCount(t, f, "NONCE_CASES_SQL"),
 			"open incidents":        badgeCount(t, f, "OPEN_INCIDENTS_COUNT_SQL"),
 			"open deposit gaps":     badgeCount(t, f, "OPEN_DEPOSIT_GAPS_SQL"),
+			"open arrivals":         badgeCount(t, f, "OPEN_ARRIVALS_SQL"),
 			"failed payouts":        badgeCount(t, f, "FAILED_PAYOUTS_SQL"),
 			"testnet networks late": badgeCount(t, f, "NETWORKS_BEHIND_SQL", false),
 			"mainnet networks late": badgeCount(t, f, "NETWORKS_BEHIND_SQL", true),
@@ -48,8 +49,8 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 			t.Errorf("%s: the badges read %v\nwant                %v", when, got, want)
 		}
 	}
-	none := map[string]string{"nonce cases": "0", "open incidents": "0", "open deposit gaps": "0", "failed payouts": "0",
-		"testnet networks late": "0", "mainnet networks late": "0"}
+	none := map[string]string{"nonce cases": "0", "open incidents": "0", "open deposit gaps": "0", "open arrivals": "0",
+		"failed payouts": "0", "testnet networks late": "0", "mainnet networks late": "0"}
 	expect("nothing waits", none)
 
 	// A payout whose nonce another transaction took, beside one waiting for a person for another reason.
@@ -114,11 +115,25 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 	}
 	failed("1 hour")
 	failed("2 days")
+	// One address two payments reached: two rows of the Arrivals tab, each decided on its own.
+	arrival := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO unrequested_arrival_incidents (id, blockchain_id, deposit_wallet_id, chain_asset_id, amount)
+		VALUES (?, ?, ?, ?, 2)`, arrival, f.blockchainID, f.depositID, f.assetID)
+	for range 2 {
+		mustExec(t, f.db, `INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount) VALUES (?, ?, 1)`,
+			arrival, f.recordTransaction(t, f.db, "detected", tronHash()))
+	}
 	// This network's scanner goes stale: a testnet network is late, a mainnet console counts nothing.
 	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET scanner_stale = true WHERE blockchain_id = ?`, f.blockchainID)
 
 	expect("one of each waits", map[string]string{"nonce cases": "1", "open incidents": "1", "open deposit gaps": "1",
-		"failed payouts": "1", "testnet networks late": "1", "mainnet networks late": "0"})
+		"open arrivals": "2", "failed payouts": "1", "testnet networks late": "1", "mainnet networks late": "0"})
+	// Closed, it waits for nobody.
+	mustExec(t, f.db, `UPDATE unrequested_arrival_incidents SET status = 'resolved', closed_at = clock_timestamp() WHERE id = ?`, arrival)
+	if got := badgeCount(t, f, "OPEN_ARRIVALS_SQL"); got != "0" {
+		t.Errorf("a closed arrival is still counted: %s", got)
+	}
 }
 
 // What a deposit toast says comes from this read: money arriving at a treasury from outside, in a block or confirmed in

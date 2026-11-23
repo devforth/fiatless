@@ -364,6 +364,7 @@ func listsInsideTheirWaits(
 		{"the Cases badge's nonce cases", "menuBadges.ts", "NONCE_CASES_SQL", nil, 1},
 		{"the Cases badge's open incidents", "menuBadges.ts", "OPEN_INCIDENTS_COUNT_SQL", nil, 1},
 		{"the Cases badge's open deposit gaps", "menuBadges.ts", "OPEN_DEPOSIT_GAPS_SQL", nil, 1},
+		{"the Cases badge's undecided arrivals", "menuBadges.ts", "OPEN_ARRIVALS_SQL", nil, 1},
 		{"the Payouts badge's failed payouts", "menuBadges.ts", "FAILED_PAYOUTS_SQL", nil, 1},
 		{"the Payouts badge's waiting queue", "api/overview.ts", "QUEUED_SQL", []any{codes}, -1},
 		{"the Networks badge", "menuBadges.ts", "NETWORKS_BEHIND_SQL", []any{false}, 1},
