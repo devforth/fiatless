@@ -147,8 +147,6 @@ html.dark #authentication-modal:has(.fiatless-login) form > div:nth-child(1) { o
 html.dark #authentication-modal:has(.fiatless-login) form > div:nth-child(2) { order: 2; }
 html.dark #authentication-modal:has(.fiatless-login) form > div:has(> .afcl-checkbox) { order: 3; }
 html.dark #authentication-modal:has(.fiatless-login) .afcl-dialog-panel-error { order: 4; }
-/* loginPromptHTML's box: Forgot password? says it on demand. */
-html.dark #authentication-modal:has(.fiatless-login) form > div[role="alert"] { display: none; }
 html.dark #authentication-modal:has(.fiatless-login) form > button[type="submit"] { order: 5; }
 html.dark #authentication-modal:has(.fiatless-login) form > .fiatless-forgot { order: 6; }
 html.dark #authentication-modal:has(.fiatless-login) form label[for] { display: block; margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: 400; color: #9AA7B4; }

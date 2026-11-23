@@ -57,7 +57,7 @@ test("the header plate is on every page with the console's chrome, from the mode
   assert.doesNotMatch(badgeSource, /route\.meta|import\.meta\.env/);
 });
 
-test("the sign-in page draws the plate on testnet only and keeps the Mainnet pill, with no art and no prompt sentence", () => {
+test("the sign-in page draws the plate on testnet only and keeps the Mainnet pill, with no art and no prompt sentence", async () => {
   const login = source("./LoginMode.vue");
   const chrome = source("./SignInChrome.vue");
   assert.match(login, /<SignInChrome :mode="mode" :target="modal" \/>/);
@@ -66,8 +66,10 @@ test("the sign-in page draws the plate on testnet only and keeps the Mainnet pil
   assert.match(chrome, /const plate = computed\(\(\) => testnetPlate\(\{ mode: props\.mode \}\)\);/);
   assert.match(chrome, /<span v-if="mode === 'mainnet'"[^>]*>\{\{ deploymentModeLabel\('mainnet'\) \}\}<\/span>/);
   assert.doesNotMatch(login, /LoginArt|Where you were/);
-  // Forgot password? replaces loginPromptHTML's sentence, whose box stays hidden while index.ts still sets it.
-  assert.match(login, /form > div\[role="alert"\] \{ display: none; \}/);
+  // Forgot password? replaces loginPromptHTML's sentence, and only LoginMode.vue draws it: once, under the submit button.
+  const { admin } = await import("../index.js");
+  assert.equal(admin.config.auth?.loginPromptHTML, undefined);
+  assert.deepEqual(admin.config.customization.loginPageInjections?.underLoginButton ?? [], []);
   assert.match(login, /aria-controls="fiatless-forgot-help"[\s\S]*>Forgot password\?<\/button>[\s\S]*>Ask an admin<\/span>/);
   // The second step's pages get the same frame from the injection every page carries.
   assert.match(source("./SessionEvidence.vue"), /<SignInCode v-if="CODE_STEP_PATHS\.includes\(route\.path\)" :mode="mode" \/>/);

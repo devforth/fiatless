@@ -310,8 +310,6 @@ export const admin = new AdminForth({
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
     loginPageInjections: {
       panelHeader: { file: "@@/LoginMode.vue", meta: { mode: appMode } },
-      // No self-service reset: "Forgot password?" says whom to ask (S-Login).
-      underLoginButton: { file: "@@/LoginHelp.vue" },
     },
     brandName: "Fiatless",
     title: "Fiatless",
