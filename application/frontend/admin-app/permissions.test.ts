@@ -149,7 +149,6 @@ const SEEDED_OBSERVER = [
   "page:/overview",
   "page:/rates",
   "payments:filter", "payments:list", "payments:show",
-  "tokens:filter", "tokens:list", "tokens:show",
   "wallet_transactions:filter", "wallet_transactions:list", "wallet_transactions:show",
   "wallets:filter", "wallets:list", "wallets:show",
   "withdrawals:filter", "withdrawals:list", "withdrawals:show",
@@ -199,8 +198,8 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[1].permissions, SEEDED_OBSERVER);
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
   assert.equal(SEEDED_MERCHANT.length, 20, "a merchant grant was added or removed without a decision");
-  assert.equal(SEEDED_OBSERVER.length, 52, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 74, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_OBSERVER.length, 49, "an observer read was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 71, "an operator grant was added or removed without a decision");
 });
 
 async function menuFor(permissions: string[]): Promise<string[]> {
@@ -244,7 +243,7 @@ test("the permission matrix reads exactly as before the Cases and Receive pages"
   const sections = Object.fromEntries(catalogOf(CONSOLE_CATALOG_INPUT).map((section) => [section.title, section.subjects.map((subject) => subject.id)]));
   assert.deepEqual(sections, {
     Merchant: ["payments", "withdrawals", "deposit_wallets"],
-    Blockchain: ["chains", "blockchains", "coins", "tokens", "chain_transactions", "confirmation_policy_heads", "wallets",
+    Blockchain: ["chains", "blockchains", "coins", "chain_transactions", "confirmation_policy_heads", "wallets",
       "wallet_transactions", "chain_sync_checkpoints", "outbound_reconciliation_cases", "outbound_canonical_reorg_cases", "deposit_gaps"],
     System: ["admin_users", "admin_roles", "audit_events", "agent_sessions", "agent_turns"],
     Pages: ["/overview", "/rates"],
@@ -542,7 +541,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 99,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 96,
     "the permission vocabulary changed size without a decision");
 });
 

@@ -8,7 +8,6 @@ import usersResource from "./resources/adminuser.js";
 import chainsResource from "./resources/chains.js";
 import blockchainsResource from "./resources/blockchains.js";
 import coinsResource from "./resources/coins.js";
-import tokensResource from "./resources/tokens.js";
 import chainTransactionsResource from "./resources/chain_transactions.js";
 import confirmationPolicyHeadsResource from "./resources/confirmation_policy_heads.js";
 import walletsResource from "./resources/wallets.js";
@@ -180,7 +179,6 @@ const consoleResources = withPermissionGates([
   chainsResource,
   blockchainsResource,
   coinsResource,
-  tokensResource,
   chainTransactionsResource,
   confirmationPolicyHeadsResource,
   walletsResource,
@@ -250,7 +248,6 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
 // Resources with no sidebar entry still belong to a section of the permission matrix.
 const UNLISTED_SECTIONS = {
   chains: "Blockchain",
-  tokens: "Blockchain",
   chain_transactions: "Blockchain",
   chain_sync_checkpoints: "Blockchain",
   confirmation_policy_heads: "Blockchain",

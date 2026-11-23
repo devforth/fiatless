@@ -3,7 +3,6 @@ import test from "node:test";
 
 import type { AdminForthResourceInput } from "adminforth";
 
-// tokens.ts is absent on purpose: it imports ../index.js, which needs a database.
 // wallet_transactions.ts exports a factory; the mode only reaches a hook closure, so any value will do.
 const load = async (name: string): Promise<AdminForthResourceInput> => {
   const exported = (await import(`./${name}.js`)).default;
