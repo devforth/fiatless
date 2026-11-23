@@ -350,8 +350,6 @@ func listsInsideTheirWaits(
 		{"a page's balances", `SELECT wallet_id, chain_asset_id, confirmed_amount::text FROM public.wallet_asset_balances
 			WHERE wallet_id = ANY (ARRAY(SELECT id FROM public.wallets ORDER BY address LIMIT 25))
 			ORDER BY (standard <> 'native'), symbol`, nil, -1},
-		{"payout symbols", `SELECT DISTINCT chain_asset_id AS id, symbol FROM public.wallet_asset_balances
-			WHERE chain_asset_id = ANY (?::uuid[])`, []any{"{" + f.assetID.String() + "}"}, 1},
 		{"the network's balances", `SELECT count(*), sum(confirmed_amount)::text FROM public.wallet_asset_balances
 			WHERE blockchain_id = ?`, []any{network}, 1},
 	}
@@ -373,6 +371,7 @@ func listsInsideTheirWaits(
 		{"Home's latest payments", "api/overview.ts", "LATEST_PAYMENTS_SQL", []any{networks}, 6},
 		{"Home's latest payouts", "api/overview.ts", "LATEST_PAYOUTS_SQL", []any{networks}, -1},
 		{"the deposit toasts' arrivals", "api/receive.ts", "RECEIVE_ARRIVALS_SQL", nil, -1},
+		{"payout symbols", "resources/withdrawals.ts", "SYMBOL_SQL", []any{"{" + f.assetID.String() + "}"}, 1},
 	} {
 		reads = append(reads, consoleRead{read.name, gormPlaceholders(consoleSQL(t, read.file, read.constant)), read.args, read.rows})
 	}

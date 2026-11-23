@@ -33,9 +33,10 @@ const HELD_SQL = `
                     AND (SELECT holder.status FROM public.withdrawals AS holder WHERE holder.id = held.withdrawal_id)
                         IN ('queued', 'signing'))`;
 
-// Symbols come from the balance view: the console role has no grant on chain_assets.
+// Every asset's coin symbol (migration 161's view): the balance view names only assets some wallet holds, so a payout
+// of any other asset lost its unit. The console role has no grant on chain_assets.
 export const SYMBOL_SQL = `
-  SELECT DISTINCT chain_asset_id AS id, symbol FROM public.wallet_asset_balances
+  SELECT chain_asset_id AS id, symbol FROM public.chain_asset_symbols
    WHERE chain_asset_id = ANY($1::uuid[])`;
 
 const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
