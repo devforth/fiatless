@@ -1,0 +1,32 @@
+// "What to do" for each case, keyed by the kind its row carries: a heading of the money-lane runbook. A Go test checks
+// every heading exists there and every treasury incident kind has a line.
+// shortcut: the repository's copy until RUNBOOKS moves the runbooks; PUBLISH sets the published URL here.
+export const RUNBOOK_BASE = "https://github.com/devforth/fiatless/blob/main/docs/runbooks/lane-backlog-alerts.md";
+
+export const RUNBOOK_SECTIONS = {
+  // Payouts: outbound_reconciliation_cases and outbound_canonical_reorg_cases rows.
+  outbound_reconciliation: "OutboundReconciliationNeedsAnOperator",
+  outbound_reorg: "OutboundReorgCasesOpen",
+  // Treasury: treasury_incidents.kind.
+  outside_outflow: "TreasuryIncidentsUnacknowledged",
+  reserved_input_spent: "TreasuryIncidentsUnacknowledged",
+  fee_hold_overrun: "TreasuryIncidentsUnacknowledged",
+  transfer_shortfall: "TreasuryIncidentsUnacknowledged",
+  rent_hold_overrun: "TreasuryIncidentsUnacknowledged",
+  failed_payout_landed: "FailedPayoutLanded",
+  // Deposit gaps: deposit_gaps.kind, and a ledger_above_chain gap's outflow kind (api/depositGaps.ts).
+  deposit_gap: "DepositGapsOpen",
+  ledger_above_chain: "LedgerAboveChain",
+  counted_twice: "LedgerAboveChain",
+  spent_outside: "LedgerAboveChain",
+  ledger_counts_more: "LedgerAboveChain",
+  // Arrivals and sweeps.
+  unrequested_arrival: "UnrequestedArrivalsOpen",
+  sweep_reconciliation: "SweepReconciliationNeedsAnOperator",
+  sweep_reorg: "SweepReorgCasesOpen",
+} as const;
+
+export type RunbookCase = keyof typeof RUNBOOK_SECTIONS;
+
+// The heading's anchor as GitHub writes a one-word heading: lower case.
+export const runbookLink = (kind: RunbookCase) => `${RUNBOOK_BASE}#${RUNBOOK_SECTIONS[kind].toLowerCase()}`;

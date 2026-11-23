@@ -63,6 +63,43 @@ const TREASURY_SQL = `
    WHERE m.blockchain_id = $1
 `;
 
+// A network's confirmed payments in (by block time) and confirmed payouts out (by completion) per UTC day and asset,
+// from day $2 to day $3; a day with neither is absent. Exact sums as text; assets by their coin.
+export const FLOW_SQL = `
+  SELECT moved.day::text AS day,
+         moved.chain_asset_id,
+         asset.symbol,
+         COALESCE(sum(moved.amount) FILTER (WHERE moved.came_in), 0)::text AS in_amount,
+         count(*) FILTER (WHERE moved.came_in)::int AS payments,
+         COALESCE(sum(moved.amount) FILTER (WHERE NOT moved.came_in), 0)::text AS out_amount,
+         count(*) FILTER (WHERE NOT moved.came_in)::int AS payouts
+    FROM (
+      SELECT (payment.event_time AT TIME ZONE 'UTC')::date AS day, payment.chain_asset_id, payment.amount, true AS came_in
+        FROM public.customer_payments AS payment
+       WHERE payment.blockchain_id = $1::uuid AND payment.state = 'confirmed'
+         AND payment.event_time >= $2::date::timestamp AT TIME ZONE 'UTC'
+         AND payment.event_time < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
+      UNION ALL
+      SELECT (payout.completed_at AT TIME ZONE 'UTC')::date, payout.chain_asset_id, payout.amount, false
+        FROM public.withdrawals AS payout
+       WHERE payout.blockchain_id = $1::uuid AND payout.status = 'confirmed'
+         AND payout.completed_at >= $2::date::timestamp AT TIME ZONE 'UTC'
+         AND payout.completed_at < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
+    ) AS moved
+    JOIN public.chain_asset_symbols AS asset ON asset.chain_asset_id = moved.chain_asset_id
+   GROUP BY moved.day, moved.chain_asset_id, asset.symbol
+   ORDER BY moved.day, asset.symbol, moved.chain_asset_id
+`;
+
+export const FLOW_DAYS = { fallback: 30, most: 90 } as const;
+
+// The window's first and last UTC days, the last being now's.
+export function flowWindow(days: number, now = new Date()): { from: string; to: string } {
+  const day = (offset: number) =>
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset)).toISOString().slice(0, 10);
+  return { from: day(days - 1), to: day(0) };
+}
+
 export function initNetworksApi(app: express.Application, admin: AdminForth) {
   const client = () => admin.resource("blockchains").dataConnector.client;
   // DB errors can name columns and roles: log the cause, answer with a state.
@@ -87,6 +124,34 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
           res.json({ checkpoints: checkpoints.rows, history: history.rows, lanes: lanes ? lanes.rows : null });
         } catch (error: unknown) {
           unavailable(res, "Network status", error);
+        }
+      }),
+    ),
+  );
+
+  app.get(
+    `${CONSOLE_API_BASE}/networks/:networkId/flow`,
+    admin.express.authorize(
+      requireAction("custom:balances.read", async (req, res) => {
+        const request = req as unknown as express.Request;
+        const networkId = request.params.networkId;
+        const asked = request.query.days ?? String(FLOW_DAYS.fallback);
+        const days = typeof asked === "string" && /^[1-9][0-9]?$/.test(asked) ? Number(asked) : 0;
+        if (!isUuid(networkId)) {
+          res.status(400).json({ error: "Not a network id" });
+          return;
+        }
+        if (days < 1 || days > FLOW_DAYS.most) {
+          res.status(400).json({ error: `Days must be a whole number from 1 to ${FLOW_DAYS.most}` });
+          return;
+        }
+        res.setHeader("Cache-Control", "no-store");
+        const { from, to } = flowWindow(days);
+        try {
+          const { rows } = await client().query(FLOW_SQL, [networkId, from, to]);
+          res.json({ from, to, flow: rows });
+        } catch (error: unknown) {
+          unavailable(res, "Money in and out", error);
         }
       }),
     ),

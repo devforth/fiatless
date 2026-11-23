@@ -2,10 +2,20 @@ import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { actorOf, guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { readableText } from "../custom/treasuryCount.js";
+import { sessionCan } from "../permissions.js";
 import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
 
-// Symbol via the linked movement, keyed by its transaction: the console role cannot read chain_assets.
-// ponytail: newest 100 open incidents; page it if an incident storm ever outgrows that.
+// A case list's ?state: open by default.
+export const CASE_STATES = ["open", "closed", "all"] as const;
+export type CaseState = (typeof CASE_STATES)[number];
+export const caseState = (value: unknown): CaseState | null =>
+  value === undefined ? "open" : CASE_STATES.find((state) => state === value) ?? null;
+
+// Who closed a case is a person's email: only a role that reads the audit trail sees it.
+export const ACTOR_KEY = "audit_events:list";
+
+// The assistant's open incidents. Symbol via the linked movement, keyed by its transaction.
+// ponytail: newest 100 incidents in both reads; page them if an incident storm ever outgrows that.
 export const OPEN_INCIDENTS_SQL = `
   SELECT i.id,
          i.blockchain_id,
@@ -28,6 +38,38 @@ export const OPEN_INCIDENTS_SQL = `
     JOIN public.blockchains AS chain ON chain.id = i.blockchain_id
     JOIN public.chain_transactions AS tx ON tx.id = i.chain_transaction_id
    WHERE i.acknowledged_at IS NULL
+     AND ($1::uuid IS NULL OR i.blockchain_id = $1::uuid)
+   ORDER BY i.detected_at DESC, i.id
+   LIMIT 100
+`;
+
+// The route's read: $2 open, closed or all, and $3 false withholds the acknowledger.
+export const INCIDENTS_SQL = `
+  SELECT i.id,
+         i.blockchain_id,
+         chain.name           AS chain_name,
+         chain.network,
+         i.wallet_id,
+         i.chain_asset_id,
+         i.chain_transaction_id,
+         tx.tx_hash,
+         tx.inclusion_position::text AS block,
+         (SELECT movement.symbol
+            FROM public.wallet_transactions AS movement
+           WHERE movement.wallet_id = i.wallet_id
+             AND movement.chain_asset_id = i.chain_asset_id
+             AND movement.chain_transaction_id = i.chain_transaction_id
+           LIMIT 1)           AS symbol,
+         i.amount::text       AS amount,
+         i.kind,
+         i.detected_at,
+         i.acknowledged_at,
+         CASE WHEN $3::boolean THEN i.acknowledged_by END AS acknowledged_by,
+         i.acknowledgement_reason AS reason
+    FROM public.treasury_incidents AS i
+    JOIN public.blockchains AS chain ON chain.id = i.blockchain_id
+    JOIN public.chain_transactions AS tx ON tx.id = i.chain_transaction_id
+   WHERE ($2::text = 'all' OR ($2::text = 'open') = (i.acknowledged_at IS NULL))
      AND ($1::uuid IS NULL OR i.blockchain_id = $1::uuid)
    ORDER BY i.detected_at DESC, i.id
    LIMIT 100
@@ -88,9 +130,16 @@ export function initTreasuryIncidentsApi(app: express.Application, admin: AdminF
           res.status(400).json({ error: "Not a network id" });
           return;
         }
+        const state = caseState(request(req).query.state);
+        if (state === null) {
+          res.status(400).json({ error: "State must be open, closed or all" });
+          return;
+        }
         res.setHeader("Cache-Control", "no-store");
         try {
-          const { rows } = await client().query(OPEN_INCIDENTS_SQL, [networkId ?? null]);
+          const { rows } = await client().query(INCIDENTS_SQL, [
+            networkId ?? null, state, sessionCan(req.adminUser, ACTOR_KEY),
+          ]);
           res.json({ incidents: rows });
         } catch (error: unknown) {
           unavailable(res, error);

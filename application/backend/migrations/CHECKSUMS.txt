@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 160 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 161 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 161.
+# NEXT repair starts at version 162.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -215,6 +215,8 @@ cc594b25c785430fb9582260a81c349e4aef1d12d352caf409753af0020d3401  159_the_seeded
 bd7a6dc789ffd68d92ea3c2d993ac0b675f89ea246a924b96be3eb50a7c2d08e  15_wallet_balances_carry_their_coin_code.up.sql
 e0afc23d71a1708c22e8ab3543286ba6604d43ad5008ada83f9f2b74080400da  160_a_network_sweeps_by_itself_until_a_person_turns_it_off.down.sql
 2e996f6c8ca115870894d9a4189382c5b23e3390a1dfeaf49ab274562a827461  160_a_network_sweeps_by_itself_until_a_person_turns_it_off.up.sql
+410a0fe9aa56aa508b3a4a495dcf95328901eb224ed46460a3a62e945ce7a3b3  161_the_console_reads_the_cases_it_lists.down.sql
+7c6c423b289b1bf77bbdda3182ae7877926d966314f1661e30619657a7a922a4  161_the_console_reads_the_cases_it_lists.up.sql
 b78f9387c5757e0cae6416a91bc197ad073dc9456c10f3ed73e952d3c4b45efd  16_assets_drop_the_unread_yahoo_ticker.down.sql
 45da36496d76004fe61a7ad9838b92c05367d7fd12aad1964cd740813b0f3932  16_assets_drop_the_unread_yahoo_ticker.up.sql
 a4fe9bb9e9ad0e6d7b22db042ded1d4004c93c5c14b9b5ad8f1bb45d5c34b1ba  17_main_wallets_record_their_history_sync.down.sql

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acknowledgementReason, initTreasuryIncidentsApi } from "./treasuryIncidents.js";
+import { acknowledgementReason, INCIDENTS_SQL, initTreasuryIncidentsApi } from "./treasuryIncidents.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
@@ -98,11 +98,13 @@ test("open incidents are read with exact amounts, newest first, for every networ
   assert.equal(all.status, 200);
   assert.equal(all.headers["Cache-Control"], "no-store");
   assert.deepEqual(all.body, { incidents: [row] });
-  assert.deepEqual(h.queries[0].params, [null]);
+  // Open by default, and no acknowledger for a role that cannot read the audit trail.
+  assert.deepEqual(h.queries[0].params, [null, "open", false]);
 
   const sql = h.queries[0].sql;
+  assert.equal(sql, INCIDENTS_SQL);
   assert.match(sql, /FROM public\.treasury_incidents/);
-  assert.match(sql, /WHERE i\.acknowledged_at IS NULL/);
+  assert.match(sql, /\(\$2::text = 'open'\) = \(i\.acknowledged_at IS NULL\)/);
   assert.match(sql, /i\.amount::text/);
   assert.match(sql, /FROM public\.wallet_transactions AS movement/);
   assert.match(sql, /movement\.chain_transaction_id = i\.chain_transaction_id/);
@@ -110,8 +112,45 @@ test("open incidents are read with exact amounts, newest first, for every networ
 
   const one = await h.call(LIST, { adminUser: session([READ]), query: { network_id: NETWORK } });
   assert.equal(one.status, 200);
-  assert.deepEqual(h.queries[1].params, [NETWORK]);
+  assert.deepEqual(h.queries[1].params, [NETWORK, "open", false]);
   assert.match(sql, /\$1::uuid IS NULL OR i\.blockchain_id = \$1::uuid/);
+});
+
+test("closed and all incidents are read on request, each with its block, reason and acknowledgement", async () => {
+  const h = harness();
+  for (const [state, want] of [["closed", "closed"], ["all", "all"], ["open", "open"]] as const) {
+    const reply = await h.call(LIST, { adminUser: session([READ]), query: { state } });
+    assert.equal(reply.status, 200, state);
+    assert.equal(h.queries.at(-1)!.params[1], want);
+  }
+  for (const column of ["tx.inclusion_position::text AS block", "i.acknowledged_at", "i.acknowledgement_reason AS reason"]) {
+    assert.ok(INCIDENTS_SQL.includes(column), column);
+  }
+  assert.match(INCIDENTS_SQL, /\$2::text = 'all' OR/);
+
+  for (const state of ["OPEN", "", "acknowledged", ["open", "all"], "open' OR 1=1"]) {
+    const refused = harness();
+    const reply = await refused.call(LIST, { adminUser: session([READ]), query: { state } });
+    assert.equal(reply.status, 400, JSON.stringify(state));
+    assert.equal(reply.body.error, "State must be open, closed or all");
+    assert.deepEqual(refused.order, []);
+  }
+});
+
+test("the acknowledger's email reaches only a role that reads the audit trail", async () => {
+  const h = harness();
+  for (const [permissions, sees] of [
+    [[READ], false],
+    [[READ, "audit_events:show", "admin_users:list"], false],
+    [[READ, "audit_events:list"], true],
+    [["*"], true],
+  ] as const) {
+    await h.call(LIST, { adminUser: session([...permissions]) });
+    assert.equal(h.queries.at(-1)!.params[2], sees, JSON.stringify(permissions));
+  }
+  // Withheld in the query itself, so the value never leaves the database.
+  assert.match(INCIDENTS_SQL, /CASE WHEN \$3::boolean THEN i\.acknowledged_by END AS acknowledged_by/);
+  assert.equal(INCIDENTS_SQL.match(/acknowledged_by/g)?.length, 2);
 });
 
 test("a malformed network id is refused before the database", async () => {

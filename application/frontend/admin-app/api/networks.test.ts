@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { initNetworksApi } from "./networks.js";
+import { FLOW_SQL, flowWindow, initNetworksApi } from "./networks.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
@@ -26,18 +26,86 @@ function harness(query: (sql: string) => Promise<{ rows: Row[] }> = async () => 
     } } } }),
   };
   initNetworksApi(app as never, admin as never);
-  async function get(route: string, permissions: string[], params: Record<string, string> = {}) {
+  async function get(route: string, permissions: string[], params: Record<string, string> = {}, query: Row = {}) {
     const captured = { status: 200, body: {} as any, headers: {} as Record<string, string> };
     const res = {
       status(code: number) { captured.status = code; return res; },
       json(body: unknown) { captured.body = body; return res; },
       setHeader(key: string, value: string) { captured.headers[key] = value; return res; },
     };
-    await routes.get(`${CONSOLE_API_BASE}/networks/${route}`)!({ adminUser: { permissions }, params }, res);
+    await routes.get(`${CONSOLE_API_BASE}/networks/${route}`)!({ adminUser: { permissions }, params, query }, res);
     return captured;
   }
   return { get, queried };
 }
+
+const READ = "custom:balances.read";
+
+test("money in and out needs custom:balances.read before any query", async () => {
+  const h = harness();
+  const reply = await h.get(":networkId/flow", ["blockchains:list", "blockchains:show", "wallets:show"], { networkId: NETWORK });
+  assert.equal(reply.status, 403);
+  assert.equal(reply.body.error, `Your role does not hold ${READ}`);
+  assert.equal(h.queried.length, 0);
+  // Positive half: refusing everybody would satisfy the assertions above.
+  assert.equal((await h.get(":networkId/flow", [READ], { networkId: NETWORK })).status, 200);
+});
+
+test("money in and out reads the last 30 UTC days by default, and 1 to 90 on request", async () => {
+  const day = { day: "2026-11-07", chain_asset_id: "a", symbol: "BTC", in_amount: "0.003", payments: 1, out_amount: "0", payouts: 0 };
+  const h = harness(async () => ({ rows: [day] }));
+  const reply = await h.get(":networkId/flow", [READ], { networkId: NETWORK });
+  assert.equal(reply.status, 200);
+  assert.equal(reply.headers["Cache-Control"], "no-store");
+  const window = flowWindow(30);
+  assert.deepEqual(reply.body, { ...window, flow: [day] });
+  assert.equal(h.queried[0].sql, FLOW_SQL);
+  assert.deepEqual(h.queried[0].params, [NETWORK, window.from, window.to]);
+
+  for (const days of ["1", "90"]) {
+    const asked = await h.get(":networkId/flow", [READ], { networkId: NETWORK }, { days });
+    assert.equal(asked.status, 200, days);
+    assert.deepEqual(asked.body.from, flowWindow(Number(days)).from);
+  }
+  for (const [params, query] of [
+    [{ networkId: "not-a-uuid" }, {}],
+    ...["0", "91", "100", "030", "1.5", "1e1", "-1", "", " 7", ["30", "30"]].map((days) => [{ networkId: NETWORK }, { days }]),
+  ] as const) {
+    const refused = harness();
+    const answer = await refused.get(":networkId/flow", [READ], params as Record<string, string>, query as Row);
+    assert.equal(answer.status, 400, JSON.stringify(query));
+    assert.equal(refused.queried.length, 0);
+  }
+});
+
+test("a failed money in and out query is a state, never the database's words", async () => {
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const failing = harness(async () => { throw new Error("permission denied for view chain_asset_symbols"); });
+    const reply = await failing.get(":networkId/flow", [READ], { networkId: NETWORK });
+    assert.equal(reply.status, 503);
+    assert.deepEqual(reply.body, { error: "Money in and out is unavailable" });
+  } finally {
+    console.error = realError;
+  }
+});
+
+test("the flow window counts whole UTC days, today last", () => {
+  assert.deepEqual(flowWindow(30, new Date("2026-11-21T23:59:59.999Z")), { from: "2026-10-23", to: "2026-11-21" });
+  assert.deepEqual(flowWindow(30, new Date("2026-11-22T00:00:00.000Z")), { from: "2026-10-24", to: "2026-11-22" });
+  assert.deepEqual(flowWindow(1, new Date("2026-11-22T12:00:00Z")), { from: "2026-11-22", to: "2026-11-22" });
+  assert.deepEqual(flowWindow(2, new Date("2026-01-01T00:30:00+01:00")), { from: "2025-12-30", to: "2025-12-31" });
+});
+
+test("money in is confirmed payments and money out confirmed payouts, per UTC day, named by their coin", () => {
+  assert.match(FLOW_SQL, /FROM public\.customer_payments AS payment\s+WHERE payment\.blockchain_id = \$1::uuid AND payment\.state = 'confirmed'/);
+  assert.match(FLOW_SQL, /FROM public\.withdrawals AS payout\s+WHERE payout\.blockchain_id = \$1::uuid AND payout\.status = 'confirmed'/);
+  assert.equal(FLOW_SQL.match(/AT TIME ZONE 'UTC'/g)?.length, 6);
+  assert.match(FLOW_SQL, /JOIN public\.chain_asset_symbols AS asset ON asset\.chain_asset_id = moved\.chain_asset_id/);
+  assert.doesNotMatch(FLOW_SQL, /address|\btokens\b/);
+  for (const column of ["in_amount", "out_amount"]) assert.match(FLOW_SQL, new RegExp(`, 0\\)::text AS ${column}`));
+});
 
 test("network status needs blockchains:list before any query", async () => {
   const h = harness();

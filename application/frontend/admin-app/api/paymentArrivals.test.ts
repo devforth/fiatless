@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { initPaymentArrivalsApi } from "./paymentArrivals.js";
+import { ARRIVALS_SQL, initPaymentArrivalsApi } from "./paymentArrivals.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { arrivalsOf, PAYMENT_ARRIVALS_DOOR, paymentArrivalsRefusal } from "../custom/paymentArrivals.js";
 
 const PAYMENT = "7c1e2d3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
 const ASSET = "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b";
+const NETWORK = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
 const DOOR = "custom:unrequested_arrivals.decide";
+const READ = "chain_transactions:list";
+const LIST = `GET ${CONSOLE_API_BASE}/unrequested-arrivals`;
 const GET = `GET ${CONSOLE_API_BASE}/transactions/:transactionId/unrequested-arrivals`;
 const POST = `POST ${CONSOLE_API_BASE}/transactions/:transactionId/unrequested-arrivals`;
 
@@ -26,11 +29,15 @@ const valid = {
 const calling = (body: unknown, permissions = [DOOR], id = PAYMENT) =>
   ({ adminUser: session(permissions), params: { transactionId: id }, body });
 
-// Routes are captured, not served; `order` records whether the audit row or the backend call came first.
-function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
+// Routes are captured, not served; `order` records whether the audit row, a query or the backend call came first.
+function harness(
+  audit: { ok: boolean; error?: string } = { ok: true },
+  query: (sql: string, params: unknown[]) => Promise<{ rows: Row[] }> = async () => ({ rows: [] }),
+) {
   const routes = new Map<string, Handler>();
   const order: string[] = [];
   const audited: Row[] = [];
+  const queries: { sql: string; params: unknown[] }[] = [];
   const fetched: { url: string; method?: string; body?: string }[] = [];
   const app = {
     get: (path: string, handler: Handler) => routes.set(`GET ${path}`, handler),
@@ -39,6 +46,13 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   const admin = {
     express: { authorize: (handler: Handler) => handler },
     resource: (id: string) => {
+      if (id === "chain_transactions") {
+        return { dataConnector: { client: { query: async (sql: string, params: unknown[]) => {
+          order.push("query");
+          queries.push({ sql, params });
+          return query(sql, params);
+        } } } };
+      }
       assert.equal(id, "audit_events");
       return { create: async (row: Row) => { order.push("audit"); audited.push(row); return audit; } };
     },
@@ -71,12 +85,76 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
     }
     return captured;
   }
-  return { routes, order, audited, fetched, call };
+  return { routes, order, audited, queries, fetched, call };
 }
 
-test("the review and the decision are two routes under the console prefix, behind the key the panel checks", () => {
-  assert.deepEqual([...harness().routes.keys()], [GET, POST]);
+test("the list, the review and the decision are three routes under the console prefix", () => {
+  assert.deepEqual([...harness().routes.keys()], [LIST, GET, POST]);
   assert.equal(PAYMENT_ARRIVALS_DOOR, DOOR);
+});
+
+test("the list needs chain_transactions:list before any query, and the decide key alone does not open it", async () => {
+  const h = harness();
+  for (const permissions of [[DOOR, "chain_transactions:show", "custom:balances.read", "audit_events:list"], []]) {
+    const reply = await h.call(LIST, { adminUser: session(permissions) });
+    assert.equal(reply.status, 403);
+    assert.deepEqual(reply.body, { error: `Your role does not hold ${READ}` });
+  }
+  assert.deepEqual(h.order, []);
+
+  // Positive half: refusing everybody would satisfy the assertions above.
+  assert.equal((await h.call(LIST, { adminUser: session([READ]) })).status, 200);
+  assert.equal((await h.call(LIST, { adminUser: session(["*"]) })).status, 200);
+});
+
+test("the list reads open arrivals by default, closed or all on request, for every network or one", async () => {
+  const row = { transaction_id: PAYMENT, amount: "30.000000000000000001", addresses: 3, asked_for: ["SOL"] };
+  const h = harness(undefined, async () => ({ rows: [row] }));
+  const reply = await h.call(LIST, { adminUser: session([READ]) });
+  assert.equal(reply.status, 200);
+  assert.equal(reply.headers["Cache-Control"], "no-store");
+  assert.deepEqual(reply.body, { arrivals: [row] });
+  assert.equal(h.queries[0].sql, ARRIVALS_SQL);
+  assert.deepEqual(h.queries[0].params, ["open", null, false]);
+  assert.deepEqual(h.order, ["query"], "a read writes no audit row and calls no backend");
+
+  for (const state of ["closed", "all"]) {
+    await h.call(LIST, { adminUser: session([READ]), query: { state, network_id: NETWORK } });
+    assert.deepEqual(h.queries.at(-1)!.params, [state, NETWORK, false]);
+  }
+  for (const query of [{ state: "undecided" }, { state: ["open"] }, { network_id: "sol" }, { network_id: "" }]) {
+    const refused = harness();
+    assert.equal((await refused.call(LIST, { adminUser: session([READ]), query })).status, 400, JSON.stringify(query));
+    assert.deepEqual(refused.order, []);
+  }
+});
+
+test("the list names no customer address, and its decider only to a role that reads the audit trail", async () => {
+  const h = harness();
+  for (const [permissions, sees] of [[[READ], false], [[READ, "audit_events:list"], true], [["*"], true]] as const) {
+    await h.call(LIST, { adminUser: session([...permissions]) });
+    assert.equal(h.queries.at(-1)!.params[2], sees, JSON.stringify(permissions));
+  }
+  assert.match(ARRIVALS_SQL, /CASE WHEN \$3::boolean THEN incident\.decided_by END AS decided_by/);
+  assert.equal(ARRIVALS_SQL.match(/decided_by/g)?.length, 4, "decided_by is read only through the CASE");
+  assert.doesNotMatch(ARRIVALS_SQL, /\baddress\b|deposit_wallets\b|\btokens\b/);
+  // The wallets a row covers find what they asked for and go no further.
+  const answered = ARRIVALS_SQL.slice(0, ARRIVALS_SQL.indexOf("FROM (\n"));
+  assert.deepEqual(answered.match(/listed\.wallets/g), ["listed.wallets"]);
+  assert.match(answered, /ANY \(listed\.wallets\)/);
+});
+
+test("a failed list query is a state, never the database's words", async () => {
+  const h = harness(undefined, async () => { throw new Error("permission denied for table unrequested_arrival_payments"); });
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const reply = await h.call(LIST, { adminUser: session([READ]) });
+    assert.equal(reply.status, 503);
+    assert.deepEqual(reply.body, { error: "Arrivals are unavailable" });
+  } finally {
+    console.error = realError;
+  }
 });
 
 test("without its own key neither route reaches the audit trail or the backend", async () => {

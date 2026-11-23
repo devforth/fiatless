@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { initDepositGapsApi } from "./depositGaps.js";
+import { initDepositGapsApi, OUTFLOW_SQL, outflowOf } from "./depositGaps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import {
   DEPOSIT_GAP_CREDIT_DOOR,
@@ -13,6 +13,8 @@ import type { DeploymentMode } from "../custom/deploymentMode.js";
 const GAP = "4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60";
 const DOOR = "custom:deposit_gaps.credit";
 const ROUTE = `POST ${CONSOLE_API_BASE}/deposit-gaps/:id/credit`;
+const OUTFLOW = `GET ${CONSOLE_API_BASE}/deposit-gaps/:id/outflow`;
+const SHOW = "deposit_gaps:show";
 const HASH = "0x9c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff001122334455";
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
@@ -26,11 +28,16 @@ const session = (permissions: string[]) => ({
 const valid = { expected_delta: "0.25", reason: "Internal transfer found on the explorer", tx_hash: HASH, typed_amount: "0.25" };
 const crediting = (body: unknown, permissions = [DOOR], id = GAP) => ({ adminUser: session(permissions), params: { id }, body });
 
-// Routes are captured, not served; `order` records whether the audit row or the backend call came first.
-function harness(mode: DeploymentMode = "mainnet", audit: { ok: boolean; error?: string } = { ok: true }) {
+// Routes are captured, not served; `order` records whether the audit row, a query or the backend call came first.
+function harness(
+  mode: DeploymentMode = "mainnet",
+  audit: { ok: boolean; error?: string } = { ok: true },
+  query: (sql: string, params: unknown[]) => Promise<{ rows: Row[] }> = async () => ({ rows: [] }),
+) {
   const routes = new Map<string, Handler>();
   const order: string[] = [];
   const audited: Row[] = [];
+  const queries: { sql: string; params: unknown[] }[] = [];
   const fetched: { url: string; method?: string; body?: string }[] = [];
   const app = {
     get: (path: string, handler: Handler) => routes.set(`GET ${path}`, handler),
@@ -39,6 +46,13 @@ function harness(mode: DeploymentMode = "mainnet", audit: { ok: boolean; error?:
   const admin = {
     express: { authorize: (handler: Handler) => handler },
     resource: (id: string) => {
+      if (id === "deposit_gaps") {
+        return { dataConnector: { client: { query: async (sql: string, params: unknown[]) => {
+          order.push("query");
+          queries.push({ sql, params });
+          return query(sql, params);
+        } } } };
+      }
       assert.equal(id, "audit_events");
       return { create: async (row: Row) => { order.push("audit"); audited.push(row); return audit; } };
     },
@@ -49,7 +63,7 @@ function harness(mode: DeploymentMode = "mainnet", audit: { ok: boolean; error?:
     fetched.push({ url, method: init?.method, body: init?.body });
     return new Response(JSON.stringify({ id: GAP }), { status: 201, headers: { "content-type": "application/json" } });
   };
-  async function call(req: Row) {
+  async function call(req: Row, route = ROUTE) {
     const captured = { status: 200, body: undefined as unknown, headers: {} as Record<string, string> };
     const res = {
       status(code: number) { captured.status = code; return res; },
@@ -63,7 +77,7 @@ function harness(mode: DeploymentMode = "mainnet", audit: { ok: boolean; error?:
     globalThis.fetch = fetchStub as never;
     process.env.FIATLESS_API_KEY = "console-service-key";
     try {
-      await routes.get(ROUTE)!({ query: {}, params: {}, body: {}, ...req }, res);
+      await routes.get(route)!({ query: {}, params: {}, body: {}, ...req }, res);
     } finally {
       globalThis.fetch = realFetch;
       if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
@@ -71,12 +85,71 @@ function harness(mode: DeploymentMode = "mainnet", audit: { ok: boolean; error?:
     }
     return captured;
   }
-  return { routes, order, audited, fetched, call };
+  return { routes, order, audited, queries, fetched, call };
 }
 
-test("the credit is one route, under the console prefix, and the page asks for the key the route checks", () => {
-  assert.deepEqual([...harness().routes.keys()], [ROUTE]);
+test("the outflow read and the credit are two routes under the console prefix; the page asks for the credit's key", () => {
+  assert.deepEqual([...harness().routes.keys()], [OUTFLOW, ROUTE]);
   assert.equal(DEPOSIT_GAP_CREDIT_DOOR, DOOR);
+});
+
+test("the outflow needs deposit_gaps:show before any query; the credit key alone does not open it", async () => {
+  const h = harness();
+  for (const permissions of [[DOOR, "deposit_gaps:list", "custom:balances.read"], []]) {
+    const reply = await h.call({ adminUser: session(permissions), params: { id: GAP } }, OUTFLOW);
+    assert.equal(reply.status, 403);
+    assert.deepEqual(reply.body, { error: `Your role does not hold ${SHOW}` });
+  }
+  assert.deepEqual(h.order, []);
+  // Positive half: refusing everybody would satisfy the assertions above.
+  const shown = harness(undefined, undefined, async () => ({ rows: [{ credit_id: null, tx_hash: null }] }));
+  assert.equal((await shown.call({ adminUser: session([SHOW]), params: { id: GAP } }, OUTFLOW)).status, 200);
+  assert.equal((await shown.call({ adminUser: session(["*"]), params: { id: GAP } }, OUTFLOW)).status, 200);
+});
+
+test("the outflow reads one gap's row by id, writes nothing, and a malformed id goes nowhere", async () => {
+  const h = harness(undefined, undefined, async () => ({ rows: [{ credit_id: null, tx_hash: HASH, block: "4", block_time: "t" }] }));
+  const reply = await h.call({ adminUser: session([SHOW]), params: { id: GAP.toUpperCase() } }, OUTFLOW);
+  assert.equal(reply.status, 200);
+  assert.equal(reply.headers["Cache-Control"], "no-store");
+  assert.equal(h.queries[0].sql, OUTFLOW_SQL);
+  assert.deepEqual(h.queries[0].params, [GAP.toUpperCase()]);
+  assert.deepEqual(h.order, ["query"]);
+  assert.match(OUTFLOW_SQL, /FROM public\.deposit_gap_outflows\s+WHERE deposit_gap_id = \$1/);
+  assert.doesNotMatch(OUTFLOW_SQL, /address/);
+  for (const id of [`${GAP}/../credit`, "", "gap-1"]) {
+    const refused = harness();
+    assert.equal((await refused.call({ adminUser: session([SHOW]), params: { id } }, OUTFLOW)).status, 400, id);
+    assert.deepEqual(refused.order, []);
+  }
+  const missing = await harness().call({ adminUser: session([SHOW]), params: { id: GAP } }, OUTFLOW);
+  assert.equal(missing.status, 404);
+});
+
+test("the outflow names the likeliest cause: a credit counted twice, then a spend outside Fiatless, else none", () => {
+  const credit = "7a3c2e10-5b4d-4e6f-8a9b-0c1d2e3f4a5b";
+  // A credit the alarm repeats wins over a spend at the address, as the runbook ranks the causes.
+  assert.deepEqual(outflowOf({ credit_id: credit, credit_tx_hash: HASH, tx_hash: "0xother", block: "9", block_time: "t" }),
+    { kind: "counted_twice", tx_hash: HASH, block: null, time: null, credit_id: credit });
+  assert.deepEqual(outflowOf({ credit_id: credit, credit_tx_hash: null, tx_hash: null }),
+    { kind: "counted_twice", tx_hash: null, block: null, time: null, credit_id: credit });
+  assert.deepEqual(outflowOf({ credit_id: null, credit_tx_hash: null, tx_hash: HASH, block: "4", block_time: "t" }),
+    { kind: "spent_outside", tx_hash: HASH, block: "4", time: "t", credit_id: null });
+  assert.deepEqual(outflowOf({ credit_id: null, credit_tx_hash: null, tx_hash: null, block: null, block_time: null }),
+    { kind: "ledger_counts_more", tx_hash: null, block: null, time: null, credit_id: null });
+});
+
+test("a failed outflow query is a state, never the database's words", async () => {
+  const h = harness(undefined, undefined, async () => { throw new Error("permission denied for view deposit_gap_outflows"); });
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const reply = await h.call({ adminUser: session([SHOW]), params: { id: GAP } }, OUTFLOW);
+    assert.equal(reply.status, 503);
+    assert.deepEqual(reply.body, { error: "The gap's transaction is unavailable" });
+  } finally {
+    console.error = realError;
+  }
 });
 
 test("without its own key the credit refuses before any audit row or backend call", async () => {
