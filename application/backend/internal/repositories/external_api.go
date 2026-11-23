@@ -72,8 +72,8 @@ type RuntimeAssetCapability struct {
 	DepositEnabled    bool
 	WithdrawalEnabled bool
 	SweepEnabled      bool
-	// Required when SweepEnabled: the revision does not fence sweeping; a policy loads only at lane start.
-	SweepAssetKeys []string
+	// Asked at each listing: the lane's policies and its network's auto sweep change while it runs.
+	SweepAssetKeys func() []string
 	// The network's payout claim waits for its scanner at the newest activated allowlist revision (EVM's); the shared
 	// claim waits only for the payout's own.
 	ClaimsAtNewestRevision bool
@@ -90,12 +90,7 @@ func (c RuntimeAssetCapability) currentRevision() int64 {
 
 // An empty set means no asset, never all of them.
 func (c RuntimeAssetCapability) sweepsAsset(assetKey string) bool {
-	for _, key := range c.SweepAssetKeys {
-		if key == assetKey {
-			return true
-		}
-	}
-	return false
+	return c.SweepAssetKeys != nil && slices.Contains(c.SweepAssetKeys(), assetKey)
 }
 
 type runtimeAssetCapabilityKey struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,12 +40,14 @@ type sweepReservationCandidate struct {
 
 // One session plans at a time; one still draining past followAfter lets the next open, so a wallet with news does not
 // wait for a long drain. Wallets must have finished history sync, or their confirmed balance is not trustworthy.
+// Only a person's Sweep now (manual) opens one on a network whose auto sweep is off.
 func sweepSessionCandidates(
 	ctx context.Context,
 	db *gorm.DB,
 	blockchainIDs []uuid.UUID,
 	standards []models.AssetStandard,
 	followAfter time.Duration,
+	manual bool,
 ) ([]sweepSessionCandidate, error) {
 	var candidates []sweepSessionCandidate
 	result := db.WithContext(ctx).Raw(`
@@ -64,6 +67,9 @@ func sweepSessionCandidates(
 		   AND asset_state.state = 'active'
 		   AND asset_state.sweep_enabled
 		 WHERE deposit.blockchain_id IN ?
+		   AND (? OR NOT EXISTS (
+		       SELECT 1 FROM chain_sweep_switches AS switch
+		        WHERE switch.blockchain_id = deposit.blockchain_id AND NOT switch.enabled))
 		   AND deposit.status = 'active'
 		   AND deposit.history_sync_status = 'completed'
 		   AND NOT EXISTS (
@@ -76,7 +82,7 @@ func sweepSessionCandidates(
 		               OR session.status = 'planned' AND session.created_at > clock_timestamp() - ?::interval)
 		   )
 		 ORDER BY deposit.blockchain_id, asset.id
-	`, standards, blockchainIDs, followAfter.String()).Scan(&candidates)
+	`, standards, blockchainIDs, manual, followAfter.String()).Scan(&candidates)
 	if result.Error != nil {
 		return nil, fmt.Errorf("select sweep session candidates: %w", result.Error)
 	}
@@ -349,17 +355,33 @@ func (w *SweepWorker) QueueSessions(ctx context.Context) error {
 	return w.planning.QueueDueEVMSessions(ctx, w.owner, w.networkIDs)
 }
 
-func (s *Store) QueueDueEVMSessions(
-	ctx context.Context, owner string, blockchainIDs []uuid.UUID,
+// A person's Sweep now on one network: the tick's own gates, past that network's auto sweep switch.
+func (w *SweepWorker) QueueSessionsNow(ctx context.Context, networkID uuid.UUID) error {
+	if w == nil || ctx == nil || !slices.Contains(w.networkIDs, networkID) {
+		return ErrInvalidSweepWorker
+	}
+	return w.planning.queueDueEVMSessions(ctx, w.owner, []uuid.UUID{networkID}, true)
+}
+
+func (s *Store) QueueDueEVMSessions(ctx context.Context, owner string, blockchainIDs []uuid.UUID) error {
+	return s.queueDueEVMSessions(ctx, owner, blockchainIDs, false)
+}
+
+// Reads the lane's policies first, so a new or changed one opens its session on this tick.
+func (s *Store) queueDueEVMSessions(
+	ctx context.Context, owner string, blockchainIDs []uuid.UUID, manual bool,
 ) error {
 	if s == nil || s.db == nil || ctx == nil {
 		return ErrInvalidSweepWorker
+	}
+	if err := refreshPolicies(ctx, s.policies); err != nil {
+		return err
 	}
 	if _, err := s.CompleteFinishedSessions(ctx, blockchainIDs); err != nil {
 		return err
 	}
 	candidates, err := sweepSessionCandidates(
-		ctx, s.db, blockchainIDs, evmSweepStandards, s.balanceSkipQuietPeriod,
+		ctx, s.db, blockchainIDs, evmSweepStandards, s.balanceSkipQuietPeriod, manual,
 	)
 	if err != nil {
 		return err

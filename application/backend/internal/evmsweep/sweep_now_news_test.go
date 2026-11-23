@@ -16,7 +16,7 @@ import (
 func TestSweepNowPlansAWalletWhoseDepositConfirmedAfterItWasSkipped(t *testing.T) {
 	fixture, deposit, confirm := evmsweep.NewPendingDepositConsoleFixture(t)
 	router := routes.NewRouter()
-	sweeps.NewHandler(fixture.DB, map[uuid.UUID]sweeps.SessionOpener{fixture.NetworkID: fixture.Worker}).
+	sweeps.NewHandler(fixture.DB, map[uuid.UUID]sweeps.SessionOpener{fixture.NetworkID: fixture.Worker}, nil).
 		Register(router)
 	h := &consoleSweepHarness{ConsoleSweepFixture: fixture, router: router}
 	ctx := context.Background()

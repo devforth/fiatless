@@ -1,93 +1,50 @@
 package chains
 
 import (
-	"fmt"
+	"context"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
+	"fiatless/internal/ops"
 )
 
-type sweepPolicyRow struct {
-	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-	AssetKey     string    `gorm:"column:asset_key"`
-	Minimum      string    `gorm:"column:minimum_sweep_amount"`
-	Retain       string    `gorm:"column:retain_amount"`
+// The network as its policy rows bind: by chain id on EIP-155, by runtime reference elsewhere.
+func (chain sweepPolicyChain) network(blockchainID uuid.UUID, chainID int64, reference string) evmsweep.PolicyNetwork {
+	network := evmsweep.PolicyNetwork{
+		BlockchainID: blockchainID, Namespace: chain.namespace, Reference: reference,
+		ReferenceMaxBlockGap: chain.referenceMaxBlockGap,
+	}
+	if chain.namespace == "" {
+		network.Namespace, network.ChainID, network.Reference = evmsweep.EIP155Profile.Namespace, chainID, ""
+	}
+	return network
 }
 
-// Amounts are re-rendered canonically: numeric::text returns "1.0", which evmsweep refuses.
-func loadSweepPolicyRows(db *gorm.DB, blockchainIDs []uuid.UUID) ([]sweepPolicyRow, error) {
-	if len(blockchainIDs) == 0 {
-		return nil, nil
+// Read at the lane's start and each session tick, the networks' defaults written first: no restart applies a change.
+func (chain sweepPolicyChain) livePolicies(
+	ctx context.Context, db *gorm.DB, networks []evmsweep.PolicyNetwork,
+) (*evmsweep.LivePolicies, error) {
+	ids := make([]uuid.UUID, 0, len(networks))
+	for _, network := range networks {
+		ids = append(ids, network.BlockchainID)
 	}
-	var rows []sweepPolicyRow
-	if err := db.Raw(`
-		SELECT policy.blockchain_id,
-		       asset.asset_key,
-		       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
-		       policy.retain_amount::text AS retain_amount
-		  FROM chain_sweep_policies AS policy
-		  JOIN chain_assets AS asset
-		    ON asset.id = policy.chain_asset_id
-		   AND asset.blockchain_id = policy.blockchain_id
-		 WHERE policy.blockchain_id IN ?
-		 ORDER BY policy.blockchain_id, asset.asset_key
-	`, blockchainIDs).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("load sweep policies: %w", err)
-	}
-	for index := range rows {
-		for _, amount := range []*string{&rows[index].Minimum, &rows[index].Retain} {
-			canonical, err := ledger.ParseExactAmount(*amount)
-			if err != nil {
-				return nil, fmt.Errorf(
-					"sweep policy for %s on %s holds %q, which is not an exact amount: %w",
-					rows[index].AssetKey, rows[index].BlockchainID, *amount, err)
-			}
-			*amount = canonical.String()
-		}
-	}
-	return rows, nil
-}
-
-type sweepNetworkBinding struct {
-	ChainID   int64
-	Reference string
-}
-
-// Rows for networks not in bindings belong to another replica.
-func (chain sweepPolicyChain) bindSweepPolicies(
-	rows []sweepPolicyRow, bindings map[uuid.UUID]sweepNetworkBinding,
-) []evmsweep.AssetPolicy {
-	policies := make([]evmsweep.AssetPolicy, 0, len(rows))
-	for _, row := range rows {
-		binding, ok := bindings[row.BlockchainID]
-		if !ok {
-			continue
-		}
-		policies = append(policies, evmsweep.AssetPolicy{
-			Namespace:            chain.namespace,
-			ChainID:              binding.ChainID,
-			Reference:            binding.Reference,
-			AssetKey:             row.AssetKey,
-			MinimumSweepAmount:   row.Minimum,
-			RetainAmount:         row.Retain,
-			ObservationMaxAge:    evmsweep.DefaultObservationMaxAge,
-			ReferenceMaxBlockGap: chain.referenceMaxBlockGap,
-			ProviderQuoteMaxAge:  evmsweep.DefaultProviderQuoteMaxAge,
-		})
-	}
-	return policies
-}
-
-func (chain sweepPolicyChain) loadBoundSweepPolicies(
-	db *gorm.DB, networkID uuid.UUID, binding sweepNetworkBinding,
-) ([]evmsweep.AssetPolicy, error) {
-	rows, err := loadSweepPolicyRows(db, []uuid.UUID{networkID})
+	live, err := evmsweep.NewLivePolicies(ctx, db, networks, func(ctx context.Context) error {
+		_, err := ops.ReconcileSweepDefaults(ctx, db, ids, evmsweep.DefaultSweepPolicy, evmsweep.ValidateEnteredPolicy)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return chain.bindSweepPolicies(
-		rows, map[uuid.UUID]sweepNetworkBinding{networkID: binding}), nil
+	for _, id := range ids {
+		if len(live.AssetKeys(id)) > 0 {
+			return live, nil
+		}
+	}
+	applog.L().Warn("sweeping is on and no asset sweeps yet, so nothing is consolidated: an asset with no default "+
+		"waits for a minimum, set on its network page or with fiatless set-sweep-policy, the native asset's first; "+
+		"it applies at the next tick", "chain", chain.label)
+	return live, nil
 }

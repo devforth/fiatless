@@ -109,25 +109,20 @@ func TestAPolicyChangeDoesNotStrandAnInFlightTronSweep(t *testing.T) {
 	}
 }
 
-// Candidates are the assets this replica holds a policy for; one it cannot resolve must not head the queue.
-func TestAReplicaWithoutTheAssetsPolicyLeavesItsReservedPlanAlone(t *testing.T) {
+// Claimed by network, never by policy: a reserved plan finishes where this replica's set no longer names its asset
+// (a person removed it since), its amounts and hold fixed at reservation, its freshness the family's own.
+func TestAReplicaWithoutTheAssetsPolicyStillFinishesItsReservedPlan(t *testing.T) {
 	f, worker := sweepTronTopUpThenRestart(t, tronFixturePolicies("0")[:1])
-	ctx := context.Background()
-
-	if _, err := worker.executions.ClaimPreparation(
-		ctx, tronSweepFixtureOwner, time.Minute, []uuid.UUID{f.blockchainID},
-	); !errors.Is(err, ErrNoPreparation) {
-		t.Fatalf("a replica with no token policy claimed %v, want %v", err, ErrNoPreparation)
-	}
-	if err := worker.ProcessNext(ctx); err != nil {
+	if err := worker.ProcessNext(context.Background()); err != nil {
 		t.Fatalf("a replica with no token policy failed its tick: %v", err)
 	}
-	if f.broadcaster.calls != 1 {
-		t.Fatalf("%d transactions sent by a replica with no token policy, want only the top-up", f.broadcaster.calls)
+	if f.broadcaster.calls != 2 {
+		t.Fatalf("%d transactions sent by a replica with no token policy, want the top-up and the token leg",
+			f.broadcaster.calls)
 	}
 }
 
-// What the console's sweep door writes; a lane reads it when it next starts.
+// What the console's sweep door writes; a lane reads it at its next tick.
 func setConsolePolicy(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID, minimum, retain string) {
 	t.Helper()
 	testutil.MustExec(t, db, `

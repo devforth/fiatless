@@ -40,7 +40,7 @@ func viewSweepCases(t *testing.T, db *gorm.DB) (string, []viewedSweepCase, int64
 	var raw string
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		router := routes.NewRouter()
-		sweeps.NewHandler(runtime, nil).Register(router)
+		sweeps.NewHandler(runtime, nil, nil).Register(router)
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/sweeps/cases", nil))
 		if response.Code != http.StatusOK {

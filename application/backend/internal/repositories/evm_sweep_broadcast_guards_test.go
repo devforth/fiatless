@@ -192,19 +192,24 @@ func TestEVMSweepBroadcastOneAttemptPerReconciliationFence(
 	)
 }
 
+// A person's removal or a network turned off leaves a signed leg to finish; an asset leaving the allowlist does not.
 func TestEVMSweepBroadcastRealInitialLifecycle(t *testing.T) {
 	for _, test := range []struct {
-		name             string
-		disableAuthority bool
-		callbackError    error
-		wantError        error
-		wantAttempt      string
-		wantParent       string
-		wantCases        int64
+		name          string
+		withdraw      func(*testing.T, *gorm.DB, outboundAssetFixture)
+		callbackError error
+		wantError     error
+		wantAttempt   string
+		wantParent    string
+		wantCases     int64
 	}{
 		{
 			name: "accepted", wantAttempt: "accepted",
 			wantParent: "broadcast",
+		},
+		{
+			name: "accepted after the sweep capability was withdrawn", withdraw: disableSweepFixture,
+			wantAttempt: "accepted", wantParent: "broadcast",
 		},
 		{
 			name: "ambiguous callback", callbackError: errors.New("rpc timeout"),
@@ -213,7 +218,7 @@ func TestEVMSweepBroadcastRealInitialLifecycle(t *testing.T) {
 			wantCases: 1,
 		},
 		{
-			name: "rejected before callback", disableAuthority: true,
+			name: "rejected before callback", withdraw: quarantineSweepFixture,
 			wantError:   evmsweep.ErrInitialBroadcastRejected,
 			wantAttempt: "rejected", wantParent: "reconciliation_required",
 			wantCases: 1,
@@ -222,8 +227,8 @@ func TestEVMSweepBroadcastRealInitialLifecycle(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newPreparedNativeFixture(t)
 			prepared := prepareSignedSweepAttempt(t, fixture)
-			if test.disableAuthority {
-				disableSweepFixture(t, fixture.db, fixture.asset)
+			if test.withdraw != nil {
+				test.withdraw(t, fixture.db, fixture.asset)
 			}
 
 			callbacks := 0
@@ -244,7 +249,7 @@ func TestEVMSweepBroadcastRealInitialLifecycle(t *testing.T) {
 				t.Fatalf("BroadcastInitial() error = %v, want %v", err, test.wantError)
 			}
 			wantCallbacks := 1
-			if test.disableAuthority {
+			if errors.Is(test.wantError, evmsweep.ErrInitialBroadcastRejected) {
 				wantCallbacks = 0
 			}
 			if callbacks != wantCallbacks {
@@ -315,4 +320,17 @@ func prepareSignedSweepAttempt(
 		t.Fatalf("prepare signed attempt: %v", err)
 	}
 	return *prepared
+}
+
+// The swept native leaves the allowlist: the executor's authority, unlike a person's removal, ends its in-flight legs.
+func quarantineSweepFixture(t *testing.T, db *gorm.DB, fixture outboundAssetFixture) {
+	t.Helper()
+	result := db.Exec(`
+		UPDATE chain_asset_states
+		   SET state = 'quarantined', reason_code = 'operator_quarantine', deposit_enabled = false,
+		       withdraw_enabled = false, sweep_enabled = false, updated_at = clock_timestamp()
+		 WHERE chain_asset_id = ?`, fixture.NativeAssetID)
+	if result.Error != nil || result.RowsAffected != 1 {
+		t.Fatalf("quarantine the swept native: rows=%d err=%v", result.RowsAffected, result.Error)
+	}
 }

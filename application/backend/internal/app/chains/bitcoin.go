@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -21,6 +22,7 @@ import (
 	"fiatless/internal/depositrecon"
 	depositreaders "fiatless/internal/depositrecon/readers"
 	historybitcoin "fiatless/internal/historybackfill/bitcoin"
+	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
@@ -564,7 +566,12 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
 		SweepEnabled:      spendable && c.sweepWorker != nil,
 		// One asset, no policy rows: the key set is "native", and an empty set would publish nothing.
-		SweepAssetKeys: []string{"native"},
+		SweepAssetKeys: func() []string {
+			if c.sweepWorker.AutoSweepOff() {
+				return nil
+			}
+			return []string{"native"}
+		},
 	}}
 }
 
@@ -575,7 +582,43 @@ func (c *bitcoinChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
 }
 
+// Sweep now: the lane's own open, past the network's auto sweep switch.
+type bitcoinSweepOpener struct {
+	worker  *bitcoinoutbound.Worker
+	network bitcoinoutbound.SweepNetwork
+}
+
+func (o bitcoinSweepOpener) QueueSessionsNow(ctx context.Context, networkID uuid.UUID) error {
+	if networkID != o.network.BlockchainID {
+		return bitcoinoutbound.ErrInvalidWorker
+	}
+	return o.worker.OpenSweepNow(ctx, o.network)
+}
+
+func (c *bitcoinChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
+	if c.sweepWorker == nil {
+		return nil
+	}
+	return map[uuid.UUID]SweepSessionOpener{
+		c.sweepNetwork.BlockchainID: bitcoinSweepOpener{worker: c.sweepWorker, network: c.sweepNetwork},
+	}
+}
+
+// BITCOIN_SWEEP_MINIMUM_SAT, as the console shows a policy's minimum.
+func (c *bitcoinChain) SweepMinimums() map[uuid.UUID]string {
+	if c.sweepWorker == nil {
+		return nil
+	}
+	minimum, err := ledger.ExactAmountFromAtomic(big.NewInt(c.cfg.Sweep.MinimumSweepSat), 8)
+	if err != nil {
+		return nil
+	}
+	return map[uuid.UUID]string{c.sweepNetwork.BlockchainID: minimum.String()}
+}
+
 var (
+	_ SweepSessionOpenerProvider    = (*bitcoinChain)(nil)
+	_ SweepMinimumProvider          = (*bitcoinChain)(nil)
 	_ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
 	_ ActivationHookProvider        = (*bitcoinChain)(nil)
 	_ LiveRevisionProvider          = (*bitcoinChain)(nil)

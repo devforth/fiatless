@@ -126,7 +126,7 @@ type evmChain struct {
 	// The bundle's OP-stack networks: their lanes hold the L1 data fee too.
 	opStackNetworks map[uuid.UUID]bool
 
-	sweepAssetKeys map[uuid.UUID][]string
+	sweepAssetKeys map[uuid.UUID]func() []string
 	assetRevisions map[uuid.UUID]int64
 
 	// Networks, or payouts and sweeping, left out of this process, with why.
@@ -557,22 +557,20 @@ func (c *evmChain) buildSweepWorker(
 		return nil, nil, nil
 	}
 
-	managers := c.registry.GetEVMManagers()
-	bindings := make(map[uuid.UUID]sweepNetworkBinding, len(managers))
-	policyNetworks := make([]uuid.UUID, 0, len(managers))
-	for chainID, manager := range managers {
-		blockchainID := manager.GetBlockchainID()
-		bindings[blockchainID] = sweepNetworkBinding{ChainID: chainID}
-		policyNetworks = append(policyNetworks, blockchainID)
+	if _, err := c.cfg.Sweep.resolve(); err != nil {
+		return nil, nil, fmt.Errorf("resolve EVM sweep policies: %w", err)
 	}
-	rows, err := loadSweepPolicyRows(c.deps.DB, policyNetworks)
+	managers := c.registry.GetEVMManagers()
+	if len(managers) == 0 {
+		return nil, nil, nil
+	}
+	policyNetworks := make([]evmsweep.PolicyNetwork, 0, len(managers))
+	for chainID, manager := range managers {
+		policyNetworks = append(policyNetworks, evmSweepPolicyChain.network(manager.GetBlockchainID(), chainID, ""))
+	}
+	policies, err := evmSweepPolicyChain.livePolicies(ctx, c.deps.DB, policyNetworks)
 	if err != nil {
 		return nil, nil, err
-	}
-	policies, _, err := c.cfg.Sweep.resolve(
-		evmSweepPolicyChain.bindSweepPolicies(rows, bindings))
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolve EVM sweep policies: %w", err)
 	}
 	store, err := evmsweep.NewStore(c.deps.DB, policies)
 	if err != nil {
@@ -642,9 +640,9 @@ func (c *evmChain) buildSweepWorker(
 		networks = append(networks, network)
 		composed[blockchainID] = struct{}{}
 		if c.sweepAssetKeys == nil {
-			c.sweepAssetKeys = make(map[uuid.UUID][]string, 4)
+			c.sweepAssetKeys = make(map[uuid.UUID]func() []string, 4)
 		}
-		c.sweepAssetKeys[blockchainID] = policies.EIP155AssetKeys(chainID)
+		c.sweepAssetKeys[blockchainID] = func() []string { return policies.AssetKeys(blockchainID) }
 	}
 
 	// No lane rather than one that sweeps nothing and reports success; deposits and payouts run, each skip is named.

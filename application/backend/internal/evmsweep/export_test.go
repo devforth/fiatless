@@ -2,10 +2,33 @@ package evmsweep
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+// A Tron network whose token sweep ran to settlement on live policies, for the routes' tests.
+type SettledSweepFixture struct {
+	DB         *gorm.DB
+	NetworkID  uuid.UUID
+	TokenAsset uuid.UUID
+	SettledAt  time.Time
+}
+
+func NewSettledSweepFixture(t *testing.T) *SettledSweepFixture {
+	t.Helper()
+	f := newTronTRC20SweepFixture(t)
+	f.composeLive(t)
+	f.reserve(t)
+	f.finishReservedSweep(t)
+	var settledAt time.Time
+	if err := f.db.Raw(`SELECT updated_at FROM evm_sweep_items WHERE id = ?`, f.itemID(t)).
+		Scan(&settledAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	return &SettledSweepFixture{DB: f.db, NetworkID: f.blockchainID, TokenAsset: f.tokenAsset, SettledAt: settledAt}
+}
 
 // ConsoleSweepFixture exposes the Tron consolidation fixture to package evmsweep_test.
 type ConsoleSweepFixture struct {

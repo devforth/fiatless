@@ -91,6 +91,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/sweeps/sessions", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/sweeps/assets", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/sweeps/assets/" + id, status: 401, want: legacy401},
+		{method: "POST", path: "/api/v1/sweeps/networks/" + id, status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/sweeps/cases", status: 401, want: legacy401},
 	}
 	if len(unauthenticated) != len(apiRoutePolicies) {
@@ -143,6 +144,9 @@ func TestRouteTable(t *testing.T) {
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/rates/sources", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "GET", path: "/api/v1/sweeps/cases", secret: readOnly, status: 403, want: legacy403, echoesID: true},
+		{method: "POST", path: "/api/v1/sweeps/networks/" + id, secret: readOnly, status: 403, want: legacy403, echoesID: true},
+		{method: "POST", path: "/api/v1/sweeps/networks/not-a-uuid", secret: allScopes, body: `{"enabled":false,"reason":"x"}`,
+			status: 400, want: `{"error":"invalid network id","request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: ``, status: 400, want: invalid("Payload"), echoesID: true},

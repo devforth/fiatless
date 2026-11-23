@@ -27,7 +27,7 @@ const (
 // Never loads signer material, allocates a nonce, or sends.
 type Store struct {
 	db                     *gorm.DB
-	policies               PolicySet
+	policies               policySource
 	balanceSkipQuietPeriod time.Duration
 }
 
@@ -41,8 +41,8 @@ func WithBalanceSkipQuietPeriod(period time.Duration) StoreOption {
 	}
 }
 
-func NewStore(db *gorm.DB, policies PolicySet, options ...StoreOption) (*Store, error) {
-	if db == nil {
+func NewStore(db *gorm.DB, policies policySource, options ...StoreOption) (*Store, error) {
+	if db == nil || policies == nil {
 		return nil, errors.New("EVM sweep store requires a database")
 	}
 	store := &Store{db: db, policies: policies, balanceSkipQuietPeriod: balanceSkipQuietPeriod}
@@ -141,7 +141,7 @@ func (s *Store) QueueSession(
 			policy.DatabaseTime.IsZero() {
 			return ErrPolicyDrift
 		}
-		_, _, policyDigest, treasuryAddress, err := policy.resolvePolicy(s.policies)
+		_, _, policyDigest, treasuryAddress, err := policy.resolvePolicy(s.policies.current())
 		if err != nil {
 			return err
 		}
@@ -242,7 +242,9 @@ func (s *Store) ClaimPlanningForNetworks(
 	if err != nil {
 		return nil, err
 	}
-	policyDigests, err := s.policies.digests()
+	// One read of the lane's policies for the whole claim.
+	policies := s.policies.current()
+	policyDigests, err := policies.digests()
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +262,7 @@ func (s *Store) ClaimPlanningForNetworks(
 		if err := s.finalizeOneExhaustedPlanningSession(tx, allowed); err != nil {
 			return err
 		}
-		if err := s.finalizeOneSupersededSession(tx, allowed); err != nil {
+		if err := finalizeOneSupersededSession(tx, allowed, policies); err != nil {
 			return err
 		}
 		authoritativeDrift, err := s.finalizeOneAuthoritativeDriftSession(tx, allowed)
@@ -293,7 +295,7 @@ func (s *Store) ClaimPlanningForNetworks(
 			}
 			return nil
 		}
-		if err := s.lockPlanningPolicy(tx, candidate); err != nil {
+		if err := lockSweepPolicy(tx, candidate, policies, true); err != nil {
 			if errors.Is(err, ErrPolicyDrift) {
 				if failErr := failPlanningSession(tx, candidate.SessionID, planningPolicyDriftCode); failErr != nil {
 					return failErr
@@ -394,7 +396,7 @@ func (s *Store) planningHeldByTheScanner(ctx context.Context, networkIDs []uuid.
 	if err != nil {
 		return false, err
 	}
-	policyDigests, err := s.policies.digests()
+	policyDigests, err := s.policies.current().digests()
 	if err != nil || len(policyDigests) == 0 {
 		return false, err
 	}
@@ -438,8 +440,8 @@ func (s *Store) finalizeOneExhaustedPlanningSession(tx *gorm.DB, networkIDs []uu
 }
 
 // Fails an unplanned session (it holds no fee) whose policy neither this replica nor the console's row still has.
-func (s *Store) finalizeOneSupersededSession(tx *gorm.DB, networkIDs []uuid.UUID) error {
-	current, err := s.currentPolicyDigests(tx, networkIDs)
+func finalizeOneSupersededSession(tx *gorm.DB, networkIDs []uuid.UUID, policies PolicySet) error {
+	current, err := currentPolicyDigests(tx, networkIDs, policies)
 	if err != nil {
 		return err
 	}
@@ -466,7 +468,7 @@ func (s *Store) finalizeOneSupersededSession(tx *gorm.DB, networkIDs []uuid.UUID
 		 ORDER BY session.created_at, session.id
 		 FOR UPDATE OF session SKIP LOCKED
 		 LIMIT 1
-	`, networkIDs, s.policies.keyTuples(), current).Scan(&row)
+	`, networkIDs, policies.keyTuples(), current).Scan(&row)
 	if result.Error != nil {
 		return fmt.Errorf("select superseded EVM sweep session: %w", result.Error)
 	}
@@ -477,8 +479,8 @@ func (s *Store) finalizeOneSupersededSession(tx *gorm.DB, networkIDs []uuid.UUID
 }
 
 // This replica's digests, and each one as it would read with the console's current amounts for its asset.
-func (s *Store) currentPolicyDigests(tx *gorm.DB, networkIDs []uuid.UUID) ([]string, error) {
-	current, err := s.policies.digests()
+func currentPolicyDigests(tx *gorm.DB, networkIDs []uuid.UUID, policies PolicySet) ([]string, error) {
+	current, err := policies.digests()
 	if err != nil {
 		return nil, err
 	}
@@ -502,7 +504,7 @@ func (s *Store) currentPolicyDigests(tx *gorm.DB, networkIDs []uuid.UUID) ([]str
 		return nil, fmt.Errorf("read the console's sweep policies: %w", err)
 	}
 	for _, row := range rows {
-		policy, ok := s.policies.entries[policyKey{
+		policy, ok := policies.entries[policyKey{
 			namespace: row.Namespace, reference: row.Reference, assetKey: row.AssetKey,
 		}]
 		minimum, minimumErr := ledger.ParseExactAmount(row.Minimum)
@@ -700,7 +702,7 @@ func (s *Store) AdvancePlanningPage(
 			return ErrLeaseLost
 		}
 		cursor := session.PlanningCursor
-		if err := s.lockPlanningPolicy(tx, session); err != nil {
+		if err := lockSweepPolicy(tx, session, s.policies.current(), true); err != nil {
 			if errors.Is(err, ErrPolicyDrift) {
 				if failErr := failPlanningSession(tx, session.SessionID, planningPolicyDriftCode); failErr != nil {
 					return failErr
@@ -989,6 +991,13 @@ type planningPolicyRow struct {
 func lockPlanningAuthority(
 	tx *gorm.DB, session planningSessionRow,
 ) (planningPolicyRow, ProtocolProfile, error) {
+	return lockSweepAuthority(tx, session, true)
+}
+
+// capability false: in-flight work, whose amounts and hold are fixed, finishes after a person stopped the asset.
+func lockSweepAuthority(
+	tx *gorm.DB, session planningSessionRow, capability bool,
+) (planningPolicyRow, ProtocolProfile, error) {
 	profile, _, err := readNetworkProfile(tx, session.BlockchainID)
 	if err != nil {
 		return planningPolicyRow{}, ProtocolProfile{}, err
@@ -1018,11 +1027,11 @@ func lockPlanningAuthority(
 		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = blockchain.id
 		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = blockchain.id
 		 WHERE asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
-		   AND asset_state.state = 'active' AND asset_state.sweep_enabled
+		   AND asset_state.state = 'active' AND (asset_state.sweep_enabled OR NOT ?)
 		   -- Revisions only add assets, so a session pinned before an admission still holds.
 		   AND asset_state.allowlist_revision >= ?
 		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
-		   AND native_state.state = 'active' AND native_state.sweep_enabled
+		   AND native_state.state = 'active' AND (native_state.sweep_enabled OR NOT ?)
 		   AND native_state.allowlist_revision >= ?
 		   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
 		   AND runtime.activated_at <= db_time.now AND signer.activated_at <= db_time.now
@@ -1032,7 +1041,7 @@ func lockPlanningAuthority(
 		 FOR SHARE OF blockchain, chain, asset, asset_state, native_asset,
 		              native_state, runtime, signer
 	`, session.BlockchainID, session.ChainAssetID,
-		session.AllowlistRevision, session.AllowlistRevision,
+		capability, session.AllowlistRevision, capability, session.AllowlistRevision,
 		profile.comparableAddress(session.TreasuryAddress), profile.BurnAddress,
 		profile.ChainCodePattern).Scan(&row)
 	if result.Error != nil {
@@ -1053,13 +1062,9 @@ func lockPlanningAuthority(
 	return row, profile, nil
 }
 
-func (s *Store) lockPlanningPolicy(tx *gorm.DB, session planningSessionRow) error {
-	return s.lockSweepPolicy(tx, session, true)
-}
-
-// sameDigest false admits a session planned under an earlier policy, for work whose amounts are already fixed.
-func (s *Store) lockSweepPolicy(tx *gorm.DB, session planningSessionRow, sameDigest bool) error {
-	row, profile, err := lockPlanningAuthority(tx, session)
+// sameDigest false admits a session planned under an earlier policy, or none now, for work whose amounts are fixed.
+func lockSweepPolicy(tx *gorm.DB, session planningSessionRow, policies PolicySet, sameDigest bool) error {
+	row, profile, err := lockSweepAuthority(tx, session, sameDigest)
 	if err != nil {
 		return err
 	}
@@ -1069,13 +1074,16 @@ func (s *Store) lockSweepPolicy(tx *gorm.DB, session planningSessionRow, sameDig
 			ErrPolicyUnavailable, row.Standard, profile.Namespace,
 		)
 	}
-	_, digest, err := s.policies.resolve(
+	if !sameDigest {
+		return nil
+	}
+	_, digest, err := policies.resolve(
 		profile.Namespace, row.Reference, row.AssetKey, row.Standard, row.Decimals,
 	)
 	if err != nil {
 		return err
 	}
-	if sameDigest && digest != session.SweepPolicyDigest {
+	if digest != session.SweepPolicyDigest {
 		return ErrPolicyUnavailable
 	}
 	return nil

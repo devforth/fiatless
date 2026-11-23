@@ -9,11 +9,12 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/constants"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 )
 
-// Mainnet mounts no console door, and enable-asset never withdrew a sweep capability: each text names the CLI.
+// Both modes mount the console's sweep door, and enable-asset never withdrew a sweep capability.
 func TestTheUnpolicedSweepRefusalNamesADoorThatExistsInItsMode(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -21,7 +22,7 @@ func TestTheUnpolicedSweepRefusalNamesADoorThatExistsInItsMode(t *testing.T) {
 		name    string
 		tron    models.TronNetwork
 		console bool
-	}{{"mainnet", models.TronMainnet, false}, {"nile", models.TronTestnetNile, true}} {
+	}{{"mainnet", models.TronMainnet, true}, {"nile", models.TronTestnetNile, true}} {
 		blockchainID := constants.GetTronBlockchainID(network.tron)
 		if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 			BlockchainID: blockchainID, Namespace: "tron", Reference: network.name,
@@ -81,17 +82,39 @@ func TestAnUnreadablePolicyListNamesTheNetworkWithoutTheDatabaseText(t *testing.
 	}
 }
 
-func TestTheNoPolicyWarningNamesTheTerminalDoor(t *testing.T) {
+// Both doors, every mode has them, and no restart: the lane reads its policies at the next tick.
+func TestTheNoPolicyWarningNamesBothDoorsAndNoRestart(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	blockchainID := constants.GetTronBlockchainID(models.TronMainnet)
+	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
+		BlockchainID: blockchainID, Namespace: "tron", Reference: tronSweepTestReference,
+		NativeDecimals: 6, RequiredConfirmations: 19,
+		ProvisioningReason: "sweep text test", VerificationSource: "test",
+	}}, "sweep-text-test"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	// No default for this coin, so the network has nothing to sweep.
+	testutil.MustExec(t, db, `UPDATE coins SET code = 'unnamed-'||left(id::text, 8)
+		WHERE id = (SELECT coin_id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native')`, blockchainID)
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	if _, enabled, err := resolveTronSweepPolicies(enabledTronSweepConfig(), nil); err != nil || !enabled {
-		t.Fatalf("an enabled lane with no policy: enabled=%t err=%v", enabled, err)
+	if enabled, err := resolveTronSweepPolicies(enabledTronSweepConfig()); err != nil || !enabled {
+		t.Fatalf("an enabled lane: enabled=%t err=%v", enabled, err)
 	}
-	if !strings.Contains(logs.String(), "nothing will be consolidated; set one with fiatless set-sweep-policy") ||
-		strings.Contains(logs.String(), "console") {
-		t.Fatalf("the warning does not name the door every mode has:\n%s", logs.String())
+	if _, err := tronSweepPolicyChain.livePolicies(context.Background(), db,
+		[]evmsweep.PolicyNetwork{tronSweepPolicyChain.network(blockchainID, 0, tronSweepTestReference)}); err != nil {
+		t.Fatalf("an enabled lane with no policy: %v", err)
+	}
+	for _, want := range []string{"nothing is consolidated", "network page", "fiatless set-sweep-policy", "next tick"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("the warning does not say %q:\n%s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "restart") || strings.Contains(logs.String(), "recreate") {
+		t.Fatalf("the warning asks for a restart the lane no longer needs:\n%s", logs.String())
 	}
 }

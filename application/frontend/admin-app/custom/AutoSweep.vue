@@ -1,0 +1,98 @@
+<template>
+  <div v-if="mayRun && state" class="flex flex-wrap items-center gap-2">
+    <Dialog v-if="state.lane_enabled" header="Auto sweep" :buttons="buttons">
+      <template #trigger>
+        <button type="button" role="switch" :aria-checked="state.auto_sweep" aria-label="Auto sweep" :class="face"
+          @click="reset">
+          <span aria-hidden="true">Auto sweep</span>
+          <span aria-hidden="true" :class="track"><span :class="knob"></span></span>
+        </button>
+      </template>
+
+      <div class="space-y-3 text-sm text-consoleText">
+        <template v-if="state.auto_sweep && !needs.length">
+          <p>Deposits stay in customer addresses until you sweep.</p>
+          <p>Payouts spend only what the treasury holds.</p>
+        </template>
+        <label v-if="!needs.length" class="block"><span class="mb-1 block">Reason</span><Input type="text" fullWidth v-model="reason" /></label>
+        <p v-else>Needs a minimum: {{ needs.join(", ") }}</p>
+        <p v-if="error" role="alert" class="text-consoleNegative">{{ error }}</p>
+      </div>
+    </Dialog>
+    <template v-else>
+      <button type="button" role="switch" :aria-checked="state.auto_sweep" aria-label="Auto sweep" disabled
+        aria-describedby="auto-sweep-not-running" :class="[face, 'cursor-not-allowed opacity-60']">
+        <span aria-hidden="true">Auto sweep</span>
+        <span aria-hidden="true" :class="track"><span :class="knob"></span></span>
+      </button>
+      <span id="auto-sweep-not-running" class="text-sm text-consoleTextDim">Not running in this deployment</span>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { Dialog, Input } from "@/afcl";
+import { can } from "./can";
+import { setSweepSwitch, type SweepState } from "./sweeps";
+
+// `state` is the parent's read of /sweeps/assets; the parent re-reads it on "changed" and on the sweeps topic.
+const props = defineProps<{ networkId: string; adminUser?: unknown; state: SweepState | null }>();
+const emit = defineEmits<{ (e: "changed"): void }>();
+
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayRun = computed(() => can(props.adminUser, "custom:sweeps.run"));
+
+// The S secondary button, with the switch's track inside it.
+const face = "inline-flex h-11 items-center gap-2 rounded-lg border border-consoleLineStrong bg-consoleRaised px-4 " +
+  "text-sm font-semibold text-consoleText focus-visible:outline focus-visible:outline-2 " +
+  "focus-visible:outline-offset-2 focus-visible:outline-consoleLinkLoud";
+const track = computed(() => ["relative inline-block h-6 w-10 rounded-full",
+  props.state?.auto_sweep ? "bg-consoleLink" : "bg-consoleTextDim"]);
+const knob = computed(() => ["absolute top-1 h-4 w-4 rounded-full bg-consoleShell",
+  props.state?.auto_sweep ? "left-5" : "left-1"]);
+
+const reason = ref("");
+const pending = ref(false);
+const error = ref("");
+const needs = ref<string[]>([]);
+
+function reset() {
+  reason.value = "";
+  error.value = "";
+  needs.value = [];
+}
+
+async function submit(dialog: { hide: () => void }) {
+  if (pending.value || !props.state) return;
+  pending.value = true;
+  error.value = "";
+  const symbols = new Map(props.state.assets.map((asset) => [asset.id, asset.symbol]));
+  try {
+    const answer = await setSweepSwitch(props.networkId, !props.state.auto_sweep, reason.value);
+    needs.value = answer.needs_minimum.map((id) => symbols.get(id) ?? id);
+    emit("changed");
+    if (!needs.value.length) dialog.hide();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Could not reach the console.";
+  } finally {
+    pending.value = false;
+  }
+}
+
+// After the change only Done: there is nothing left to cancel.
+const buttons = computed(() => needs.value.length ? [
+  { label: "Done", options: {}, onclick: (dialog: { hide: () => void }) => dialog.hide() },
+] : [
+  {
+    label: "Cancel",
+    options: { variant: "secondary" },
+    onclick: (dialog: { hide: () => void }) => dialog.hide(),
+  },
+  {
+    label: props.state?.auto_sweep ? "Turn off" : "Turn on",
+    options: { disabled: pending.value || !reason.value.trim(), loader: pending.value },
+    onclick: (dialog: { hide: () => void }) => void submit(dialog),
+  },
+]);
+</script>

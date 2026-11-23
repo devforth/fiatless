@@ -663,7 +663,7 @@ func lockSweepBroadcastState(
 	}
 
 	if authority == currentAuthority {
-		policy, err := lockExecutionAuthority(tx, store.policies, session)
+		policy, err := lockExecutionAuthority(tx, store.policies.current(), session)
 		if err != nil {
 			return sweepBroadcastState{}, err
 		}

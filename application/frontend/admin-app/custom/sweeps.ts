@@ -1,5 +1,4 @@
 // Every fetch spells its absolute path so consoleRoutes.test.ts can check it sits under the cookie's /admin path.
-import { resolveDeploymentMode } from "./deploymentMode.js";
 import { minutesText } from "./homeBalances.js";
 
 export type SweepSession = {
@@ -30,7 +29,28 @@ export type SweepAsset = {
   sweep_enabled: boolean;
   minimum_sweep_amount: string | null;
   retain_amount: string | null;
+  // "set" by a person, "default" by the network.
+  source: "set" | "default" | null;
+  // A person stopped its sweeping: the network's default leaves it alone.
+  declined: boolean;
   updated_at: string;
+};
+
+/** GET /admin/api/sweeps/assets: the network's sweeping, as its page shows it. */
+export type SweepState = {
+  network_id: string;
+  lane_enabled: boolean;
+  auto_sweep: boolean;
+  opens_now: boolean;
+  last_sweep_at: string | null;
+  assets: SweepAsset[];
+};
+
+export type SweepSwitchAnswer = {
+  network_id: string;
+  auto_sweep: boolean;
+  needs_minimum: string[];
+  audit_event_id: string;
 };
 
 export type SweepPolicyAnswer = {
@@ -100,9 +120,7 @@ export async function loadSweepSessions(
   );
 }
 
-export async function loadSweepAssets(
-  networkId: string,
-): Promise<{ network_id: string; lane_enabled: boolean; assets: SweepAsset[] }> {
+export async function loadSweepAssets(networkId: string): Promise<SweepState> {
   return answerOf(
     await fetch(`/admin/api/sweeps/assets?network_id=${encodeURIComponent(networkId)}`, getJSON()),
   );
@@ -127,16 +145,21 @@ export async function loadSweepCases(): Promise<{ cases: SweepCase[]; total: num
   return answerOf(await fetch(`/admin/api/sweeps/cases`, getJSON()));
 }
 
-// Mainnet sweeps but mounts no sweep route, so the console reads no sweep state there.
-export function showsSweepCases(routeMeta: { mode?: unknown } | null | undefined, readsCases: boolean): boolean {
-  return readsCases && resolveDeploymentMode(routeMeta) !== "mainnet";
+// Both modes mount the sweep routes: a case reader reads sweep cases on mainnet too.
+export function showsSweepCases(_routeMeta: { mode?: unknown } | null | undefined, readsCases: boolean): boolean {
+  return readsCases;
 }
 
-/** Where mainnet's sweep policies are set instead; empty off mainnet. */
-export function serverSweepPolicyNote(routeMeta: { mode?: unknown } | null | undefined): string {
-  if (resolveDeploymentMode(routeMeta) !== "mainnet") return "";
-  return "On mainnet, sweep policies are managed on the server with fiatless set-sweep-policy and " +
-    "fiatless remove-sweep-policy, so this page shows no sweeping.";
+/** Nothing to say in either mode since sweeping is the console's on mainnet too; pages drop the note in wave 2. */
+export function serverSweepPolicyNote(_routeMeta: { mode?: unknown } | null | undefined): string {
+  return "";
+}
+
+/** Turns a network's auto sweep off (every policy kept) or on (its defaults written); applies at the next tick. */
+export async function setSweepSwitch(networkId: string, enabled: boolean, reason: string): Promise<SweepSwitchAnswer> {
+  return answerOf(
+    await fetch(`/admin/api/sweeps/networks/${encodeURIComponent(networkId)}`, postJSON({ enabled, reason })),
+  );
 }
 
 const LEG_KINDS: Record<string, string> = { native_transfer: "Transfer", token_transfer: "Token transfer", gas_top_up: "Gas top-up" };

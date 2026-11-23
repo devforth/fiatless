@@ -87,6 +87,8 @@ var databaseRoleAdminReads = append(
 	"lane_item_quarantine",
 	// Migration 150: a held Tron token's one hold row (ids and a time), so the Payouts page says why its payouts wait.
 	"outbound_fee_limit_holds",
+	// Migration 160: each network's auto sweep switch, which the network pages show.
+	"chain_sweep_switches",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

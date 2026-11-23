@@ -115,25 +115,34 @@ type SweepPolicy struct {
 	AuditEventID       uuid.UUID
 }
 
-// Refuses anything the lane would later skip in silence.
+// Refuses anything the lane would later skip in silence. A person's own policy ends their decline of the asset.
 func SetSweepPolicy(
 	ctx context.Context, db *gorm.DB, request SetSweepPolicyRequest, validate SweepPolicyValidator,
 ) (SweepPolicy, error) {
+	policy, _, err := setSweepPolicy(ctx, db, request, validate, false)
+	return policy, err
+}
+
+// A default leaves alone an asset with a policy, one a person declined and a network turned off: false, nothing written.
+func setSweepPolicy(
+	ctx context.Context, db *gorm.DB, request SetSweepPolicyRequest, validate SweepPolicyValidator, byDefault bool,
+) (SweepPolicy, bool, error) {
 	if db == nil || request.ChainAssetID == uuid.Nil || validate == nil {
-		return SweepPolicy{}, errors.New("set sweep policy requires a database and an asset")
+		return SweepPolicy{}, false, errors.New("set sweep policy requires a database and an asset")
 	}
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
 	if operator == "" {
-		return SweepPolicy{}, errors.New("set sweep policy requires an operator and a reason")
+		return SweepPolicy{}, false, errors.New("set sweep policy requires an operator and a reason")
 	}
 	if err := sweepReasonRefusal(reason); err != nil {
-		return SweepPolicy{}, err
+		return SweepPolicy{}, false, err
 	}
 	if !printableText(operator) {
-		return SweepPolicy{}, fmt.Errorf("%w: operator must be 1 to 200 printable characters", ErrInvalidSweepPolicy)
+		return SweepPolicy{}, false, fmt.Errorf("%w: operator must be 1 to 200 printable characters", ErrInvalidSweepPolicy)
 	}
 
 	var result SweepPolicy
+	written := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Locked so a concurrent quarantine cannot leave a policy on an unsweepable asset.
 		var asset struct {
@@ -166,6 +175,20 @@ func SetSweepPolicy(
 		}
 		if asset.State != string(models.ChainAssetStateActive) {
 			return fmt.Errorf("%w: %s is %s", ErrAssetNotActive, request.ChainAssetID, asset.State)
+		}
+		// Under the asset's lock, which every policy write takes: a racing replica finds the policy and stops.
+		if byDefault {
+			var leftAlone bool
+			if err := tx.Raw(`
+				SELECT EXISTS (SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = ?)
+				    OR EXISTS (SELECT 1 FROM chain_sweep_declines WHERE chain_asset_id = ?)
+				    OR EXISTS (SELECT 1 FROM chain_sweep_switches WHERE blockchain_id = ? AND NOT enabled)
+			`, request.ChainAssetID, request.ChainAssetID, asset.BlockchainID).Scan(&leftAlone).Error; err != nil {
+				return fmt.Errorf("check the asset is the default's to write: %w", err)
+			}
+			if leftAlone {
+				return nil
+			}
 		}
 
 		// A token sweep is funded by a native leg; KEY SHARE stops a concurrent removal of the native policy.
@@ -216,22 +239,35 @@ func SetSweepPolicy(
 				return fmt.Errorf("grant the sweep capability: %w", err)
 			}
 		}
-		if err := tx.Exec(`
+		// A default never overwrites: two replicas racing write one row and one audit row.
+		conflict := `ON CONFLICT (chain_asset_id) DO UPDATE
+			   SET minimum_sweep_amount = EXCLUDED.minimum_sweep_amount,
+			       retain_amount = EXCLUDED.retain_amount,
+			       created_by = EXCLUDED.created_by,
+			       change_reason = EXCLUDED.change_reason`
+		actorType := ""
+		if byDefault {
+			conflict, actorType = `ON CONFLICT (chain_asset_id) DO NOTHING`, string(models.AuditActorTypeSystem)
+		}
+		inserted := tx.Exec(`
 			INSERT INTO chain_sweep_policies (
 				chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 				created_by, change_reason
 			) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (chain_asset_id) DO UPDATE
-			   SET minimum_sweep_amount = EXCLUDED.minimum_sweep_amount,
-			       retain_amount = EXCLUDED.retain_amount,
-			       created_by = EXCLUDED.created_by,
-			       change_reason = EXCLUDED.change_reason
-		`, request.ChainAssetID, asset.BlockchainID, minimum, retain,
-			operator, reason).Error; err != nil {
-			return fmt.Errorf("write the sweep policy: %w", err)
+			`+conflict, request.ChainAssetID, asset.BlockchainID, minimum, retain, operator, reason)
+		if inserted.Error != nil {
+			return fmt.Errorf("write the sweep policy: %w", inserted.Error)
+		}
+		if inserted.RowsAffected != 1 {
+			return nil
+		}
+		if err := tx.Exec(`DELETE FROM chain_sweep_declines WHERE chain_asset_id = ?`,
+			request.ChainAssetID).Error; err != nil {
+			return fmt.Errorf("end the asset's decline: %w", err)
 		}
 
 		auditID, err := recordAuditTx(tx, auditEntry{
+			ActorType:  actorType,
 			Operator:   operator,
 			Action:     "chain_asset.sweep_policy",
 			TargetType: "chain_asset",
@@ -254,17 +290,17 @@ func SetSweepPolicy(
 		if err != nil {
 			return err
 		}
-		result = SweepPolicy{
+		result, written = SweepPolicy{
 			ChainAssetID: request.ChainAssetID, BlockchainID: asset.BlockchainID,
 			AssetKey: asset.AssetKey, MinimumSweepAmount: minimum, RetainAmount: retain,
 			AuditEventID: auditID,
-		}
+		}, true
 		return nil
 	})
 	if err != nil {
-		return SweepPolicy{}, err
+		return SweepPolicy{}, false, err
 	}
-	return result, nil
+	return result, written, nil
 }
 
 type RemoveSweepPolicyRequest struct {
@@ -348,6 +384,16 @@ func RemoveSweepPolicy(
 			 WHERE chain_asset_id = ?
 		`, request.ChainAssetID).Error; err != nil {
 			return fmt.Errorf("withdraw the sweep capability: %w", err)
+		}
+		// A person's decision: the network's default never puts the policy back.
+		if err := tx.Exec(`
+			INSERT INTO chain_sweep_declines (chain_asset_id, blockchain_id, declined_by, decline_reason)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT (chain_asset_id) DO UPDATE
+			   SET declined_by = EXCLUDED.declined_by, decline_reason = EXCLUDED.decline_reason,
+			       declined_at = clock_timestamp()
+		`, request.ChainAssetID, policy.BlockchainID, operator, reason).Error; err != nil {
+			return fmt.Errorf("record the decline: %w", err)
 		}
 
 		id, err := recordAuditTx(tx, auditEntry{

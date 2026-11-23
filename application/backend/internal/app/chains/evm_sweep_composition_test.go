@@ -140,7 +140,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 		t.Fatalf("sweepable assets after composition = %d, want the 1 the policy granted",
 			admitted)
 	}
-	if keys := chain.sweepAssetKeys[blockchainID]; len(keys) != 1 || keys[0] != "native" {
+	if keys := chain.sweepAssetKeys[blockchainID](); len(keys) != 1 || keys[0] != "native" {
 		t.Fatalf("the composed lane plans %v, want exactly the entered native policy", keys)
 	}
 
@@ -411,7 +411,7 @@ func TestEVMSweepDisabledComposesNothing(t *testing.T) {
 		t.Fatalf("disabled sweeping must compose cleanly, got %v", err)
 	}
 	if worker != nil {
-		t.Fatal("EVM_SWEEP_ENABLED unset composed a sweep worker")
+		t.Fatal("EVM_SWEEP_ENABLED=false composed a sweep worker")
 	}
 	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 0 {
 		t.Fatalf("disabled sweeping admitted %d assets", admitted)

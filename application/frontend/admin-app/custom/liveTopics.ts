@@ -37,6 +37,7 @@ export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   evm_sweep_sessions: ["sweeps"],
   bitcoin_sweep_runs: ["sweeps"],
   chain_sweep_policies: ["sweeps"],
+  chain_sweep_switches: ["sweeps"],
   chain_asset_states: ["sweeps"],
   market_rate_observations: ["prices"],
   market_rate_provider_polls: ["prices"],

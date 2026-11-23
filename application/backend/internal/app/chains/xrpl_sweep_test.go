@@ -33,14 +33,15 @@ func xrplSweepTestConfig() evmsweep.XRPLSweepTaskConfig {
 	return evmsweep.XRPLSweepTaskConfig{Enabled: true, FeeDrops: 20, PollInterval: 30 * time.Second}
 }
 
-func TestXRPLConsolidationIsOffByDefault(t *testing.T) {
+// Switched off (on when unset, config.ReadSettings), the lane composes nothing.
+func TestXRPLConsolidationSwitchedOffComposesNothing(t *testing.T) {
 	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
 	worker, err := bare.buildSweepWorker(uuid.New(), nil)
 	if err != nil {
 		t.Fatalf("an unconfigured XRPL chain refused to compose: %v", err)
 	}
 	if worker != nil {
-		t.Fatal("XRPL composed a consolidation worker with XRPL_SWEEP_ENABLED unset")
+		t.Fatal("XRPL composed a consolidation worker with XRPL_SWEEP_ENABLED=false")
 	}
 }
 
@@ -170,7 +171,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	if _, err := chain.buildSweepWorker(networkID, history); err != nil {
 		t.Fatalf("a lane with no policy left must still compose: %v", err)
 	}
-	if keys := chain.sweepAssetKeys; len(keys) != 0 {
+	if keys := chain.sweepAssetKeys(); len(keys) != 0 {
 		t.Fatalf("a quarantined asset is still advertised for sweeping: %v", keys)
 	}
 }
@@ -290,16 +291,19 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	if chain.bundle.HistoryTask() == nil || chain.ActivationHook() == nil {
 		t.Fatal("Provision composed a consolidation lane with no wallet-history lane")
 	}
-	// The switch alone opens nothing: only an operator's sweep policy does.
-	var sweepable int64
+	// The switch alone opens nothing: a policy does, here the network's default for XRP, written as the system.
+	var sweepable, defaults int64
 	if err := db.Raw(`
-		SELECT count(*) FROM chain_asset_states
-		 WHERE blockchain_id = ? AND sweep_enabled
-	`, networkID).Scan(&sweepable).Error; err != nil {
+		SELECT (SELECT count(*) FROM chain_asset_states WHERE blockchain_id = ? AND sweep_enabled),
+		       (SELECT count(*) FROM chain_sweep_policies AS policy
+		          JOIN chain_assets AS asset ON asset.id = policy.chain_asset_id
+		         WHERE policy.blockchain_id = ? AND asset.standard = 'native'
+		           AND policy.created_by = 'system:auto-sweep' AND policy.minimum_sweep_amount = 20)
+	`, networkID, networkID).Row().Scan(&sweepable, &defaults); err != nil {
 		t.Fatalf("read the provisioned asset state: %v", err)
 	}
-	if sweepable != 0 {
-		t.Fatalf("provisioning made %d XRPL assets sweepable from XRPL_SWEEP_ENABLED", sweepable)
+	if sweepable != 1 || defaults != 1 {
+		t.Fatalf("%d XRPL assets sweepable, %d by XRP's default; want XRP alone, by its default", sweepable, defaults)
 	}
 
 	scheduled := map[string]bool{}

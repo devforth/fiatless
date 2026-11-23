@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
 	"fiatless/internal/config"
 	"fiatless/internal/routes"
@@ -36,8 +38,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 43 {
-		t.Fatalf("policy count = %d, want 43", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 44 {
+		t.Fatalf("policy count = %d, want 44", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -92,9 +94,6 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/blockchains"},
 		{http.MethodPost, "/api/v1/coins"},
 		{http.MethodGet, "/api/v1/transactions/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/bitcoin-flow"},
-		{http.MethodPost, "/api/v1/sweeps/sessions"},
-		{http.MethodPost, "/api/v1/sweeps/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"},
-		{http.MethodGet, "/api/v1/sweeps/cases"},
 		{http.MethodGet, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/tokens/describe?contract=x"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/enable"},
@@ -106,6 +105,21 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		router.ServeHTTP(response, request)
 		if response.Code != http.StatusNotFound {
 			t.Errorf("%s %s status = %d, want 404", legacy.method, legacy.path, response.Code)
+		}
+	}
+
+	// The owner's call: a person controls sweeping on mainnet too, under admin:sweep only.
+	for _, pattern := range []string{
+		"POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps/sessions", "GET /api/v1/sweeps/assets",
+		"POST /api/v1/sweeps/assets/{chain_asset_id}", "POST /api/v1/sweeps/networks/{network_id}",
+		"GET /api/v1/sweeps/cases",
+	} {
+		if !slices.Contains(router.Patterns, pattern) {
+			t.Errorf("the mainnet router does not mount %s", pattern)
+		}
+		method, path, _ := strings.Cut(pattern, " ")
+		if scopes, _ := requiredScopes(method, path); len(scopes) != 1 || scopes[0] != apiauth.ScopeAdminSweep {
+			t.Errorf("%s requires %v, want admin:sweep alone", pattern, scopes)
 		}
 	}
 }

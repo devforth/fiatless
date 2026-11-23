@@ -22,6 +22,7 @@ import (
 	"fiatless/internal/app"
 	"fiatless/internal/config"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
 
@@ -47,7 +48,7 @@ type openAPIDocument struct {
 	} `yaml:"components"`
 }
 
-// Walks the mainnet router, which mounts exactly the documented contract, so no allowlist is needed.
+// Walks the mainnet router, which mounts exactly the documented contract and the operator's sweep control.
 func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 	runtime := mainnetRuntimeOperations(t)
 	documented := openAPIOperations(t)
@@ -70,7 +71,8 @@ func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 	}
 }
 
-// Parity alone would accept a sweep route added on both sides; this says which side is right.
+// Parity alone would accept a sweep route added on both sides; this says which side is right. The operator's sweep
+// control is mounted in both modes and stays out of the merchant contract.
 func TestOpenAPIKeepsMerchantSweepControlOutOfV1(t *testing.T) {
 	for key := range openAPIOperations(t) {
 		if strings.Contains(strings.ToLower(key), "sweep") {
@@ -78,31 +80,44 @@ func TestOpenAPIKeepsMerchantSweepControlOutOfV1(t *testing.T) {
 				openAPIPath, key)
 		}
 	}
-	for key := range mainnetRuntimeOperations(t) {
-		if strings.Contains(strings.ToLower(key), "sweep") {
-			t.Errorf("the mainnet router mounts merchant sweep control at %s; it is deferred from v1", key)
+	operator := 0
+	for _, pattern := range mainnetRouter(t).Patterns {
+		method, path, _ := strings.Cut(pattern, " ")
+		if !strings.Contains(strings.ToLower(path), "sweep") {
+			continue
 		}
+		operator++
+		if scopes, _ := requiredScopes(method, path); joinScopes(scopes) != string(apiauth.ScopeAdminSweep) {
+			t.Errorf("the mainnet router mounts sweep control at %s under %v; only admin:sweep may reach it",
+				pattern, scopes)
+		}
+	}
+	if operator == 0 {
+		t.Error("the mainnet router mounts no operator sweep control; the walk above proved nothing")
 	}
 }
 
-func mainnetRuntimeOperations(t *testing.T) map[string]string {
+func mainnetRouter(t *testing.T) *routes.Router {
 	t.Helper()
 	digest := sha256.Sum256([]byte("openapi-parity-secret"))
 	keysJSON := fmt.Sprintf(
 		`[{"id":"parity","sha256":"%s","scopes":["ledger:read"]}]`,
 		hex.EncodeToString(digest[:]))
-	a := &app.App{
+	return newRouter(&app.App{
 		Config: &config.Config{
 			Mode:    config.ModeMainnet,
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
-	}
-	router := newRouter(a, publicapi.NewHandler(nil, config.WebhookConfig{}))
+	}, publicapi.NewHandler(nil, config.WebhookConfig{}))
+}
 
+// The merchant contract the mainnet router mounts: its routes but the operator's sweep control.
+func mainnetRuntimeOperations(t *testing.T) map[string]string {
+	t.Helper()
 	operations := make(map[string]string)
-	for _, pattern := range router.Patterns {
+	for _, pattern := range mainnetRouter(t).Patterns {
 		method, path, _ := strings.Cut(pattern, " ")
-		if !strings.HasPrefix(path, "/api/v1") {
+		if !strings.HasPrefix(path, "/api/v1") || strings.HasPrefix(path, "/api/v1/sweeps/") {
 			continue
 		}
 		scopes, ok := requiredScopes(method, path)

@@ -90,7 +90,7 @@ func TestXRPLIssuedSweepStaysFalseWithAComposedLane(t *testing.T) {
 			"(worker=%v), so the issued assertions below would prove nothing",
 			chain.sweepWorker != nil)
 	}
-	if len(native.SweepAssetKeys) == 0 {
+	if len(native.SweepAssetKeys()) == 0 {
 		t.Fatal("the native sweep capability names no policy asset key")
 	}
 
@@ -101,10 +101,13 @@ func TestXRPLIssuedSweepStaysFalseWithAComposedLane(t *testing.T) {
 			"so the balances would accumulate in deposit accounts while the merchant " +
 			"was told they were swept.")
 	}
-	for _, key := range issued.SweepAssetKeys {
+	if issued.SweepAssetKeys != nil && len(issued.SweepAssetKeys()) > 0 {
+		t.Errorf("the issued capability names sweep asset keys %v; XRPL sweeping consolidates XRP only",
+			issued.SweepAssetKeys())
+	}
+	for _, key := range native.SweepAssetKeys() {
 		if key != "native" {
-			t.Errorf("the issued capability names sweep asset key %q; XRPL sweeping "+
-				"consolidates XRP only", key)
+			t.Errorf("the XRPL sweep capability names asset key %q; XRPL sweeping consolidates XRP only", key)
 		}
 	}
 }
@@ -131,16 +134,27 @@ func provisionedXRPLChainWithNativePolicy(
 	return provisionedXRPLChain(t, db, nodeURL, overrides)
 }
 
+// A person removed the native's policy on an earlier run: its default stays unwritten and nothing sweeps.
 func TestAComposedLaneWithNoPolicyYetStillStarts(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
+	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_sweep_declines (chain_asset_id, blockchain_id, declined_by, decline_reason)
+		SELECT id, blockchain_id, 'operator:test', 'stop sweeping XRP' FROM chain_assets
+		 WHERE blockchain_id = ? AND standard = 'native'`, networkID)
 	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t),
 		map[string]string{"XRPL_SWEEP_ENABLED": "true"})
 	if chain.sweepWorker == nil {
 		t.Fatal("XRPL_SWEEP_ENABLED=true composed no lane, so this proves nothing")
 	}
+	var policies int64
+	if err := db.Raw(`SELECT count(*) FROM chain_sweep_policies WHERE blockchain_id = ?`, networkID).
+		Scan(&policies).Error; err != nil || policies != 0 {
+		t.Fatalf("the lane wrote %d policies over a person's removal (%v)", policies, err)
+	}
 
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 	store, err := repositories.NewSQLExternalAPIStore(
 		db, []uuid.UUID{networkID}, nil, chain.PublicAssetCapabilities())
 	if err != nil {

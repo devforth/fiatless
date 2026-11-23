@@ -53,6 +53,8 @@ type Worker struct {
 	mempoolFrom map[uuid.UUID]*MempoolPosition
 	// The node's estimate was above the ceiling at the last read: logged once each way.
 	overTheFeeLimit atomic.Bool
+	// The network's auto sweep at the last scheduled open.
+	sweepOff atomic.Bool
 }
 
 var ErrInvalidWorker = errors.New("invalid Bitcoin outbound worker")

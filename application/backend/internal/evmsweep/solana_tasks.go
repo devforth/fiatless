@@ -7,6 +7,7 @@ import (
 )
 
 type SolanaSweepTaskConfig struct {
+	// On when unset on testnet: config.ReadSettings; mainnet refuses the lane.
 	Enabled bool `env:"SOLANA_SWEEP_ENABLED, default=false"`
 
 	LamportsPerSignature int64 `env:"SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE, default=5000"`

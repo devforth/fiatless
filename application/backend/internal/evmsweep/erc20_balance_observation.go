@@ -219,7 +219,7 @@ func (s *Store) prepareERC20Observation(
 		}
 		return erc20ObservationClaim{}, err
 	}
-	if err := s.lockSweepPolicy(tx, session, !reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.current(), !reserved); err != nil {
 		return erc20ObservationClaim{}, err
 	}
 	reference, block, err := lockNativeObservationReference(tx, session)
@@ -278,7 +278,7 @@ func (s *Store) persistERC20Observation(
 	if !sameNativeObservationSession(session, claim.Session) {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationStale
 	}
-	if err := s.lockSweepPolicy(tx, session, !claim.Reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.current(), !claim.Reserved); err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
 	currentReference, currentBlock, err := lockNativeObservationReference(tx, session)

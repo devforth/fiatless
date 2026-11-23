@@ -216,7 +216,7 @@ func (s *Store) prepareNativeObservation(
 	if err != nil {
 		return nativeObservationClaim{}, err
 	}
-	if err := s.lockSweepPolicy(tx, session, !reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.current(), !reserved); err != nil {
 		return nativeObservationClaim{}, err
 	}
 	reference, block, err := lockNativeObservationReference(tx, session)
@@ -258,7 +258,7 @@ func (s *Store) persistNativeObservation(
 	if !sameNativeObservationSession(session, claim.Session) {
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationStale
 	}
-	if err := s.lockSweepPolicy(tx, session, !claim.Reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.current(), !claim.Reserved); err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
 	}
 	currentReference, currentReferenceBlock, err := lockNativeObservationReference(tx, session)

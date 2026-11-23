@@ -354,6 +354,16 @@ func liveTables(f *liveFixture) []liveTable {
 				f.assetID, f.blockchainID, minimum)
 		}}
 	}
+	autoSweep := func(enabled bool) liveWrite {
+		return liveWrite{fmt.Sprintf("an operator turns the network's auto sweep to %t", enabled), runtime,
+			func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+				INSERT INTO chain_sweep_switches (blockchain_id, enabled, changed_by, change_reason)
+				VALUES (?, ?, 'operator:live-test', 'console live test')
+				ON CONFLICT (blockchain_id) DO UPDATE
+				   SET enabled = EXCLUDED.enabled, updated_at = clock_timestamp()`, f.blockchainID, enabled)
+			}}
+	}
 	observe := func(price string) liveWrite {
 		return liveWrite{"the collector records a price of " + price, runtime, func(t *testing.T, tx *gorm.DB) {
 			write(t, tx, 1, `
@@ -632,6 +642,10 @@ func liveTables(f *liveFixture) []liveTable {
 					write(t, tx, 1, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, f.assetID)
 				}},
 			},
+		},
+		{
+			table:   "chain_sweep_switches",
+			changes: []liveWrite{autoSweep(false), autoSweep(true)},
 		},
 		{
 			table: "evm_sweep_sessions",

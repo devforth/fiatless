@@ -113,6 +113,20 @@ func (s *Store) OpenSweep(
 	return runID, nil
 }
 
+// No row reads as on.
+func (s *Store) AutoSweepOff(ctx context.Context, networkID uuid.UUID) (bool, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return false, ErrInvalidStore
+	}
+	var off bool
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT EXISTS (SELECT 1 FROM chain_sweep_switches WHERE blockchain_id = ? AND NOT enabled)`, networkID).
+		Scan(&off).Error; err != nil {
+		return false, fmt.Errorf("read the network's auto sweep: %w", err)
+	}
+	return off, nil
+}
+
 func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
 	var found []int
 	if err := tx.Raw(`

@@ -473,7 +473,7 @@ func (s *Store) prepareNativePlan(
 	if err != nil {
 		return nativePlanClaim{}, nil, err
 	}
-	policy, digest, err := s.policies.resolve(
+	policy, digest, err := s.policies.current().resolve(
 		profile.Namespace, authority.Reference,
 		authority.AssetKey, authority.Standard, authority.Decimals,
 	)

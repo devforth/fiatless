@@ -92,7 +92,9 @@ type tronChain struct {
 	solidity *treasuryreaders.TronSolidity
 	tronscan *tronscan.Client
 
-	sweepAssetKeys []string
+	sweepAssetKeys func() []string
+	// Why the sweep lane was left out, named on /readyz; empty when it composed or is off.
+	sweepSkipped string
 
 	assetRevision int64
 
@@ -300,23 +302,25 @@ func (c *tronChain) buildSweepWorker(
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron sweeping requires an initialized node client")
 	}
-	entered, err := tronSweepPolicyChain.loadBoundSweepPolicies(
-		c.deps.DB, networkID, sweepNetworkBinding{Reference: reference})
-	if err != nil {
-		return nil, err
-	}
-	policies, _, err := resolveTronSweepPolicies(c.cfg.Sweep, entered)
-	if err != nil {
+	if _, err := resolveTronSweepPolicies(c.cfg.Sweep); err != nil {
 		return nil, fmt.Errorf("resolve Tron sweep configuration: %w", err)
 	}
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Tron"); err != nil {
 		return nil, err
 	}
-	c.sweepAssetKeys = policies.AssetKeys(evmsweep.TronProfile.Namespace, reference)
-	// The bundle parameter, not c.bundle: Provision assigns that only after this returns.
+	// The bundle parameter, not c.bundle: Provision assigns that only after this returns. On when unset, the lane is
+	// left out and named on /readyz rather than taking the chain's deposits down with it.
 	if err := tronSweepHistoryGate(bundle.ActivationHook(), c.historyGap); err != nil {
+		c.sweepSkipped = err.Error()
+		applog.L().Error("Tron sweep lane skipped", "reason", c.sweepSkipped)
+		return nil, nil
+	}
+	policies, err := tronSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
+		[]evmsweep.PolicyNetwork{tronSweepPolicyChain.network(networkID, 0, reference)})
+	if err != nil {
 		return nil, err
 	}
+	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
 	config := c.cfg.Sweep
 
 	node, err := evmsweep.NewTronSweepNode(c.grpcClient)
@@ -695,6 +699,13 @@ func (c *tronChain) checkNodeFlags(ctx context.Context) error {
 	return nil
 }
 
+func (c *tronChain) SkippedSweeps() []string {
+	if c.sweepSkipped == "" {
+		return nil
+	}
+	return []string{"network tron:" + c.canonicalReference() + ": " + c.sweepSkipped}
+}
+
 func (c *tronChain) CoverageGaps() []string {
 	if c.historyGap == "" {
 		return c.nodeGaps
@@ -756,6 +767,7 @@ var (
 	_ ActivationHookProvider        = (*tronChain)(nil)
 	_ PublicAssetCapabilityProvider = (*tronChain)(nil)
 	_ SweepSessionOpenerProvider    = (*tronChain)(nil)
+	_ SweepSkipReporter             = (*tronChain)(nil)
 	_ TokenDescriberProvider        = (*tronChain)(nil)
 	_ tokenReaderOpener             = (*tronChain)(nil)
 	_ CoverageGapReporter           = (*tronChain)(nil)

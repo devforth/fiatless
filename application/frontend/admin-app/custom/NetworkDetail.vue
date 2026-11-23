@@ -8,7 +8,9 @@
       <div>
         <PageHeader :title="networkLabel(network)">
           <template #actions>
-            <SweepNow v-if="sweep?.lane_enabled" :record="network" :admin-user="user" :symbols="symbols" @opened="sweeps?.reload()" />
+            <!-- A Dialog's trigger is w-full: the span keeps Sweep now and Auto sweep on one line. -->
+            <span v-if="sweep?.opens_now" class="inline-flex"><SweepNow :record="network" :admin-user="user" :symbols="symbols" @opened="sweeps?.reload()" /></span>
+            <AutoSweep :network-id="id" :admin-user="user" :state="sweep" @changed="refresh('sweep')" />
           </template>
         </PageHeader>
         <p v-if="state || headline.length" class="-mt-2 flex flex-wrap items-center gap-2 text-sm text-consoleTextDim">
@@ -119,6 +121,7 @@ import RecentTransactions from "./RecentTransactions.vue";
 import AssetsPanel from "./AssetsPanel.vue";
 import SweepPanel from "./SweepPanel.vue";
 import SweepNow from "./SweepNow.vue";
+import AutoSweep from "./AutoSweep.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
 import InfoTip from "./InfoTip.vue";
@@ -136,7 +139,7 @@ import { blockchainExplorer } from "./blockchainExplorer";
 import { runtimeCatalog } from "./catalogData";
 import { TONES } from "./consoleTone";
 import { chainPosition, explorerAddressUrl, fundingNote, networkHeadline, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
-import { answerOf, loadSweepAssets, serverSweepPolicyNote, type SweepAsset } from "./sweeps";
+import { answerOf, loadSweepAssets, serverSweepPolicyNote, type SweepState } from "./sweeps";
 
 type Row = Record<string, any>;
 type Treasury = { wallet_id: string | null; address: string | null; explorer_url: string | null; chain_code: string | null };
@@ -152,7 +155,7 @@ onMounted(() => setPageTitle("Network"));
 watch(network, (loaded) => setPageTitle(loaded ? networkLabel(loaded) : "Network"));
 const status = ref<Status | null>(null);
 const rule = ref<ConfirmationRule | null>(null);
-const sweep = ref<{ lane_enabled: boolean; assets: SweepAsset[] } | null>(null);
+const sweep = ref<SweepState | null>(null);
 const treasury = ref<Treasury | null>(null);
 const custody = ref<TreasuryNetwork | null>(null);
 const modeMeta = computed(() => runtimeModeMeta(core.config));

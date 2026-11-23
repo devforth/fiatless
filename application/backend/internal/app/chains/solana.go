@@ -62,7 +62,7 @@ type solanaChain struct {
 	// The custody reader's own client; the deposit reconciliation reads through it too.
 	reads *solana_rpc.Client
 
-	sweepAssetKeys []string
+	sweepAssetKeys func() []string
 
 	assetRevision int64
 }
@@ -153,19 +153,18 @@ func (c *solanaChain) buildSweepWorker(
 	if c.manager == nil {
 		return nil, errors.New("Solana consolidation requires an initialized wallet manager")
 	}
-	entered, err := solanaSweepPolicyChain.loadBoundSweepPolicies(
-		c.deps.DB, networkID, sweepNetworkBinding{Reference: reference})
-	if err != nil {
-		return nil, err
-	}
-	policies, _, err := resolveSolanaSweepPolicies(c.cfg.Sweep, entered)
-	if err != nil {
+	if _, err := resolveSolanaSweepPolicies(c.cfg.Sweep); err != nil {
 		return nil, fmt.Errorf("resolve Solana consolidation configuration: %w", err)
 	}
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Solana"); err != nil {
 		return nil, err
 	}
-	c.sweepAssetKeys = policies.AssetKeys(evmsweep.SolanaProfile.Namespace, reference)
+	policies, err := solanaSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
+		[]evmsweep.PolicyNetwork{solanaSweepPolicyChain.network(networkID, 0, reference)})
+	if err != nil {
+		return nil, err
+	}
+	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
 	if history == nil {
 		return nil, errors.New(
 			"Solana consolidation requires the wallet-history lane: every deposit " +
@@ -512,12 +511,9 @@ const (
 	solanaSweepSignerKeyVersion          = "solana-address-v1"
 )
 
-func resolveSolanaSweepPolicies(
-	config evmsweep.SolanaSweepTaskConfig,
-	policies []evmsweep.AssetPolicy,
-) (evmsweep.PolicySet, bool, error) {
+func resolveSolanaSweepPolicies(config evmsweep.SolanaSweepTaskConfig) (bool, error) {
 	return resolveSweepPolicies(
-		solanaSweepPolicyChain, config.Enabled, config.PollInterval, policies,
+		solanaSweepPolicyChain, config.Enabled, config.PollInterval,
 		func() error {
 			// Validated here as well as in NewSolanaPlanningNetwork so the failure names the setting.
 			if config.LamportsPerSignature <= 0 {

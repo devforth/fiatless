@@ -50,7 +50,7 @@ var (
 
 type ExecutionStore struct {
 	db       *gorm.DB
-	policies PolicySet
+	policies policySource
 	// Exactly one is set: a lease on the wrong family's Prepare path finds nil and refuses.
 	resolver       SourceSignerResolver
 	tronResolver   TronSourceSignerResolver
@@ -72,11 +72,11 @@ func (ExecutionStore) MarshalJSON() ([]byte, error) {
 
 func NewExecutionStore(
 	db *gorm.DB,
-	policies PolicySet,
+	policies policySource,
 	resolver SourceSignerResolver,
 ) (*ExecutionStore, error) {
-	if db == nil {
-		return nil, errors.New("EVM sweep execution store requires a database")
+	if db == nil || policies == nil {
+		return nil, errors.New("EVM sweep execution store requires a database and policies")
 	}
 	if nilInterface(resolver) {
 		return nil, errors.New("EVM sweep execution store requires a source signer resolver")
@@ -86,11 +86,11 @@ func NewExecutionStore(
 
 func NewTronExecutionStore(
 	db *gorm.DB,
-	policies PolicySet,
+	policies policySource,
 	resolver TronSourceSignerResolver,
 ) (*ExecutionStore, error) {
-	if db == nil {
-		return nil, errors.New("Tron sweep execution store requires a database")
+	if db == nil || policies == nil {
+		return nil, errors.New("Tron sweep execution store requires a database and policies")
 	}
 	if nilInterface(resolver) {
 		return nil, errors.New("Tron sweep execution store requires a source signer resolver")
@@ -100,11 +100,11 @@ func NewTronExecutionStore(
 
 func NewSolanaExecutionStore(
 	db *gorm.DB,
-	policies PolicySet,
+	policies policySource,
 	resolver SolanaSourceSignerResolver,
 ) (*ExecutionStore, error) {
-	if db == nil {
-		return nil, errors.New("Solana sweep execution store requires a database")
+	if db == nil || policies == nil {
+		return nil, errors.New("Solana sweep execution store requires a database and policies")
 	}
 	if nilInterface(resolver) {
 		return nil, errors.New("Solana sweep execution store requires a source signer resolver")
@@ -114,11 +114,11 @@ func NewSolanaExecutionStore(
 
 func NewXRPLExecutionStore(
 	db *gorm.DB,
-	policies PolicySet,
+	policies policySource,
 	resolver XRPLSourceSignerResolver,
 ) (*ExecutionStore, error) {
-	if db == nil {
-		return nil, errors.New("XRPL sweep execution store requires a database")
+	if db == nil || policies == nil {
+		return nil, errors.New("XRPL sweep execution store requires a database and policies")
 	}
 	if nilInterface(resolver) {
 		return nil, errors.New("XRPL sweep execution store requires a source signer resolver")

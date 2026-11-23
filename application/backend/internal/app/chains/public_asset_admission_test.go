@@ -565,7 +565,7 @@ func requirePublishedSweepMatchesPolicy(
 			continue
 		}
 		found = true
-		expected = capability.SweepEnabled && slices.Contains(capability.SweepAssetKeys, "native")
+		expected = capability.SweepEnabled && slices.Contains(capability.SweepAssetKeys(), "native")
 	}
 	if !found {
 		t.Fatalf("the composed module publishes no native capability for %s", networkID)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -142,9 +143,24 @@ type PublicAssetCapabilityProvider interface {
 	PublicAssetCapabilities() []repositories.RuntimeAssetCapability
 }
 
-// The lane's own scheduled tick; "sweep now" calls it too, so no session skips the tick's gates.
+// A person's Sweep now on one network: the lane's own tick and gates, past the network's auto sweep switch.
 type SweepSessionOpener interface {
-	QueueSessions(context.Context) error
+	QueueSessionsNow(context.Context, uuid.UUID) error
+}
+
+// A lane that keeps its native minimum in its own setting, not a policy row (Bitcoin's), in the asset's units.
+type SweepMinimumProvider interface {
+	SweepMinimums() map[uuid.UUID]string
+}
+
+func CollectSweepMinimums(enabled []Chain) map[uuid.UUID]string {
+	minimums := make(map[uuid.UUID]string)
+	for _, chain := range enabled {
+		if provider, ok := chain.(SweepMinimumProvider); ok {
+			maps.Copy(minimums, provider.SweepMinimums())
+		}
+	}
+	return minimums
 }
 
 // Return nil when the lane is off: the console reads absence as "lane disabled".

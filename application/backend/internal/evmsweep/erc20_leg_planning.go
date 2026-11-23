@@ -363,7 +363,7 @@ func (s *Store) prepareERC20Plan(
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
 	}
-	policy, digest, err := s.policies.resolve(
+	policy, digest, err := s.policies.current().resolve(
 		profile.Namespace, authority.Reference,
 		authority.AssetKey, authority.Standard, authority.Decimals,
 	)

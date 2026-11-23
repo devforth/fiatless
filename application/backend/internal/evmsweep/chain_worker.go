@@ -81,16 +81,32 @@ func newChainSweepWorker(
 	}, nil
 }
 
-// Complete first: one open session per asset, so an uncompleted session blocks new wallets forever.
 func (w *chainSweepWorker) QueueSessions(ctx context.Context) error {
+	return w.queueSessions(ctx, false)
+}
+
+// A person's Sweep now: the tick's own gates, past the network's auto sweep switch.
+func (w *chainSweepWorker) QueueSessionsNow(ctx context.Context, networkID uuid.UUID) error {
+	if w == nil || networkID != w.blockchainID {
+		return ErrInvalidSweepWorker
+	}
+	return w.queueSessions(ctx, true)
+}
+
+// The lane's policies are read first; complete next: one open session per asset, so an uncompleted session blocks
+// new wallets forever.
+func (w *chainSweepWorker) queueSessions(ctx context.Context, manual bool) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
+	}
+	if err := refreshPolicies(ctx, w.store.policies); err != nil {
+		return err
 	}
 	if _, err := w.store.CompleteFinishedSessions(ctx, w.networkIDs); err != nil {
 		return err
 	}
 	candidates, err := sweepSessionCandidates(
-		ctx, w.store.db, w.networkIDs, w.lane.Standards(), w.store.balanceSkipQuietPeriod,
+		ctx, w.store.db, w.networkIDs, w.lane.Standards(), w.store.balanceSkipQuietPeriod, manual,
 	)
 	if err != nil {
 		return err

@@ -101,7 +101,7 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 			return ErrExecutionLeaseLost
 		}
 		authority, err := lockPreparationAuthority(
-			tx, s.policies, lease, session, preIdentity, signedAlready,
+			tx, s.policies.current(), lease, session, preIdentity, signedAlready,
 		)
 		if err != nil {
 			return err

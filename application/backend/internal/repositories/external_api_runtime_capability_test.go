@@ -406,7 +406,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
 			AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
 			SweepEnabled:   true,
-			SweepAssetKeys: []string{policedKey},
+			SweepAssetKeys: func() []string { return []string{policedKey} },
 		}},
 	)
 	if err != nil {

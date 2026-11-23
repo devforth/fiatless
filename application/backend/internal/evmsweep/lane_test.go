@@ -181,7 +181,7 @@ func TestSweepLaneSelectorsParseAgainstTheLiveSchema(t *testing.T) {
 	networks := []uuid.UUID{uuid.New()}
 
 	candidates, err := sweepSessionCandidates(
-		t.Context(), db, networks, evmSweepStandards, balanceSkipQuietPeriod)
+		t.Context(), db, networks, evmSweepStandards, balanceSkipQuietPeriod, false)
 	if err != nil {
 		t.Fatalf("the session-candidate query does not run: %v", err)
 	}

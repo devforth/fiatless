@@ -77,7 +77,14 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// And deciding what one payment left at many customer addresses.
 	publicapi.NewPaymentArrivalsHandler(appDatabase(a)).Register(router)
 
-	// Operator doors mutate configuration or move treasury money: testnet only.
+	// So is controlling sweeping: its policies, a network's auto sweep, Sweep now.
+	openers := make(map[uuid.UUID]sweep_routes.SessionOpener)
+	for networkID, opener := range chains.CollectSweepSessionOpeners(a.Chains) {
+		openers[networkID] = opener
+	}
+	sweep_routes.NewHandler(appDatabase(a), openers, chains.CollectSweepMinimums(a.Chains)).Register(router)
+
+	// Operator doors that mutate configuration: testnet only.
 	if a.Config.Mode != config.ModeMainnet {
 		transaction_routes.NewHandler(appDatabase(a), chains.CollectBitcoinTransactionReaders(a.Chains)).Register(router)
 		blockchain_routes.NewHandler(
@@ -86,11 +93,6 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 			config.DynamicEVMAdmissionTimeout,
 		).Register(router)
 		coin_routes.NewHandler(a.Repositories).Register(router)
-		openers := make(map[uuid.UUID]sweep_routes.SessionOpener)
-		for networkID, opener := range chains.CollectSweepSessionOpeners(a.Chains) {
-			openers[networkID] = opener
-		}
-		sweep_routes.NewHandler(appDatabase(a), openers).Register(router)
 		assetHandler := asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains))
 		assetHandler.SetLiveRevisions(chains.CollectLiveRevisions(a.Chains))
 		assetHandler.Register(router)

@@ -337,8 +337,8 @@ func requireSweptTokens(t *testing.T, admin *gorm.DB, application *app.App, netw
 				continue
 			}
 			for _, key := range keys {
-				if !slices.Contains(capability.SweepAssetKeys, key) {
-					t.Fatalf("network %s sweeps %v, not %s", network, capability.SweepAssetKeys, key)
+				if !slices.Contains(capability.SweepAssetKeys(), key) {
+					t.Fatalf("network %s sweeps %v, not %s", network, capability.SweepAssetKeys(), key)
 				}
 			}
 		}

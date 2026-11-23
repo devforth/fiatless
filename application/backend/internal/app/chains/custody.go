@@ -146,12 +146,10 @@ func refuseUnpolicedSweepAssets(db *gorm.DB, blockchainID uuid.UUID, chain strin
 	var unpoliced []struct {
 		ID       uuid.UUID `gorm:"column:id"`
 		AssetKey string    `gorm:"column:asset_key"`
-		Mainnet  bool      `gorm:"column:mainnet"`
 	}
 	if err := db.Raw(`
-		SELECT asset.id, asset.asset_key, blockchain.network = 'MAINNET' AS mainnet
+		SELECT asset.id, asset.asset_key
 		  FROM chain_assets AS asset
-		  JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id
 		  JOIN chain_asset_states AS asset_state
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.blockchain_id = asset.blockchain_id
@@ -173,17 +171,14 @@ func refuseUnpolicedSweepAssets(db *gorm.DB, blockchainID uuid.UUID, chain strin
 		return nil
 	}
 	asset := unpoliced[0]
-	// Mainnet mounts no console door; remove-sweep-policy needs a policy to remove.
-	door := "Set a sweep policy for it, which gives the capability its threshold, then recreate the api"
-	if !asset.Mainnet {
-		door = "Enter a sweep policy for it from the operator console or with the command below, which gives the " +
-			"capability its threshold, then recreate the api"
-	}
+	// remove-sweep-policy needs a policy to remove; both modes mount the console's door.
 	return fmt.Errorf(
 		"asset %q (chain asset %s) on %s carries the sweep capability but has no sweep policy, so the "+
-			"planner can never select it while the merchant API advertises consolidation for it. %s:\n"+
+			"planner can never select it while the merchant API advertises consolidation for it. Enter a sweep "+
+			"policy for it from the operator console or with the command below, which gives the capability its "+
+			"threshold, then recreate the api:\n"+
 			"  fiatless set-sweep-policy -asset %s -minimum <amount> -retain 0 -operator <name> -reason <why>\n"+
 			"To stop sweeping it instead, remove that policy afterwards:\n"+
 			"  fiatless remove-sweep-policy -asset %s -operator <name> -reason <why>",
-		asset.AssetKey, asset.ID, chain, door, asset.ID, asset.ID)
+		asset.AssetKey, asset.ID, chain, asset.ID, asset.ID)
 }

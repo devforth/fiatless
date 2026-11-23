@@ -81,6 +81,8 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"ETHERSCAN_API_KEY":               "",
 			"EVM_OUTBOUND_ENABLED":            "true",
 			"EVM_OUTBOUND_POLICIES_JSON":      "[" + validEVMOutboundPolicyJSON(1) + "]",
+			// On when unset (config.ReadSettings): turned off by hand.
+			"EVM_SWEEP_ENABLED": "false",
 
 			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
 		}, config.ModeMainnet)
@@ -167,7 +169,7 @@ func requireMainnetMoneyLanes(
 	for _, capability := range chain.(PublicAssetCapabilityProvider).PublicAssetCapabilities() {
 		if capability.Standard == models.AssetStandardNative {
 			advertised[capability.NetworkID] = capability.WithdrawalEnabled && capability.SweepEnabled &&
-				slices.Contains(capability.SweepAssetKeys, "native")
+				slices.Contains(capability.SweepAssetKeys(), "native")
 		}
 	}
 	for _, networkID := range networks {

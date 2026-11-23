@@ -7,6 +7,7 @@ import (
 )
 
 type XRPLSweepTaskConfig struct {
+	// On when unset on testnet: config.ReadSettings; mainnet refuses the lane.
 	Enabled bool `env:"XRPL_SWEEP_ENABLED, default=false"`
 
 	// Above the 10-drop reference fee: the open-ledger cost escalates under load.

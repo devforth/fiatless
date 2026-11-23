@@ -171,12 +171,6 @@ func (s *ExecutionStore) ClaimPreparation(
 		leaseDuration > maxExecutionLeaseDuration {
 		return nil, errors.New("invalid EVM sweep preparation claim")
 	}
-	policyKeys := s.policies.keyTuples()
-	// No policy yet: nothing this replica may prepare.
-	if len(policyKeys) == 0 {
-		return nil, ErrNoPreparation
-	}
-
 	var lease PreparationLease
 	var poisoned *preparationCandidateLocator
 	refusedAlone := false
@@ -184,13 +178,11 @@ func (s *ExecutionStore) ClaimPreparation(
 		// Under the head's locks a race's loser no longer finds it first; a head that refuses on its own still does.
 		defer func() {
 			if errors.Is(err, ErrNoPreparation) && poisoned != nil {
-				head, found, findErr := findPreparationCandidate(tx, allowed, policyKeys)
+				head, found, findErr := findPreparationCandidate(tx, allowed)
 				refusedAlone = findErr == nil && found && head.ItemID == poisoned.ItemID
 			}
 		}()
-		locator, found, err := findPreparationCandidate(
-			tx, allowed, policyKeys,
-		)
+		locator, found, err := findPreparationCandidate(tx, allowed)
 		if err != nil || !found {
 			if err != nil {
 				return err
@@ -214,7 +206,7 @@ func (s *ExecutionStore) ClaimPreparation(
 		if err != nil {
 			return err
 		}
-		if _, err := lockExecutionAuthority(tx, s.policies, session); err != nil {
+		if _, err := lockExecutionAuthority(tx, s.policies.current(), session); err != nil {
 			return err
 		}
 		evidence, err := lockPreparationPlan(tx, session, item)
@@ -332,7 +324,6 @@ func (s *ExecutionStore) preparationHeldByTheScanner(ctx context.Context, networ
 func findPreparationCandidate(
 	tx *gorm.DB,
 	networkIDs []uuid.UUID,
-	policyKeys [][]any,
 ) (preparationCandidateLocator, bool, error) {
 	var locator preparationCandidateLocator
 	result := tx.Raw(`
@@ -347,9 +338,8 @@ func findPreparationCandidate(
 		  JOIN evm_sweep_fee_reservations AS reservation
 		    ON reservation.evm_sweep_item_id = item.id
 		 CROSS JOIN db_time
+		 -- By network, never by policy: a plan reserved before its policy changed or went still finishes.
 		 WHERE session.blockchain_id IN ?
-		   -- The asset's policy, not the session's digest: a plan reserved before a policy change still finishes.
-		   AND (runtime.namespace, runtime.reference, asset.asset_key) IN ?
 		   AND session.status = 'planned'
 		   AND item.status = 'reserved'
 		   AND reservation.status = 'active'
@@ -460,7 +450,7 @@ func findPreparationCandidate(
 		       reservation.created_at,
 		       item.id
 		 LIMIT 1
-	`, networkIDs, policyKeys).Scan(&locator)
+	`, networkIDs).Scan(&locator)
 	if result.Error != nil {
 		return preparationCandidateLocator{}, false,
 			fmt.Errorf("select EVM sweep preparation candidate: %w", result.Error)
@@ -534,7 +524,7 @@ func lockExecutionAuthority(
 	session reservationSessionRow,
 ) (AssetPolicy, error) {
 	planning := session.planningSession()
-	authority, profile, err := lockPlanningAuthority(tx, planning)
+	authority, profile, err := lockSweepAuthority(tx, planning, false)
 	if err != nil {
 		return AssetPolicy{}, err
 	}
@@ -546,8 +536,8 @@ func lockExecutionAuthority(
 		authority.Decimals,
 	)
 	if err != nil {
-		// This replica cannot resolve the policy at all: retryable elsewhere.
-		return AssetPolicy{}, ErrPolicyUnavailable
+		// Removed since: the family's own limits stand in for the policy's, which are the same.
+		policy = familyFreshness(profile.Namespace)
 	}
 	// No digest check: the amounts were fixed at reservation; only the freshness limits are read from it.
 	if err := lockPlanningCheckpoint(tx, planning); err != nil {

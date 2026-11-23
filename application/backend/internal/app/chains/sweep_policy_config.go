@@ -3,7 +3,6 @@ package chains
 import (
 	"time"
 
-	"fiatless/internal/applog"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/tasks"
 )
@@ -35,35 +34,23 @@ var (
 	}
 )
 
+// The lane's switch and schedule; its policies are read live (livePolicies).
 func resolveSweepPolicies(
 	chain sweepPolicyChain,
 	enabled bool,
 	pollInterval time.Duration,
-	policies []evmsweep.AssetPolicy,
 	feeCheck func() error,
-) (evmsweep.PolicySet, bool, error) {
+) (bool, error) {
 	if !enabled {
-		// Another replica may own the sweep worker; policies with this switch off are fine.
-		set, err := evmsweep.NewPolicySet(nil)
-		return set, false, err
+		return false, nil
 	}
 	if feeCheck != nil {
 		if err := feeCheck(); err != nil {
-			return evmsweep.PolicySet{}, false, err
+			return false, err
 		}
 	}
 	if err := tasks.ValidatePollInterval(chain.env+"_POLL_INTERVAL", pollInterval); err != nil {
-		return evmsweep.PolicySet{}, false, err
+		return false, err
 	}
-	if len(policies) == 0 {
-		applog.L().Warn(
-			"sweeping is on and no asset has a sweep policy, so nothing will be "+
-				"consolidated; set one with fiatless set-sweep-policy, the native asset's first, then restart",
-			"chain", chain.label)
-	}
-	set, err := evmsweep.NewPolicySet(policies)
-	if err != nil {
-		return evmsweep.PolicySet{}, false, err
-	}
-	return set, true, nil
+	return true, nil
 }

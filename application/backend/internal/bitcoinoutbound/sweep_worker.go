@@ -15,6 +15,7 @@ import (
 )
 
 type SweepSettings struct {
+	// On when unset on testnet: config.ReadSettings; mainnet refuses the lane.
 	Enabled bool `env:"BITCOIN_SWEEP_ENABLED, default=false"`
 
 	MinimumSweepSat int64 `env:"BITCOIN_SWEEP_MINIMUM_SAT, default=100000"`
@@ -80,9 +81,26 @@ func (w *Worker) SweepTaskNames(
 	return names
 }
 
+// The scheduled open: nothing while a person has the network's auto sweep off.
 func (w *Worker) OpenSweep(
 	ctx context.Context, network SweepNetwork, settings SweepSettings,
 ) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidWorker
+	}
+	off, err := w.store.AutoSweepOff(ctx, network.BlockchainID)
+	if err != nil {
+		return err
+	}
+	w.sweepOff.Store(off)
+	if off {
+		return nil
+	}
+	return w.OpenSweepNow(ctx, network)
+}
+
+// A person's Sweep now: one run per network in flight (uq_bitcoin_sweep_runs_in_flight), the scheduled open's or this.
+func (w *Worker) OpenSweepNow(ctx context.Context, network SweepNetwork) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
@@ -93,6 +111,9 @@ func (w *Worker) OpenSweep(
 	}
 	return err
 }
+
+// As the last scheduled open read it.
+func (w *Worker) AutoSweepOff() bool { return w != nil && w.sweepOff.Load() }
 
 // A refused or unanswered send leaves the run `signing` with its coins held; it is re-driven once the lease lapses.
 func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {

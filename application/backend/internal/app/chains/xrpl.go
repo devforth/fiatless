@@ -60,7 +60,7 @@ type xrplChain struct {
 	reads       *xrploutbound.NodeRPC
 	sweepWorker *evmsweep.XRPLSweepWorker
 
-	sweepAssetKeys []string
+	sweepAssetKeys func() []string
 
 	assetRevision int64
 }
@@ -244,19 +244,18 @@ func (c *xrplChain) buildSweepWorker(
 		return nil, errors.New(
 			"XRPL consolidation requires an initialized chain: set XRPL_WALLET_MNEMONIC")
 	}
-	entered, err := xrplSweepPolicyChain.loadBoundSweepPolicies(
-		c.deps.DB, networkID, sweepNetworkBinding{Reference: reference})
-	if err != nil {
-		return nil, err
-	}
-	policies, _, err := resolveXRPLSweepPolicies(c.cfg.Sweep, entered)
-	if err != nil {
+	if _, err := resolveXRPLSweepPolicies(c.cfg.Sweep); err != nil {
 		return nil, fmt.Errorf("resolve XRPL consolidation configuration: %w", err)
 	}
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "XRPL"); err != nil {
 		return nil, err
 	}
-	c.sweepAssetKeys = policies.AssetKeys(evmsweep.XRPLProfile.Namespace, reference)
+	policies, err := xrplSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
+		[]evmsweep.PolicyNetwork{xrplSweepPolicyChain.network(networkID, 0, reference)})
+	if err != nil {
+		return nil, err
+	}
+	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
 	if history == nil {
 		return nil, errors.New(
 			"XRPL consolidation requires the wallet-history lane: every deposit " +
@@ -533,12 +532,9 @@ const (
 )
 
 // RetainAmount is kept on top of the ledger reserve, which is read per account (it moves with owner_count).
-func resolveXRPLSweepPolicies(
-	config evmsweep.XRPLSweepTaskConfig,
-	policies []evmsweep.AssetPolicy,
-) (evmsweep.PolicySet, bool, error) {
+func resolveXRPLSweepPolicies(config evmsweep.XRPLSweepTaskConfig) (bool, error) {
 	return resolveSweepPolicies(
-		xrplSweepPolicyChain, config.Enabled, config.PollInterval, policies,
+		xrplSweepPolicyChain, config.Enabled, config.PollInterval,
 		func() error {
 			// Validated here as well as in NewXRPLPlanningNetwork so the failure names the setting.
 			if config.FeeDrops <= 0 {

@@ -185,7 +185,7 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 			DepositEnabled:    true,
 			WithdrawalEnabled: true,
 			SweepEnabled:      true,
-			SweepAssetKeys:    strings.Split(asset.AssetKeys, ","),
+			SweepAssetKeys:    func() []string { return strings.Split(asset.AssetKeys, ",") },
 			// As the EVM composition sets it: its claim waits at the newest activated revision.
 			ClaimsAtNewestRevision: testEVMNetwork(t, db, asset.NetworkID),
 		})

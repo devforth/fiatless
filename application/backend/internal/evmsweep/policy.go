@@ -144,6 +144,15 @@ func (p AssetPolicy) validate() error {
 	return nil
 }
 
+// What a lane binds every policy of its family with; in-flight work whose policy a person removed reads it here.
+func familyFreshness(namespace string) AssetPolicy {
+	gaps := map[string]int64{
+		TronProfile.Namespace: TronReferenceMaxBlockGap, SolanaProfile.Namespace: SolanaReferenceMaxBlockGap,
+		XRPLProfile.Namespace: XRPLReferenceMaxBlockGap,
+	}
+	return AssetPolicy{Namespace: namespace, ReferenceMaxBlockGap: gaps[namespace]}.normalized()
+}
+
 func canonicalPolicyAmount(raw string) (ledger.ExactAmount, error) {
 	amount, err := ledger.ParseExactAmount(raw)
 	if err != nil || amount.String() != raw {

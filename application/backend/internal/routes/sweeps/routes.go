@@ -1,4 +1,4 @@
-// Package sweeps is the testnet-only operator control of the sweep lanes; "open now" runs the lane's own tick.
+// Package sweeps is the operator control of the sweep lanes, in both modes; "open now" runs the lane's own tick.
 package sweeps
 
 import (
@@ -21,18 +21,21 @@ import (
 	"gorm.io/gorm"
 )
 
+// Past the network's auto sweep switch: a person asked.
 type SessionOpener interface {
-	QueueSessions(context.Context) error
+	QueueSessionsNow(context.Context, uuid.UUID) error
 }
 
-// A network absent from openers has no lane; a session opened for it would never be planned.
+// A network absent from openers has no lane; a session opened for it would never be planned. minimums: a lane's
+// native minimum kept in its own setting instead of a policy row.
 type Handler struct {
-	db      *gorm.DB
-	openers map[uuid.UUID]SessionOpener
+	db       *gorm.DB
+	openers  map[uuid.UUID]SessionOpener
+	minimums map[uuid.UUID]string
 }
 
-func NewHandler(db *gorm.DB, openers map[uuid.UUID]SessionOpener) *Handler {
-	return &Handler{db: db, openers: openers}
+func NewHandler(db *gorm.DB, openers map[uuid.UUID]SessionOpener, minimums map[uuid.UUID]string) *Handler {
+	return &Handler{db: db, openers: openers, minimums: minimums}
 }
 
 func (h *Handler) Register(router *routes.Router) {
@@ -40,6 +43,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/sweeps/sessions", apperr.Wrap(h.ListSessions))
 	router.Handle("GET /api/v1/sweeps/assets", apperr.Wrap(h.ListAssets))
 	router.Handle("POST /api/v1/sweeps/assets/{chain_asset_id}", apperr.Wrap(h.SetAssetPolicy))
+	router.Handle("POST /api/v1/sweeps/networks/{network_id}", apperr.Wrap(h.SetNetworkSwitch))
 	router.Handle("GET /api/v1/sweeps/cases", apperr.Wrap(h.ListCases))
 }
 
@@ -131,13 +135,20 @@ type Asset struct {
 	SweepEnabled       bool      `gorm:"column:sweep_enabled" json:"sweep_enabled"`
 	MinimumSweepAmount *string   `gorm:"column:minimum_sweep_amount" json:"minimum_sweep_amount"`
 	RetainAmount       *string   `gorm:"column:retain_amount" json:"retain_amount"`
-	UpdatedAt          time.Time `gorm:"column:updated_at" json:"updated_at"`
+	// "set" by a person, "default" by the network, null with no minimum.
+	Source *string `gorm:"column:source" json:"source"`
+	// A person stopped its sweeping: the network's default leaves it alone.
+	Declined  bool      `gorm:"column:declined" json:"declined"`
+	UpdatedAt time.Time `gorm:"column:updated_at" json:"updated_at"`
 }
 
 type assetsResponse struct {
-	NetworkID   uuid.UUID `json:"network_id"`
-	LaneEnabled bool      `json:"lane_enabled"`
-	Assets      []Asset   `json:"assets"`
+	NetworkID   uuid.UUID  `json:"network_id"`
+	LaneEnabled bool       `json:"lane_enabled"`
+	AutoSweep   bool       `json:"auto_sweep"`
+	OpensNow    bool       `json:"opens_now"`
+	LastSweepAt *time.Time `json:"last_sweep_at"`
+	Assets      []Asset    `json:"assets"`
 }
 
 type openSessionRequest struct {
@@ -171,6 +182,18 @@ const (
 	reasonNoSweepPolicy     = "no_sweep_policy"
 )
 
+type setNetworkSwitchRequest struct {
+	Enabled *bool  `json:"enabled"`
+	Reason  string `json:"reason"`
+}
+
+type networkSwitchResponse struct {
+	NetworkID    uuid.UUID   `json:"network_id"`
+	AutoSweep    bool        `json:"auto_sweep"`
+	NeedsMinimum []uuid.UUID `json:"needs_minimum"`
+	AuditEventID uuid.UUID   `json:"audit_event_id"`
+}
+
 func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
 	var payload *openSessionRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
@@ -188,7 +211,7 @@ func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
 			"no consolidation lane for this network is enabled in this process; "+
 				"a session opened here would never be planned")
 	}
-	if err := opener.QueueSessions(r.Context()); err != nil {
+	if err := opener.QueueSessionsNow(r.Context(), payload.NetworkID); err != nil {
 		return apperr.E(apperr.Internal, "could not run the sweep session tick", err)
 	}
 	open, err := h.sessions(r.Context(), payload.NetworkID, true)
@@ -237,7 +260,11 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 		SELECT asset.id, asset.asset_key, asset.standard, coin.symbol, coin.name,
 		       state.state, state.sweep_enabled, state.updated_at,
 		       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
-		       policy.retain_amount::text AS retain_amount
+		       policy.retain_amount::text AS retain_amount,
+		       CASE WHEN policy.created_by = ? THEN 'default' WHEN policy.created_by IS NOT NULL THEN 'set' END
+		           AS source,
+		       EXISTS (SELECT 1 FROM chain_sweep_declines AS decline WHERE decline.chain_asset_id = asset.id)
+		           AS declined
 		  FROM chain_assets AS asset
 		  JOIN coins AS coin ON coin.id = asset.coin_id
 		  JOIN chain_asset_states AS state
@@ -246,17 +273,88 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 		  LEFT JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = asset.id
 		 WHERE asset.blockchain_id = ?
 		 ORDER BY (asset.standard <> 'native'), coin.symbol, asset.asset_key
-	`, networkID).Scan(&assets)
+	`, ops.AutoSweepOperator, networkID).Scan(&assets)
 	if result.Error != nil {
 		return apperr.E(apperr.Internal, "could not list the network's assets", result.Error)
 	}
+	// A lane that keeps its own native minimum shows it where a policy would be.
+	if minimum, kept := h.minimums[networkID]; kept {
+		for index := range assets {
+			if assets[index].Standard == "native" && assets[index].MinimumSweepAmount == nil {
+				retain, source := "0", "default"
+				assets[index].MinimumSweepAmount, assets[index].RetainAmount = &minimum, &retain
+				assets[index].Source = &source
+			}
+		}
+	}
+	// The newest settled item, by idx_evm_sweep_items_settled, or confirmed run: a network runs one at a time.
+	var state struct {
+		AutoSweep   bool       `gorm:"column:auto_sweep"`
+		LastSweepAt *time.Time `gorm:"column:last_sweep_at"`
+	}
+	if err := h.db.WithContext(r.Context()).Raw(`
+		SELECT NOT EXISTS (
+		           SELECT 1 FROM chain_sweep_switches WHERE blockchain_id = ? AND NOT enabled) AS auto_sweep,
+		       GREATEST(
+		           (SELECT item.updated_at FROM evm_sweep_items AS item
+		             WHERE item.blockchain_id = ? AND item.status = 'settled'
+		             ORDER BY item.updated_at DESC LIMIT 1),
+		           (SELECT run.updated_at FROM bitcoin_sweep_runs AS run
+		             WHERE run.blockchain_id = ? AND run.status = 'confirmed'
+		             ORDER BY run.updated_at DESC LIMIT 1)) AS last_sweep_at
+	`, networkID, networkID, networkID).Scan(&state).Error; err != nil {
+		return apperr.E(apperr.Internal, "could not read the network's sweeping", err)
+	}
 	_, laneEnabled := h.openers[networkID]
 	return utils.RespondWithJSON(w, http.StatusOK, assetsResponse{
-		NetworkID: networkID, LaneEnabled: laneEnabled, Assets: assets,
+		NetworkID: networkID, LaneEnabled: laneEnabled, AutoSweep: state.AutoSweep, OpensNow: laneEnabled,
+		LastSweepAt: state.LastSweepAt, Assets: assets,
 	})
 }
 
-// The lane applies a new policy at its next start and a removal at its next tick.
+// Off keeps every policy and stops only new sessions; on writes the network's defaults. Both apply at the next tick.
+func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error {
+	networkID, err := uuid.Parse(r.PathValue("network_id"))
+	if err != nil || networkID == uuid.Nil {
+		return apperr.E(apperr.Invalid, "invalid network id", err)
+	}
+	var payload *setNetworkSwitchRequest
+	if err := routes.DecodeJSON(r, &payload); err != nil {
+		return err
+	}
+	if payload == nil || payload.Enabled == nil {
+		return apperr.E(apperr.Invalid, "enabled is required", nil)
+	}
+	principal, ok := apiauth.PrincipalFromContext(r.Context())
+	if !ok {
+		return apperr.E(apperr.Unauthorized, "unauthorized", nil)
+	}
+	if h == nil || h.db == nil {
+		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
+	}
+	switched, err := ops.SetSweepSwitch(r.Context(), h.db, ops.SetSweepSwitchRequest{
+		NetworkID: networkID, Enabled: *payload.Enabled,
+		Operator: "operator:" + principal.KeyID(), Reason: payload.Reason,
+	}, evmsweep.DefaultSweepPolicy, evmsweep.ValidateEnteredPolicy)
+	switch {
+	case errors.Is(err, ops.ErrSweepNetworkNotFound):
+		return apperr.E(apperr.NotFound, "network not found", err)
+	case errors.Is(err, ops.ErrInvalidSweepPolicy):
+		return apperr.E(apperr.Invalid, err.Error(), nil)
+	case err != nil:
+		return apperr.E(apperr.Internal, "could not switch the network's auto sweep", err)
+	}
+	needs := switched.NeedsMinimum
+	if needs == nil {
+		needs = []uuid.UUID{}
+	}
+	return utils.RespondWithJSON(w, http.StatusOK, networkSwitchResponse{
+		NetworkID: networkID, AutoSweep: switched.Enabled, NeedsMinimum: needs,
+		AuditEventID: switched.AuditEventID,
+	})
+}
+
+// A set, changed or removed policy applies at the lane's next tick.
 func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	chainAssetID, err := uuid.Parse(r.PathValue("chain_asset_id"))
 	if err != nil {
@@ -365,9 +463,11 @@ func (h *Handler) requireNetwork(ctx context.Context, networkID uuid.UUID) error
 }
 
 // openOnly: every session the lane still plans or drains; a following one drains beside an earlier one of its asset.
+// A consolidation run is one session of one item, the transaction gathering the network's deposit coins.
 func (h *Handler) sessions(ctx context.Context, networkID uuid.UUID, openOnly bool) ([]Session, error) {
 	sessions := make([]Session, 0)
 	result := h.db.WithContext(ctx).Raw(`
+		SELECT * FROM ((
 		SELECT session.id, session.blockchain_id, session.chain_asset_id,
 		       asset.asset_key, asset.standard, session.status, session.failure_code,
 		       session.created_by, session.created_at, session.completed_at,
@@ -387,7 +487,22 @@ func (h *Handler) sessions(ctx context.Context, networkID uuid.UUID, openOnly bo
 		 GROUP BY session.id, asset.asset_key, asset.standard
 		 ORDER BY session.created_at DESC, session.id DESC
 		 LIMIT 50
-	`, networkID, openOnly).Scan(&sessions)
+		) UNION ALL (
+		SELECT run.id, run.blockchain_id, run.chain_asset_id, asset.asset_key, asset.standard, run.status,
+		       run.failure_code, run.created_by, run.created_at,
+		       CASE WHEN run.status IN ('confirmed', 'failed') THEN run.updated_at END,
+		       1, (run.status = 'queued')::int, (run.status IN ('signing', 'broadcast'))::int,
+		       (run.status = 'confirmed')::int, (run.status = 'failed')::int
+		  FROM bitcoin_sweep_runs AS run
+		  JOIN chain_assets AS asset ON asset.id = run.chain_asset_id
+		 WHERE run.blockchain_id = ?
+		   AND (NOT ? OR run.status IN ('queued', 'signing', 'broadcast'))
+		 ORDER BY run.created_at DESC, run.id DESC
+		 LIMIT 50
+		)) AS listed
+		 ORDER BY listed.created_at DESC, listed.id DESC
+		 LIMIT 50
+	`, networkID, openOnly, networkID, openOnly).Scan(&sessions)
 	if result.Error != nil {
 		return nil, apperr.E(apperr.Internal, "could not list sweep sessions", result.Error)
 	}
@@ -433,8 +548,8 @@ func (h *Handler) diagnose(ctx context.Context, networkID uuid.UUID) (string, st
 				"a balance is only trusted once its history is complete", nil
 	default:
 		return reasonPolicyNotReady, fmt.Sprintf(
-			"the lane refused to open a session for network %s: its checkpoint is stale or "+
-				"halted, its signer or runtime identity is not activated, or the lane's "+
+			"the lane opened nothing for network %s: no deposit address holds coins to gather yet, its "+
+				"checkpoint is stale or halted, its signer or runtime identity is not activated, or the lane's "+
 				"policy does not name the asset; check chain_sync_checkpoints", networkID), nil
 	}
 }

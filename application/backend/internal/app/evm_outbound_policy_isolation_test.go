@@ -77,8 +77,9 @@ func TestABrokenOutboundPolicyLeavesTheOtherEVMNetworkPayingOut(t *testing.T) {
 			live = append(live, "canonical-evm-live-"+evmNetworkID(chainID).String())
 		}
 		requireScheduled(t, application, live, "-withdrawal-")
+		// Bitcoin's lane, on by default on testnet, needs no EVM fee policy.
 		for _, job := range application.Scheduler.Jobs() {
-			if strings.Contains(job.Name(), "sweep") {
+			if strings.HasPrefix(job.Name(), "canonical-evm-sweep-") {
 				t.Fatalf("job %s sweeps without a fee policy", job.Name())
 			}
 		}

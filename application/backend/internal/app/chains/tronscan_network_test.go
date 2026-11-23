@@ -72,3 +72,29 @@ func TestATronscanOfAnotherNetworkLeavesTronHistoryOutByName(t *testing.T) {
 		})
 	}
 }
+
+// On by default, the sweep lane must not take Tron's deposits down with it: left out, and named on /readyz.
+func TestATronSweepLaneWithoutItsHistoryIsLeftOutByNameAndTronStillComposes(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"number":0,"hash":"` + tronMainnetGenesis + `"}]}`))
+	}))
+	t.Cleanup(index.Close)
+	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference), map[string]string{
+		"TRONSCAN_BASE_URL": index.URL + "/path-secret", "TRON_SWEEP_ENABLED": "true",
+	})
+	if err != nil {
+		t.Fatalf("a sweep lane without its history took Tron down: %v", err)
+	}
+	t.Cleanup(func() { _ = chain.Close() })
+	skips := strings.Join(chain.SkippedSweeps(), "; ")
+	if chain.sweepWorker != nil || chain.bundle == nil || !strings.Contains(skips,
+		"network tron:"+tronruntime.NileReference+": TRON_SWEEP_ENABLED=true but Tron wallet history is not composed") {
+		t.Fatalf("sweep worker=%v bundle=%v skips %q, want the deposits composed and the lane named",
+			chain.sweepWorker != nil, chain.bundle != nil, skips)
+	}
+	if strings.Contains(skips, "path-secret") || strings.Contains(skips, "127.0.0.1") {
+		t.Fatalf("the skip quotes the setting's value: %q", skips)
+	}
+}

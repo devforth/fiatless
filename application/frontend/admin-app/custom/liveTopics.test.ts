@@ -40,6 +40,8 @@ test("a topic path round-trips, and anything else is not a live topic", () => {
 
 test("an unknown table, or an inherited property name, moves nothing", () => {
   assert.deepEqual(topicsForTable("withdrawals"), ["payouts", "balances"]);
+  // A network's auto sweep moves its page like its policies do.
+  assert.deepEqual(topicsForTable("chain_sweep_switches"), ["sweeps"]);
   assert.deepEqual(topicsForTable("admin_users"), []);
   assert.deepEqual(topicsForTable("constructor"), []);
   assert.deepEqual(topicsForTable("toString"), []);

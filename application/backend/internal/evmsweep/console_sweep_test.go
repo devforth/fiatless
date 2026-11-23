@@ -40,7 +40,7 @@ func newConsoleSweepHarness(t *testing.T, laneEnabled bool) *consoleSweepHarness
 		openers[fixture.NetworkID] = fixture.Worker
 	}
 	router := routes.NewRouter()
-	sweeps.NewHandler(fixture.DB, openers).Register(router)
+	sweeps.NewHandler(fixture.DB, openers, nil).Register(router)
 	return &consoleSweepHarness{ConsoleSweepFixture: fixture, router: router}
 }
 

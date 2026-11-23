@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit } from "./sweeps.js";
+import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit, sweepSwitchAudit } from "./sweeps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
 import { serverSweepPolicyNote, showsSweepCases, sweepCaseLine } from "../custom/sweeps.js";
@@ -99,7 +99,7 @@ async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>, mode = "t
   }
 }
 
-test("the sweep routes are exactly five, all under the console prefix", () => {
+test("the sweep routes are exactly six, all under the console prefix", () => {
   const { routes } = harness();
   assert.deepEqual(
     [...routes.keys()].sort(),
@@ -108,6 +108,7 @@ test("the sweep routes are exactly five, all under the console prefix", () => {
       `GET ${CONSOLE_API_BASE}/sweeps/cases`,
       `GET ${CONSOLE_API_BASE}/sweeps/sessions`,
       `POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`,
+      `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId`,
       `POST ${CONSOLE_API_BASE}/sweeps/sessions`,
     ].sort(),
   );
@@ -256,27 +257,93 @@ test("a sweep policy's reason must pass the backend's reason rule before anythin
   assert.deepEqual(h.order, ["audit", "proxy", "audit", "proxy"]);
 });
 
-test("on mainnet, whose backend mounts no sweep route, each one refuses before an audit row or a call, naming the terminal's commands", async () => {
+// The owner's call: a person controls sweeping on mainnet too. Each route reads or writes as on testnet.
+test("on mainnet every sweep route reads and writes sweeping, a write's audit row first", async () => {
   const h = harness();
-  for (const [route, req] of [
-    [`GET ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, query: { network_id: NETWORK } }],
-    [`GET ${CONSOLE_API_BASE}/sweeps/assets`, { adminUser: operator, query: { network_id: NETWORK } }],
-    [`GET ${CONSOLE_API_BASE}/sweeps/cases`, { adminUser: session("operator", ["outbound_reconciliation_cases:list"]), query: {} }],
-    [`POST ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, body: { network_id: NETWORK } }],
+  for (const [route, req, write] of [
+    [`GET ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, query: { network_id: NETWORK } }, false],
+    [`GET ${CONSOLE_API_BASE}/sweeps/assets`, { adminUser: operator, query: { network_id: NETWORK } }, false],
+    [`POST ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, body: { network_id: NETWORK } }, true],
     [`POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`, {
       adminUser: operator, params: { chainAssetId: ASSET },
       body: { sweep_enabled: true, minimum_sweep_amount: "10", retain_amount: "0", reason: "consolidate above 10" },
-    }],
+    }, true],
+    [`POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId`, {
+      adminUser: operator, params: { networkId: NETWORK }, body: { enabled: false, reason: "fee spike" },
+    }, true],
   ] as const) {
+    h.order.length = 0;
     const { captured, res } = response();
     await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res), "mainnet");
-    assert.equal(captured.status, 403, route);
-    assert.deepEqual(captured.body, {
-      error: "On mainnet, sweep policies are set on the server with fiatless set-sweep-policy and " +
-        "fiatless remove-sweep-policy, and sweeping runs on its own.",
-    }, route);
+    assert.equal(captured.status, 200, route);
+    assert.deepEqual(h.order, write ? ["audit", "proxy"] : ["proxy"], route);
   }
-  assert.deepEqual(h.order, [], "a mainnet sweep route wrote an audit row or called the backend");
+  const listed = async () => new Response(JSON.stringify({ cases: [], total: 0 }), {
+    status: 200, headers: { "content-type": "application/json" },
+  });
+  const cases = response();
+  await withProxy(listed as never, () => h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps/cases`)!(
+    { adminUser: session("operator", ["outbound_reconciliation_cases:list"]), query: {} }, cases.res), "mainnet");
+  assert.deepEqual(cases.captured.body, { cases: [], total: 0 });
+});
+
+const SWITCH = `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId`;
+
+async function pressSwitch(h: ReturnType<typeof harness>, adminUser: unknown, params: unknown, body: unknown) {
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () => h.routes.get(SWITCH)!({ adminUser, params, body }, res));
+  return captured;
+}
+
+test("the auto sweep switch is audited with its verdict and reason, then forwarded to that network", async () => {
+  const h = harness();
+  const answered = await pressSwitch(h, operator, { networkId: NETWORK }, { enabled: false, reason: "  fee spike  " });
+  assert.equal(answered.status, 200);
+  assert.deepEqual(h.order, ["audit", "proxy"], "the audit row must land before the proxy call");
+  assert.equal(h.rows.length, 1);
+  assert.equal(h.rows[0].action, "admin_console.sweeps.switch");
+  assert.equal(h.rows[0].actor_id, "ops@example.com");
+  assert.equal(h.rows[0].target_type, "blockchain");
+  assert.equal(h.rows[0].target_id, NETWORK);
+  assert.deepEqual(h.rows[0].after_state, { auto_sweep: false, reason: "fee spike" });
+  assert.ok(h.fetched[0].url.endsWith(`/api/v1/sweeps/networks/${NETWORK}`), h.fetched[0].url);
+  assert.equal(h.fetched[0].method, "POST");
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { enabled: false, reason: "fee spike" });
+});
+
+test("only custom:sweeps.run turns auto sweep; a reader is refused before anything is recorded or sent", async () => {
+  const h = harness();
+  const refused = await pressSwitch(h, observer, { networkId: NETWORK }, { enabled: false, reason: "fee spike" });
+  assert.equal(refused.status, 403);
+  assert.deepEqual(refused.body, { error: `Your role does not hold ${SWEEPS_RUN}` });
+  assert.deepEqual(h.order, []);
+});
+
+test("a switch the audit trail cannot record is not attempted", async () => {
+  const h = harness({ ok: false, error: "audit_events is full" });
+  const answered = await pressSwitch(h, operator, { networkId: NETWORK }, { enabled: true, reason: "fees are back" });
+  assert.deepEqual(h.order, ["audit"], "the proxy ran after the audit was refused");
+  assert.equal(answered.status, 503);
+  assert.match(String((answered.body as { error: string }).error), /^This change could not be recorded/);
+});
+
+test("a switch with a stray field, no verdict, a bad reason or a bad network reaches neither the trail nor the backend", async () => {
+  const h = harness();
+  for (const [params, body] of [
+    [{ networkId: NETWORK }, { enabled: false, reason: "x", network_id: NETWORK }],
+    [{ networkId: NETWORK }, { enabled: false, Enabled: true, reason: "x" }],
+    [{ networkId: NETWORK }, { enabled: "false", reason: "x" }],
+    [{ networkId: NETWORK }, { reason: "which way" }],
+    [{ networkId: NETWORK }, { enabled: false, reason: "pay \u202Eout" }],
+    [{ networkId: NETWORK }, { enabled: false, reason: "x".repeat(201) }],
+    [{ networkId: NETWORK }, { enabled: false }],
+    [{ networkId: NETWORK }, ["enabled"]],
+    [{ networkId: "../assets" }, { enabled: false, reason: "x" }],
+  ] as const) {
+    const refused = await pressSwitch(h, operator, params, body);
+    assert.equal(refused.status, 400, JSON.stringify([params, body]));
+  }
+  assert.deepEqual(h.order, [], "a refused switch was recorded or sent");
 });
 
 test("the reads forward the network id and need only blockchains:show", async () => {
@@ -316,6 +383,11 @@ test("the audit builders name the target and never the service key", () => {
   assert.equal(policy.targetType, "chain_asset");
   assert.deepEqual(policy.after, { sweep_enabled: false, minimum_sweep_amount: null, retain_amount: null, reason: "fee spike" });
   assert.equal(sweepPolicyAudit(operator as never, ASSET, { sweep_enabled: false }).after.reason, null);
+
+  const turned = sweepSwitchAudit(operator as never, NETWORK, { enabled: true, reason: "fees are back" });
+  assert.equal(buildConsoleAuditRow(turned as never).action, "admin_console.sweeps.switch");
+  assert.deepEqual(turned.after, { auto_sweep: true, reason: "fees are back" });
+  assert.deepEqual(turned.metadata.submitted_fields, ["enabled", "reason"]);
 });
 
 const CASE_READER = session("observer", ["outbound_reconciliation_cases:list"]);
@@ -375,21 +447,15 @@ test("a backend that cannot list the cases is a state, not rows", async () => {
   }
 });
 
-test("the page reads sweep cases off mainnet only, and only for a case reader", () => {
-  assert.equal(showsSweepCases({ mode: "testnet" }, true), true);
-  assert.equal(showsSweepCases({}, true), true, "an unset mode reads as testnet, as everywhere in the console");
-  assert.equal(showsSweepCases({ mode: "mainnet" }, true), false);
-  assert.equal(showsSweepCases({ mode: " MAINNET " }, true), false);
-  assert.equal(showsSweepCases({ mode: "testnet" }, false), false);
+test("the page reads sweep cases in both modes, and only for a case reader", () => {
+  for (const meta of [{ mode: "testnet" }, {}, { mode: "mainnet" }, { mode: " MAINNET " }]) {
+    assert.equal(showsSweepCases(meta, true), true, JSON.stringify(meta));
+    assert.equal(showsSweepCases(meta, false), false, JSON.stringify(meta));
+  }
 });
 
-test("mainnet names the terminal's sweep-policy commands; the Networks list reads no sweep route in any mode", () => {
-  const note = serverSweepPolicyNote({ mode: "mainnet" });
-  assert.match(note, /fiatless set-sweep-policy/);
-  assert.match(note, /fiatless remove-sweep-policy/);
-  assert.equal(serverSweepPolicyNote({ mode: " MAINNET " }), note);
-  // Testnet reads its sweeping as before, as does a mode the console cannot read.
-  for (const meta of [{ mode: "testnet" }, {}, null, undefined, { mode: "main" }]) {
+test("both modes read sweeping: the server-side note is empty everywhere; the Networks list reads no sweep route", () => {
+  for (const meta of [{ mode: "mainnet" }, { mode: " MAINNET " }, { mode: "testnet" }, {}, null, undefined, { mode: "main" }]) {
     assert.equal(serverSweepPolicyNote(meta), "", JSON.stringify(meta));
   }
   // The owner dropped the Sweeping column: sweeping shows on the network page, so the list never asks.
@@ -398,19 +464,27 @@ test("mainnet names the terminal's sweep-policy commands; the Networks list read
   assert.doesNotMatch(page, /loadSweep|sweeps\/|Sweeping|sweepingLabel/);
 });
 
-test("mainnet's network page reads no sweep route and shows the same note where its sweeping was", () => {
+test("the network page reads sweeping in both modes and puts Sweep now and Auto sweep in its header", () => {
   const page = readFileSync(new URL("../custom/NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
   assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(modeMeta\.value\)\);/);
-  assert.match(page, /\bsweep: \(\) => [^\n]*!sweepNote\.value && loadSweep\(\),/, "mainnet still reads /sweeps/assets");
-  assert.match(page, /<SweepPanel v-if="[^"]*&& !sweepNote"/, "mainnet still reads /sweeps/sessions");
-  assert.match(page, /<SweepNow v-if="sweep\?\.lane_enabled"/, "Sweep now shows without the sweep read");
-  assert.match(page, /<AssetsPanel [^>]*:sweep-policy-note="sweepNote"/);
-  const panel = readFileSync(new URL("../custom/AssetsPanel.vue", import.meta.url), "utf8");
-  assert.match(panel, /<p v-if="sweepPolicyNote"[^>]*>\{\{ sweepPolicyNote \}\}<\/p>/, "the note is not shown");
-  // No policy column, so no button that posts to the unmounted route.
-  assert.match(panel, /<th v-if="!sweepPolicyNote"[^>]*>Sweep policy/);
-  assert.match(panel, /<td v-if="!sweepPolicyNote"[^>]*>\s*<button v-if="maySweep/);
+  assert.match(page, /\bsweep: \(\) => [^\n]*!sweepNote\.value && loadSweep\(\),/, "the page reads no /sweeps/assets");
+  assert.match(page, /<SweepPanel v-if="[^"]*&& !sweepNote"/, "the page reads no /sweeps/sessions");
+  assert.match(page, /<span v-if="sweep\?\.opens_now" class="inline-flex"><SweepNow /, "Sweep now shows where no session can open");
+  assert.match(page, /<AutoSweep :network-id="id" :admin-user="user" :state="sweep" @changed="refresh\('sweep'\)" \/>/);
+  assert.match(page, /<LiveUpdates :topics="\['sweeps'\]" @change="refresh\('sweep'\)" \/>/, "the switch misses the sweeps topic");
+});
+
+// The switch is drawn for custom:sweeps.run alone, says when no lane runs here, and always asks for a reason.
+test("the Auto sweep switch renders only for custom:sweeps.run and posts its verdict with a reason", () => {
+  const view = readFileSync(new URL("../custom/AutoSweep.vue", import.meta.url), "utf8");
+  assert.match(view, /const mayRun = computed\(\(\) => can\(props\.adminUser, "custom:sweeps\.run"\)\);/);
+  assert.match(view, /^  <div v-if="mayRun && state"/m);
+  assert.match(view, /<Dialog v-if="state\.lane_enabled"/);
+  assert.match(view, /role="switch" :aria-checked="state\.auto_sweep" aria-label="Auto sweep"/);
+  assert.match(view, /disabled\s+aria-describedby="auto-sweep-not-running"/);
+  assert.match(view, />Not running in this deployment</);
+  assert.match(view, /setSweepSwitch\(props\.networkId, !props\.state\.auto_sweep, reason\.value\)/);
+  assert.match(view, /disabled: pending\.value \|\| !reason\.value\.trim\(\)/, "the switch posts without a reason");
 });
 
 test("each reason reads as words, with the last code beside it when it says more", () => {

@@ -7,11 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 
 	"fiatless/internal/config"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/tasks"
 )
 
@@ -27,12 +25,17 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 		_ = os.Unsetenv(key)
 	}
 
+	// The decoded default; the process's own read turns an unset lane on (config.ReadSettings).
 	var defaults evmSweepConfig
 	if err := envconfig.Process(context.Background(), &defaults); err != nil {
 		t.Fatal(err)
 	}
 	if defaults.Enabled || defaults.PollInterval != 30*time.Second {
 		t.Fatalf("unexpected EVM sweep defaults: %#v", defaults)
+	}
+	var read evmSweepConfig
+	if err := config.ReadSettings(context.Background(), &read); err != nil || !read.Enabled {
+		t.Fatalf("the process's read left an unset EVM sweep lane off: %#v %v", read, err)
 	}
 
 	t.Setenv("EVM_SWEEP_ENABLED", "true")
@@ -58,45 +61,21 @@ func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
 	}
 }
 
+// The policies are read live (evmsweep's live policy tests); an enabled lane needs none to compose.
 func TestSweepingWithNoPolicyIsTheDefaultNotARefusal(t *testing.T) {
-	set, enabled, err := validEVMSweepConfig().resolve(nil)
-	if err != nil {
-		t.Fatalf("an enabled lane with no policies was refused: %v", err)
-	}
-	if !enabled {
-		t.Fatal("the lane reported itself off with the switch on")
-	}
-	if keys := set.EIP155AssetKeys(1); len(keys) != 0 {
-		t.Fatalf("an empty policy set names %v", keys)
+	enabled, err := validEVMSweepConfig().resolve()
+	if err != nil || !enabled {
+		t.Fatalf("an enabled lane: enabled=%t err=%v", enabled, err)
 	}
 }
 
+// Another replica may own the lane: switched off here, it composes nothing and refuses nothing.
 func TestPoliciesWithThisReplicasSwitchOffAreNotAMistake(t *testing.T) {
 	config := validEVMSweepConfig()
 	config.Enabled = false
-	set, enabled, err := config.resolve([]evmsweep.AssetPolicy{evmNativeSweepPolicy(1)})
-	if err != nil {
-		t.Fatalf("policies with this replica's switch off were refused: %v", err)
-	}
-	if enabled {
-		t.Fatal("a replica with its switch off reported itself sweeping")
-	}
-	if keys := set.EIP155AssetKeys(1); len(keys) != 0 {
-		t.Fatalf("a replica that does not sweep still carries policies %v", keys)
-	}
-}
-
-func TestEVMSweepPoliciesFromTheDatabaseResolve(t *testing.T) {
-	set, enabled, err := validEVMSweepConfig().resolve([]evmsweep.AssetPolicy{
-		evmNativeSweepPolicy(1), evmNativeSweepPolicy(56),
-	})
-	if err != nil || !enabled {
-		t.Fatalf("resolve: enabled=%t err=%v", enabled, err)
-	}
-	for _, chainID := range []int64{1, 56} {
-		if keys := set.EIP155AssetKeys(chainID); len(keys) != 1 || keys[0] != "native" {
-			t.Fatalf("chain %d resolved %v, want exactly its native policy", chainID, keys)
-		}
+	enabled, err := config.resolve()
+	if err != nil || enabled {
+		t.Fatalf("a replica with its switch off: enabled=%t err=%v", enabled, err)
 	}
 }
 
@@ -108,7 +87,7 @@ func TestEVMSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			config := validEVMSweepConfig()
 			config.PollInterval = interval
-			_, _, err := config.resolve(nil)
+			_, err := config.resolve()
 			if err == nil || !strings.Contains(err.Error(), "EVM_SWEEP_POLL_INTERVAL") {
 				t.Fatalf("an unusable poll interval returned %v, want a refusal naming the variable", err)
 			}
@@ -118,11 +97,4 @@ func TestEVMSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
 
 func validEVMSweepConfig() evmSweepConfig {
 	return evmSweepConfig{Enabled: true, PollInterval: 30 * time.Second}
-}
-
-func evmNativeSweepPolicy(chainID int64) evmsweep.AssetPolicy {
-	return evmSweepPolicyChain.bindSweepPolicies(
-		[]sweepPolicyRow{{AssetKey: "native", Minimum: "0.01", Retain: "0"}},
-		map[uuid.UUID]sweepNetworkBinding{uuid.Nil: {ChainID: chainID}},
-	)[0]
 }
