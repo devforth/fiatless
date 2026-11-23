@@ -141,15 +141,6 @@ export type SweepCase = {
   age_seconds: number;
 };
 
-export async function loadSweepCases(): Promise<{ cases: SweepCase[]; total: number }> {
-  return answerOf(await fetch(`/admin/api/sweeps/cases`, getJSON()));
-}
-
-// Both modes mount the sweep routes: a case reader reads sweep cases on mainnet too.
-export function showsSweepCases(_routeMeta: { mode?: unknown } | null | undefined, readsCases: boolean): boolean {
-  return readsCases;
-}
-
 /** Turns a network's auto sweep off (every policy kept) or on (its defaults written); applies at the next tick. */
 export async function setSweepSwitch(networkId: string, enabled: boolean, reason: string): Promise<SweepSwitchAnswer> {
   return answerOf(

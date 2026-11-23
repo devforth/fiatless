@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit, sweepSwitchAudit } from "./sweeps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
-import { showsSweepCases, sweepCaseLine } from "../custom/sweeps.js";
+import { caseTabsFor } from "../custom/cases.js";
+import { sweepCaseLine } from "../custom/sweeps.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -447,11 +448,15 @@ test("a backend that cannot list the cases is a state, not rows", async () => {
   }
 });
 
-test("the page reads sweep cases in both modes, and only for a case reader", () => {
-  for (const meta of [{ mode: "testnet" }, {}, { mode: "mainnet" }, { mode: " MAINNET " }]) {
-    assert.equal(showsSweepCases(meta, true), true, JSON.stringify(meta));
-    assert.equal(showsSweepCases(meta, false), false, JSON.stringify(meta));
-  }
+test("the Cases page reads sweep cases in both modes, and only for a case reader", () => {
+  const sweepsTab = (...permissions: string[]) => caseTabsFor({ permissions }).some((tab) => tab.id === "sweeps");
+  assert.equal(sweepsTab("outbound_reconciliation_cases:list"), true);
+  assert.equal(sweepsTab("outbound_canonical_reorg_cases:list", "deposit_gaps:list", "custom:balances.read"), false);
+  // Both modes mount the sweep routes: the tab follows the key alone, and its read never asks the mode.
+  const page = readFileSync(new URL("../custom/Cases.vue", import.meta.url), "utf8");
+  const read = page.slice(page.indexOf("async sweeps(which)"), page.indexOf("async function readNetworks"));
+  assert.match(read, /json\("\/admin\/api\/sweeps\/cases"\)/);
+  assert.doesNotMatch(read, /mode/i);
 });
 
 test("both modes read sweeping, with no mode note; the Networks list reads no sweep route", () => {

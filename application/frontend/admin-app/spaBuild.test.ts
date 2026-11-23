@@ -35,7 +35,7 @@ test("the SPA is one build for both modes: no page carries the mode or reads it 
     const meta = typeof page.component === "string" ? {} : (page.component.meta ?? {});
     assert.ok(!("mode" in meta), `${page.path} bakes the mode into the SPA`);
   }
-  const reader = /route\.meta\.mode|(resolveDeploymentMode|serverListingNote|serverSweepPolicyNote|showsSweepCases)\(route\.meta\b/;
+  const reader = /route\.meta\.mode|(resolveDeploymentMode|serverListingNote)\(route\.meta\b/;
   for (const file of readdirSync(path.join(here, "custom")).filter((name) => name.endsWith(".vue"))) {
     assert.doesNotMatch(readFileSync(path.join(here, "custom", file), "utf8"), reader, `${file} reads the mode its route no longer carries`);
   }
