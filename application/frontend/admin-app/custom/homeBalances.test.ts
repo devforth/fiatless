@@ -181,6 +181,15 @@ test("a shortfall is one line with Top up for the key holder, and the words to a
   assert.equal(build(true, [{ ...short, queued_count: 3 }])[0].href, "/p", "several payouts lead to the list");
 });
 
+test("a payout line takes the unit its attention read names, though Home holds no balance or catalog row for it", () => {
+  const failed: AttentionPayout = { id: "w9", blockchain_id: NET, chain_asset_id: "unheld", status: "failed", amount: "2",
+    chain_name: "Solana", network: "DEVNET", symbol: "USDC" };
+  const lines = (payout: AttentionPayout) => attentionLines({ shortfalls: null, canTopUp: false, payouts: [payout], coinOf: () => undefined,
+    symbolOf: () => "", payoutHref: (id) => `/p/${id}`, payoutsHref: "/p" });
+  assert.equal(lines(failed)[0].detail, "2 USDC");
+  assert.equal(lines({ ...failed, symbol: null })[0].detail, "2", "with no unit anywhere the amount stands alone");
+});
+
 test("a payout line's unit comes from the asset catalog when the balances could not be read", () => {
   const rows = homeBalanceRows([network([asset()])], named, [], [], NOW);
   const catalog = [{ id: "eth", symbol: "ETH" }, { id: "usdc", symbol: "USDC" }];

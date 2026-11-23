@@ -285,7 +285,7 @@ export function assetSymbol(assetId: string, rows: HomeRow[], assets: AssetInfo[
 /** A row of /overview/attention: a payout waiting over 30 minutes, or failed within a week. */
 export type AttentionPayout = {
   id: string; blockchain_id: string; chain_asset_id: string; status: string; amount: string;
-  chain_name: string | null; network: string | null; last_error?: string | null;
+  chain_name: string | null; network: string | null; last_error?: string | null; symbol?: string | null;
 };
 
 export type HomeAttention = {
@@ -333,7 +333,7 @@ export function attentionLines(input: {
       key: `payout:${payout.id}`,
       what: payout.status === "failed" ? "Payout failed" : "Payout waiting",
       short: "",
-      detail: holding(payout.amount, input.symbolOf(payout.chain_asset_id)).trim(),
+      detail: holding(payout.amount, payout.symbol || input.symbolOf(payout.chain_asset_id)).trim(),
       href: input.payoutHref(payout.id),
       tone: payout.status === "failed" ? "bad" : "warn",
       topUp: null,

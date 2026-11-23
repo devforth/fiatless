@@ -68,9 +68,10 @@ const RESERVES_SQL = `
      AND r.account_address = m.main_wallet
 `;
 
-// A retry is not a state change: age comes from the recorded event time. Failures stay listed for a week.
+// A retry is not a state change: age comes from the recorded event time. Failures stay listed for a week. The unit is
+// the asset's coin, for any viewer and any asset (Home's own symbols need the balances key and a held or catalogued asset).
 export const ATTENTION_SQL = `
-  SELECT pending.*, chain.name AS chain_name, chain.network
+  SELECT pending.*, chain.name AS chain_name, chain.network, asset.symbol
     FROM (
       SELECT id, blockchain_id, chain_asset_id, status, failure_code, last_error, tx_hash, amount::text AS amount, external_id,
              CASE WHEN status IN ('broadcast', 'confirming') THEN broadcast_at
@@ -81,6 +82,7 @@ export const ATTENTION_SQL = `
        WHERE status IN ('queued', 'signing', 'broadcast', 'confirming', 'failed')
     ) AS pending
     JOIN public.blockchains AS chain ON chain.id = pending.blockchain_id
+    LEFT JOIN public.chain_asset_symbols AS asset ON asset.chain_asset_id = pending.chain_asset_id
    WHERE (pending.status = 'failed' AND pending.waiting_since > now() - interval '7 days')
       OR (pending.status <> 'failed' AND pending.waiting_since <= now() - interval '30 minutes')
    ORDER BY pending.waiting_since, pending.id
