@@ -89,6 +89,16 @@ var databaseRoleAdminReads = append(
 	"outbound_fee_limit_holds",
 	// Migration 160: each network's auto sweep switch, which the network pages show.
 	"chain_sweep_switches",
+	// Migration 161, the Cases page: undecided arrivals per payment, counted for its badge, and sweep cases for the badge.
+	"unrequested_arrivals",
+	"unrequested_arrival_incidents",
+	"unrequested_arrival_payments",
+	"evm_sweep_reconciliation_cases",
+	// Migration 161: an asset's coin symbol, a view, so no read needs chain_assets or the legacy tokens; what an address asked for.
+	"chain_asset_symbols",
+	"deposit_wallet_requested_assets",
+	// Migration 161: what moved the money where the ledger counts more at a customer address; a view, no address.
+	"deposit_gap_outflows",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
