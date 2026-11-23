@@ -270,6 +270,13 @@ export function sensitiveColumn(
   return { backendOnly, showIn };
 }
 
+// Who acted (an admin's email), on a show page only: for whoever may read the audit log, which names them anyway.
+export function actorColumn() {
+  const visible = ({ adminUser }: { adminUser: unknown }) => sessionCan(adminUser, "audit_events:list");
+  const showIn: Record<string, unknown> = { show: visible, list: false, filter: false };
+  return { backendOnly: ({ adminUser }: { adminUser: unknown }) => !visible({ adminUser }), showIn };
+}
+
 export interface RoleStore {
   get(name: string): Promise<{ permissions?: unknown } | null>;
 }

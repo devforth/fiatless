@@ -478,6 +478,23 @@ test("a sensitive column is withheld from a session without its key, values and 
   assert.equal((narrowed.showIn.show as (c: unknown) => boolean)(holder), false);
 });
 
+test("who acted (an admin's email) goes only to a session that may read the audit log", async () => {
+  const config = (await liveConfig()) as unknown as {
+    resources: { resourceId?: string; table?: string; columns?: { name: string; backendOnly?: unknown; showIn?: Record<string, unknown> }[] }[];
+  };
+  for (const [id, name] of [["deposit_gaps", "credited_by"], ["outbound_reconciliation_cases", "resolution_actor_id"]] as const) {
+    const column = config.resources.find((resource) => (resource.resourceId ?? resource.table) === id)?.columns?.find((c) => c.name === name);
+    assert.ok(column, `${id}.${name} is not a registered column`);
+    const gate = column.backendOnly as (ctx: { adminUser: unknown }) => boolean;
+    const shown = column.showIn?.show as (ctx: { adminUser: unknown }) => boolean;
+    for (const [keys, sent] of [[["audit_events:list"], true], [[WILDCARD], true], [[`${id}:list`, `${id}:show`], false], [[], false]] as const) {
+      assert.equal(gate({ adminUser: session([...keys]) }), !sent, `${id}.${name} for ${keys.join(",") || "no key"}`);
+      assert.equal(shown({ adminUser: session([...keys]) }), sent, `${id}.${name} for ${keys.join(",") || "no key"}`);
+    }
+    assert.deepEqual([column.showIn?.list, column.showIn?.filter], [false, false]);
+  }
+});
+
 test("every declared sensitive field is a real column, and is actually gated", async () => {
   const config = (await liveConfig()) as unknown as {
     resources: { resourceId?: string; table?: string; columns?: { name: string; backendOnly?: unknown }[] }[];
@@ -1324,8 +1341,8 @@ test("every column a session may not read can be neither filtered nor sorted on,
       }
     }
   }
-  // The XRPL tag shares the deposit address's key: the one gated column outside the key list today.
-  assert.equal(aliases, 1, "a column gated by another column's key was added or removed");
+  // Outside the key list: the XRPL tag (the deposit address's key) and the two actor columns (the audit log's key).
+  assert.equal(aliases, 3, "a column gated by another column's key was added or removed");
 });
 
 test("amplification is what the actor would be granting beyond itself", () => {

@@ -1,6 +1,8 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
+import { actorColumn } from "../permissions.js";
+
 // The console's DB role may only SELECT this table; the action flags below are only UI.
 export default {
   dataSource: "maindb",
@@ -98,7 +100,7 @@ export default {
       name: "resolution_actor_id",
       label: "Resolved by",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
+      ...actorColumn(),
     },
     {
       name: "resolved_at",

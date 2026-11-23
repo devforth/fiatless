@@ -298,7 +298,9 @@ export function gapRows(input: {
     if (status !== "open") {
       return row({ ...base, closed: true, facts: [
         ...(text(record.credit_reason) ? [{ k: "Reason", v: text(record.credit_reason)!, wide: true }] : []),
-        ...(text(record.credited_by) ? [withheld("By", record.credited_by, can(input.viewer, "audit_events:list"))] : []),
+        // Without the audit key the backend withholds credited_by (actorColumn); a credit always records its reason.
+        ...(text(record.credited_by) || text(record.credit_reason)
+          ? [withheld("By", record.credited_by, can(input.viewer, "audit_events:list"))] : []),
         { k: "Closed", v: ago(record.closed_at, input.now) },
       ] }, status === "credited" ? "credited" : status === "resolved" ? "resolved" : "closed");
     }

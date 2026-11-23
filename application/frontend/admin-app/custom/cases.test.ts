@@ -178,6 +178,10 @@ test("a closed gap: credited, resolved, or superseded (closed, never open)", () 
   const [withheld] = gapRows({ ...read, gaps: [credited], viewer: OBSERVER });
   assert.deepEqual([withheld.word, withheld.closed, withheld.action, withheld.link], ["Credited", true, null, null]);
   assert.deepEqual(facts(withheld), { Reason: "Internal transfer the explorer shows", By: "Withheld", Closed: "5 d ago" });
+  // As the backend sends it to that viewer: no credited_by at all, and still "By: Withheld".
+  const { credited_by: _, ...sent } = credited;
+  assert.deepEqual(facts(gapRows({ ...read, gaps: [sent], viewer: OBSERVER })[0]), facts(withheld));
+  assert.equal(facts(gapRows({ ...read, gaps: [{ ...sent, status: "resolved", credit_reason: null }], viewer: OBSERVER })[0]).By, undefined);
   assert.equal(facts(gapRows({ ...read, gaps: [credited], viewer: viewer("deposit_gaps:list", "audit_events:list") })[0]).By, "olena@example.invalid");
   const [superseded] = gapRows({ ...read, gaps: [{ ...credited, status: "superseded" }], viewer: ADMIN });
   assert.deepEqual([superseded.word, superseded.closed, superseded.action], ["Closed", true, null]);

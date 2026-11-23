@@ -2,6 +2,7 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
 import type { DeploymentMode } from "../custom/deploymentMode.js";
+import { actorColumn } from "../permissions.js";
 
 // public.deposit_gaps: a customer address read on chain against the ledger. Read only; the credit is an audited door.
 const showOnly = { show: true, list: false, filter: false };
@@ -65,7 +66,7 @@ export default (mode: DeploymentMode): AdminForthResourceInput => ({
     { name: "block_hash", label: "Block hash", type: AdminForthDataTypes.STRING, showIn: showOnly },
     { name: "last_seen_at", label: "Last compared", type: AdminForthDataTypes.DATETIME, showIn: showOnly },
     { name: "closed_at", label: "Closed", type: AdminForthDataTypes.DATETIME },
-    { name: "credited_by", label: "Credited by", type: AdminForthDataTypes.STRING, showIn: showOnly },
+    { name: "credited_by", label: "Credited by", type: AdminForthDataTypes.STRING, ...actorColumn() },
     { name: "credit_reason", label: "Reason", type: AdminForthDataTypes.STRING, showIn: showOnly },
     { name: "credit_tx_hash", label: "Transaction", type: AdminForthDataTypes.STRING, showIn: showOnly },
     {
