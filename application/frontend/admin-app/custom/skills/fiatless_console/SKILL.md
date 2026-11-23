@@ -16,7 +16,7 @@ These are the only data tools. Other skills name tools such as `aggregate`, `cre
 - `deposit_wallets` (Customers): one customer id per deposit address.
 - `outbound_reconciliation_cases` and `outbound_canonical_reorg_cases`: the cases behind stuck or reorged payouts.
 - `chain_sync_checkpoints`: each network's scanner.
-- `blockchains` (Networks), `coins`, `tokens`, `wallet_transactions`, `chain_transactions`, `audit_events`.
+- `blockchains` (Networks), `coins`, `wallet_transactions`, `chain_transactions`, `audit_events`.
 
 Addresses, destination tags, memos and audit payloads are withheld from you. Never filter or sort by them; the tool refuses. `admin_users` and `admin_roles` are not readable.
 

@@ -66,11 +66,6 @@ export default {
       },
     },
     {
-      name: "logo_url",
-      type: AdminForthDataTypes.STRING,
-      showIn: { all: false },
-    },
-    {
       name: "explorer_url",
       label: "Explorer",
       type: AdminForthDataTypes.STRING,

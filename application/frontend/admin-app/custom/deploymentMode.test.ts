@@ -57,9 +57,10 @@ test("the header plate is on every page with the console's chrome, from the mode
   assert.doesNotMatch(badgeSource, /route\.meta|import\.meta\.env/);
 });
 
-test("the Prices page says testnet balances use these prices and the coins are not money", () => {
+test("the Prices page says testnet balances are valued at mainnet prices; the plate says the coins are not money", () => {
   const rates = source("./Rates.vue");
-  assert.match(rates, /Testnet balances are valued at them for scale; the coins are not real money\./);
+  assert.match(rates, /const testnet = computed\(\(\) => resolveDeploymentMode\(runtimeModeMeta\(core\.config\)\) !== "mainnet"\);/);
+  assert.match(rates, /<p v-if="testnet" class="prices-foot">At mainnet prices<\/p>/);
   assert.doesNotMatch(rates, /no USD value/);
 });
 

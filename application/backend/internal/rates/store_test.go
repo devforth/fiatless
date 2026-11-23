@@ -1013,13 +1013,24 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 		}
 	})
 
-	// The API is the only writer: fiatless_admin must hold nothing on this table.
+	// The API is the only writer: fiatless_admin reads the record (the Prices page, migration 162) and changes nothing.
 	testutil.WithPostgresRole(t, owner, testutil.PostgresAdminRole, func(db *gorm.DB) {
 		var count int64
-		err := db.Table("market_rate_source_states").Count(&count).Error
-		var databaseError *pgconn.PgError
-		if !errors.As(err, &databaseError) || databaseError.Code != "42501" {
-			t.Fatalf("admin read of market_rate_source_states = %v, want 42501", err)
+		if err := db.Table("market_rate_source_states").Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("admin read of market_rate_source_states = %d, %v; want the one suspension", count, err)
+		}
+		for name, write := range map[string]func() error{
+			"insert": func() error {
+				return db.Exec(insert, coinID, "gemini", false, "outlier",
+					"price deviated 6952 bps from the 3-source median", "4.95", "2.92", 6952, "collector").Error
+			},
+			"update": func() error { return db.Exec(`UPDATE market_rate_source_states SET reason = 'restored'`).Error },
+			"delete": func() error { return db.Exec(`DELETE FROM market_rate_source_states`).Error },
+		} {
+			var databaseError *pgconn.PgError
+			if err := write(); !errors.As(err, &databaseError) || databaseError.Code != "42501" {
+				t.Fatalf("admin %s of market_rate_source_states = %v, want 42501", name, err)
+			}
 		}
 	})
 }

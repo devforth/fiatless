@@ -1,9 +1,13 @@
 <template>
-  <!-- An item of the Networks page's Add menu: the item is the dialog's trigger. -->
-  <span v-if="mayConfigure" class="block">
+  <!-- An item of the Networks page's Add menu, or the Assets page's top bar button: either is the dialog's trigger. -->
+  <span v-if="mayConfigure" :class="trigger === 'button' ? 'inline-flex' : 'block'">
   <Dialog class="w-[480px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
     <template #trigger>
-      <button type="button" class="s-item" @click="openDialog">Add token</button>
+      <button v-if="trigger === 'button'" type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        Add token
+      </button>
+      <button v-else type="button" class="s-item" @click="openDialog">Add token</button>
     </template>
 
     <div class="space-y-4">
@@ -76,7 +80,9 @@ import {
 } from "./addToken";
 import { runtimeModeMeta } from "./deploymentMode";
 
-const props = defineProps<{ adminUser?: unknown }>();
+const props = withDefaults(defineProps<{ adminUser?: unknown; trigger?: "item" | "button" }>(), { adminUser: undefined, trigger: "item" });
+// An admitted token: the page that holds this dialog re-reads what it lists.
+const emit = defineEmits<{ (e: "done"): void }>();
 const core = useCoreStore();
 
 // The console route and the backend enforce the same key; this only decides rendering. Mainnet has no such route.
@@ -240,6 +246,7 @@ async function confirm() {
     const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(networkId.value)}/assets`, postJSON(admit.body));
     const body: unknown = await response.json().catch(() => null);
     result.value = describeAdmitResult(response.status, body);
+    if (result.value.ok) emit("done");
   } catch (err) {
     result.value = { ok: false, message: err instanceof Error ? err.message : String(err) };
   } finally {

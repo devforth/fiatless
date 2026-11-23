@@ -1,501 +1,370 @@
 <template>
-  <section class="rates-page space-y-4 p-6 text-consoleText" :aria-busy="loading">
-    <LiveUpdates :topics="['prices']" @change="refresh(true)" />
-    <PageHeader title="Prices" subtitle="USD reference prices used to value balances.">
-      <template #actions>
-        <button type="button" class="h-8 rounded border border-consoleLineLoud bg-consoleRaised px-3 text-sm hover:bg-consoleSurface disabled:opacity-50" :disabled="loading" @click="refresh()">
-          {{ loading ? "Refreshing…" : "Refresh" }}
+  <main class="console-page">
+    <LiveUpdates v-if="state === 'ready'" :topics="['prices']" @change="read(true)" />
+    <PageHeader title="Prices">
+      <template v-if="mayRead" #actions>
+        <button type="button" class="s-btn" :disabled="reading" @click="read()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="ICONS.refresh" /></svg>
+          Refresh
         </button>
       </template>
     </PageHeader>
-
-    <p v-if="testnet" class="rounded border border-l-4 border-pillWarningEdge bg-consoleRaised px-3 py-2 text-sm text-consoleWarning">
-      Mainnet prices. Testnet balances are valued at them for scale; the coins are not real money.
-    </p>
-    <p v-if="error" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">
-      {{ error }}<span v-if="snapshot"> Displayed values are from the last successful refresh.</span>
-    </p>
-    <p v-if="!snapshot && loading" role="status">Loading…</p>
-
-    <template v-if="snapshot">
-      <p v-if="!snapshot.collection_enabled" class="text-sm text-consoleWarning">Price collection is off. Stored prices expire normally.</p>
-
-      <section aria-label="Prices">
-      <div class="overflow-x-auto rounded border border-consoleLine bg-consoleSurface">
-        <table class="w-full text-left text-sm">
-          <caption class="sr-only">USD reference prices and freshness</caption>
-          <thead class="bg-consoleRaised">
-            <tr><th>Asset</th><th class="text-right">USD price</th><th>Status<InfoTip text="Only a fresh price values balances: recent, timestamped sources that agree." /></th><th>Sources</th><th>As of</th><th>Expires</th></tr>
-          </thead>
-          <tbody class="divide-y divide-consoleLine">
-            <tr v-for="rate in snapshot.data" :key="rate.coin_id">
-              <th scope="row">{{ rate.coin_code.toUpperCase() }}/USD</th>
-              <!-- console-figure, not just tabular-nums: decimal points align only in a mono face. -->
-              <td class="console-figure whitespace-nowrap" :title="formatAssetAmount(rate.price).exact">
-                {{ formatAssetAmount(rate.price).text
-                }}<span v-if="formatAssetAmount(rate.price).truncated" class="text-consoleWarning">…</span>
-              </td>
-              <td>
-                <span class="rate-pill" :class="rateClass[referenceState(rate, now).status]" :title="referenceState(rate, now).eligible ? 'Values balances' : 'Does not value balances'">{{ referenceState(rate, now).status }}</span>
-              </td>
-              <td>{{ rate.source_count }}<span v-if="rate.sources.length"> · {{ rate.sources.join(", ") }}</span></td>
-              <td class="font-mono text-consoleTextDim" :title="date(rate.as_of)">{{ tableDate(rate.as_of) }}</td>
-              <td class="font-mono text-consoleTextDim" :title="date(rate.expires_at)">{{ tableDate(rate.expires_at) }}</td>
-            </tr>
-            <tr v-if="!snapshot.data.length"><td colspan="6">No prices yet.</td></tr>
-          </tbody>
-        </table>
+    <div class="console-stack">
+      <p v-if="!mayRead" class="s-muted m-0">Ask an administrator for access.</p>
+      <p v-else-if="state === 'loading'" role="status" class="prices-state s-muted">Loading…</p>
+      <div v-else-if="state === 'error' || !answer" role="alert" class="prices-state">
+        <p class="prices-error"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF8A80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="ICONS.failed" /></svg><span><span class="sr-only">Error: </span>Prices could not be read</span></p>
+        <button type="button" class="s-btn" @click="read()">Try again</button>
       </div>
-
-      </section>
-
-      <div class="rates-controls">
-      <section class="min-w-0 space-y-2" aria-labelledby="sources-heading">
-        <h2 id="sources-heading" class="text-[15px] font-semibold">Sources<InfoTip text="Select a cell to see its evidence and enable or disable it. A disabled source is still polled but does not count." /></h2>
-        <p v-if="grid.excluded || grid.silent" class="text-sm">
-          <strong v-if="grid.excluded" class="text-consoleNegative">{{ grid.excluded }} not counting</strong>
-          <template v-if="grid.excluded && grid.silent"> · </template>
-          <strong v-if="grid.silent" class="text-consoleWarning">{{ grid.silent }} reporting nothing</strong>
-        </p>
-        <p v-for="provider in silentProviders" :key="provider.provider" class="rounded border border-pillWarningEdge bg-pillWarningFill px-3 py-2 text-xs">
-          <strong>{{ provider.provider }}</strong> reports nothing for any coin.
-          <span v-if="provider.last_error_code">Last error: {{ provider.last_error_code }}.</span>
-          <span v-else-if="!provider.last_success_at">It has never answered.</span>
-          <a :href="`#rate-provider-${provider.provider}`" class="text-consoleLink underline">Check provider →</a>
-        </p>
-        <p v-if="sourceError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">{{ sourceError }}</p>
-
-        <!-- Re-admitting is the safe direction, so it sits in the open here; disabling needs a pair selected below. -->
-        <div
-          v-if="excluded.length"
-          class="space-y-4 rounded border-2 border-pillNegativeEdge p-4"
-          aria-labelledby="excluded-heading"
-          role="group"
-        >
-          <h3 id="excluded-heading" class="font-semibold text-consoleNegative">
-            {{ excluded.length }} {{ excluded.length === 1 ? "source" : "sources" }} not counting
-          </h3>
-          <article
-            v-for="source in excluded"
-            :key="pairOf(source)"
-            class="space-y-1 border-t border-pillNegativeEdge pt-3 text-sm first:border-t-0 first:pt-0"
-          >
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <p class="font-semibold">{{ source.coin_code.toUpperCase() }} · {{ source.provider }}</p>
-              <Button
-                v-if="mayConfigure"
-                :disabled="pending !== null"
-                :loader="pending === pairOf(source)"
-                @click="setEnabled(source, true, 'operator review')"
-              >Enable</Button>
-            </div>
-            <p v-if="source.reason">{{ source.reason }}</p>
-            <p v-if="source.detail" class="text-consoleTextDim">{{ source.detail }}</p>
-            <p v-if="hasEvidence(source)" class="tabular-nums text-consoleTextDim">
-              <span v-if="source.observed" :title="source.observed.exact">Reported {{ source.observed.text }}<span v-if="source.observed.truncated">…</span></span>
-              <span v-if="source.median" :title="source.median.exact"> · peer median {{ source.median.text }}<span v-if="source.median.truncated">…</span></span>
-              <span v-if="source.deviation_bps !== null"> · {{ source.deviation_bps }} bps away</span>
-            </p>
-            <p class="tabular-nums text-consoleTextDim">
-              <span v-if="source.reporting" :title="source.reporting.exact">Now reporting {{ source.reporting.text }}<span v-if="source.reporting.truncated">…</span> · source time {{ date(source.reporting_at, "Unknown") }}</span>
-              <span v-else>Now reporting nothing</span>
-            </p>
-            <p v-if="source.changed_at || source.changed_by" class="text-consoleTextDim">
-              Changed {{ date(source.changed_at) }} by {{ source.changed_by || "—" }}
-            </p>
-          </article>
-        </div>
-
-        <ul class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-consoleTextDim">
-          <li v-for="state in legend" :key="state">
-            <span aria-hidden="true" :class="['mr-1 inline-block rounded px-1 text-center font-bold', cellClass[state]]">{{ cellGlyph[state] }}</span>{{ cellWord[state] }}
-          </li>
-        </ul>
-        <div class="overflow-x-auto rounded border border-consoleLine">
-          <table class="w-full text-left text-sm">
-            <caption class="sr-only">Price sources: coins by provider, with each pair's state.</caption>
-            <thead class="bg-consoleRaised">
-              <tr>
-                <th scope="col" class="grid-head">Coin</th>
-                <th v-for="provider in grid.providers" :key="provider" scope="col" class="grid-head whitespace-nowrap text-center text-xs font-medium">
-                  {{ provider }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in grid.coins" :key="row.coin_code">
-                <th scope="row" class="grid-head whitespace-nowrap">{{ row.coin_code.toUpperCase() }}</th>
-                <td v-for="(cell, column) in row.cells" :key="grid.providers[column]" class="grid-cell text-center">
-                  <button
-                    v-if="cell"
-                    type="button"
-                    class="h-7 w-14 rounded text-center align-middle leading-none focus:outline-none focus:ring-2 focus:ring-consoleLink"
-                    :class="[cellClass[sourceState(cell)], selectedPair === pairOf(cell) ? 'ring-2 ring-consoleLink' : '']"
-                    :aria-label="cellLabel(row.coin_code, grid.providers[column], cell)"
-                    :title="cellLabel(row.coin_code, grid.providers[column], cell)"
-                    :aria-expanded="selectedPair === pairOf(cell)"
-                    aria-controls="source-detail"
-                    @click="select(cell)"
-                  ><span aria-hidden="true">{{ cellGlyph[sourceState(cell)] }}</span></button>
-                  <span v-else class="inline-block h-7 w-14 rounded align-middle leading-7" :class="cellClass.unmapped">
-                    <span class="sr-only">{{ cellLabel(row.coin_code, grid.providers[column], null) }}</span>
-                    <span aria-hidden="true">{{ cellGlyph.unmapped }}</span>
-                  </span>
-                </td>
-              </tr>
-              <tr v-if="!grid.coins.length">
-                <td :colspan="grid.providers.length + 1">No coin has a source yet.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- Always rendered, so every cell's aria-controls resolves. -->
-        <div id="source-detail">
-          <div v-if="selected" class="space-y-3 rounded border border-consoleLine p-4 text-sm border-consoleLineStrong">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 class="text-base font-semibold">{{ selected.coin_code.toUpperCase() }} · {{ selected.provider }}</h3>
-              <p class="text-consoleTextDim">{{ cellWord[sourceState(selected)] }}</p>
-              <a v-if="selectedProvider" :href="`#rate-provider-${selected.provider}`" class="text-consoleLink underline">Check provider →</a>
-            </div>
-            <div class="flex gap-6">
-              <Button
-                v-if="mayConfigure && selected.enabled"
-                variant="danger"
-                :disabled="pending !== null"
-                :loader="pending === selectedPair"
-                @click="askToDisable(selected)"
-              >Disable</Button>
-              <Button
-                v-else-if="mayConfigure"
-                :disabled="pending !== null"
-                :loader="pending === selectedPair"
-                @click="setEnabled(selected, true, 'operator review')"
-              >Enable</Button>
-              <Button variant="secondary" @click="selectedPair = null">Close</Button>
-            </div>
-          </div>
-          <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-            <div>
-              <dt class="font-medium text-consoleTextDim">Now reporting</dt>
-              <dd class="tabular-nums" :title="selected.reporting?.exact">
-                <template v-if="selected.reporting">{{ selected.reporting.text }}<span v-if="selected.reporting.truncated">…</span></template>
-                <template v-else>—</template>
-              </dd>
-            </div>
-            <div>
-              <dt class="font-medium text-consoleTextDim">Source time</dt>
-              <dd>{{ selected.reporting ? date(selected.reporting_at, "Unknown") : "—" }}</dd>
-            </div>
-            <div v-if="selectedProvider">
-              <dt class="font-medium text-consoleTextDim">Provider last attempt</dt>
-              <dd>{{ date(selectedProvider.last_attempt_at) }}<span v-if="selectedProvider.last_error_code" class="text-consoleNegative"> · {{ selectedProvider.last_error_code }}</span></dd>
-            </div>
-            <div v-if="selectedProvider">
-              <dt class="font-medium text-consoleTextDim">Provider last success</dt>
-              <dd>{{ date(selectedProvider.last_success_at, "No successful response recorded") }}<span v-if="selectedProvider.consecutive_failures"> · {{ selectedProvider.consecutive_failures }} consecutive {{ selectedProvider.consecutive_failures === 1 ? "failure" : "failures" }}</span></dd>
-            </div>
-            <div>
-              <dt class="font-medium text-consoleTextDim">Why</dt>
-              <dd>
-                <template v-if="hasEvidence(selected)">
-                  <p v-if="selected.reason">{{ selected.reason }}</p>
-                  <p v-if="selected.detail" class="text-consoleTextDim">{{ selected.detail }}</p>
-                  <p class="tabular-nums text-consoleTextDim">
-                    <span v-if="selected.observed" :title="selected.observed.exact">Reported {{ selected.observed.text }}<span v-if="selected.observed.truncated">…</span></span>
-                    <span v-if="selected.median" :title="selected.median.exact"> · peer median {{ selected.median.text }}<span v-if="selected.median.truncated">…</span></span>
-                    <span v-if="selected.deviation_bps !== null"> · {{ selected.deviation_bps }} bps away</span>
-                  </p>
-                </template>
-                <template v-else>—</template>
-              </dd>
-            </div>
-            <div>
-              <dt class="font-medium text-consoleTextDim">Changed</dt>
-              <dd>
-                <template v-if="selected.changed_at || selected.changed_by">
-                  <p>{{ date(selected.changed_at) }}</p>
-                  <p class="text-consoleTextDim">{{ selected.changed_by || "—" }}</p>
-                </template>
-                <template v-else>—</template>
-              </dd>
-            </div>
-          </dl>
-          <p v-if="!selected.reporting" class="text-consoleTextDim">Reports no price now, so disabling changes nothing today.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="min-w-0 space-y-2" aria-labelledby="providers-heading">
-        <h2 id="providers-heading" class="text-[15px] font-semibold">Providers</h2>
-        <div class="overflow-x-auto rounded border border-consoleLine bg-consoleSurface">
-          <table class="w-full text-left text-sm">
-            <caption class="sr-only">Provider request times and failures</caption>
-            <thead class="bg-consoleRaised">
-              <tr><th>Provider</th><th>Last attempt</th><th>Last success</th><th>Next poll</th><th>Status</th></tr>
-            </thead>
-            <tbody class="divide-y divide-consoleLine">
-              <tr v-for="provider in snapshot.providers" :id="`rate-provider-${provider.provider}`" :key="provider.provider" :class="{ 'bg-consoleSelected': selected?.provider === provider.provider }">
-                <th scope="row">{{ provider.provider }}</th>
-                <td class="font-mono text-consoleTextDim" :title="date(provider.last_attempt_at)">{{ tableDate(provider.last_attempt_at) }}</td>
-                <td class="font-mono text-consoleTextDim" :title="date(provider.last_success_at)">{{ tableDate(provider.last_success_at, "None recorded") }}</td>
-                <td class="font-mono text-consoleTextDim" :title="date(provider.next_poll_at)">{{ tableDate(provider.next_poll_at) }}</td>
-                <td>
-                  <span v-if="provider.last_error_code" class="text-consoleNegative">{{ provider.last_error_code }} · {{ provider.consecutive_failures }} consecutive {{ provider.consecutive_failures === 1 ? "failure" : "failures" }}<span v-if="!provider.last_success_at">. Never answered.</span></span>
-                  <span v-else>{{ provider.last_success_at ? "OK" : "No answer yet" }}</span>
-                </td>
-              </tr>
-              <tr v-if="!snapshot.providers.length"><td colspan="5">No provider activity yet.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      </div>
-
-      <Dialog ref="disableDialog" header="Disable source" :buttons="disableButtons">
-        <div class="space-y-3 text-sm">
-          <p><strong>{{ disabling?.coin_code.toUpperCase() }} · {{ disabling?.provider }}</strong> stops counting until re-enabled. It is still polled.</p>
-          <label class="block">
-            <span class="mb-1 block font-medium">Reason</span>
-            <Input type="text" fullWidth v-model="disableReason" placeholder="Quoting a market that has not traded since Tuesday" />
-          </label>
-          <p class="text-consoleTextDim">Required. Recorded in the audit log under your name.</p>
-        </div>
-      </Dialog>
-
-      <section class="space-y-2" aria-labelledby="observations-heading">
-        <h2 id="observations-heading" class="text-[15px] font-semibold">Observations</h2>
-        <details v-for="rate in snapshot.data" :key="rate.coin_id" class="rounded border border-consoleLine bg-consoleSurface px-3 py-2">
-          <summary class="cursor-pointer text-sm font-medium">{{ rate.coin_code.toUpperCase() }} · {{ rate.observations.length }}</summary>
-          <ul class="mt-3 space-y-3 text-sm">
-            <li v-for="observation in rate.observations" :key="observation.provider">
-              <p>{{ observation.provider }} · {{ observation.instrument }} · <span class="console-figure" :title="formatAssetAmount(observation.price).exact">{{ formatAssetAmount(observation.price).text }}<span v-if="formatAssetAmount(observation.price).truncated" class="text-consoleWarning">…</span></span> {{ observation.quote_currency }}</p>
-              <p class="text-consoleTextDim">Source time {{ date(observation.source_updated_at, "unknown") }} · received {{ date(observation.received_at) }}</p>
+      <template v-else>
+        <section v-if="!answer.collecting || excluded.length" aria-labelledby="prices-attention">
+          <h2 id="prices-attention" class="sr-only">Needs attention</h2>
+          <ul role="list" class="s-lines">
+            <li v-if="!answer.collecting" class="s-line font-semibold">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F2B45C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path :d="ICONS.warning" /></svg>
+              <span><span class="sr-only">Warning: </span>Price collection is off</span>
+            </li>
+            <li v-for="(pair, index) in excluded" :key="`${pair.code}/${pair.provider}`" class="s-line">
+              <button type="button" class="s-line-item prices-line" @click="show(pair)">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F2B45C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path :d="ICONS.warning" /></svg>
+                <span class="s-line-text">
+                  <span class="s-what"><span class="sr-only">Warning: </span>{{ pair.what }}</span>
+                  <span class="s-short">Not counting<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA7B4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path :d="ICONS.chevron" /></svg></span>
+                </span>
+              </button>
+              <button v-if="mayConfigure" type="button" class="s-btn" :class="{ 's-btn-primary': index === 0 }" :disabled="pending !== null" @click="setEnabled(pair.code, pair.provider, true, ENABLE_REASON)">
+                Enable<span class="sr-only"> {{ pair.what }}</span>
+              </button>
+              <p v-else class="s-muted m-0">Ask an admin to enable</p>
             </li>
           </ul>
-          <p v-if="!rate.observations.length" class="mt-2 text-sm text-consoleTextDim">No observations yet.</p>
-        </details>
-      </section>
-      <p v-if="usesCoinranking" class="text-sm text-consoleTextDim">
-        Data provided by <a href="https://coinranking.com" target="_blank" rel="noopener noreferrer" class="underline">Coinranking</a>.
-      </p>
-    </template>
-  </section>
+        </section>
+
+        <section aria-labelledby="prices-usd" class="s-card">
+          <h2 id="prices-usd" class="sr-only">USD prices</h2>
+          <div class="prices-scroll">
+            <div role="table" aria-labelledby="prices-usd" class="prices-table">
+              <div role="rowgroup">
+                <div role="row" class="prices-grid prices-head">
+                  <span role="columnheader">Asset</span>
+                  <span role="columnheader">Status</span>
+                  <span role="columnheader">Sources</span>
+                  <span role="columnheader" class="s-end">Price</span>
+                  <span role="columnheader" class="s-end">Updated</span>
+                  <span aria-hidden="true"></span>
+                </div>
+              </div>
+              <div role="rowgroup">
+                <div v-for="row in prices" :key="row.code" role="row" class="prices-grid prices-prow">
+                  <span role="rowheader" class="prices-pname">
+                    <span class="font-semibold">{{ row.symbol }}</span>
+                    <span class="prices-clip s-muted">{{ row.name }}</span>
+                  </span>
+                  <span role="cell" class="prices-wide flex items-center">
+                    <StatusMark :tone="row.word ? 'warn' : 'ok'" :word="row.word" quiet="Fresh" />
+                  </span>
+                  <span role="cell" class="prices-psrc s-num"><span class="prices-lab" aria-hidden="true">Sources </span>{{ row.sources }}</span>
+                  <span role="cell" class="prices-amount" :class="{ 's-muted': !row.exact }" :title="row.exact || undefined">{{ row.price }}</span>
+                  <span role="cell" class="prices-when">{{ row.updated }}</span>
+                  <span class="prices-wide" aria-hidden="true"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p v-if="testnet" class="prices-foot">At mainnet prices</p>
+        </section>
+
+        <section v-if="selected" aria-labelledby="prices-sources" class="s-card prices-sources">
+          <div class="prices-sources-head">
+            <h2 id="prices-sources" class="s-list-title">Sources</h2>
+            <Segmented :model-value="selected.code" label="Asset" :options="coinOptions" @update:model-value="pick" />
+          </div>
+          <p v-if="changeError" role="alert" class="prices-alert">{{ changeError }}</p>
+          <div role="table" :aria-label="`${selected.symbol} sources`">
+            <div role="rowgroup">
+              <div role="row" class="prices-grid prices-shead">
+                <span role="columnheader">Source</span>
+                <span role="columnheader">Status</span>
+                <span role="columnheader">Counts</span>
+                <span role="columnheader" class="s-end">Price</span>
+                <span role="columnheader" class="s-end">Updated</span>
+                <span aria-hidden="true"></span>
+              </div>
+            </div>
+            <div role="rowgroup">
+              <template v-for="line in lines" :key="line.provider">
+                <div role="row" class="prices-grid prices-srow">
+                  <span role="rowheader" class="prices-sname">
+                    <button type="button" class="prices-go" :aria-expanded="isOpen(line) ? 'true' : 'false'" :aria-controls="`source-${line.provider}`" @click="toggle(line)">{{ line.name }}</button>
+                  </span>
+                  <span role="cell" class="prices-sst flex items-center">
+                    <StatusMark v-bind="MARKS[line.mark]" />
+                  </span>
+                  <span role="cell" class="prices-ssw">
+                    <button v-if="mayConfigure && line.source" type="button" role="switch" class="prices-switch" :aria-checked="line.source.enabled ? 'true' : 'false'"
+                      :aria-label="`Count ${line.name} for ${selected.symbol}`" :disabled="pending !== null" @click="flip(line)">
+                      <span aria-hidden="true" class="prices-track" :class="{ 'prices-on': line.source.enabled }"><span class="prices-knob"></span></span>
+                    </button>
+                    <span v-else-if="line.source" class="s-muted">{{ line.source.enabled ? "On" : "Off" }}</span>
+                  </span>
+                  <span role="cell" class="prices-samount" :class="{ 's-muted': line.price === '—' }">{{ line.price }}</span>
+                  <span role="cell" class="prices-when prices-wide">{{ line.updated }}</span>
+                  <svg class="prices-wide prices-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA7B4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="isOpen(line) ? ICONS.up : ICONS.down" /></svg>
+                </div>
+                <div v-if="isOpen(line)" role="row">
+                  <div :id="`source-${line.provider}`" role="cell" class="prices-panel">
+                    <div v-if="asking === line.provider" class="prices-ask">
+                      <div class="prices-reason">
+                        <label :for="`stop-${line.provider}`" class="prices-label">Reason to disable</label>
+                        <input :id="`stop-${line.provider}`" v-model="reason" type="text" class="s-field" maxlength="200" placeholder="For the audit log" autocomplete="off" />
+                      </div>
+                      <button type="button" class="s-btn" @click="asking = ''">Cancel</button>
+                      <button type="button" class="s-btn" :disabled="!reason.trim() || pending !== null" @click="setEnabled(selected.code, line.provider, false, reason.trim())">
+                        Disable<span class="sr-only"> {{ line.name }}</span>
+                      </button>
+                    </div>
+                    <dl class="prices-facts">
+                      <div v-for="fact in line.facts" :key="fact.k" class="prices-fact">
+                        <dt class="s-muted">{{ fact.k }}</dt>
+                        <dd>{{ fact.v }}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </section>
+
+        <p v-if="usesCoinranking" class="s-muted m-0">Data provided by Coinranking</p>
+      </template>
+    </div>
+  </main>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Button, Dialog, Input } from "@/afcl";
 import { useCoreStore } from "@/stores/core";
-import { can } from "./can";
-import { formatAssetAmount } from "./exactDecimal";
-import { formatConsoleDateTime } from "./consoleDate";
-import PageHeader from "./PageHeader.vue";
-import InfoTip from "./InfoTip.vue";
 import LiveUpdates from "./LiveUpdates.vue";
-import {
-  applyConfirmedSource,
-  referenceState,
-  sourceGrid,
-  sourceRows,
-  sourceState,
-  type RateStatus,
-  type RatesResponse,
-  type SourceRow,
-  type SourceState,
-} from "./rates";
+import PageHeader from "./PageHeader.vue";
+import Segmented from "./Segmented.vue";
+import StatusMark from "./StatusMark.vue";
+import { can } from "./can";
+import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
+import { excludedPairs, priceRows, providerName, sourceLines, type Rate, type SourceLine, type SourceMark, type SourcesResponse } from "./rates";
+import { answerOf } from "./sweeps";
 
-// A routed page gets no adminUser prop, so read the store; this only decides rendering, the route enforces the key.
-const coreStore = useCoreStore();
-const mayConfigure = computed(() => can(coreStore.adminUser, "custom:rate_sources.configure"));
-const testnet = computed(() => resolveDeploymentMode(runtimeModeMeta(coreStore.config)) !== "mainnet");
-const snapshot = ref<RatesResponse | null>(null);
-const loading = ref(false);
-const error = ref("");
+const ICONS = {
+  refresh: "M20 11a8 8 0 0 0-14.6-3.5M4 4v4h4M4 13a8 8 0 0 0 14.6 3.5M20 20v-4h-4",
+  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
+  warning: "M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2",
+  chevron: "M9.5 6l6 6-6 6",
+  down: "M6 9.5l6 6 6-6",
+  up: "M6 14.5l6-6 6 6",
+};
+// A counting source is a grey check with no word; the rest say what they are.
+const MARKS: Record<SourceMark, { tone: "ok" | "warn"; word?: string; icon?: "idle"; quiet?: string }> = {
+  counting: { tone: "ok", quiet: "Counting" },
+  excluded: { tone: "warn", word: "Excluded" },
+  silent: { tone: "warn", word: "Silent" },
+  none: { tone: "ok", word: "No market", icon: "idle" },
+};
+// The backend requires a reason for every change; enabling is the safe direction, so it asks for none.
+const ENABLE_REASON = "operator review";
+
+// A routed page gets no adminUser prop, so read the store; this only decides rendering, the routes enforce the keys.
+const core = useCoreStore();
+const mayRead = computed(() => can(core.adminUser, "custom:reference.read"));
+const mayConfigure = computed(() => can(core.adminUser, "custom:rate_sources.configure"));
+const testnet = computed(() => resolveDeploymentMode(runtimeModeMeta(core.config)) !== "mainnet");
+
+const state = ref<"loading" | "error" | "ready">("loading");
+const answer = ref<SourcesResponse | null>(null);
+const rates = ref<Rate[]>([]);
+const reading = ref(false);
 const now = ref(Date.now());
-const usesCoinranking = computed(() => snapshot.value?.providers.some((provider) => provider.provider === "coinranking") ||
-  snapshot.value?.data.some((rate) => rate.observations.some((observation) => observation.provider === "coinranking")));
-const date = (value: string | null, missing = "—") => formatConsoleDateTime(value) || missing;
-const tableDate = (value: string | null, missing = "—") => {
-  const at = new Date(value ?? "");
-  return at.toDateString() === new Date(now.value).toDateString()
-    ? at.toLocaleTimeString("en-GB", { hour12: false })
-    : date(value, missing);
-};
-const rateClass: Record<RateStatus, string> = {
-  fresh: "border-pillPositiveEdge bg-pillPositiveFill text-pillPositiveText",
-  degraded: "border-pillWarningEdge bg-pillWarningFill text-pillWarningText",
-  disputed: "border-pillWarningEdge bg-pillWarningFill text-pillWarningText",
-  stale: "border-pillWarningEdge bg-pillWarningFill text-pillWarningText",
-  unavailable: "border-pillNeutralEdge bg-pillNeutralFill text-pillNeutralText",
-};
-
-const sources = computed<SourceRow[]>(() => (snapshot.value ? sourceRows(snapshot.value) : []));
-const grid = computed(() => sourceGrid(sources.value));
-const silentProviders = computed(() => (snapshot.value?.providers ?? []).filter((provider) => {
-  const mapped = sources.value.filter((source) => source.provider === provider.provider);
-  return mapped.length > 0 && mapped.every((source) => source.reporting === null);
-}));
-const excluded = computed(() => sources.value.filter((source) => !source.enabled));
-const pairOf = (source: { coin_code: string; provider: string }) => `${source.coin_code}/${source.provider}`;
-const hasEvidence = (source: SourceRow) =>
-  Boolean(source.reason || source.detail || source.observed || source.median) ||
-  source.deviation_bps !== null;
-
-// Each state has its own glyph and weight, never colour alone.
-const legend: SourceState[] = ["counting", "silent", "excluded", "unmapped"];
-const cellGlyph: Record<SourceState, string> = {
-  counting: "✓",
-  silent: "!",
-  excluded: "✕",
-  unmapped: "·",
-};
-const cellClass: Record<SourceState, string> = {
-  counting: "border border-consoleLineStrong text-consolePositive",
-  silent: "border-2 border-dashed border-pillWarningEdge font-bold text-consoleWarning",
-  excluded: "border-2 border-pillNegativeEdge bg-pillNegativeFill font-bold text-consoleText",
-  unmapped: "border border-dotted border-consoleLineStrong text-consoleTextDim",
-};
-const cellWord: Record<SourceState, string> = {
-  counting: "counting",
-  silent: "reporting nothing",
-  excluded: "not counting",
-  unmapped: "no market",
-};
-const cellLabel = (coin: string, provider: string, cell: SourceRow | null) =>
-  `${coin.toUpperCase()} on ${provider}: ${cellWord[sourceState(cell)]}`;
-
-// Held by key, not as a copied row, so the panel always shows the backend's latest state.
-const selectedPair = ref<string | null>(null);
-const selected = computed(() => sources.value.find((source) => pairOf(source) === selectedPair.value) ?? null);
-const selectedProvider = computed(() => snapshot.value?.providers.find((provider) => provider.provider === selected.value?.provider));
-const select = (source: SourceRow) => {
-  selectedPair.value = selectedPair.value === pairOf(source) ? null : pairOf(source);
-};
-
-/** The pair whose change is in flight, so two clicks cannot race one another. */
+const coin = ref("");
+const openProvider = ref("");
+const asking = ref("");
+const reason = ref("");
 const pending = ref<string | null>(null);
-const sourceError = ref("");
-const disabling = ref<SourceRow | null>(null);
-const disableReason = ref("");
-const disableDialog = ref<{ open: () => void } | null>(null);
+const changeError = ref("");
 
-function askToDisable(source: SourceRow) {
-  disabling.value = source;
-  disableReason.value = "";
-  sourceError.value = "";
-  disableDialog.value?.open();
+const prices = computed(() => (answer.value ? priceRows(answer.value, rates.value, now.value) : []));
+const excluded = computed(() => (answer.value ? excludedPairs(answer.value) : []));
+const coinOptions = computed(() => prices.value.map((row) => ({ id: row.code, label: row.symbol })));
+const selected = computed(() => prices.value.find((row) => row.code === coin.value) ?? prices.value[0]);
+const lines = computed(() => (answer.value && selected.value ? sourceLines(answer.value, selected.value.code, now.value) : []));
+const usesCoinranking = computed(() => answer.value?.sources.some((source) => source.provider === "coinranking") ?? false);
+
+const isOpen = (line: SourceLine) => openProvider.value === line.provider || asking.value === line.provider;
+function toggle(line: SourceLine) {
+  openProvider.value = isOpen(line) ? "" : line.provider;
+  asking.value = "";
+}
+function pick(code: string) {
+  coin.value = code;
+  openProvider.value = asking.value = "";
+}
+// An attention line opens its source under the asset it belongs to.
+function show(pair: { code: string; provider: string }) {
+  coin.value = pair.code;
+  openProvider.value = pair.provider;
+  asking.value = "";
+}
+// Enabling happens at once; disabling first asks for its reason in the row.
+function flip(line: SourceLine) {
+  if (!line.source || !selected.value) return;
+  if (!line.source.enabled) {
+    void setEnabled(selected.value.code, line.provider, true, ENABLE_REASON);
+    return;
+  }
+  asking.value = asking.value === line.provider ? "" : line.provider;
+  openProvider.value = line.provider;
+  reason.value = "";
 }
 
-const disableButtons = computed(() => [
-  {
-    label: "Cancel",
-    options: { variant: "secondary" },
-    onclick: (dialog: { hide: () => void }) => dialog.hide(),
-  },
-  {
-    label: "Disable source",
-    options: { variant: "danger", disabled: disableReason.value.trim() === "" },
-    onclick: (dialog: { hide: () => void }) => {
-      const target = disabling.value;
-      const reason = disableReason.value.trim();
-      if (!target || reason === "") return;
-      dialog.hide();
-      void setEnabled(target, false, reason);
-    },
-  },
-]);
+const get = <T>(path: string) => fetch(`${CONSOLE_BASE_URL}/api/${path}`, { cache: "no-store" }).then((response) => answerOf<T>(response));
 
-// Never optimistic: a refused or unreachable change must read as a failure.
-async function setEnabled(
-  source: { coin_code: string; provider: string },
-  enabled: boolean,
-  reason: string,
-) {
-  if (pending.value !== null) return;
-  pending.value = pairOf(source);
-  sourceError.value = "";
+// quiet: a signal, which keeps the last good prices when the read fails. One asked for during a read runs after it.
+let again = false;
+async function read(quiet = false) {
+  if (!mayRead.value) return;
+  if (reading.value) {
+    again = true;
+    return;
+  }
+  reading.value = true;
   try {
-    const response = await fetch("/admin/api/rates/sources", {
+    const [rateAnswer, sourceAnswer] = await Promise.all([get<{ data?: Rate[] }>("rates"), get<SourcesResponse>("rates/sources")]);
+    if (!Array.isArray(rateAnswer.data) || !Array.isArray(sourceAnswer.coins) || !Array.isArray(sourceAnswer.sources)) throw new Error("prices");
+    rates.value = rateAnswer.data;
+    answer.value = sourceAnswer;
+    // The asset with a source to review comes first; a chosen one stays chosen.
+    if (!sourceAnswer.coins.some((entry) => entry.code === coin.value)) coin.value = excludedPairs(sourceAnswer)[0]?.code ?? "";
+    state.value = "ready";
+  } catch {
+    if (!quiet || state.value !== "ready") state.value = "error";
+  } finally {
+    now.value = Date.now();
+    reading.value = false;
+  }
+  if (again) {
+    again = false;
+    await read(true);
+  }
+}
+
+// Never optimistic: the row shows what the backend holds after the change, read again.
+async function setEnabled(code: string, provider: string, enabled: boolean, why: string) {
+  if (pending.value !== null) return;
+  pending.value = `${code}/${provider}`;
+  changeError.value = "";
+  try {
+    const response = await fetch(`${CONSOLE_BASE_URL}/api/rates/sources`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ coin_code: source.coin_code, provider: source.provider, enabled, reason }),
+      body: JSON.stringify({ coin_code: code, provider, enabled, reason: why }),
       signal: AbortSignal.timeout(15000),
     });
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const stated = (body as { error?: unknown } | null)?.error;
-      throw new Error(
-        typeof stated === "string" && stated !== ""
-          ? stated
-          : `Could not change ${pairOf(source)} (${response.status}).`,
-      );
+      throw new Error(typeof stated === "string" && stated !== "" ? stated : `HTTP ${response.status}`);
     }
-    if (snapshot.value) {
-      snapshot.value.sources = applyConfirmedSource(snapshot.value.sources, body);
-    }
+    asking.value = "";
+    reason.value = "";
   } catch (cause) {
-    sourceError.value = `${pairOf(source)} is unchanged: ${cause instanceof Error ? cause.message : "the change could not be sent."}`;
+    const symbol = answer.value?.coins.find((entry) => entry.code === code)?.symbol ?? code.toUpperCase();
+    changeError.value = `${symbol} on ${providerName(provider)} is unchanged: ${cause instanceof Error ? cause.message : String(cause)}`;
   } finally {
     pending.value = null;
   }
+  await read(true);
 }
 
-let clockTimer: ReturnType<typeof setInterval>;
-let request: AbortController | undefined;
-
-// A signal reads quietly: no "Refreshing…", and a failed read keeps the last good prices on screen.
-async function refresh(quiet = false) {
-  if (request) return;
-  loading.value = !quiet;
-  request = new AbortController();
-  try {
-    const response = await fetch("/admin/api/rates", {
-      cache: "no-store",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
-    });
-    if (!response.ok) throw new Error(`Could not refresh rates (${response.status}).`);
-    const body: RatesResponse = await response.json();
-    if (!Array.isArray(body.data) || !Array.isArray(body.providers) || body.quote_currency !== "USD") {
-      throw new Error("The rates response is unavailable.");
-    }
-    snapshot.value = body;
-    error.value = "";
-  } catch (cause) {
-    error.value = cause instanceof Error && cause.message.startsWith("Could not refresh rates")
-      ? cause.message : "Could not refresh rates. Try again shortly.";
-  } finally {
-    now.value = Date.now();
-    loading.value = false;
-    request = undefined;
-  }
-}
-
+// Ages count up between signals.
+let clock: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
-  void refresh();
-  clockTimer = setInterval(() => { now.value = Date.now(); }, 1000);
+  void read();
+  clock = setInterval(() => { now.value = Date.now(); }, 1000);
 });
-onBeforeUnmount(() => {
-  clearInterval(clockTimer);
-  request?.abort();
-});
+onBeforeUnmount(() => clearInterval(clock));
 </script>
 
 <style scoped>
-.rates-page { font-size: 13px; }
-.rates-page :is(.text-sm, table) { font-size: 13px; }
-.rates-controls { display: grid; gap: 24px; align-items: start; }
-th, td { padding: 7px 12px; vertical-align: top; }
-thead th { height: 32px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
-tbody th { font-weight: 500; }
-.rate-pill { display: inline-flex; align-items: center; height: 20px; padding: 0 9px; border-width: 1px; border-radius: 999px; font-size: 12px; font-weight: 500; }
-th.grid-head, td.grid-head, td.grid-cell { padding: 4px 8px; vertical-align: middle; }
-.rates-controls table { font-size: 12px; }
-.rates-controls th, .rates-controls td { padding: 8px; }
-.rates-controls th.grid-head, .rates-controls td.grid-cell { padding: 4px 6px; }
-.rates-controls tr[id] { scroll-margin-top: 80px; }
-.rates-page :deep(.afcl-button) { min-height: 32px; padding-top: 5px; padding-bottom: 5px; font-size: 13px; }
-@media (min-width: 1280px) { .rates-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.prices-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 72px; box-sizing: border-box; margin: 0;
+  padding: 12px 16px; border-radius: 10px; background: #151C23; }
+.prices-error { flex: 1 1 260px; min-width: 0; margin: 0; display: flex; align-items: center; gap: 12px; font-weight: 600; }
+.prices-error svg { flex: none; }
+/* An attention line's item is a button: it opens its source below. */
+.prices-line { padding: 0; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.prices-line:hover .s-what { text-decoration: underline; }
+.prices-line:focus-visible { outline-offset: -2px; }
+
+.prices-scroll { position: relative; overflow-x: auto; }
+.prices-table { min-width: 680px; }
+.prices-grid { display: grid; align-items: center; gap: 16px;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
+.prices-head { padding: 12px 16px 8px; color: #9AA7B4; }
+.prices-prow { min-height: 52px; padding: 0 16px; box-sizing: border-box; }
+.prices-prow + .prices-prow { border-top: 1px solid #212B35; }
+.prices-pname { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.prices-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prices-amount, .prices-samount { text-align: right; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.prices-when { text-align: right; color: #9AA7B4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.prices-lab { display: none; }
+.prices-foot { margin: 0; padding: 12px 16px; border-top: 1px solid #212B35; color: #9AA7B4; }
+
+.prices-sources { padding-bottom: 8px; }
+.prices-sources-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; }
+.prices-sources-head .s-list-title { padding: 0; }
+.prices-alert { margin: 0; padding: 0 16px 12px; color: #FF8A80; }
+.prices-shead { padding: 0 16px 8px; color: #9AA7B4; }
+.prices-srow { position: relative; min-height: 52px; padding: 0 16px; box-sizing: border-box; border-top: 1px solid #212B35; }
+.prices-srow:hover { background: #1C242D; }
+.prices-sname { display: flex; min-width: 0; }
+/* The row's name is its button; the click area is the whole row, and the switch sits above it. */
+.prices-go { display: inline-flex; align-items: center; min-width: 44px; max-width: 100%; min-height: 44px; padding: 0; border: 0;
+  background: transparent; color: #E9EEF4; font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+.prices-go::after { content: ""; position: absolute; inset: 0; }
+.prices-go:focus-visible { outline: none; }
+.prices-go:focus-visible::after { outline: 2px solid #7FB3FF; outline-offset: -2px; }
+.prices-ssw { display: flex; align-items: center; min-height: 44px; }
+.prices-switch { position: relative; z-index: 1; display: inline-flex; align-items: center; flex: none; width: 52px; height: 44px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+.prices-switch:disabled { cursor: default; opacity: .6; }
+/* The switch says its state by where the knob sits and by its fill, not by a hue. */
+.prices-track { display: block; box-sizing: border-box; width: 36px; height: 20px; padding: 2px; border: 1px solid #6B7785; border-radius: 10px;
+  background: transparent; }
+.prices-knob { display: block; width: 14px; height: 14px; border-radius: 50%; background: #9AA7B4; }
+.prices-on { border-color: #9AA7B4; background: #9AA7B4; }
+.prices-on .prices-knob { margin-left: 16px; background: #0E1318; }
+.prices-chevron { justify-self: end; }
+.prices-panel { display: flex; flex-direction: column; gap: 16px; padding: 4px 16px 16px; }
+.prices-ask { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.prices-reason { flex: 1 1 240px; min-width: 0; max-width: 480px; }
+.prices-reason .s-field::placeholder { color: #9AA7B4; opacity: 1; }
+.prices-label { display: block; margin: 0 0 4px; color: #9AA7B4; }
+.prices-facts { margin: 0; display: flex; flex-wrap: wrap; gap: 16px 24px; }
+.prices-fact { flex: 0 1 160px; min-width: 0; }
+.prices-fact dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+@media (max-width: 819px) {
+  /* Rows take two lines; the heads, the status and the ages go, and the sources' count says what it is. */
+  .prices-table { min-width: 0; }
+  .prices-head, .prices-shead, .prices-wide { display: none; }
+  .prices-prow.prices-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 16px; }
+  .prices-pname { grid-area: 1 / 1; }
+  .prices-psrc { grid-area: 2 / 1; }
+  .prices-amount { grid-area: 1 / 2; }
+  .prices-prow .prices-when { grid-area: 2 / 2; }
+  .prices-lab { display: inline; color: #9AA7B4; }
+  .prices-srow.prices-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 4px 16px; }
+  .prices-sname { grid-area: 1 / 1; }
+  .prices-sst { grid-area: 2 / 1; }
+  .prices-samount { grid-area: 1 / 2; }
+  .prices-ssw { grid-area: 2 / 2; justify-content: flex-end; }
+}
 </style>

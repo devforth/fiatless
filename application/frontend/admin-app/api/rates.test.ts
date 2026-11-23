@@ -1,13 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { initInternalApi, type requireAction } from "./fiatless.js";
+import { formatConsoleDateTime } from "../custom/consoleDate.js";
 import {
-  applyConfirmedSource,
+  SOURCE_MAX_AGE_MS,
+  countingSources,
+  excludedPairs,
+  priceRows,
+  priceText,
   referenceState,
-  sourceGrid,
-  sourceRows,
-  sourceState,
+  sinceText,
+  sourceLines,
+  sourceMark,
+  untilText,
+  type PriceSource,
   type Rate,
+  type SourcesResponse,
 } from "../custom/rates.js";
 
 const rate: Rate = {
@@ -128,165 +137,135 @@ const disabledSource = {
   changed_by: "collector",
 };
 
-test("a disabled pair keeps reporting, and its evidence never passes through a float", () => {
-  const rows = sourceRows({
-    sources: [
-      { ...disabledSource, coin_code: "trx", provider: "kraken", enabled: true, reason: null, detail: null, observed_price: null, peer_median: null, deviation_bps: null, changed_at: null, changed_by: null },
-      disabledSource,
-    ],
-    data: [
-      {
-        ...rate,
-        observations: [
-          { coin_code: "btc", provider: "gemini", instrument: "btcusd", quote_currency: "USD", price: "4.9500000000000000007", source_updated_at: "2026-09-06T15:20:00Z", received_at: "2026-09-06T15:20:01Z" },
-          { coin_code: "btc", provider: "kraken", instrument: "XXBTZUSD", quote_currency: "USD", price: "2.92", source_updated_at: null, received_at: "2026-09-06T15:20:02Z" },
-        ],
-      },
-    ],
-  });
-
-  assert.deepEqual(rows.map((row) => `${row.coin_code}/${row.provider}`), ["btc/gemini", "trx/kraken"]);
-
-  const [excluded, healthy] = rows;
-  assert.equal(excluded.observed?.exact, "4.95");
-  assert.equal(excluded.median?.exact, EXACT_PRICE);
-  assert.notEqual(EXACT_PRICE, String(Number(EXACT_PRICE)), "the fixture no longer detects a float");
-  assert.equal(excluded.median?.text, "2.92");
-  assert.equal(excluded.median?.truncated, true);
-  assert.equal(excluded.deviation_bps, 6940);
-  assert.equal(excluded.reason, "outlier");
-  assert.equal(excluded.changed_by, "collector");
-
-  assert.equal(excluded.reporting?.exact, "4.9500000000000000007");
-  assert.equal(excluded.reporting_at, "2026-09-06T15:20:00Z");
-
-  // A provider with no observation reports nothing, never another provider's price.
-  assert.equal(healthy.observed, null);
-  assert.equal(healthy.median, null);
-  assert.equal(healthy.deviation_bps, null);
-  assert.equal(healthy.reporting, null);
-  assert.equal(healthy.reporting_at, null);
-
-  // No `sources` key at all — an older backend — is an empty section, not a throw.
-  assert.deepEqual(sourceRows({ data: [rate] } as never), []);
+const NOW = Date.parse("2026-11-21T12:04:00Z");
+const priceSource = (over: Partial<PriceSource>): PriceSource => ({
+  coin_code: "trx", provider: "kraken", instrument: "TRXUSD", enabled: true, reason: null, detail: null,
+  observed_price: null, peer_median: null, deviation_bps: null, changed_at: null, changed_by: null,
+  price: "0.2501", source_updated_at: "2026-11-21T12:03:54Z", received_at: "2026-11-21T12:03:55Z", ...over,
 });
 
-const pair = (coin_code: string, provider: string, enabled: boolean) => ({
-  coin_code,
-  provider,
-  enabled,
-  reason: null,
-  detail: null,
-  observed_price: null,
-  peer_median: null,
-  deviation_bps: null,
-  changed_at: null,
-  changed_by: null,
-});
-const quote = (coin_code: string, provider: string) => ({
-  coin_code,
-  provider,
-  instrument: `${coin_code}usd`,
-  quote_currency: "USD",
-  price: "2.92",
-  source_updated_at: "2026-09-06T15:20:00Z",
-  received_at: "2026-09-06T15:20:01Z",
-});
-const coin = (coin_code: string, providers: string[]): Rate => ({
-  ...rate,
-  coin_code,
-  observations: providers.map((provider) => quote(coin_code, provider)),
+test("a source counts while it is enabled and answered inside five minutes; excluded outranks silent; no mapping is no market", () => {
+  assert.equal(SOURCE_MAX_AGE_MS, 300_000);
+  assert.equal(sourceMark(priceSource({}), NOW), "counting");
+  // Its own time, where it states one, says how old its price is.
+  assert.equal(sourceMark(priceSource({ source_updated_at: "2026-11-21T11:59:00Z" }), NOW), "silent");
+  assert.equal(sourceMark(priceSource({ source_updated_at: "2026-11-21T11:59:00.001Z" }), NOW), "counting");
+  assert.equal(sourceMark(priceSource({ source_updated_at: null, received_at: "2026-11-21T11:59:00Z" }), NOW), "silent");
+  assert.equal(sourceMark(priceSource({ source_updated_at: null }), NOW), "counting");
+  assert.equal(sourceMark(priceSource({ price: null, source_updated_at: null, received_at: null }), NOW), "silent");
+  assert.equal(sourceMark(priceSource({ enabled: false }), NOW), "excluded");
+  assert.equal(sourceMark(priceSource({ enabled: false, price: null }), NOW), "excluded");
+  assert.equal(sourceMark(undefined, NOW), "none");
+  assert.equal(countingSources([priceSource({}), priceSource({ provider: "gemini", enabled: false }), priceSource({ coin_code: "bnb" })], "trx", NOW), 1);
 });
 
-test("a mapped source that has never reported reads apart from one that is reporting", () => {
-  const [reporting] = sourceRows({ sources: [pair("btc", "kraken", true)], data: [coin("btc", ["kraken"])] });
-  const [silent] = sourceRows({ sources: [pair("btc", "kraken", true)], data: [coin("btc", [])] });
-
-  assert.equal(reporting.reporting?.exact, "2.92");
-  assert.equal(silent.reporting, null);
-  assert.equal(sourceState(reporting), "counting");
-  assert.equal(sourceState(silent), "silent");
-
-  assert.equal(sourceState({ ...silent, enabled: false }), "excluded");
-  assert.equal(sourceState({ ...reporting, enabled: false }), "excluded");
-
-  assert.equal(sourceState(null), "unmapped");
+test("a price reads as S writes it: two decimals from $10, four below, cut and never rounded up, never through a float", () => {
+  assert.equal(priceText("96004.5"), "$96,004.50");
+  assert.equal(priceText("640.05"), "$640.05");
+  assert.equal(priceText("10"), "$10.00");
+  assert.equal(priceText("9.99999"), "$9.9999");
+  assert.equal(priceText("0.2501"), "$0.2501");
+  assert.equal(priceText("1.00019"), "$1.0001");
+  assert.equal(priceText(EXACT_PRICE), "$2.9200");
+  assert.equal(priceText("123456789012345678901.999"), "$123,456,789,012,345,678,901.99");
+  assert.equal(priceText("0.00001"), "< $0.0001");
+  for (const nothing of [null, undefined, "", "abc", "-1", "1e3"]) assert.equal(priceText(nothing), "—", String(nothing));
 });
 
-// Fixture counts all differ, so a helper returning the wrong one cannot pass by coincidence.
-const mappedPairs = [
-  pair("btc", "bitfinex", true),
-  pair("btc", "coinranking", true),
-  pair("btc", "gemini", false),
-  pair("btc", "kraken", true),
-  pair("bnb", "coinranking", true),
-  pair("bnb", "gemini", true),
-  pair("bnb", "kraken", true),
-  pair("trx", "kraken", false),
-];
-const mappedQuotes = [
-  coin("btc", ["bitfinex", "gemini", "kraken"]),
-  coin("bnb", ["gemini"]),
-  coin("trx", []),
-];
-
-test("the source grid lays coins down the side and providers across the top, holes included", () => {
-  const grid = sourceGrid(sourceRows({ sources: mappedPairs, data: mappedQuotes }));
-
-  assert.deepEqual(grid.providers, ["bitfinex", "coinranking", "gemini", "kraken"]);
-  assert.deepEqual(grid.coins.map((row) => row.coin_code), ["bnb", "btc", "trx"]);
-
-  assert.deepEqual(
-    grid.coins.map((row) => row.cells.map(sourceState)),
-    [
-      ["unmapped", "silent", "counting", "silent"],
-      ["counting", "silent", "excluded", "counting"],
-      ["unmapped", "unmapped", "unmapped", "excluded"],
-    ],
-  );
-
-  assert.equal(grid.coins[1].cells[2]?.coin_code, "btc");
-  assert.equal(grid.coins[1].cells[2]?.provider, "gemini");
-
-  assert.equal(grid.mapped, 8);
-  assert.equal(grid.excluded, 2);
-  // trx/kraken is excluded AND reporting nothing: counted once, as excluded.
-  assert.equal(grid.silent, 3);
-
-  assert.deepEqual(sourceGrid([]), { providers: [], coins: [], mapped: 0, excluded: 0, silent: 0 });
+test("ages count seconds, then minutes, hours and days; a poll past its time is due", () => {
+  assert.equal(sinceText("2026-11-21T12:03:54Z", NOW), "6 s ago");
+  assert.equal(sinceText("2026-11-21T12:03:00Z", NOW), "1 min ago");
+  assert.equal(sinceText("2026-11-21T10:04:00Z", NOW), "2 h ago");
+  assert.equal(sinceText("2026-11-18T12:04:00Z", NOW), "3 d ago");
+  // A clock ahead of this one never reads as negative.
+  assert.equal(sinceText("2026-11-21T12:05:00Z", NOW), "0 s ago");
+  assert.equal(sinceText(null, NOW), "—");
+  assert.equal(untilText("2026-11-21T12:04:54Z", NOW), "in 54 s");
+  assert.equal(untilText("2026-11-21T12:04:00.5Z", NOW), "in 1 s");
+  assert.equal(untilText("2026-11-21T12:14:00Z", NOW), "in 10 min");
+  assert.equal(untilText("2026-11-21T12:04:00Z", NOW), "Due");
+  assert.equal(untilText(null, NOW), "—");
 });
 
-test("only the state the backend confirmed reaches the row", () => {
-  const current = [disabledSource, { ...disabledSource, provider: "kraken" }];
+const listing: SourcesResponse = {
+  coins: [{ code: "trx", symbol: "TRX", name: "TRON" }, { code: "bnb", symbol: "BNB", name: "BNB" }, { code: "usdx", symbol: "USDX", name: "USD X" }],
+  sources: [
+    priceSource({}),
+    priceSource({ provider: "bitfinex", instrument: "tTRXUSD", enabled: false, reason: "outlier", detail: "price deviated 204 bps from the 3-source median",
+      observed_price: "0.2552", peer_median: EXACT_PRICE, deviation_bps: 204, changed_at: "2026-11-20T14:12:00Z", changed_by: "collector",
+      price: "0.2552", source_updated_at: "2026-11-21T12:03:49Z" }),
+    priceSource({ provider: "gemini", instrument: "trxusd", enabled: false, reason: "quoting a dead market", changed_at: "2026-11-21T10:00:00Z",
+      changed_by: "operator:5f1e", source_updated_at: "2026-11-21T11:00:00Z" }),
+    priceSource({ provider: "coinranking", instrument: "qUhEFk1I61atv", price: null, source_updated_at: null, received_at: null }),
+    priceSource({ coin_code: "bnb", provider: "bitstamp", instrument: "bnbusd" }),
+    priceSource({ coin_code: "bnb", provider: "kraken", instrument: "BNBUSD", enabled: false, changed_by: "collector" }),
+  ],
+  providers: [{ provider: "kraken", next_poll_at: "2026-11-21T12:04:54Z" }, { provider: "coinranking", next_poll_at: "2026-11-21T12:00:00Z" }],
+  collecting: true,
+};
 
-  const admitted = applyConfirmedSource(current, { ...disabledSource, enabled: true, reason: "operator review", changed_by: "ops@example.com" });
-  assert.deepEqual(admitted.map((source) => source.enabled), [true, false]);
-  assert.equal(admitted[0].changed_by, "ops@example.com");
-  assert.equal(admitted.length, 2, "the confirmed pair was appended instead of replaced");
-  assert.deepEqual(current.map((source) => source.enabled), [false, false], "the caller's list was mutated");
-
-  assert.equal(applyConfirmedSource(current, { ...disabledSource, coin_code: "trx" }).length, 3);
-
-  for (const body of [
-    null,
-    undefined,
-    "OK",
-    42,
-    [],
-    { error: "unknown coin" },
-    { coin_code: "btc", provider: "gemini" },
-    { coin_code: "btc", provider: "gemini", enabled: "true" },
-    { coin_code: "btc", enabled: true },
-    { provider: "gemini", enabled: true },
-  ]) {
-    assert.throws(
-      () => applyConfirmedSource(current, body),
-      /did not confirm/,
-      `accepted ${JSON.stringify(body) ?? String(body)} as a confirmation`,
-    );
-  }
+test("the USD prices table takes the backend's price and status, counts the sources counting now, and drops an expired price", () => {
+  const rates = [
+    { ...rate, coin_code: "trx", price: "0.2501", status: "fresh" as const, as_of: "2026-11-21T12:03:54Z", expires_at: "2026-11-21T12:05:54Z" },
+    { ...rate, coin_code: "bnb", price: "640.05", status: "degraded" as const, as_of: "2026-11-21T12:00:00Z", expires_at: "2026-11-21T12:02:00Z" },
+  ];
+  const rows = priceRows(listing, rates, NOW);
+  assert.deepEqual(rows.map((row) => [row.symbol, row.name, row.status, row.word, row.sources, row.price, row.updated]), [
+    ["BNB", "", "stale", "Stale", 1, "—", "—"],
+    ["TRX", "TRON", "fresh", "", 1, "$0.2501", "6 s ago"],
+    ["USDX", "USD X", "unavailable", "No price", 0, "—", "—"],
+  ]);
+  assert.equal(rows[1].exact, "0.2501");
+  assert.equal(rows[0].exact, "");
+  // A degraded price that has not expired still values balances.
+  assert.equal(priceRows(listing, rates, Date.parse("2026-11-21T12:01:00Z"))[0].price, "$640.05");
 });
 
+test("each pair a person must enable is named by its coin then provider, and none that counts", () => {
+  assert.deepEqual(excludedPairs(listing), [
+    { code: "bnb", symbol: "BNB", provider: "kraken", what: "BNB on Kraken" },
+    { code: "trx", symbol: "TRX", provider: "bitfinex", what: "TRX on Bitfinex" },
+    { code: "trx", symbol: "TRX", provider: "gemini", what: "TRX on Gemini" },
+  ]);
+  assert.deepEqual(excludedPairs({ ...listing, sources: [priceSource({})] }), []);
+});
+
+test("one coin's sources list every provider in order; an excluded one keeps reporting and says why and by whom", () => {
+  const lines = sourceLines(listing, "trx", NOW);
+  assert.deepEqual(lines.map((line) => [line.name, line.mark, line.price, line.updated]), [
+    ["Kraken", "counting", "$0.2501", "6 s ago"],
+    ["Bitfinex", "excluded", "$0.2552", "11 s ago"],
+    ["Bitstamp", "none", "—", "—"],
+    ["Gemini", "excluded", "$0.2501", "1 h ago"],
+    ["Coinranking", "silent", "—", "—"],
+  ]);
+  const facts = (name: string) => lines.find((line) => line.name === name)!.facts.map((fact) => `${fact.k}: ${fact.v}`);
+  assert.deepEqual(facts("Kraken"), ["Market: TRXUSD", "Last answer: 5 s ago", "Next poll: in 54 s"]);
+  assert.deepEqual(facts("Bitfinex"), ["Reason: Far from its peers", "Peers: $2.9200", "Off by: 204 bps",
+    `Changed: ${formatConsoleDateTime("2026-11-20T14:12:00Z")}`, "By: System"]);
+  assert.deepEqual(facts("Gemini"), ["Reason: quoting a dead market", `Changed: ${formatConsoleDateTime("2026-11-21T10:00:00Z")}`, "By: Operator"]);
+  assert.deepEqual(facts("Bitstamp"), ["Market: Not listed"]);
+  assert.deepEqual(facts("Coinranking"), ["Market: qUhEFk1I61atv", "Last answer: Never", "Next poll: Due"]);
+  assert.equal(lines[2].source, undefined, "an unmapped provider has a switch to flip");
+  assert.deepEqual(sourceLines(listing, "usdx", NOW).map((line) => line.mark), ["none", "none", "none", "none", "none"]);
+});
+
+test("the Prices page enables at once, asks for a reason before it disables, and shows each door only to its key", () => {
+  const page = readFileSync(new URL("../custom/Rates.vue", import.meta.url), "utf8");
+  assert.match(page, /const mayConfigure = computed\(\(\) => can\(core\.adminUser, "custom:rate_sources\.configure"\)\);/);
+  assert.match(page, /<button v-if="mayConfigure" type="button" class="s-btn" :class="\{ 's-btn-primary': index === 0 \}"[^>]*@click="setEnabled\(pair\.code, pair\.provider, true, ENABLE_REASON\)">/);
+  assert.match(page, /<p v-else class="s-muted m-0">Ask an admin to enable<\/p>/);
+  assert.match(page, /<button v-if="mayConfigure && line\.source" type="button" role="switch"/);
+  assert.match(page, /<span v-else-if="line\.source" class="s-muted">\{\{ line\.source\.enabled \? "On" : "Off" \}\}<\/span>/);
+  // The switch enables at once; on an enabled source it opens the row's reason instead.
+  const flip = page.slice(page.indexOf("function flip("), page.indexOf("const get ="));
+  assert.match(flip, /if \(!line\.source\.enabled\) \{\s*void setEnabled\(selected\.value\.code, line\.provider, true, ENABLE_REASON\);\s*return;\s*\}/);
+  assert.match(flip, /asking\.value = asking\.value === line\.provider \? "" : line\.provider;/);
+  assert.match(page, /:disabled="!reason\.trim\(\) \|\| pending !== null" @click="setEnabled\(selected\.code, line\.provider, false, reason\.trim\(\)\)"/);
+  // Never optimistic: the change is read back from the backend.
+  assert.match(page, /\n  await read\(true\);\n\}/);
+  assert.match(page, /<p v-if="testnet" class="prices-foot">At mainnet prices<\/p>/);
+});
 test("changing a source is audited under the console prefix before the backend is asked", async (t) => {
   type Handler = ReturnType<typeof requireAction>;
   let handler: Handler | undefined;

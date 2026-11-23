@@ -99,6 +99,10 @@ var databaseRoleAdminReads = append(
 	"deposit_wallet_requested_assets",
 	// Migration 161: what moved the money where the ledger counts more at a customer address; a view, no address.
 	"deposit_gap_outflows",
+	// Migration 162, the Assets page: each asset's network, contract and capabilities; a view, so no read needs
+	// chain_assets. The Prices page: each price source's state.
+	"chain_asset_deployments",
+	"market_rate_source_states",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

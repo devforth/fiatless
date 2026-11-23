@@ -1,12 +1,9 @@
 import { AdminForthDataTypes } from "adminforth";
 import type {
-  AdminForthResource,
-  AdminForthResourceColumn,
   AdminForthResourceInput,
   AdminUser,
   IAdminForth,
 } from "adminforth";
-import ForeignInlineListPlugin from "@adminforth/foreign-inline-list";
 import { callFiatless, onMainnet } from "../api/fiatless.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { MAINNET_LISTING } from "../custom/addToken.js";
@@ -77,7 +74,7 @@ async function createCoinThroughBackend({
   return { ok: false, error: stated || `Backend answered ${upstream.response.status}` };
 }
 
-// Coins are logical assets (USDT, ETH); their per-network deployments are the Tokens resource.
+// Coins are logical assets (USDT, ETH); the Assets page lists each one's deployments from chain_assets.
 export default {
   dataSource: "maindb",
   table: "coins",
@@ -93,32 +90,9 @@ export default {
     showFieldGroups: [
       { groupName: "Asset", columns: ["name", "symbol", "is_active"] },
       { groupName: "Price sources", columns: ["meta"] },
-      { groupName: "Network deployments", columns: [], noTitle: true },
       { groupName: "Identifiers", columns: ["id", "code", "logo_url"] },
     ],
   },
-  plugins: [
-    new ForeignInlineListPlugin({
-      foreignResourceId: "tokens",
-      placeInGroup: { name: "Network deployments", position: 0 },
-      modifyTableResourceConfig: (resourceConfig: AdminForthResource) => {
-        const coinIdColumn = resourceConfig.columns.find(
-          (column: AdminForthResourceColumn) => column.name === "coin_id",
-        );
-        if (coinIdColumn) {
-          coinIdColumn.showIn = {
-            show: true,
-            list: false,
-            edit: true,
-            create: true,
-            filter: false,
-          };
-        }
-        resourceConfig.label = "Networks";
-        resourceConfig.options!.listPageSize = 5;
-      },
-    }),
-  ],
   columns: [
     {
       // No fillOnCreate: the backend derives the id from the code.

@@ -64,7 +64,7 @@ test("a destination tag is an XRPL-only unsigned 32-bit integer; memo is never o
 test("a Solana token names the wallet owner; everything else is an address", () => {
   assert.equal(destinationTypeFor("solana_spl"), "wallet_owner");
   assert.equal(destinationTypeFor("solana_token_2022"), "wallet_owner");
-  for (const standard of ["native", "evm_erc20", "tron_trc20", "tron_trc10", "xrpl_issued", "legacy_contract", undefined]) {
+  for (const standard of ["native", "evm_erc20", "tron_trc20", "tron_trc10", "xrpl_issued", undefined]) {
     assert.equal(destinationTypeFor(standard), "address", String(standard));
   }
 });

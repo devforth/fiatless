@@ -8,6 +8,7 @@ import { resolveDeploymentMode } from "../custom/deploymentMode.js";
 import { MAINNET_LISTING } from "../custom/addToken.js";
 import { initWithdrawalsApi } from "./withdrawals.js";
 import { initAssetsApi } from "./assets.js";
+import { initCatalogApi } from "./catalog.js";
 import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
@@ -273,6 +274,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
 
   initWithdrawalsApi(app, admin);
   initAssetsApi(app, admin);
+  initCatalogApi(app, admin);
 }
 
 // Sums come from the wallet_asset_balances view, the only money object the console's role may read.

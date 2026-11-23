@@ -38,6 +38,7 @@ test("on mainnet every listing door hides itself, and each page that held one sa
     ["AddEVMChain.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, 'custom:blockchains\.configure'\)\);/],
     ["AddToken.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
     ["AssetsPanel.vue", /const mayConfigure = computed\(\(\) => !listingNote\.value && can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
+    ["NewAsset.vue", /const mayCreate = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, "coins:create"\)\);/],
   ] as const) {
     const page = source(file);
     assert.match(page, /const core = useCoreStore\(\);/, file);
@@ -45,6 +46,7 @@ test("on mainnet every listing door hides itself, and each page that held one sa
   }
   assert.match(source("AddEVMChain.vue"), /<span v-if="mayConfigure"/);
   assert.match(source("AddToken.vue"), /<span v-if="mayConfigure"/);
+  assert.match(source("NewAsset.vue"), /<span v-if="mayCreate" class="block">/);
   const panel = source("AssetsPanel.vue");
   assert.match(panel, /const listingNote = computed\(\(\) => serverListingNote\(runtimeModeMeta\(core\.config\)\)\);/);
   assert.match(panel, /<button v-if="mayConfigure && canEnable\(asset\.state\)"/);
@@ -57,8 +59,13 @@ test("on mainnet every listing door hides itself, and each page that held one sa
   assert.match(networks, /<p v-if="listingNote"[^>]*>\{\{ listingNote \}\}<\/p>/);
   const assets = source("Coins.vue");
   assert.match(assets, /const listingNote = computed\(\(\) => serverListingNote\(runtimeModeMeta\(core\.config\)\)\);/);
-  assert.match(assets, /<a v-if="can\(user, 'coins:create'\) && !listingNote"[^>]*>New asset<\/a>/, "New asset still shows on mainnet");
   assert.match(assets, /<p v-if="listingNote"[^>]*>\{\{ listingNote \}\}<\/p>/);
+  // The Assets page's two doors: Add token in the top bar, New asset in More. Each also keeps its own gate above.
+  assert.match(assets, /const mayAddToken = computed\(\(\) => !listingNote\.value && can\(user\.value, "custom:blockchains\.configure"\) && mayPrices\.value\);/,
+    "Add token still shows on mainnet");
+  assert.match(assets, /<template v-if="mayAddToken" #actions><AddToken :admin-user="user" trigger="button" @done="refresh\(true\)" \/><\/template>/);
+  assert.match(assets, /<li><NewAsset :admin-user="user" @done="refresh\(true\)" \/><\/li>/);
+  assert.match(source("NewAsset.vue"), /fetch\("\/admin\/api\/coins", \{\s*method: "POST"/);
 });
 
 test("the Networks page's one Add menu holds both doors and shows only where a door would open", () => {
@@ -69,9 +76,13 @@ test("the Networks page's one Add menu holds both doors and shows only where a d
   assert.match(menu, /<li><AddEVMChain :admin-user="user" \/><\/li>/);
   assert.match(menu, /<li><AddToken :admin-user="user" \/><\/li>/);
   // Each item is its dialog's trigger, so each door keeps its own dialog, route and audit.
-  for (const [file, label] of [["AddEVMChain.vue", "Add EVM chain"], ["AddToken.vue", "Add token"]]) {
-    assert.match(source(file), new RegExp(`<template #trigger>\\s*<button type="button" class="s-item" @click="openDialog">${label}</button>`), file);
-  }
+  assert.match(source("AddEVMChain.vue"), /<template #trigger>\s*<button type="button" class="s-item" @click="openDialog">Add EVM chain<\/button>/);
+  const token = source("AddToken.vue");
+  const trigger = token.slice(token.indexOf("<template #trigger>"), token.indexOf("</template>", token.indexOf("<template #trigger>")));
+  assert.match(trigger, /<button v-else type="button" class="s-item" @click="openDialog">Add token<\/button>/);
+  // The Assets page's top bar opens the same dialog from a button; the menu item stays the default.
+  assert.match(trigger, /<button v-if="trigger === 'button'" type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">/);
+  assert.match(token, /withDefaults\(defineProps<\{ adminUser\?: unknown; trigger\?: "item" \| "button" \}>\(\), \{ adminUser: undefined, trigger: "item" \}\)/);
   assert.match(source("AddEVMChain.vue"), /fetch\('\/admin\/api\/blockchains', \{/);
   assert.match(source("AddEVMChain.vue"), />Starts after the next restart</);
   assert.match(source("AddToken.vue"), /fetch\(`\/admin\/api\/blockchains\/\$\{encodeURIComponent\(networkId\.value\)\}\/assets`, postJSON\(admit\.body\)\)/);
