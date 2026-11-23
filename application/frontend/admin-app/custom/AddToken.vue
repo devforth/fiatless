@@ -1,99 +1,55 @@
 <template>
-  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it shrinks back to the button. -->
-  <span v-if="mayConfigure" class="inline-flex">
-  <Dialog class="w-[640px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
+  <!-- An item of the Networks page's Add menu: the item is the dialog's trigger. -->
+  <span v-if="mayConfigure" class="block">
+  <Dialog class="w-[480px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
     <template #trigger>
-      <Button class="h-8" variant="secondary" @click="openDialog" icon="flowbite:plus-solid">Add token</Button>
+      <button type="button" class="s-item" @click="openDialog">Add token</button>
     </template>
 
-    <div class="space-y-4 p-4 text-sm">
-      <p v-if="loadError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-consoleNegative">
-        {{ loadError }}
-      </p>
-
-      <div>
-        <label class="mb-1 block font-medium text-consoleText text-consoleTextDim">Network</label>
-        <Select class="w-full" v-model="networkId" :options="networkOptions" placeholder="Select a network" @update:modelValue="resetLookup" />
-      </div>
-      <div>
-        <label class="mb-1 block font-medium text-consoleText text-consoleTextDim">Contract address</label>
-        <Input type="text" fullWidth v-model="contract" placeholder="0x… or T…" @update:modelValue="resetLookup" />
-      </div>
-      <p class="rounded border border-pillWarningEdge p-3 text-consoleWarning">
-        Anyone can deploy a copycat token. Check the contract on the explorer first.
-      </p>
-      <div class="flex flex-wrap items-center gap-3">
-        <Button variant="secondary" :disabled="!canLookUp || lookingUp" :loader="lookingUp" @click="() => void lookUp()">Look up</Button>
-        <span v-if="lookupError" role="alert" class="text-consoleNegative">{{ lookupError }}</span>
-      </div>
-
-      <div v-if="described" class="rounded border border-consoleLine p-3 border-consoleLineStrong">
-        <p class="font-medium">On chain</p>
-        <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-          <dt class="text-consoleTextDim">Standard</dt>
-          <dd>{{ described.standard }}</dd>
-          <dt class="text-consoleTextDim">Contract</dt>
-          <dd><code class="break-all">{{ described.contract }}</code></dd>
-          <dt class="text-consoleTextDim">Name</dt>
-          <dd>{{ described.name }}</dd>
-          <dt class="text-consoleTextDim">Symbol</dt>
-          <dd>{{ described.symbol }}</dd>
-          <dt class="text-consoleTextDim">Decimals</dt>
-          <dd class="tabular-nums">{{ described.decimals }}</dd>
-        </dl>
-        <p v-if="described.already_admitted" class="mt-3 rounded border border-pillWarningEdge p-2 text-consoleWarning">
-          Already admitted ({{ assetStateLabel(described.state) }}). Enable it on <a :href="networkHref" class="underline">the network page</a>.
+    <div class="space-y-4">
+      <p v-if="loadError" role="alert" class="s-bad m-0">{{ loadError }}</p>
+      <template v-if="!result?.ok">
+        <div>
+          <label class="s-muted mb-1 block">Network</label>
+          <Select class="w-full" v-model="networkId" :options="networkOptions" placeholder="Select a network" @update:modelValue="resetLookup" />
+        </div>
+        <div>
+          <label class="s-muted mb-1 block">Contract</label>
+          <Input type="text" fullWidth v-model="contract" placeholder="0x… or T…" @update:modelValue="resetLookup" />
+        </div>
+        <p class="s-warn m-0 flex items-center gap-1.5">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" /></svg>
+          <span><span class="sr-only">Warning: </span>{{ suggestion && coinMode === 'existing' ? 'Attach only its real contract' : 'Check the contract on the explorer' }}</span>
         </p>
-      </div>
+        <p v-if="lookupError" role="alert" class="s-bad m-0">{{ lookupError }}</p>
 
-      <template v-if="described && !described.already_admitted">
-        <fieldset class="space-y-2">
-          <legend class="font-medium">Asset</legend>
-          <p v-if="suggestion" class="rounded border border-pillWarningEdge p-2 text-consoleWarning">
-            Same symbol as {{ suggestion.name }}. Attach only if this is its real contract.
+        <template v-if="described">
+          <dl class="m-0 flex flex-wrap gap-x-6 gap-y-3 border-y border-consoleLine py-3">
+            <div><dt class="s-muted">Standard</dt><dd class="m-0 font-semibold">{{ described.standard }}</dd></div>
+            <div><dt class="s-muted">Name</dt><dd class="m-0 font-semibold">{{ described.name }}</dd></div>
+            <div><dt class="s-muted">Symbol</dt><dd class="m-0 font-semibold">{{ described.symbol }}</dd></div>
+            <div><dt class="s-muted">Decimals</dt><dd class="m-0 font-semibold tabular-nums">{{ described.decimals }}</dd></div>
+          </dl>
+          <p v-if="described.already_admitted" class="s-warn m-0">
+            Already added ({{ assetStateLabel(described.state) }}). Enable it on <a :href="networkHref" class="underline">the network page</a>.
           </p>
-          <label class="flex items-center gap-2">
-            <input type="radio" value="existing" v-model="coinMode" />
-            Existing asset
-          </label>
-          <div v-if="coinMode === 'existing'" class="ml-6">
-            <Select class="w-full" v-model="coinCode" :options="coinOptions" placeholder="Select an asset" />
-          </div>
-          <label class="flex items-center gap-2">
-            <input type="radio" value="new" v-model="coinMode" />
-            New asset
-          </label>
-          <div v-if="coinMode === 'new'" class="ml-6 grid gap-2 sm:grid-cols-3">
-            <label class="block">
-              <span class="mb-1 block text-xs font-medium text-consoleText text-consoleTextDim">Code</span>
-              <Input type="text" fullWidth v-model="newCode" />
-            </label>
-            <label class="block">
-              <span class="mb-1 block text-xs font-medium text-consoleText text-consoleTextDim">Name</span>
-              <Input type="text" fullWidth v-model="newName" />
-            </label>
-            <label class="block">
-              <span class="mb-1 block text-xs font-medium text-consoleText text-consoleTextDim">Symbol</span>
-              <Input type="text" fullWidth v-model="newSymbol" />
-            </label>
-          </div>
-        </fieldset>
-
-        <label class="block">
-          <span class="mb-1 block font-medium text-consoleText text-consoleTextDim">Reason</span>
-          <Input type="text" fullWidth v-model="reason" placeholder="Saved to the audit log" />
-        </label>
+          <template v-else>
+            <div>
+              <p class="s-muted m-0 mb-1">Asset</p>
+              <Segmented v-model="coinMode" label="Asset" :options="[{ id: 'existing', label: 'Existing asset' }, { id: 'new', label: 'New asset' }]" />
+            </div>
+            <Select v-if="coinMode === 'existing'" class="w-full" v-model="coinCode" :options="coinOptions" placeholder="Select an asset" />
+            <div v-else class="grid gap-3 sm:grid-cols-3">
+              <label class="block"><span class="s-muted mb-1 block">Code</span><Input type="text" fullWidth v-model="newCode" /></label>
+              <label class="block"><span class="s-muted mb-1 block">Name</span><Input type="text" fullWidth v-model="newName" /></label>
+              <label class="block"><span class="s-muted mb-1 block">Symbol</span><Input type="text" fullWidth v-model="newSymbol" /></label>
+            </div>
+            <label class="block"><span class="s-muted mb-1 block">Reason</span><Input type="text" fullWidth v-model="reason" /></label>
+          </template>
+        </template>
+        <p v-if="note" class="s-muted m-0">{{ note }}</p>
       </template>
-
-      <p v-if="note" class="text-consoleTextDim">{{ note }}</p>
-      <p
-        v-if="result"
-        role="alert"
-        class="rounded border p-3"
-        :class="result.ok ? 'border-pillPositiveEdge text-consolePositive text-consolePositive' : 'border-pillNegativeEdge text-consoleNegative text-consoleNegative'"
-      >
-        {{ result.message }}
-      </p>
+      <p v-if="result" role="alert" class="m-0" :class="result.ok ? 's-good font-semibold' : 's-bad'">{{ result.message }}</p>
     </div>
   </Dialog>
   </span>
@@ -102,7 +58,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
-import { Button, Dialog, Input, Select } from "@/afcl";
+import { Dialog, Input, Select } from "@/afcl";
+import Segmented from "./Segmented.vue";
 import { can } from "./can";
 import {
   assetStateLabel,
@@ -135,7 +92,7 @@ const lookingUp = ref(false);
 const lookupError = ref("");
 const described = ref<TokenDescription | null>(null);
 
-const coinMode = ref<"existing" | "new">("new");
+const coinMode = ref<string>("new");
 const suggestion = ref<CoinRow | null>(null);
 const coinCode = ref<string>("");
 const newCode = ref("");
@@ -164,8 +121,9 @@ const canConfirm = computed(
     reasonError(reason.value) === null,
 );
 
+// Look up first, then Add token; the main action is always last.
 const dialogButtons = computed(() =>
-  result.value?.ok
+  result.value?.ok || described.value?.already_admitted
     ? [{ label: "Close", onclick: (dialog: { hide: () => void }) => dialog.hide() }]
     : [
         {
@@ -173,11 +131,9 @@ const dialogButtons = computed(() =>
           onclick: (dialog: { hide: () => void }) => dialog.hide(),
           options: { variant: "secondary" },
         },
-        {
-          label: "Add token",
-          onclick: () => void confirm(),
-          options: { disabled: !canConfirm.value || busy.value, loader: busy.value },
-        },
+        described.value
+          ? { label: "Add token", onclick: () => void confirm(), options: { disabled: !canConfirm.value || busy.value, loader: busy.value } }
+          : { label: "Look up", onclick: () => void lookUp(), options: { disabled: !canLookUp.value || lookingUp.value, loader: lookingUp.value } },
       ],
 );
 

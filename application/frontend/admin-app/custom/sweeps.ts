@@ -150,11 +150,6 @@ export function showsSweepCases(_routeMeta: { mode?: unknown } | null | undefine
   return readsCases;
 }
 
-/** Nothing to say in either mode since sweeping is the console's on mainnet too; pages drop the note in wave 2. */
-export function serverSweepPolicyNote(_routeMeta: { mode?: unknown } | null | undefined): string {
-  return "";
-}
-
 /** Turns a network's auto sweep off (every policy kept) or on (its defaults written); applies at the next tick. */
 export async function setSweepSwitch(networkId: string, enabled: boolean, reason: string): Promise<SweepSwitchAnswer> {
   return answerOf(

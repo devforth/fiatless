@@ -1,53 +1,42 @@
 <template>
-  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it shrinks back to the button. -->
-  <span v-if="mayConfigure" class="inline-flex">
-  <Dialog class="fiatless-stage-dialog w-[600px] max-w-[calc(100vw-32px)]" header="Add EVM chain" :buttons="dialogButtons">
+  <!-- An item of the Networks page's Add menu: the item is the dialog's trigger. -->
+  <span v-if="mayConfigure" class="block">
+  <Dialog class="fiatless-stage-dialog w-[480px] max-w-[calc(100vw-32px)]" header="Add chain" :buttons="dialogButtons">
     <template #trigger>
-      <Button class="h-8" @click="openDialog" icon="flowbite:plus-solid">Add EVM chain</Button>
+      <button type="button" class="s-item" @click="openDialog">Add EVM chain</button>
     </template>
 
     <div class="space-y-4">
-      <p class="text-[13px] text-consoleTextDim">Takes effect after a backend restart.</p>
-      <p v-if="registryError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">
-        {{ registryError }}
-      </p>
+      <p v-if="registryError" role="alert" class="s-bad m-0">{{ registryError }}</p>
       <div>
-        <label class="block mb-1 text-sm font-medium text-consoleTextDim">Chain</label>
+        <label class="s-muted mb-1 block">Chain</label>
         <Select class="w-full" v-model="selectedChainId" :options="chainOptions" @update:modelValue="onChainSelected" placeholder="Select a chain" />
       </div>
 
-      <div v-if="selectedChain" class="space-y-3">
+      <template v-if="selectedChain">
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Signer profile ID<InfoTip text="Profile IDs from the backend configuration. No secrets are sent." /></label>
+          <label class="s-muted mb-1 block">Signer profile</label>
           <Input type="text" fullWidth v-model="signerProfile" placeholder="evm-hot-a" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Node profile ID</label>
+          <label class="s-muted mb-1 block">Node profile</label>
           <Input type="text" fullWidth v-model="nodeProfile" placeholder="polygon-node" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Indexer profile ID</label>
+          <label class="s-muted mb-1 block">Indexer profile</label>
           <Input type="text" fullWidth v-model="indexerProfile" placeholder="polygon-indexer" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Coin type (SLIP-44)<InfoTip text="The treasury is derived at this coin type and fixed at restart. EVM default: 60." /></label>
+          <label class="s-muted mb-1 block">Coin type</label>
           <Input type="number" fullWidth v-model="slip44" />
         </div>
-        <p v-if="!isV1NativeAssetSupported" class="text-xs text-consoleNegative">
+        <p v-if="!isV1NativeAssetSupported" class="s-bad m-0">
           Native asset must have {{ REQUIRED_NATIVE_DECIMALS }} decimals (registry: {{ selectedNativeDecimals }}).
         </p>
-      </div>
+      </template>
 
-      <p
-        v-if="result"
-        role="alert"
-        class="rounded border p-3 text-sm"
-        :class="result.ok
-          ? 'border-pillPositiveEdge text-consolePositive text-consolePositive'
-          : 'border-pillNegativeEdge text-consoleNegative text-consoleNegative'"
-      >
-        {{ result.message }}
-      </p>
+      <p v-if="result" role="alert" class="m-0" :class="result.ok ? 's-good font-semibold' : 's-bad'">{{ result.message }}</p>
+      <p class="s-muted m-0">Starts after the next restart</p>
     </div>
   </Dialog>
   </span>
@@ -56,9 +45,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useCoreStore } from '@/stores/core';
-import { Select, Input, Dialog, Button } from '@/afcl';
+import { Select, Input, Dialog } from '@/afcl';
 import { can } from './can';
-import InfoTip from './InfoTip.vue';
 import { serverListingNote } from './addToken';
 import { runtimeModeMeta } from './deploymentMode';
 import {

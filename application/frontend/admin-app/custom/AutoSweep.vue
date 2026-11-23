@@ -25,7 +25,8 @@
         <span aria-hidden="true">Auto sweep</span>
         <span aria-hidden="true" :class="track"><span :class="knob"></span></span>
       </button>
-      <span id="auto-sweep-not-running" class="text-sm text-consoleTextDim">Not running in this deployment</span>
+      <!-- A phone's bar keeps its buttons in view; the switch still reads this out, and Details says Not running. -->
+      <span id="auto-sweep-not-running" class="text-sm text-consoleTextDim max-sm:hidden">Not running in this deployment</span>
     </template>
   </div>
 </template>

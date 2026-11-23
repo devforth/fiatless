@@ -19,6 +19,13 @@ export type Seen = ReadonlyMap<string, Arrival["stage"]>;
 
 const keyOf = (arrival: Arrival) => `${arrival.id}:${arrival.asset_id}`;
 
+const DIALOGS = '[role="dialog"], dialog[open], [aria-modal="true"]';
+
+/** A toast would cover an open dialog's buttons; a closed one, which AdminForth keeps in every page hidden, holds nothing. */
+export function dialogOpen(page: Pick<ParentNode, "querySelectorAll">): boolean {
+  return [...page.querySelectorAll(DIALOGS)].some((element) => element.checkVisibility());
+}
+
 /** The first read is the baseline: what was already there when the tab opened says nothing. */
 export function baseline(arrivals: Arrival[]): Seen {
   return new Map(arrivals.map((arrival) => [keyOf(arrival), arrival.stage]));

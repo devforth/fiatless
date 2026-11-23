@@ -41,7 +41,7 @@ export function chainPosition(value: unknown): string {
   return /^\d+$/.test(raw) ? BigInt(raw).toLocaleString("en-US") : "—";
 }
 
-function blocksBehind(checkpoint: ChainRow): string | null {
+export function blocksBehind(checkpoint: ChainRow): string | null {
   const lag = String(checkpoint.scanner_lag ?? "");
   if (!/^\d+$/.test(lag) || BigInt(lag) === 0n) return null;
   return `${chainPosition(lag)} ${lag === "1" ? "block" : "blocks"} behind`;
@@ -68,49 +68,22 @@ export function networkStatus(checkpoint: ChainRow | undefined, history: unknown
   if (!checkpoint) return { label: "Not running", tone: "neutral" };
   if (checkpoint.halted_at) return { label: "Halted", tone: "negative" };
   if (history === "failed" && !unprovable(history, historyFailure)) return { label: "History failed", tone: "negative" };
-  if (chainScannerState(checkpoint, now) !== "Scanning") return { label: "Not running", tone: "warning" };
+  // Home's word for a scanner that stopped; one that never scanned is not running.
+  const scanner = chainScannerState(checkpoint, now);
+  if (scanner !== "Scanning") return { label: scanner === "Stalled" ? "Stalled" : "Not running", tone: "warning" };
   const behind = blocksBehind(checkpoint);
   if (behind) return { label: behind, tone: "warning" };
   return unprovable(history, historyFailure) ? { label: "History not provable", tone: "neutral" } : { label: "Healthy", tone: "positive" };
 }
 
-export type SweepSnapshot = { lane_enabled: boolean; assets: { minimum_sweep_amount: string | null }[] };
-
-// A policy row is what the lane sweeps by; sweep_enabled alone is not one.
-export function sweepingLabel(sweep: SweepSnapshot | undefined): string {
-  if (!sweep) return "—";
-  if (!sweep.lane_enabled) return "Off";
-  const count = sweep.assets.filter((asset) => asset.minimum_sweep_amount !== null).length;
-  if (count === 0) return "No policy";
-  return `${count} ${count === 1 ? "asset" : "assets"}`;
-}
-
 export type ConfirmationRule = { mode: string; required_confirmation_count: number | null; target_phase: string | null };
 
-/** The network page's one-line summary under its heading. */
-export function networkHeadline(
-  checkpoint: ChainRow | undefined,
-  history: unknown,
-  rule: ConfirmationRule | null | undefined,
-  now: number,
-  historyFailure?: unknown,
-): string[] {
-  const parts: string[] = [];
-  if (checkpoint && !checkpoint.halted_at) parts.push(blocksBehind(checkpoint) ?? "at head");
-  if (checkpoint) {
-    parts.push(chainTimestamp(checkpoint.last_successful_scan_at) === null ? "never scanned" : `scanned ${chainAge(checkpoint.last_successful_scan_at, now)}`);
-  }
-  if (unprovable(history, historyFailure)) {
-    parts.push("history not provable");
-  } else if (typeof history === "string" && history !== "") {
-    parts.push(history === "completed" ? "history complete" : `history ${history.replaceAll("_", " ")}`);
-  }
-  if (rule?.mode === "count" && rule.required_confirmation_count !== null) {
-    parts.push(`${rule.required_confirmation_count} confirmations required`);
-  } else if (rule?.target_phase) {
-    parts.push(`confirms when ${rule.target_phase.replaceAll("_", " ")}`);
-  }
-  return parts;
+/** The treasury history in a word or two; one the network cannot prove is not a failure. */
+export function historyText(history: unknown, historyFailure?: unknown): string {
+  if (unprovable(history, historyFailure)) return "Not provable";
+  if (typeof history !== "string" || history === "") return "—";
+  const words = history === "completed" ? "complete" : history.replaceAll("_", " ");
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
 function exact(value: string): string {

@@ -20,7 +20,6 @@ import {
   typedBack,
   type TreasuryAsset,
 } from "./treasuryCount.js";
-import { TONES } from "./consoleTone.js";
 import { formatConsoleDateTime } from "./consoleDate.js";
 import { homeBalanceRows, networkCards } from "./homeBalances.js";
 import { CONSOLE_COLORS, contrastRatio } from "../theme.js";
@@ -273,28 +272,36 @@ test("Home and the network page show the refusal beside Ready to pay out, readab
   assert.match(home, /<p v-for="note in card\.notes" :key="note\.text" class="s-note m-0" :class="NOTE_TONES\[note\.tone\]"/);
   assert.match(home, /const NOTE_TONES: Record<string, string> = \{ positive: "s-good", warning: "s-warn", negative: "s-bad", neutral: "s-muted" \};/);
   assert.match(readFileSync(new URL("./console.css", import.meta.url), "utf8"), /html\.dark \.s-warn \{ color: #F2B45C; \}/);
+  // The network page: the attention list names it (networkPage.test.ts) and Details says it in full, in the warning colour
+  // on the card, beside the asset's Ready.
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /refusal: refusalLine\(asset, formatConsoleDateTime\)/);
-  assert.match(page, /<p v-if="view\.refusal" :class="TONES\.warning\.text">\{\{ view\.refusal \}\}<\/p>/);
-  // The network page's table sits on the console's own surface: console* tokens have one value whatever the theme.
-  assert.match(page, /rounded-md border border-consoleLineStrong bg-consoleSurface">\s*<table/);
-  assert.equal(TONES.warning.text, "text-consoleWarning");
+  assert.match(page, /const refusal = refusalLine\(asset, formatConsoleDateTime\);/);
+  assert.match(page, /\.\.\.\(refusal \? \[\{ text: refusal, warn: true \}\] : \[\]\)/);
+  assert.match(page, /ready: holding\(asset\.payable, asset\.symbol\),/);
+  const panel = readFileSync(new URL("./AssetsPanel.vue", import.meta.url), "utf8");
+  assert.match(panel, /<p v-for="note in treasury\?\.\[asset\.id\]\?\.notes \?\? \[\]" :key="note\.text" class="m-0" :class="note\.warn \? 's-warn' : 's-muted'">\{\{ note\.text \}\}<\/p>/);
   assert.equal(CONSOLE_COLORS.consoleWarning, "#F2B45C");
   assert.ok(contrastRatio(CONSOLE_COLORS.consoleWarning, CONSOLE_COLORS.consoleSurface) >= 4.5);
 });
 
 test("the network page offers the Count and the start only through countOffer, and shows payable as read", () => {
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /count: countOffer\(user\.value, asset\)/);
-  assert.match(page, /<TreasuryCount :offer="view\.count"/);
+  const lines = readFileSync(new URL("./networkPage.ts", import.meta.url), "utf8");
+  // The only Count on the page is an attention line's button, whose offer countOffer decides (networkPage.test.ts).
+  assert.match(lines, /const offer = countOffer\(input\.adminUser, asset\);/);
+  assert.equal(page.match(/counter\?\.open\(/g)?.length, 1);
+  assert.match(page, /<button v-else-if="line\.count\?\.offer" type="button" class="s-btn" @click="counter\?\.open\(line\.count\.asset\)">\{\{ line\.count\.offer === 'start' \? 'Start counting…' : 'Count…' \}\}<\/button>/);
+  assert.equal(page.match(/<TreasuryCount /g)?.length, 1);
+  assert.match(page, /<TreasuryCount ref="counter" :network-id="id" :mode="mode"/);
   assert.match(page, /const mode = computed\(\(\) => resolveDeploymentMode\(modeMeta\.value\)\)/);
-  assert.match(page, /<td class="px-4 pt-2 text-right"><Amount :value="view\.asset\.payable" \/><\/td>/);
-  assert.match(page, /staked: stakedText\(asset\)/);
-  assert.match(page, /\{\{ view\.staked\.text \}\}/);
+  // Payable as the backend read it: the hero's Ready for one asset, each asset's in Details.
+  assert.match(lines, /ready: holding\(asset\.payable, asset\.symbol\),/);
+  assert.match(lines, /helper: stakedText\(asset\)\?\.text \?\? "",/);
+  assert.match(page, /\.\.\.\(stakedText\(asset\) \? \[\{ text: stakedText\(asset\)!\.text, warn: false \}\] : \[\]\)/);
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
   assert.match(dialog, /fetch\("\/admin\/api\/treasury\/counts"/);
   assert.match(dialog, /parseCountSubmission\(countBody\(props\.networkId, shown\.value, reason\.value, typed\.value\), props\.mode\)/);
-  assert.match(dialog, /<button v-if="offer" [^>]*>\{\{ offer === 'start' \? 'Start counting…' : 'Count…' \}\}<\/button>/);
+  assert.match(dialog, /async function open\(asset: TreasuryAsset\) \{\s*shown\.value = JSON\.parse\(JSON\.stringify\(asset\)\) as TreasuryAsset;/);
   assert.match(dialog, /const starting = computed\(\(\) => shown\.value\?\.gap_state === "none"\)/);
   assert.match(dialog, /v-if="mode === 'mainnet' && !starting"/);
   assert.match(dialog, /From now on, \{\{ shown\.symbol \}\} top-ups and outside spends count by themselves\./);
@@ -312,15 +319,17 @@ test("a landed Count says what it credited, from the backend's answer", () => {
 
 test("the Count's message speaks from the page once the dialog has closed, and outlives the button", () => {
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
-  const template = dialog.slice(0, dialog.indexOf("</template>\n\n<script"));
-  // Outside the Teleport (the page is inert while the dialog is open), and rendered even when there is no offer.
-  const status = template.indexOf('<span role="status"');
-  assert.ok(status > 0 && status < template.indexOf("<Teleport"), "the status is not on the page beside the button");
-  assert.match(template, /<span role="status" class="[^"]*">\{\{ counted \}\}<\/span>/);
-  assert.doesNotMatch(template.slice(status, template.indexOf(">", status)), /v-if/);
+  // A toast, said once the dialog closed (the page is inert while it is open); it outlives the line the refresh ends,
+  // and a later Count's dialog never shows it.
   const landed = dialog.slice(dialog.indexOf("if (response.ok) {"), dialog.indexOf("failure.value = countRefusal"));
   assert.match(landed, /const message = countedMessage\(body, shown\.value\.symbol, starting\.value\);/);
-  assert.ok(landed.indexOf("dialog.value?.close();") < landed.indexOf("counted.value = message;"), "the message was set into the inert page");
-  assert.ok(landed.indexOf("counted.value = message;") < landed.indexOf('emit("counted");'));
-  assert.match(dialog.slice(dialog.indexOf("async function openDialog"), dialog.indexOf("function closeDialog")), /counted\.value = "";/);
+  assert.ok(landed.indexOf("dialog.value?.close();") < landed.indexOf('adminforth.alert({ variant: "success", message });'),
+    "the message was said into the inert page");
+  assert.ok(landed.indexOf('adminforth.alert({ variant: "success", message });') < landed.indexOf('emit("counted");'));
+  // The dialog is the page's one, outside the attention lines: a refresh that ends a line keeps it open, refusal and all.
+  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
+  const list = page.slice(page.indexOf('<ul role="list" class="s-lines">'), page.indexOf("</ul>", page.indexOf('<ul role="list" class="s-lines">')));
+  assert.doesNotMatch(list, /<TreasuryCount /);
+  assert.ok(page.indexOf("<TreasuryCount ") > page.indexOf("</ul>", page.indexOf('<ul role="list" class="s-lines">')));
+  assert.doesNotMatch(page.slice(page.indexOf("<TreasuryCount "), page.indexOf(">", page.indexOf("<TreasuryCount "))), /v-if/);
 });

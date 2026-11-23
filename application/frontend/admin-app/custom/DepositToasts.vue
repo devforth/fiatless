@@ -7,7 +7,7 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import adminforth from "@/adminforth";
 import LiveUpdates from "./LiveUpdates.vue";
-import { baseline, nextToasts, type Arrival, type Seen, type Toast } from "./depositToasts";
+import { baseline, dialogOpen, nextToasts, type Arrival, type Seen, type Toast } from "./depositToasts";
 import { badgeRefreshDelay } from "./topBar";
 
 let seen: Seen | null = null;
@@ -27,7 +27,7 @@ function changed() {
 // A toast over an open dialog would cover its buttons: it waits for the dialog to close.
 function flush() {
   waiting = null;
-  if (document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')) {
+  if (dialogOpen(document)) {
     waiting = setTimeout(flush, 1000);
     return;
   }

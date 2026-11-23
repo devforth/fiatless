@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit, sweepSwitchAudit } from "./sweeps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
-import { serverSweepPolicyNote, showsSweepCases, sweepCaseLine } from "../custom/sweeps.js";
+import { showsSweepCases, sweepCaseLine } from "../custom/sweeps.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -454,24 +454,32 @@ test("the page reads sweep cases in both modes, and only for a case reader", () 
   }
 });
 
-test("both modes read sweeping: the server-side note is empty everywhere; the Networks list reads no sweep route", () => {
-  for (const meta of [{ mode: "mainnet" }, { mode: " MAINNET " }, { mode: "testnet" }, {}, null, undefined, { mode: "main" }]) {
-    assert.equal(serverSweepPolicyNote(meta), "", JSON.stringify(meta));
-  }
+test("both modes read sweeping, with no mode note; the Networks list reads no sweep route", () => {
   // The owner dropped the Sweeping column: sweeping shows on the network page, so the list never asks.
   const page = readFileSync(new URL("../custom/Blockchains.vue", import.meta.url), "utf8");
   assert.match(page, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
   assert.doesNotMatch(page, /loadSweep|sweeps\/|Sweeping|sweepingLabel/);
+  for (const file of ["../custom/Blockchains.vue", "../custom/NetworkDetail.vue", "../custom/AssetsPanel.vue", "../custom/sweeps.ts"]) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /sweepNote|serverSweepPolicyNote/, file);
+  }
 });
 
 test("the network page reads sweeping in both modes and puts Sweep now and Auto sweep in its header", () => {
   const page = readFileSync(new URL("../custom/NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(modeMeta\.value\)\);/);
-  assert.match(page, /\bsweep: \(\) => [^\n]*!sweepNote\.value && loadSweep\(\),/, "the page reads no /sweeps/assets");
-  assert.match(page, /<SweepPanel v-if="[^"]*&& !sweepNote"/, "the page reads no /sweeps/sessions");
-  assert.match(page, /<span v-if="sweep\?\.opens_now" class="inline-flex"><SweepNow /, "Sweep now shows where no session can open");
+  // Whoever may open the page reads its sweeping, whatever the mode.
+  assert.match(page, /\bsweep: \(\) => can\(user\.value, "blockchains:show"\) && loadSweepAssets\(id\.value\)/);
+  assert.match(page, /<SweepPanel v-if="can\(user, 'blockchains:show'\)"/);
+  // Sweep now needs the key and a lane that opens now; the last sweep and what waits stand beside it.
+  assert.match(page, /const sweepNow = computed\(\(\) => maySweep\.value && sweep\.value\?\.opens_now === true\);/);
+  assert.match(page, /const maySweep = computed\(\(\) => can\(user\.value, "custom:sweeps\.run"\)\);/);
+  assert.match(page, /<span v-if="sweepNow" class="network-last[^"]*">\{\{ sweepLine \}\}<\/span>/);
+  assert.match(page, /<span v-if="sweepNow" class="inline-flex"><SweepNow /, "Sweep now shows where no session can open");
   assert.match(page, /<AutoSweep :network-id="id" :admin-user="user" :state="sweep" @changed="refresh\('sweep'\)" \/>/);
   assert.match(page, /<LiveUpdates :topics="\['sweeps'\]" @change="refresh\('sweep'\)" \/>/, "the switch misses the sweeps topic");
+  // Both sit in the top bar with the page's other buttons.
+  const bar = page.slice(page.indexOf(":to=\"`#${TOP_ACTIONS_ID}`\""), page.indexOf("</Teleport>", page.indexOf("TOP_ACTIONS_ID")));
+  assert.match(bar, /<SweepNow /);
+  assert.match(bar, /<AutoSweep /);
 });
 
 // The switch is drawn for custom:sweeps.run alone, says when no lane runs here, and always asks for a reason.

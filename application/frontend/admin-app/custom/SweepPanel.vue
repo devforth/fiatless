@@ -1,28 +1,26 @@
 <template>
   <!-- Outside the section: it renders only once there is a sweep, and the first one arrives by this signal. -->
   <LiveUpdates :topics="['sweeps']" @change="reload" />
-  <section v-if="error || sessions.length" class="space-y-2" aria-labelledby="sweeps-heading">
-    <h2 id="sweeps-heading" class="text-base font-semibold">Recent sweeps</h2>
-    <p v-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
-    <div v-if="sessions.length" class="overflow-x-auto">
-      <table class="w-full text-left text-sm">
-        <thead class="text-xs uppercase text-consoleTextDim">
-          <tr>
-            <th class="py-2 pr-4">Asset</th>
-            <th class="py-2 pr-4">Status</th>
-            <th class="py-2 pr-4">Settled</th>
-            <th class="py-2">Opened</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="session in sessions.slice(0, 5)" :key="session.id" class="border-t border-consoleLine">
-            <td class="py-2 pr-4">{{ symbols?.[session.chain_asset_id] ?? session.asset_key }}</td>
-            <td class="py-2 pr-4" :title="session.failure_code ?? undefined" :class="session.failure_code ? 'text-consoleNegative' : ''">{{ session.state }}</td>
-            <td class="py-2 pr-4 tabular-nums" :title="breakdown(session)">{{ session.items_settled }}/{{ session.items_total }}</td>
-            <td class="py-2 text-consoleTextDim">{{ formatConsoleDateTime(session.opened_at) }}</td>
-          </tr>
-        </tbody>
-      </table>
+  <section v-if="error || sessions.length" aria-labelledby="sweeps-heading">
+    <h3 id="sweeps-heading" class="m-0 px-3 pb-2 pt-4 text-sm font-semibold">Recent sweeps</h3>
+    <p v-if="error" role="alert" class="s-bad m-0 px-3 pb-2">{{ error }}</p>
+    <div v-if="sessions.length" role="table" aria-labelledby="sweeps-heading">
+      <div role="rowgroup">
+        <div role="row" class="sweep-row s-muted">
+          <span role="columnheader">Asset</span>
+          <span role="columnheader">Status</span>
+          <span role="columnheader">Settled</span>
+          <span role="columnheader">Opened</span>
+        </div>
+      </div>
+      <div role="rowgroup">
+        <div v-for="session in sessions.slice(0, 5)" :key="session.id" role="row" class="sweep-row border-t border-consoleLine">
+          <span role="cell" class="font-semibold">{{ symbols?.[session.chain_asset_id] ?? session.asset_key }}</span>
+          <span role="cell" :title="session.failure_code ?? undefined" :class="{ 's-bad': session.failure_code }">{{ session.state }}</span>
+          <span role="cell" class="s-num" :title="breakdown(session)">{{ session.items_settled }}/{{ session.items_total }}</span>
+          <span role="cell" class="s-muted">{{ formatConsoleDateTime(session.opened_at) }}</span>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -53,3 +51,7 @@ async function reload() {
 defineExpose({ reload });
 onMounted(reload);
 </script>
+
+<style scoped>
+.sweep-row { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, .6fr) minmax(0, 1.4fr); gap: 12px; align-items: center; min-height: 44px; padding: 0 12px; }
+</style>

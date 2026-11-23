@@ -1,44 +1,102 @@
 <template>
-  <main class="p-6 text-consoleText" :aria-busy="loading">
+  <main class="console-page" :aria-busy="loading">
     <template v-if="!loading && !error">
       <LiveUpdates :topics="['sync']" @change="refresh('status')" />
+      <LiveUpdates :topics="['payouts', 'balances']" @change="refresh('short')" />
     </template>
     <PageHeader title="Networks">
-      <template #actions><AddEVMChain :admin-user="user" /><AddToken :admin-user="user" /></template>
+      <template v-if="mayAdd" #actions>
+        <button ref="addButton" type="button" class="s-btn network-add" popovertarget="network-add" :aria-expanded="adding ? 'true' : 'false'" aria-controls="network-add">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          Add
+        </button>
+      </template>
     </PageHeader>
-    <p v-if="error" role="alert" class="mb-3 text-sm text-consoleNegative">{{ error }}</p>
-    <p v-for="(message, part) in warnings" :key="part" class="mb-3 text-sm text-consoleWarning">{{ message }}</p>
-    <p v-if="listingNote" class="mb-3 text-sm text-consoleTextDim">{{ listingNote }}</p>
-    <div class="overflow-x-auto rounded-md border border-consoleLineStrong bg-consoleSurface">
-      <table class="w-full text-left text-sm">
-        <thead class="bg-consoleRaised text-xs uppercase tracking-wide text-consoleTextDim">
-          <tr>
-            <th scope="col" class="px-4 py-2">Network</th>
-            <th scope="col" class="px-4 py-2">Status</th>
-            <th scope="col" class="px-4 py-2 text-right">Confirmations</th>
-            <th scope="col" class="px-4 py-2">Last scan</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="network in shown" :key="network.id" class="border-t border-consoleLine">
-            <td class="px-4 py-2.5 font-medium">
-              <a v-if="can(user, 'blockchains:show')" :href="`${CONSOLE_BASE_URL}/resource/blockchains/show/${encodeURIComponent(network.id)}`" class="hover:text-consoleLink hover:underline">{{ networkLabel(network) }}</a>
-              <template v-else>{{ networkLabel(network) }}</template>
-            </td>
-            <td class="px-4 py-2.5">
-              <span v-if="statusOf(network)" class="whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold" :class="TONES[statusOf(network)!.tone].pill" :title="String(checkpointOf(network)?.halt_reason ?? '')">{{ statusOf(network)!.label }}</span>
-              <span v-else class="text-consoleTextFaint">—</span>
-            </td>
-            <td class="px-4 py-2.5 text-right tabular-nums">{{ confirmationsOf(network) }}</td>
-            <td class="px-4 py-2.5 text-consoleTextDim" :title="formatConsoleDateTime(checkpointOf(network)?.last_successful_scan_at)">{{ lastScan(network) }}</td>
-          </tr>
-          <tr v-if="!shown.length"><td colspan="4" class="px-4 py-6 text-center text-consoleTextDim">{{ loading ? 'Loading networks…' : 'No networks.' }}</td></tr>
-        </tbody>
-      </table>
+    <!-- Outside the bar, so the bar keeps one button; in the top layer, so nothing clips it. An item opens its dialog and
+         closes the list. -->
+    <div v-if="mayAdd" id="network-add" ref="addList" popover class="s-pop network-add-list" @toggle="adding = $event.newState === 'open'" @click="chose">
+      <ul role="list" class="m-0 list-none p-0">
+        <li><AddEVMChain :admin-user="user" /></li>
+        <li><AddToken :admin-user="user" /></li>
+      </ul>
     </div>
-    <button v-if="otherCount" type="button" class="mt-3 text-sm text-consoleLink hover:underline" @click="showOther = !showOther">
-      {{ showOther ? `Hide ${otherMode} networks` : `Show ${otherCount} ${otherMode} networks` }}
-    </button>
+    <div class="console-stack">
+      <p v-if="listingNote" class="s-muted m-0">{{ listingNote }}</p>
+      <p v-if="loading" role="status" class="s-card s-muted m-0 flex min-h-[72px] items-center px-4">Loading…</p>
+      <div v-else-if="error" role="alert" class="s-card flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+        <p class="m-0 flex min-w-0 flex-[1_1_260px] items-center gap-3 font-semibold">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF8A80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.2v.2" /></svg>
+          <span><span class="sr-only">Error: </span>Networks could not be read</span>
+        </p>
+        <button type="button" class="s-btn" @click="load">Try again</button>
+      </div>
+      <template v-else>
+        <p v-for="(_, part) in warnings" :key="part" class="s-card m-0 flex min-h-[72px] items-center gap-3 px-4 py-3 font-semibold">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F2B45C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" /></svg>
+          <span><span class="sr-only">Warning: </span>{{ PARTIAL[part] }}</span>
+        </p>
+        <section aria-labelledby="networks-here" class="s-list network-card">
+          <h2 id="networks-here" class="sr-only">{{ modeTitle }} networks</h2>
+          <div role="table" aria-labelledby="networks-here" class="network-table">
+            <div role="rowgroup">
+              <div role="row" class="network-row network-head s-muted">
+                <span role="columnheader" class="network-name">Network</span>
+                <span role="columnheader">Status</span>
+                <span role="columnheader">Confirmations</span>
+                <span role="columnheader">Last scan</span>
+              </div>
+            </div>
+            <div role="rowgroup">
+              <div v-for="network in here" :key="network.id" role="row" class="network-row network-line" :class="{ 'network-linked': mayOpen }">
+                <span role="rowheader" class="network-name">
+                  <a v-if="mayOpen" :href="`${CONSOLE_BASE_URL}/resource/blockchains/show/${encodeURIComponent(network.id)}`" class="network-go">
+                    <ChainDot :chain="network.name" /><span class="truncate">{{ titleOf(network) }}</span>
+                  </a>
+                  <span v-else class="network-go"><ChainDot :chain="network.name" /><span class="truncate">{{ titleOf(network) }}</span></span>
+                </span>
+                <span role="cell" class="network-status flex items-center" :title="String(checkpointOf(network)?.halt_reason ?? '')">
+                  <StatusMark v-if="markOf(network)" :tone="markOf(network)!.tone" :word="markOf(network)!.word" :quiet="markOf(network)!.quiet" strong />
+                  <span v-else class="s-muted">—</span>
+                </span>
+                <span role="cell" class="s-num"><span class="network-label" aria-hidden="true">Confirmations</span>{{ confirmationsText(rules[network.id]) }}</span>
+                <span role="cell" class="s-num" :title="formatConsoleDateTime(checkpointOf(network)?.last_successful_scan_at)"><span class="network-label" aria-hidden="true">Last scan</span>{{ lastScan(network) }}</span>
+                <svg v-if="mayOpen" class="network-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA7B4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
+              </div>
+            </div>
+          </div>
+          <p v-if="!here.length" class="s-muted m-0 px-4 py-4">No networks</p>
+        </section>
+
+        <div v-if="other.length" class="-mt-3 flex flex-col gap-3">
+          <div>
+            <button type="button" class="s-link" :aria-expanded="showOther ? 'true' : 'false'" aria-controls="networks-other" @click="showOther = !showOther">
+              <span>{{ showOther ? `Hide ${otherMode} networks` : `Show ${other.length} ${otherMode} networks` }}</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="showOther ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" /></svg>
+            </button>
+          </div>
+          <!-- The other mode's networks are records only: nothing scans or sweeps them here. -->
+          <section v-if="showOther" id="networks-other" aria-labelledby="networks-other-title" class="s-list">
+            <h2 id="networks-other-title" class="s-list-title">{{ otherTitle }}</h2>
+            <div role="table" aria-labelledby="networks-other-title">
+              <div role="rowgroup" class="sr-only">
+                <div role="row"><span role="columnheader">Network</span><span role="columnheader">Status</span><span role="columnheader">Confirmations</span><span role="columnheader">Last scan</span></div>
+              </div>
+              <div role="rowgroup">
+                <div v-for="network in other" :key="network.id" role="row" class="network-row network-line">
+                  <span role="rowheader" class="network-name network-go"><ChainDot :chain="network.name" /><span class="truncate">{{ titleOf(network) }}</span></span>
+                  <span role="cell" class="network-status s-state s-ok flex items-center">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12h8" /></svg>
+                    <span>Not running</span>
+                  </span>
+                  <span role="cell" class="s-num"><span class="network-label" aria-hidden="true">Confirmations</span>{{ confirmationsText(rules[network.id]) }}</span>
+                  <span role="cell" class="s-muted"><span class="network-label" aria-hidden="true">Last scan</span>—</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </template>
+    </div>
   </main>
 </template>
 
@@ -50,56 +108,73 @@ import PageHeader from "./PageHeader.vue";
 import AddEVMChain from "./AddEVMChain.vue";
 import AddToken from "./AddToken.vue";
 import LiveUpdates from "./LiveUpdates.vue";
+import ChainDot from "./ChainDot.vue";
+import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
-import { TONES } from "./consoleTone";
-import { networkLabel } from "./coinDeployments";
+import { networkTitle } from "./chainHue";
 import { runtimeCatalog } from "./catalogData";
 import { isMainnetNetwork } from "./networkMode";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, type ChainRow, type ConfirmationRule } from "./chainStatus";
+import { confirmationsText, networkMark } from "./networkPage";
 import { answerOf } from "./sweeps";
 import { serverListingNote } from "./addToken";
+import type { Shortfall } from "./treasuryReceive";
 
 type Network = { id: string; name: string; network: string };
 type Status = { checkpoints: ChainRow[]; history: ChainRow[] };
+
+const PARTIAL: Record<string, string> = { status: "Status unavailable", rules: "Confirmations unavailable", short: "Payouts unavailable" };
 
 const core = useCoreStore();
 const user = computed(() => core.adminUser);
 const modeMeta = computed(() => runtimeModeMeta(core.config));
 const mode = computed(() => resolveDeploymentMode(modeMeta.value));
 const otherMode = computed(() => (mode.value === "mainnet" ? "testnet" : "mainnet"));
+const modeTitle = computed(() => (mode.value === "mainnet" ? "Mainnet" : "Testnet"));
+const otherTitle = computed(() => (mode.value === "mainnet" ? "Testnet" : "Mainnet"));
 const listingNote = computed(() => serverListingNote(modeMeta.value));
+const mayOpen = computed(() => can(user.value, "blockchains:show"));
+// The same gate each dialog keeps for itself: no Add without a door behind it.
+const mayAdd = computed(() => !listingNote.value && can(user.value, "custom:blockchains.configure"));
 
 const networks = ref<Network[]>([]);
 const status = ref<Status | null>(null);
 const rules = ref<Record<string, ConfirmationRule | null>>({});
+const shortNetworks = ref<Set<string>>(new Set());
 const loading = ref(true);
-const error = ref("");
+const error = ref(false);
 const warnings = ref<Record<string, string>>({});
 const showOther = ref(false);
+const adding = ref(false);
+const addButton = ref<HTMLButtonElement | null>(null);
+const addList = ref<HTMLElement | null>(null);
 const now = ref(Date.now());
 
 const inMode = (network: Network) => (isMainnetNetwork(network.network) ? "mainnet" : "testnet") === mode.value;
-const otherCount = computed(() => networks.value.filter((network) => !inMode(network)).length);
-const shown = computed(() => networks.value.filter((network) => showOther.value || inMode(network)));
+const titleOf = (network: Network) => networkTitle(network.name, network.network);
+const byTitle = (a: Network, b: Network) => titleOf(a).localeCompare(titleOf(b), "en", { sensitivity: "base" });
+const here = computed(() => networks.value.filter(inMode).sort(byTitle));
+const other = computed(() => networks.value.filter((network) => !inMode(network)).sort(byTitle));
 const rowOf = (rows: ChainRow[] | undefined, network: Network) => rows?.find((row) => row.blockchain_id === network.id);
 const checkpointOf = (network: Network) => rowOf(status.value?.checkpoints, network);
-// Another mode's networks are records here, whatever an old checkpoint says.
-const statusOf = (network: Network) => {
+const markOf = (network: Network) => {
   if (!status.value) return null;
   const history = rowOf(status.value.history, network);
-  return networkStatus(inMode(network) ? checkpointOf(network) : undefined, history?.status, now.value, history?.failure_code);
+  return networkMark(networkStatus(checkpointOf(network), history?.status, now.value, history?.failure_code), shortNetworks.value.has(network.id));
 };
 const lastScan = (network: Network) => {
   const at = checkpointOf(network)?.last_successful_scan_at;
   return chainTimestamp(at) === null ? "—" : chainAge(at, now.value);
 };
-function confirmationsOf(network: Network) {
-  const rule = rules.value[network.id];
-  if (rule?.mode === "count" && rule.required_confirmation_count !== null) return String(rule.required_confirmation_count);
-  return rule?.target_phase ? rule.target_phase.replaceAll("_", " ") : "—";
+
+// The dialog takes focus from the Add button, so it returns there when the dialog closes.
+function chose(event: MouseEvent) {
+  if (!(event.target as HTMLElement).closest("button")) return;
+  addButton.value?.focus();
+  addList.value?.hidePopover();
 }
 
 async function loadNetworks() {
@@ -114,31 +189,70 @@ async function loadNetworks() {
   }
 }
 
-// A signal re-reads only the part it moves; a part whose read fails keeps its last good answer.
+// A signal re-reads only the part it moves; a part whose read fails keeps its last good answer and says so.
 const parts: Record<string, () => unknown> = {
   status: () => fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; now.value = Date.now(); }),
   rules: () => can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
     .then((rows) => { rules.value = Object.fromEntries(rows.map((row) => [row.id, row.confirmation_policy])); }),
+  // Short of a payout: what Home and the network page say too, read where the viewer may.
+  short: () => can(user.value, "withdrawals:list") && can(user.value, "custom:balances.read") && fetch("/admin/api/overview/attention", { cache: "no-store" })
+    .then((response) => answerOf<{ shortfalls?: Shortfall[] | null }>(response))
+    .then((answer) => { shortNetworks.value = new Set((answer.shortfalls ?? []).map((item) => item.network_id)); }),
 };
 
 async function refresh(part: string) {
   try {
     await parts[part]();
     delete warnings.value[part];
-  } catch (cause) {
-    warnings.value[part] = cause instanceof Error ? cause.message : "Some network details are unavailable.";
+  } catch {
+    warnings.value[part] = PARTIAL[part];
   }
 }
 
-onMounted(async () => {
+async function load() {
+  loading.value = true;
+  error.value = false;
   try {
     networks.value = await loadNetworks();
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "Networks could not be read.";
+  } catch {
+    error.value = true;
     loading.value = false;
     return;
   }
   await Promise.all(Object.keys(parts).map((part) => refresh(part)));
   loading.value = false;
-});
+}
+
+onMounted(load);
 </script>
+
+<style scoped>
+/* The S table on the shared grid: the name over two tracks, status, confirmations, last scan, a chevron. */
+.network-row { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 16px; gap: 16px; align-items: center; padding: 0 16px; }
+.network-head { padding: 12px 16px 8px; }
+.network-line { position: relative; min-height: 52px; box-sizing: border-box; border-top: 1px solid #212B35; }
+.network-linked:hover { background: #1C242D; }
+.network-name { grid-column: span 2; min-width: 0; }
+.network-go { display: flex; align-items: center; gap: 12px; min-height: 44px; min-width: 0; color: #E9EEF4; font-weight: 500; text-decoration: none; }
+/* The whole row opens the network. */
+a.network-go::after { content: ""; position: absolute; inset: 0; }
+a.network-go:focus-visible { outline: none; }
+a.network-go:focus-visible::after { outline: 2px solid #7FB3FF; outline-offset: -2px; }
+.network-chevron { justify-self: end; }
+.network-label { display: none; }
+.network-add { anchor-name: --network-add; }
+.network-add-list { position-anchor: --network-add; position-area: block-end span-inline-start; position-try-fallbacks: flip-block; inset: auto; margin: 4px 0 0; min-width: 184px; }
+@supports not (anchor-name: --a) {
+  .network-add-list { inset: calc(var(--console-plate, 0px) + 52px) 16px auto auto; }
+}
+@media (max-width: 1023px) {
+  /* Rows take two lines: the name and status, then labelled values; the head stays for a screen reader. */
+  .network-card { overflow: hidden; }
+  .network-table { margin-top: -1px; }
+  .network-head { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .network-chevron { display: none; }
+  .network-row.network-line { grid-template-columns: minmax(96px, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 8px 16px 12px; }
+  .network-status { justify-self: end; }
+  .network-label { display: block; color: #9AA7B4; }
+}
+</style>
