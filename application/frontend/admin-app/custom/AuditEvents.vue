@@ -483,7 +483,8 @@ onBeforeUnmount(() => clearTimeout(typing));
   .audit-act { grid-area: 1 / 1; }
   .audit-subject { grid-area: 2 / 1; }
   .audit-when { grid-area: 1 / 2; justify-self: end; }
-  .audit-who { grid-area: 2 / 2; justify-self: end; }
+  /* Not stretched, so its width is its nowrap text's unless the column bounds it. */
+  .audit-who { grid-area: 2 / 2; justify-self: end; max-inline-size: 100%; }
   .sheet-head { padding-left: 16px; }
   .sheet-big, .sheet-facts, .sheet-changes, .s-row.sheet-more-row { padding-left: 16px; padding-right: 16px; }
 }

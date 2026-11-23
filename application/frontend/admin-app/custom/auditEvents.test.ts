@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   ACTION_GROUPS, EXPORT_LIMIT, actionLabel, actionTone, auditCsv, auditFilters, auditSentence, changeRows, payloadAccess, subjectOf, whoOf,
@@ -196,4 +197,11 @@ test("the export is CSV a spreadsheet cannot run: formulas are neutralised, quot
   assert.equal(lines.length, 4);
   assert.equal(auditCsv([]), "occurred_at,actor_type,actor_id,action,target_type,target_id,id\r\n");
   assert.equal(EXPORT_LIMIT, 10_000);
+});
+
+test("on a phone, who acted stays inside its column, truncated, and never paints over the subject", () => {
+  const view = readFileSync(new URL("./AuditEvents.vue", import.meta.url), "utf8");
+  assert.match(view, /<span role="cell" class="audit-who audit-clip"/);
+  // End-aligned, so not stretched: without the bound the cell takes its nowrap email's width and covers the subject.
+  assert.match(view, /\.audit-who \{ grid-area: 2 \/ 2; justify-self: end; max-inline-size: 100%; \}/);
 });
