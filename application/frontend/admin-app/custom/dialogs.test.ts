@@ -18,3 +18,13 @@ test("every dialog lists its main action last", async () => {
   }
   assert.ok(dialogs >= 6, `only ${dialogs} dialogs found`);
 });
+
+test("every dialog is flat, closes on a 44 px square and draws Cancel as the S secondary button", async () => {
+  const css = await readFile(new URL("./console.css", import.meta.url), "utf8");
+  assert.match(css, /html\.dark \.afcl-dialog\[class\],\nhtml\.dark \.afcl-dialog :is\(\.afcl-input, \.afcl-select input, \.afcl-button\)\[class\] \{ box-shadow: none; \}/);
+  assert.match(css, /html\.dark \.afcl-dialog-header \.afcl-button\[class\] \{ min-width: 44px; \}/);
+  // The vendor's secondary paints its edge and text at 17 % and 80 %; the footer's joins the S secondary and its hover.
+  const cancel = 'html\\.dark \\.afcl-dialog-footer \\.afcl-button\\[class~="dark:bg-darkSecondary"\\]';
+  assert.match(css, new RegExp(`${cancel} \\{[^}]*border: 1px solid #2C3742;[^}]*background: #1C242D; color: #E9EEF4;`));
+  assert.match(css, new RegExp(`${cancel}:hover \\{ background: #2C3742; \\}`));
+});
