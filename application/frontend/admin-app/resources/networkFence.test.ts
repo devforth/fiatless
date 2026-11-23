@@ -13,7 +13,7 @@ const paged = (tables: Record<string, Record<string, unknown>[]>) => ({
 });
 
 const testnets = Array.from({ length: 1000 }, (_, at) => ({ id: `testnet-${at}`, chain_id: "evm", network: "SEPOLIA", name: `T${at}` }));
-const mainnet = { id: "mainnet-late", chain_id: "evm", network: "MAINNET", name: "Late" };
+const mainnet = { id: "mainnet-late", chain_id: "evm", network: "MAINNET", name: "Late", symbol: "LATE" };
 
 test("the mode fence and the network names read every network, past any page", async () => {
   const adminforth = paged({ blockchains: [...testnets, mainnet], chains: [{ id: "evm", code: "eth", logo_url: "/static/eth.svg" }] });
@@ -29,6 +29,11 @@ test("the mode fence and the network names read every network, past any page", a
   await annotateNetworks(rows, adminforth as never);
   assert.equal(rows[0]._chain_name, "Late");
   assert.equal(rows[0]._chain_code, "eth");
+  // A fee is named in the network's own coin.
+  assert.equal(rows[0]._native_symbol, "LATE");
+  const unknown: Record<string, unknown>[] = [{ blockchain_id: "gone" }];
+  await annotateNetworks(unknown, adminforth as never);
+  assert.equal(unknown[0]._native_symbol, null);
 });
 
 test("both ends are ours even when one address is a wallet on many networks", async () => {

@@ -1,0 +1,194 @@
+<template>
+  <main class="console-page" :aria-busy="loading ? 'true' : 'false'">
+    <LiveUpdates :topics="['customers', 'transactions']" @change="load" />
+    <PageHeader :title="record ? String(record.external_id ?? '') || 'Customer' : 'Customer'" :kind="record?.external_id ? 'Customer' : ''" />
+    <div class="console-stack">
+      <p v-if="!mayRead" role="alert" class="s-card s-muted ledger-ask">Your role cannot read this customer.</p>
+      <p v-else-if="missing" role="alert" class="s-card ledger-ask font-semibold">
+        <StatusMark tone="bad" icon="failed" quiet="" /><span><span class="sr-only">Error: </span>Customer not found</span>
+      </p>
+      <div v-else-if="error && !record" role="alert" class="s-card ledger-ask ledger-failed">
+        <p><StatusMark tone="bad" icon="failed" quiet="" /><span><span class="sr-only">Error: </span>{{ error }}</span></p>
+        <button type="button" class="s-btn" @click="load">Try again</button>
+      </div>
+      <p v-else-if="!record" role="status" class="s-card s-muted ledger-ask">Loading…</p>
+      <template v-else>
+        <section aria-labelledby="customer-network" class="s-tile ledger-card">
+          <div class="ledger-card-top">
+            <h2 id="customer-network" class="ledger-card-net">
+              <ChainDot :chain="chain" />
+              <span><span class="sr-only">Deposit address on </span>{{ network }}</span>
+            </h2>
+            <p class="ledger-card-state" :class="`s-${mark.tone}`">
+              <StatusMark :tone="mark.tone" :icon="mark.icon" quiet="" />
+              <span><span class="sr-only">Status: </span>{{ mark.label }}</span>
+            </p>
+          </div>
+          <div class="ledger-card-line">
+            <p class="ledger-card-address" :class="{ 's-muted': !address }">
+              <span class="sr-only">Address: </span>{{ address || (addressKey ? 'No address yet' : 'Withheld') }}<span v-if="address && tag !== ''" class="s-muted ledger-tag"> tag {{ tag }}</span>
+            </p>
+            <CopyValue v-if="address" :value="address" what="address" />
+          </div>
+        </section>
+
+        <section v-if="mayPayments" aria-labelledby="customer-payments" class="s-list">
+          <div class="s-list-head ledger-list-head">
+            <h2 id="customer-payments" class="s-list-title">Payments</h2>
+            <RouterLink :to="viewAll" class="s-link">
+              View all
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
+            </RouterLink>
+          </div>
+          <div class="ledger-scroll">
+            <div role="table" aria-labelledby="customer-payments" class="ledger-table ledger-mine">
+              <div role="rowgroup">
+                <div role="row" class="ledger-grid ledger-head ledger-head-tight">
+                  <span role="columnheader">Time</span>
+                  <span role="columnheader">Status</span>
+                  <span role="columnheader" class="s-end">Amount</span>
+                  <span aria-hidden="true"></span>
+                </div>
+              </div>
+              <div role="rowgroup">
+                <div v-for="row in payments" :key="row.id" role="row" class="ledger-grid ledger-row">
+                  <span role="cell" class="ledger-a">
+                    <button type="button" class="ledger-go ledger-time" aria-haspopup="dialog" :title="row.at" @click="open(row.id)"><span class="sr-only">Payment, </span>{{ row.ago }}</button>
+                  </span>
+                  <span role="cell" class="ledger-b"><StatusMark :tone="row.tone" :icon="row.icon" :word="row.status" /></span>
+                  <span role="cell" class="ledger-c ledger-amount-cell">{{ row.amount }}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ledger-chev"><path d="M9.5 6l6 6-6 6" /></svg>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p v-if="paymentsError" role="alert" class="ledger-empty s-bad">{{ paymentsError }}</p>
+          <p v-else-if="paymentsLoaded && !payments.length" role="status" class="ledger-empty">No payments yet</p>
+        </section>
+
+        <section class="s-card">
+          <h2 class="m-0 text-sm">
+            <button type="button" class="s-row ledger-more ledger-more-card" :aria-expanded="info ? 'true' : 'false'" aria-controls="customer-details" @click="info = !info">
+              <span>Details</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA7B4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path :d="info ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" /></svg>
+            </button>
+          </h2>
+          <div v-if="info" id="customer-details" class="ledger-dgrid-wrap">
+            <dl class="ledger-dgrid">
+              <div v-for="[label, value] in details" :key="label">
+                <dt>{{ label }}</dt>
+                <dd>
+                  <template v-if="label === 'ID'"><span :title="value" class="font-semibold s-num">{{ shortAddress(value) }}</span><CopyValue :value="value" what="ID" icon /></template>
+                  <span v-else class="font-semibold">{{ value }}</span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+      </template>
+    </div>
+    <PaymentDrawer :record="selected" :customer-row="false" @close="selected = null" />
+  </main>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
+import { useCoreStore } from "@/stores/core";
+import { callAdminForthApi } from "@/utils";
+import ChainDot from "./ChainDot.vue";
+import CopyValue from "./CopyValue.vue";
+import LiveUpdates from "./LiveUpdates.vue";
+import PageHeader from "./PageHeader.vue";
+import PaymentDrawer from "./PaymentDrawer.vue";
+import StatusMark from "./StatusMark.vue";
+import { can } from "./can";
+import { foreignKeyOf, shortAddress } from "./addressDisplay";
+import { networkTitle } from "./chainHue";
+import { paymentRow } from "./ledgerQuery";
+import { setPageTitle } from "./pageTitle";
+import { CUSTOMER_STATUS, customerDetails, customerStatus } from "./walletListState";
+
+// The customer's newest payments; View all opens the rest on Payments.
+const SHOWN = 5;
+type Row = Record<string, unknown>;
+const route = useRoute();
+const core = useCoreStore();
+const id = computed(() => String(route.params.id ?? route.params.primaryKey ?? ""));
+const mayRead = computed(() => can(core.adminUser, "deposit_wallets:show"));
+const mayPayments = computed(() => can(core.adminUser, "payments:list"));
+const addressKey = computed(() => can(core.adminUser, "field:deposit_wallets.address"));
+onMounted(() => setPageTitle("Customer"));
+
+const record = ref<Row | null>(null);
+const missing = ref(false);
+const loading = ref(false);
+const error = ref("");
+const info = ref(false);
+const records = ref<Row[]>([]);
+const paymentsLoaded = ref(false);
+const paymentsError = ref("");
+const selected = ref<Row | null>(null);
+const now = ref(Date.now());
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const chain = computed(() => text(record.value?._chain_name));
+const network = computed(() => networkTitle(record.value?._chain_name, record.value?._chain_network));
+// The address is absent from the record without its key; an XRPL deposit is the address and its tag.
+const address = computed(() => text(record.value?.address));
+const tag = computed(() => (record.value?.routing_tag === null || record.value?.routing_tag === undefined ? "" : String(record.value.routing_tag)));
+const mark = computed(() => CUSTOMER_STATUS[customerStatus({
+  status: text(record.value?.status), history_sync_status: text(record.value?.history_sync_status) || null,
+})]);
+const details = computed(() => customerDetails(record.value ?? {}));
+const payments = computed(() => records.value.map((row) => paymentRow(row, now.value)));
+const viewAll = computed(() => {
+  const query = new URLSearchParams({ customer: text(record.value?.external_id), deposit_wallet: text(record.value?.id) });
+  const blockchain = foreignKeyOf(record.value, "blockchain_id");
+  if (blockchain) query.set("network", blockchain);
+  return `/resource/payments?${query}`;
+});
+
+function open(paymentId: string) {
+  selected.value = records.value.find((row) => row.id === paymentId) ?? null;
+}
+
+const read = (resourceId: string, source: "show" | "list", filters: unknown[], limit: number, sort: unknown[] = []) =>
+  callAdminForthApi({ path: "/get_resource_data", method: "POST", body: { resourceId, source, filters, sort, limit, offset: 0 } });
+
+let again = false;
+// The record and its payments through the resources' own reads, so their gates and hooks apply; a failed re-read keeps the last.
+async function load() {
+  if (!mayRead.value) return;
+  if (loading.value) { again = true; return; }
+  loading.value = true;
+  try {
+    const answer = await read("deposit_wallets", "show", [{ field: "id", operator: "eq", value: id.value }], 1);
+    if (!answer || answer.error || !Array.isArray(answer.data)) throw new Error(answer?.error);
+    missing.value = !answer.data[0];
+    if (answer.data[0]) record.value = answer.data[0];
+    error.value = "";
+  } catch {
+    error.value = "Customer could not be read";
+  }
+  if (record.value && mayPayments.value) {
+    try {
+      const answer = await read("payments", "list", [{ field: "deposit_wallet_id", operator: "eq", value: id.value }], SHOWN,
+        [{ field: "event_time", direction: "desc" }, { field: "id", direction: "desc" }]);
+      if (!answer || answer.error || !Array.isArray(answer.data)) throw new Error(answer?.error);
+      records.value = answer.data;
+      now.value = Date.now();
+      paymentsError.value = "";
+      paymentsLoaded.value = true;
+      const shown = selected.value && answer.data.find((row: Row) => row.id === selected.value?.id);
+      if (shown) selected.value = shown;
+    } catch {
+      if (!paymentsLoaded.value) paymentsError.value = "Payments could not be read";
+    }
+  }
+  loading.value = false;
+  if (again) { again = false; await load(); }
+}
+
+onMounted(load);
+</script>

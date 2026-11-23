@@ -2,10 +2,18 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
 import { sensitiveColumn } from "../permissions.js";
 import { CUSTOMER_STATUS, customerStatus } from "../custom/walletListState.js";
+import { annotateNetworks } from "./networkFence.js";
 
-const labelStatus: AfterDataSourceResponseFunction = async ({ response }) => {
-  for (const row of Array.isArray(response) ? response : []) {
+const labelStatus: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
+  const rows = Array.isArray(response) ? response : [];
+  for (const row of rows) {
     row.customer_status = CUSTOMER_STATUS[customerStatus(row)].label;
+  }
+  try {
+    await annotateNetworks(rows, adminforth);
+  } catch (error: unknown) {
+    // The customer still renders; only its network's name and dot are missing.
+    console.error(`customer network lookup failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   return { ok: true };
 };
@@ -20,15 +28,8 @@ export default {
   options: {
     allowedActions: { edit: false, delete: false, create: false },
     defaultSort: { columnName: "created_at", direction: "desc" },
-    pageInjections: {
-      show: {
-        bottom: [
-          { file: "@@/RecentTransactions.vue", meta: { resourceId: "payments", field: "deposit_wallet_id", title: "Payments" } },
-          { file: "@@/CustomerDetails.vue" },
-        ],
-      },
-    },
   },
+  // The list is custom/DepositWallets.vue (through api/wallets.ts), the record custom/Customer.vue (through this show hook).
   hooks: {
     show: { afterDatasourceResponse: labelStatus },
   },
@@ -43,8 +44,6 @@ export default {
       label: "Network",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-      // Plain text, not the foreign link: a merchant cannot open network pages.
-      components: { show: "@@/LedgerChain.vue" },
     },
     {
       name: "address",
@@ -72,7 +71,7 @@ export default {
       label: "Created",
       type: AdminForthDataTypes.DATETIME,
     },
-    // Hidden columns still reach the record: the hook and CustomerDetails.vue (below the payments) read them.
+    // Hidden columns still reach the record: the hook and the customer page's Details read them.
     { name: "id", primaryKey: true, type: AdminForthDataTypes.STRING, showIn: { all: false } },
     { name: "actual_address_type", type: AdminForthDataTypes.STRING, showIn: { all: false } },
     { name: "status", type: AdminForthDataTypes.STRING, showIn: { all: false } },

@@ -23,7 +23,8 @@ export function initWalletsApi(app: express.Application, admin: AdminForth) {
           res.status(400).json({ error: "Not a chain id" });
           return;
         }
-        const limit = [25, 50, 100].includes(Number(query.limit)) ? Number(query.limit) : 25;
+        // Customers pages by ten, as the S lists do.
+        const limit = [10, 25, 50, 100].includes(Number(query.limit)) ? Number(query.limit) : 25;
         const page = Math.max(1, Math.min(100000, Math.floor(Number(query.page) || 1)));
         const direction = query.direction === "asc" ? "ASC" : query.direction === "desc" || deposit ? "DESC" : "ASC";
         const orders: Record<string, string> = deposit

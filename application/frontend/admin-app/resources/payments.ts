@@ -51,8 +51,8 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
   options: {
     allowedActions: { create: false, edit: false, delete: false },
     defaultSort: { columnName: "event_time", direction: "desc" },
-    pageInjections: { list: { afterBreadcrumbs: { file: "@@/LiveList.vue", meta: { topics: ["transactions"] } } } },
   },
+  // The list is custom/Payments.vue, the show page custom/TransactionDetail.vue: both read through these hooks.
   hooks: {
     list: {
       beforeDatasourceRequest: filterByNetworkMode(mode, "Payments are unavailable"),
@@ -78,7 +78,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "amount",
       label: "Amount",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/WalletAmount.vue" },
       showIn: { show: true, list: true, filter: false },
     },
     {
@@ -92,7 +91,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       label: "Network",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-      components: { list: "@@/LedgerChain.vue" },
     },
     {
       name: "state",
@@ -104,7 +102,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
         { value: "confirming", label: "Confirming" },
         { value: "confirmed", label: "Confirmed" },
       ],
-      components: { list: "@@/TransactionConfirmation.vue", show: "@@/TransactionState.vue" },
     },
     {
       name: "sender_address",

@@ -42,11 +42,11 @@ export function filterByNetworkMode(
   };
 }
 
-// Sets the chain name, logo and explorer link LedgerChain.vue and the hash cells read. Throws if the catalog is unreadable.
+// Sets the chain name, logo, explorer link and native coin the ledger screens read. Throws if the catalog is unreadable.
 export async function annotateNetworks(rows: Record<string, unknown>[], adminforth: IAdminForth): Promise<void> {
   if (rows.length === 0) return;
   const [networks, families] = await Promise.all([
-    adminforth.resource("blockchains").list([], undefined, undefined, [], ["id", "chain_id", "name", "network", "explorer_url"]),
+    adminforth.resource("blockchains").list([], undefined, undefined, [], ["id", "chain_id", "name", "network", "explorer_url", "symbol"]),
     adminforth.resource("chains").list([], undefined, undefined, [], ["id", "code", "logo_url"]),
   ]);
   const familyById = new Map<string, { code: unknown; logo: unknown }>();
@@ -55,7 +55,7 @@ export async function annotateNetworks(rows: Record<string, unknown>[], adminfor
       familyById.set(family.id, { code: family.code, logo: family.logo_url });
     }
   }
-  const byNetwork = new Map<string, { logo: unknown; code: unknown; name: unknown; network: unknown; explorer: unknown }>();
+  const byNetwork = new Map<string, { logo: unknown; code: unknown; name: unknown; network: unknown; explorer: unknown; symbol: unknown }>();
   for (const network of networks) {
     if (typeof network?.id !== "string") continue;
     const family = typeof network.chain_id === "string" ? familyById.get(network.chain_id) : undefined;
@@ -65,6 +65,7 @@ export async function annotateNetworks(rows: Record<string, unknown>[], adminfor
       name: network.name,
       network: network.network,
       explorer: network.explorer_url ?? null,
+      symbol: network.symbol ?? null,
     });
   }
   for (const row of rows) {
@@ -75,6 +76,8 @@ export async function annotateNetworks(rows: Record<string, unknown>[], adminfor
     row._chain_code = chain?.code ?? null;
     row._chain_name = chain?.name ?? null;
     row._chain_network = chain?.network ?? null;
+    // The network's own coin: a fee is paid in it, whatever asset the row moved.
+    row._native_symbol = chain?.symbol ?? null;
     row[EXPLORER_TX_ANNOTATION] = explorerTxUrl(chain?.explorer, row.tx_hash, chain?.code);
   }
 }

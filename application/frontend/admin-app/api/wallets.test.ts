@@ -65,6 +65,15 @@ test("customer catalogue filters by status, counts customers and restricts both 
   assert.match(h.queries[2].sql, /d.history_sync_failure_message/);
 });
 
+test("the customer list pages by ten as the S list asks, and never by a size it does not offer", async () => {
+  for (const [asked, served] of [["10", 10], ["50", 50], ["7", 25], ["1000", 25]] as const) {
+    const h = harness();
+    await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { limit: asked } }, h.res);
+    assert.equal(h.result().body.limit, served, asked);
+    assert.equal(h.queries[2].params.at(-2), served, asked);
+  }
+});
+
 test("an unknown customer status is ignored, not interpolated", async () => {
   const h = harness();
   await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { status: "ready' OR 1=1" } }, h.res);

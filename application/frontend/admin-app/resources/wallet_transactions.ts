@@ -2,10 +2,10 @@ import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
 import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
 
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
-import { ADDRESSES_UNRESOLVED, ADDRESS_ANNOTATIONS, shortAddress } from "../custom/addressDisplay.js";
+import { ADDRESSES_UNRESOLVED, ADDRESS_ANNOTATIONS, OWN_WALLET_ANNOTATION, shortAddress } from "../custom/addressDisplay.js";
 import { NETWORK_MODE_ENUM, NETWORK_MODE_FIELD } from "../custom/networkMode.js";
 import { TRANSACTION_STATES, transactionStateBadge } from "../custom/transactionState.js";
-import { sensitiveColumn } from "../permissions.js";
+import { fieldKey, sensitiveColumn, sessionCan } from "../permissions.js";
 import { annotateNetworks, filterByNetworkMode } from "./networkFence.js";
 
 // public.wallet_transactions is read-only for the console's DB role; the action flags below are only UI.
@@ -66,6 +66,28 @@ const annotateMovements: AfterDataSourceResponseFunction = async ({ response, ad
   return { ok: true };
 };
 
+// A movement's own wallet is where its money landed or left from; a transaction's recipient can be a token contract.
+// Ours, so only for a session that may read wallet addresses (field:wallets.address covers every one of them).
+export const annotateOwnWallet: AfterDataSourceResponseFunction = async ({ response, adminforth, adminUser }) => {
+  const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
+  if (rows.length === 0 || !sessionCan(adminUser, fieldKey("wallets", "address"))) return { ok: true };
+  const ids = [...new Set(rows.map((row) => row.wallet_id).filter((id): id is string => typeof id === "string" && id !== ""))];
+  if (ids.length === 0) return { ok: true };
+  try {
+    const wallets = await adminforth.resource("wallets")
+      .list([{ field: "id", operator: AdminForthFilterOperators.IN, value: ids }], undefined, undefined, [], ["id", "address"]);
+    const byId = new Map(wallets.map((wallet: { id?: unknown; address?: unknown }) => [wallet?.id, wallet?.address]));
+    for (const row of rows) {
+      const address = byId.get(row.wallet_id);
+      row[OWN_WALLET_ANNOTATION] = typeof address === "string" && address !== "" ? address : null;
+    }
+  } catch (error: unknown) {
+    // The page reads Withheld for its own side rather than guess it.
+    console.error(`own wallet lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return { ok: true };
+};
+
 export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
   dataSource: "maindb",
   table: "wallet_transactions",
@@ -80,9 +102,8 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
     },
     // event_time is block time, so this is chain order.
     defaultSort: { columnName: "event_time", direction: "desc" },
-    pageInjections: { list: { afterBreadcrumbs: { file: "@@/LiveList.vue", meta: { topics: ["transactions"] } } } },
   },
-  // The show page is TransactionDetail.vue, which reads the same annotations.
+  // The list is custom/Transactions.vue, the show page custom/TransactionDetail.vue: both read through these hooks.
   hooks: {
     list: {
       beforeDatasourceRequest: filterByNetworkMode(mode),
@@ -90,7 +111,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
     },
     show: {
       beforeDatasourceRequest: filterByNetworkMode(mode),
-      afterDatasourceResponse: annotateMovements,
+      afterDatasourceResponse: [annotateMovements, annotateOwnWallet],
     },
   },
   columns: [
@@ -111,16 +132,12 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       label: "Network",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-      components: { list: "@@/LedgerChain.vue" },
     },
     {
       // STRING, never DECIMAL: AdminForth's ValueRenderer parseFloats decimals, and no amount here is ever a float.
       name: "wallet_amount",
       label: "Amount",
       type: AdminForthDataTypes.STRING,
-      components: {
-        list: "@@/WalletAmount.vue",
-      },
       showIn: { show: true, list: true, filter: false },
     },
     {
@@ -134,7 +151,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       label: "Counterparty",
       virtual: true,
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/TransactionCounterparty.vue" },
       showIn: { list: true, show: false, filter: false, create: false, edit: false },
     },
     {
@@ -148,10 +164,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       label: "Status",
       type: AdminForthDataTypes.STRING,
       enum: TRANSACTION_STATES.map((value) => ({ value, label: transactionStateBadge(value).label })),
-      components: {
-        list: "@@/TransactionConfirmation.vue",
-        show: "@@/TransactionState.vue",
-      },
       showIn: { show: true, list: true, filter: true },
     },
     {
@@ -168,13 +180,10 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "current_confirmation_count",
       label: "Confirmations",
       type: AdminForthDataTypes.STRING,
-      components: {
-        show: "@@/ConfirmationProgress.vue",
-      },
       showIn: { show: true, list: false, filter: false },
     },
     {
-      // Declared for ConfirmationProgress.vue: AdminForth fetches every declared column for a list, whatever showIn says.
+      // Declared for the confirmation counts: AdminForth fetches every declared column for a list, whatever showIn says.
       name: "required_confirmation_count",
       label: "Required Confirmations",
       type: AdminForthDataTypes.STRING,
@@ -212,14 +221,12 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "sender_address",
       label: "From",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/TransactionAddress.vue", show: "@@/TransactionParty.vue" },
       ...sensitiveColumn("wallet_transactions", "sender_address", { list: false }),
     },
     {
       name: "recipient_address",
       label: "To",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/TransactionAddress.vue", show: "@@/TransactionParty.vue" },
       ...sensitiveColumn("wallet_transactions", "recipient_address", { list: false }),
     },
     {

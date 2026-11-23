@@ -376,6 +376,10 @@ func listsInsideTheirWaits(
 	} {
 		reads = append(reads, consoleRead{read.name, gormPlaceholders(consoleSQL(t, read.file, read.constant)), read.args, read.rows})
 	}
+	// The S lists' shapes, on the oldest statistics and the freshest: each payments read computes the pending arm whole.
+	if label == "statistics from before the airdrops" || label == "fresh statistics" {
+		reads = append(reads, ledgerListReads(f, network, deposit, wallet, paymentColumns, movementColumns)...)
+	}
 	console, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, f.db, testutil.PostgresAdminRole)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)

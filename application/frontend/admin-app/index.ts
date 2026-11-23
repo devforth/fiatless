@@ -115,7 +115,9 @@ const CONSOLE_PAGES: {
     meta: { title: "Cases" },
   },
   ...[
+    ["payments", "Payments", "Payments"],
     ["withdrawals", "Payouts", "Payouts"],
+    ["wallet_transactions", "Transactions", "Transactions"],
     ["blockchains", "Blockchains", "Networks"],
     ["coins", "Coins", "Assets"],
     ["confirmation_policy_heads", "ConfirmationPolicies", "Confirmation Policies"],
@@ -158,7 +160,12 @@ const CONSOLE_PAGES: {
   {
     path: "/resource/wallet_transactions/show/:id",
     component: { file: "@@/TransactionDetail.vue", meta: { resourceId: "wallet_transactions" } },
-    meta: { title: "Movement" },
+    meta: { title: "Transaction" },
+  },
+  {
+    path: "/resource/deposit_wallets/show/:id",
+    component: { file: "@@/Customer.vue", meta: {} },
+    meta: { title: "Customer" },
   },
   {
     path: "/resource/blockchains/show/:id",
@@ -256,10 +263,10 @@ const UNLISTED_SECTIONS = {
   agent_turns: "System",
 };
 
-// Resolve the custom list route when navigating from the sidebar.
+// Resolve the custom list route when navigating from the sidebar; an entry's own url (Transactions' mode) is kept.
 for (const item of CONSOLE_MENU) {
   if (item.resourceId && CONSOLE_PAGES.some((page) => page.path === `/resource/${item.resourceId}`)) {
-    item.url = `/resource/${item.resourceId}`;
+    item.url ??= `/resource/${item.resourceId}`;
   }
 }
 
@@ -293,7 +300,6 @@ export const admin = new AdminForth({
     usernameField: "email",
     passwordHashField: "password_hash",
     rememberMeDuration: `${SESSION_HOURS}h`,
-    loginPromptHTML: "No self-service reset. Ask an administrator to set a new password.",
     // Resolved per request onto adminUser, not dbUser: AdminForth strips undeclared dbUser keys before the browser sees them.
     adminUserAuthorize: [permissionResolvingHook(adminRoles)],
     websocketTopicAuth: liveTopicAuth(adminRoles, consoleSessions, (pk) => admin.getUserByPk(pk)),
@@ -304,6 +310,8 @@ export const admin = new AdminForth({
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
     loginPageInjections: {
       panelHeader: { file: "@@/LoginMode.vue", meta: { mode: appMode } },
+      // No self-service reset: "Forgot password?" says whom to ask (S-Login).
+      underLoginButton: { file: "@@/LoginHelp.vue" },
     },
     brandName: "Fiatless",
     title: "Fiatless",

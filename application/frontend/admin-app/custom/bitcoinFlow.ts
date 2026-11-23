@@ -1,3 +1,6 @@
+import { shortAddress } from './addressDisplay.js';
+import { CONSOLE_BASE_URL } from './consoleUrl.js';
+
 /** Amounts are integer satoshi strings. */
 export type BitcoinFlowEntry = {
   index: number;
@@ -62,6 +65,57 @@ export function formatSatoshis(value: string | null, unit: 'BTC' | 'sat'): strin
   const group = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   if (unit === 'sat') return group(amount.toString());
   return `${group((amount / 100000000n).toString())}.${(amount % 100000000n).toString().padStart(8, '0')}`;
+}
+
+/** An amount as the S screens write it: "0.0012 BTC" with no trailing zeros, or "120,000 sat". */
+export function satoshiText(value: string | null, unit: 'BTC' | 'sat'): string {
+  const text = formatSatoshis(value, unit);
+  if (text === 'Unavailable') return text;
+  return unit === 'sat' ? `${text} sat` : `${text.replace(/\.?0+$/, '')} BTC`;
+}
+
+export type FlowFact = { label: string; value: string; note: string; muted?: boolean };
+
+/** A payment drawer's Bitcoin rows: each input and output with its address beside it, then the fee; Withheld per side. */
+export function flowFacts(flow: BitcoinFlow, cap = 6): FlowFact[] {
+  if (flow.status !== 'available') return [{ label: 'Inputs and outputs', value: 'Unavailable', note: '', muted: true }];
+  const side = (entries: BitcoinFlowEntry[], visible: boolean, one: string, many: string): FlowFact[] => {
+    if (!visible) return [{ label: many, value: 'Withheld', note: '', muted: true }];
+    const rows: FlowFact[] = entries.slice(0, cap).map((entry) => ({
+      label: one,
+      value: entry.coinbase ? 'Coinbase' : satoshiText(entry.value_sats, 'BTC'),
+      note: entry.address ? shortAddress(entry.address) : entry.script_type === 'nulldata' ? 'Data' : '',
+    }));
+    if (entries.length > cap) rows.push({ label: many, value: `${entries.length - cap} more`, note: '', muted: true });
+    return rows;
+  };
+  const coinbase = flow.inputs.some((entry) => entry.coinbase);
+  const fee = !flow.inputs_visible || !flow.outputs_visible ? 'Withheld' : coinbase ? 'None' : satoshiText(feeSatoshis(flow.inputs, flow.outputs), 'BTC');
+  return [
+    ...side(flow.inputs, flow.inputs_visible, 'Input', 'Inputs'),
+    ...side(flow.outputs, flow.outputs_visible, 'Output', 'Outputs'),
+    { label: 'Network fee', value: fee, note: '', muted: fee === 'Withheld' },
+  ];
+}
+
+/**
+ * A Bitcoin transaction's fee as its page shows it: what the inputs leave over the outputs, only to a viewer of both
+ * sides; null when the node gave no answer, so the recorded fee stands.
+ */
+export function flowFee(flow: BitcoinFlow | null, keys: { from: boolean; to: boolean }, unit: 'BTC' | 'sat'): string | null {
+  if (flow?.status !== 'available') return null;
+  if (!flow.inputs_visible || !flow.outputs_visible || !keys.from || !keys.to) return 'Withheld';
+  const left = feeSatoshis(flow.inputs, flow.outputs);
+  return left === null ? null : satoshiText(left, unit);
+}
+
+/** The console's read of a transaction's inputs and outputs; a refusal keeps its status for the caller. */
+export async function readBitcoinFlow(resourceId: string, recordId: string, signal?: AbortSignal): Promise<BitcoinFlow> {
+  const response = await fetch(`${CONSOLE_BASE_URL}/api/transactions/${encodeURIComponent(resourceId)}/${encodeURIComponent(recordId)}/bitcoin-flow`,
+    { cache: 'no-store', signal });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) throw Object.assign(new Error(body?.error || 'Transaction data is unavailable'), { status: response.status });
+  return { ...body, inputs: body.inputs ?? [], outputs: body.outputs ?? [] };
 }
 
 export function flowPreview(entries: BitcoinFlowEntry[]) {

@@ -9,6 +9,9 @@ export const ADDRESS_ANNOTATIONS: Record<string, string> = {
 
 export const ADDRESSES_UNRESOLVED = "_addresses_unresolved";
 
+// A movement's own wallet address (wallet_transactions' show hook), under field:wallets.address only.
+export const OWN_WALLET_ANNOTATION = "_wallet_address";
+
 // From chains.logo_url: blockchains.logo_url is seeded empty.
 export const CHAIN_LOGO_ANNOTATION = "_chain_logo_url";
 

@@ -15,15 +15,14 @@
 
     <Skeleton v-if="loading" class="h-24 w-full" />
     <p v-else-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
-    <p v-else-if="rows.length === 0" class="text-sm text-consoleTextDim">{{ payments ? "No payments yet." : "No transactions yet." }}</p>
+    <p v-else-if="rows.length === 0" class="text-sm text-consoleTextDim">No transactions yet.</p>
     <div v-else class="overflow-x-auto">
       <table class="w-full text-left text-sm text-consoleText" :aria-labelledby="headingId">
         <thead class="text-xs uppercase text-consoleTextDim">
           <tr>
             <th scope="col" class="py-2 pr-4">Time</th>
-            <th v-if="showCustomer" scope="col" class="py-2 pr-4">Customer</th>
             <th scope="col" class="py-2 pr-4 text-right">Amount</th>
-            <th v-if="!payments" scope="col" class="py-2 pr-4">Transaction</th>
+            <th scope="col" class="py-2 pr-4">Transaction</th>
             <th scope="col" class="py-2">Status</th>
           </tr>
         </thead>
@@ -32,7 +31,6 @@
             <td class="whitespace-nowrap py-2 pr-4 text-consoleTextDim">
               <a :href="showHref(row)" class="hover:text-consoleLink hover:underline">{{ formatConsoleDateTime(row.event_time) }}</a>
             </td>
-            <td v-if="showCustomer" class="py-2 pr-4">{{ row.customer }}</td>
             <td class="py-2 pr-4">
               <div class="whitespace-nowrap text-right tabular-nums" :title="amountOf(row).exact">
                 <span class="font-medium" :class="isCredit(row) ? 'text-consolePositive' : 'text-consoleText'">
@@ -42,7 +40,7 @@
                 <span class="ml-1 text-xs font-normal text-consoleTextDim">{{ row.symbol }}</span>
               </div>
             </td>
-            <td v-if="!payments" class="py-2 pr-4">
+            <td class="py-2 pr-4">
               <a :href="showHref(row)" class="font-mono text-xs text-consoleLink hover:underline">
                 {{ shortHash(row.tx_hash) }}
               </a>
@@ -77,19 +75,15 @@ import { transactionStateSummary } from "./transactionState";
 import LiveUpdates from "./LiveUpdates.vue";
 
 // Through AdminForth's own list endpoint, so the resource's network fence applies; a bespoke route would skip it.
-// Injected on a show page (record + meta.field), or imported directly: payments without a field lists the newest.
+// Injected on a wallet's page (record + meta.field): that wallet's newest movements.
 const props = defineProps<{
   record?: Record<string, unknown>;
   resource?: unknown;
   adminUser?: unknown;
-  meta?: { resourceId?: "wallet_transactions" | "payments"; field?: string; title?: string; limit?: number };
+  meta?: { field?: string; title?: string; limit?: number };
 }>();
 
-const resourceId = computed(() => props.meta?.resourceId ?? "wallet_transactions");
-const payments = computed(() => resourceId.value === "payments");
-// Filtered to one customer, the column would repeat the same name on every row.
-const showCustomer = computed(() => payments.value && !props.meta?.field);
-const title = computed(() => props.meta?.title ?? (payments.value ? "Recent payments" : "Recent transactions"));
+const title = computed(() => props.meta?.title ?? "Recent transactions");
 const limit = computed(() => props.meta?.limit ?? 5);
 const headingId = useId();
 
@@ -99,17 +93,12 @@ const loading = ref(true);
 const error = ref("");
 const href = ref("");
 
-const amountOf = (row: Record<string, unknown>) => formatAssetAmount(payments.value ? row.amount : row.wallet_amount);
-const isCredit = (row: Record<string, unknown>) => isPositiveExactDecimal(payments.value ? row.amount : row.wallet_amount);
+const amountOf = (row: Record<string, unknown>) => formatAssetAmount(row.wallet_amount);
+const isCredit = (row: Record<string, unknown>) => isPositiveExactDecimal(row.wallet_amount);
 const stateOf = (row: Record<string, unknown>) => transactionStateSummary(row);
 
 const showHref = (row: Record<string, unknown>) =>
-  `${CONSOLE_BASE_URL}/resource/${resourceId.value}/show/${encodeURIComponent(String(row.id))}`;
-
-function listHref(field: string | undefined, id: string | undefined): string {
-  const query = field && id ? `?filter__${field}__eq=${encodeURIComponent(JSON.stringify(id))}` : "";
-  return `${CONSOLE_BASE_URL}/resource/${resourceId.value}${query}`;
-}
+  `${CONSOLE_BASE_URL}/resource/wallet_transactions/show/${encodeURIComponent(String(row.id))}`;
 
 function shortHash(value: unknown): string {
   const hash = typeof value === "string" ? value : "";
@@ -121,24 +110,23 @@ async function load(): Promise<void> {
   error.value = "";
   const field = props.meta?.field;
   const id = typeof props.record?.id === "string" && props.record.id.length > 0 ? props.record.id : undefined;
-  const unfiltered = !field && payments.value;
-  if (!unfiltered && (!field || !id)) {
+  if (!field || !id) {
     // Without a filter it would list every wallet's transactions under this record.
     error.value = "Unavailable";
     loading.value = false;
     return;
   }
-  href.value = listHref(field, id);
+  href.value = `${CONSOLE_BASE_URL}/resource/wallet_transactions?filter__${field}__eq=${encodeURIComponent(JSON.stringify(id))}`;
   try {
     const answer = await callAdminForthApi({
       path: "/get_resource_data",
       method: "POST",
       body: {
         source: "list",
-        resourceId: resourceId.value,
+        resourceId: "wallet_transactions",
         limit: limit.value,
         offset: 0,
-        filters: field && id ? [{ field, operator: "eq", value: id }] : [],
+        filters: [{ field, operator: "eq", value: id }],
         sort: [{ field: "event_time", direction: "desc" }],
       },
     });
@@ -150,7 +138,7 @@ async function load(): Promise<void> {
     rows.value = Array.isArray(answer.data) ? answer.data : [];
     total.value = typeof answer.total === "number" ? answer.total : null;
   } catch (cause: unknown) {
-    console.error(`recent ${resourceId.value} failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    console.error(`recent wallet_transactions failed: ${cause instanceof Error ? cause.message : String(cause)}`);
     if (rows.value.length === 0) error.value = "Unavailable";
   } finally {
     loading.value = false;

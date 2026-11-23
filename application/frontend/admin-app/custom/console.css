@@ -463,6 +463,192 @@ html.dark .payout-why { flex-basis: 100%; margin: 0; }
   html.dark .s-trow > :nth-child(4) { grid-area: 1 / 2; }
 }
 
+/* A bare copy icon after a value (CopyValue icon): a 44px target that does not widen the row. */
+html.dark .s-copy-icon {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin: 0 -12px 0 -8px;
+  padding: 0; border: 0; border-radius: 8px; background: transparent; color: #9AA7B4; cursor: pointer;
+}
+html.dark .s-copy-icon:hover { color: #E9EEF4; }
+
+/* Ledger: Payments, Customers, a customer, Transactions and a transaction, and the Payment dialog. */
+html.dark .ledger-ask { display: flex; align-items: center; gap: 12px; min-height: 72px; box-sizing: border-box; margin: 0; padding: 12px 24px; }
+html.dark .ledger-ask.ledger-ask-list { padding: 12px 16px; }
+html.dark .ledger-ask .s-state svg { width: 20px; height: 20px; }
+/* A read that never answered: the sentence, then Try again at the right. */
+html.dark .ledger-failed { flex-wrap: wrap; gap: 8px 16px; }
+html.dark .ledger-failed > p { flex: 1 1 260px; min-width: 0; margin: 0; display: flex; align-items: center; gap: 12px; font-weight: 600; }
+html.dark .ledger-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; }
+html.dark .ledger-search { position: relative; display: flex; flex: 1 1 180px; min-width: 0; max-width: 240px; }
+html.dark .ledger-search-wide { flex-basis: 200px; max-width: 280px; }
+html.dark .ledger-search > svg { position: absolute; left: 12px; top: 14px; color: #9AA7B4; pointer-events: none; }
+html.dark .ledger-search-icon .s-field { padding-left: 36px; }
+html.dark .ledger-search .s-field::placeholder { color: #9AA7B4; opacity: 1; }
+html.dark .ledger-pick {
+  flex: none; min-width: 0; height: 44px; padding: 0 8px 0 12px; border: 1px solid #2C3742; border-radius: 8px;
+  background: #1C242D; color: #E9EEF4; font-family: inherit; font-size: 14px; line-height: 20px; cursor: pointer;
+}
+html.dark .ledger-days { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+html.dark .ledger-day { height: 44px; padding: 0 12px; border: 1px solid #6B7785; border-radius: 8px; background: #0E1318; color: #E9EEF4; font-family: inherit; font-size: 14px; }
+html.dark .ledger-refresh { margin-left: auto; }
+html.dark .ledger-scroll { overflow-x: auto; }
+html.dark .ledger-table { min-width: 680px; }
+html.dark .ledger-tx, html.dark .ledger-cust, html.dark .ledger-cust-addr { min-width: 760px; }
+html.dark .ledger-mine { min-width: 420px; }
+html.dark .ledger-grid { display: grid; align-items: center; gap: 16px; }
+html.dark .ledger-pay .ledger-grid { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 16px; }
+html.dark .ledger-tx .ledger-grid { grid-template-columns: minmax(0, .7fr) minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, .9fr) minmax(0, 1fr) 16px; }
+html.dark .ledger-cust .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
+html.dark .ledger-cust-addr .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
+html.dark .ledger-mine .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) 16px; }
+html.dark .ledger-head { min-height: 44px; padding: 0 16px; color: #9AA7B4; }
+html.dark .ledger-head-tight { min-height: 36px; }
+html.dark .ledger-head > .s-end { display: flex; justify-content: flex-end; }
+html.dark .ledger-sort {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: transparent;
+  color: #9AA7B4; font-family: inherit; font-size: 14px; line-height: 20px; cursor: pointer;
+}
+html.dark .ledger-sort:hover { color: #E9EEF4; }
+html.dark .ledger-sort:focus-visible { outline-offset: -2px; }
+html.dark .ledger-row { position: relative; min-height: 52px; padding: 0 16px; box-sizing: border-box; border-top: 1px solid #212B35; }
+html.dark .ledger-row:hover { background: #1C242D; }
+/* A status in a row sits on the row's centre line, not on a text baseline; a copy target overlaps the row's padding. */
+html.dark .ledger-row .s-state { display: flex; }
+html.dark .ledger-row .s-copy-icon { margin-top: -12px; margin-bottom: -12px; }
+html.dark .s-list-head.ledger-list-head { padding: 6px 16px 2px; }
+/* The row's link, or the button opening its dialog, covers the whole row; what sits above it is lifted. */
+html.dark .ledger-go {
+  display: inline-flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; min-height: 44px; padding: 0; border: 0;
+  background: transparent; color: #E9EEF4; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 500;
+  text-align: left; text-decoration: none; cursor: pointer;
+}
+html.dark .ledger-go::after { content: ""; position: absolute; inset: 0; }
+html.dark .ledger-time { color: #9AA7B4; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; }
+html.dark .ledger-lift { position: relative; z-index: 1; }
+html.dark .ledger-net { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
+html.dark .ledger-party { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+html.dark .ledger-chip {
+  flex: none; display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px; box-sizing: border-box; border-radius: 8px;
+  background: #1C242D; color: #9AA7B4; font-weight: 400;
+}
+html.dark .ledger-amount-cell { text-align: right; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+html.dark .ledger-chev { justify-self: end; color: #9AA7B4; }
+html.dark .ledger-empty { margin: 0; padding: 24px 16px; border-top: 1px solid #212B35; text-align: center; color: #9AA7B4; }
+html.dark .ledger-empty.s-bad { color: #FF8A80; }
+html.dark .ledger-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 16px; border-top: 1px solid #212B35; }
+html.dark .ledger-pager {
+  display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; box-sizing: border-box;
+  border: 1px solid #2C3742; border-radius: 8px; background: #1C242D; color: #E9EEF4; cursor: pointer;
+}
+html.dark .ledger-pager:not(:disabled):hover { background: #2C3742; }
+html.dark .ledger-pager:disabled { color: #6B7785; cursor: default; }
+
+/* The Payment dialog: a modal panel at the right, below the plate. */
+html.dark dialog.ledger-drawer {
+  position: fixed; inset: var(--console-plate) 0 0 auto; margin: 0; width: 520px; max-width: 100%; height: auto; max-height: none;
+  box-sizing: border-box; padding: 0; border: 0; border-left: 1px solid #212B35; background: #151C23; color: #E9EEF4;
+  font-size: 14px; line-height: 20px; overflow-y: auto; overscroll-behavior: contain;
+}
+html.dark dialog.ledger-drawer::backdrop { top: var(--console-plate); background: rgba(11, 16, 21, 0.72); overflow: hidden; overscroll-behavior: contain; }
+html.dark .ledger-drawer-head { position: relative; display: flex; align-items: center; gap: 8px; height: 56px; box-sizing: border-box; padding: 0 8px 0 24px; border-bottom: 1px solid #212B35; }
+html.dark .ledger-drawer-title { margin: 0; flex: 1 1 auto; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+html.dark .ledger-menu {
+  position: absolute; right: 0; top: 50px; z-index: 1; min-width: 200px; margin: 0; padding: 4px; list-style: none; box-sizing: border-box;
+  border: 1px solid #2C3742; border-radius: 8px; background: #1C242D;
+}
+html.dark .ledger-menu .s-item { text-decoration: none; white-space: nowrap; }
+html.dark .ledger-drawer-top { padding: 24px; }
+html.dark .ledger-amount-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+html.dark .s-figure.ledger-amount { margin: 0; overflow-wrap: anywhere; }
+html.dark .ledger-amount-row .s-steps { align-items: center; min-height: 20px; }
+html.dark .ledger-amount-row .s-step { flex: none; }
+html.dark .ledger-amount-row .s-step-line { flex: none; width: 24px; }
+html.dark .ledger-status { margin: 8px 0 0; display: flex; align-items: center; gap: 6px; }
+html.dark .ledger-progress { margin-left: 6px; font-weight: 400; }
+html.dark .ledger-drawer-in { margin: 0; padding: 0 24px; }
+html.dark .ledger-facts > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 44px; border-top: 1px solid #212B35; }
+html.dark .ledger-facts dt { flex: none; color: #9AA7B4; }
+html.dark .ledger-facts dd { margin: 0; display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; }
+html.dark .ledger-facts dd .s-dot { margin-right: 6px; }
+html.dark .ledger-details { padding-bottom: 16px; }
+html.dark .ledger-note { margin-right: 8px; }
+html.dark .ledger-more-wrap { margin-top: 8px; border-top: 1px solid #212B35; }
+html.dark .s-row.ledger-more { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 0 24px; font-weight: 600; }
+html.dark .s-row.ledger-more-card { padding: 0 16px; border-radius: 10px; }
+
+/* A customer's address card. */
+html.dark .ledger-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+html.dark h2.ledger-card-net[class] { margin: 0; display: flex; align-items: center; gap: 12px; font-size: 14px; line-height: 20px; font-weight: 400; color: #9AA7B4; }
+html.dark .ledger-card-state { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+html.dark .ledger-card-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 8px; }
+html.dark .ledger-card-address { margin: 0; min-width: 0; font-size: 20px; line-height: 28px; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+html.dark .ledger-card-address.s-muted { font-weight: 400; }
+html.dark .ledger-tag { font-size: 14px; font-weight: 400; }
+
+/* Facts in three columns (a transaction, a customer's Details), and a transaction's Evidence. */
+html.dark .ledger-dgrid-wrap { padding: 0 4px 4px; }
+html.dark .ledger-dgrid { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+html.dark .ledger-dgrid > div {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; min-width: 0; min-height: 44px; box-sizing: border-box;
+  padding: 0 12px; border-top: 1px solid #212B35;
+}
+html.dark .ledger-dgrid dt { color: #9AA7B4; white-space: nowrap; }
+html.dark .ledger-dgrid dd { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+html.dark .ledger-tx-facts { padding: 0 12px; }
+html.dark .ledger-evidence { padding: 0 0 12px; }
+html.dark .ledger-evidence > .ledger-dgrid { padding: 0 12px; }
+html.dark .ledger-hash { margin: 0; padding: 0 24px; }
+html.dark .ledger-hash > div {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; min-height: 44px; padding: 4px 0;
+  box-sizing: border-box; border-top: 1px solid #212B35;
+}
+html.dark .ledger-hash dt { color: #9AA7B4; }
+html.dark .ledger-hash dd { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+html.dark .ledger-hash-value { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* A Bitcoin transaction's inputs and outputs. */
+html.dark .ledger-flow { margin-top: 8px; padding: 12px 24px 0; border-top: 1px solid #212B35; }
+html.dark .ledger-flow-card { margin-top: 24px; padding: 16px 24px; border-top: 0; }
+html.dark .ledger-flow-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
+html.dark .ledger-flow-card .ledger-flow-bar { justify-content: space-between; }
+html.dark h3.ledger-flow-title[class] { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+html.dark .ledger-flow-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; margin-top: 8px; }
+html.dark .ledger-flow-head { margin: 0; display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 44px; }
+html.dark .ledger-flow-list { list-style: none; margin: 0; padding: 0; }
+html.dark .ledger-flow-list > li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; border-top: 1px solid #212B35; }
+html.dark .ledger-flow-addr { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+html.dark .ledger-flow-withheld,
+html.dark .ledger-flow-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; border-top: 1px solid #212B35; }
+
+/* Sign-in: "Forgot password?" under the button. */
+html.dark .login-help { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+
+@media (max-width: 1100px) {
+  html.dark .ledger-tx-facts.ledger-dgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html.dark .ledger-flow-sides { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 819px) {
+  /* A phone's ledger lists: rows take two lines and the head, time and chevron hide; panels take 16px sides. */
+  html.dark .ledger-ask { padding: 12px 16px; }
+  html.dark .ledger-search, html.dark .ledger-search-wide { flex: 1 1 100%; max-width: none; }
+  html.dark .ledger-pick { flex: 1 1 120px; }
+  html.dark .ledger-table { min-width: 0; }
+  html.dark .ledger-head, html.dark .ledger-when, html.dark .ledger-chev { display: none; }
+  html.dark .ledger-row.ledger-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 4px 16px 10px; }
+  html.dark .ledger-a { grid-area: 1 / 1; }
+  html.dark .ledger-b { grid-area: 2 / 1; }
+  html.dark .ledger-c { grid-area: 1 / 2; justify-self: end; }
+  html.dark .ledger-d { grid-area: 2 / 2; justify-self: end; }
+  html.dark .ledger-drawer-top { padding: 16px; }
+  html.dark .ledger-drawer-in, html.dark .ledger-hash { padding: 0 16px; }
+  html.dark .s-row.ledger-more { padding: 0 16px; }
+  html.dark .ledger-flow { padding: 12px 16px 0; }
+  html.dark .ledger-flow-card { padding: 16px; }
+  html.dark .ledger-dgrid, html.dark .ledger-tx-facts.ledger-dgrid { grid-template-columns: minmax(0, 1fr); }
+  html.dark .ledger-tx-facts, html.dark .ledger-evidence > .ledger-dgrid { padding: 0 4px; }
+  html.dark .s-btn.ledger-explorer { padding: 0 12px; }
+  html.dark .ledger-explorer svg { display: none; }
+}
+
 /* ------------------------------------------------------------------ */
 /* 4. AdminForth's generated lists and records, at S sizes.            */
 /* ------------------------------------------------------------------ */

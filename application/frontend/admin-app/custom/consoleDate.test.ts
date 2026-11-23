@@ -4,7 +4,7 @@ process.env.TZ = "UTC";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatConsoleDateTime } from "./consoleDate.js";
+import { formatConsoleDateTime, formatConsoleUtc } from "./consoleDate.js";
 
 const BLOCK_TIME = "2026-03-26T06:27:15+00:00";
 
@@ -40,6 +40,17 @@ test("a NULL last_activity_at formats as nothing, not as an Invalid Date", () =>
   }
   assert.equal(formatConsoleDateTime("not a timestamp"), "");
   assert.equal(formatConsoleDateTime("2026-13-45T99:99:99Z"), "");
+});
+
+test("an S ledger time is the UTC instant and says so, whatever the viewer's zone", () => {
+  process.env.TZ = "America/New_York";
+  try {
+    assert.equal(formatConsoleUtc(BLOCK_TIME), "26 Mar 2026, 06:27 UTC");
+    assert.equal(formatConsoleUtc("2026-11-21T23:50:00-05:00"), "22 Nov 2026, 04:50 UTC");
+    for (const empty of [null, undefined, "", "not a timestamp"]) assert.equal(formatConsoleUtc(empty), "", JSON.stringify(empty));
+  } finally {
+    process.env.TZ = "UTC";
+  }
 });
 
 test("the instant is rendered in the viewer's zone, matching AdminForth", () => {

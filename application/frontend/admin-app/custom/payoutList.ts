@@ -32,10 +32,10 @@ export type Filter =
 const DESTINATION = "destination_address";
 
 // The connector wraps the value in %…%; escaped, the text is matched as typed.
-const literal = (text: string) => text.replace(/[\\%_]/g, (character) => `\\${character}`);
+export const literal = (text: string) => text.replace(/[\\%_]/g, (character) => `\\${character}`);
 
 // A UTC day's start; the end of a range is the next day's start, so the last day counts whole.
-function dayStart(day: string, after = 0): string | null {
+export function dayStart(day: string, after = 0): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
   const at = new Date(`${day}T00:00:00.000Z`);
   if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) return null;

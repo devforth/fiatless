@@ -113,8 +113,8 @@ test("a reverted or zero movement names no counterparty, so a token contract nev
   assert.equal(counterpartyField({ ...erc20, state: "confirmed", wallet_amount: null }), null);
   assert.equal(counterpartyField({ ...erc20, state: "confirmed", wallet_amount: "10" }), "sender_address");
   assert.equal(counterpartyField({ ...erc20, state: "detected", wallet_amount: "-10" }), "recipient_address");
-  const cell = readFileSync(new URL("./TransactionCounterparty.vue", import.meta.url), "utf8");
-  assert.match(cell, /const field = computed\(\(\) => counterpartyField\(props\.record\)\);/);
-  assert.match(cell, /<span v-if="!field" [^>]*>—<\/span>\s*<template v-else>\s*<span [^>]*>\{\{ credit \? 'from' : 'to' \}\}<\/span>/);
-  assert.doesNotMatch(cell, /isPositiveExactDecimal/, "the cell decides direction itself");
+  // The Transactions row reads its direction from this rule (ledgerQuery.ts movementRow; pinned in ledgerQuery.test.ts).
+  const rows = readFileSync(new URL("./ledgerQuery.ts", import.meta.url), "utf8");
+  assert.match(rows, /const field = counterpartyField\(record\);/);
+  assert.match(rows, /direction = field === "sender_address" \? "from" : "to";/);
 });

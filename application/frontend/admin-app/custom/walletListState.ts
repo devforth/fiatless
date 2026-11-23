@@ -1,4 +1,4 @@
-import { formatConsoleDateTime } from "./consoleDate.js";
+import { formatConsoleUtc } from "./consoleDate.js";
 
 export type DepositLifecycle = {
   status: string;
@@ -7,11 +7,12 @@ export type DepositLifecycle = {
   failure_message?: string | null;
 };
 
+// As S draws them: a ready address is the usual case, a grey check; only the exceptions take a colour.
 export const CUSTOMER_STATUS = {
-  ready: { label: "Ready", tone: "positive" },
-  syncing: { label: "Syncing history", tone: "warning" },
-  not_ready: { label: "Not ready", tone: "warning" },
-  failed: { label: "Failed", tone: "negative" },
+  ready: { label: "Ready", tone: "ok", icon: "check" },
+  syncing: { label: "Syncing", tone: "ok", icon: "clock" },
+  not_ready: { label: "Not ready", tone: "warn", icon: "warning" },
+  failed: { label: "Failed", tone: "bad", icon: "failed" },
 } as const;
 
 export type CustomerStatus = keyof typeof CUSTOMER_STATUS;
@@ -33,19 +34,20 @@ const text = (value: unknown) => (value === null || value === undefined ? "" : S
 const word = (value: unknown) => text(value).charAt(0).toUpperCase() + text(value).slice(1);
 const joined = (code: unknown, message: unknown) => [text(code), text(message)].filter(Boolean).join(": ");
 
-// The collapsed Details block on a customer page; empty facts are left out.
+// The closed Details on a customer page, in the S order; a failure names itself only when there is one.
 export function customerDetails(record: Record<string, unknown>): [string, string][] {
   const type = text(record.actual_address_type);
   const rows: [string, string][] = [
+    ["Created", formatConsoleUtc(record.created_at)],
+    ["Updated", formatConsoleUtc(record.updated_at)],
     ["Address type", ADDRESS_TYPES[type.toLowerCase()] ?? type],
-    ["History sync", [word(record.history_sync_status), formatConsoleDateTime(record.history_sync_completed_at)].filter(Boolean).join(" · ")],
+    ["History sync", word(record.history_sync_status)],
     ["History failure", joined(record.history_sync_failure_code, record.history_sync_failure_message)],
     ["Allocation", word(record.status)],
-    ["Allocation attempts", text(record.attempt_count)],
+    ["Attempts", text(record.attempt_count)],
     ["Allocation failure", joined(record.failure_code, record.failure_message)],
     ["Last allocation error", text(record.last_error)],
     ["ID", text(record.id)],
-    ["Updated", formatConsoleDateTime(record.updated_at)],
   ];
   return rows.filter(([, value]) => value !== "");
 }
