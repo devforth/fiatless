@@ -1,16 +1,12 @@
 <template>
   <!-- Lines only: the parent owns the <ul> and the read, so Home can list these beside its payouts. -->
-  <li v-for="item in items" :key="item.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
-    <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="TONES.warning.dot" aria-hidden="true"></span>
-    <component :is="itemHref(item) ? 'a' : 'span'" :href="itemHref(item)" class="font-medium hover:text-consoleLink hover:underline">{{ LANES[item.lane] ?? item.lane }} set aside</component>
-    <span class="text-consoleTextDim">{{ item.consecutive_failures }} × {{ item.failure_code.replace(/_/g, " ") }}</span>
-    <span v-if="context(item)" class="text-consoleTextDim">· {{ context(item) }}</span>
-    <span v-if="mayReturn || mayFail(item)" class="ml-auto flex items-center gap-3">
-      <FailPayout v-if="mayFail(item)" :withdrawal-id="item.item_id" @failed="emit('changed')" @changed="emit('changed')" />
-      <button v-if="mayReturn" type="button" class="text-consoleLink hover:underline disabled:opacity-50" :disabled="busy !== null" @click="retry(item)">{{ busy === item.id ? "Returning…" : "Retry" }}</button>
-    </span>
-    <span v-if="failed === item.id && error" role="alert" class="basis-full text-consoleNegative">{{ error }}</span>
-  </li>
+  <AttentionLine v-for="item in items" :key="item.id" :what="`${LANES[item.lane] ?? item.lane} set aside`"
+    :detail="[`${item.consecutive_failures} × ${item.failure_code.replace(/_/g, ' ')}`, context(item)].filter(Boolean).join(' · ')"
+    :href="itemHref(item) ?? ''">
+    <FailPayout v-if="mayFail(item)" :withdrawal-id="item.item_id" @failed="emit('changed')" @changed="emit('changed')" />
+    <button v-if="mayReturn" type="button" class="s-btn" :disabled="busy !== null" @click="retry(item)">{{ busy === item.id ? "Returning…" : "Return" }}</button>
+    <span v-if="failed === item.id && error" role="alert" class="basis-full s-bad">{{ error }}</span>
+  </AttentionLine>
 </template>
 
 <script setup lang="ts">
@@ -18,7 +14,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
-import { TONES } from "./consoleTone";
+import AttentionLine from "./AttentionLine.vue";
 import FailPayout from "./FailPayout.vue";
 import { FAIL_PAYOUT_DOOR } from "./failPayout";
 import { waited } from "./homeBalances";

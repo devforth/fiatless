@@ -1,16 +1,14 @@
 <template>
-  <span class="inline-flex items-center gap-2">
+  <!-- Fixed above the sidebar and the bar on every page; html:has(.console-plate) moves them down (console.css). -->
+  <div v-if="plate" class="console-plate" role="note" aria-label="Environment">
+    <strong>{{ PLATE.mode }}</strong><span aria-hidden="true">·</span><span>{{ PLATE.note }}</span>
+  </div>
+  <span v-if="mainnet || custody" class="inline-flex items-center gap-2">
     <span
+      v-if="mainnet"
       class="inline-flex h-[22px] items-center whitespace-nowrap rounded-full border px-[9px] text-xs font-medium leading-none"
-      :class="badgeClasses"
-      :title="plate ? TESTNET_PRICES : undefined"
-    >
-      <template v-if="plate">{{ plate }}</template>
-      <template v-else>
-        <span class="hidden sm:inline font-medium opacity-75">Mode:</span>
-        <span class="sm:ml-1">{{ modeLabel }}</span>
-      </template>
-    </span>
+      :class="TONES.positive.pill"
+    >{{ deploymentModeLabel('mainnet') }}</span>
     <span
       v-if="custody"
       class="inline-flex h-[22px] items-center whitespace-nowrap rounded-full border px-[9px] text-xs font-medium leading-none"
@@ -26,7 +24,7 @@
 import { computed } from "vue";
 
 import { TONES } from "./consoleTone";
-import { TESTNET_PRICES, deploymentModeLabel, resolveDeploymentMode, seedCustodyWarning, testnetPlate } from "./deploymentMode";
+import { PLATE, deploymentModeLabel, resolveDeploymentMode, seedCustodyWarning, testnetPlate } from "./deploymentMode";
 
 const props = defineProps<{
   meta?: {
@@ -35,17 +33,10 @@ const props = defineProps<{
   adminUser?: unknown;
 }>();
 
-const normalizedMode = computed(() => resolveDeploymentMode(props.meta));
-
-const modeLabel = computed(() => deploymentModeLabel(normalizedMode.value));
-
-// The header's plate on every page: testnet's dollars are mainnet prices on coins that are not money.
+// The mode the server sends at run time; testnet's coins are not money, so it carries the plate.
 const plate = computed(() => testnetPlate(props.meta));
 
-const custody = computed(() => seedCustodyWarning(props.meta));
+const mainnet = computed(() => resolveDeploymentMode(props.meta) === "mainnet");
 
-// No dot: that is what tells a mode from a state. Testnet takes the warning tone because its money is not real.
-const badgeClasses = computed(() =>
-  normalizedMode.value === "mainnet" ? TONES.positive.pill : TONES.warning.pill
-);
+const custody = computed(() => seedCustodyWarning(props.meta));
 </script>

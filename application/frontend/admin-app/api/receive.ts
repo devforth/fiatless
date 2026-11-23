@@ -44,8 +44,40 @@ export const RECEIVE_INCOMING_SQL = `
    LIMIT 100
 `;
 
+// The deposit toasts' read (balances.read): treasury top-ups in a block, and those confirmed in the last 30 minutes with
+// whether their network counts them by itself. Like incoming, no hash, sender or address.
+export const RECEIVE_ARRIVALS_SQL = `
+  SELECT pending.id AS chain_transaction_id, pending.blockchain_id, chain.name AS chain_name, chain.network,
+         movement.chain_asset_id, movement.symbol, movement.wallet_amount::text AS amount, pending.state, status.counted
+    FROM public.wallet_meta AS meta
+    JOIN public.blockchains AS chain ON chain.id = meta.blockchain_id
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.address = meta.main_wallet
+    JOIN public.chain_transactions AS pending
+      ON pending.blockchain_id = meta.blockchain_id
+     AND (pending.state IN ('detected', 'confirming')
+          OR (pending.state = 'confirmed' AND pending.confirmed_at > now() - interval '30 minutes'))
+    JOIN public.wallet_transactions AS movement
+      ON movement.chain_transaction_id = pending.id AND movement.wallet_id = treasury.id
+    LEFT JOIN public.treasury_funding_status AS status
+      ON status.blockchain_id = meta.blockchain_id AND status.chain_asset_id = movement.chain_asset_id
+   WHERE movement.wallet_amount > 0
+     AND NOT EXISTS (
+         SELECT 1 FROM public.wallet_transactions AS own
+          WHERE own.chain_transaction_id = pending.id AND own.wallet_amount < 0)
+   ORDER BY pending.id, movement.chain_asset_id
+   LIMIT 100
+`;
+
+/** In a block; confirmed and counted by itself; confirmed where a person counts it; confirmed, counting unknown. */
+export type ArrivalStage = "seen" | "credited" | "needs_count" | "confirmed";
+
+export function arrivalStage(state: unknown, counted: unknown): ArrivalStage {
+  if (state !== "confirmed") return "seen";
+  return counted === true ? "credited" : counted === false ? "needs_count" : "confirmed";
+}
+
 type Row = Record<string, unknown>;
-type CatalogAsset = { id: string; coin_id: string; network_id: string; symbol: string; standard: string };
+type CatalogAsset = { id: string; coin_id: string; network_id: string; symbol: string; name?: string; standard: string };
 
 // The backend's catalog names only the networks running here; one fixed path, read to its last page.
 async function activeAssets(): Promise<CatalogAsset[]> {
@@ -85,7 +117,8 @@ function receiveOptions(assets: CatalogAsset[], networks: Row[], statuses: Row[]
       assets: own.map((asset) => {
         const funding = status.get(`${network.blockchain_id}:${asset.id}`);
         return {
-          asset_id: asset.id, coin_id: asset.coin_id, symbol: asset.symbol, standard: asset.standard,
+          asset_id: asset.id, coin_id: asset.coin_id, symbol: asset.symbol, name: typeof asset.name === "string" ? asset.name : "",
+          standard: asset.standard,
           counted: funding?.counted ?? null, reason: funding?.reason ?? null,
         };
       }),
@@ -167,6 +200,27 @@ export function initReceiveApi(app: express.Application, admin: AdminForth) {
           res.json({ networks: options, address: row ? { network_id: target, address: row.address } : null });
         } catch (error: unknown) {
           unavailable(res, "options", error);
+        }
+      }),
+    ),
+  );
+
+  app.get(
+    `${CONSOLE_API_BASE}/receive/arrivals`,
+    admin.express.authorize(
+      requireAction("custom:balances.read", async (_req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        try {
+          const rows = await query(RECEIVE_ARRIVALS_SQL);
+          res.json({
+            arrivals: rows.map((row) => ({
+              id: row.chain_transaction_id, asset_id: row.chain_asset_id, network_id: row.blockchain_id,
+              chain_name: row.chain_name, network: row.network, symbol: row.symbol, amount: row.amount,
+              stage: arrivalStage(row.state, row.counted),
+            })),
+          });
+        } catch (error: unknown) {
+          unavailable(res, "arrivals", error);
         }
       }),
     ),

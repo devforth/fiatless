@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  badgeRefreshDelay,
+  claimTitle,
+  currentEntry,
+  onTopBar,
+  routeHeading,
+  setTopBarReady,
+  titleClaimed,
+  topBarReady,
+} from "./topBar.js";
+
+const LISTS: Record<string, string> = { blockchains: "Networks", withdrawals: "Payouts", deposit_wallets: "Customers" };
+const listTitle = (id: string) => LISTS[id] ?? id;
+const heading = (path: string, extra: { name?: string; meta?: Record<string, unknown> } = {}) => routeHeading({ path, ...extra }, listTitle);
+
+test("the console's own pages: Home stands alone, Receive sits under Home", () => {
+  assert.deepEqual(heading("/overview"), { title: "Home", parent: null });
+  assert.deepEqual(heading("/receive"), { title: "Receive", parent: { label: "Home", to: "/overview" } });
+  assert.deepEqual(heading("/cases"), { title: "Cases", parent: null });
+  assert.deepEqual(heading("/rates"), { title: "Prices", parent: null });
+});
+
+test("a list is named after its list page, and a record leads back to that list", () => {
+  assert.deepEqual(heading("/resource/blockchains", { name: "/resource/blockchains", meta: { title: "Networks" } }), { title: "Networks", parent: null });
+  assert.deepEqual(heading("/resource/withdrawals", { name: "resource-list" }), { title: "Payouts", parent: null });
+  // A custom record page names itself; an AdminForth one says Details until RecordHeading claims the title.
+  assert.deepEqual(heading("/resource/withdrawals/show/1", { name: "/resource/withdrawals/show/:id", meta: { title: "Payout" } }),
+    { title: "Payout", parent: { label: "Payouts", to: "/resource/withdrawals" } });
+  assert.deepEqual(heading("/resource/coins/show/1", { name: "resource-show", meta: { title: "coins" } }),
+    { title: "Details", parent: { label: "coins", to: "/resource/coins" } });
+  assert.equal(heading("/resource/admin_users/create", { name: "resource-create" }).title, "Create");
+  assert.equal(heading("/resource/admin_users/edit/1", { name: "resource-edit" }).title, "Edit");
+});
+
+test("the three case resources lead to their tab on Cases, and their old lists are Cases", () => {
+  for (const resource of ["outbound_reconciliation_cases", "outbound_canonical_reorg_cases"]) {
+    assert.deepEqual(heading(`/resource/${resource}`, { name: `/resource/${resource}`, meta: { title: "Cases", tab: "payouts" } }), { title: "Cases", parent: null });
+    assert.deepEqual(heading(`/resource/${resource}/show/1`).parent, { label: "Cases", to: "/cases?tab=payouts" });
+  }
+  assert.deepEqual(heading("/resource/deposit_gaps/show/1").parent, { label: "Cases", to: "/cases?tab=gaps" });
+});
+
+test("the menu marks the entry a route belongs to: the page itself, or a page under it", () => {
+  assert.deepEqual(currentEntry("/overview"), { path: "/overview", current: "page" });
+  assert.deepEqual(currentEntry("/receive"), { path: "/receive", current: "page" });
+  assert.deepEqual(currentEntry("/resource/withdrawals"), { path: "/resource/withdrawals", current: "page" });
+  assert.deepEqual(currentEntry("/resource/withdrawals/show/1"), { path: "/resource/withdrawals", current: "true" });
+  assert.deepEqual(currentEntry("/resource/deposit_gaps/show/1"), { path: "/cases", current: "true" });
+  assert.deepEqual(currentEntry("/resource/outbound_reconciliation_cases"), { path: "/cases", current: "page" });
+  assert.equal(currentEntry("/login"), null);
+});
+
+test("one h1: the bar's own name yields while any page claims the title, and comes back when the last one leaves", () => {
+  const seen: boolean[] = [];
+  const off = onTopBar(() => seen.push(titleClaimed()));
+  assert.equal(titleClaimed(), false);
+  const first = claimTitle();
+  const second = claimTitle();
+  first();
+  first();
+  assert.equal(titleClaimed(), true, "a repeated release took the other page's claim");
+  second();
+  assert.equal(titleClaimed(), false);
+  assert.deepEqual(seen, [true, true, true, false]);
+  setTopBarReady(true);
+  assert.equal(topBarReady(), true);
+  setTopBarReady(false);
+  off();
+  claimTitle()();
+  assert.equal(seen.length, 6, "a listener heard after it left");
+});
+
+test("a page heading moves into the bar once it is mounted: its Teleports remount when the bar becomes ready", () => {
+  // Vue 3.5 resolves a Teleport's target once, at mount: one mounted before the bar keeps a null target, and enabling it
+  // throws (insertBefore of null) and leaves the h1 in the page. The key makes it mount again with the bar there.
+  for (const file of ["./PageHeader.vue", "./RecordHeading.vue"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    const teleports = source.match(/<Teleport [^>]*>/g) ?? [];
+    assert.ok(teleports.length > 0, file);
+    for (const teleport of teleports) {
+      assert.match(teleport, /:key="`\w+-\$\{ready\}`"/, `${file}: ${teleport}`);
+      assert.match(teleport, /:disabled="!ready"/, `${file}: ${teleport}`);
+      assert.match(teleport, / defer /, `${file}: ${teleport}`);
+    }
+    assert.match(source, /const ready = ref\(topBarReady\(\)\);\nconst off = onTopBar\(\(\) => \{ ready\.value = topBarReady\(\); \}\);/, file);
+  }
+  const header = readFileSync(new URL("./ConsoleHeader.vue", import.meta.url), "utf8");
+  assert.match(header, /onMounted\(\(\) => \{\n  setTopBarReady\(true\);/);
+  assert.match(header, /<div :id="TOP_TITLE_ID" class="console-top-heading"><h1 v-if="!claimed">/);
+});
+
+test("menu badges refresh at most once per 30 s, and a change inside the gap waits for its end", () => {
+  assert.equal(badgeRefreshDelay(0, 100_000), 0);
+  assert.equal(badgeRefreshDelay(100_000, 110_000), 20_000);
+  assert.equal(badgeRefreshDelay(100_000, 130_000), 0);
+});

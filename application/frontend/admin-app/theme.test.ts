@@ -10,6 +10,7 @@ import {
   CONSOLE_COLORS,
   CONSOLE_STYLES,
   CONTRAST_PAIRS,
+  OFF_PALETTE,
   PILLS,
   contrastRatio,
   resolveColor,
@@ -47,6 +48,32 @@ test("every pair names tokens this console actually overrides or a literal", () 
       );
     }
   }
+});
+
+// S-style.md's tokens; a colour outside them and the chain hues needs a line in OFF_PALETTE.
+const S_PALETTE = ["#0B1015", "#0E1318", "#151C23", "#1C242D", "#212B35", "#2C3742", "#E9EEF4", "#9AA7B4", "#6BA6FF",
+  "#7FB3FF", "#5DD6A0", "#F2B45C", "#FF8A80", "#6B7785", "#3A2E17"];
+
+function hexOf(value: string): string {
+  const parts = value.match(/[\d.]+/g);
+  if (!value.startsWith("rgb") || !parts) return value.toLowerCase();
+  const [r, g, b, a = "1"] = parts;
+  const byte = (n: number) => Math.round(n).toString(16).padStart(2, "0");
+  return `#${byte(+r)}${byte(+g)}${byte(+b)}${Number(a) < 1 ? byte(Number(a) * 255) : ""}`;
+}
+
+test("every dark and console colour is an S token, a chain hue or a listed exception", () => {
+  const allowed = new Set([...S_PALETTE, ...Object.values(CHAIN_HUES)].map((hex) => hex.toLowerCase()));
+  const off: string[] = [];
+  for (const [name, value] of Object.entries(resolved)) {
+    if (!/^(dark|console|pill|chain)/.test(name) || name.includes("Main")) continue;
+    const hex = hexOf(String(value));
+    if (!allowed.has(hex) && !Object.hasOwn(OFF_PALETTE, hex)) off.push(`${name} = ${value}`);
+  }
+  assert.deepEqual(off, []);
+  for (const value of Object.values(CANVAS)) assert.ok(S_PALETTE.includes(value), `${value} is no S token`);
+  assert.equal(hexOf("rgba(11, 16, 21, 0.72)"), "#0b1015b8");
+  assert.equal(hexOf("rgba(28,36,45,1)"), "#1c242d");
 });
 
 test("no token resolves to a leftover alias string", () => {

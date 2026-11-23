@@ -3,7 +3,7 @@ import { formatAssetAmount } from "./exactDecimal.js";
 
 export const RECEIVE_KEY = "custom:treasury.receive";
 export const TOP_UP = "Top up";
-export const ASK_TO_TOP_UP = "Ask someone who can top up the treasury.";
+export const ASK_TO_TOP_UP = "Ask an admin to top up";
 
 /** Per network and asset: what its queued payouts total above what a payout can take now. */
 export type Shortfall = {

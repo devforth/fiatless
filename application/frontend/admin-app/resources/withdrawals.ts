@@ -34,7 +34,7 @@ const HELD_SQL = `
                         IN ('queued', 'signing'))`;
 
 // Symbols come from the balance view: the console role has no grant on chain_assets.
-const SYMBOL_SQL = `
+export const SYMBOL_SQL = `
   SELECT DISTINCT chain_asset_id AS id, symbol FROM public.wallet_asset_balances
    WHERE chain_asset_id = ANY($1::uuid[])`;
 

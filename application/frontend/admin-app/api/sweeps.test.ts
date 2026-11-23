@@ -383,7 +383,7 @@ test("the page reads sweep cases off mainnet only, and only for a case reader", 
   assert.equal(showsSweepCases({ mode: "testnet" }, false), false);
 });
 
-test("mainnet's Networks page names the terminal's sweep-policy commands instead of failing to read sweeping", () => {
+test("mainnet names the terminal's sweep-policy commands; the Networks list reads no sweep route in any mode", () => {
   const note = serverSweepPolicyNote({ mode: "mainnet" });
   assert.match(note, /fiatless set-sweep-policy/);
   assert.match(note, /fiatless remove-sweep-policy/);
@@ -392,11 +392,10 @@ test("mainnet's Networks page names the terminal's sweep-policy commands instead
   for (const meta of [{ mode: "testnet" }, {}, null, undefined, { mode: "main" }]) {
     assert.equal(serverSweepPolicyNote(meta), "", JSON.stringify(meta));
   }
+  // The owner dropped the Sweeping column: sweeping shows on the network page, so the list never asks.
   const page = readFileSync(new URL("../custom/Blockchains.vue", import.meta.url), "utf8");
   assert.match(page, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
-  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(modeMeta\.value\)\);/);
-  assert.match(page, /\bsweeps: \(\) => [^\n]*!sweepNote\.value && loadSweeps\(\),/, "mainnet still reads the unmounted sweep route");
-  assert.match(page, /<p v-if="sweepNote"[^>]*>\{\{ sweepNote \}\}<\/p>/, "the note is not shown");
+  assert.doesNotMatch(page, /loadSweep|sweeps\/|Sweeping|sweepingLabel/);
 });
 
 test("mainnet's network page reads no sweep route and shows the same note where its sweeping was", () => {

@@ -199,6 +199,12 @@ export function pageKey(path: string): PermissionKey {
   return `page:${path}`;
 }
 
+// Pages shown by the keys their own routes need (any one of them): no page: key, so no seeded role changes.
+export const DOOR_GATED_PAGES: Readonly<Record<string, readonly PermissionKey[]>> = {
+  "/receive": ["custom:treasury.receive"],
+  "/cases": ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"],
+};
+
 export function doorKey(door: string): PermissionKey {
   return `custom:${door}`;
 }
@@ -465,15 +471,15 @@ function withForeignDropdownGuard<T extends ResourceShape>(resource: T, byId: Re
 }
 
 export function withMenuVisibility<T extends MenuItemShape>(menu: readonly T[]): T[] {
-  const keyOf = (item: MenuItemShape): PermissionKey | null => {
-    if (item.resourceId) return resourceKey(item.resourceId, "list");
-    if (item.path) return pageKey(item.path);
-    return null;
+  const keysOf = (item: MenuItemShape): readonly PermissionKey[] => {
+    if (item.resourceId) return [resourceKey(item.resourceId, "list")];
+    if (item.path) return DOOR_GATED_PAGES[item.path] ?? [pageKey(item.path)];
+    return [];
   };
 
   const visibleFor = (item: MenuItemShape, adminUser: unknown): boolean => {
-    const key = keyOf(item);
-    if (key && !sessionCan(adminUser, key)) return false;
+    const keys = keysOf(item);
+    if (keys.length > 0 && !keys.some((key) => sessionCan(adminUser, key))) return false;
     if (item.children?.length) {
       return item.children.some((child) => visibleFor(child, adminUser));
     }
@@ -678,7 +684,7 @@ export function catalogInputFromConfig(config: ConsoleConfigShape): CatalogInput
     // Pages without the console chrome are sign-in steps; no menu entry reaches them.
     .filter((page) => page.component?.meta?.sidebarAndHeader !== "none")
     .map((page) => page.path)
-    .filter((path): path is string => typeof path === "string" && path.length > 0)
+    .filter((path): path is string => typeof path === "string" && path.length > 0 && !Object.hasOwn(DOOR_GATED_PAGES, path))
     // A custom page that renders an existing resource is governed by that resource's grants.
     .filter((path) => !config.resources?.some((resource) => {
       const resourcePath = `/resource/${resource.resourceId ?? resource.table}`;

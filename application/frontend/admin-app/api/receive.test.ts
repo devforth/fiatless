@@ -9,14 +9,17 @@ import { CONSOLE_API_BASE } from "./fiatless.js";
 import { CHECKPOINT_SQL } from "./overview.js";
 import {
   RECEIVE_ADDRESS_SQL,
+  RECEIVE_ARRIVALS_SQL,
   RECEIVE_INCOMING_SQL,
   RECEIVE_NETWORKS_SQL,
   RECEIVE_STATUS_SQL,
+  arrivalStage,
   initReceiveApi,
 } from "./receive.js";
 
 const OPTIONS = `${CONSOLE_API_BASE}/receive/options`;
 const INCOMING = `${CONSOLE_API_BASE}/receive/incoming`;
+const ARRIVALS = `${CONSOLE_API_BASE}/receive/arrivals`;
 const SIGNET = "11111111-1111-4111-8111-111111111111";
 const NILE = "22222222-2222-4222-8222-222222222222";
 const BSC = "33333333-3333-4333-8333-333333333333";
@@ -39,7 +42,7 @@ const asset = (id: string, network: string, coin: string, symbol: string, standa
 
 // BTC on signet alone; USDT on Nile and BSC; TRX on Nile. A network with no treasury (no wallet_meta) lists nothing.
 const CATALOG = [
-  asset("b1", SIGNET, BTC, "BTC", "native"),
+  { ...asset("b1", SIGNET, BTC, "BTC", "native"), name: "Bitcoin" },
   asset("t1", NILE, TRX, "TRX", "native"),
   asset("u1", NILE, USDT, "USDT", "tron_trc20"),
   asset("u2", BSC, USDT, "USDT", "evm_bep20"),
@@ -63,6 +66,12 @@ function rowsFor(sql: string, params: unknown[] = []): Row[] {
   if (sql === CHECKPOINT_SQL) return [{ blockchain_id: NILE, scanner_lag: "0", scanner_stale: false, halted_at: null, failing: false, last_successful_scan_at: "2026-11-22T10:00:00Z" }];
   if (sql === RECEIVE_ADDRESS_SQL) return [{ address: ADDRESSES[String(params[0])] }];
   if (sql === RECEIVE_INCOMING_SQL) return [{ chain_transaction_id: "tx", blockchain_id: SIGNET, chain_asset_id: "b1", amount: "0.00010000", state: "confirming" }];
+  if (sql === RECEIVE_ARRIVALS_SQL) {
+    return [
+      { chain_transaction_id: "tx1", blockchain_id: SIGNET, chain_name: "Bitcoin", network: "SIGNET", chain_asset_id: "b1", symbol: "BTC", amount: "0.01", state: "confirming", counted: false },
+      { chain_transaction_id: "tx2", blockchain_id: NILE, chain_name: "Tron", network: "NILE", chain_asset_id: "u1", symbol: "USDT", amount: "25", state: "confirmed", counted: true, tx_hash: "leak" },
+    ];
+  }
   throw new Error(`unexpected query: ${sql}`);
 }
 
@@ -149,7 +158,7 @@ test("the options list each treasury's active assets by network with their statu
   assert.equal(reply.body.address, null);
   assert.deepEqual(reply.body.networks.map((network: Row) => network.network_id), [SIGNET, NILE, BSC]);
   const [signet, nile, bsc] = reply.body.networks;
-  assert.deepEqual(signet.assets, [{ asset_id: "b1", coin_id: BTC, symbol: "BTC", standard: "native", counted: false, reason: "history_incomplete" }]);
+  assert.deepEqual(signet.assets, [{ asset_id: "b1", coin_id: BTC, symbol: "BTC", name: "Bitcoin", standard: "native", counted: false, reason: "history_incomplete" }]);
   assert.deepEqual(nile.assets.map((entry: Row) => [entry.symbol, entry.counted]), [["TRX", null], ["USDT", true]]);
   assert.deepEqual(bsc.assets.map((entry: Row) => entry.symbol), ["USDT"], "the catalog's second page was not read");
   assert.equal(nile.scanner.scanner_lag, "0");
@@ -246,4 +255,40 @@ test("the assistant never holds the receive key, whatever its user holds", async
   assert.ok(catalog.has(RECEIVE_KEY), "premise: the key is in the vocabulary");
   assert.ok(!assistantView(new Set(["*"]), catalog).includes(RECEIVE_KEY));
   assert.ok(!assistantView(new Set([RECEIVE_KEY]), catalog).includes(RECEIVE_KEY));
+});
+
+test("the deposit toasts read is balances.read: the seeded observer is let in, a role without it is refused first", async () => {
+  const { roles, catalog } = await seeded();
+  const refused = harness();
+  const reply = await refused.get(ARRIVALS, [...catalog].filter((key) => key !== "custom:balances.read"));
+  assert.equal(reply.status, 403);
+  assert.deepEqual(reply.body, { error: "Your role does not hold custom:balances.read" });
+  assert.deepEqual(refused.order, []);
+  for (const permissions of [roles.get("observer")!, roles.get("merchant")!, roles.get("operator")!, ["*"]]) {
+    assert.equal((await harness().get(ARRIVALS, permissions)).status, 200);
+  }
+});
+
+test("arrivals name each top-up's stage, amount and network, and nothing that leads to an address", async () => {
+  const h = harness();
+  const reply = await h.get(ARRIVALS, ["custom:balances.read"]);
+  assert.equal(reply.headers["Cache-Control"], "no-store");
+  assert.deepEqual(reply.body.arrivals, [
+    { id: "tx1", asset_id: "b1", network_id: SIGNET, chain_name: "Bitcoin", network: "SIGNET", symbol: "BTC", amount: "0.01", stage: "seen" },
+    { id: "tx2", asset_id: "u1", network_id: NILE, chain_name: "Tron", network: "NILE", symbol: "USDT", amount: "25", stage: "credited" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(reply.body), /leak/);
+  assert.deepEqual(h.audited, [], "reading arrivals reveals nothing, so it records nothing");
+  const select = RECEIVE_ARRIVALS_SQL.slice(0, RECEIVE_ARRIVALS_SQL.indexOf("FROM"));
+  assert.doesNotMatch(select, /tx_hash|sender|recipient|address|main_wallet/);
+  assert.match(RECEIVE_ARRIVALS_SQL, /pending\.state = 'confirmed' AND pending\.confirmed_at > now\(\) - interval '30 minutes'/);
+  assert.match(RECEIVE_ARRIVALS_SQL, /NOT EXISTS \(/, "a transaction our own wallet pays out of is no top-up");
+});
+
+test("a top-up is seen in a block, then credited where its network counts by itself, else it needs Count", () => {
+  assert.equal(arrivalStage("detected", true), "seen");
+  assert.equal(arrivalStage("confirming", true), "seen");
+  assert.equal(arrivalStage("confirmed", true), "credited");
+  assert.equal(arrivalStage("confirmed", false), "needs_count");
+  assert.equal(arrivalStage("confirmed", null), "confirmed", "an unknown counting is never called credited");
 });

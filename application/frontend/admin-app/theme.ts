@@ -1,8 +1,9 @@
 // Keys are spelled exactly as AdminForth's styles.js spells them, vendor typos included; nothing here is type-checked.
 // Resolver traps: an `opacity:` alias is composited rgba, and an alias to a later-defined token stays unresolved.
 
+// The S palette (S-style.md): the sunken, loud, faint and selected steps fold onto S values.
 export const CANVAS = {
-  sunken: "#090D11",
+  sunken: "#0B1015",
   shell: "#0B1015",
   base: "#0E1318",
   raised: "#151C23",
@@ -10,17 +11,18 @@ export const CANVAS = {
 
   border: "#212B35",
   borderStrong: "#2C3742",
-  borderLoud: "#3E4B58",
-  fieldEdge: "#66737F",
+  borderLoud: "#2C3742",
+  // Field edges and the ring of a step to do.
+  fieldEdge: "#6B7785",
 
   primaryText: "#E9EEF4",
   secondaryText: "#9AA7B4",
-  tertiaryText: "#85909C",
+  tertiaryText: "#9AA7B4",
 
   // Interactive only (links, focus, the primary button), never data.
   interactive: "#6BA6FF",
   interactiveLoud: "#7FB3FF",
-  selected: "#172230",
+  selected: "#2C3742",
 
   // State: always inside a labelled pill, never hue alone.
   settled: "#5DD6A0",
@@ -39,11 +41,26 @@ export const CHAIN_HUES = {
   bsc: "#F0B90B",
 } as const;
 
+// Everything the console paints beyond the S palette and the chain hues, with why (C19); the review audit reads the same.
+export const OFF_PALETTE: Readonly<Record<string, string>> = {
+  "#6ba6ff33": "a picked multi-select chip: the action blue at 20%",
+  "#6ba6ff99": "a focused AdminForth button's ring: the action blue at 60%",
+  "#16302a": "the positive pill and toast fill (AdminForth toasts; pills on screens later waves rebuild)",
+  "#27543f": "the positive pill and toast edge",
+  "#5c4620": "the warning pill and toast edge",
+  "#3a1c1a": "the negative pill, toast and destructive confirm fill",
+  "#6b3330": "the negative pill and toast edge",
+  "#4a2320": "the destructive confirm under the pointer or focus",
+  "#5685cc": "an afcl Toggle's track when on (the network page's sweep toggles)",
+  "#80c7ff": "an afcl Toggle's ring",
+  "#0b1015b8": "the dialog scrim: the shell colour at 72%",
+};
+
 export const PILLS = {
   positive: { fill: "#16302A", edge: "#27543F", text: "#5DD6A0" },
   warning: { fill: "#3A2E17", edge: "#5C4620", text: "#F2B45C" },
   negative: { fill: "#3A1C1A", edge: "#6B3330", text: "#FF8A80" },
-  neutral: { fill: "#1C242D", edge: "#3E4B58", text: "#9AA7B4" },
+  neutral: { fill: "#1C242D", edge: "#2C3742", text: "#9AA7B4" },
 } as const;
 
 export const CANVAS_LIGHT = {
@@ -119,6 +136,13 @@ const DARK_TOKENS: Record<string, string[]> = {
      "darkBreadcrumbsText", "darkRangePickerButtonText", "darkRangePickerInputPlaceholder",
      "darkFiltersHeaderText", "darkFiltersClearAllButtonText", "darkThreeDotsMenuBodyText",
      "darkToastText", "darkCardDescription",
+     // Icons: S has one muted grey.
+     "darkDropdownMultipleSelectIcon", "darkDropdownMultipleSelectIconHover",
+     "darkDropdownMultipleSelectIconFocus", "darkInputIconColor", "darkRequiredIconColor",
+     "darkDatePickerIcon", "darkDialogCloseButton", "darkDropzoneIcon", "darkProgressBarText",
+     "darkSkeletonIconColor", "darkAcceptModalCloseIcon", "darkBreadcrumbsArrowIcon",
+     "darkFiltersCloseIcon", "darkThreeDotsMenuIconDots", "darkThreeDotsMenuIconFocus",
+     "darkToastCloseIcon", "darkToastCloseIconFocusRing",
   ],
   "#151C23": [
      "darkSecondary", "darkSidebar", "darkForm", "darkListTable", "darkListTableRowHover",
@@ -141,20 +165,12 @@ const DARK_TOKENS: Record<string, string[]> = {
      "darkAcceptModalCancelButtonBorder", "darkRangePickerButtonBorder",
      "darkRangePickerInputBorder", "darkFiltersClearAllButtonBorder",
      "darkThreeDotsMenuIconBackgroundBorder", "darkCardBorder",
-  ],
-  "#85909C": [
-     "darkDropdownMultipleSelectIcon", "darkDropdownMultipleSelectIconHover",
-     "darkDropdownMultipleSelectIconFocus", "darkInputIconColor", "darkRequiredIconColor",
-     "darkDatePickerIcon", "darkDialogCloseButton", "darkDropzoneIcon", "darkProgressBarText",
-     "darkSkeletonIconColor", "darkAcceptModalCloseIcon", "darkBreadcrumbsArrowIcon",
-     "darkFiltersCloseIcon", "darkThreeDotsMenuIconDots", "darkThreeDotsMenuIconFocus",
-     "darkToastCloseIcon", "darkToastCloseIconFocusRing",
-  ],
-  "#222C36": [
+     // Hover on a #1C242D surface takes the S secondary button's hover step.
      "darkDropdownOptionsHoverBackground", "darkDatePickerCalendarArrowButtonBackgroundHover",
      "darkDatePickerCalendarDateButtonBackgroundHover", "darkDialogCloseButtonHoverBackground",
      "darkDropzoneBackgroundHover", "darkAcceptModalCloseIconHoverBackground",
      "darkFiltersCloseIconHoverBackground", "darkThreeDotsMenuBodyBackgroundHover",
+     "darkDatePickerCalendarArrowButtonFocusRing", "darkDropzoneBorderHover",
   ],
   "#0E1318": [
      "darkHtml", "darkNavbar", "darkList", "darkTableBackground", "darkTableOddBackground",
@@ -163,10 +179,7 @@ const DARK_TOKENS: Record<string, string[]> = {
      "darkFormBorder", "darkShowTableBodyBorder", "darkTableBorder",
      "darkTablePaginationInputBorder", "darkUnactivePaginationButtonBorder",
   ],
-  "#3E4B58": [
-     "darkDatePickerCalendarArrowButtonFocusRing", "darkDropzoneBorderHover",
-  ],
-  "#66737F": [
+  "#6B7785": [
      "darkNavbarBorder",
   ],
 
@@ -272,8 +285,16 @@ const LIGHT_TOKENS: Record<string, string[]> = {
 const DARK_DECISIONS: Record<string, string> = {
   darkPrimary: CANVAS.interactive,
   // Not `alias:darkPrimary inverse`: that resolves to pure black.
+  darkPrimaryContrast: CANVAS.shell,
   darkButtonsText: CANVAS.shell,
-  darkAnnouncementText: CANVAS.shell,
+  darkButtonsHover: CANVAS.interactiveLoud,
+  // The top bar's icons and links: S has two text colours.
+  darkNavbarIcons: CANVAS.secondaryText,
+  darkNavbarTextHover: CANVAS.primaryText,
+  darkNavbarTextActive: CANVAS.primaryText,
+  // The menu badge is the amber pill: a count that needs a person.
+  darkAnnouncementBG: PILLS.warning.fill,
+  darkAnnouncementText: PILLS.warning.text,
   // AdminForth 4's secondary buttons ink; its default, darkSecondary's inverse, is pure white.
   darkSecondaryContrast: CANVAS.primaryText,
 
@@ -286,15 +307,15 @@ const DARK_DECISIONS: Record<string, string> = {
   darkSidebarText: CANVAS.secondaryText,
   darkSidebarTextHover: CANVAS.primaryText,
   darkSidebarTextActive: CANVAS.primaryText,
-  darkSidebarHeading: CANVAS.tertiaryText,
-  darkSidebarIcons: CANVAS.tertiaryText,
-  darkSidebarIconsHover: CANVAS.interactive,
+  darkSidebarHeading: CANVAS.secondaryText,
+  // No blue in the menu: the current and hovered entry go light on the raised fill.
+  darkSidebarIcons: CANVAS.secondaryText,
+  darkSidebarIconsHover: CANVAS.primaryText,
   darkSidebarItemHover: CANVAS.raised,
-  // Opaque: MenuLink.vue gives the active entry only a background, so the one sidebar text colour must read on it too.
-  darkSidebarItemActive: CANVAS.selected,
+  darkSidebarItemActive: CANVAS.raised,
 
   // The derivation would put the hover on the table's own step, where it is invisible.
-  darkListTableRowHover: "#1A222B",
+  darkListTableRowHover: CANVAS.overlay,
   darkListTablePaginationCurrentPageText: CANVAS.primaryText,
 
   darkInputBorder: CANVAS.fieldEdge,
@@ -390,6 +411,7 @@ const CONSOLE_NAMESPACE: Record<string, string> = {
   consoleLink: CANVAS.interactive,
   consoleLinkLoud: CANVAS.interactiveLoud,
   consoleSelected: CANVAS.selected,
+  consoleTodoRing: CANVAS.fieldEdge,
 
   consolePositive: CANVAS.settled,
   consoleWarning: CANVAS.attention,
@@ -503,8 +525,8 @@ const STATUS_DECISIONS: Record<string, string> = {
   darkDanger: CANVAS.failure,
   darkDangerSoft: PILLS.negative.fill,
   darkDangerBorder: PILLS.negative.edge,
-  // 3.29's dialogs dimmed the page with bg-black/50.
-  darkScrim: "rgba(0, 0, 0, 0.5)",
+  // The S drawer scrim: the shell colour at 72%.
+  darkScrim: "rgba(11, 16, 21, 0.72)",
   // Pure black in 3.29 (the primary's inverse): the console's dark ink on blue, and readable toggle labels.
   darkButtonGroupActiveText: CANVAS.shell,
   darkVerticalTabsTextActive: CANVAS.shell,
@@ -557,12 +579,13 @@ export const CONSOLE_STYLES = {
   },
 
   // DEFAULT is Tailwind's `rounded`; `default` is AdminForth's own `rounded-default`, used by the generated views.
+  // S: 8 for buttons, entries, chips and segments; 10 for cards.
   borderRadius: {
     DEFAULT: "4px",
-    default: "6px",
+    default: "8px",
     sm: "4px",
     md: "4px",
-    lg: "6px",
+    lg: "8px",
     xl: "10px",
     "2xl": "10px",
   },
@@ -594,13 +617,18 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
       + "one sidebar text colour must clear the floor on the pill as well as off it",
   },
   { fg: "darkSidebarText", bg: "darkSidebarItemHover", floor: 4.5, why: "the same colour under the pointer" },
+  { fg: "darkSidebarTextActive", bg: "darkSidebarItemActive", floor: 4.5, why: "the current entry, 14px 600" },
+  { fg: "darkSidebarTextHover", bg: "darkSidebarItemHover", floor: 4.5, why: "the entry under the pointer" },
   {
     fg: "darkSidebarHeading",
     bg: "darkSidebar",
     floor: 4.5,
-    why: "the four section headings; at the vendor's 30% alpha they were 1.73:1",
+    why: "the three section headings, 14px; at the vendor's 30% alpha they were 1.73:1",
   },
   { fg: "darkSidebarIcons", bg: "darkSidebar", floor: 3, why: "the entry icons, non-text" },
+  { fg: "darkSidebarIconsHover", bg: "darkSidebarItemActive", floor: 3, why: "the current entry's icon" },
+  { fg: "darkAnnouncementText", bg: "darkAnnouncementBG", floor: 4.5, why: "a menu badge's count, 11px" },
+  { fg: "consoleTodoRing", bg: "consoleSurface", floor: 3, why: "the ring of a step to do, non-text, on a card" },
   { fg: "darkNavbarText", bg: "darkNavbar", floor: 4.5, why: "the breadcrumb bar" },
   { fg: "darkBreadcrumbsText", bg: "darkHtml", floor: 4.5, why: "the breadcrumb trail" },
   { fg: "lightSidebarText", bg: "lightSidebar", floor: 4.5, why: "every sidebar entry, 13px" },

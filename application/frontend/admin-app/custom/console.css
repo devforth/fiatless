@@ -1,524 +1,425 @@
 /*
- * What the token layer cannot reach.
+ * The S look (evidence/console-design S-style.md) on AdminForth 4.26's own markup, and the S primitives.
  *
- * Pinned to adminforth@3.17.4. Every rule names the vendor file and line it
- * targets, so a version bump is a diffable audit rather than a silent no-op:
- * a selector that stops matching leaves the console looking wrong, and nothing
- * errors.
+ * Every rule is prefixed `html.dark`: this file lands beside Tailwind's utilities (vue-uses.ts), and
+ * `html.dark .x` (0,2,1) beats `.dark .dark\:x` (0,2,0). Where the vendor's class would still win, `[class]`
+ * adds one more. A selector that stops matching after a vendor upgrade fails silently: the review audit
+ * (R3) measures the sizes on every route.
  *
- * WHY EVERY RULE IS PREFIXED `html.dark`
- * This file is imported through custom/vue-uses.ts into the SPA's App.vue, so
- * it lands inside the bundle beside Tailwind's utilities rather than before
- * them. `html.dark .af-header-nav` is (0,2,1); `.dark .dark\:bg-darkNavbar` is
- * (0,2,0). The prefix is what makes these rules win without `!important`.
- *
- * WHAT IS DELIBERATELY NOT HERE
- * Anything the vendor writes as an inline `:style=` or a `v-bind()` scoped
- * style — the sidebar width, App.vue's content-column margin, MenuLink's
- * computed label widths, the range picker, afcl/Select. CSS cannot beat an
- * inline style, so those come from config or stay as they are.
- *
- * The palette values are repeated here as literals because a stylesheet cannot
- * read theme.ts. They are the same values; theme.test.ts owns the ones that
- * carry contrast claims, and the ones here are structural.
+ * The palette values repeat theme.ts's S tokens as literals: a stylesheet cannot read theme.ts.
  */
 
 /* ------------------------------------------------------------------ */
-/* 1. Density. The single rule that changes how much ledger fits.      */
+/* 1. The shell: plate, sidebar, top bar, account.                     */
 /* ------------------------------------------------------------------ */
 
-/*
- * ResourceListTable.vue:133,146 ships `px-2 md:px-3 lg:px-6 py-4` — a ~56px
- * row. The boards draw 38px, and say why: "44px rows would cost roughly a
- * third of the visible ledger." Row density is the product on a page whose job
- * is showing an operator every movement at once.
- */
-html.dark .list-table-body-row > td {
-  padding: 6px 12px;
-  height: 38px;
+/* The testnet plate (ModeBadge.vue) is fixed above everything; the shell moves down only while it is on the page. */
+html.dark { --console-plate: 0px; color: #E9EEF4; }
+html.dark:has(.console-plate) { --console-plate: 32px; }
+html.dark .console-plate {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 8px;
+  min-height: 32px; box-sizing: border-box; padding: 6px 16px;
+  background: #3A2E17; color: #E9EEF4; font-size: 14px; line-height: 20px; white-space: nowrap;
+}
+html.dark .console-plate strong { font-weight: 600; color: #F2B45C; }
+html.dark .console-plate span[aria-hidden="true"] { color: #F2B45C; }
+
+/* App.vue: the header is fixed at the top, full width; it sits after the 240px sidebar and below the plate. */
+html.dark #af-header-nav {
+  top: var(--console-plate);
+  height: 56px;
+  border-bottom: 1px solid #212B35;
+  background-color: #0E1318;
+  filter: none;
+}
+@media (min-width: 640px) {
+  html.dark #af-header-nav[class] { left: 240px; right: 0; width: auto; }
+}
+html.dark .af-header[class] { padding: 0 16px 0 24px; }
+/* The right group holds the title (ConsoleHeader), the page's buttons, the pills, the assistant and the account. */
+html.dark .af-header > div:last-child { flex: 1 1 auto; min-width: 0; gap: 8px; }
+@media (max-width: 639px) {
+  html.dark .af-header[class] { padding: 0 8px; }
+  html.dark .af-header > div:first-child { margin-right: 4px; }
+  html.dark .af-header > div:first-child > button[class] { width: 44px; height: 44px; color: #E9EEF4; }
 }
 
-/* ResourceListTable.vue:24,38 — the column names. 34px on every board. */
-html.dark .list-table-header-cell {
-  padding: 0 12px;
-  height: 34px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+/* Sidebar.vue: 240px of #0B1015 with its right line, below the plate. */
+html.dark .sidebar-container {
+  top: var(--console-plate);
+  height: calc(100% - var(--console-plate));
+  background: #0B1015;
+}
+html.dark .sidebar-container > div:first-child { padding: 0 8px 24px; border-right: 1px solid #212B35; }
+html.dark .af-content-wrapper { padding-top: var(--console-plate); }
+
+/* Brand row: 56 high with the header's line, the 24px F mark and "Fiatless" 600. */
+html.dark .af-logo-title-wrapper[class] {
+  height: 56px; box-sizing: border-box; margin: 0 -8px 0; padding: 0 20px; gap: 10px;
+  border-bottom: 1px solid #212B35;
+}
+html.dark .af-logo[class] { height: 24px; margin: 0; }
+html.dark .af-title[class] { font-size: 14px; font-weight: 600; color: #E9EEF4; letter-spacing: 0; }
+
+/* Entries sit edge to edge; headings Merchant, Blockchain, System at 14/600 muted, sentence case. */
+html.dark .af-sidebar-container[class] { padding-top: 4px; }
+html.dark .af-sidebar-container[class] > :not([hidden]) ~ :not([hidden]) { margin-top: 0; }
+html.dark .af-sidebar-container[class] > div[class*="text-darkSidebarHeading"][class] {
+  margin: 16px 12px 4px; padding: 0; font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0;
+  text-transform: none; color: #9AA7B4;
+}
+
+/* MenuLink.vue: 44 high, radius 8, a 16px icon, 14px muted text. The current entry is the raised fill and light 600; no blue. */
+html.dark .af-menu-link[class] {
+  height: 44px; padding: 0 12px; border-radius: 8px; font-size: 14px; line-height: 20px; color: #9AA7B4;
+}
+html.dark .af-menu-link svg { width: 16px; height: 16px; min-width: 16px; min-height: 16px; color: currentColor; }
+html.dark .af-menu-link > div { margin-inline-start: 12px; }
+html.dark .af-menu-link:hover,
+html.dark .af-menu-link[aria-current],
+html.dark .af-menu-link[class~="dark:bg-darkSidebarItemActive"] {
+  background-color: #151C23; color: #E9EEF4;
+}
+html.dark .af-menu-link[aria-current],
+html.dark .af-menu-link[class~="dark:bg-darkSidebarItemActive"] { font-weight: 600; }
+/* The badge: an amber pill holding a count (theme.ts darkAnnouncement*). */
+html.dark .af-badge[class] { border-radius: 999px; height: 20px; min-width: 20px; font-size: 12px; font-weight: 600; }
+
+/* The skip link appears on focus. */
+html.dark .console-skip-link {
+  position: fixed; left: 16px; top: -100px; z-index: 100;
+  padding: 12px 16px; border-radius: 8px; background: #6BA6FF; color: #0B1015;
+}
+html.dark .console-skip-link:focus { top: calc(var(--console-plate) + 8px); }
+
+/* The top bar's left side: a sub-page's muted parent link and grey chevron, then the page's name as the one h1. */
+html.dark .console-top-title { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; margin-right: auto; }
+html.dark .console-crumb { display: inline-flex; align-items: center; gap: 8px; flex: none; color: #9AA7B4; }
+html.dark .console-crumb a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; color: #9AA7B4; }
+html.dark .console-crumb a:hover { color: #E9EEF4; }
+html.dark .console-top-heading { min-width: 0; }
+html.dark .console-title,
+html.dark #console-top-title h1[class],
+html.dark #console-top-title h1 {
+  margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: 0; color: #E9EEF4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html.dark .console-top-actions,
+html.dark .console-page-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+html.dark .console-top-actions:empty { display: none; }
+@media (max-width: 819px) {
+  html.dark .console-crumb { display: none; }
+}
+@media (max-width: 639px) {
+  /* A phone's bar keeps one button (S); a page that sends more scrolls them inside the bar, never the page. */
+  html.dark .console-top-actions { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
+}
+
+/* The account button: a 44px target holding a 32px circle. */
+html.dark #af-header-nav button[aria-expanded]:has(> span.rounded-full) {
+  display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 8px;
+}
+html.dark #af-header-nav button[aria-expanded] > span.rounded-full[class] { --tw-ring-shadow: 0 0 #0000; box-shadow: none; }
+html.dark #af-header-nav button[aria-expanded] > span.rounded-full > span[class] {
+  width: 32px; height: 32px; background: #1C242D; color: #E9EEF4;
+}
+/* The assistant's opener (the agent plugin's afcl Button): the S secondary button, without the vendor's shadow. */
+html.dark #af-header-nav button.afcl-button[aria-expanded]:has(> svg) {
+  gap: 8px; padding: 0 16px; border-color: #2C3742; background-color: #1C242D; color: #E9EEF4; font-weight: 600; box-shadow: none;
+}
+html.dark #af-header-nav button.afcl-button[aria-expanded]:has(> svg):hover,
+html.dark #af-header-nav button.afcl-button[aria-expanded="true"]:has(> svg) { background-color: #2C3742; color: #E9EEF4; }
+@media (max-width: 639px) {
+  /* The assistant's opener keeps its icon and, for a screen reader, its name. */
+  html.dark #af-header-nav button.afcl-button[aria-expanded]:has(> svg) { width: 44px; justify-content: center; font-size: 0; gap: 0; padding: 0; }
+}
+/* The closed chat panel waits off screen: hidden, so its controls leave the tab order and the screen reader. */
+html.dark #adminforth-agent-chat-surface.translate-x-full { visibility: hidden; }
+
+/* The account menu: App.vue builds it from the LIGHT palette with no dark: variant, so it is pinned here. */
+html.dark .af-settings-popup {
+  background-color: #151C23; color: #E9EEF4; border: 1px solid #2C3742; border-radius: 10px;
+  --tw-shadow-color: transparent; box-shadow: none;
+}
+html.dark .af-settings-popup [class*="divide-lightUserMenu"] > * + *,
+html.dark .af-settings-popup > * + * { border-color: #212B35; }
+html.dark .af-settings-popup a,
+html.dark .af-settings-popup li { color: #9AA7B4; }
+html.dark .af-settings-popup a:hover { color: #E9EEF4; background-color: #1C242D; }
+
+/* ------------------------------------------------------------------ */
+/* 2. Pages: one column, 1280 wide, 24 apart.                          */
+/* ------------------------------------------------------------------ */
+
+html.dark .console-page { box-sizing: border-box; padding: 24px 24px 40px; color: #E9EEF4; font-size: 14px; line-height: 20px; }
+html.dark .console-stack { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+@media (max-width: 819px) {
+  html.dark .console-page { padding: 16px 16px 32px; }
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. The palette the tokens cannot see.                               */
+/* 3. The S primitives (custom/*.vue use these classes).               */
 /* ------------------------------------------------------------------ */
 
-/*
- * ResourceListTable.vue:3 and :117 hardcode `dark:border-gray-700` for the
- * table's outer edge and every row rule — #374151, a full step louder than
- * anything else on the page, drawing a ladder across the densest screen in the
- * console.
- */
-html.dark .list-table-body-row {
-  border-color: #212B35;
+html.dark .s-card { border-radius: 10px; background: #151C23; }
+html.dark .s-tile { display: flex; flex-direction: column; min-width: 0; box-sizing: border-box; padding: 24px; border-radius: 10px; background: #151C23; }
+html.dark .s-tiles { display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px; }
+html.dark .s-label { margin: 0; font-size: 14px; line-height: 20px; font-weight: 400; color: #9AA7B4; }
+html.dark .s-figure { margin: 4px 0 0; font-size: 40px; line-height: 48px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+html.dark .s-figure-sm { margin: 4px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+html.dark .s-helper { margin: 0; color: #9AA7B4; }
+html.dark .s-pairs { margin: auto 0 0; padding-top: 24px; }
+html.dark .s-pairs > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-top: 1px solid #212B35; }
+html.dark .s-pairs dt { color: #9AA7B4; }
+html.dark .s-pairs dd { margin: 0; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+html.dark .s-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Buttons: 44 high, 14/600, radius 8. One primary per page, for the fix. */
+html.dark .s-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none;
+  min-height: 44px; padding: 0 16px; box-sizing: border-box; border-radius: 8px; border: 1px solid #2C3742;
+  font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none; cursor: pointer;
+  background: #1C242D; color: #E9EEF4;
 }
-html.dark .relative.overflow-auto.border {
-  border-color: #2C3742;
-  border-radius: 6px;
+html.dark .s-btn:hover { background: #2C3742; }
+html.dark .s-btn-primary { border-color: #6BA6FF; background: #6BA6FF; color: #0B1015; }
+html.dark .s-btn-primary:hover { border-color: #7FB3FF; background: #7FB3FF; }
+html.dark .s-btn:disabled { cursor: default; opacity: 0.6; }
+html.dark .s-link { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-weight: 600; color: #6BA6FF; text-decoration: none; white-space: nowrap; }
+html.dark .s-link:hover { color: #7FB3FF; text-decoration: underline; }
+html.dark .s-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: 8px; background: transparent; color: #9AA7B4; cursor: pointer; }
+
+/* A list card: its h2, then rows on the shared five-track grid (name over two tracks, status, value, chevron). */
+html.dark .s-list { padding-bottom: 8px; border-radius: 10px; background: #151C23; }
+html.dark .s-list-title { margin: 0; padding: 16px 16px 12px; font-size: 14px; line-height: 20px; font-weight: 600; }
+html.dark .s-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; }
+html.dark .s-list-head .s-list-title { padding: 0; }
+html.dark .s-grid { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr); gap: 16px; align-items: center; }
+html.dark .s-row {
+  width: 100%; min-height: 56px; padding: 0 16px; box-sizing: border-box; border: 0; background: transparent;
+  font-family: inherit; font-size: 14px; line-height: 20px; color: #E9EEF4; text-align: left; cursor: pointer;
+}
+html.dark .s-row:hover { background: #1C242D; }
+html.dark .s-row:focus-visible { outline-offset: -2px; }
+html.dark .s-rule { border-top: 1px solid #212B35; }
+html.dark .s-name { grid-column: span 2; display: flex; align-items: center; gap: 12px; min-width: 0; font-weight: 500; }
+html.dark .s-value { text-align: right; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+html.dark .s-chevron { justify-self: end; color: #9AA7B4; }
+html.dark .s-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 24px; padding: 0 16px 12px 38px; }
+html.dark .s-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 24px; }
+html.dark .s-panel li { font-weight: 600; font-variant-numeric: tabular-nums; }
+html.dark .s-panel .s-note { flex-basis: 100%; font-weight: 400; color: #9AA7B4; }
+
+/* A table built from divs (role="table") on the same grid: muted heads, 52px rows. */
+html.dark .s-thead { padding: 8px 16px; color: #9AA7B4; }
+html.dark .s-trow { min-height: 52px; padding: 0 16px; box-sizing: border-box; border-top: 1px solid #212B35; }
+html.dark .s-end { text-align: right; }
+html.dark .s-muted { color: #9AA7B4; }
+
+/* State: a 16px icon and a word. A healthy thing is a grey check with no word. */
+html.dark .s-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+html.dark .s-state svg { flex: none; }
+html.dark .s-good { color: #5DD6A0; }
+html.dark .s-warn { color: #F2B45C; }
+html.dark .s-bad { color: #FF8A80; }
+html.dark .s-ok { color: #9AA7B4; }
+
+/* A chain's dot before its name: 10px in lists, 8px in tables. */
+html.dark .s-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+html.dark .s-dot-sm { width: 8px; height: 8px; }
+
+/* The segmented control: a #0E1318 track, 44px segments, the pressed one raised. */
+html.dark .s-seg-track { display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; box-sizing: border-box; padding: 2px; border-radius: 10px; background: #0E1318; }
+html.dark .s-seg {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 14px;
+  border: 0; border-radius: 8px; background: transparent; color: #9AA7B4;
+  font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 400; cursor: pointer;
+}
+html.dark .s-seg:hover { color: #E9EEF4; }
+html.dark .s-seg[aria-pressed="true"] { background: #1C242D; color: #E9EEF4; font-weight: 600; }
+
+/* The attention line: one 72px row, an amber triangle, the item, its amber short amount, a chevron, one button. */
+html.dark .s-lines { list-style: none; margin: 0; padding: 0; border-radius: 10px; background: #151C23; }
+html.dark .s-lines > li + li { border-top: 1px solid #212B35; }
+html.dark .s-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 72px; box-sizing: border-box; padding: 12px 16px; }
+html.dark .s-line-item { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 44px; color: #E9EEF4; text-decoration: none; }
+html.dark a.s-line-item:hover .s-what { text-decoration: underline; }
+html.dark .s-line-text { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+html.dark .s-what { font-weight: 600; }
+html.dark .s-line-tail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+html.dark .s-short { display: inline-flex; align-items: center; gap: 8px; color: #F2B45C; white-space: nowrap; font-variant-numeric: tabular-nums; }
+html.dark .s-line-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+html.dark .s-line form { display: flex; flex: 1 1 18rem; align-items: center; gap: 8px; }
+
+/* The step chart: a #9AA7B4 step line from a zero baseline, a faint wash, an 8px end dot. */
+html.dark .s-chart { position: relative; height: 184px; margin: auto 4px 0 0; }
+html.dark .s-chart svg { display: block; overflow: visible; }
+html.dark .s-chart-dot { position: absolute; left: 100%; width: 8px; height: 8px; margin: -6px 0 0 -6px; border-radius: 50%; background: #E9EEF4; border: 2px solid #151C23; }
+html.dark .s-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; box-sizing: border-box; border-radius: 8px; background: #1C242D; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Progress dots: 10px dots on a 2px line; done is filled green, now a light ring, to do a #6B7785 ring. */
+html.dark .s-steps { display: flex; list-style: none; margin: 0; padding: 0; }
+html.dark .s-step { display: flex; align-items: center; flex: 1 1 0; min-width: 0; }
+html.dark .s-step:last-child { flex: 0 0 auto; }
+html.dark .s-step-dot { flex: none; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #6B7785; }
+html.dark .s-step[data-state="done"] .s-step-dot { border: 0; background: #5DD6A0; }
+html.dark .s-step[data-state="now"] .s-step-dot { width: 12px; height: 12px; margin: -1px; padding: 2px; border-color: #E9EEF4; background: #E9EEF4; background-clip: content-box; }
+html.dark .s-step-line { flex: 1 1 auto; height: 2px; background: #2C3742; }
+
+/* A form field the S way: 44 high, radius 8. */
+html.dark .s-field {
+  width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #6B7785; border-radius: 8px;
+  background: #0E1318; color: #E9EEF4; font-family: inherit; font-size: 14px;
+}
+html.dark .s-picker {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px;
+  border: 1px solid #6B7785; border-radius: 8px; background: transparent; color: #E9EEF4;
+  font-family: inherit; font-size: 14px; text-align: left; cursor: pointer;
+}
+html.dark .s-pop { box-sizing: border-box; padding: 4px; border: 1px solid #2C3742; border-radius: 10px; background: #1C242D; }
+html.dark .s-pop ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 320px; overflow-y: auto; }
+html.dark .s-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; box-sizing: border-box;
+  border: 0; border-radius: 8px; background: transparent; color: #E9EEF4; font-family: inherit; font-size: 14px; text-align: left; cursor: pointer;
+}
+html.dark .s-item:hover, html.dark .s-item[aria-pressed="true"] { background: #2C3742; }
+
+/* Home's Latest table scrolls inside its card rather than squeezing; below 820px its rows take two lines instead. */
+html.dark .s-ltable { min-width: 680px; }
+
+/* Receive: the coin picker beside the network segments, the address card and the waiting payout under it. */
+html.dark .receive-pick { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
+html.dark .receive-coin { flex: 0 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+html.dark .receive-coin .s-pop { margin-top: 4px; }
+html.dark .s-field.receive-search { padding-left: 36px; }
+html.dark .receive-address { padding: 24px; }
+html.dark .receive-due {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 56px; padding: 8px 24px;
+  border-top: 1px solid #212B35; color: #E9EEF4; text-decoration: none;
+}
+html.dark .receive-due:hover .s-what { text-decoration: underline; }
+
+@media (max-width: 819px) {
+  /* A phone's Receive: the picker takes the row, and the cards their 16px sides. */
+  html.dark .receive-coin { flex-basis: 100%; }
+  html.dark .receive-address { padding: 16px; }
+  html.dark .receive-due { padding: 8px 16px; }
+  html.dark .s-ltable { min-width: 0; }
+  html.dark .s-tile { padding: 16px; }
+  html.dark .s-grid.s-ngrid { grid-template-columns: minmax(0, 1fr) auto auto 20px; gap: 12px; }
+  html.dark .s-ngrid .s-name { grid-column: auto; }
+  html.dark .s-panel { padding-left: 16px; }
+  /* Table rows take two lines; the head and When hide. */
+  html.dark .s-thead, html.dark .s-when { display: none; }
+  html.dark .s-trow.s-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 16px; }
+  html.dark .s-trow > :nth-child(1) { grid-area: 1 / 1; }
+  html.dark .s-trow > :nth-child(2) { grid-area: 2 / 1; }
+  html.dark .s-trow > :nth-child(3) { grid-area: 2 / 2; justify-self: end; }
+  html.dark .s-trow > :nth-child(4) { grid-area: 1 / 2; }
 }
 
-/* ShowView.vue:105,128,134 and ListView.vue:123 — skeletons and hover chips. */
+/* ------------------------------------------------------------------ */
+/* 4. AdminForth's generated lists and records, at S sizes.            */
+/* ------------------------------------------------------------------ */
+
+/* ResourceListTable.vue: 52px rows of 14px, muted heads in sentence case, rows ruled in #212B35. */
+html.dark .list-table-body-row > td { padding: 0 16px; height: 52px; font-size: 14px; }
+html.dark .list-table-body-row { border-color: #212B35; }
+html.dark .list-table-header-cell { padding: 8px 16px; font-size: 14px; font-weight: 400; letter-spacing: 0; text-transform: none; color: #9AA7B4; }
+html.dark .list-table-header-cell > *,
+html.dark .list-table-header-cell button { padding-top: 0; padding-bottom: 0; }
+/* Cards: radius 10, no border. */
+html.dark .relative.overflow-auto.border { border-color: transparent; border-radius: 10px; }
+
+/* ShowView.vue skeletons and hover chips; ListView.vue's purple gradient badge; the red "deleted" chip. */
 html.dark .animate-pulse .bg-gray-300,
 html.dark .animate-pulse .bg-gray-200,
 html.dark [class*="dark:bg-gray-600"],
-html.dark [class*="dark:bg-gray-700"] {
-  background-color: #1C242D;
-}
+html.dark [class*="dark:bg-gray-700"] { background-color: #1C242D; }
+html.dark .bg-gradient-to-r { background-image: none; background-color: #1C242D; color: #9AA7B4; }
+html.dark .bg-red-100 { background-color: #3A1C1A; border-color: #6B3330; color: #FF8A80; }
 
-/*
- * afcl/Modal.vue:30 — `bg-white dark:bg-gray-800`, i.e. the modal that asks
- * before a destructive write is painted from outside the palette entirely.
- * :35's Cancel button carries the vendor's own `!important`, so this rule
- * needs one too; it is one of the five places that is true.
- */
+/* afcl Modal: the vendor paints it outside the palette, with its own !important on Cancel. */
 html.dark .af-login-modal .bg-white,
-html.dark div[class~="dark:bg-gray-800"] {
-  background-color: #151C23 !important;
-  border: 1px solid #2C3742;
-}
+html.dark div[class~="dark:bg-gray-800"] { background-color: #151C23 !important; border: 1px solid #2C3742; }
 
-/*
- * ListView.vue:70 — a purple gradient on the action badge. The boards forbid
- * gradients outright, and this one is also the only purple in the console.
- */
-html.dark .bg-gradient-to-r {
-  background-image: none;
-  background-color: #1C242D;
-  color: #9AA7B4;
-}
-
-/* ListView.vue:117, ResourceListTable.vue:64 — the red "deleted" chip. */
-html.dark .bg-red-100 {
-  background-color: #3A1C1A;
-  border-color: #6B3330;
-  color: #FF8A80;
-}
-
-/* ------------------------------------------------------------------ */
-/* 3. Flat. The two shadows the token sweep cannot eat.                */
-/* ------------------------------------------------------------------ */
-
-/*
- * `drop-shadow-*` is a filter, not a box-shadow, so setting the boxShadow
- * scale to none in theme.ts leaves App.vue:6's header shadow untouched.
- * LoginView.vue:36 and App.vue:58 use `shadow-black`, a COLOUR utility whose
- * value the scale does not control.
- */
-html.dark #af-header-nav,
+/* Flat: the header's drop shadow is a filter, and shadow-black is a colour the shadow scale does not reach. */
 html.dark .drop-shadow-sm,
-html.dark .drop-shadow {
-  filter: none;
-}
+html.dark .drop-shadow { filter: none; }
 html.dark .shadow-black,
-html.dark .af-login-popup,
-html.dark .af-settings-popup {
-  --tw-shadow-color: transparent;
-  box-shadow: none;
-}
+html.dark .af-login-popup { --tw-shadow-color: transparent; box-shadow: none; }
 
-/* App.vue:6 — the header is a rule, not a raised plane. */
-html.dark #af-header-nav {
-  border-bottom: 1px solid #212B35;
-  background-color: #0E1318;
-}
-
-/* Sidebar.vue:25-40 — the brand row matches the header's 56px and its rule. */
-html.dark .af-logo-title-wrapper {
-  height: 56px;
-  box-sizing: border-box;
-  border-bottom: 1px solid #212B35;
-  margin-bottom: 0;
-}
-html.dark .af-title {
-  letter-spacing: -0.01em;
-}
-
-/* ------------------------------------------------------------------ */
-/* 4. Focus: one treatment, everywhere.                                */
-/* ------------------------------------------------------------------ */
-
-/*
- * The vendor uses `focus:ring-4` in places and `focus:outline-none` with no
- * replacement in others — ResourceListTable.vue:277 and :300 are one of each,
- * side by side in the same pager, so tabbing through it loses the cursor
- * halfway. One outline, drawn outside the control so it never shrinks the hit
- * area.
- */
-/* AdminForth 4's code field is one invisible input over six cells; the active cell draws the focus. */
-html.dark :focus-visible:not(:where(.afcl-code-input-field)) {
-  outline: 2px solid #7FB3FF;
-  outline-offset: 2px;
-}
-html.dark .af-pagination-input:focus,
-html.dark input:focus-visible:not(:where(.afcl-code-input-field)),
-html.dark select:focus-visible,
-html.dark textarea:focus-visible {
-  outline: 2px solid #7FB3FF;
-  outline-offset: 0;
-  border-color: #7FB3FF;
-}
-
-/* ------------------------------------------------------------------ */
-/* 5. The row you are pointing at.                                     */
-/* ------------------------------------------------------------------ */
-
-/*
- * The fill comes from darkListTableRowHover; the rail cannot — there is no
- * token for a border on one edge of one cell. 2px is the boards' own value for
- * "this row", against 3px for a state callout, so the two never read alike.
- */
-html.dark .list-table-body-row:hover > td:first-child {
-  box-shadow: inset 2px 0 0 #6BA6FF;
-}
-
-/* ------------------------------------------------------------------ */
-/* 6. Controls are 32px.                                               */
-/* ------------------------------------------------------------------ */
-
+/* Buttons: 44 high, radius 8, 14/600; the primary carries the shell colour on blue (white on it is 2.6:1). */
+html.dark .afcl-button[class],
 html.dark .af-add-new-button,
 html.dark .af-create-button,
 html.dark .af-filter-button,
 html.dark .af-edit-button,
-html.dark .af-show-icon,
 html.dark .af-save-button,
 html.dark .af-cancel-button,
 html.dark .af-delete-button,
 html.dark .af-page-size-button,
 html.dark .af-page-size-btn,
-html.dark .af-list-actions-three-dots {
-  height: 32px;
-  min-height: 32px;
-  border-radius: 4px;
-}
-
-/* ------------------------------------------------------------------ */
-/* 7. Save and Delete stop looking alike.                              */
-/* ------------------------------------------------------------------ */
-
-/*
- * ShowView.vue:72 puts Delete in the same breadcrumb bar as Save and Edit, the
- * same size, the same weight, one ghost button among three. Colour alone is
- * not allowed to carry "this one is irreversible", so Delete gets its own
- * edge, its own gap, and a divider — a real <span> cannot be inserted from
- * here, so the divider is a ::before.
- */
-html.dark .af-delete-button {
-  margin-left: 12px;
-  border: 1px solid #5E3130;
-  color: #FF8A80;
-  background: transparent;
-  position: relative;
-}
-html.dark .af-delete-button::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 4px;
-  bottom: 4px;
-  border-left: 1px solid #2C3742;
-}
-html.dark .af-delete-button:hover {
-  background: #3A1C1A;
-  color: #FF8A80;
-}
-
-/*
- * Cancel is a way out, not a peer of Save. Demoted to a text button so the
- * commit is the only filled thing in the bar.
- */
-html.dark .af-cancel-button {
-  border-color: transparent;
-  background: transparent;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* ------------------------------------------------------------------ */
-/* 8. Money reads in mono, and never rounds.                           */
-/* ------------------------------------------------------------------ */
-
-/*
- * Decimal points only align if every figure is tabular and right-aligned. The
- * console's own cells opt in by class; this makes the opt-in one word.
- */
-html.dark .af-figure,
-html.dark .console-figure {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-
-/* ------------------------------------------------------------------ */
-/* 9. Radius, for the elements whose class the theme cannot reach.     */
-/* ------------------------------------------------------------------ */
-
-html.dark .af-badge {
-  border-radius: 999px;
-}
-html.dark .af-login-modal,
-html.dark .af-settings-popup {
-  border-radius: 10px;
-}
-
-/* ------------------------------------------------------------------ */
-/* 10. The sidebar, measured against the boards.                       */
-/* ------------------------------------------------------------------ */
-
-/*
- * MenuLink.vue:8 ships `py-2` with a 16px label — a 40px row. The boards draw
- * 32px at 13px, which is four more entries visible without scrolling on a
- * console whose navigation is nineteen items long.
- */
-html.dark .af-menu-link {
-  min-height: 32px;
-  padding: 0 8px;
-  border-radius: 4px;
-  font-size: 13px;
-}
-html.dark .af-menu-link span {
-  font-size: 13px;
-}
-html.dark .sidebar-container > div:first-child {
-  padding: 0 8px 16px;
-}
-html.dark .af-logo-title-wrapper {
-  margin: 0 -8px 12px;
-  padding: 0 16px;
-}
-html.dark .af-logo-title-wrapper > .absolute {
-  top: 12px;
-  right: 12px;
-}
-html.dark .af-logo-title-wrapper button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-}
-html.dark .af-logo { height: 24px; margin-right: 9px; }
-html.dark .af-title { font-size: 14px; color: #E9EEF4; }
-html.dark .af-sidebar-container > :not([hidden]) ~ :not([hidden]) {
-  margin-top: 2px;
-}
-/* MenuLink.vue:18,22 — `min-w-5 min-h-5` is 20px; the boards draw 16px. */
-html.dark .af-menu-link svg {
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
-}
-
-/*
- * The active entry gets the rail. `bg-darkSidebarItemActive` gives it the
- * fill; a 2px inset down the leading edge is what turns "a slightly different
- * rectangle" into "you are here", and it is the console's one permitted accent
- * device at this size.
- */
-html.dark .af-menu-link.router-link-active,
-html.dark .af-menu-link[class~="dark:bg-darkSidebarItemActive"] {
-  box-shadow: inset 2px 0 0 #6BA6FF;
-  background-color: #172230;
-  color: #E9EEF4;
-}
-html.dark .af-menu-link.router-link-active svg,
-html.dark .af-menu-link[class~="dark:bg-darkSidebarItemActive"] svg {
-  color: #6BA6FF;
-}
-
-/*
- * Sidebar.vue renders a heading as an ordinary list item, so OVERVIEW / LEDGER
- * / OPERATIONS / SYSTEM arrive at the same 16px as the entries beneath them —
- * the structure competing with the content it labels.
- */
-html.dark .af-sidebar-menu-link[class*="heading"],
-html.dark li > span.af-sidebar-heading,
-html.dark ul li div[class*="SidebarHeading"],
-html.dark [class*="text-darkSidebarHeading"] {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  padding: 10px 8px 5px;
-}
-
-/* ------------------------------------------------------------------ */
-/* 11. Lists: the last two steps to the boards' geometry.              */
-/* ------------------------------------------------------------------ */
-
-/*
- * A table cell treats `height` as a minimum, so the 34px above is overridden
- * by whatever the sort button inside measures. ResourceListTable.vue:38 wraps
- * every sortable column in a flex row that has its own padding.
- */
-html.dark .list-table-header-cell > *,
-html.dark .list-table-header-cell button {
-  height: 34px;
-  padding-top: 0;
-  padding-bottom: 0;
-}
-html.dark thead tr {
-  height: 34px;
-}
-/* 13px is the boards' table size; the vendor inherits 14px from the row. */
-html.dark .list-table-body-row,
-html.dark .list-table-body-row > td {
-  font-size: 13px;
-}
-
-/* ------------------------------------------------------------------ */
-/* 12. Buttons: 32px, and the primary carries the shell colour.        */
-/* ------------------------------------------------------------------ */
-
-/*
- * The boards draw the one primary button with #0B1015 on #6BA6FF — the
- * console's darkest surface as the label. White on this blue is 2.6:1 and is
- * the only place in the console where a filled control would fail its own
- * floor.
- */
+html.dark .af-list-actions-three-dots { min-height: 44px; height: auto; border-radius: 8px; font-size: 14px; }
 html.dark .af-add-new-button,
-html.dark .af-create-button {
-  height: 32px;
-  padding: 0 13px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #0B1015;
-}
-html.dark .af-filter-button {
-  height: 32px;
-  padding: 0 13px;
-  font-size: 13px;
-}
-/* The pressed assistant opener takes the same blue fill, so it takes the same dark label. */
-html.dark button.afcl-button[aria-expanded="true"][class~="dark:bg-darkButtonGroupActiveBackground"] {
-  color: #0B1015;
-}
+html.dark .af-create-button { padding: 0 16px; font-weight: 600; color: #0B1015; }
+html.dark .af-filter-button { padding: 0 16px; }
+html.dark button.afcl-button[aria-expanded="true"][class~="dark:bg-darkButtonGroupActiveBackground"] { color: #0B1015; }
+html.dark .af-filter-button,
+html.dark .af-page-size-button,
+html.dark .af-page-size-btn { color: #9AA7B4; border-color: #2C3742; }
+html.dark .af-list-actions-three-dots { border-color: #2C3742; }
+html.dark .af-filter-button:hover,
+html.dark .af-page-size-button:hover { color: #E9EEF4; }
 
-/* ------------------------------------------------------------------ */
-/* 13. Scrollbars belong to the console too.                           */
-/* ------------------------------------------------------------------ */
+/* Delete is set apart from Save and Edit by its own edge and a divider, not by colour alone. */
+html.dark .af-delete-button { margin-left: 12px; border: 1px solid #6B3330; color: #FF8A80; background: transparent; position: relative; }
+html.dark .af-delete-button::before { content: ""; position: absolute; left: -12px; top: 4px; bottom: 4px; border-left: 1px solid #2C3742; }
+html.dark .af-delete-button:hover { background: #3A1C1A; color: #FF8A80; }
+html.dark .af-cancel-button { border-color: transparent; background: transparent; text-decoration: underline; text-underline-offset: 3px; }
 
-/*
- * A default scrollbar on a #151C23 table is a bright grey bar across the
- * bottom of the densest screen in the console — the loudest thing on the page,
- * attached to the least important fact on it.
- */
-html.dark * {
-  scrollbar-color: #2C3742 transparent;
-  scrollbar-width: thin;
-}
-html.dark ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-html.dark ::-webkit-scrollbar-track {
-  background: transparent;
-}
-html.dark ::-webkit-scrollbar-thumb {
-  background: #2C3742;
-  border-radius: 999px;
-  border: 2px solid #0E1318;
-}
-html.dark ::-webkit-scrollbar-thumb:hover {
-  background: #3E4B58;
-}
-
-/* ------------------------------------------------------------------ */
-/* 14. Record pages and fields, at the boards' density.                */
-/* ------------------------------------------------------------------ */
-
-/*
- * ShowView.vue:103 ships `px-6 py-3` on the field name and the same on its
- * value, so a five-field record is 265px of mostly empty column. The boards
- * draw the record archetype at 33px a row, which is what lets a chain's whole
- * configuration sit above the fold beside the panels that qualify it.
- */
-html.dark .af-resource-parent table td,
-html.dark .af-resource-parent table th {
-  padding: 7px 14px;
-}
-html.dark .af-column {
-  padding: 7px 14px;
-}
-
-/*
- * Inputs are 42px with 10px of padding; the boards draw 32px with 11px of
- * side padding and 13px text. A form field the same height as a primary
- * button reads as a control you press.
- */
-/*
- * Selected by EXCLUSION, not by type.
- *
- * LoginView.vue renders its email field as `type="username"` — not a real
- * input type, so the DOM property falls back to "text" while the ATTRIBUTE
- * stays "username" and every `input[type="text"]` selector silently misses it.
- * The first version of this rule did exactly that, and the two fields on the
- * one screen every operator sees every shift were the two it could not reach.
- */
-html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(:where(.afcl-code-input-field)),
-html.dark select {
-  height: 32px;
-  padding: 0 11px;
-  font-size: 13px;
-  border-radius: 4px;
-}
-/* A textarea has no single-line height to take; only the type size and edge. */
-html.dark textarea {
-  font-size: 13px;
-  border-radius: 4px;
-  padding: 8px 11px;
-}
-
-/*
- * The boards set every figure in mono. The generated views cannot know which
- * column is money, so this reaches the two places that are ALWAYS numeric and
- * always compared down a column: a record page's value cell holding only
- * digits cannot be detected from CSS, so the rest is opt-in by class
- * (.console-figure) from the components that do know.
- */
+/* Figures: tabular in the one sans family. */
+html.dark .af-figure,
+html.dark .console-figure,
 html.dark .af-pagination-input,
-html.dark .af-pagination-info {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-variant-numeric: tabular-nums;
-}
+html.dark .af-pagination-info { font-variant-numeric: tabular-nums; }
+html.dark .af-figure,
+html.dark .console-figure { text-align: right; white-space: nowrap; }
+
+/* Record pages and fields. */
+html.dark .af-resource-parent table td,
+html.dark .af-resource-parent table th,
+html.dark .af-column { padding: 12px 16px; }
+/* Selected by exclusion: LoginView renders its email field as type="username", which a type selector misses. */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(:where(.afcl-code-input-field)),
+html.dark select { min-height: 44px; padding: 0 12px; font-size: 14px; border-radius: 8px; }
+html.dark textarea { font-size: 14px; border-radius: 8px; padding: 10px 12px; }
+
+/* AdminForth's Dialog: radius 10, its actions at the right, the main one last. */
+html.dark .afcl-dialog-footer[class] { background: transparent; }
+html.dark .fiatless-stage-dialog > div > div:last-child { justify-content: flex-end; }
 
 /* ------------------------------------------------------------------ */
-/* 15. Autofill, and the native controls.                              */
+/* 5. Focus, scrollbars, autofill and the native controls.             */
 /* ------------------------------------------------------------------ */
 
-/*
- * One line that the box-shadow trick below cannot replace.
- *
- * `color-scheme` is what tells the browser which palette to paint its OWN
- * surfaces with: the autofill highlight, the scrollbars, the date and colour
- * pickers, the select popup. Without it Chrome paints an autofilled field its
- * light-mode #e8f0fe, and no `background` declaration wins because that fill
- * is not a background — it is the UA's own layer.
- */
+/* One outline, outside the control. AdminForth 4's code field is one invisible input over six cells. */
+html.dark :focus-visible:not(:where(.afcl-code-input-field)) { outline: 2px solid #7FB3FF; outline-offset: 2px; }
+html.dark .af-pagination-input:focus,
+html.dark input:focus-visible:not(:where(.afcl-code-input-field)),
+html.dark select:focus-visible,
+html.dark textarea:focus-visible { outline: 2px solid #7FB3FF; outline-offset: 0; border-color: #7FB3FF; }
+
+html.dark * { scrollbar-color: #2C3742 transparent; scrollbar-width: thin; }
+html.dark ::-webkit-scrollbar { width: 10px; height: 10px; }
+html.dark ::-webkit-scrollbar-track { background: transparent; }
+html.dark ::-webkit-scrollbar-thumb { background: #2C3742; border-radius: 999px; border: 2px solid #0E1318; }
+
+/* color-scheme makes Chrome paint its own surfaces (autofill, scrollbars, pickers) dark. */
 html.dark,
-html.dark body {
-  color-scheme: dark;
-}
-
-/*
- * Chrome paints its own background on an autofilled field and no `background`
- * declaration can override it — the UA style wins. The documented way through
- * is an inset box-shadow the size of the field, because the shadow paints over
- * the UA background, plus `-webkit-text-fill-color` for the value.
- *
- * Without this, the two fields on the login page — the first screen anyone
- * sees, and the only one a returning operator ever autofills — render as white
- * boxes on a #0E1318 page.
- */
+html.dark body { color-scheme: dark; }
+/* An autofilled field's fill is the UA's layer: an inset shadow paints over it. */
 html.dark input:-webkit-autofill,
 html.dark input:-webkit-autofill:hover,
 html.dark input:-webkit-autofill:focus,
@@ -526,366 +427,101 @@ html.dark input:-webkit-autofill:active {
   box-shadow: inset 0 0 0 1000px #1C242D !important;
   -webkit-text-fill-color: #E9EEF4 !important;
   caret-color: #E9EEF4;
-  border-color: #66737F;
-  /* The UA transitions its own background in; a long delay outlasts it. */
+  border-color: #6B7785;
   transition: background-color 100000s ease-in-out 0s;
 }
 
 /* ------------------------------------------------------------------ */
-/* 16. The login card.                                                 */
+/* 6. Sign-in, and the vendor greys an audit of every page found.      */
 /* ------------------------------------------------------------------ */
 
-/*
- * LoginView.vue draws the card on the vendor's own surfaces and its own
- * rounding. Brought onto the console's: the login page is the only screen
- * every operator sees every shift, and it was the one screen still shaped like
- * stock AdminForth.
- */
 html.dark .af-login-modal,
-html.dark .af-login-modal-content {
-  background-color: #151C23;
-  border: 1px solid #2C3742;
-  border-radius: 10px;
-}
-html.dark .af-login-modal-header {
-  border-bottom: 1px solid #212B35;
-}
-html.dark .af-login-modal-error {
-  border-left: 3px solid #FF8A80;
-  background: #3A1C1A;
-  color: #FF8A80;
-}
+html.dark .af-login-modal-content { background-color: #151C23; border: 1px solid #2C3742; border-radius: 10px; }
+html.dark .af-login-modal-header { border-bottom: 1px solid #212B35; }
+html.dark .af-login-modal-error { border-left: 3px solid #FF8A80; background: #3A1C1A; color: #FF8A80; }
 
-/* ------------------------------------------------------------------ */
-/* 17. The last colour the token layer cannot name.                    */
-/* ------------------------------------------------------------------ */
-
-/*
- * The Filter and page-size buttons take their label from a `text-white/60`
- * utility — a translucent white, which is not a colour in this console's
- * vocabulary and composites differently on every surface it lands on. Its own
- * token.
- */
-html.dark .af-filter-button,
-html.dark .af-page-size-button,
-html.dark .af-page-size-btn {
-  color: #9AA7B4;
-}
-html.dark .af-filter-button:hover,
-html.dark .af-page-size-button:hover {
-  color: #E9EEF4;
-}
-
-/* ------------------------------------------------------------------ */
-/* 18. What a palette audit of every page turned up.                   */
-/* ------------------------------------------------------------------ */
-
-/*
- * THE ACCOUNT MENU IS BUILT FROM THE LIGHT PALETTE.
- *
- * App.vue renders it as `bg-lightUserMenuBackground divide-lightUserMenuBorder
- * text-lightUserMenuText` with NO dark: variant on any of the three, so the
- * menu holding "Sign out" takes its colours from the light appearance whatever
- * the console is set to. It went unnoticed for as long as the vendor's light
- * and dark user-menu values were near neighbours; against a real light ramp it
- * is near-black text on #F4F7FA, a white card in a dark console.
- *
- * This is the one place the light half of the palette is not inert, which is
- * why it is pinned here rather than worked around by keeping the light tokens
- * dark.
- */
-html.dark .af-settings-popup {
-  background-color: #151C23;
-  color: #E9EEF4;
-  border: 1px solid #2C3742;
-  border-radius: 6px;
-}
-html.dark .af-settings-popup [class*="divide-lightUserMenu"] > * + *,
-html.dark .af-settings-popup > * + * {
-  border-color: #212B35;
-}
-html.dark .af-settings-popup a,
-html.dark .af-settings-popup li {
-  color: #9AA7B4;
-}
-html.dark .af-settings-popup a:hover {
-  color: #E9EEF4;
-  background-color: #1C242D;
-}
-
-/*
- * The root colour is pure white, which 99 elements on a list page inherit
- * unless something else names one. #E9EEF4 is the console's primary text; pure
- * white is a step brighter than anything the boards draw and reads as a
- * different ramp wherever it lands.
- */
-html.dark {
-  color: #E9EEF4;
-}
-
-/*
- * The remaining vendor greys an audit of every page found: a `text-gray-400`
- * on the pagination summary, a `dark:border-gray-500` rule, and a
- * `border-gray-600` on the filter panel's clear button.
- */
 html.dark .af-pagination-info,
 html.dark .af-pagination-container,
-html.dark [class*="text-gray-400"] {
-  color: #9AA7B4;
-}
-/*
- * `[class]` on purpose. `.dark .dark\:border-gray-500` is (0,2,0); plain
- * `html.dark hr` is (0,1,2) and loses the tie on class count, so the vendor's
- * grey wins and the rule looks applied while doing nothing. The attribute
- * selector takes it to (0,2,2).
- */
+html.dark [class*="text-gray-400"] { color: #9AA7B4; }
+/* [class]: plain `html.dark hr` (0,1,2) loses to `.dark .dark\:border-gray-500` (0,2,0). */
 html.dark hr[class],
-html.dark .clear-btn[class] {
-  border-color: #2C3742;
-}
-html.dark .clear-btn[class] {
-  color: #9AA7B4;
-}
-
-/*
- * Pure white, wherever the vendor spells it `dark:text-white`.
- *
- * #FFFFFF is a step brighter than anything the boards draw — the console's
- * primary content is #E9EEF4 — so a white heading reads as a different ramp
- * sitting on top of this one. `[class]` for the same specificity reason as the
- * rule above.
- */
+html.dark .clear-btn[class] { border-color: #2C3742; }
+html.dark .clear-btn[class] { color: #9AA7B4; }
+/* The vendor's dark:text-white is a step brighter than the console's primary text. */
 html.dark h1[class],
 html.dark h2[class],
 html.dark h3[class],
 html.dark h4[class],
-html.dark [class*="dark:text-white"] {
-  color: #E9EEF4;
-}
+html.dark [class*="dark:text-white"] { color: #E9EEF4; }
 
-
-
-/* ------------------------------------------------------------------ */
-/* 19. The date picker, which is flowbite's and not AdminForth's.      */
-/* ------------------------------------------------------------------ */
-
-/*
- * afcl/DatePicker.vue wraps flowbite-datepicker, which ships its own
- * `!bg-primary-700` and `text-white` on the Today and Clear buttons — the
- * vendor's own `!important`, so this needs one to answer it. That is two of
- * the five places in this stylesheet where `!important` is the honest tool
- * rather than a shortcut.
- *
- * Invisible until a filter's date field is opened, which is exactly why it was
- * never noticed: a palette audit finds it, a screenshot does not.
- */
+/* flowbite-datepicker ships its own !important on Today and Clear. */
 html.dark .datepicker .button,
 html.dark .today-btn,
-html.dark .clear-btn {
-  background-color: #1C242D !important;
-  color: #9AA7B4 !important;
-  border-color: #2C3742 !important;
-  border-radius: 4px;
-}
+html.dark .clear-btn { background-color: #1C242D !important; color: #9AA7B4 !important; border-color: #2C3742 !important; border-radius: 8px; }
 html.dark .today-btn:hover,
-html.dark .clear-btn:hover {
-  background-color: #222C36 !important;
-  color: #E9EEF4 !important;
-}
+html.dark .clear-btn:hover { background-color: #2C3742 !important; color: #E9EEF4 !important; }
 html.dark .datepicker-cell.selected,
-html.dark .datepicker-cell.selected:hover {
-  background-color: #6BA6FF !important;
-  color: #0B1015 !important;
-}
-html.dark .datepicker-cell:hover {
-  background-color: #222C36;
-}
+html.dark .datepicker-cell.selected:hover { background-color: #6BA6FF !important; color: #0B1015 !important; }
+html.dark .datepicker-cell:hover { background-color: #2C3742; }
 html.dark .datepicker-picker,
-html.dark .datepicker-dropdown .datepicker-picker {
-  background-color: #1C242D;
-  border: 1px solid #2C3742;
-  border-radius: 6px;
-}
+html.dark .datepicker-dropdown .datepicker-picker { background-color: #1C242D; border: 1px solid #2C3742; border-radius: 10px; }
 
-/*
- * The 18px status dot on the sidebar's avatar draws a 2px ring in the vendor's
- * #1F2937 so it reads as cut out of the old surface. On #0B1015 that ring is a
- * visible grey circle around it.
- */
-html.dark .absolute.bottom-1.right-1 {
-  border-color: #0B1015;
-}
+/* The avatar's status dot ring, cut out of the shell colour. */
+html.dark .absolute.bottom-1.right-1 { border-color: #0B1015; }
+
+/* ValueRenderer.vue's boolean: true on the positive pill, false on the neutral one (a setting, not a failure). */
+html.dark .af-true-value-icon { background-color: #16302A; border-color: #27543F; color: #5DD6A0; border-radius: 999px; }
+html.dark .af-false-value-icon { background-color: #1C242D; border-color: #2C3742; color: #9AA7B4; border-radius: 999px; }
 
 /* ------------------------------------------------------------------ */
-/* 20. The boolean cell.                                               */
+/* 7. Record pages: the heading moved to the top bar; the panels below. */
 /* ------------------------------------------------------------------ */
 
-/*
- * ValueRenderer.vue draws a boolean as `bg-green-100 text-green-800
- * dark:bg-gray-700 dark:text-green-400 border border-green-400` — Tailwind's
- * own green-400 (#4ADE80), a hue this console does not otherwise contain, on
- * every true value in every list.
- *
- * Onto the positive pill, and the FALSE side onto the neutral one rather than
- * the negative: `false` on a coin's `is_active` is a configuration state, not
- * a failure, and painting it red would make a deliberately quoted-off coin
- * look like a broken one.
- */
-html.dark .af-true-value-icon {
-  background-color: #16302A;
-  border-color: #27543F;
-  color: #5DD6A0;
-  border-radius: 999px;
-}
-html.dark .af-false-value-icon {
-  background-color: #1C242D;
-  border-color: #3E4B58;
-  color: #9AA7B4;
-  border-radius: 999px;
-}
-
-/*
- * A button whose only border utility is the bare `border` takes its colour
- * from `currentColor`, so the Filter button on every list page drew a white
- * edge. The earlier attempt used `:not([class*="border-"])`, which never
- * matched — the same class list also carries `border-lightListViewButtonBorder`
- * — so the rule looked applied and did nothing. Named by the hook instead.
- */
-html.dark .af-filter-button,
-html.dark .af-list-actions-three-dots,
-html.dark .af-page-size-button {
-  border-color: #2C3742;
-}
-
-html.dark .fiatless-stage-dialog > div > div:last-child {
-  justify-content: flex-end;
-}
-html.dark .fiatless-stage-dialog > div > div:last-child button {
-  min-height: 32px;
-  height: 32px;
-  border-radius: 4px;
-}
-
-/* ShowView.vue / ShowTable.vue (AdminForth 3.17.4). Record pages need a
- * reading rhythm distinct from compact registers. The injected heading
- * scopes these rules away from create/edit forms and custom detail pages. */
 html.dark .af-resource-parent > div:has(> .console-record-heading) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 24px 20px;
-  max-width: 1280px;
-  margin: 8px auto 32px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px 20px; max-width: 1280px; margin: 8px auto 32px;
 }
-html.dark .af-resource-parent > div:has(> .console-record-heading) > * {
-  min-width: 0;
-  grid-column: 1 / -1;
-}
+html.dark .af-resource-parent > div:has(> .console-record-heading) > * { min-width: 0; grid-column: 1 / -1; }
 html.dark .console-record-heading { grid-column: 1 !important; }
-html.dark .console-record-heading p { margin: 0 0 7px; font-size: 13px; color: #9AA7B4; }
-html.dark .console-record-heading h1 {
-  margin: 0;
-  font-size: 24px;
-  line-height: 1.35;
-  font-weight: 600;
-  letter-spacing: -.025em;
-  color: #E9EEF4;
-  overflow-wrap: anywhere;
-}
-html.dark .console-record-heading + div {
-  grid-column: 2 !important;
-  grid-row: 1;
-  align-self: center;
-}
+html.dark .console-record-heading + div { grid-column: 2 !important; grid-row: 1; align-self: center; }
 html.dark .console-record-heading + div nav[aria-label="Breadcrumb"] { display: none; }
 /* AdminForth 4 makes the button row a size container, which collapses to nothing in the auto column. */
 html.dark .console-record-heading + div > div { container-type: normal; }
 html.dark .console-record-heading + div button,
-html.dark .console-record-heading + div a {
-  min-height: 34px;
-  color: #B8C4D0;
-  font-size: 13px;
-}
+html.dark .console-record-heading + div a { min-height: 44px; color: #E9EEF4; font-size: 14px; }
 html.dark .console-record-heading + div .af-edit-button { color: #0B1015; background: #6BA6FF; border-color: #6BA6FF; }
 html.dark .console-record-heading + div .af-delete-button { color: #FF8A80; }
-html.dark .af-resource-parent > div:has(> .console-record-heading) :is(a, button):focus-visible {
-  outline: 2px solid #6BA6FF;
-  outline-offset: 3px;
-}
-
-/* Direct children are native ShowTable panels; nested related lists retain
- * their own column headings and table density. */
-html.dark .console-record-heading ~ .flex.flex-col.gap-4 { gap: 20px; }
-html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div {
-  min-width: 0;
-  border-radius: 8px;
-  border-color: #2C3742;
-  box-shadow: none;
-}
+html.dark .console-record-heading ~ .flex.flex-col.gap-4 { gap: 24px; }
+html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div { min-width: 0; border: 0; border-radius: 10px; background: #151C23; box-shadow: none; }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div:has(> table > tbody:empty) { display: none; }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > .font-semibold {
-  padding: 15px 20px;
-  font-size: 15px;
-  line-height: 1.4;
-  color: #E9EEF4;
-  border-radius: 0;
-  border-bottom: 1px solid #2C3742;
+  padding: 16px 16px 12px; font-size: 14px; line-height: 20px; font-weight: 600; color: #E9EEF4; border-radius: 0; border-bottom: 1px solid #212B35;
 }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table { table-layout: auto; }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div:has(.list-table-header-cell) > table { table-layout: fixed; }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 table table:has(.list-table-header-cell) { min-width: 640px; }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 .list-table-header-cell { white-space: nowrap; }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > thead {
-  /* Preserve column-header semantics without repeating FIELD / VALUE in
-   * every titled section. The row labels supply the visible context. */
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  /* Column semantics stay for a screen reader; the row labels give the context. */
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td {
-  padding: 14px 20px;
-  vertical-align: top;
-  font-size: 14px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-  border-color: #212B35;
+  padding: 14px 16px; vertical-align: top; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; border-color: #212B35;
 }
-html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td:first-child:not([colspan]) {
-  width: 220px;
-  color: #9AA7B4;
-  font-weight: 400;
-}
+html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td:first-child:not([colspan]) { width: 220px; color: #9AA7B4; font-weight: 400; }
 html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td:first-child > .absolute {
-  position: static;
-  display: block;
-  padding: 0;
-  max-height: none;
-  overflow: visible;
+  position: static; display: block; padding: 0; max-height: none; overflow: visible;
 }
-html.dark .console-record-heading ~ .flex.flex-col.gap-4 [data-af-column] {
-  color: #E9EEF4;
-  user-select: text;
-}
-html.dark .console-record-heading ~ .flex.flex-col.gap-4 [data-af-column] :is(span, a, p) {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-html.dark .console-record-heading ~ .flex.flex-col.gap-4 pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+html.dark .console-record-heading ~ .flex.flex-col.gap-4 [data-af-column] { color: #E9EEF4; user-select: text; }
+html.dark .console-record-heading ~ .flex.flex-col.gap-4 [data-af-column] :is(span, a, p),
+html.dark .console-record-heading ~ .flex.flex-col.gap-4 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
-  html.dark .af-resource-parent > div:has(> .console-record-heading) { display: flex; flex-direction: column; gap: 20px; margin-top: 4px; }
-  html.dark .console-record-heading h1 { font-size: 22px; }
+  html.dark .af-resource-parent > div:has(> .console-record-heading) { display: flex; flex-direction: column; gap: 16px; margin-top: 4px; }
   html.dark .console-record-heading + div { align-self: stretch; }
-  html.dark .console-record-heading + div button,
-  html.dark .console-record-heading + div a { min-height: 40px; }
   html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody,
   html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr,
   html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td { display: block; width: 100%; }
-  html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td:first-child:not([colspan]) { width: 100%; padding: 14px 16px 3px; font-size: 13px; }
-  html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td[data-af-column] { padding: 0 16px 14px; font-size: 15px; }
+  html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td:first-child:not([colspan]) { width: 100%; padding: 14px 16px 2px; }
+  html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table > tbody > tr > td[data-af-column] { padding: 0 16px 14px; }
   html.dark .console-record-heading ~ .flex.flex-col.gap-4 > div > table:has(.role-permissions-editor) > tbody > tr > td:first-child { display: none; }
 }
 

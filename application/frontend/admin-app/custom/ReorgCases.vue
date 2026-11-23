@@ -1,7 +1,7 @@
 <template>
-  <main class="reorg-page p-6 text-consoleText">
+  <component :is="embedded ? 'section' : 'main'" class="reorg-page p-6 text-consoleText">
     <LiveUpdates :topics="['cases']" @change="refresh" />
-    <PageHeader title="Reorgs">
+    <PageHeader v-if="!embedded" title="Reorgs">
       <template #actions><button v-if="mayRead" class="reorg-button" type="button" :disabled="loading" @click="load(false)">Refresh</button></template>
     </PageHeader>
     <p v-if="!mayRead" class="text-sm text-consoleTextDim" role="status">Ask an administrator for access.</p>
@@ -43,10 +43,12 @@
       </section>
       <section v-else-if="rows.length" class="flex min-h-[240px] items-center justify-center rounded-md border border-dashed border-consoleLineStrong px-6 text-sm text-consoleTextDim">Select a case.</section>
     </div>
-  </main>
+  </component>
 </template>
 
 <script setup lang="ts">
+// Embedded in Cases, whose top bar names the page: no header, and not the page's main.
+defineProps<{ embedded?: boolean }>();
 import { computed, onMounted, ref } from 'vue';
 import { callAdminForthApi } from '@/utils';
 import { useCoreStore } from '@/stores/core';

@@ -21,6 +21,8 @@ import {
   type TreasuryAsset,
 } from "./treasuryCount.js";
 import { TONES } from "./consoleTone.js";
+import { formatConsoleDateTime } from "./consoleDate.js";
+import { homeBalanceRows, networkCards } from "./homeBalances.js";
 import { CONSOLE_COLORS, contrastRatio } from "../theme.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
@@ -262,16 +264,22 @@ test("a refused asset says beside its 0 why, since when, what waits and what lif
 });
 
 test("Home and the network page show the refusal beside Ready to pay out, readable in either theme", () => {
+  // Home: the refusal is a warning line in its network's strip, beside what it holds (its card is the S surface).
+  const homeRow = () => homeBalanceRows([{ network_id: NETWORK, name: "Bitcoin", namespace: "bip122", assets: [asset()] }], [], null, [], Date.parse(SINCE))[0];
   const home = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
-  assert.match(home, /<tbody v-for="row in rows" :key="row\.key" class="border-t border-consoleLine">/);
-  assert.match(home, /<tr v-if="row\.refusal"><td><\/td><td colspan="3" class="px-4 pb-2 text-xs" :class="TONES\.warning\.text">\{\{ row\.refusal \}\}<\/td><\/tr>/);
+  const refusal = refusalLine(asset({ symbol: "USDT", transfer_refusal: { code: "token_refuses_the_treasury", since: SINCE } }), formatConsoleDateTime)!;
+  const [card] = networkCards([{ ...homeRow(), refusal }], [], null);
+  assert.deepEqual(card.notes.find((note) => note.text === refusal), { text: refusal, tone: "warning" });
+  assert.match(home, /<p v-for="note in card\.notes" :key="note\.text" class="s-note m-0" :class="NOTE_TONES\[note\.tone\]"/);
+  assert.match(home, /const NOTE_TONES: Record<string, string> = \{ positive: "s-good", warning: "s-warn", negative: "s-bad", neutral: "s-muted" \};/);
+  assert.match(readFileSync(new URL("./console.css", import.meta.url), "utf8"), /html\.dark \.s-warn \{ color: #F2B45C; \}/);
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
   assert.match(page, /refusal: refusalLine\(asset, formatConsoleDateTime\)/);
   assert.match(page, /<p v-if="view\.refusal" :class="TONES\.warning\.text">\{\{ view\.refusal \}\}<\/p>/);
-  // Both tables sit on the console's own surface: console* tokens have one value whatever the theme, so the
-  // sentence reads the same in light and dark.
-  for (const source of [home, page]) assert.match(source, /rounded-md border border-consoleLineStrong bg-consoleSurface">\s*<table/);
+  // The network page's table sits on the console's own surface: console* tokens have one value whatever the theme.
+  assert.match(page, /rounded-md border border-consoleLineStrong bg-consoleSurface">\s*<table/);
   assert.equal(TONES.warning.text, "text-consoleWarning");
+  assert.equal(CONSOLE_COLORS.consoleWarning, "#F2B45C");
   assert.ok(contrastRatio(CONSOLE_COLORS.consoleWarning, CONSOLE_COLORS.consoleSurface) >= 4.5);
 });
 

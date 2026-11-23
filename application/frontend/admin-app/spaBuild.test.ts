@@ -45,6 +45,8 @@ test("AdminForth installs no package whose version it does not name, and never m
   const { admin } = await import("./index.js");
   const { packages } = await (admin.codeInjector as unknown as { prepareSources(): Promise<{ packages: string[] }> }).prepareSources();
   assert.ok(packages.some((spec) => spec.startsWith("@iconify-prerendered/vue-hugeicons")), `premise: ${packages}`);
+  // Receive draws its QR with the SPA's qrcode, which only the two-factor plugin's package brings in.
+  assert.ok(packages.some((spec) => /^qrcode@\d/.test(spec)), `Receive.vue imports qrcode, which the SPA no longer installs: ${packages}`);
   for (const spec of packages) {
     assert.match(spec, /^(@[^@/]+\/)?[^@/]+@\d+\.\d+\.\d+$/, `${spec} installs whatever is newest when the image builds`);
   }

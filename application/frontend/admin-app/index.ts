@@ -2,7 +2,7 @@
 import "./secretFiles.js";
 import express from "express";
 import AdminForth, { AdminForthFilterOperators } from "adminforth";
-import type { AdminForthConfigMenuItem, IAdminForth } from "adminforth";
+import type { AdminForthConfigMenuItem } from "adminforth";
 import type { CatalogSection, RoleStore } from "./permissions.js";
 import usersResource from "./resources/adminuser.js";
 import chainsResource from "./resources/chains.js";
@@ -62,11 +62,10 @@ import {
   catalogInputFromConfig,
   catalogOf,
   permissionResolvingHook,
-  resourceKey,
-  sessionCan,
   withMenuVisibility,
   withPermissionGates,
 } from "./permissions.js";
+import { BADGE_TOOLTIPS, casesBadge, networksBadge, payoutsBadge } from "./menuBadges.js";
 import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
 import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
 import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
@@ -90,7 +89,7 @@ const assistant = assistantPlugins(
 // No mode in a page's meta: AdminForth bakes it into the SPA, which is one build for both modes (runtimeModeMeta).
 const CONSOLE_PAGES: {
   path: string;
-  component: { file: string; meta: { resourceId?: string; catalog?: CatalogSection[] } };
+  component: { file: string; meta: { resourceId?: string; catalog?: CatalogSection[]; tab?: string } };
   meta?: { title: string };
 }[] = [
   // Never path "/": AdminForth adds its own "/" redirect to the homepage, so a root customPage makes two routes.
@@ -104,20 +103,35 @@ const CONSOLE_PAGES: {
     component: { file: "@@/Rates.vue", meta: {} },
     meta: { title: "Prices" },
   },
+  // Door-gated (permissions.ts DOOR_GATED_PAGES): their routes hold the keys, so they add no page key.
+  {
+    path: "/receive",
+    component: { file: "@@/Receive.vue", meta: {} },
+    meta: { title: "Receive" },
+  },
+  {
+    path: "/cases",
+    component: { file: "@@/Cases.vue", meta: {} },
+    meta: { title: "Cases" },
+  },
   ...[
     ["blockchains", "Blockchains", "Networks"],
     ["coins", "Coins", "Assets"],
     ["confirmation_policy_heads", "ConfirmationPolicies", "Confirmation Policies"],
     ["wallets", "Wallets", "Wallets"],
     ["deposit_wallets", "DepositWallets", "Customers"],
-    ["outbound_reconciliation_cases", "ReconciliationCases", "Reconciliation"],
-    ["outbound_canonical_reorg_cases", "ReorgCases", "Reorgs"],
     ["audit_events", "AuditEvents", "Audit log"],
     ["admin_users", "Users", "Users"],
   ].map(([resource, component, title]) => ({
     path: `/resource/${resource}`,
     component: { file: `@@/${component}.vue`, meta: {} },
     meta: { title },
+  })),
+  // The old case lists open their Cases tab.
+  ...["outbound_reconciliation_cases", "outbound_canonical_reorg_cases"].map((resource) => ({
+    path: `/resource/${resource}`,
+    component: { file: "@@/Cases.vue", meta: { tab: "payouts" } },
+    meta: { title: "Cases" },
   })),
   {
     path: "/resource/confirmation_policy_heads/show/:networkId",
@@ -180,31 +194,29 @@ for (const resource of consoleResources) {
   ];
 }
 
-// An open-case count on the sidebar. AdminForth computes badges for entries the viewer cannot see, so check first.
-function openCasesBadge(resourceId: string, sql: string) {
-  return async (adminUser: unknown, adminforth: IAdminForth): Promise<string> => {
-    if (!sessionCan(adminUser, resourceKey(resourceId, "list"))) return "";
-    try {
-      const { rows } = await adminforth.resource(resourceId).dataConnector.client.query(sql);
-      const open = Number(rows[0]?.open ?? 0);
-      return open > 0 ? String(open) : "";
-    } catch (error: unknown) {
-      console.error(`${resourceId} badge failed: ${error instanceof Error ? error.message : String(error)}`);
-      return "";
-    }
-  };
-}
-
 // Every entry must sit under a heading: the permission matrix groups by them, and an unheaded entry lands in "Other".
 const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
-    { type: "heading", label: "MERCHANT" },
+    { type: "heading", label: "Merchant" },
     // path only, never component: a menu component gets its own route and collides with the customPage.
     { label: "Home", icon: "hugeicons:home-01", path: "/overview", homepage: true },
+    { label: "Receive", icon: "hugeicons:download-04", path: "/receive" },
     { label: "Payments", icon: "hugeicons:money-receive-square", resourceId: "payments" },
-    { label: "Payouts", icon: "hugeicons:money-send-square", resourceId: "withdrawals" },
+    {
+      label: "Payouts",
+      icon: "hugeicons:money-send-square",
+      resourceId: "withdrawals",
+      badge: payoutsBadge(),
+      badgeTooltip: BADGE_TOOLTIPS.payouts,
+    },
     { label: "Customers", icon: "hugeicons:user-group", resourceId: "deposit_wallets" },
-    { type: "heading", label: "BLOCKCHAIN" },
-    { label: "Networks", icon: "hugeicons:blockchain-06", resourceId: "blockchains" },
+    { type: "heading", label: "Blockchain" },
+    {
+      label: "Networks",
+      icon: "hugeicons:blockchain-06",
+      resourceId: "blockchains",
+      badge: networksBadge(appMode),
+      badgeTooltip: BADGE_TOOLTIPS.networks,
+    },
     {
       label: "Transactions",
       icon: "hugeicons:checkmark-badge-01",
@@ -213,32 +225,8 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
       url: `/resource/wallet_transactions?filter__network_mode__eq=${encodeURIComponent(JSON.stringify(appMode))}`,
     },
     { label: "Assets", icon: "token:btc", resourceId: "coins" },
-    {
-      label: "Reconciliation",
-      icon: "hugeicons:alert-02",
-      resourceId: "outbound_reconciliation_cases",
-      badge: openCasesBadge(
-        "outbound_reconciliation_cases",
-        `SELECT count(*)::int AS open FROM public.outbound_reconciliation_cases
-          WHERE status IN ('pending', 'retry', 'running', 'operator_attention')`,
-      ),
-    },
-    {
-      label: "Reorgs",
-      icon: "hugeicons:git-branch",
-      resourceId: "outbound_canonical_reorg_cases",
-      badge: openCasesBadge(
-        "outbound_canonical_reorg_cases",
-        `SELECT count(*)::int AS open FROM public.outbound_canonical_reorg_cases WHERE status <> 'resolved'`,
-      ),
-    },
-    {
-      label: "Deposit gaps",
-      icon: "hugeicons:balance-scale",
-      resourceId: "deposit_gaps",
-      badge: openCasesBadge("deposit_gaps", `SELECT count(*)::int AS open FROM public.deposit_gaps WHERE status = 'open'`),
-    },
-    { type: "heading", label: "SYSTEM" },
+    { label: "Cases", icon: "hugeicons:check-list", path: "/cases", badge: casesBadge(), badgeTooltip: BADGE_TOOLTIPS.cases },
+    { type: "heading", label: "System" },
     { label: "Audit log", icon: "hugeicons:note-01", resourceId: "audit_events" },
     { label: "Prices", icon: "hugeicons:chart-line-data-01", path: "/rates" },
     { label: "Users", icon: "flowbite:user-solid", resourceId: "admin_users" },
@@ -253,6 +241,10 @@ const UNLISTED_SECTIONS = {
   chain_sync_checkpoints: "Blockchain",
   confirmation_policy_heads: "Blockchain",
   wallets: "Blockchain",
+  // Listed on the Cases page, not in the menu.
+  outbound_reconciliation_cases: "Blockchain",
+  outbound_canonical_reorg_cases: "Blockchain",
+  deposit_gaps: "Blockchain",
   agent_sessions: "System",
   agent_turns: "System",
 };
@@ -310,8 +302,9 @@ export const admin = new AdminForth({
     title: "Fiatless",
     favicon: "@@/assets/favicon.svg",
     brandLogo: "@@/assets/logo-mark.svg",
+    // No collapse toggle (C24): the S sidebar is always 240px, folding behind the Menu button below 640px.
     iconOnlySidebar: {
-      enabled: true,
+      enabled: false,
       expandedSidebarWidth: "240px",
       logo: "@@/assets/logo-mark.svg",
     },

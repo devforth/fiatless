@@ -301,7 +301,7 @@ func listsInsideTheirWaits(
 		{"payments in a time range", `SELECT ` + paymentColumns + ` FROM "customer_payments"
 			WHERE "event_time" >= ? AND "event_time" <= ? AND "blockchain_id" IN (?) ORDER BY "event_time" desc
 			LIMIT 20 OFFSET 0`, []any{"2000-01-01T00:00:00Z", "2100-01-01T00:00:00Z", network}, 20},
-		{"Home's arriving", consoleSQL(t, "api/overview.ts", "ARRIVING_SQL"), nil, 1},
+		{"the assistant's arriving", consoleSQL(t, "api/overview.ts", "ARRIVING_SQL"), nil, 1},
 		{"an asset's payments count", `SELECT COUNT(*) FROM "customer_payments" WHERE "chain_asset_id" = ?
 			AND "blockchain_id" IN (?)`, []any{f.assetID, network}, 1},
 		{"movements count", `SELECT COUNT(*) FROM "wallet_transactions" WHERE "blockchain_id" IN (?)`, []any{network}, 1},
@@ -354,6 +354,27 @@ func listsInsideTheirWaits(
 			WHERE chain_asset_id = ANY (?::uuid[])`, []any{"{" + f.assetID.String() + "}"}, 1},
 		{"the network's balances", `SELECT count(*), sum(confirmed_amount)::text FROM public.wallet_asset_balances
 			WHERE blockchain_id = ?`, []any{network}, 1},
+	}
+	// The shell's reads: the sidebar badges run on every page load, Latest on every Home refresh, the deposit toasts'
+	// read on each balance change in every tab. Array parameters go as one literal, as node-postgres sends them.
+	networks, codes := "{"+network.String()+"}", "{"+strings.Join(consoleStrings(t, "api/overview.ts", "TREASURY_FUNDS_CODES"), ",")+"}"
+	for _, read := range []struct {
+		name, file, constant string
+		args                 []any
+		rows                 int
+	}{
+		{"the Cases badge's nonce cases", "menuBadges.ts", "NONCE_CASES_SQL", nil, 1},
+		{"the Cases badge's open incidents", "menuBadges.ts", "OPEN_INCIDENTS_COUNT_SQL", nil, 1},
+		{"the Cases badge's open deposit gaps", "menuBadges.ts", "OPEN_DEPOSIT_GAPS_SQL", nil, 1},
+		{"the Payouts badge's failed payouts", "menuBadges.ts", "FAILED_PAYOUTS_SQL", nil, 1},
+		{"the Payouts badge's waiting queue", "api/overview.ts", "QUEUED_SQL", []any{codes}, -1},
+		{"the Networks badge", "menuBadges.ts", "NETWORKS_BEHIND_SQL", []any{false}, 1},
+		{"Home's latest networks", "api/overview.ts", "LATEST_NETWORKS_SQL", []any{false}, -1},
+		{"Home's latest payments", "api/overview.ts", "LATEST_PAYMENTS_SQL", []any{networks}, 6},
+		{"Home's latest payouts", "api/overview.ts", "LATEST_PAYOUTS_SQL", []any{networks}, -1},
+		{"the deposit toasts' arrivals", "api/receive.ts", "RECEIVE_ARRIVALS_SQL", nil, -1},
+	} {
+		reads = append(reads, consoleRead{read.name, gormPlaceholders(consoleSQL(t, read.file, read.constant)), read.args, read.rows})
 	}
 	console, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, f.db, testutil.PostgresAdminRole)), &gorm.Config{})
 	if err != nil {

@@ -1,9 +1,10 @@
 <template>
-  <details class="evidence group rounded-md border border-consoleLine bg-consoleSurface text-consoleText" :open="open">
-    <summary class="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-sm font-medium text-consoleTextDim hover:text-consoleText">
-      <span aria-hidden="true" class="inline-block text-xs group-open:rotate-90 motion-safe:transition-transform">▸</span>{{ title }}
+  <!-- The S Details strip: closed at first, one row that opens what lies behind it. -->
+  <details class="evidence s-card text-consoleText" :open="open">
+    <summary class="flex min-h-[56px] cursor-pointer list-none items-center gap-3 px-4 font-semibold hover:bg-consoleRaised">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="evidence-chevron flex-none text-consoleTextDim"><path d="M9.5 6l6 6-6 6" /></svg>{{ title }}
     </summary>
-    <div class="border-t border-consoleLine px-4 py-3 text-[13px]"><slot /></div>
+    <div class="border-t border-consoleLine px-4 py-3"><slot /></div>
   </details>
 </template>
 
@@ -13,4 +14,6 @@ withDefaults(defineProps<{ title?: string; open?: boolean }>(), { title: "Chain 
 
 <style scoped>
 .evidence summary::-webkit-details-marker { display: none; }
+.evidence[open] .evidence-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: no-preference) { .evidence-chevron { transition: transform 0.2s; } }
 </style>

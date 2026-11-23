@@ -1,7 +1,7 @@
 <template>
-  <main class="reconciliation-page" :aria-busy="loading">
+  <component :is="embedded ? 'section' : 'main'" class="reconciliation-page" :aria-busy="loading">
     <LiveUpdates :topics="['cases']" @change="refresh" />
-    <PageHeader title="Reconciliation" subtitle="Payouts whose on-chain outcome is not yet proven.">
+    <PageHeader v-if="!embedded" title="Reconciliation" subtitle="Payouts whose on-chain outcome is not yet proven.">
       <template #actions><button v-if="mayRead" type="button" :disabled="loading" @click="load">{{ loading ? 'Refreshing…' : 'Refresh' }}</button></template>
     </PageHeader>
 
@@ -74,10 +74,12 @@
       </div>
       <p v-if="sweepCases && sweepTotal > sweepCases.length" class="register-count">The oldest {{ sweepCases.length }} of {{ sweepTotal }}.</p>
     </section>
-  </main>
+  </component>
 </template>
 
 <script setup lang="ts">
+// Embedded in Cases, whose top bar names the page: no header, and not the page's main.
+defineProps<{ embedded?: boolean }>();
 import { computed, onMounted, ref } from 'vue';
 import { useCoreStore } from '@/stores/core';
 import { callAdminForthApi } from '@/utils';

@@ -46,6 +46,8 @@ export default (mode: DeploymentMode): AdminForthResourceInput => ({
         { value: "open", label: "Open" },
         { value: "credited", label: "Credited" },
         { value: "resolved", label: "Resolved" },
+        // A credit reversed because a chain effect posted the same movement (migration 158): closed.
+        { value: "superseded", label: "Closed" },
       ],
     },
     { name: "customer", label: "Customer", type: AdminForthDataTypes.STRING },

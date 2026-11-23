@@ -1,13 +1,26 @@
 <template>
-  <header class="mb-4 flex flex-wrap items-start justify-between gap-4 text-consoleText">
-    <div class="min-w-0">
-      <h1 class="text-[20px] font-semibold tracking-[-0.01em]">{{ title }}</h1>
-      <p v-if="subtitle" class="mt-1 text-sm text-consoleTextDim">{{ subtitle }}</p>
-    </div>
-    <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2 text-sm"><slot name="actions" /></div>
-  </header>
+  <!-- The name and the page's buttons belong in the top bar; until the bar is mounted they render here. Keyed by
+       ready: a Teleport resolves its target once, so one mounted before the bar must mount again to move there. -->
+  <Teleport :key="`title-${ready}`" defer :to="`#${TOP_TITLE_ID}`" :disabled="!ready">
+    <h1 class="console-title">{{ title }}</h1>
+  </Teleport>
+  <Teleport v-if="$slots.actions" :key="`actions-${ready}`" defer :to="`#${TOP_ACTIONS_ID}`" :disabled="!ready">
+    <div class="console-page-actions"><slot name="actions" /></div>
+  </Teleport>
+  <p v-if="subtitle" class="mb-4 text-sm text-consoleTextDim">{{ subtitle }}</p>
 </template>
 
 <script setup lang="ts">
+import { onBeforeUnmount, ref } from "vue";
+import { TOP_ACTIONS_ID, TOP_TITLE_ID, claimTitle, onTopBar, topBarReady } from "./topBar";
+
 defineProps<{ title: string; subtitle?: string }>();
+
+const ready = ref(topBarReady());
+const off = onTopBar(() => { ready.value = topBarReady(); });
+const release = claimTitle();
+onBeforeUnmount(() => {
+  off();
+  release();
+});
 </script>

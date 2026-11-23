@@ -3,9 +3,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { formatConsoleDateTime } from "./consoleDate.js";
-import { homeBalanceRows, networksDelayed, waited, type TreasuryRow } from "./homeBalances.js";
+import {
+  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, networksDelayed, treasurySeries, usdText, waited,
+  type AttentionPayout, type Checkpoint, type LatestItem, type TreasuryRow,
+} from "./homeBalances.js";
 import type { Rate } from "./rates.js";
 import type { TreasuryAsset, TreasuryNetwork } from "./treasuryCount.js";
+import type { Shortfall } from "./treasuryReceive.js";
 
 const NOW = Date.parse("2026-09-22T12:00:00Z");
 const NET = "net";
@@ -82,8 +86,21 @@ test("staked money is shown apart: never in the on-chain figure, its USD or the 
   assert.equal(row.gap, null);
   assert.deepEqual(row.staked, { text: "1,000 TRX staked", title: "1000 TRX staked at the treasury: not spendable, and not in On chain" });
   assert.equal(homeBalanceRows([network([asset()])], named, [], [], NOW)[0].staked, null);
+  // Home's network strip shows it as its own line, with the long form as its title.
+  const [card] = networkCards([row], [], null);
+  assert.deepEqual(card.notes, [{ text: "1,000 TRX staked", tone: "neutral", title: row.staked!.title }]);
+  assert.deepEqual(card.holds, ["5.5 TRX"]);
   const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
-  assert.match(page, /<div v-if="row\.staked" :title="row\.staked\.title" [^>]*>\{\{ row\.staked\.text \}\}<\/div>/);
+  assert.match(page, /<p v-for="note in card\.notes" [^>]*:title="note\.title">\{\{ note\.text \}\}<\/p>/);
+});
+
+test("Home re-reads Latest only when payments or payouts move, never on a scanner's tick", () => {
+  // At airdrop scale one Latest read of payments takes seconds (console_views_scale_test.go), and sync fires every 5 s.
+  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
+  assert.match(page, /<LiveUpdates :topics="\['balances', 'payouts', 'sync'\]" @change="refresh" \/>/);
+  assert.match(page, /<LiveUpdates :topics="\['transactions', 'payouts'\]" @change="refreshLatest" \/>/);
+  const money = page.slice(page.indexOf("async function refresh()"), page.indexOf("async function refreshLatest()"));
+  assert.ok(money.length > 0 && !money.includes("overview/latest"), "the money refresh still reads Latest");
 });
 
 test("a custody whose deposit history is still being read is flagged partial", () => {
@@ -96,10 +113,113 @@ test("a custody whose deposit history is still being read is flagged partial", (
 test("the round-2 marker is gone: Home shows the gap line instead", () => {
   const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
   assert.doesNotMatch(page, /uncounted|Top-ups sent straight/);
-  assert.match(page, /row\.gap\.text/);
-  assert.match(page, /<td class="px-4 py-2 text-right"><Amount :value="row\.ready" \/><\/td>/, "ready to pay out is the payable, as read");
+  const [card] = networkCards(homeBalanceRows([network([asset({ asset_id: "btc", symbol: "BTC", gap: "0.001", gap_state: "countable" })])], named, [], [], NOW), [], null);
+  assert.deepEqual(card.notes, [{ text: "0.001 BTC not counted", tone: "warning", title: "0.001 BTC" }]);
+  // Ready to pay out is the payable, as read, valued at the asset's price: never the ledger or the chain.
+  assert.equal(homeHero(homeBalanceRows([network([asset()])], named, [], [rate()], NOW)).ready, "≈ $6,400");
   assert.match(page, /read\("\/admin\/api\/treasury"\)/);
   assert.doesNotMatch(page, /overview\/ledger/, "Home reads the ledger through the treasury read now");
+});
+
+test("the hero sums custody, ready and customer addresses in dollars; an unpriced asset stays out and is named", () => {
+  const rows = homeBalanceRows([network([
+    asset(),
+    asset({ asset_id: "xrp", symbol: "XRP", payable: "10", custody: { ...asset().custody!, amount: "984.4", deposits: "0" } }),
+  ])], named, [], [rate()], NOW);
+  assert.deepEqual(homeHero(rows), { total: "≈ $11,000", ready: "≈ $6,400", deposits: "≈ $1,000", unpriced: ["XRP"] });
+  assert.deepEqual(homeHero([]), { total: "—", ready: "—", deposits: "—", unpriced: [] });
+  // Money held with no price has unknown dollars, never "≈ $0"; nothing held is zero.
+  const unpriced = homeBalanceRows([network([asset({ payable: "0" })])], named, [], [], NOW);
+  assert.deepEqual(homeHero(unpriced), { total: "—", ready: "≈ $0", deposits: "—", unpriced: ["ETH"] });
+  assert.equal(usdText("17850.99"), "≈ $17,850", "whole dollars, never rounded up");
+  assert.equal(usdText("0.4"), "< $1");
+  assert.equal(usdText("0"), "≈ $0");
+  assert.equal(usdText(null), "—");
+});
+
+test("a network's word is only for the exception: halted, short, or a scanner off the head; healthy is a grey check", () => {
+  const rows = homeBalanceRows([network([asset()])], named, [], [rate()], NOW);
+  const ok = { blockchain_id: NET, last_successful_scan_at: "2026-09-22T11:59:00Z", scanner_lag: "0", scanner_stale: false, halted_at: null, failing: false };
+  const short = [{ network_id: NET, asset_id: "eth", symbol: "ETH", queued: "4", queued_count: 1, payable: "3.2", shortfall: "0.8" }];
+  const word = (point: Checkpoint | undefined, shortfalls: typeof short | null) => {
+    const [card] = networkCards(rows, point ? [point] : [], shortfalls);
+    return [card.word, card.tone];
+  };
+  assert.deepEqual(word(ok, null), ["", "ok"]);
+  assert.deepEqual(word(ok, short), ["Short", "warn"]);
+  assert.deepEqual(word({ ...ok, halted_at: "2026-09-22T10:00:00Z" }, short), ["Halted", "bad"]);
+  assert.deepEqual(word({ ...ok, scanner_stale: true }, null), ["Stalled", "warn"]);
+  assert.deepEqual(word(undefined, null), ["Stalled", "warn"], "a network no scanner reported is not called healthy");
+  const [card] = networkCards(rows, [ok], null);
+  assert.equal(card.name, "Ethereum Sepolia");
+  assert.equal(card.value, "≈ $11,000");
+  // In the order of the names people read, not of the chain's stored name ("Binance Smart Chain" shows as BSC).
+  const both = homeBalanceRows([network([asset()], { network_id: "bsc" }), network([asset({ asset_id: "btc", symbol: "BTC" })], { network_id: "btcnet" })],
+    [{ blockchain_id: "bsc", chain_name: "Binance Smart Chain", network: "TESTNET", chain_asset_id: "eth", coin_code: "bnb" },
+      { blockchain_id: "btcnet", chain_name: "Bitcoin", network: "SIGNET", chain_asset_id: "btc", coin_code: "btc" }], [], [], NOW);
+  assert.deepEqual(networkCards(both, [], null).map((entry) => entry.name), ["Bitcoin Signet", "BSC Testnet"]);
+});
+
+test("a shortfall is one line with Top up for the key holder, and the words to ask otherwise", () => {
+  const short: Shortfall = { network_id: NET, asset_id: "btc", symbol: "BTC", queued: "0.0085", queued_count: 1, payable: "0.0081", shortfall: "0.0004" };
+  const waiting: AttentionPayout = { id: "w1", blockchain_id: NET, chain_asset_id: "btc", status: "queued", amount: "0.0085", chain_name: "Bitcoin", network: "SIGNET" };
+  const failed: AttentionPayout = { ...waiting, id: "w2", chain_asset_id: "eth", status: "failed", amount: "0.4" };
+  const build = (canTopUp: boolean, shortfalls: Shortfall[] | null) => attentionLines({
+    shortfalls, canTopUp, payouts: [waiting, failed], coinOf: (id) => (id === "btc" ? "coin-btc" : undefined),
+    symbolOf: (id) => id.toUpperCase(), payoutHref: (id) => `/p/${id}`, payoutsHref: "/p",
+  });
+  const [line, other] = build(true, [short]);
+  assert.deepEqual(line, { key: "short:btc", what: "Bitcoin payout waiting", short: "0.0004 BTC short", detail: "", href: "/p/w1",
+    tone: "warn", topUp: `/receive?coin=coin-btc&network=${NET}`, ask: false });
+  assert.deepEqual([other.what, other.detail, other.href, other.tone], ["Payout failed", "0.4 ETH", "/p/w2", "bad"]);
+  const [asked] = build(false, [short]);
+  assert.equal(asked.topUp, null);
+  assert.equal(asked.ask, true);
+  // Without the shortfall (no balances key) the waiting payout is still a line, with no amount short.
+  assert.deepEqual(build(true, null).map((entry) => entry.what), ["Payout waiting", "Payout failed"]);
+  assert.equal(build(true, [{ ...short, queued_count: 3 }])[0].what, "3 Bitcoin payouts waiting");
+  assert.equal(build(true, [{ ...short, queued_count: 3 }])[0].href, "/p", "several payouts lead to the list");
+});
+
+test("a payout line's unit comes from the asset catalog when the balances could not be read", () => {
+  const rows = homeBalanceRows([network([asset()])], named, [], [], NOW);
+  const catalog = [{ id: "eth", symbol: "ETH" }, { id: "usdc", symbol: "USDC" }];
+  assert.equal(assetSymbol("eth", rows, []), "ETH");
+  assert.equal(assetSymbol("usdc", rows, catalog), "USDC");
+  assert.equal(assetSymbol("usdc", [], catalog), "USDC");
+  assert.equal(assetSymbol("btc", [], catalog), "");
+});
+
+test("Latest is newest first, six at most, money in signed + and out −, with the S words", () => {
+  const item = (id: string, at: string, extra: Partial<LatestItem> = {}): LatestItem => ({
+    id, network_id: NET, chain_name: "Tron", network: "NILE", symbol: "USDT", amount: "120", state: "confirming", at, ...extra,
+  });
+  const rows = latestRows([
+    { kind: "payment", item: item("p1", "2026-09-22T11:59:00Z") },
+    { kind: "payout", item: item("w1", "2026-09-22T10:00:00Z", { chain_name: "Bitcoin", network: "SIGNET", symbol: "BTC", amount: "0.0085", state: "queued", waiting_for_funds: true }) },
+    { kind: "payout", item: item("w2", "2026-09-22T09:00:00Z", { state: "confirmed" }) },
+    { kind: "sweep", item: item("s1", "2026-09-22T08:00:00Z", { amount: null, symbol: null, state: "completed", title: "Ethereum Sepolia" }) },
+    ...["a", "b", "c"].map((id) => ({ kind: "payment" as const, item: item(id, "2026-09-21T00:00:00Z", { state: "reverted" }) })),
+  ], NOW);
+  assert.equal(rows.length, 6);
+  assert.deepEqual(rows.slice(0, 4).map((row) => [row.type, row.network, row.word, row.tone, row.amount, row.ago]), [
+    ["Payment", "Tron Nile", "Confirming", "ok", "+120 USDT", "1 min ago"],
+    ["Payout", "Bitcoin Signet", "Waiting for funds", "warn", "−0.0085 BTC", "2 h ago"],
+    ["Payout", "Tron Nile", "Confirmed", "good", "−120 USDT", "3 h ago"],
+    ["Sweep", "Ethereum Sepolia", "Confirmed", "good", "", "4 h ago"],
+  ]);
+  assert.equal(rows[4].word, "Reverted");
+});
+
+test("the treasury's month leaves out an unprovable network and an unpriced asset, and names both", () => {
+  const rows = homeBalanceRows([network([asset(), asset({ asset_id: "xrp", symbol: "XRP" })]), network([asset({ asset_id: "btc", symbol: "BTC" })], { network_id: "btcnet" })],
+    [...named, { blockchain_id: "btcnet", chain_name: "Bitcoin", network: "SIGNET", chain_asset_id: "btc", coin_code: "btc" }], [], [rate()], NOW);
+  const series = treasurySeries([
+    { network_id: NET, asset_id: "eth", provable: true, amounts: ["1", "2"] },
+    { network_id: NET, asset_id: "xrp", provable: true, amounts: ["0", "5"] },
+    { network_id: "btcnet", asset_id: "btc", provable: false, amounts: null },
+  ], rows);
+  assert.deepEqual(series, { values: [2000, 4000], without: ["XRP", "Bitcoin Signet"] });
 });
 
 test("arriving is exact, unknown when unread, and an asset only arriving still gets a row", () => {

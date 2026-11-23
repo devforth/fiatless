@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
-  TESTNET_PRICES,
+  PLATE,
   deploymentModeLabel,
   resolveDeploymentMode,
   runtimeModeMeta,
@@ -15,11 +15,24 @@ const source = (file: string) => readFileSync(new URL(file, import.meta.url), "u
 
 test("testnet and an unreadable mode carry the plate; exactly mainnet carries none", () => {
   for (const meta of [{ mode: "testnet" }, { mode: " Testnet " }, {}, undefined, null, { mode: 1 }, { mode: "main" }]) {
-    assert.equal(testnetPlate(meta as never), "Testnet · not real money", JSON.stringify(meta));
+    assert.equal(testnetPlate(meta as never), "Testnet · test coins, not real money", JSON.stringify(meta));
   }
   for (const meta of [{ mode: "mainnet" }, { mode: " MAINNET " }]) assert.equal(testnetPlate(meta), "");
-  assert.match(TESTNET_PRICES, /not real money/);
-  assert.match(TESTNET_PRICES, /mainnet prices/);
+  assert.deepEqual(PLATE, { mode: "Testnet", note: "test coins, not real money" });
+});
+
+test("the plate is the S plate: a note named Environment with its words; mainnet keeps its pill and the seeds pill", () => {
+  const badge = source("./ModeBadge.vue");
+  assert.match(badge, /<div v-if="plate" class="console-plate" role="note" aria-label="Environment">\s*<strong>\{\{ PLATE\.mode \}\}<\/strong><span aria-hidden="true">·<\/span><span>\{\{ PLATE\.note \}\}<\/span>/);
+  assert.match(badge, /v-if="mainnet"[^>]*>\{\{ deploymentModeLabel\('mainnet'\) \}\}<\/span>/);
+  assert.match(badge, /const mainnet = computed\(\(\) => resolveDeploymentMode\(props\.meta\) === "mainnet"\);/);
+  assert.match(badge, /v-if="custody"[\s\S]*>Seeds on server<\/span>/);
+  // The plate is fixed above everything; the shell moves down only while it is on the page.
+  const css = source("./console.css");
+  assert.match(css, /html\.dark:has\(\.console-plate\) \{ --console-plate: 32px; \}/);
+  for (const part of ["#af-header-nav", ".sidebar-container", ".af-content-wrapper"]) {
+    assert.match(css, new RegExp(`html\\.dark ${part.replace(".", "\\.")}[^{]*\\{[^}]*var\\(--console-plate\\)`), part);
+  }
 });
 
 test("the header plate is on every page with the console's chrome, from the mode the server sends at run time", async () => {
@@ -40,8 +53,7 @@ test("the header plate is on every page with the console's chrome, from the mode
 
   const badgeSource = source("./ModeBadge.vue");
   assert.match(badgeSource, /const plate = computed\(\(\) => testnetPlate\(props\.meta\)\);/);
-  assert.match(badgeSource, /<template v-if="plate">\{\{ plate \}\}<\/template>/);
-  assert.match(badgeSource, /:title="plate \? TESTNET_PRICES : undefined"/);
+  assert.match(badgeSource, /<div v-if="plate" class="console-plate"/);
   assert.doesNotMatch(badgeSource, /route\.meta|import\.meta\.env/);
 });
 

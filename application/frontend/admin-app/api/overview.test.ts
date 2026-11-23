@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ATTENTION_SQL, QUEUED_SQL, TREASURY_FUNDS_CODES, initOverviewApi } from "./overview.js";
+import {
+  ARRIVING_SQL,
+  ATTENTION_SQL,
+  LATEST_LIMIT,
+  LATEST_NETWORKS_SQL,
+  LATEST_PAYMENTS_SQL,
+  LATEST_PAYOUTS_SQL,
+  QUEUED_SQL,
+  TREASURY_FUNDS_CODES,
+  initOverviewApi,
+} from "./overview.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { ASK_TO_TOP_UP, TOP_UP, shortfallLine } from "../custom/treasuryReceive.js";
 import { PAYOUT_WAITING_CODES, withdrawalView } from "../custom/withdrawalState.js";
@@ -96,22 +106,24 @@ test("the treasury keeps exact money and unresolved wallets, and never sends an 
   assert.ok(h.queried.some((sql) => /last_error IS NOT NULL AS failing/.test(sql)));
 });
 
-test("arriving sums unconfirmed customer payments exactly, and its failure leaves balances readable", async () => {
-  const sum = { blockchain_id: "n", chain_asset_id: "a", symbol: "ETH", amount: "1.000000000000000001" };
-  const h = harness(async (sql) => ({ rows: sql.includes("customer_payments") ? [sum] : [] }));
+test("the treasury read no longer sums what is arriving, and a failed reserve read leaves balances readable", async () => {
+  // No page shows arriving since S-Home (seconds of customer_payments at airdrop scale, console_views_scale_test.go);
+  // the assistant's home tool reads ARRIVING_SQL itself, which still sums unconfirmed payments exactly.
+  const h = harness(async () => ({ rows: [] }));
   const reply = await h.get("treasury", ["custom:balances.read"]);
-  assert.deepEqual(reply.body.arriving, [sum]);
-  const arriving = h.queried.find((sql) => sql.includes("FROM public.customer_payments"))!;
-  assert.match(arriving, /sum\(amount\)::text/);
-  assert.match(arriving, /state IN \('detected', 'confirming'\)/);
+  assert.equal(reply.status, 200);
+  assert.equal("arriving" in reply.body, false);
+  assert.ok(!h.queried.some((sql) => sql.includes("customer_payments")), "the treasury read still sums arriving payments");
+  assert.match(ARRIVING_SQL, /sum\(amount\)::text/);
+  assert.match(ARRIVING_SQL, /state IN \('detected', 'confirming'\)/);
 
   const broken = harness(async (sql) => {
-    if (sql.includes("customer_payments")) throw new Error("private column detail");
+    if (sql.includes("xrpl_account_reserves")) throw new Error("private column detail");
     return { rows: [] };
   });
   const partial = await quietly(() => broken.get("treasury", ["custom:balances.read"]));
   assert.equal(partial.status, 200);
-  assert.equal(partial.body.arriving, null);
+  assert.equal(partial.body.reserves, null);
   assert.deepEqual(partial.body.treasuries, []);
 });
 
@@ -214,6 +226,8 @@ test("a short treasury names the exact shortfall per network and asset, and who 
   assert.deepEqual(h.params.get(QUEUED_SQL), [TREASURY_FUNDS_CODES]);
   assert.deepEqual(h.fetched.map((url) => new URL(url).pathname), ["/api/v1/admin/treasury"]);
   assert.match(ATTENTION_SQL, /failure_code, last_error, tx_hash/);
+  // Receive names the one waiting payout by its reference.
+  assert.match(ATTENTION_SQL, /amount::text AS amount, external_id,/);
 
   const holder = await harness(queue, overview).get("attention", ["withdrawals:list", "custom:balances.read", "custom:treasury.receive"]);
   assert.equal(holder.body.can_top_up, true);
@@ -259,8 +273,53 @@ test("the shortfall sentence offers Top up to a holder of the key and names who 
   const item = { network_id: NETWORK, asset_id: SHORT, symbol: "ETH", queued: "10", queued_count: 1, payable: "4", shortfall: "6" };
   assert.deepEqual(shortfallLine(item, true), { text: "Treasury short by 6 ETH.", action: TOP_UP });
   assert.deepEqual(shortfallLine(item, false), { text: "Treasury short by 6 ETH.", action: ASK_TO_TOP_UP });
-  assert.equal(ASK_TO_TOP_UP, "Ask someone who can top up the treasury.");
+  assert.equal(ASK_TO_TOP_UP, "Ask an admin to top up");
   // Several payouts each pay a fee beyond the one payable already holds back.
   assert.equal(shortfallLine({ ...item, queued_count: 3, shortfall: "6.123456789" }, true).text,
     "Treasury short by 6.12345678… ETH plus fees.");
+});
+
+test("Latest answers each kind to its own list key, newest six, on this mode's networks, with no address", async () => {
+  const net = "11111111-1111-4111-8111-111111111111";
+  const answer = async (sql: string) => {
+    if (sql === LATEST_NETWORKS_SQL) return { rows: [{ id: net, chain_name: "Bitcoin", network: "SIGNET" }] };
+    if (sql === LATEST_PAYMENTS_SQL) {
+      return { rows: Array.from({ length: 8 }, (_, k) => ({ id: `p${k}`, blockchain_id: net, symbol: "BTC", amount: "0.0012",
+        state: "confirming", at: "2026-11-21T12:00:00Z", sender_address: "tb1qleak" })) };
+    }
+    if (sql === LATEST_PAYOUTS_SQL) {
+      return { rows: [
+        { id: "w1", blockchain_id: net, chain_asset_id: "a1", status: "queued", amount: "0.0085", last_error: "treasury_funds_insufficient", at: "x" },
+        { id: "w2", blockchain_id: net, chain_asset_id: "a1", status: "queued", amount: "1", last_error: "node_not_ready", at: "x" },
+        { id: "w3", blockchain_id: net, chain_asset_id: "a1", status: "signing", amount: "1", last_error: "treasury_funds_insufficient", at: "x" },
+      ] };
+    }
+    return { rows: [{ id: "a1", symbol: "BTC" }] };
+  };
+  const h = harness(answer);
+  for (const [route, key] of [["latest/payments", "payments:list"], ["latest/payouts", "withdrawals:list"]]) {
+    const refused = await h.get(route, ["custom:balances.read", "payments:show", "withdrawals:show"]);
+    assert.equal(refused.status, 403, route);
+    assert.deepEqual(refused.body, { error: `Your role does not hold ${key}` });
+  }
+  assert.deepEqual(h.queried, [], "a refused caller reached the database");
+
+  const payments = await h.get("latest/payments", ["payments:list"]);
+  assert.equal(payments.status, 200);
+  assert.equal(payments.headers["Cache-Control"], "no-store");
+  assert.equal(payments.body.payments.length, LATEST_LIMIT);
+  assert.deepEqual(Object.keys(payments.body.payments[0]).sort(),
+    ["amount", "at", "chain_name", "id", "network", "network_id", "state", "symbol", "waiting_for_funds"]);
+  assert.doesNotMatch(JSON.stringify(payments.body), /tb1qleak/);
+  assert.deepEqual(h.params.get(LATEST_NETWORKS_SQL), [false], "a testnet console reads testnet's networks");
+  assert.deepEqual(h.params.get(LATEST_PAYMENTS_SQL), [[net]]);
+
+  const payouts = await h.get("latest/payouts", ["withdrawals:list"]);
+  assert.deepEqual(payouts.body.payouts.map((row: Row) => [row.id, row.symbol, row.waiting_for_funds]),
+    [["w1", "BTC", true], ["w2", "BTC", false], ["w3", "BTC", false]]);
+  for (const sql of [LATEST_PAYMENTS_SQL, LATEST_PAYOUTS_SQL]) {
+    const select = sql.slice(0, sql.indexOf("FROM"));
+    assert.doesNotMatch(select, /address|hash|destination|sender|recipient|memo|tag/);
+    assert.match(sql, /LIMIT 6/);
+  }
 });

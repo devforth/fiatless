@@ -1,49 +1,100 @@
 <template>
-  <LiveUpdates :topics="['cases']" @change="adminforth.menu.refreshMenuBadges()" />
+  <LiveUpdates :topics="['cases', 'payouts', 'balances']" @change="badgesChanged" />
+  <DepositToasts v-if="mayReadBalances" />
   <a class="console-skip-link" href="#console-content" @click.prevent="focusContent">Skip to page content</a>
-  <nav ref="crumbs" class="console-header-crumbs" aria-label="Page location">
-    <template v-if="route.path !== '/overview'">
-      <RouterLink to="/overview" class="home">Home</RouterLink>
-      <span aria-hidden="true" class="home">/</span>
-    </template>
-    <RouterLink v-if="resourceId && isDetail" :to="`/resource/${resourceId}`">{{ title }}</RouterLink>
-    <span v-else class="current" aria-current="page">{{ title }}</span>
-    <template v-if="isDetail">
-      <span aria-hidden="true">/</span>
-      <span class="current" aria-current="page">{{ route.path.includes('/create') ? 'Create' : route.path.includes('/edit/') ? 'Edit' : 'Details' }}</span>
-    </template>
-  </nav>
+  <div class="console-top-title">
+    <nav v-if="heading.parent" class="console-crumb" aria-label="Breadcrumb">
+      <RouterLink :to="heading.parent.to">{{ heading.parent.label }}</RouterLink>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
+    </nav>
+    <!-- A page that names itself teleports its h1 here (PageHeader, RecordHeading); until then the route's name is it. -->
+    <div :id="TOP_TITLE_ID" class="console-top-heading"><h1 v-if="!claimed">{{ heading.title }}</h1></div>
+  </div>
+  <div :id="TOP_ACTIONS_ID" class="console-top-actions"></div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useCoreStore } from '@/stores/core';
 import adminforth from '@/adminforth';
 import LiveUpdates from './LiveUpdates.vue';
+import DepositToasts from './DepositToasts.vue';
+import { can } from './can';
+import { CONSOLE_BASE_URL } from './consoleUrl';
+import {
+  TOP_ACTIONS_ID, TOP_TITLE_ID, badgeRefreshDelay, currentEntry, onTopBar, routeHeading, setTopBarReady, titleClaimed,
+} from './topBar';
 
 const route = useRoute();
+const router = useRouter();
 const core = useCoreStore();
-const resourceId = computed(() => route.path.startsWith('/resource/') ? route.path.split('/')[2] : '');
-const isDetail = computed(() => resourceId.value && route.path.split('/').length > 3);
-const title = computed(() => resourceId.value
-  ? (String(route.name || '').startsWith('/resource/') ? String(route.meta.title) : core.resourceById[resourceId.value]?.label) || resourceId.value
-  : route.path === '/overview' ? 'Home' : route.path === '/rates' ? 'Prices' : String(route.meta.title || 'Console'));
 
-// The crumbs end where the header's controls begin; badges, the assistant's button and its docked panel move that edge.
-const crumbs = ref<HTMLElement>();
-let fit: ResizeObserver | undefined;
+const listTitle = (resourceId: string) => {
+  const list = router.resolve({ path: `/resource/${resourceId}` });
+  const custom = typeof list.name === 'string' && list.name.startsWith('/resource/') ? String(list.meta.title ?? '') : '';
+  return custom || core.resourceById[resourceId]?.label || resourceId;
+};
+const heading = computed(() => routeHeading(route, listTitle));
+// Deposit toasts only for a viewer who may read balances; no key means no read.
+const mayReadBalances = computed(() => can(core.adminUser, "custom:balances.read"));
+
+const claimed = ref(titleClaimed());
+const offTopBar = onTopBar(() => { claimed.value = titleClaimed(); });
+
+// AdminForth marks no menu entry on a record page and none with aria-current: mark the one this route belongs to.
+function markCurrent() {
+  const target = currentEntry(route.path);
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('#logo-lightSidebar a.af-menu-link')) {
+    const path = new URL(link.href, location.href).pathname.slice(CONSOLE_BASE_URL.length) || '/';
+    if (target && path === target.path) link.setAttribute('aria-current', target.current);
+    else link.removeAttribute('aria-current');
+  }
+}
+// The menu renders after its fetch and re-renders on a refresh: watch the shell for it, then the menu itself.
+let menuWatch: MutationObserver | undefined;
+let shellWatch: MutationObserver | undefined;
+let watched: HTMLElement | null = null;
+function watchMenu() {
+  const sidebar = document.getElementById('logo-lightSidebar');
+  if (sidebar && sidebar !== watched) {
+    menuWatch?.disconnect();
+    menuWatch = new MutationObserver(markCurrent);
+    menuWatch.observe(sidebar, { childList: true, subtree: true });
+    watched = sidebar;
+  }
+  markCurrent();
+}
+watch(() => route.path, () => nextTick(markCurrent));
+
+// Badges move with cases, payouts and balances, at most once per 30 s.
+let lastRefresh = 0;
+let pending: ReturnType<typeof setTimeout> | null = null;
+function badgesChanged() {
+  if (pending) return;
+  pending = setTimeout(() => {
+    pending = null;
+    lastRefresh = Date.now();
+    void adminforth.menu.refreshMenuBadges();
+  }, badgeRefreshDelay(lastRefresh, Date.now()));
+}
+
 onMounted(() => {
-  const nav = crumbs.value!;
-  const controls = nav.parentElement!;
-  fit = new ResizeObserver(() => {
-    const edge = (nav.offsetParent ?? document.documentElement).getBoundingClientRect().right;
-    nav.style.right = `${Math.max(0, edge - controls.getBoundingClientRect().left + 12)}px`;
-  });
-  fit.observe(controls);
-  fit.observe(controls.parentElement!);
+  setTopBarReady(true);
+  const shell = document.getElementById('app')?.firstElementChild;
+  if (shell) {
+    shellWatch = new MutationObserver(watchMenu);
+    shellWatch.observe(shell, { childList: true });
+  }
+  watchMenu();
 });
-onBeforeUnmount(() => fit?.disconnect());
+onBeforeUnmount(() => {
+  setTopBarReady(false);
+  offTopBar();
+  menuWatch?.disconnect();
+  shellWatch?.disconnect();
+  if (pending) clearTimeout(pending);
+});
 
 function focusContent() {
   const content = document.querySelector<HTMLElement>('.af-content-wrapper');
@@ -54,22 +105,3 @@ function focusContent() {
   }
 }
 </script>
-
-<style>
-/* Until the script measures the controls, the right edge clears the usual mode badge, assistant button and account menu. */
-.console-header-crumbs { position: absolute; left: 264px; right: 280px; display: flex; align-items: center; gap: 12px; min-width: 0; overflow-x: clip; font-size: 12px; color: #85909C; white-space: nowrap; }
-.console-header-crumbs .current { color: #E9EEF4; overflow: hidden; text-overflow: ellipsis; }
-.console-header-crumbs a:hover { color: #6BA6FF; }
-/* Only the links take clicks: the box's empty right part can lie over the header controls. */
-.console-header-crumbs { pointer-events: none; }
-.console-header-crumbs a { pointer-events: auto; }
-html:has(.sidebar-collapsed) .console-header-crumbs { left: 96px; }
-.console-skip-link { position: fixed; left: 16px; top: -100px; z-index: 100; padding: 10px 16px; border-radius: 4px; background: #6BA6FF; color: #0B1015; }
-.console-skip-link:focus { top: 8px; }
-@media (max-width: 639px) {
-  .console-header-crumbs, html:has(.sidebar-collapsed) .console-header-crumbs { left: 56px; right: 232px; gap: 8px; }
-  .console-header-crumbs .home { display: none; }
-  /* The assistant's opener keeps its icon and, for a screen reader, its name. */
-  #af-header-nav button.afcl-button[aria-expanded]:has(> svg) { font-size: 0; gap: 0; padding-inline: 9px; }
-}
-</style>

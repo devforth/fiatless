@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   DOORS,
+  DOOR_GATED_PAGES,
   RESOURCE_ACTIONS,
   SENSITIVE_FIELDS,
   SERVER_ONLY_FIELDS,
@@ -202,20 +203,54 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.equal(SEEDED_OPERATOR.length, 74, "an operator grant was added or removed without a decision");
 });
 
-test("a merchant sees the Merchant section and nothing else", async () => {
+async function menuFor(permissions: string[]): Promise<string[]> {
   const config = (await liveConfig()) as unknown as {
     menu: { type?: string; label?: string; visible?: (user: unknown) => boolean }[];
   };
-  const merchant = session(SEEDED_MERCHANT);
-  let heading = "";
-  const seen: string[] = [];
-  for (const item of config.menu) {
-    if (item.type === "heading") heading = String(item.label);
-    if (item.visible?.(merchant)) seen.push(`${heading}/${item.label}`);
+  const viewer = session(permissions);
+  return config.menu.filter((item) => item.visible?.(viewer)).map((item) => String(item.label));
+}
+
+test("a merchant sees the Merchant section and nothing else", async () => {
+  assert.deepEqual(await menuFor(SEEDED_MERCHANT), ["Merchant", "Home", "Receive", "Payments", "Payouts", "Customers"]);
+});
+
+test("the menu per seeded role: an observer has no Receive, only security_admin has Users and Roles", async () => {
+  const all = ["Merchant", "Home", "Receive", "Payments", "Payouts", "Customers", "Blockchain", "Networks", "Transactions",
+    "Assets", "Cases", "System", "Audit log", "Prices", "Users", "Roles"];
+  assert.deepEqual(await menuFor([WILDCARD]), all);
+  assert.deepEqual(await menuFor(SEEDED_OPERATOR), all.filter((label) => !["Users", "Roles"].includes(label)));
+  assert.deepEqual(await menuFor(SEEDED_OBSERVER), all.filter((label) => !["Receive", "Users", "Roles"].includes(label)));
+});
+
+test("a door-gated page shows by any one of its route keys and grants no page key", async () => {
+  const menu = withMenuVisibility([
+    { type: "heading", label: "Blockchain" },
+    { label: "Cases", path: "/cases" },
+    { label: "Receive", path: "/receive" },
+  ]) as { visible?: (user: unknown) => boolean }[];
+  const visible = (keys: string[]) => menu.map((item) => item.visible?.(session(keys)));
+  for (const key of ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"]) {
+    assert.deepEqual(visible([key]), [true, true, false], key);
   }
-  assert.deepEqual(seen, [
-    "MERCHANT/MERCHANT", "MERCHANT/Home", "MERCHANT/Payments", "MERCHANT/Payouts", "MERCHANT/Customers",
-  ]);
+  assert.deepEqual(visible(["custom:treasury.receive"]), [true, false, true]);
+  assert.deepEqual(visible(["page:/cases", "page:/receive", "withdrawals:list", "custom:balances.read"]), [false, false, false]);
+  const keys = catalogKeys(catalogInputFromConfig(await liveConfig()));
+  assert.ok(!keys.has("page:/cases") && !keys.has("page:/receive"), "a door-gated page added a grantable page key");
+});
+
+test("the permission matrix reads exactly as before the Cases and Receive pages", async () => {
+  const { CONSOLE_CATALOG_INPUT } = await import("./index.js");
+  const sections = Object.fromEntries(catalogOf(CONSOLE_CATALOG_INPUT).map((section) => [section.title, section.subjects.map((subject) => subject.id)]));
+  assert.deepEqual(sections, {
+    Merchant: ["payments", "withdrawals", "deposit_wallets"],
+    Blockchain: ["chains", "blockchains", "coins", "tokens", "chain_transactions", "confirmation_policy_heads", "wallets",
+      "wallet_transactions", "chain_sync_checkpoints", "outbound_reconciliation_cases", "outbound_canonical_reorg_cases", "deposit_gaps"],
+    System: ["admin_users", "admin_roles", "audit_events", "agent_sessions", "agent_turns"],
+    Pages: ["/overview", "/rates"],
+    Doors: DOORS.map((door) => door.door),
+    "Sensitive fields": SENSITIVE_FIELDS.map((field) => `${field.resourceId}.${field.column}`),
+  });
 });
 
 test("the seeded roles hold no key the console does not check", async () => {
@@ -355,7 +390,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 45, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 48, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -410,10 +445,12 @@ test("every menu entry in the live console resolves through a real key", async (
   for (const item of config.menu) {
     assert.equal(typeof item.visible, "function", `a menu entry has no visibility gate`);
     if (item.type === "heading") continue;
-    const key = item.resourceId ? resourceKey(item.resourceId, "list") : pageKey(item.path ?? "");
-    assert.ok(every.includes(key), `menu entry resolves ${key}, which is not in the catalog`);
-    assert.equal(item.visible?.(session([key])), true, key);
-    assert.equal(item.visible?.(session(every.filter((other) => other !== key))), false, key);
+    const keys = item.resourceId ? [resourceKey(item.resourceId, "list")] : DOOR_GATED_PAGES[item.path ?? ""] ?? [pageKey(item.path ?? "")];
+    for (const key of keys) {
+      assert.ok(every.includes(key), `menu entry resolves ${key}, which is not in the catalog`);
+      assert.equal(item.visible?.(session([key])), true, key);
+    }
+    assert.equal(item.visible?.(session(every.filter((other) => !keys.includes(other)))), false, keys.join());
     entries += 1;
   }
   assert.ok(entries >= 13, `only ${entries} menu entries were checked`);
@@ -1126,7 +1163,7 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 46, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 49, "a console route was added or removed without a permission decision");
 });
 
 test("every console API module is started, so no gated route is left unregistered", async () => {
