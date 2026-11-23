@@ -13,7 +13,7 @@
       <span class="s-muted absolute left-0 top-0" aria-hidden="true">In</span>
       <span class="s-muted absolute bottom-0 left-0" aria-hidden="true">Out</span>
     </div>
-    <p v-else class="s-helper mt-auto">{{ empty }}</p>
+    <p v-else class="s-helper s-foot">{{ empty }}</p>
     <p v-if="helper" class="s-helper mt-2">{{ helper }}</p>
   </figure>
 </template>

@@ -16,7 +16,7 @@
       </svg>
       <span class="s-chart-dot" :style="{ top: `${chart.dotTop}px` }" aria-hidden="true"></span>
     </div>
-    <p v-else class="s-helper mt-auto">{{ empty }}</p>
+    <p v-else class="s-helper s-foot">{{ empty }}</p>
     <p v-if="helper" class="s-helper mt-2">{{ helper }}</p>
   </figure>
 </template>
