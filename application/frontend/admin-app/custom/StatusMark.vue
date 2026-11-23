@@ -14,6 +14,8 @@ const ICONS = {
   warning: "M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5V12l3 2",
   cross: "M6 6l12 12M18 6 6 18",
+  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
+  idle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12h8",
 } as const;
 
 const props = withDefaults(defineProps<{

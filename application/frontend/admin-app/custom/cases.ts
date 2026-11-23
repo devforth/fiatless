@@ -67,7 +67,7 @@ export type CaseRow = {
   chain: string;
   word: string;
   tone: "good" | "warn" | "bad" | "ok";
-  icon: "check" | "warning" | "clock" | "cross";
+  icon: "check" | "warning" | "clock" | "cross" | "failed" | "idle";
   amount: string;
   at: string | null;
   closed: boolean;
@@ -82,8 +82,8 @@ const STATES = {
   needs: ["Needs you", "warn", "warning"],
   checking: ["Checking", "ok", "clock"],
   resolved: ["Resolved", "good", "check"],
-  failed: ["Failed", "ok", "cross"],
-  cancelled: ["Cancelled", "ok", "cross"],
+  failed: ["Failed", "ok", "failed"],
+  cancelled: ["Cancelled", "ok", "failed"],
   short: ["Short", "warn", "warning"],
   acknowledged: ["Acknowledged", "ok", "check"],
   more: ["Chain holds more", "warn", "warning"],
@@ -94,7 +94,7 @@ const STATES = {
   closed: ["Closed", "ok", "check"],
   undecided: ["Undecided", "warn", "warning"],
   accepted: ["Accepted", "good", "check"],
-  dismissed: ["Dismissed", "ok", "check"],
+  dismissed: ["Dismissed", "ok", "idle"],
 } as const satisfies Record<string, readonly [string, CaseRow["tone"], CaseRow["icon"]]>;
 type State = keyof typeof STATES;
 

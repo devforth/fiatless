@@ -84,10 +84,7 @@
               <div role="rowgroup">
                 <div v-for="network in other" :key="network.id" role="row" class="network-row network-line">
                   <span role="rowheader" class="network-name network-go"><ChainDot :chain="network.name" /><span class="truncate">{{ titleOf(network) }}</span></span>
-                  <span role="cell" class="network-status s-state s-ok flex items-center">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12h8" /></svg>
-                    <span>Not running</span>
-                  </span>
+                  <span role="cell" class="network-status flex items-center"><StatusMark icon="idle" word="Not running" /></span>
                   <span role="cell" class="s-num"><span class="network-label" aria-hidden="true">Confirmations</span>{{ confirmationsText(rules[network.id]) }}</span>
                   <span role="cell" class="s-muted"><span class="network-label" aria-hidden="true">Last scan</span>—</span>
                 </div>

@@ -73,7 +73,7 @@ test("a payout case still checking needs nobody; a closed one says how it ended"
   assert.deepEqual([checking.title, checking.amount], ["Payout 8d2f41c6", "—"]);
   assert.deepEqual([resolved.word, resolved.closed, resolved.action], ["Resolved", true, null]);
   assert.deepEqual(facts(resolved), { Outcome: "Confirmed on chain", Closed: "5 d ago", "Payout ID": "8d2f41…f214" });
-  assert.deepEqual([failed.word, failed.closed, failed.action], ["Failed", true, null]);
+  assert.deepEqual([failed.word, failed.icon, failed.closed, failed.action], ["Failed", "failed", true, null]);
 });
 
 test("a reorged payout that needs a person links its own runbook section", () => {
@@ -199,7 +199,7 @@ test("an undecided arrival: Decide for its key holder, What to do for anyone els
   assert.equal(facts(observed)["Asked for"], "—");
   const [dismissed] = arrivalRows({ arrivals: [{ ...arrival, status: "dismissed", reason: "Test transfer from the merchant", closed_at: "2026-11-14T12:04:00Z" }],
     viewer: ADMIN, now: NOW });
-  assert.deepEqual([dismissed.word, dismissed.closed, dismissed.action], ["Dismissed", true, null]);
+  assert.deepEqual([dismissed.word, dismissed.icon, dismissed.closed, dismissed.action], ["Dismissed", "idle", true, null]);
   assert.deepEqual(facts(dismissed), { Reason: "Test transfer from the merchant", By: "Withheld", Closed: "7 d ago" });
 });
 
