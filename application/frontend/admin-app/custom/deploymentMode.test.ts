@@ -57,6 +57,22 @@ test("the header plate is on every page with the console's chrome, from the mode
   assert.doesNotMatch(badgeSource, /route\.meta|import\.meta\.env/);
 });
 
+test("the sign-in page draws the plate on testnet only and keeps the Mainnet pill, with no art and no prompt sentence", () => {
+  const login = source("./LoginMode.vue");
+  const chrome = source("./SignInChrome.vue");
+  assert.match(login, /<SignInChrome :mode="mode" :target="modal" \/>/);
+  // The plate is ModeBadge's, word for word, and only where the mode is not exactly mainnet.
+  assert.match(chrome, /<div v-if="plate" class="console-plate" role="note" aria-label="Environment">\s*<strong>\{\{ PLATE\.mode \}\}<\/strong><span aria-hidden="true">·<\/span><span>\{\{ PLATE\.note \}\}<\/span>/);
+  assert.match(chrome, /const plate = computed\(\(\) => testnetPlate\(\{ mode: props\.mode \}\)\);/);
+  assert.match(chrome, /<span v-if="mode === 'mainnet'"[^>]*>\{\{ deploymentModeLabel\('mainnet'\) \}\}<\/span>/);
+  assert.doesNotMatch(login, /LoginArt|Where you were/);
+  // Forgot password? replaces loginPromptHTML's sentence, whose box stays hidden while index.ts still sets it.
+  assert.match(login, /form > div\[role="alert"\] \{ display: none; \}/);
+  assert.match(login, /aria-controls="fiatless-forgot-help"[\s\S]*>Forgot password\?<\/button>[\s\S]*>Ask an admin<\/span>/);
+  // The second step's pages get the same frame from the injection every page carries.
+  assert.match(source("./SessionEvidence.vue"), /<SignInCode v-if="CODE_STEP_PATHS\.includes\(route\.path\)" :mode="mode" \/>/);
+});
+
 test("the Prices page says testnet balances are valued at mainnet prices; the plate says the coins are not money", () => {
   const rates = source("./Rates.vue");
   assert.match(rates, /const testnet = computed\(\(\) => resolveDeploymentMode\(runtimeModeMeta\(core\.config\)\) !== "mainnet"\);/);

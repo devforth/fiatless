@@ -1,14 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ACTION_GROUPS, auditDay, auditFilters, auditSentence } from "./auditEvents.js";
+import {
+  ACTION_GROUPS, EXPORT_LIMIT, actionLabel, actionTone, auditCsv, auditFilters, auditSentence, changeRows, payloadAccess, subjectOf, whoOf,
+  type AuditFilters,
+} from "./auditEvents.js";
+
+const blank: AuditFilters = { find: "", who: "", what: "", when: "any", from: "", to: "" };
+const at = (filters: Partial<AuditFilters>, now = new Date("2026-11-21T12:04:00")) => auditFilters({ ...blank, ...filters }, now);
 
 test("audit filters search the full log, escape literal search and include the full final day", () => {
-  const filters = auditFilters({ find: "50%_", who: "automation", what: "payouts", from: "2026-09-14", to: "2026-09-16" });
+  const filters = at({ find: "50%_", who: "automation", what: "payouts", when: "custom", from: "2026-09-14", to: "2026-09-16" });
   assert.equal(filters[0].subFilters?.[0].value, "%50\\%\\_%");
   assert.equal(filters[1].operator, "or");
   assert.ok(filters[2].subFilters?.some(filter => filter.value === "admin_console.withdrawals.%"));
+  assert.equal(filters[3].value, new Date("2026-09-14T00:00:00").toISOString());
   assert.equal(filters[4].value, new Date("2026-09-17T00:00:00").toISOString());
   assert.equal(filters[4].operator, "lt");
+  assert.deepEqual(at({}), []);
+});
+
+test("the time presets start at today's midnight, or 7 and 30 days back, and only Custom reads the days", () => {
+  const now = new Date("2026-11-21T12:04:00");
+  assert.deepEqual(at({ when: "today" }, now), [{ field: "occurred_at", operator: "gte", value: new Date("2026-11-21T00:00:00").toISOString() }]);
+  assert.deepEqual(at({ when: "7" }, now), [{ field: "occurred_at", operator: "gte", value: new Date(now.getTime() - 7 * 864e5).toISOString() }]);
+  assert.deepEqual(at({ when: "30" }, now), [{ field: "occurred_at", operator: "gte", value: new Date(now.getTime() - 30 * 864e5).toISOString() }]);
+  // Days left behind by Custom do not filter another preset.
+  assert.deepEqual(at({ when: "any", from: "2026-09-14", to: "2026-09-16" }), []);
+  assert.deepEqual(at({ when: "custom", from: "nonsense" }), []);
 });
 
 // The connector's semantics for the filters auditFilters builds, over one row.
@@ -33,58 +51,149 @@ test("the console's own automatic rows are filed under Automation, and one row f
     { actor_type: "worker", actor_id: "confirmation-worker", person: false },
     { actor_type: "system", actor_id: "fiatless", person: false },
   ];
-  const [people] = auditFilters({ find: "", who: "people", what: "", from: "", to: "" });
-  const [automation] = auditFilters({ find: "", who: "automation", what: "", from: "", to: "" });
+  const [people] = at({ who: "people" });
+  const [automation] = at({ who: "automation" });
   for (const { person, ...row } of rows) {
     assert.equal(matches(people, row), person, `People and ${row.actor_id}`);
     assert.equal(matches(automation, row), !person, `Automation and ${row.actor_id}`);
   }
   assert.equal(auditSentence({ actor_type: "admin_user", actor_id: CODE_LIMIT_ACTOR, action: "admin_console.admin_users.edit" }),
-    "Automation requested an account change.");
+    "Automation changed a user.");
 });
 
 // SQL ILIKE: % is any run, _ any one character.
 const like = (pattern: string, value: string) =>
   new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/%/g, ".*").replace(/_/g, ".")}$`).test(value);
 
-test("every action a writer records falls in a filter group", () => {
+test("every action a writer records falls in exactly one filter group", () => {
   const written = [
-    "withdrawal.canonical_reorg_detected", "outbound_reconciliation_case.confirmed", "admin_console.withdrawals.create",
-    "chain_asset.sweep_policy", "sweep.canonical_reorg_timed_out", "admin_console.coins.create",
-    "chain_sync_checkpoint.clear_halt", "ledger.chain_effects.reversed", "history.resume",
-    "admin_console.confirmation_policy.configure", "admin_console.blockchains.configure",
-    "admin_console.rate_sources.configure", "admin_console.admin_users.delete", "admin_console.admin_roles.edit",
-    "admin_console.treasury_incidents.acknowledge", "admin_console.treasury.count", "treasury.count",
-    "admin_console.treasury.receive",
-    "admin_console.withdrawals.fail_consumed_nonce", "withdrawal.failed_on_consumed_nonce",
-    "admin_console.withdrawals.fail", "withdrawal.failed_by_operator",
-    "admin_console.admin_roles.seed", "admin_console.admin_users.twofa_locked",
+    // The console's doors and hooks.
+    "admin_console.withdrawals.create", "admin_console.withdrawals.fail", "admin_console.withdrawals.fail_consumed_nonce",
+    "admin_console.coins.create", "admin_console.assets.admit", "admin_console.assets.enable", "admin_console.sweeps.run",
+    "admin_console.sweeps.policy", "admin_console.sweeps.switch", "admin_console.blockchains.configure",
+    "admin_console.confirmation_policy.configure", "admin_console.lane_items.return", "admin_console.rate_sources.configure",
+    "admin_console.admin_users.create", "admin_console.admin_users.edit", "admin_console.admin_users.delete",
+    "admin_console.admin_users.twofa_reset", "admin_console.admin_users.twofa_locked", "admin_console.admin_users.twofa_enrolled",
+    "admin_console.admin_users.revoke_session", "admin_console.admin_users.revoke_other_sessions", "admin_console.admin_roles.create",
+    "admin_console.admin_roles.edit", "admin_console.admin_roles.delete", "admin_console.admin_roles.seed",
+    "admin_console.treasury_incidents.acknowledge", "admin_console.treasury.count", "admin_console.treasury.receive",
+    "admin_console.deposit_gaps.credit", "admin_console.unrequested_arrivals.decide",
+    // The backend's writers.
+    "withdrawal.canonical_reorg_detected", "withdrawal.failed_by_operator", "withdrawal.settlement_ruled", "withdrawal.attempts_exhausted",
+    "outbound_reconciliation_case.confirmed", "outbound_reconciliation_case.adopted_landed_transaction", "payout_sends.held",
+    "chain_asset.sweep_policy", "chain_asset.enable_withdraw", "chain_asset.xrpl_issuer.approve", "blockchain.sweep_switch",
+    "sweep.canonical_reorg_timed_out", "evm_sweep.deposit_nonce_adopted", "coin.create",
+    "chain_sync_checkpoint.clear_halt", "chain_sync_checkpoint.reanchor", "chain_signer_binding.bind", "deposit_index.recovery_floor",
+    "ledger.chain_effects.reversed", "ledger.adjustment", "history.resume", "confirmation_policy.configure",
+    "rate_source.configure", "treasury.count", "treasury.recovery_outflow_recorded", "recovery.opened",
+    "deposit_gap.credit", "deposit_gap.credit_reversed", "deposit_gap.superseded",
+    "unrequested_arrival.dismissed", "unrequested_arrival.payment_accepted",
   ];
   for (const action of written) {
     const groups = Object.entries(ACTION_GROUPS).filter(([, group]) => group.patterns.some(pattern => like(pattern, action)));
     assert.equal(groups.length, 1, `${action} is in ${groups.map(([id]) => id).join(", ") || "no group"}`);
   }
+  // Every label starts with its verb, so the sentence after its actor reads ("An operator read data ...").
+  for (const action of [...written, "admin_console.assistant.read", "admin_console.assistant.ask", "webhook_endpoint.register"]) {
+    assert.doesNotMatch(actionLabel(action), /^(The|A|An) /, action);
+  }
+  // C27: a gap credited, reversed by its owner or superseded by the chain is one kind of event.
+  for (const action of ["deposit_gap.credit", "deposit_gap.credit_reversed", "deposit_gap.superseded"]) {
+    assert.ok(ACTION_GROUPS.deposits.patterns.some(pattern => like(pattern, action)), action);
+  }
 });
 
-test("audit sentences never print the raw action code", () => {
+test("an event reads as a short past-tense action, never its raw code", () => {
+  assert.equal(actionLabel("admin_console.withdrawals.create"), "Requested a payout");
+  assert.equal(actionLabel("admin_console.admin_users.edit"), "Changed a user");
+  assert.equal(actionLabel("admin_console.admin_users.create"), "Invited a user");
+  assert.equal(actionLabel("admin_console.admin_users.revoke_session"), "Ended a session");
+  assert.equal(actionLabel("admin_console.admin_users.twofa_locked"), "Locked sign-in");
+  assert.equal(actionLabel("admin_console.admin_users.twofa_reset"), "Reset 2FA");
+  assert.equal(actionLabel("withdrawal.canonical_reorg_detected"), "Opened a reorg case");
+  assert.equal(actionLabel("deposit_gap.superseded"), "Superseded a gap credit");
+  assert.equal(actionLabel("outbound_reconciliation_case.confirmed"), "Resolved a payout case");
+  assert.equal(actionLabel("future.action"), "Recorded an event");
+  assert.equal(actionTone("admin_console.admin_users.twofa_locked"), "warn");
+  assert.equal(actionTone("withdrawal.canonical_reorg_detected"), "bad");
+  assert.equal(actionTone("withdrawal.canonical_reorg_resolved"), "good");
+  assert.equal(actionTone("admin_console.withdrawals.create"), "");
+});
+
+test("audit sentences follow the labels and never print the raw action code", () => {
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.create" }), "An operator requested a payout.");
   assert.equal(auditSentence({ actor_type: "worker", action: "chain_sync_checkpoint.clear_halt" }), "A worker cleared a scanner halt.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "outbound_reconciliation_case.confirmed" }), "An operator resolved a reconciliation case.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.treasury_incidents.acknowledge" }), "An operator acknowledged a treasury incident.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.treasury.count" }), "An operator requested a treasury count.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "treasury.count" }), "An operator counted treasury money.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.treasury.receive" }), "An operator viewed a treasury's address to top it up.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.fail_consumed_nonce" }), "An operator asked to fail a payout whose nonce was taken.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "withdrawal.failed_on_consumed_nonce" }), "An operator failed a payout whose nonce was taken.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.fail" }), "An operator asked to fail a payout that could never be paid.");
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "withdrawal.failed_by_operator" }), "An operator failed a payout that could never be paid.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.admin_roles.seed" }), "The console seeded a role’s starting permissions.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.admin_users.twofa_locked" }), "The console locked an account’s sign-in after too many refused codes.");
   assert.equal(auditSentence({ actor_type: "worker", action: "future.action" }), "A worker recorded an event.");
   assert.equal(auditSentence({ actor_type: "system" }), "Automation recorded an event.");
+
 });
 
-test("audit days name today and yesterday", () => {
-  assert.equal(auditDay("2026-09-16T12:00:00", new Date("2026-09-17T12:00:00")), "Yesterday — 16 Sept 2026");
-  assert.equal(auditDay(null), "Date unavailable");
+test("who acted: a person by their email, the console's own writers as Console, the rest as Worker or System", async () => {
+  const { CODE_LIMIT_ACTOR } = await import("../twoFactor.js");
+  assert.deepEqual(whoOf({ actor_type: "admin_user", actor_id: "olena@example.com" }), { name: "olena@example.com", person: true });
+  assert.deepEqual(whoOf({ actor_type: "admin_user", actor_id: CODE_LIMIT_ACTOR }), { name: "Console", person: false });
+  assert.deepEqual(whoOf({ actor_type: "worker", actor_id: "confirmation-worker" }), { name: "Worker", person: false });
+  assert.deepEqual(whoOf({ actor_type: "system", actor_id: "fiatless" }), { name: "System", person: false });
+});
+
+test("a subject is its kind and the name the viewer may read, else a short id", () => {
+  const names = new Map([["withdrawal:p-1", "refund-2291"], ["admin_role:operator", "Operator"]]);
+  assert.equal(subjectOf({ target_type: "withdrawal", target_id: "p-1" }, names), "Payout refund-2291");
+  assert.equal(subjectOf({ target_type: "admin_role", target_id: "operator" }, names), "Role Operator");
+  assert.equal(subjectOf({ target_type: "admin_user", target_id: "c20999dd-40ce-4142-8d69-671db6152475" }, names), "User c20999dd");
+  assert.equal(subjectOf({ target_type: "payout_sends", target_id: "every network" }, names), "Payouts every network");
+  assert.equal(subjectOf({}, names), "—");
+});
+
+test("Changes lists each field that differs, before and after, with secrets never shown", () => {
+  assert.deepEqual(changeRows({ email: "a@x.io", role: "observer" }, { role: "operator", password: "[redacted]" }), [
+    { field: "Password", before: "—", after: "[redacted]" },
+    { field: "Role", before: "observer", after: "operator" },
+  ]);
+  assert.deepEqual(changeRows(null, { sweep_enabled: true, minimum: { amount: "50" } }), [
+    { field: "Minimum", before: "—", after: '{"amount":"50"}' },
+    { field: "Sweep enabled", before: "—", after: "true" },
+  ]);
+  // A role's permissions: seeded as a count, then changed key by key.
+  assert.deepEqual(changeRows(null, { label: "Operator", permissions: ["a:list", "b:list"] }), [
+    { field: "Label", before: "—", after: "Operator" },
+    { field: "Permissions", before: "None", after: "2" },
+  ]);
+  assert.deepEqual(changeRows({ permissions: ["a:list", "b:list"] }, { permissions: ["b:list", "c:list"] }), [
+    { field: "a:list", before: "On", after: "Off" },
+    { field: "c:list", before: "Off", after: "On" },
+  ]);
+  // A deletion records only what was there.
+  assert.deepEqual(changeRows({ email: "a@x.io" }, null), [{ field: "Email", before: "a@x.io", after: "—" }]);
+  assert.deepEqual(changeRows({ a: 1 }, { a: 1 }), []);
+  assert.deepEqual(changeRows("not json", 7), []);
+});
+
+test("an event's recorded payload shows only with its field keys and the show key; else the dialog says Withheld", () => {
+  const keys = (...extra: string[]) => ({ permissions: ["audit_events:list", "audit_events:show", ...extra] });
+  assert.deepEqual(payloadAccess({ permissions: ["*"] }), { changes: true, metadata: true });
+  assert.deepEqual(payloadAccess(keys()), { changes: false, metadata: false });
+  assert.deepEqual(payloadAccess(keys("field:audit_events.before_state")), { changes: false, metadata: false });
+  assert.deepEqual(payloadAccess(keys("field:audit_events.before_state", "field:audit_events.after_state")), { changes: true, metadata: false });
+  assert.deepEqual(payloadAccess(keys("field:audit_events.metadata")), { changes: false, metadata: true });
+  // Without the show key nothing of the record is read, whatever field keys are held.
+  assert.deepEqual(payloadAccess({ permissions: ["audit_events:list", "field:audit_events.before_state", "field:audit_events.after_state", "field:audit_events.metadata"] }),
+    { changes: false, metadata: false });
+});
+
+test("the export is CSV a spreadsheet cannot run: formulas are neutralised, quotes and line breaks kept", () => {
+  const csv = auditCsv([
+    { occurred_at: "2026-11-21T12:00:00Z", actor_type: "admin_user", actor_id: "=HYPERLINK(\"http://x\")", action: "+cmd", target_type: "-1", target_id: "@SUM(A1)", id: "e-1" },
+    { occurred_at: "2026-11-21T11:00:00Z", actor_type: "worker", actor_id: "a,b", action: "line\nbreak", target_type: "\tTAB", target_id: "\rCR", id: "e-2" },
+  ]);
+  const lines = csv.split("\r\n");
+  assert.equal(lines[0], "occurred_at,actor_type,actor_id,action,target_type,target_id,id");
+  assert.equal(lines[1], `2026-11-21T12:00:00Z,admin_user,"'=HYPERLINK(""http://x"")",'+cmd,'-1,'@SUM(A1),e-1`);
+  assert.equal(lines[2], `2026-11-21T11:00:00Z,worker,"a,b","line\nbreak",'\tTAB,"'\rCR",e-2`);
+  assert.equal(lines.length, 4);
+  assert.equal(auditCsv([]), "occurred_at,actor_type,actor_id,action,target_type,target_id,id\r\n");
+  assert.equal(EXPORT_LIMIT, 10_000);
 });
