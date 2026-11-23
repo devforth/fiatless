@@ -185,9 +185,10 @@ html.dark .s-pairs dd { margin: 0; font-weight: 600; white-space: nowrap; font-v
 html.dark .s-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Buttons: 44 high, 14/600, radius 8. One primary per page, for the fix. An afcl secondary Button a page puts in the
-   top bar (Sweep now) is the S secondary button too, and every afcl Button there is flat. */
+   top bar (Sweep now) or a Dialog's footer (Cancel) is the S secondary button too, and every afcl Button there is flat. */
 html.dark .s-btn,
-html.dark .console-page-actions .afcl-button[class~="dark:bg-darkSecondary"] {
+html.dark .console-page-actions .afcl-button[class~="dark:bg-darkSecondary"],
+html.dark .afcl-dialog-footer .afcl-button[class~="dark:bg-darkSecondary"] {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none;
   min-height: 44px; padding: 0 16px; box-sizing: border-box; border-radius: 8px; border: 1px solid #2C3742;
   font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none; cursor: pointer;
@@ -195,7 +196,8 @@ html.dark .console-page-actions .afcl-button[class~="dark:bg-darkSecondary"] {
 }
 html.dark .console-page-actions .afcl-button[class] { box-shadow: none; }
 html.dark .s-btn:hover,
-html.dark .console-page-actions .afcl-button[class~="dark:bg-darkSecondary"]:hover { background: #2C3742; }
+html.dark .console-page-actions .afcl-button[class~="dark:bg-darkSecondary"]:hover,
+html.dark .afcl-dialog-footer .afcl-button[class~="dark:bg-darkSecondary"]:hover { background: #2C3742; }
 html.dark .s-btn-primary { border-color: #6BA6FF; background: #6BA6FF; color: #0B1015; }
 html.dark .s-btn-primary:hover { border-color: #7FB3FF; background: #7FB3FF; }
 html.dark .s-btn:disabled { cursor: default; opacity: 0.6; }
@@ -730,6 +732,10 @@ html.dark textarea { font-size: 14px; border-radius: 8px; padding: 10px 12px; }
 /* AdminForth's Dialog: radius 10, its actions at the right, the main one last. */
 html.dark .afcl-dialog-footer[class] { background: transparent; }
 html.dark .fiatless-stage-dialog > div > div:last-child { justify-content: flex-end; }
+/* Flat, with a 44 square close button: the vendor lifts the panel, its fields and its buttons with shadows. */
+html.dark .afcl-dialog[class],
+html.dark .afcl-dialog :is(.afcl-input, .afcl-select input, .afcl-button)[class] { box-shadow: none; }
+html.dark .afcl-dialog-header .afcl-button[class] { min-width: 44px; }
 
 /* ------------------------------------------------------------------ */
 /* 5. Focus, scrollbars, autofill and the native controls.             */
