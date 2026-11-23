@@ -52,7 +52,7 @@ html.dark .sidebar-container {
   background: #0B1015;
 }
 html.dark .sidebar-container > div:first-child { padding: 0 8px 24px; border-right: 1px solid #212B35; }
-html.dark .af-content-wrapper { padding-top: var(--console-plate); }
+html.dark .af-content-wrapper { padding-top: calc(var(--console-plate) + var(--console-bar-row, 0px)); }
 
 /* Brand row: 56 high with the header's line, the 24px F mark and "Fiatless" 600. */
 html.dark .af-logo-title-wrapper[class] {
@@ -112,8 +112,15 @@ html.dark .console-top-actions:empty { display: none; }
   html.dark .console-crumb { display: none; }
 }
 @media (max-width: 639px) {
-  /* A phone's bar keeps one button (S); a page that sends more scrolls them inside the bar, never the page. */
+  /* A phone's bar keeps one button beside the title (S), scrolling inside the bar, never the page, if it must. */
   html.dark .console-top-actions { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
+  /* Two or more take a 52px row of their own under the 56px bar (N10), and the page moves down by that row; the row
+     scrolls like the single button only where even it is too narrow (below about 360 px for the network page). */
+  html.dark:has(.console-top-actions > .console-page-actions > :nth-child(2)) { --console-bar-row: 52px; }
+  html.dark:has(.console-top-actions > .console-page-actions > :nth-child(2)) .console-top-actions {
+    position: fixed; top: calc(var(--console-plate) + 56px); left: 0; right: 0; height: 52px; box-sizing: border-box;
+    padding: 0 8px; border-bottom: 1px solid #212B35; background: #0E1318;
+  }
 }
 
 /* The account button: a 44px target holding a 32px circle. */
@@ -175,14 +182,18 @@ html.dark .s-pairs dt { color: #9AA7B4; }
 html.dark .s-pairs dd { margin: 0; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 html.dark .s-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* Buttons: 44 high, 14/600, radius 8. One primary per page, for the fix. */
-html.dark .s-btn {
+/* Buttons: 44 high, 14/600, radius 8. One primary per page, for the fix. An afcl secondary Button a page puts in the
+   top bar (Sweep now) is the S secondary button too, and every afcl Button there is flat. */
+html.dark .s-btn,
+html.dark .console-page-actions .afcl-button[class~="dark:bg-darkSecondary"] {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none;
   min-height: 44px; padding: 0 16px; box-sizing: border-box; border-radius: 8px; border: 1px solid #2C3742;
   font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none; cursor: pointer;
   background: #1C242D; color: #E9EEF4;
 }
-html.dark .s-btn:hover { background: #2C3742; }
+html.dark .console-page-actions .afcl-button[class] { box-shadow: none; }
+html.dark .s-btn:hover,
+html.dark .console-page-actions .afcl-button[class~="dark:bg-darkSecondary"]:hover { background: #2C3742; }
 html.dark .s-btn-primary { border-color: #6BA6FF; background: #6BA6FF; color: #0B1015; }
 html.dark .s-btn-primary:hover { border-color: #7FB3FF; background: #7FB3FF; }
 html.dark .s-btn:disabled { cursor: default; opacity: 0.6; }
