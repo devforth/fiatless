@@ -109,6 +109,21 @@ test("an unreadable hold leaves the payout's status and only drops the waiting l
   assert.equal(errors.length, 1);
 });
 
+test("a payout's fee is named in its network's own coin, whatever asset it pays", async () => {
+  const rows: Row[] = [
+    { id: "w-token", status: "confirmed", chain_asset_id: "usdt", blockchain_id: { label: "Tron (NILE)", pk: "n-tron" } },
+    { id: "w-native", status: "confirmed", chain_asset_id: "eth", blockchain_id: "n-eth" },
+    { id: "w-unknown", status: "queued", chain_asset_id: "x", blockchain_id: "n-gone" },
+  ];
+  const adminforth = consoleWith(async (sql) => {
+    if (sql.includes("public.blockchains")) return { rows: [{ id: "n-tron", symbol: "TRX" }, { id: "n-eth", symbol: "ETH" }] };
+    if (sql.includes("chain_asset_symbols")) return { rows: [{ id: "usdt", symbol: "USDT" }, { id: "eth", symbol: "ETH" }] };
+    return { rows: [] };
+  });
+  assert.deepEqual(await run("list", rows, adminforth), { ok: true });
+  assert.deepEqual(rows.map((row) => `${row._asset_symbol}/${row._fee_symbol}`), ["USDT/TRX", "ETH/ETH", "null/null"]);
+});
+
 test("the status filter offers only what a payout can reach", () => {
   // Migration 39: nothing moves a payout to cancelled.
   const status = withdrawals.columns.find((column) => column.name === "status");

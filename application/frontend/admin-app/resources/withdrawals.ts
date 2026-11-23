@@ -1,6 +1,7 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
 import { displayStatus } from "../custom/withdrawalState.js";
+import { foreignKeyOf } from "../custom/addressDisplay.js";
 import { sensitiveColumn } from "../permissions.js";
 import { annotateNetworks } from "./networkFence.js";
 
@@ -39,6 +40,9 @@ export const SYMBOL_SQL = `
   SELECT chain_asset_id AS id, symbol FROM public.chain_asset_symbols
    WHERE chain_asset_id = ANY($1::uuid[])`;
 
+// A fee is paid in the network's own coin, whatever the payout's asset.
+export const FEE_SYMBOL_SQL = `SELECT id::text AS id, symbol FROM public.blockchains WHERE id = ANY($1::uuid[])`;
+
 const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
   if (rows.length === 0) return { ok: true };
@@ -76,6 +80,9 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     ]);
     const symbolByAsset = new Map<string, string>(assets.rows.map((asset: { id: string; symbol: string }) => [asset.id, asset.symbol]));
     for (const row of rows) row._asset_symbol = symbolByAsset.get(String(row.chain_asset_id)) ?? null;
+    const networks = await client.query(FEE_SYMBOL_SQL, [[...new Set(rows.map((row) => foreignKeyOf(row, "blockchain_id")).filter(Boolean))]]);
+    const coinByNetwork = new Map<string, string>(networks.rows.map((network: { id: string; symbol: string }) => [network.id, network.symbol]));
+    for (const row of rows) row._fee_symbol = coinByNetwork.get(String(foreignKeyOf(row, "blockchain_id"))) ?? null;
   } catch (error: unknown) {
     // DB errors can name columns and roles: log the cause; the operator just gets plain hashes.
     console.error(`payout explorer links unavailable: ${error instanceof Error ? error.message : String(error)}`);
@@ -93,14 +100,8 @@ export default {
   label: "Payouts",
   recordLabel: (r) => `${r.id}`,
   options: {
+    // Payouts are queued through NewPayout.vue's audited route, never a resource create; Payouts.vue draws the list.
     allowedActions: { edit: false, delete: false, create: false },
-    // Payouts are queued through NewWithdrawal.vue's audited route, never a resource create.
-    pageInjections: {
-      list: {
-        beforeActionButtons: "@@/NewWithdrawal.vue",
-        afterBreadcrumbs: { file: "@@/LiveList.vue", meta: { topics: ["payouts"] } },
-      },
-    },
     defaultSort: { columnName: "created_at", direction: "desc" },
   },
   hooks: {
@@ -121,7 +122,6 @@ export default {
       name: "amount",
       label: "Amount",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/WithdrawalValue.vue" },
       showIn: { show: true, list: true, filter: false },
     },
     {
@@ -129,13 +129,11 @@ export default {
       label: "Network",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-      components: { list: "@@/LedgerChain.vue" },
     },
     {
       name: "destination_address",
       label: "Destination",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/WithdrawalValue.vue" },
       ...sensitiveColumn("withdrawals", "destination_address"),
     },
     // The merchant's own reference, so a payout is found by it.
@@ -144,7 +142,6 @@ export default {
       name: "status",
       label: "Status",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/WithdrawalState.vue" },
       enum: [
         { value: "queued", label: "Queued" },
         { value: "signing", label: "Signing" },

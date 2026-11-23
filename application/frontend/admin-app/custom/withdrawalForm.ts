@@ -1,4 +1,5 @@
-// Shared by the route (the trust boundary) and the dialog. Chain rules stay in the backend, whose refusal is shown verbatim.
+// Shared by the route (the trust boundary) and the New payout page. Chain rules stay in the backend, whose refusal is shown verbatim.
+import { networkTitle } from "./chainHue.js";
 import { addExactDecimals, canonicalExactDecimal, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
 
 export const FEE_POLICIES = ["slow", "normal", "fast"] as const;
@@ -154,7 +155,11 @@ export interface AssetOption {
   value: string;
   label: string;
   symbol: string;
+  coinId: string;
   network: string;
+  /** The network as people say it ("Tron Nile") and its chain's name for the dot ("Tron"). */
+  networkTitle: string;
+  chain: string;
   networkId: string;
   chainCode: string;
   standard: string;
@@ -165,12 +170,13 @@ export interface AssetOption {
 
 // Only what can be paid out. Symbols repeat across networks (USDT on Tron and Ethereum), so every label names its network.
 export function assetOptions(assets: unknown[], networks: unknown[]): AssetOption[] {
-  const networkById = new Map<string, { name: string; chain_code: string }>();
+  const networkById = new Map<string, { name: string; chain_code: string; mode: unknown }>();
   for (const network of networks as Array<Record<string, unknown>>) {
     if (typeof network?.id === "string") {
       networkById.set(network.id, {
         name: String(network.name ?? network.id),
         chain_code: String(network.chain_code ?? ""),
+        mode: network.network,
       });
     }
   }
@@ -179,13 +185,16 @@ export function assetOptions(assets: unknown[], networks: unknown[]): AssetOptio
     if (typeof asset?.id !== "string") continue;
     if ((asset.capabilities as { withdraw?: unknown } | undefined)?.withdraw !== true) continue;
     const networkId = String(asset.network_id ?? "");
-    const network = networkById.get(networkId) ?? { name: "unknown network", chain_code: "" };
+    const network = networkById.get(networkId) ?? { name: "unknown network", chain_code: "", mode: "" };
     const symbol = String(asset.symbol ?? asset.asset_key ?? asset.id);
     options.push({
       value: asset.id,
       label: `${symbol} · ${network.name}`,
       symbol,
+      coinId: String(asset.coin_id ?? ""),
       network: network.name,
+      networkTitle: networkTitle(network.name, network.mode),
+      chain: network.name,
       networkId,
       chainCode: network.chain_code,
       standard: String(asset.standard ?? ""),
@@ -195,6 +204,98 @@ export function assetOptions(assets: unknown[], networks: unknown[]): AssetOptio
     });
   }
   return options.sort((a, b) => a.network.localeCompare(b.network) || a.symbol.localeCompare(b.symbol));
+}
+
+export type PayoutNetwork = { id: string; title: string; chain: string; assets: AssetOption[] };
+
+/** The New payout pickers: each network with something payable, and its assets, native first. */
+export function payoutNetworks(options: AssetOption[]): PayoutNetwork[] {
+  const byId = new Map<string, PayoutNetwork>();
+  for (const option of options) {
+    const entry = byId.get(option.networkId) ?? { id: option.networkId, title: option.networkTitle, chain: option.chain, assets: [] };
+    entry.assets.push(option);
+    byId.set(option.networkId, entry);
+  }
+  const native = (asset: AssetOption) => (asset.standard === "native" ? 0 : 1);
+  return [...byId.values()]
+    .map((network) => ({ ...network, assets: network.assets.sort((a, b) => native(a) - native(b) || a.symbol.localeCompare(b.symbol)) }))
+    .sort((a, b) => a.title.localeCompare(b.title));
+}
+
+/** Every page of a console catalog route (custom:reference.read). */
+export async function readCatalog(collection: "assets" | "networks", read: typeof fetch = fetch): Promise<unknown[]> {
+  const items: unknown[] = [];
+  let cursor: string | null = null;
+  do {
+    const query = new URLSearchParams({ limit: "100" });
+    if (cursor) query.set("cursor", cursor);
+    const response = await read(`/admin/api/${collection}?${query}`, { cache: "no-store" });
+    const page = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(errorMessageOf(page, response.status));
+    items.push(...(page?.data ?? []));
+    cursor = page?.page?.next_cursor ?? null;
+  } while (cursor);
+  return items;
+}
+
+/** A typed field's problem in the page's few words, by the route's own rules; "" for a field left empty or fine. */
+export function formProblems(input: {
+  amount: string; decimals: number | null; address: string; tag: string; tagged: boolean;
+}): { amount: string; to: string; tag: string } {
+  const amount = input.amount.trim();
+  const tag = input.tag.trim();
+  return {
+    amount: amount === "" || validateAmount(amount, input.decimals).ok ? ""
+      : validateAmount(amount).ok ? `At most ${input.decimals} decimals` : "Use a number like 12.5",
+    to: input.address.trim() === "" || validateAddress(input.address).ok ? "" : "One address, no spaces",
+    tag: !input.tagged || tag === "" || validateTag(tag).ok ? "" : "Whole number up to 4294967295",
+  };
+}
+
+/** What the treasury can still pay after this amount, or how short it is; null until both are known. */
+export function leftAfter(available: string | null, amount: string): { short: boolean; value: string } | null {
+  if (available === null) return null;
+  try {
+    const left = addExactDecimals(available, multiplyExactDecimals(amount, "-1"));
+    return left.startsWith("-") ? { short: true, value: left.slice(1) } : { short: false, value: left };
+  } catch {
+    return null;
+  }
+}
+
+/** The review's warnings: our own address, a missing tag, a short treasury, and that a sent payout is final. */
+export function reviewWarnings(input: { own: OwnAddress | null; tagged: boolean; tag: string; short: string | null; symbol: string }): string[] {
+  const warnings: string[] = [];
+  const own = input.own ? ownAddressWarning(input.own) : "";
+  if (own) warnings.push(own);
+  if (input.tagged && input.tag === "") warnings.push("No tag. Check the recipient needs none.");
+  // A payout over what the treasury can pay is still taken: it waits in the queue.
+  if (input.short) warnings.push(`${input.short} ${input.symbol} short. It will wait for funds.`);
+  warnings.push("A sent payout cannot be recalled.");
+  return warnings;
+}
+
+export type SendOutcome =
+  | { kind: "done"; id: string; status: string }
+  | { kind: "unknown"; message: string }
+  | { kind: "refused"; message: string };
+
+// No answer, or a backend lost mid-call (502/504), may have queued it: only a retry of this same submission may follow.
+export async function sendPayout(submission: WithdrawalSubmission, send: typeof fetch = fetch): Promise<SendOutcome> {
+  let response: Response;
+  try {
+    response = await send("/admin/api/withdrawals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(submission),
+    });
+  } catch {
+    return { kind: "unknown", message: "The request did not complete." };
+  }
+  const payload = await response.json().catch(() => null);
+  if (response.status === 502 || response.status === 504) return { kind: "unknown", message: errorMessageOf(payload, response.status) };
+  if (!response.ok) return { kind: "refused", message: errorMessageOf(payload, response.status) };
+  return { kind: "done", id: String(payload?.id ?? ""), status: String(payload?.status ?? "") };
 }
 
 export const SOLANA_RENT_EXEMPT_MINIMUM = "0.00089088";
@@ -255,17 +356,14 @@ export function mintSubmissionId(
 export type OwnAddress = { kind: "treasury"; network: string } | { kind: "customer"; customer: string } | { kind: null };
 
 export function ownAddressOf(row: { treasury?: unknown; customer?: unknown; chain_name?: unknown; network?: unknown } | undefined): OwnAddress {
-  if (row?.treasury === true) {
-    const network = [row.chain_name, row.network].filter((part) => typeof part === "string" && part !== "").join(" ");
-    return { kind: "treasury", network };
-  }
+  if (row?.treasury === true) return { kind: "treasury", network: networkTitle(row.chain_name, row.network) };
   if (typeof row?.customer === "string" && row.customer !== "") return { kind: "customer", customer: row.customer };
   return { kind: null };
 }
 
 // A warning, not a refusal (owner, 2026-09-23): the operator decides.
 export function ownAddressWarning(own: OwnAddress): string {
-  if (own.kind === "treasury") return `This is the ${own.network ? `${own.network} ` : ""}treasury. Only the fee would leave it.`;
-  if (own.kind === "customer") return `This is the deposit address of customer ${own.customer}. Their system may count it as a payment.`;
+  if (own.kind === "treasury") return `This is the ${own.network ? `${own.network} ` : ""}treasury.`;
+  if (own.kind === "customer") return `This is customer ${own.customer}’s deposit address.`;
   return "";
 }

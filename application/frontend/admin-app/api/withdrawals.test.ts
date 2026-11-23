@@ -337,7 +337,7 @@ const check = (c: ReturnType<typeof consoleWith>, query: Record<string, unknown>
 
 test("the destination check names our treasury or a customer's address, and says nothing of anyone else's", async () => {
   const treasury = consoleWith({ ownRows: [{ treasury: true, customer: null, chain_name: "Tron", network: "NILE" }] });
-  assert.deepEqual((await check(treasury, { network_id: NETWORK_ID, address: " TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o " })).body, { kind: "treasury", network: "Tron NILE" });
+  assert.deepEqual((await check(treasury, { network_id: NETWORK_ID, address: " TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o " })).body, { kind: "treasury", network: "Tron Nile" });
   assert.deepEqual(treasury.queries[0].params, [NETWORK_ID, "TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o"], "the address reaches the query trimmed");
 
   const customer = consoleWith({ ownRows: [{ treasury: false, customer: "cust-1042", chain_name: "Tron", network: "NILE" }] });

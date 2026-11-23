@@ -264,6 +264,31 @@ export function payoutSteps(record: Record<string, unknown>): PayoutStep[] {
   ];
 }
 
+/** The S status: a 16px icon and a word; amber when an in-flight payout waits or errs, with the one-line reason. */
+export type PayoutMark = {
+  word: string;
+  tone: "good" | "warn" | "bad" | "ok";
+  icon: "check" | "clock" | "warning" | "cross";
+  reason: string;
+};
+
+export function payoutMark(record: Record<string, unknown>): PayoutMark {
+  const view = withdrawalView(record);
+  const status = text(record?.status);
+  const shown = text(record?._display_status) || status;
+  if (shown !== status) return { word: view.label, tone: shown === "operator_attention" ? "bad" : "warn", icon: "warning", reason: view.reason };
+  if (status === "confirmed") return { word: view.label, tone: "good", icon: "check", reason: "" };
+  if (status === "failed") return { word: view.label, tone: "bad", icon: "cross", reason: view.reason };
+  if (status === "cancelled") return { word: view.label, tone: "ok", icon: "cross", reason: "" };
+  if (IN_FLIGHT.has(status) && view.reason) return { word: view.label, tone: "warn", icon: "warning", reason: view.reason };
+  return { word: view.label, tone: "ok", icon: "clock", reason: view.reason };
+}
+
+/** The payout's steps as S dots: where it stopped is the step it is at. */
+export function payoutDots(record: Record<string, unknown>): { label: string; state: "done" | "now" | "todo" }[] {
+  return payoutSteps(record).map((step) => ({ label: step.label, state: step.state === "done" || step.state === "todo" ? step.state : "now" }));
+}
+
 export function attemptsView(
   record: Record<string, unknown>,
 ): { text: string; exhausted: boolean } {

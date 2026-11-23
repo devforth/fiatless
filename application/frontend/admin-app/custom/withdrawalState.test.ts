@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES, attemptsView, displayStatus, payoutSteps, withdrawalView,
+  PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES, attemptsView, displayStatus, payoutDots, payoutMark, payoutSteps, withdrawalView,
 } from "./withdrawalState.js";
 
 test("exhausted attempts report the lane's absence proof without denying broadcasts", () => {
@@ -304,4 +304,53 @@ test("a stopped payout shows only the steps its record proves, then where it sto
     ["Queued:done", "Signing:done", "Sent:done", "Reconciling:stopped"],
   );
   assert.deepEqual(states({ status: "quarantined" }), ["Queued:done", "quarantined:stopped"]);
+});
+
+test("the payout page offers Fail payout only to the door's key, Top up only where the route says the viewer may", async () => {
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync(new URL("./WithdrawalDetail.vue", import.meta.url), "utf8");
+  assert.match(page, /const mayFail = computed\(\(\) => can\(core\.adminUser, FAIL_PAYOUT_DOOR\)\);/);
+  assert.match(page, /<FailPayout v-if="mayFail && offersFailPayout\(record\)"/);
+  // can_top_up is the shortfall route's own answer (the treasury.receive key); without it the page names who to ask.
+  assert.match(page, /canTopUp\.value = body\?\.can_top_up === true;/);
+  assert.match(page, /if \(!canTopUp\.value \|\| !short\.value\) return "";/);
+  assert.match(page, /<RouterLink v-if="shortfall && topUpHref" :to="topUpHref" class="s-btn s-btn-primary">Top up<\/RouterLink>/);
+  assert.match(page, /<p v-else-if="shortfall" class="s-muted m-0">\{\{ ASK_TO_TOP_UP \}\}<\/p>/);
+  // A withheld destination is never on the page: the row's toFull is null without the field key.
+  assert.match(page, /const canReadDestination = computed\(\(\) => can\(core\.adminUser, "field:withdrawals\.destination_address"\)\);/);
+});
+
+const mark = (record: Record<string, unknown>) => {
+  const { word, tone, icon, reason } = payoutMark(record);
+  return `${word}/${tone}/${icon}/${reason}`;
+};
+
+test("a payout's S mark: grey on its way, green confirmed, amber when it waits or reorgs, red when it failed", () => {
+  assert.equal(mark({ status: "queued" }), "Queued/ok/clock/");
+  assert.equal(mark({ status: "signing" }), "Signing/ok/clock/");
+  assert.equal(mark({ status: "broadcast", tx_hash: "0xabc" }), "Sent/ok/clock/");
+  assert.equal(mark({ status: "confirming", tx_hash: "0xabc" }), "Confirming/ok/clock/");
+  assert.equal(mark({ status: "confirmed", tx_hash: "0xabc" }), "Confirmed/good/check/");
+  // A waiting payout keeps its step word and takes the attention colour, with why it waits.
+  assert.equal(mark({ status: "queued", last_error: "treasury_funds_insufficient" }), "Queued/warn/warning/Waiting for treasury funds");
+  assert.equal(mark({ status: "queued", _fee_limit_held: true }), "Queued/warn/warning/Waiting for the network fee to fall");
+  assert.equal(mark({ status: "queued", last_error: "rpc: reset" }), "Queued/warn/warning/An attempt recorded an error");
+  assert.equal(mark({ status: "failed", failure_code: "token_refuses_the_transfer" }),
+    "Failed/bad/cross/Token refuses this transfer · funds untouched");
+  // An open reorg case outranks the column, the way the merchant API reads it.
+  assert.equal(mark({ status: "confirmed", tx_hash: "0xabc", _display_status: "reconciliation_required" }),
+    "Reconciling/warn/warning/Orphaned by a chain reorg");
+  assert.equal(mark({ status: "confirmed", tx_hash: "0xabc", _display_status: "operator_attention" }),
+    "Needs an operator/bad/warning/Orphaned by a chain reorg");
+  assert.equal(mark({ status: "cancelled" }), "Cancelled/ok/cross/");
+  assert.equal(mark({ status: "quarantined" }), "quarantined/ok/clock/");
+});
+
+test("the payout's dots: done, the step it is at, then to do; a stopped payout ends at where it stopped", () => {
+  const dots = (record: Record<string, unknown>) => payoutDots(record).map((step) => `${step.label}:${step.state}`).join(" ");
+  assert.equal(dots({ status: "queued" }), "Queued:now Signing:todo Sent:todo Confirming:todo Confirmed:todo");
+  assert.equal(dots({ status: "confirmed", tx_hash: "0xabc" }), "Queued:done Signing:done Sent:done Confirming:done Confirmed:done");
+  assert.equal(dots({ status: "failed", failure_code: "signing_failed" }), "Queued:done Failed:now");
+  assert.equal(dots({ status: "confirmed", tx_hash: "0xabc", _display_status: "reconciliation_required" }),
+    "Queued:done Signing:done Sent:done Reconciling:now");
 });

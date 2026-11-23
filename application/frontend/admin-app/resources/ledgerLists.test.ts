@@ -12,8 +12,8 @@ test("withdrawal list annotates each payout with its own asset and network", asy
   const hook = withdrawals.hooks?.list?.afterDatasourceResponse as AfterDataSourceResponseFunction;
   let queryParameters: unknown;
   const adminforth = { resource: (name: string) => {
-    if (name === "withdrawals") return { dataConnector: { client: { query: async (_sql: string, parameters: unknown) => {
-      queryParameters = parameters;
+    if (name === "withdrawals") return { dataConnector: { client: { query: async (sql: string, parameters: unknown) => {
+      if (sql.includes("chain_asset_symbols")) queryParameters = parameters;
       return { rows: [{ id: "asset-usdt", symbol: "USDT" }, { id: "asset-trx", symbol: "TRX" }] };
     } } } };
     return { list: async () => name === "blockchains"

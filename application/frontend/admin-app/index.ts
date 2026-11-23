@@ -115,6 +115,7 @@ const CONSOLE_PAGES: {
     meta: { title: "Cases" },
   },
   ...[
+    ["withdrawals", "Payouts", "Payouts"],
     ["blockchains", "Blockchains", "Networks"],
     ["coins", "Coins", "Assets"],
     ["confirmation_policy_heads", "ConfirmationPolicies", "Confirmation Policies"],
@@ -142,6 +143,12 @@ const CONSOLE_PAGES: {
     path: "/resource/withdrawals/show/:id",
     component: { file: "@@/WithdrawalDetail.vue", meta: {} },
     meta: { title: "Payout" },
+  },
+  // Under the resource's path: governed by its grants, so no page key; the door is custom:withdrawals.create.
+  {
+    path: "/resource/withdrawals/create",
+    component: { file: "@@/NewPayout.vue", meta: {} },
+    meta: { title: "New payout" },
   },
   {
     path: "/resource/payments/show/:id",
