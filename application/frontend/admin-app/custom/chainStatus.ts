@@ -4,12 +4,6 @@ import { formatConsoleDateTime } from "./consoleDate.js";
 
 export type ChainRow = Record<string, unknown>;
 
-/** AdminForth expands foreign keys into { pk, label } in list responses. */
-export function chainRecordId(value: unknown): string {
-  if (typeof value === "string") return value;
-  return value && typeof value === "object" && "pk" in value ? String(value.pk ?? "") : "";
-}
-
 export function chainTimestamp(value: unknown): number | null {
   if (typeof value !== "string" || !value) return null;
   const at = Date.parse(value);

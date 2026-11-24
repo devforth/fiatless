@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { bytesToBase58, displayedHash, explorerTxUrl, hexToBytes } from "./explorerLink.js";
+import { bytesToBase58, explorerTxUrl, hexToBytes } from "./explorerLink.js";
 
 // A real Nile transaction, in the form public.wallet_transactions stores it.
 const TRON_HASH = "0x6d2492f0d62747510c6791168bd7be780735bb589bd6c3653c6a35878fa199f4";
@@ -90,27 +90,3 @@ test("hexToBytes refuses what it cannot decode exactly", () => {
   assert.deepEqual([...hexToBytes("0xABCDEF")!], [...hexToBytes("0xabcdef")!]);
 });
 
-test("the cell prints the hash its own link was built with", () => {
-  const cases: [string, string][] = [
-    ["https://etherscan.io/tx/{{tx_id}}", `0x${BARE}`],
-    ["https://mempool.space/tx/{{tx_id}}", BARE],
-    ["https://nile.tronscan.org/#/transaction/{{tx_id}}", BARE],
-    ["https://livenet.xrpl.org/transactions/{{tx_id}}", BARE.toUpperCase()],
-  ];
-  for (const [template, expected] of cases) {
-    const chain = template.includes("etherscan")
-      ? "ethereum"
-      : template.includes("mempool")
-        ? "bitcoin"
-        : template.includes("tronscan")
-          ? "tron"
-          : "xrpl";
-    const url = explorerTxUrl(template, TRON_HASH, chain)!;
-    assert.equal(displayedHash(TRON_HASH, url), expected, template);
-  }
-  const solana = explorerTxUrl("https://solscan.io/tx/{{tx_id}}", TRON_HASH, "solana")!;
-  assert.equal(displayedHash(TRON_HASH, solana), bytesToBase58(hexToBytes(TRON_HASH)!));
-  assert.equal(displayedHash(TRON_HASH, ""), TRON_HASH);
-  assert.equal(displayedHash(TRON_HASH, "https://example.test/tx/other"), TRON_HASH);
-  assert.equal(displayedHash(null, solana), "");
-});

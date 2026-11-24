@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   chainAge,
   chainPosition,
-  chainRecordId,
   chainScannerState,
   explorerAddressUrl,
   fundingNote,
@@ -86,10 +85,7 @@ test("treasury explorer links follow each family's address route, or none", () =
   assert.equal(explorerAddressUrl("https://etherscan.io/tx/{{tx_id}}", "a/b?c", "ethereum"), "https://etherscan.io/address/a%2Fb%3Fc");
 });
 
-test("identities and block positions preserve resource keys and exact integers", () => {
-  assert.equal(chainRecordId({ pk: "network-id", label: "Ethereum" }), "network-id");
-  assert.equal(chainRecordId("network-id"), "network-id");
-  assert.equal(chainRecordId(null), "");
+test("block positions keep exact integers", () => {
   assert.equal(chainPosition("9007199254740993"), "9,007,199,254,740,993");
   assert.equal(chainPosition(9007199254740993), "—");
   assert.equal(chainPosition(null), "—");

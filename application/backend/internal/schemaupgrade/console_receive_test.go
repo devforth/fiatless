@@ -57,44 +57,6 @@ func (f *balanceFixture) place(t *testing.T, seeded seededEffect, position int64
 	mustExec(t, f.db, `UPDATE chain_events SET block_position = ?, event_time = ? WHERE id = ?`, position, at, seeded.eventID)
 }
 
-func TestTheConsoleListsOnlyOutsideMoneyArrivingAtTheTreasury(t *testing.T) {
-	t.Cleanup(startPostgres(t))
-	treasury, deposit := "TConsoleReceiveTreasuryAddress0001", "TConsoleReceiveDepositAddress00001"
-	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, deposit)
-
-	confirming := f.effect(t, "confirming", "canonical", "provisional", "balance_delta", treasury, "5")
-	detected := f.effect(t, "detected", "canonical", "provisional", "balance_delta", treasury, "7.000001")
-	// Each of these carries its own amount, so a leak names itself.
-	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", treasury, "100")
-	sweep := f.effect(t, "detected", "canonical", "provisional", "balance_delta", deposit, "-40")
-	f.effectOn(t, sweep, 1, "balance_delta", treasury, "40")
-	f.effect(t, "confirming", "canonical", "provisional", "balance_delta", treasury, "-10")
-	f.effect(t, "detected", "canonical", "provisional", "balance_delta", deposit, "3")
-	f.effect(t, "reverted", "orphaned", "provisional", "balance_delta", treasury, "9")
-
-	rows := asConsole(t, f.db, consoleSQL(t, "api/receive.ts", "RECEIVE_INCOMING_SQL"))
-	var got []string
-	for _, row := range rows {
-		got = append(got, fmt.Sprintf("%v %v %v %v", row["chain_transaction_id"], row["amount"], row["state"], row["blockchain_id"]))
-	}
-	sort.Strings(got)
-	want := []string{
-		fmt.Sprintf("%s 5 confirming %s", confirming.transactionID, f.blockchainID),
-		fmt.Sprintf("%s 7.000001 detected %s", detected.transactionID, f.blockchainID),
-	}
-	sort.Strings(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("incoming = %v\nwant       %v", got, want)
-	}
-	for _, row := range rows {
-		for column := range row {
-			if strings.Contains(column, "hash") || strings.Contains(column, "address") || strings.Contains(column, "sender") {
-				t.Errorf("incoming answers %s, which leads to the treasury's address", column)
-			}
-		}
-	}
-}
-
 func TestTheConsoleReadsWhereToTopUpAsItsOwnRole(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	treasury := "TConsoleReceiveTreasuryAddress0002"
@@ -183,7 +145,7 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 		Status int
 		Body   map[string]any
 	}
-	type answers struct{ Options, Incoming reply }
+	type answers struct{ Options reply }
 	var result struct {
 		Boot struct {
 			Created []string
@@ -202,18 +164,13 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 		t.Fatalf("premise: the start seeded %+v, want the three roles", result.Boot)
 	}
 	const denied = "Your role does not hold custom:treasury.receive"
-	for route, answer := range map[string]reply{"options": result.Observer.Options, "incoming": result.Observer.Incoming} {
-		if answer.Status != 403 || answer.Body["error"] != denied {
-			t.Errorf("the observer's %s = %+v, want 403 for the missing key", route, answer)
-		}
+	if answer := result.Observer.Options; answer.Status != 403 || answer.Body["error"] != denied {
+		t.Errorf("the observer's options = %+v, want 403 for the missing key", answer)
 	}
 	for role, answer := range map[string]answers{"merchant": result.Merchant, "operator": result.Operator} {
 		address, _ := answer.Options.Body["address"].(map[string]any)
 		if answer.Options.Status != 200 || address["address"] != treasury || address["network_id"] != f.blockchainID.String() {
 			t.Errorf("the %s's options = %+v, want the treasury's address in one call", role, answer.Options)
-		}
-		if answer.Incoming.Status != 200 {
-			t.Errorf("the %s's incoming = %+v, want 200", role, answer.Incoming)
 		}
 	}
 	var actors []string

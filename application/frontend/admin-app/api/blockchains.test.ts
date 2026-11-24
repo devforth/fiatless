@@ -311,6 +311,12 @@ test("on mainnet the confirmations page offers no Change and says how a policy c
   assert.match(page, /<p v-else-if="onMainnet"[^>]*>On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says\.<\/p>/);
 });
 
+test("no network list is proxied: the backend answers GET /api/v1/blockchains with 405, and the console lists networks itself", () => {
+  const handlers = registerConsoleRoutes([], [], { ok: true });
+  assert.ok(handlers.has("POST /admin/api/blockchains"), "premise: the routes registered");
+  assert.equal(handlers.has("GET /admin/api/blockchains"), false);
+});
+
 test("the registry list is gated on the same key as admitting a chain, and comes from the backend's registry route", async (t) => {
   const events: string[] = [];
   const handlers = registerConsoleRoutes(events, [], { ok: true });

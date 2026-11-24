@@ -81,6 +81,13 @@ export function onTopBar(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
+/** AdminForth's App.vue names its account and phone menu buttons by these i18n keys; S names them so. */
+export function vendorButtonNames(role: unknown): Record<string, string> {
+  const words = typeof role === "string" ? role.replaceAll("_", " ").trim() : "";
+  const account = words ? `Account, signed in as ${/^[aeiou]/i.test(words) ? "an" : "a"} ${words}` : "Account";
+  return { "Open user menu": account, "Open sidebar": "Menu" };
+}
+
 /** How long to wait before refreshing the menu badges: at most one refresh per gap, never skipping the last change. */
 export function badgeRefreshDelay(lastRefresh: number, now: number, gap = 30_000): number {
   return Math.max(0, lastRefresh + gap - now);

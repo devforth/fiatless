@@ -87,7 +87,6 @@ for (const role of ["observer", "merchant", "operator"]) {
   const call = await signIn(role);
   result[role] = {
     options: await call(`/admin/api/receive/options?coin_id=${process.env.PROBE_COIN_ID}`),
-    incoming: await call("/admin/api/receive/incoming"),
   };
 }
 result.audits = (await sql.query(

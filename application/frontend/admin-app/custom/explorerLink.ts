@@ -78,18 +78,3 @@ export function explorerTxUrl(template: unknown, txHash: unknown, chainCode: unk
   if (!spelled) return null;
   return template.replace(PLACEHOLDER, encodeURIComponent(spelled));
 }
-
-
-// The spelling the row's explorer link used, recovered from the URL since the row has no chain code.
-// "prefixed" goes before "bare", which is a substring of it.
-export function displayedHash(storedHash: unknown, explorerUrl: unknown): string {
-  const stored = typeof storedHash === "string" ? storedHash : "";
-  const url = typeof explorerUrl === "string" ? explorerUrl : "";
-  if (stored.length === 0 || url.length === 0) return stored;
-  const spellings: HashSpelling[] = ["prefixed", "bare_upper", "base58", "bare"];
-  for (const spelling of spellings) {
-    const spelled = spellHash(stored, spelling);
-    if (spelled && url.includes(encodeURIComponent(spelled))) return spelled;
-  }
-  return stored;
-}

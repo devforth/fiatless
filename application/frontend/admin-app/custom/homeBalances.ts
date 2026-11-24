@@ -364,7 +364,6 @@ const STATES: Record<LatestKind, Record<string, [string, LatestRow["tone"], Late
   payout: {
     queued: ["Queued", "ok", "clock"], signing: ["Signing", "ok", "clock"], broadcast: ["Sent", "ok", "clock"],
     confirming: ["Confirming", "ok", "clock"], confirmed: ["Confirmed", "good", "check"], failed: ["Failed", "bad", "cross"],
-    cancelled: ["Cancelled", "ok", "cross"],
   },
   sweep: { completed: ["Confirmed", "good", "check"], failed: ["Failed", "bad", "cross"] },
 };

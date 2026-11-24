@@ -22,30 +22,9 @@ export const RECEIVE_STATUS_SQL = `
 
 export const RECEIVE_ADDRESS_SQL = `SELECT main_wallet AS address FROM public.wallet_meta WHERE blockchain_id = $1`;
 
-// Money arriving at a treasury, not yet confirmed. A transaction any wallet of ours pays into is our own (a sweep, a
-// payout's change), not a top-up. No hash or sender: either leads to the address, which only an audited reveal shows.
-export const RECEIVE_INCOMING_SQL = `
-  SELECT pending.id AS chain_transaction_id, pending.blockchain_id, movement.chain_asset_id, movement.symbol,
-         movement.wallet_amount::text AS amount, pending.state, pending.current_confirmation_count,
-         pending.required_confirmation_count, pending.remaining_confirmation_count, pending.progress_percent,
-         pending.confirmation_mode, pending.current_phase, pending.target_phase, pending.scanner_stale,
-         movement.event_time
-    FROM public.wallet_meta AS meta
-    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.address = meta.main_wallet
-    JOIN public.chain_transactions AS pending
-      ON pending.blockchain_id = meta.blockchain_id AND pending.state IN ('detected', 'confirming')
-    JOIN public.wallet_transactions AS movement
-      ON movement.chain_transaction_id = pending.id AND movement.wallet_id = treasury.id
-   WHERE movement.wallet_amount > 0
-     AND NOT EXISTS (
-         SELECT 1 FROM public.wallet_transactions AS own
-          WHERE own.chain_transaction_id = pending.id AND own.wallet_amount < 0)
-   ORDER BY movement.event_time DESC NULLS FIRST, pending.id, movement.chain_asset_id
-   LIMIT 100
-`;
-
 // The deposit toasts' read (balances.read): treasury top-ups in a block, and those confirmed in the last 30 minutes with
-// whether their network counts them by itself. Like incoming, no hash, sender or address.
+// whether their network counts them by itself. A transaction any wallet of ours pays into is our own (a sweep, a
+// payout's change), not a top-up. No hash or sender: either leads to the address, which only an audited reveal shows.
 export const RECEIVE_ARRIVALS_SQL = `
   SELECT pending.id AS chain_transaction_id, pending.blockchain_id, chain.name AS chain_name, chain.network,
          movement.chain_asset_id, movement.symbol, movement.wallet_amount::text AS amount, pending.state, status.counted
@@ -219,20 +198,6 @@ export function initReceiveApi(app: express.Application, admin: AdminForth) {
               stage: arrivalStage(row.state, row.counted),
             })),
           });
-        } catch (error: unknown) {
-          unavailable(res, "arrivals", error);
-        }
-      }),
-    ),
-  );
-
-  app.get(
-    `${CONSOLE_API_BASE}/receive/incoming`,
-    admin.express.authorize(
-      requireAction("custom:treasury.receive", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          res.json({ incoming: await query(RECEIVE_INCOMING_SQL) });
         } catch (error: unknown) {
           unavailable(res, "arrivals", error);
         }

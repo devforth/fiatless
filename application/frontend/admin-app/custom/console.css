@@ -176,8 +176,10 @@ html.dark .s-label { margin: 0; font-size: 14px; line-height: 20px; font-weight:
 html.dark .s-figure { margin: 4px 0 0; font-size: 40px; line-height: 48px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 html.dark .s-figure-sm { margin: 4px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 html.dark .s-helper { margin: 0; color: #9AA7B4; }
-/* A tile's last line at its foot (a chart's empty line, where the chart would end); after .s-helper, which zeroes margins. */
+/* A tile's last line at its foot (a chart's empty line, where the chart would end), and a helper line 8 below a chart;
+   after .s-helper, which zeroes margins. */
 html.dark .s-foot { margin-block-start: auto; }
+html.dark .s-under { margin-block-start: 8px; }
 html.dark .s-pairs { margin: auto 0 0; padding-top: 24px; }
 html.dark .s-pairs > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-top: 1px solid #212B35; }
 html.dark .s-pairs dt { color: #9AA7B4; }
@@ -263,6 +265,7 @@ html.dark a.s-line-item:hover .s-what { text-decoration: underline; }
 html.dark .s-line-text { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
 html.dark .s-what { font-weight: 600; }
 html.dark .s-line-tail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+html.dark .s-line-last { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
 html.dark .s-short { display: inline-flex; align-items: center; gap: 8px; color: #F2B45C; white-space: nowrap; font-variant-numeric: tabular-nums; }
 html.dark .s-line-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 html.dark .s-line form { display: flex; flex: 1 1 18rem; align-items: center; gap: 8px; }
@@ -661,22 +664,16 @@ html.dark .list-table-header-cell button { padding-top: 0; padding-bottom: 0; }
 /* Cards: radius 10, no border. */
 html.dark .relative.overflow-auto.border { border-color: transparent; border-radius: 10px; }
 
-/* ShowView.vue skeletons and hover chips; ListView.vue's purple gradient badge; the red "deleted" chip. */
-html.dark .animate-pulse .bg-gray-300,
+/* ShowView.vue skeletons and hover chips. */
 html.dark .animate-pulse .bg-gray-200,
 html.dark [class*="dark:bg-gray-600"],
 html.dark [class*="dark:bg-gray-700"] { background-color: #1C242D; }
-html.dark .bg-gradient-to-r { background-image: none; background-color: #1C242D; color: #9AA7B4; }
-html.dark .bg-red-100 { background-color: #3A1C1A; border-color: #6B3330; color: #FF8A80; }
 
 /* afcl Modal: the vendor paints it outside the palette, with its own !important on Cancel. */
 html.dark .af-login-modal .bg-white,
 html.dark div[class~="dark:bg-gray-800"] { background-color: #151C23 !important; border: 1px solid #2C3742; }
 
-/* Flat: the header's drop shadow is a filter, and shadow-black is a colour the shadow scale does not reach. */
-html.dark .drop-shadow-sm,
-html.dark .drop-shadow { filter: none; }
-html.dark .shadow-black,
+/* Flat: the sign-in card's shadow. */
 html.dark .af-login-popup { --tw-shadow-color: transparent; box-shadow: none; }
 
 /* Buttons: 44 high, radius 8, 14/600; the primary carries the shell colour on blue (white on it is 2.6:1). */
@@ -709,17 +706,14 @@ html.dark .af-delete-button:hover { background: #3A1C1A; color: #FF8A80; }
 html.dark .af-cancel-button { border-color: transparent; background: transparent; text-decoration: underline; text-underline-offset: 3px; }
 
 /* Figures: tabular in the one sans family. */
-html.dark .af-figure,
 html.dark .console-figure,
 html.dark .af-pagination-input,
 html.dark .af-pagination-info { font-variant-numeric: tabular-nums; }
-html.dark .af-figure,
 html.dark .console-figure { text-align: right; white-space: nowrap; }
 
 /* Record pages and fields. */
 html.dark .af-resource-parent table td,
-html.dark .af-resource-parent table th,
-html.dark .af-column { padding: 12px 16px; }
+html.dark .af-resource-parent table th { padding: 12px 16px; }
 /* Selected by exclusion: LoginView renders its email field as type="username", which a type selector misses. Inside
    :where(), so an S field's own padding (an icon's room, a unit's) still wins. */
 html.dark input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.afcl-code-input-field)),

@@ -7,9 +7,6 @@ import { errorMessageOf, isUuid, validateAmount, type Validation } from "./withd
 
 export const COUNT_DOOR = "custom:treasury.count";
 
-export const ON_CHAIN_TIP = "What our addresses hold on chain at the last reading: the treasury, and deposits not yet swept.";
-export const READY_TIP = "What a new payout can take now: within the ledger's available amount and what the treasury can send, after fees and what it must keep.";
-
 type LastCount = { position: number; at: string; by: string; amount: string };
 
 export type TreasuryAsset = {

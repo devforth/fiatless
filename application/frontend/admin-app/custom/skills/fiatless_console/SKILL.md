@@ -22,7 +22,7 @@ Addresses, destination tags, memos and audit payloads are withheld from you. Nev
 
 # Payouts
 
-Statuses: `queued`, `signing`, `broadcast` (sent, not yet in a block), `confirming`, `confirmed`, `failed`, `cancelled`. Only `confirming` and `confirmed` prove a payment; a hash alone does not.
+Statuses: `queued`, `signing`, `broadcast` (sent, not yet in a block), `confirming`, `confirmed`, `failed`. Only `confirming` and `confirmed` prove a payment; a hash alone does not.
 
 A queued payout that waits says why in `last_error`:
 - `treasury_funds_insufficient`, `treasury_reserve_insufficient` (the XRPL account reserve), `treasury_rent_exempt_minimum_insufficient` (the Solana rent-exempt minimum): it goes out once the treasury holds enough.

@@ -131,7 +131,6 @@ const STATUSES: Record<string, { label: string; tone: ConsoleTone }> = {
   confirming: { label: "Confirming", tone: "warning" },
   confirmed: { label: "Confirmed", tone: "positive" },
   failed: { label: "Failed", tone: "negative" },
-  cancelled: { label: "Cancelled", tone: "neutral" },
   // Only ever from displayStatus: the withdrawals column cannot hold these.
   reconciliation_required: { label: "Reconciling", tone: "warning" },
   operator_attention: { label: "Needs an operator", tone: "negative" },
@@ -202,7 +201,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   const waiting = record?._fee_limit_held === true ? WAITING.network_fee_above_limit
     : Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : undefined;
 
-  let chainProof = status === "failed" ? "No chain outcome recorded" : status === "cancelled" ? "Never broadcast" : "";
+  let chainProof = status === "failed" ? "No chain outcome recorded" : "";
   if (hash && status !== "confirmed" && status !== "confirming") {
     chainProof = "Hash recorded — verify on chain";
   } else if (failure) {
@@ -246,7 +245,7 @@ export type PayoutStep = { label: string; state: "done" | "current" | "todo" | "
 const STEPS = ["Queued", "Signing", "Sent", "Confirming", "Confirmed"];
 const REACHED: Record<string, number> = { queued: 0, signing: 1, broadcast: 2, confirming: 3, confirmed: 4 };
 
-// Failed, cancelled, reorged or unknown: the steps the record proves, then where it stopped.
+// Failed, reorged or unknown: the steps the record proves, then where it stopped.
 export function payoutSteps(record: Record<string, unknown>): PayoutStep[] {
   const status = text(record?.status);
   const shown = text(record?._display_status) || status;
@@ -279,7 +278,6 @@ export function payoutMark(record: Record<string, unknown>): PayoutMark {
   if (shown !== status) return { word: view.label, tone: shown === "operator_attention" ? "bad" : "warn", icon: "warning", reason: view.reason };
   if (status === "confirmed") return { word: view.label, tone: "good", icon: "check", reason: "" };
   if (status === "failed") return { word: view.label, tone: "bad", icon: "cross", reason: view.reason };
-  if (status === "cancelled") return { word: view.label, tone: "ok", icon: "cross", reason: "" };
   if (IN_FLIGHT.has(status) && view.reason) return { word: view.label, tone: "warn", icon: "warning", reason: view.reason };
   return { word: view.label, tone: "ok", icon: "clock", reason: view.reason };
 }

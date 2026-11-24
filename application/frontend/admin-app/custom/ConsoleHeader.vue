@@ -14,16 +14,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, unref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useCoreStore } from '@/stores/core';
 import adminforth from '@/adminforth';
+import { i18nInstance } from '@/i18n';
 import LiveUpdates from './LiveUpdates.vue';
 import DepositToasts from './DepositToasts.vue';
 import { can } from './can';
 import { CONSOLE_BASE_URL } from './consoleUrl';
 import {
   TOP_ACTIONS_ID, TOP_TITLE_ID, badgeRefreshDelay, currentEntry, onTopBar, routeHeading, setTopBarReady, titleClaimed,
+  vendorButtonNames,
 } from './topBar';
 
 const route = useRoute();
@@ -38,6 +40,14 @@ const listTitle = (resourceId: string) => {
 const heading = computed(() => routeHeading(route, listTitle));
 // Deposit toasts only for a viewer who may read balances; no key means no read.
 const mayReadBalances = computed(() => can(core.adminUser, "custom:balances.read"));
+
+// The vendor's account and phone menu buttons are named through its i18n messages, which re-render when merged.
+const i18n = i18nInstance?.global;
+function nameVendorButtons(role: unknown) {
+  const locale = unref(i18n?.locale);
+  if (i18n && typeof locale === 'string') i18n.mergeLocaleMessage(locale, vendorButtonNames(role));
+}
+watch(() => [core.adminUser?.dbUser?.role, unref(i18n?.locale)], ([role]) => nameVendorButtons(role), { immediate: true });
 
 const claimed = ref(titleClaimed());
 const offTopBar = onTopBar(() => { claimed.value = titleClaimed(); });
@@ -89,6 +99,7 @@ onMounted(() => {
   watchMenu();
 });
 onBeforeUnmount(() => {
+  nameVendorButtons(undefined);
   setTopBarReady(false);
   offTopBar();
   menuWatch?.disconnect();

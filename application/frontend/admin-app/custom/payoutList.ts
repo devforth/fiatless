@@ -121,7 +121,7 @@ export function payoutFee(record: Record<string, unknown>): string {
   if (record._fee !== null && record._fee !== undefined && record._fee !== "") {
     return `${amountText(record._fee)} ${typeof record._fee_symbol === "string" ? record._fee_symbol : ""}`.trim();
   }
-  if (record.status === "failed" || record.status === "cancelled") return "None";
+  if (record.status === "failed") return "None";
   const policy = typeof record.fee_policy === "string" ? record.fee_policy : "";
   return policy ? `${policy.charAt(0).toUpperCase()}${policy.slice(1)}` : "—";
 }

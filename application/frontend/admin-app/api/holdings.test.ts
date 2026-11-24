@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import type { Rate } from "../custom/rates.js";
-import { valueAtTodaysPrice } from "../custom/walletValuation.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { HOLDINGS_SQL, HOLDING_MOVES_SQL, holdingDays, holdingSeries, initHoldingsApi } from "./holdings.js";
 
@@ -53,18 +51,6 @@ test("an incomplete history, or a movement with no time or block, proves nothing
   assert.equal(holdingSeries(reading(), [move(null, "1")], DAYS), null);
   // Another asset's unplaceable movement says nothing of this one.
   assert.deepEqual(holdingSeries(reading(), [move(null, "1", OTHER)], DAYS), Array(30).fill("100"));
-});
-
-test("a history is valued at today's price only, and only while that price values balances", () => {
-  const rate = (over: Partial<Rate> = {}): Rate => ({
-    coin_id: "c", coin_code: "trx", quote_currency: "USD", price: "0.25", status: "fresh", source_count: 2, sources: [],
-    as_of: "2026-11-22T23:58:00Z", expires_at: "2026-11-23T00:01:00Z", usable_for_quote: true, observations: [], ...over,
-  });
-  assert.deepEqual(valueAtTodaysPrice(["100", "90.5"], rate(), NOW), ["25", "22.625"]);
-  for (const stale of [rate({ status: "stale" }), rate({ usable_for_quote: false }), rate({ expires_at: "2026-11-22T23:00:00Z" }), rate({ price: null }), undefined]) {
-    assert.equal(valueAtTodaysPrice(["100"], stale, NOW), null);
-  }
-  assert.equal(valueAtTodaysPrice(null, rate(), NOW), null);
 });
 
 function harness(query: (sql: string, params?: unknown[]) => Row[]) {

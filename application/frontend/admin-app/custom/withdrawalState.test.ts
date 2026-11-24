@@ -51,14 +51,14 @@ test("a failure code this console does not know is printed verbatim", () => {
 test("a confirmed payout reads as confirmed, and is the only positive tone", () => {
   assert.equal(withdrawalView({ status: "confirmed" }).label, "Confirmed");
   assert.equal(withdrawalView({ status: "confirmed" }).tone, "positive");
-  const others = ["queued", "signing", "broadcast", "confirming", "failed", "cancelled", "reconciliation_required", "operator_attention"];
+  const others = ["queued", "signing", "broadcast", "confirming", "failed", "reconciliation_required", "operator_attention"];
   for (const status of others) {
     assert.notEqual(withdrawalView({ status }).tone, "positive", status);
   }
   assert.equal(withdrawalView({ status: "broadcast" }).label, "Sent");
-  // Cancelled had no entry and showed its raw lowercase spelling.
-  assert.equal(withdrawalView({ status: "cancelled" }).label, "Cancelled");
-  assert.equal(withdrawalView({ status: "cancelled" }).chainProof, "Never broadcast");
+  // Nothing writes a cancelled payout and the lifecycle guard admits none, so it has no label of its own.
+  assert.equal(withdrawalView({ status: "cancelled" }).label, "cancelled");
+  assert.equal(withdrawalView({ status: "cancelled" }).chainProof, "");
 });
 
 test("an unrecognised status keeps its own spelling", () => {
@@ -110,7 +110,7 @@ test("an error on a payout still in flight gets one neutral line; the raw answer
   assert.equal(frozen.reason, "Waiting for a reorg to resolve");
   assert.doesNotMatch(frozen.why, /project_account_frozen/, "the code itself is not shown");
   assert.notEqual(frozen.tone, "negative");
-  assert.equal(withdrawalView({ status: "cancelled", last_error: "old" }).reason, "");
+  assert.equal(withdrawalView({ status: "failed", last_error: "old" }).reason, "");
 });
 
 test("a payout handed back with its attempt refunded reads as waiting, never as an error", () => {
@@ -293,7 +293,6 @@ test("the steps follow the status, and a confirmed payout completes every one", 
 
 test("a stopped payout shows only the steps its record proves, then where it stopped", () => {
   assert.deepEqual(states({ status: "failed", failure_code: "signing_failed" }), ["Queued:done", "Failed:stopped"]);
-  assert.deepEqual(states({ status: "cancelled" }), ["Queued:done", "Cancelled:stopped"]);
   assert.deepEqual(
     states({ status: "failed", failure_code: "send_outcome_unknown", broadcast_at: "2026-09-22T10:00:00Z" }),
     ["Queued:done", "Signing:done", "Sent:done", "Failed:stopped"],
@@ -342,7 +341,6 @@ test("a payout's S mark: grey on its way, green confirmed, amber when it waits o
     "Reconciling/warn/warning/Orphaned by a chain reorg");
   assert.equal(mark({ status: "confirmed", tx_hash: "0xabc", _display_status: "operator_attention" }),
     "Needs an operator/bad/warning/Orphaned by a chain reorg");
-  assert.equal(mark({ status: "cancelled" }), "Cancelled/ok/cross/");
   assert.equal(mark({ status: "quarantined" }), "quarantined/ok/clock/");
 });
 

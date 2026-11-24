@@ -11,6 +11,7 @@ import {
   setTopBarReady,
   titleClaimed,
   topBarReady,
+  vendorButtonNames,
 } from "./topBar.js";
 
 const LISTS: Record<string, string> = { blockchains: "Networks", withdrawals: "Payouts", deposit_wallets: "Customers" };
@@ -91,6 +92,21 @@ test("a page heading moves into the bar once it is mounted: its Teleports remoun
   const header = readFileSync(new URL("./ConsoleHeader.vue", import.meta.url), "utf8");
   assert.match(header, /onMounted\(\(\) => \{\n  setTopBarReady\(true\);/);
   assert.match(header, /<div :id="TOP_TITLE_ID" class="console-top-heading"><h1 v-if="!claimed">/);
+});
+
+test("AdminForth's account and phone menu buttons take the S names, through the vendor's own i18n keys", () => {
+  assert.deepEqual(vendorButtonNames("security_admin"), { "Open user menu": "Account, signed in as a security admin", "Open sidebar": "Menu" });
+  assert.equal(vendorButtonNames("operator")["Open user menu"], "Account, signed in as an operator");
+  assert.equal(vendorButtonNames("merchant")["Open user menu"], "Account, signed in as a merchant");
+  assert.equal(vendorButtonNames("observer")["Open user menu"], "Account, signed in as an observer");
+  assert.equal(vendorButtonNames(undefined)["Open user menu"], "Account");
+  // App.vue names both buttons by these keys; an upgrade that renames one fails here instead of in the shell.
+  const app = readFileSync(new URL("../node_modules/adminforth/dist/spa/src/App.vue", import.meta.url), "utf8");
+  for (const key of Object.keys(vendorButtonNames("operator"))) assert.ok(app.includes(`{{ $t('${key}') }}`), key);
+  const header = readFileSync(new URL("./ConsoleHeader.vue", import.meta.url), "utf8");
+  assert.match(header, /i18n\.mergeLocaleMessage\(locale, vendorButtonNames\(role\)\)/);
+  // Signed out, the shell is gone: the next account's bar never starts from the last one's role.
+  assert.match(header, /onBeforeUnmount\(\(\) => \{[^}]*nameVendorButtons\(undefined\);/);
 });
 
 test("menu badges refresh at most once per 30 s, and a change inside the gap waits for its end", () => {

@@ -118,14 +118,6 @@ export async function readBitcoinFlow(resourceId: string, recordId: string, sign
   return { ...body, inputs: body.inputs ?? [], outputs: body.outputs ?? [] };
 }
 
-export function flowPreview(entries: BitcoinFlowEntry[]) {
-  const visible = entries.length > 4 ? entries.slice(0, 3) : entries;
-  return [
-    ...visible.map(entry => ({ entry, count: 1, value_sats: entry.value_sats })),
-    ...(entries.length > 4 ? [{ entry: null, count: entries.length - 3, value_sats: totalSatoshis(entries.slice(3)) }] : []),
-  ];
-}
-
 /** Show text only for push-only OP_RETURN scripts containing valid UTF-8. */
 export function opReturnText(hex: string | undefined): string | null {
   if (!hex || hex.length > 32768 || hex.length % 2 || !/^6a(?:[0-9a-f]{2})*$/i.test(hex)) return null;

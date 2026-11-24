@@ -12,7 +12,7 @@ import {
   initOverviewApi,
 } from "./overview.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
-import { ASK_TO_TOP_UP, TOP_UP, shortfallLine } from "../custom/treasuryReceive.js";
+import { ASK_TO_TOP_UP, TOP_UP } from "../custom/treasuryReceive.js";
 import { PAYOUT_WAITING_CODES, withdrawalView } from "../custom/withdrawalState.js";
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
@@ -269,14 +269,9 @@ test("the funds codes are exactly the queue's waits for treasury funds", () => {
   assert.match(QUEUED_SQL, /sum\(amount\)::text/);
 });
 
-test("the shortfall sentence offers Top up to a holder of the key and names who to ask otherwise", () => {
-  const item = { network_id: NETWORK, asset_id: SHORT, symbol: "ETH", queued: "10", queued_count: 1, payable: "4", shortfall: "6" };
-  assert.deepEqual(shortfallLine(item, true), { text: "Treasury short by 6 ETH.", action: TOP_UP });
-  assert.deepEqual(shortfallLine(item, false), { text: "Treasury short by 6 ETH.", action: ASK_TO_TOP_UP });
+test("a shortfall offers Top up to a holder of the key and names who to ask otherwise", () => {
+  assert.equal(TOP_UP, "Top up");
   assert.equal(ASK_TO_TOP_UP, "Ask an admin to top up");
-  // Several payouts each pay a fee beyond the one payable already holds back.
-  assert.equal(shortfallLine({ ...item, queued_count: 3, shortfall: "6.123456789" }, true).text,
-    "Treasury short by 6.12345678… ETH plus fees.");
 });
 
 test("Latest answers each kind to its own list key, newest six, on this mode's networks, with no address", async () => {

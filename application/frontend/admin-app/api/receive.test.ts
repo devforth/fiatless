@@ -10,7 +10,6 @@ import { CHECKPOINT_SQL } from "./overview.js";
 import {
   RECEIVE_ADDRESS_SQL,
   RECEIVE_ARRIVALS_SQL,
-  RECEIVE_INCOMING_SQL,
   RECEIVE_NETWORKS_SQL,
   RECEIVE_STATUS_SQL,
   arrivalStage,
@@ -18,7 +17,6 @@ import {
 } from "./receive.js";
 
 const OPTIONS = `${CONSOLE_API_BASE}/receive/options`;
-const INCOMING = `${CONSOLE_API_BASE}/receive/incoming`;
 const ARRIVALS = `${CONSOLE_API_BASE}/receive/arrivals`;
 const SIGNET = "11111111-1111-4111-8111-111111111111";
 const NILE = "22222222-2222-4222-8222-222222222222";
@@ -65,7 +63,6 @@ function rowsFor(sql: string, params: unknown[] = []): Row[] {
   }
   if (sql === CHECKPOINT_SQL) return [{ blockchain_id: NILE, scanner_lag: "0", scanner_stale: false, halted_at: null, failing: false, last_successful_scan_at: "2026-11-22T10:00:00Z" }];
   if (sql === RECEIVE_ADDRESS_SQL) return [{ address: ADDRESSES[String(params[0])] }];
-  if (sql === RECEIVE_INCOMING_SQL) return [{ chain_transaction_id: "tx", blockchain_id: SIGNET, chain_asset_id: "b1", amount: "0.00010000", state: "confirming" }];
   if (sql === RECEIVE_ARRIVALS_SQL) {
     return [
       { chain_transaction_id: "tx1", blockchain_id: SIGNET, chain_name: "Bitcoin", network: "SIGNET", chain_asset_id: "b1", symbol: "BTC", amount: "0.01", state: "confirming", counted: false },
@@ -128,26 +125,27 @@ async function seeded() {
   return { roles, catalog: catalogKeys(CONSOLE_CATALOG_INPUT) };
 }
 
-test("both receive routes refuse before any read without the key: the seeded observer, every other key", async () => {
+test("the receive route refuses before any read without the key: the seeded observer, every other key", async () => {
   const { roles, catalog } = await seeded();
   // The routes name the key literally (the route gate tests read it); Home and the payout page share this constant.
   assert.equal(RECEIVE_KEY, "custom:treasury.receive");
   const others = [...catalog].filter((key) => key !== RECEIVE_KEY);
   for (const permissions of [roles.get("observer")!, others]) {
     const h = harness();
-    for (const route of [OPTIONS, INCOMING]) {
-      const reply = await h.get(route, permissions, { coin_id: BTC });
-      assert.equal(reply.status, 403, route);
-      assert.deepEqual(reply.body, { error: `Your role does not hold ${RECEIVE_KEY}` });
-    }
+    const reply = await h.get(OPTIONS, permissions, { coin_id: BTC });
+    assert.equal(reply.status, 403);
+    assert.deepEqual(reply.body, { error: `Your role does not hold ${RECEIVE_KEY}` });
     assert.deepEqual(h.order, [], "a refused caller reached the database, the backend or the trail");
   }
   // Positive half: the seeded merchant and operator, and security_admin through the wildcard, are let in.
   for (const permissions of [roles.get("merchant")!, roles.get("operator")!, ["*"]]) {
     const h = harness();
     assert.equal((await h.get(OPTIONS, permissions)).status, 200);
-    assert.equal((await h.get(INCOMING, permissions)).status, 200);
   }
+});
+
+test("the receive key opens the audited address only: no list of what arrives at a treasury is served", () => {
+  assert.deepEqual([...harness().routes.keys()].sort(), [ARRIVALS, OPTIONS].sort());
 });
 
 test("the options list each treasury's active assets by network with their status, and no address", async () => {
@@ -230,24 +228,11 @@ test("an unreadable catalog or database is a state, never their words", async ()
   assert.deepEqual(backend.audited, []);
 
   const database = harness({ query: () => { throw new Error("permission denied for table wallet_meta"); } });
-  for (const route of [OPTIONS, INCOMING]) {
-    const reply = await database.get(route, [RECEIVE_KEY]);
-    assert.equal(reply.status, 503);
+  for (const [route, key] of [[OPTIONS, RECEIVE_KEY], [ARRIVALS, "custom:balances.read"]]) {
+    const reply = await database.get(route, [key]);
+    assert.equal(reply.status, 503, route);
     assert.doesNotMatch(JSON.stringify(reply.body), /permission|wallet_meta/);
   }
-});
-
-test("incoming lists the treasuries' unconfirmed top-ups without a hash, a sender or an address", async () => {
-  const h = harness();
-  const reply = await h.get(INCOMING, [RECEIVE_KEY]);
-  assert.equal(reply.status, 200);
-  assert.equal(reply.headers["Cache-Control"], "no-store");
-  assert.deepEqual(reply.body.incoming, rowsFor(RECEIVE_INCOMING_SQL));
-  assert.deepEqual(h.audited, []);
-  const select = RECEIVE_INCOMING_SQL.slice(0, RECEIVE_INCOMING_SQL.indexOf("FROM"));
-  assert.doesNotMatch(select, /tx_hash|sender|recipient|address|main_wallet/);
-  assert.match(RECEIVE_INCOMING_SQL, /pending\.state IN \('detected', 'confirming'\)/);
-  assert.match(RECEIVE_INCOMING_SQL, /wallet_amount::text/);
 });
 
 test("the assistant never holds the receive key, whatever its user holds", async () => {

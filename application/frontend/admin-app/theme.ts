@@ -397,7 +397,6 @@ const CONSOLE_NAMESPACE: Record<string, string> = {
   consoleShell: CANVAS.shell,
   consoleSurface: CANVAS.raised,
   consoleRaised: CANVAS.overlay,
-  consoleSunken: CANVAS.sunken,
 
   consoleLine: CANVAS.border,
   consoleLineStrong: CANVAS.borderStrong,
@@ -410,7 +409,6 @@ const CONSOLE_NAMESPACE: Record<string, string> = {
 
   consoleLink: CANVAS.interactive,
   consoleLinkLoud: CANVAS.interactiveLoud,
-  consoleSelected: CANVAS.selected,
   consoleTodoRing: CANVAS.fieldEdge,
 
   consolePositive: CANVAS.settled,

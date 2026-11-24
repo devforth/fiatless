@@ -225,15 +225,6 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   );
 
   app.get(
-    `${CONSOLE_API_BASE}/blockchains`,
-    admin.express.authorize(
-      requireAction("custom:reference.read", async (req, res) => {
-        await proxyToFiatless(req, res, "/api/v1/blockchains", "GET");
-      }),
-    ),
-  );
-
-  app.get(
     `${CONSOLE_API_BASE}/blockchains/evm/available`,
     admin.express.authorize(
       requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
