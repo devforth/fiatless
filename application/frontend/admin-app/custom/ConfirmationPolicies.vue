@@ -47,8 +47,8 @@ import Evidence from "./Evidence.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
-import { runtimeCatalog } from "./catalogData";
-import { type CatalogNetwork, networkLabel } from "./coinDeployments";
+import { consoleCatalog, type CatalogNetwork } from "./catalogData";
+import { networkLabel } from "./coinDeployments";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 
 onMounted(() => setPageTitle("Confirmation policy"));
@@ -117,10 +117,10 @@ async function load() {
   loading.value = true;
   errors.value = [];
   const jobs = [
-    can(user.value, "custom:reference.read") && runtimeCatalog<CatalogNetwork & { confirmation_policy: Policy | null }>(user.value, "networks").then((rows) => {
-      const found = rows.find((row) => row.id === networkId.value);
+    can(user.value, "custom:reference.read") && consoleCatalog(user.value).then(({ networks }) => {
+      const found = networks.find((row) => row.id === networkId.value);
       network.value = found ?? null;
-      policy.value = found?.confirmation_policy ?? null;
+      policy.value = found?.confirmation ?? null;
     }),
     can(user.value, "confirmation_policy_heads:show") && callAdminForthApi({ path: "/get_resource_data", method: "POST", body: {
       source: "show", resourceId: "confirmation_policy_heads", limit: 1, offset: 0, sort: [],

@@ -4,29 +4,16 @@ import { RATE_PROVIDERS } from "./rateSources.js";
 
 export type RateStatus = "fresh" | "degraded" | "disputed" | "stale" | "unavailable";
 
+// A coin's USD rate as GET /admin/api/rates gives it (api/publicApi.ts); assets join it by their coin's code.
 export type Rate = {
-  coin_id: string;
   coin_code: string;
-  quote_currency: "USD";
   price: string | null;
   status: RateStatus;
-  source_count: number;
-  sources: string[];
   as_of: string | null;
   expires_at: string | null;
   usable_for_quote: boolean;
-  observations: Array<{
-    coin_code: string;
-    provider: string;
-    instrument: string;
-    quote_currency: string;
-    price: string;
-    source_updated_at: string | null;
-    received_at: string;
-  }>;
 };
 
-// What the console reads from GET /admin/api/rates; the merchant API's other fields are not the console's to read.
 export type RatesResponse = { data: Rate[]; quote_currency: "USD" };
 
 // A snapshot must stop appearing eligible even if refresh fails or the tab stays open.

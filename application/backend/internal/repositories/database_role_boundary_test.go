@@ -103,6 +103,8 @@ var databaseRoleAdminReads = append(
 	// chain_assets. The Prices page: each price source's state.
 	"chain_asset_deployments",
 	"market_rate_source_states",
+	// Migration 163: the catalog reads each network's active confirmation rule beside its head, never the merchant API.
+	"confirmation_policies",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

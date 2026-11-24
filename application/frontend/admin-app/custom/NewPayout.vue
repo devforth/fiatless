@@ -171,7 +171,7 @@ import { referenceText, usdOf } from "./payoutList";
 import type { Rate } from "./rates";
 import { payableOf } from "./treasuryCount";
 import {
-  FEE_POLICIES, assetOptions, formProblems, leftAfter, mintSubmissionId, notSpendableReason, payoutNetworks, readCatalog,
+  FEE_POLICIES, errorMessageOf, formProblems, leftAfter, mintSubmissionId, notSpendableReason, payoutNetworks,
   reviewWarnings, sendPayout, validateTag, type AssetOption, type FeePolicy, type OwnAddress, type WithdrawalSubmission,
 } from "./withdrawalForm";
 import { payoutDots } from "./withdrawalState";
@@ -216,7 +216,7 @@ const holding = (value: string) => {
   return `${shown.text}${shown.truncated ? "…" : ""} ${asset.value?.symbol ?? ""}`.trim();
 };
 const availableText = computed(() => (available.value === null ? "" : holding(available.value)));
-const availableUsd = computed(() => usdOf(available.value, asset.value?.coinId ?? "", rates.value, Date.now()));
+const availableUsd = computed(() => usdOf(available.value, asset.value?.coinCode ?? "", rates.value, Date.now()));
 const maxAmount = computed(() => (available.value !== null && isPositiveExactDecimal(available.value) ? canonicalExactDecimal(available.value) : ""));
 const left = computed(() => (problems.value.amount || amount.value.trim() === "" ? null : leftAfter(available.value, amount.value.trim())));
 
@@ -363,8 +363,10 @@ const live = computed(() => {
 onMounted(async () => {
   if (!mayCreate.value) return;
   try {
-    const [assets, catalogNetworks] = await Promise.all([readCatalog("assets"), readCatalog("networks")]);
-    catalog.value = assetOptions(assets, catalogNetworks);
+    const response = await fetch("/admin/api/withdrawals/options", { cache: "no-store", signal: AbortSignal.timeout(15000) });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !Array.isArray(body?.assets)) throw new Error(errorMessageOf(body, response.status));
+    catalog.value = body.assets;
     // One network: nothing to choose.
     if (networks.value.length === 1) chooseNetwork(networks.value[0].id);
   } catch (error: unknown) {

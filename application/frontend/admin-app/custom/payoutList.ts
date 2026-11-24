@@ -126,9 +126,9 @@ export function payoutFee(record: Record<string, unknown>): string {
   return policy ? `${policy.charAt(0).toUpperCase()}${policy.slice(1)}` : "—";
 }
 
-/** Dollars for an amount of a coin, from its fresh usable price only; "" without one. */
-export function usdOf(amount: string | null, coinId: string, rates: Rate[], now: number): string {
-  const rate = rates.find((entry) => entry.coin_id === coinId);
+/** Dollars for an amount of a coin (by its code), from its fresh usable price only; "" without one. */
+export function usdOf(amount: string | null, coinCode: string, rates: Rate[], now: number): string {
+  const rate = rates.find((entry) => entry.coin_code === coinCode);
   if (amount === null || !rate?.price || !isPositiveExactDecimal(rate.price) || !referenceState(rate, now).eligible) return "";
   try {
     return usdText(multiplyExactDecimals(amount, rate.price));

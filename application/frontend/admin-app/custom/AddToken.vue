@@ -169,12 +169,11 @@ async function openDialog() {
   reason.value = "";
   resetLookup();
   try {
-    // Reads one page of 100 networks; follow next_cursor if a deployment ever holds more.
-    const [networkPage, coinList] = await Promise.all([
-      fetch("/admin/api/networks?limit=100", { cache: "no-store" }).then((r) => readJson<{ data?: NetworkRow[] }>(r)),
+    const [catalog, coinList] = await Promise.all([
+      fetch("/admin/api/catalog", { cache: "no-store" }).then((r) => readJson<{ networks?: NetworkRow[] }>(r)),
       fetch("/admin/api/coins", { cache: "no-store" }).then((r) => readJson<{ coins?: CoinRow[] }>(r)),
     ]);
-    networks.value = networkPage.data ?? [];
+    networks.value = catalog.networks ?? [];
     coins.value = coinList.coins ?? [];
   } catch (err) {
     loadError.value = `Could not load networks and assets: ${err instanceof Error ? err.message : String(err)}`;

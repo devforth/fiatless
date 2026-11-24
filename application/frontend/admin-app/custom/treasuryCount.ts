@@ -1,4 +1,5 @@
-// Custody against the ledger (GET /api/v1/admin/treasury) and the Count's rules: the dialog and the door run the same checks.
+// Custody against the ledger (GET /admin/api/treasury, through api/publicApi.ts) and the Count's rules: the dialog and
+// the door run the same checks.
 import { can } from "./can.js";
 import type { ConsoleTone } from "./consoleTone.js";
 import type { DeploymentMode } from "./deploymentMode.js";
@@ -214,18 +215,6 @@ export function parseCountSubmission(body: unknown, mode: DeploymentMode): Valid
   return {
     ok: true,
     value: { network_id: input.network_id, chain_asset_id: input.chain_asset_id, position, expected_gap: gap, reason: reason.value },
-  };
-}
-
-/** Exactly the backend's request: nothing the browser sent rides along. */
-export function toCountRequest(submission: CountSubmission, consoleAuditEventId: string) {
-  return {
-    network_id: submission.network_id,
-    chain_asset_id: submission.chain_asset_id,
-    position: submission.position,
-    expected_gap: submission.expected_gap,
-    reason: submission.reason,
-    console_audit_event_id: consoleAuditEventId,
   };
 }
 

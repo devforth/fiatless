@@ -161,7 +161,7 @@ test("a refusal comes back as the backend wrote it, and reads as what to do next
   const refusal = { error: { code: "nonce_not_proven_consumed", message: "nothing proves it" }, request_id: "r1" };
   const reply = await harness({ ok: true }, { status: 409, body: refusal }).call(failing(valid));
   assert.equal(reply.status, 409);
-  assert.deepEqual(JSON.parse(reply.sent), refusal);
+  assert.deepEqual(reply.body, { error: refusal.error }, "the console answers the code and words, never the request id");
 
   assert.match(consumedNonceRefusal(409, refusal), /^Nothing changed: no confirmed block proves yet/);
   assert.match(consumedNonceRefusal(409, { error: { code: "payout_not_awaiting_its_nonce" } }), /no longer waits on its nonce/);

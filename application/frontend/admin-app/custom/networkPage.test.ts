@@ -70,8 +70,7 @@ test("Details reads the scanner, its last block, the confirmations and the histo
 });
 
 const rate = (coin: string, price: string): Rate => ({
-  coin_id: `coin-${coin}`, coin_code: coin, quote_currency: "USD", price, status: "fresh", source_count: 2, sources: ["a", "b"],
-  as_of: "2026-11-21T12:00:00Z", expires_at: "2026-11-21T12:10:00Z", usable_for_quote: true, observations: [],
+  coin_code: coin, price, status: "fresh", as_of: "2026-11-21T12:00:00Z", expires_at: "2026-11-21T12:10:00Z", usable_for_quote: true,
 });
 
 test("one asset's network counts in its own units; several count in dollars at today's prices, an unpriced one named", () => {

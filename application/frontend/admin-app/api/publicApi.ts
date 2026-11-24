@@ -1,0 +1,282 @@
+// The console's one reader of the backend's published operations (api/fiatless-v1.yaml). Every answer is copied field
+// by field into the console's own shape, so a public field renamed or removed changes this file and nothing past it;
+// publicApi.test.ts checks each field read and each request field against the spec.
+import express from "express";
+import { callFiatless } from "./fiatless.js";
+import type { Rate, RateStatus } from "../custom/rates.js";
+import type { CountSubmission, TreasuryAsset, TreasuryNetwork } from "../custom/treasuryCount.js";
+import type { PaymentArrivals } from "../custom/paymentArrivals.js";
+import type { WithdrawalSubmission } from "../custom/withdrawalForm.js";
+
+type Body = Record<string, unknown>;
+// The backend's JSON, read only in this file.
+type Json = any;
+
+/** What a console route sends on: a status and a body in the console's words. */
+export type Answer = { status: number; body: Body };
+
+/** Each published operation the console calls, by its operationId; `rule`: its 409 names the rule a Count failed. */
+export const OPERATIONS = {
+  listAssets: { method: "GET", path: "/assets" },
+  listRates: { method: "GET", path: "/rates" },
+  setRateSourceState: { method: "POST", path: "/rates/sources" },
+  listBalances: { method: "GET", path: "/balances" },
+  createWithdrawal: { method: "POST", path: "/withdrawals" },
+  getTreasury: { method: "GET", path: "/admin/treasury" },
+  countTreasury: { method: "POST", path: "/treasury/counts", rule: true },
+  failPayout: { method: "POST", path: "/admin/withdrawals/{id}/fail" },
+  failConsumedNoncePayout: { method: "POST", path: "/admin/withdrawals/{id}/fail-consumed-nonce" },
+  creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
+  reviewPaymentArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
+  resolvePaymentArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
+} as const satisfies Record<string, { method: "GET" | "POST"; path: string; rule?: true }>;
+
+export type Operation = keyof typeof OPERATIONS;
+
+// ---- What the console reads of each answer ----
+
+/** An asset the backend runs here, and whether it takes deposits and payouts now. Its names are the console's. */
+export type RunningAsset = { id: string; deposit: boolean; withdraw: boolean };
+
+export function assetPageOf(body: Json): { assets: RunningAsset[]; next: string | null } {
+  if (!Array.isArray(body?.data)) throw new Error("the backend listed no assets");
+  const assets = body.data.map((asset: Json) => ({
+    id: String(asset.id), deposit: asset.capabilities?.deposit === true, withdraw: asset.capabilities?.withdraw === true,
+  }));
+  const next = body.page?.next_cursor;
+  return { assets, next: typeof next === "string" && next !== "" ? next : null };
+}
+
+const RATE_STATUSES: readonly RateStatus[] = ["fresh", "degraded", "disputed", "stale", "unavailable"];
+const textOrNull = (value: unknown) => (typeof value === "string" ? value : null);
+
+export function ratesOf(body: Json): { data: Rate[]; quote_currency: "USD" } {
+  if (!Array.isArray(body?.data) || body.quote_currency !== "USD") throw new Error("the backend sent no USD rates");
+  return {
+    quote_currency: "USD",
+    data: body.data.map((rate: Json) => ({
+      coin_code: String(rate.coin_code),
+      price: textOrNull(rate.price),
+      status: RATE_STATUSES.includes(rate.status) ? rate.status : "unavailable",
+      as_of: textOrNull(rate.as_of),
+      expires_at: textOrNull(rate.expires_at),
+      usable_for_quote: rate.usable_for_quote === true,
+    })),
+  };
+}
+
+/** The ledger's balance of one asset on one network: what payouts may draw on. */
+export type LedgerBalance = { asset_id: string; confirmed: string; held: string; available: string; spendable: boolean };
+
+export function balancesOf(body: Json): { balances: LedgerBalance[] } {
+  if (!Array.isArray(body?.balances)) throw new Error("the backend listed no balances");
+  return {
+    balances: body.balances.map((row: Json) => ({
+      asset_id: String(row.asset_id), confirmed: String(row.confirmed), held: String(row.held),
+      available: String(row.available), spendable: row.spendable === true,
+    })),
+  };
+}
+
+function treasuryAssetOf(asset: Json): TreasuryAsset {
+  const { custody, ledger, funding, transfer_refusal: refusal } = asset;
+  const last = funding?.last_count;
+  return {
+    asset_id: asset.asset_id,
+    symbol: asset.symbol,
+    decimals: asset.decimals ?? null,
+    custody: custody ? {
+      amount: custody.amount, treasury: custody.treasury, deposits: custody.deposits,
+      deposits_complete: custody.deposits_complete, staked: custody.staked ?? null, position: custody.position,
+      block_hash: custody.block_hash ?? null, read_at: custody.read_at, source: custody.source,
+    } : null,
+    counted: asset.counted ?? null,
+    gap: asset.gap ?? null,
+    gap_state: asset.gap_state,
+    not_settled_reason: asset.not_settled_reason ?? null,
+    ledger: { confirmed: ledger?.confirmed, held: ledger?.held, available: ledger?.available },
+    payable: asset.payable,
+    transfer_refusal: refusal ? { code: refusal.code, since: refusal.since } : null,
+    funding: {
+      counted: funding?.counted,
+      reason: funding?.reason ?? null,
+      counted_since: funding?.counted_since ?? null,
+      last_count: last ? { position: last.position, at: last.at, by: last.by, amount: last.amount } : null,
+    },
+  };
+}
+
+export function treasuryOf(body: Json): { networks: TreasuryNetwork[] } {
+  if (!Array.isArray(body?.networks)) throw new Error("the backend listed no networks");
+  return {
+    networks: body.networks.map((network: Json) => ({
+      network_id: network.network_id,
+      name: network.name,
+      namespace: network.namespace,
+      assets: Array.isArray(network.assets) ? network.assets.map(treasuryAssetOf) : [],
+    })),
+  };
+}
+
+/** A landed Count: what it credited (0 for a start). */
+export function countOf(body: Json): { gap: string } {
+  return { gap: String(body?.gap ?? "") };
+}
+
+/** A queued payout: its id and status. */
+export function payoutOf(body: Json): { id: string; status: string } {
+  return { id: String(body?.id ?? ""), status: String(body?.status ?? "") };
+}
+
+export function arrivalsReviewOf(body: Json): { arrivals: PaymentArrivals[] } {
+  if (!Array.isArray(body?.arrivals)) throw new Error("the backend sent no review");
+  return {
+    arrivals: body.arrivals.map((row: Json) => ({
+      chain_asset_id: row.chain_asset_id, symbol: row.symbol, incidents: row.incidents, amount: row.amount,
+      review: row.review, shared: row.shared, shared_amount: row.shared_amount,
+    })),
+  };
+}
+
+// A door whose answer the console reads only as done: the page reads the record again.
+export const doneOf = (): Body => ({});
+
+/** What the console reads of each operation's answer. */
+export const READERS = {
+  listAssets: assetPageOf,
+  listRates: ratesOf,
+  setRateSourceState: doneOf,
+  listBalances: balancesOf,
+  createWithdrawal: payoutOf,
+  getTreasury: treasuryOf,
+  countTreasury: countOf,
+  failPayout: doneOf,
+  failConsumedNoncePayout: doneOf,
+  creditDepositGap: doneOf,
+  reviewPaymentArrivals: arrivalsReviewOf,
+  resolvePaymentArrivals: doneOf,
+} satisfies Record<Operation, (body: Json) => Body>;
+
+/** The console's refusal: the backend's code and words (and the rule a Count failed), else its status. */
+export function refusalOf(operation: Operation, status: number, body: Json): Body {
+  const error = body?.error;
+  // A flat refusal (the auth layer's) keeps its words.
+  if (typeof error === "string" && error !== "") return { error };
+  if (error === null || typeof error !== "object") return { error: `The backend answered ${status}` };
+  const message = typeof error.message === "string" && error.message !== "" ? error.message : `The backend answered ${status}`;
+  const refusal: Body = { code: typeof error.code === "string" ? error.code : null, message };
+  if ("rule" in OPERATIONS[operation] && status === 409 && typeof error.rule === "string") refusal.rule = error.rule;
+  return { error: refusal };
+}
+
+// ---- What the console sends ----
+
+/** The backend's CreateWithdrawalRequest and nothing else: it has additionalProperties: false. */
+export function createWithdrawalRequest(submission: WithdrawalSubmission) {
+  const { type, address, tag } = submission.destination;
+  return {
+    source: "treasury",
+    asset_id: submission.asset_id,
+    amount: submission.amount,
+    destination: tag === null ? { type, address } : { type, address, tag },
+    fee_policy: submission.fee_policy,
+    // console:<submission id>: the backend replays a reference at any age, the key for 24 hours only.
+    external_id: `console:${submission.submission_id}`,
+  };
+}
+
+/** The checked command's four fields, as SetRateSourceStateRequest names them. */
+export function rateSourceRequest(command: Body) {
+  return { coin_code: command.coin_code, provider: command.provider, enabled: command.enabled, reason: command.reason };
+}
+
+/** Exactly the backend's request: nothing the browser sent rides along. */
+export function countTreasuryRequest(submission: CountSubmission, consoleAuditEventId: string) {
+  return {
+    network_id: submission.network_id,
+    chain_asset_id: submission.chain_asset_id,
+    position: submission.position,
+    expected_gap: submission.expected_gap,
+    reason: submission.reason,
+    console_audit_event_id: consoleAuditEventId,
+  };
+}
+
+// ---- The calls ----
+
+type CallOptions = { id?: string; query?: URLSearchParams; body?: unknown; headers?: Record<string, string> };
+
+async function call(operation: Operation, options: CallOptions = {}): Promise<Answer> {
+  const { method, path } = OPERATIONS[operation];
+  const search = options.query?.toString() ?? "";
+  const url = `/api/v1${path.replace("{id}", encodeURIComponent(options.id ?? ""))}${search ? `?${search}` : ""}`;
+  const upstream = await callFiatless(url, method, options.body, options.headers);
+  if (!upstream.ok) return { status: upstream.status, body: { error: upstream.error } };
+  const { response } = upstream;
+  const payload: Json = await response.json().catch(() => null);
+  if (!response.ok) return { status: response.status, body: refusalOf(operation, response.status, payload) };
+  try {
+    return { status: response.status, body: READERS[operation](payload) };
+  } catch {
+    return { status: 502, body: { error: "The backend sent an unexpected answer" } };
+  }
+}
+
+// A read the console's own routes build on: the mapped body, or an error naming why not.
+async function bodyOf<T>(answer: Promise<Answer>): Promise<T> {
+  const { status, body } = await answer;
+  if (status < 200 || status > 299) {
+    const { error } = body;
+    throw new Error(typeof error === "string" ? error : `the backend answered ${status}`);
+  }
+  return body as T;
+}
+
+export function send(res: express.Response, answer: Answer): void {
+  res.status(answer.status).json(answer.body);
+}
+
+/** Every asset of every network running here, read to its last page. */
+export async function runningAssets(): Promise<RunningAsset[]> {
+  const assets: RunningAsset[] = [];
+  let cursor = "";
+  for (let page = 0; page < 100; page += 1) {
+    const query = new URLSearchParams({ limit: "100" });
+    if (cursor) query.set("cursor", cursor);
+    const read = await bodyOf<ReturnType<typeof assetPageOf>>(call("listAssets", { query }));
+    assets.push(...read.assets);
+    if (read.next === null) return assets;
+    cursor = read.next;
+  }
+  throw new Error("the asset catalog did not end");
+}
+
+export const rates = () => call("listRates");
+
+export const setRateSourceState = (command: Body) => call("setRateSourceState", { body: rateSourceRequest(command) });
+
+export const ledgerBalances = (networkId: string) => call("listBalances", { query: new URLSearchParams({ network_id: networkId }) });
+
+export const treasury = () => call("getTreasury");
+
+// One fixed path and no caller input: the service key behind it can also queue payouts.
+export async function treasuryNetworks(): Promise<TreasuryNetwork[]> {
+  return (await bodyOf<{ networks: TreasuryNetwork[] }>(treasury())).networks;
+}
+
+// The Idempotency-Key is the submission's id, minted once in the dialog, so a retry of that submission replays it.
+export const createWithdrawal = (submission: WithdrawalSubmission) =>
+  call("createWithdrawal", { body: createWithdrawalRequest(submission), headers: { "Idempotency-Key": submission.submission_id } });
+
+export const countTreasury = (submission: CountSubmission, consoleAuditEventId: string) =>
+  call("countTreasury", { body: countTreasuryRequest(submission, consoleAuditEventId) });
+
+export const failPayout = (withdrawalId: string, body: Body) => call("failPayout", { id: withdrawalId, body });
+
+export const failConsumedNoncePayout = (withdrawalId: string, body: Body) => call("failConsumedNoncePayout", { id: withdrawalId, body });
+
+export const creditDepositGap = (incidentId: string, body: Body) => call("creditDepositGap", { id: incidentId, body });
+
+export const reviewPaymentArrivals = (transactionId: string) => call("reviewPaymentArrivals", { id: transactionId });
+
+export const resolvePaymentArrivals = (transactionId: string, body: Body) => call("resolvePaymentArrivals", { id: transactionId, body });

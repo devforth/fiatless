@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import type { DeploymentMode } from "../custom/deploymentMode.js";
-import { parseCountSubmission, toCountRequest, type CountSubmission } from "../custom/treasuryCount.js";
-import { CONSOLE_API_BASE, proxyToFiatless, requireAction } from "./fiatless.js";
+import { parseCountSubmission, type CountSubmission } from "../custom/treasuryCount.js";
+import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
+import { countTreasury, send, treasury } from "./publicApi.js";
 
 function treasuryCountAudit(adminUser: IAdminUserExpressRequest["adminUser"], submission: CountSubmission) {
   return {
@@ -29,7 +30,7 @@ export function initTreasuryApi(app: express.Application, admin: AdminForth, mod
     admin.express.authorize(
       requireAction("custom:balances.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, "/api/v1/admin/treasury", "GET");
+        send(res, await treasury());
       }),
     ),
   );
@@ -51,12 +52,7 @@ export function initTreasuryApi(app: express.Application, admin: AdminForth, mod
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(
-          { body: toCountRequest(parsed.value, auditEventId), adminUser: req.adminUser },
-          res,
-          "/api/v1/treasury/counts",
-          "POST",
-        );
+        send(res, await countTreasury(parsed.value, auditEventId));
       }),
     ),
   );

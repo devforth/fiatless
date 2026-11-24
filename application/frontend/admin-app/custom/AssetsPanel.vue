@@ -62,7 +62,8 @@ import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
 import { sweepPolicyText } from "./chainStatus";
-import { buildEnableRequest, canEnable, describeErrorText, serverListingNote, type NetworkAsset } from "./addToken";
+import { buildEnableRequest, canEnable, describeErrorText, serverListingNote } from "./addToken";
+import type { CatalogAsset as NetworkAsset } from "./catalogData";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
 import { runtimeModeMeta } from "./deploymentMode";
 
@@ -92,7 +93,7 @@ const enable = ref({ deposit: true, withdraw: false, verified_by: "", reason: ""
 const logoOf = (asset: NetworkAsset) => can(props.adminUser, "custom:reference.read") ? chainLogoSrc(asset.logo_url) : "";
 const stateLabel = (state: string) => state.charAt(0).toUpperCase() + state.slice(1).replaceAll("_", " ");
 const capabilities = (asset: NetworkAsset) =>
-  [asset.capabilities?.deposit ? "Deposits" : "", asset.capabilities?.withdraw ? "Payouts" : ""].filter(Boolean).join(" · ") || "Not enabled";
+  [asset.deposit ? "Deposits" : "", asset.withdraw ? "Payouts" : ""].filter(Boolean).join(" · ") || "Not enabled";
 const policyOf = (asset: NetworkAsset) => props.sweep?.assets.find((row) => row.id === asset.id && row.minimum_sweep_amount !== null);
 const policyText = (asset: NetworkAsset) => {
   const found = policyOf(asset);
@@ -103,8 +104,7 @@ const policyText = (asset: NetworkAsset) => {
 async function reload(quiet = false) {
   if (!quiet) loading.value = true;
   try {
-    // One page of 100; follow next_cursor if a network ever holds more.
-    const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(props.networkId)}/assets?limit=100`, { cache: "no-store" });
+    const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(props.networkId)}/assets`, { cache: "no-store" });
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) throw new Error(describeErrorText(response.status, body));
     assets.value = ((body as { data?: NetworkAsset[] } | null)?.data ?? []).slice().sort((a, b) =>

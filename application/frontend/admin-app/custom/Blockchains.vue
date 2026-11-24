@@ -111,7 +111,7 @@ import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { networkTitle } from "./chainHue";
-import { runtimeCatalog } from "./catalogData";
+import { consoleCatalog } from "./catalogData";
 import { isMainnetNetwork } from "./networkMode";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, type ChainRow, type ConfirmationRule } from "./chainStatus";
@@ -189,8 +189,8 @@ async function loadNetworks() {
 // A signal re-reads only the part it moves; a part whose read fails keeps its last good answer and says so.
 const parts: Record<string, () => unknown> = {
   status: () => fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; now.value = Date.now(); }),
-  rules: () => can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
-    .then((rows) => { rules.value = Object.fromEntries(rows.map((row) => [row.id, row.confirmation_policy])); }),
+  rules: () => can(user.value, "custom:reference.read") && consoleCatalog(user.value)
+    .then((found) => { rules.value = Object.fromEntries(found.networks.map((row) => [row.id, row.confirmation])); }),
   // Short of a payout: what Home and the network page say too, read where the viewer may.
   short: () => can(user.value, "withdrawals:list") && can(user.value, "custom:balances.read") && fetch("/admin/api/overview/attention", { cache: "no-store" })
     .then((response) => answerOf<{ shortfalls?: Shortfall[] | null }>(response))

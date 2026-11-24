@@ -17,17 +17,12 @@ const NOW = Date.parse("2026-09-06T10:01:00Z");
 
 function rate(coin_code: string, price: string | null, over: Partial<Rate> = {}): Rate {
   return {
-    coin_id: `coin-${coin_code}`,
     coin_code,
-    quote_currency: "USD",
     price,
     status: "fresh",
-    source_count: 2,
-    sources: ["kraken", "bitstamp"],
     as_of: "2026-09-06T10:00:00Z",
     expires_at: "2026-09-06T10:02:00Z",
     usable_for_quote: true,
-    observations: [],
     ...over,
   };
 }
@@ -300,7 +295,7 @@ test("only a corroborated or an uncontradicted rate produces a figure", () => {
 test("a single-source figure is valued, flagged, and admitted by the total", () => {
   const wallet = valueWallet(
     [asset("btc", "BTC", "2"), asset("trx", "TRX", "100")],
-    [rate("btc", "100000"), rate("trx", "0.335343", { status: "degraded", source_count: 1 })],
+    [rate("btc", "100000"), rate("trx", "0.335343", { status: "degraded" })],
     NOW,
   );
 

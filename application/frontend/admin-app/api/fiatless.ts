@@ -10,6 +10,7 @@ import { initWithdrawalsApi } from "./withdrawals.js";
 import { initAssetsApi } from "./assets.js";
 import { initCatalogApi } from "./catalog.js";
 import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
+import { rates, send, setRateSourceState } from "./publicApi.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -142,9 +143,9 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/rates`,
     admin.express.authorize(
-      requireAction("custom:reference.read", async (req, res) => {
+      requireAction("custom:reference.read", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, "/api/v1/rates", "GET");
+        send(res, await rates());
       }),
     ),
   );
@@ -163,7 +164,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
           res.status(503).json({ error: recorded.error });
           return;
         }
-        await proxyToFiatless({ body: command.value }, res, "/api/v1/rates/sources", "POST");
+        send(res, await setRateSourceState(command.value));
       }),
     ),
   );

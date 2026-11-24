@@ -125,7 +125,7 @@ import {
   DEFAULT_SORT, PAGE_SIZE, STATUS_TABS, filtersOn, pageOf, payoutFilters, payoutRow, payoutSort, sortHeads,
   type ListQuery, type SortField,
 } from "./payoutList";
-import { readCatalog } from "./withdrawalForm";
+import { consoleCatalog } from "./catalogData";
 
 const core = useCoreStore();
 // The routes and the resource gates enforce these; here they only decide what is drawn and asked for.
@@ -212,9 +212,8 @@ onMounted(async () => {
   void load();
   if (!can(core.adminUser, "custom:reference.read")) return;
   try {
-    networks.value = (await readCatalog("networks") as Record<string, unknown>[])
-      .filter((network) => typeof network.id === "string")
-      .map((network) => ({ id: String(network.id), label: networkTitle(network.name, network.network), chain: String(network.name ?? "") }))
+    networks.value = (await consoleCatalog(core.adminUser)).networks
+      .map((network) => ({ id: network.id, label: networkTitle(network.name, network.network), chain: network.name }))
       .sort((a, b) => a.label.localeCompare(b.label));
   } catch {
     // Without the catalog the Network filter is left out; status, days and search still work.

@@ -2,11 +2,11 @@ import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { sessionCan } from "../permissions.js";
 import { addExactDecimals, isPositiveExactDecimal, multiplyExactDecimals } from "../custom/exactDecimal.js";
-import type { TreasuryNetwork } from "../custom/treasuryCount.js";
 import { RECEIVE_KEY, type Shortfall } from "../custom/treasuryReceive.js";
 import { PAYOUT_WAITING_CODES } from "../custom/withdrawalState.js";
 import { SYMBOL_SQL } from "../resources/withdrawals.js";
-import { CONSOLE_API_BASE, callFiatless, isUuid, onMainnet, proxyToFiatless, requireAction } from "./fiatless.js";
+import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
+import { ledgerBalances, send, treasuryNetworks } from "./publicApi.js";
 
 // Home's reads. Every route is no-store: cached money has the wrong as-of time.
 // ::text on every amount: the connector mutates pg's global parsers, and a Number would drop an 18-decimal tail.
@@ -128,16 +128,6 @@ export const LATEST_PAYOUTS_SQL = `
 `;
 
 export const LATEST_LIMIT = 6;
-
-// One fixed path and no caller input: the service key behind callFiatless can also queue payouts.
-export async function treasuryNetworks(): Promise<TreasuryNetwork[]> {
-  const upstream = await callFiatless("/api/v1/admin/treasury", "GET");
-  if (!upstream.ok) throw new Error(upstream.error);
-  if (!upstream.response.ok) throw new Error(`the backend answered ${upstream.response.status}`);
-  const { networks } = (await upstream.response.json()) as { networks?: unknown };
-  if (!Array.isArray(networks)) throw new Error("the backend listed no networks");
-  return networks as TreasuryNetwork[];
-}
 
 type Query = (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
 
@@ -265,7 +255,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, `/api/v1/balances?network_id=${networkId}`, "GET");
+        send(res, await ledgerBalances(networkId));
       }),
     ),
   );

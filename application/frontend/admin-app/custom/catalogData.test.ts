@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { catalogResource, runtimeCatalog } from "./catalogData.js";
+import { catalogResource, consoleCatalog } from "./catalogData.js";
 
-test("registry and runtime catalogs follow their actual pagination envelopes and enforce grants", async () => {
+test("the registry follows its pagination envelope, the console catalog is one read, and both enforce grants", async () => {
   const user = { permissions: ["coins:list", "custom:reference.read"] };
   const offsets: unknown[] = [];
   const api = async ({ body }: { body: Record<string, unknown> }) => {
@@ -16,14 +16,19 @@ test("registry and runtime catalogs follow their actual pagination envelopes and
 
   const original = globalThis.fetch;
   const urls: string[] = [];
+  let answer: { status: number; body: unknown } = { status: 200, body: { networks: [{ id: "n" }], assets: [{ id: "a" }] } };
   globalThis.fetch = async (url) => {
     urls.push(String(url));
-    return new Response(JSON.stringify({ data: [{ id: urls.length }], page: { has_more: urls.length === 1, next_cursor: urls.length === 1 ? "next/row" : null } }), { status: 200 });
+    return new Response(JSON.stringify(answer.body), { status: answer.status });
   };
   try {
-    assert.equal((await runtimeCatalog(user, "networks")).length, 2);
-    assert.equal(new URL(urls[1], "https://console.example").searchParams.get("cursor"), "next/row");
-    await assert.rejects(runtimeCatalog({ permissions: [] }, "networks"), /cannot read/);
-    assert.equal(urls.length, 2);
+    assert.deepEqual(await consoleCatalog(user), { networks: [{ id: "n" }], assets: [{ id: "a" }] });
+    assert.deepEqual(urls, ["/admin/api/catalog"]);
+    await assert.rejects(consoleCatalog({ permissions: [] }), /cannot read/);
+    assert.equal(urls.length, 1, "a role without the key never asks");
+    answer = { status: 503, body: { error: "Networks and assets are unavailable" } };
+    await assert.rejects(consoleCatalog(user), /Networks and assets are unavailable/);
+    answer = { status: 200, body: { data: [], page: { next_cursor: null } } };
+    await assert.rejects(consoleCatalog(user), /Could not read the catalog/, "a merchant-API page is not the catalog");
   } finally { globalThis.fetch = original; }
 });

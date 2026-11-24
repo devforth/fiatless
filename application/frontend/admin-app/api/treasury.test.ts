@@ -89,18 +89,29 @@ test("each route refuses before any audit or backend call without its own key", 
   assert.deepEqual(h.order, []);
 
   // Positive half: refusing everybody would satisfy the assertions above.
-  assert.equal((await h.call(READ, { adminUser: session([BALANCES]) })).status, 201);
+  const reading = harness("testnet", { ok: true }, { status: 200, body: { networks: [] } });
+  assert.equal((await reading.call(READ, { adminUser: session([BALANCES]) })).status, 200);
   assert.equal((await h.call(COUNT, counting(valid))).status, 201);
   assert.equal((await h.call(COUNT, counting(valid, ["*"]))).status, 201, "security_admin holds it through the wildcard");
 });
 
-test("the read is the backend's treasury overview, never cached", async () => {
-  const overview = { networks: [{ network_id: NETWORK, assets: [{ asset_id: ASSET, gap: "0.000000000000000001" }] }] };
-  const h = harness("testnet", { ok: true }, { status: 200, body: overview });
+test("the read is the backend's treasury overview, field by field, never cached", async () => {
+  const asset = {
+    asset_id: ASSET, symbol: "BTC", decimals: 8,
+    custody: {
+      amount: "1.5", treasury: "1", deposits: "0.5", staked: null, deposits_complete: true, position: 120, block_hash: "00ab",
+      read_at: "2026-11-24T10:00:00Z", source: "node",
+    },
+    counted: "1.499999999999999999", gap: "0.000000000000000001", gap_state: "countable", not_settled_reason: null,
+    ledger: { confirmed: "1.4", held: "0", available: "1.4" }, payable: "1.39", transfer_refusal: null,
+    funding: { counted: false, reason: "needs_count", counted_since: null, last_count: null },
+  };
+  const overview = { networks: [{ network_id: NETWORK, name: "Bitcoin Signet", namespace: "bip122", assets: [asset] }] };
+  const h = harness("testnet", { ok: true }, { status: 200, body: { ...overview, unknown_field: "dropped" } });
   const reply = await h.call(READ, { adminUser: session([BALANCES]) });
   assert.equal(reply.status, 200);
   assert.equal(reply.headers["Cache-Control"], "no-store");
-  assert.deepEqual(JSON.parse(reply.sent), overview);
+  assert.deepEqual(reply.body, overview, "the exact amounts or a field changed on the way, or a field nobody reads rode along");
   assert.equal(h.fetched.length, 1);
   assert.ok(h.fetched[0].url.endsWith("/api/v1/admin/treasury"), h.fetched[0].url);
   assert.equal(h.fetched[0].method, "GET");
@@ -203,5 +214,5 @@ test("a refusal comes back as the backend wrote it, status and all", async () =>
   const h = harness("testnet", { ok: true }, { status: 409, body: refusal });
   const reply = await h.call(COUNT, counting(valid));
   assert.equal(reply.status, 409);
-  assert.deepEqual(JSON.parse(reply.sent), refusal);
+  assert.deepEqual(reply.body, { error: refusal.error });
 });

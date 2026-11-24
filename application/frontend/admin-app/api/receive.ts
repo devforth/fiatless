@@ -1,8 +1,10 @@
 import express from "express";
 import AdminForth from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import { CONSOLE_API_BASE, callFiatless, isUuid, requireAction } from "./fiatless.js";
+import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
+import { CATALOG_ASSETS_SQL } from "./catalog.js";
 import { CHECKPOINT_SQL } from "./overview.js";
+import { runningAssets, type RunningAsset } from "./publicApi.js";
 
 // Topping up the treasury: where to send, and what is arriving there. Every route is no-store.
 
@@ -58,22 +60,11 @@ export function arrivalStage(state: unknown, counted: unknown): ArrivalStage {
 type Row = Record<string, unknown>;
 type CatalogAsset = { id: string; coin_id: string; network_id: string; symbol: string; name?: string; standard: string };
 
-// The backend's catalog names only the networks running here; one fixed path, read to its last page.
-async function activeAssets(): Promise<CatalogAsset[]> {
-  const assets: CatalogAsset[] = [];
-  let cursor = "";
-  for (let page = 0; page < 100; page += 1) {
-    const upstream = await callFiatless(
-      `/api/v1/assets?state=active&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, "GET");
-    if (!upstream.ok) throw new Error(upstream.error);
-    if (!upstream.response.ok) throw new Error(`the backend answered ${upstream.response.status}`);
-    const body = (await upstream.response.json()) as { data?: unknown; page?: { next_cursor?: unknown } };
-    if (!Array.isArray(body.data)) throw new Error("the backend listed no assets");
-    assets.push(...(body.data as CatalogAsset[]));
-    cursor = typeof body.page?.next_cursor === "string" ? body.page.next_cursor : "";
-    if (cursor === "") return assets;
-  }
-  throw new Error("the asset catalog did not end");
+// Each active asset from the console's catalog, kept only where the backend runs it: a network not running here
+// would show an address nobody scans.
+export function activeAssets(catalog: Row[], running: RunningAsset[]): CatalogAsset[] {
+  const live = new Set(running.map((asset) => asset.id));
+  return catalog.filter((asset) => asset.state === "active" && live.has(String(asset.id))) as CatalogAsset[];
 }
 
 // Networks with a treasury and an active asset, their assets, and each one's scanner and funding state.
@@ -140,10 +131,11 @@ export function initReceiveApi(app: express.Application, admin: AdminForth) {
         }
         let options: Options;
         try {
-          const [assets, networks, statuses, checkpoints] = await Promise.all([
-            activeAssets(), query(RECEIVE_NETWORKS_SQL), query(RECEIVE_STATUS_SQL), query(CHECKPOINT_SQL),
+          const [catalog, running, networks, statuses, checkpoints] = await Promise.all([
+            query(CATALOG_ASSETS_SQL, [onMainnet(), null]), runningAssets(), query(RECEIVE_NETWORKS_SQL),
+            query(RECEIVE_STATUS_SQL), query(CHECKPOINT_SQL),
           ]);
-          options = receiveOptions(assets, networks, statuses, checkpoints);
+          options = receiveOptions(activeAssets(catalog, running), networks, statuses, checkpoints);
         } catch (error: unknown) {
           unavailable(res, "options", error);
           return;

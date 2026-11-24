@@ -186,8 +186,12 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 	if !slices.Equal(actors, []string{"merchant@example.com", "operator@example.com"}) {
 		t.Errorf("the reveals' audit rows name %v, want one each for the merchant and the operator", actors)
 	}
+	// The backend says only which assets run here; their names and states are the console's own reads.
+	if len(result.BackendCalls) == 0 {
+		t.Error("the console never asked the backend which assets run here")
+	}
 	for _, call := range result.BackendCalls {
-		if !strings.HasPrefix(call, "/api/v1/assets?state=active&limit=100") {
+		if call != "/api/v1/assets?limit=100" {
 			t.Errorf("the console asked the backend for %s", call)
 		}
 	}

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { initWalletsApi } from "./wallets.js";
+import { readFileSync, writeFileSync } from "node:fs";
+import { initWalletsApi, listVariants } from "./wallets.js";
 
 function harness() {
   const routes = new Map<string, (req: unknown, res: unknown) => Promise<void>>();
@@ -79,4 +80,29 @@ test("an unknown customer status is ignored, not interpolated", async () => {
   await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { status: "ready' OR 1=1" } }, h.res);
   assert.equal(h.queries[0].params[3], null);
   assert.ok(h.queries.every(({ sql }) => !sql.includes("1=1")));
+});
+
+// The Go suite plans every statement in this file on a migrated schema as the console's role
+// (internal/guards/console_sql_plans_test.go). Rewrite it with WRITE_WALLETS_SQL=1 npx tsx --test api/wallets.test.ts.
+const PLANNED = new URL("./wallets.sql.json", import.meta.url);
+
+test("the statements the Go suite plans are every statement the two lists can run", async () => {
+  const variants = listVariants();
+  if (process.env.WRITE_WALLETS_SQL === "1") writeFileSync(PLANNED, `${JSON.stringify(variants, null, 2)}\n`);
+  assert.deepEqual(JSON.parse(readFileSync(PLANNED, "utf8")), variants, "api/wallets.sql.json is stale: rewrite it");
+  assert.ok(Object.keys(variants).length >= 30, "fewer shapes than the lists have");
+
+  // Each statement a request runs is one of them, whatever it asks for.
+  const planned = new Set(Object.values(variants));
+  for (const [route, permissions, query] of [
+    ["/admin/api/wallets/list", ["wallets:list", "wallets:show", "field:wallets.address"], { sort: "activity", direction: "desc" }],
+    ["/admin/api/wallets/list", ["wallets:list"], { sort: "address" }],
+    ["/admin/api/deposit-wallets/list", ["deposit_wallets:list"], { sort: "customer", direction: "asc" }],
+    ["/admin/api/deposit-wallets/list", ["deposit_wallets:list", "field:deposit_wallets.address"], {}],
+  ] as const) {
+    const h = harness();
+    await h.routes.get(route)!({ adminUser: { permissions }, query }, h.res);
+    assert.ok(h.queries.length >= 3, `${route} ran nothing`);
+    for (const { sql } of h.queries) assert.ok(planned.has(sql), `${route} ${JSON.stringify(query)} ran a statement nobody plans:\n${sql}`);
+  }
 });

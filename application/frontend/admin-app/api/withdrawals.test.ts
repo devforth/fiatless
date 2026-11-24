@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CONSOLE_API_BASE, proxyToFiatless } from "./fiatless.js";
+import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
 import { QUEUED_SQL } from "./overview.js";
 import { PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
+import { notSpendableReason, treasuryFloor, usesDestinationTag, type AssetOption } from "../custom/withdrawalForm.js";
 
 process.env.FIATLESS_API_KEY = "console-service-key";
 
@@ -143,10 +145,9 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
   assert.deepEqual(
     c.routes.map((r) => `${r.method} ${r.path}`).sort(),
     [
-      `GET ${CONSOLE_API_BASE}/assets`,
-      `GET ${CONSOLE_API_BASE}/networks`,
       `GET ${CONSOLE_API_BASE}/withdrawals/:id/shortfall`,
       `GET ${CONSOLE_API_BASE}/withdrawals/destination-check`,
+      `GET ${CONSOLE_API_BASE}/withdrawals/options`,
       `POST ${CONSOLE_API_BASE}/withdrawals`,
     ],
   );
@@ -164,9 +165,9 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
   assert.deepEqual(c.rows, [], "a refused session still wrote evidence");
   assert.deepEqual(c.requests, [], "a refused session still reached the backend");
 
-  const assets = c.routes.find((r) => r.path.endsWith("/assets"))!;
-  const read = await call(c, assets, { adminUser: catalogReader, query: {} });
-  assert.equal(read.status, 202, `a session holding ${REFERENCE_READ} could not read the asset catalog`);
+  const options = c.routes.find((r) => r.path.endsWith("/withdrawals/options"))!;
+  assert.equal((await call(c, options, { adminUser: catalogReader })).status, 403, `${REFERENCE_READ} alone lists what a payout can use`);
+  assert.deepEqual(c.queries, [], "a refused read reached the database");
 });
 
 test("evidence is written before the backend is called and carries every field", async () => {
@@ -271,7 +272,7 @@ test("what the backend refuses reaches the operator as written, and a lost backe
   });
   const outcome = await post(refusing, submission());
   assert.equal(outcome.status, 422);
-  assert.deepEqual(outcome.body, refusal);
+  assert.deepEqual(outcome.body, { error: refusal.error });
 
   const unreachable = consoleWith({
     backend: () => {
@@ -294,19 +295,85 @@ test("the amount is refused at the boundary when float-shaped, and never convert
   assert.deepEqual(c.rows, []);
 });
 
-test("the catalog reads forward only the paging parameters", async () => {
-  const c = consoleWith();
-  const route = c.routes.find((r) => r.method === "GET" && r.path.endsWith("/assets"))!;
-  const outcome = await call(c, route, {
-    adminUser: humanSession,
-    query: { cursor: "abc", limit: "100", state: "active", evil: "1" },
-  });
+// The console's own catalog rows, and the backend's runtime catalog with its network fields named anything at all.
+const CATALOG_NETWORKS = [
+  { id: "n-xrpl", name: "XRPL", network: "TESTNET", chain_code: "xrpl" },
+  { id: "n-sol", name: "Solana", network: "DEVNET", chain_code: "solana" },
+  { id: "n-tron", name: "Tron", network: "NILE", chain_code: "tron" },
+];
+const CATALOG_ASSETS = [
+  { id: "a-xrp", network_id: "n-xrpl", coin_code: "xrp", symbol: "XRP", standard: "native", decimals: null },
+  { id: "a-sol", network_id: "n-sol", coin_code: "sol", symbol: "SOL", standard: "native", decimals: 9 },
+  { id: "a-usdc", network_id: "n-sol", coin_code: "usdc", symbol: "USDC", standard: "solana_spl", decimals: 6 },
+  { id: "a-trx", network_id: "n-tron", coin_code: "trx", symbol: "TRX", standard: "native", decimals: 6 },
+  { id: "a-off", network_id: "n-tron", coin_code: "off", symbol: "OFF", standard: "native", decimals: 6 },
+  { id: "a-gone", network_id: "n-gone", coin_code: "gone", symbol: "GONE", standard: "native", decimals: 6 },
+  { id: "a-stopped", network_id: "n-tron", coin_code: "stop", symbol: "STOP", standard: "native", decimals: 6 },
+];
+const RUNNING = [
+  { id: "a-xrp", capabilities: { withdraw: true }, code: "tron", chain_code: "tron", family: "tron", testnet: false },
+  { id: "a-sol", capabilities: { withdraw: true }, code: "xrpl", chain_code: "xrpl" },
+  { id: "a-usdc", capabilities: { withdraw: true } },
+  { id: "a-trx", capabilities: { withdraw: true } },
+  { id: "a-off", capabilities: { withdraw: false } },
+  { id: "a-gone", capabilities: { withdraw: true } },
+];
+const catalogRows = (sql: string) => sql === CATALOG_NETWORKS_SQL ? CATALOG_NETWORKS : sql === CATALOG_ASSETS_SQL ? CATALOG_ASSETS : [];
+
+async function payoutChoices(pages: unknown[] = [{ data: RUNNING, page: { next_cursor: null } }]) {
+  const answers = [...pages];
+  const c = consoleWith({ ownRows: catalogRows, backend: () => Response.json(answers.shift()) });
+  const answer = await call(c, c.routes.find((r) => r.path.endsWith("/withdrawals/options"))!, { adminUser: humanSession });
+  return { c, answer, options: (answer.body as { assets: AssetOption[] }).assets };
+}
+
+test("New payout lists what the backend pays out now, named and coded by the console's own catalog", async () => {
+  const { c, answer, options } = await payoutChoices();
+  assert.equal(answer.status, 200);
+  assert.equal(answer.headers["cache-control"], "no-store");
+  assert.deepEqual(options.map((option) => option.label), ["SOL · Solana", "USDC · Solana", "TRX · Tron", "XRP · XRPL"],
+    "an asset not paying out now, not running here, or of no catalog network is offered");
+  assert.deepEqual(c.queries.map((query) => query.params), [[false], [false, null]], "this mode's catalog, every network");
   const url = new URL(c.requests[0].url);
-  assert.equal(url.pathname, "/api/v1/assets");
-  assert.deepEqual([...url.searchParams.entries()], [["cursor", "abc"], ["limit", "100"]]);
+  assert.equal(`${url.pathname}?${url.searchParams}`, "/api/v1/assets?limit=100", "the runtime catalog is read whole, unfiltered");
   assert.equal(c.requests[0].method, "GET");
-  assert.equal(outcome.headers["cache-control"], "no-store");
   assert.equal(c.rows.length, 0, "a read wrote evidence");
+  const usdc = options.find((option) => option.value === "a-usdc")!;
+  assert.deepEqual([usdc.coinCode, usdc.destinationType, usdc.usesTag, usdc.decimals], ["usdc", "wallet_owner", false, 6]);
+
+  // Every page, then nothing more.
+  const paged = await payoutChoices([
+    { data: RUNNING.slice(0, 2), page: { next_cursor: "next/page" } }, { data: RUNNING.slice(2), page: { next_cursor: null } },
+  ]);
+  assert.equal(paged.options.length, 4);
+  assert.equal(new URL(paged.c.requests[1].url).searchParams.get("cursor"), "next/page");
+
+  const broken = consoleWith({ ownRows: catalogRows, backend: () => new Response("db.internal refused", { status: 500 }) });
+  const realError = console.error;
+  console.error = () => {};
+  const failed = await call(broken, broken.routes.find((r) => r.path.endsWith("/withdrawals/options"))!, { adminUser: humanSession })
+    .finally(() => { console.error = realError; });
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(JSON.stringify(failed.body), /db\.internal/);
+});
+
+test("an XRPL network keeps its Tag and its reserve floor, and Solana its rent floor, whatever the public fields are called", async () => {
+  const { options } = await payoutChoices();
+  const xrp = options.find((option) => option.value === "a-xrp")!;
+  const sol = options.find((option) => option.value === "a-sol")!;
+  assert.deepEqual([xrp.chainCode, xrp.usesTag, xrp.destinationType, xrp.decimals], ["xrpl", true, "address", null],
+    "the XRPL payout lost its Tag field");
+  assert.equal(sol.usesTag, false, "a Solana payout asks for a Tag");
+  assert.equal(usesDestinationTag("xrpl"), true);
+
+  const reserves = [{ blockchain_id: "n-xrpl", reserve: "10.000000" }];
+  const unspendable = (confirmed: string) => ({ confirmed, held: "0", available: "0", spendable: false });
+  assert.equal(treasuryFloor(xrp, reserves), "10.000000");
+  assert.equal(notSpendableReason(unspendable("9.5"), xrp, reserves), "Below the 10 XRP the treasury must keep.");
+  assert.equal(treasuryFloor(sol, null), "0.00089088");
+  assert.equal(notSpendableReason(unspendable("0.0005"), sol, null), "Below the 0.00089088 SOL the treasury must keep.");
+  const trx = options.find((option) => option.value === "a-trx")!;
+  assert.equal(treasuryFloor(trx, reserves), "0", "a network with no floor keeps one");
 });
 
 test("an extra header cannot replace the service credential or the content type", async () => {

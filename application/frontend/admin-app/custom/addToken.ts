@@ -26,25 +26,6 @@ export type TokenDescription = {
   state: string | null;
 };
 
-export type NetworkAsset = {
-  id: string;
-  coin_id: string;
-  network_id: string;
-  asset_key: string;
-  standard: string;
-  decimals: number | null;
-  onchain_identity: unknown;
-  name: string;
-  symbol: string;
-  logo_url: string;
-  state: string;
-  reason_code: string | null;
-  capabilities: { deposit: boolean; withdraw: boolean; sweep: boolean };
-  allowlist_revision: number;
-  verified_position: number | null;
-  created_at: string;
-};
-
 export type AdmitRequest = { contract: string; coin: string; decimals: number; reason: string };
 export type CoinRequest = { code: string; name: string; symbol: string; is_active: true; rate_sources: Record<string, never> };
 export type EnableRequest = { deposit: boolean; withdraw: boolean; verified_by: string; reason: string };

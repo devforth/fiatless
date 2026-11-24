@@ -3,7 +3,8 @@ import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "../consoleAudit.js";
 import { MAINNET_LISTING } from "../custom/addToken.js";
 import { exactCommand, isFlag, isText, isWhole, orNull, type Field } from "./command.js";
-import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction, testnetOnly } from "./fiatless.js";
+import { CATALOG_ASSETS_SQL } from "./catalog.js";
+import { CONSOLE_API_BASE, isUuid, onMainnet, proxyToFiatless, requireAction, testnetOnly } from "./fiatless.js";
 
 // Describing a contract changes nothing, so it writes no audit row; mainnet mounts none of these but the asset list.
 
@@ -95,14 +96,15 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
           res.status(400).json({ error: "Not a network id" });
           return;
         }
-        // Only the two paging parameters cross with the network id.
-        const query = new URLSearchParams({ network_id: blockchainId });
-        for (const name of ["cursor", "limit"]) {
-          const value = request(req).query[name];
-          if (typeof value === "string" && value !== "") query.set(name, value);
-        }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, `/api/v1/assets?${query}`, "GET");
+        try {
+          const { rows } = await admin.resource("blockchains").dataConnector.client.query(CATALOG_ASSETS_SQL, [onMainnet(), blockchainId]);
+          res.json({ data: rows });
+        } catch (error: unknown) {
+          // DB errors can name columns and roles: log the cause, answer with a state.
+          console.error(`network assets query failed: ${error instanceof Error ? error.message : String(error)}`);
+          res.status(503).json({ error: "The network's assets are unavailable" });
+        }
       }),
     ),
   );

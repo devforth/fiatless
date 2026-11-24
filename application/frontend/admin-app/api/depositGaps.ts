@@ -8,7 +8,8 @@ import {
   parseDepositGapCredit,
   toDepositGapCreditRequest,
 } from "../custom/depositGapCredit.js";
-import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import { creditDepositGap, send } from "./publicApi.js";
 
 // What moved the money where the ledger counts more at a customer address (migration 161's view). No address.
 export const OUTFLOW_SQL = `
@@ -94,12 +95,7 @@ export function initDepositGapsApi(app: express.Application, admin: AdminForth, 
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(
-          { body: toDepositGapCreditRequest(submission, auditEventId), adminUser: req.adminUser },
-          res,
-          `/api/v1/admin/deposit-gaps/${submission.incident_id}/credit`,
-          "POST",
-        );
+        send(res, await creditDepositGap(submission.incident_id, toDepositGapCreditRequest(submission, auditEventId)));
       }),
     ),
   );

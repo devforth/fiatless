@@ -20,17 +20,17 @@ import {
 } from "../custom/rates.js";
 
 const rate: Rate = {
-  coin_id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11",
   coin_code: "btc",
-  quote_currency: "USD",
   price: "123456.123456789123456789",
   status: "fresh",
-  source_count: 2,
-  sources: ["kraken", "coinpaprika"],
   as_of: "2026-09-06T10:00:00Z",
   expires_at: "2026-09-06T10:02:00Z",
-  observations: [],
   usable_for_quote: true,
+};
+// The same rate as the merchant API answers it: the console reads only what Rate names.
+const publicRate = {
+  ...rate, coin_id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11", quote_currency: "USD", source_count: 2,
+  sources: ["kraken", "coinpaprika"], observations: [],
 };
 
 const REFERENCE_READ = "custom:reference.read";
@@ -81,7 +81,7 @@ test("rates use the authorized console proxy and preserve exact prices and backe
     if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
     else process.env.FIATLESS_API_KEY = priorKey;
   });
-  const body = { data: [rate], providers: [], quote_currency: "USD", collection_enabled: false };
+  const body = { data: [publicRate], providers: [], quote_currency: "USD", collection_enabled: false };
   let upstreamStatus = 200;
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
     assert.equal(new URL(String(url)).pathname, "/api/v1/rates");
@@ -111,7 +111,7 @@ test("rates use the authorized console proxy and preserve exact prices and backe
     const response = await invoke(permitted);
     assert.equal(response.statusCode, 200, JSON.stringify(permitted.permissions));
     assert.equal(response.headers["Cache-Control"], "no-store");
-    assert.deepEqual(response.result, body);
+    assert.deepEqual(response.result, { data: [rate], quote_currency: "USD" }, "an exact price changed, or a field nobody reads rode along");
   }
   upstreamStatus = 503;
   assert.equal((await invoke(reader)).statusCode, 503);
@@ -329,7 +329,8 @@ test("changing a source is audited under the console prefix before the backend i
   }
   assert.deepEqual(order, [], `${order.join(", ")} happened for a session without ${RATE_SOURCES}`);
 
-  assert.deepEqual(await invoke(configurer), { statusCode: 200, result: confirmed });
+  // Prices reads the pair again; the console takes only that the change landed.
+  assert.deepEqual(await invoke(configurer), { statusCode: 200, result: {} });
   assert.deepEqual(order, ["audit", "fetch"], "the backend was asked before the human was named");
   assert.equal(written.length, 1);
   assert.equal(written[0].action, "admin_console.rate_sources.configure");

@@ -73,17 +73,6 @@ export interface WithdrawalSubmission {
   reason: string;
 }
 
-/** The backend's CreateWithdrawalRequest and nothing else: it has additionalProperties: false. */
-export interface CreateWithdrawalRequest {
-  source: "treasury";
-  asset_id: string;
-  amount: string;
-  destination: { type: DestinationType; address: string; tag?: number };
-  fee_policy: FeePolicy;
-  /** console:<submission id>: the backend replays a reference at any age, the key for 24 hours only. */
-  external_id: string;
-}
-
 export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalSubmission> {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { ok: false, error: "Submission must be a JSON object" };
@@ -128,18 +117,6 @@ export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalS
   };
 }
 
-export function toCreateWithdrawalRequest(submission: WithdrawalSubmission): CreateWithdrawalRequest {
-  const { type, address, tag } = submission.destination;
-  return {
-    source: "treasury",
-    asset_id: submission.asset_id,
-    amount: submission.amount,
-    destination: tag === null ? { type, address } : { type, address, tag },
-    fee_policy: submission.fee_policy,
-    external_id: `console:${submission.submission_id}`,
-  };
-}
-
 // Backend errors are { error: { code, message } }, console routes' are { error: "…" }; the code is kept for tickets.
 export function errorMessageOf(body: unknown, status: number): string {
   const error = (body as { error?: unknown } | null)?.error;
@@ -155,7 +132,8 @@ export interface AssetOption {
   value: string;
   label: string;
   symbol: string;
-  coinId: string;
+  /** The coin's code, which its USD rate is keyed by. */
+  coinCode: string;
   network: string;
   /** The network as people say it ("Tron Nile") and its chain's name for the dot ("Tron"). */
   networkTitle: string;
@@ -166,44 +144,6 @@ export interface AssetOption {
   decimals: number | null;
   usesTag: boolean;
   destinationType: DestinationType;
-}
-
-// Only what can be paid out. Symbols repeat across networks (USDT on Tron and Ethereum), so every label names its network.
-export function assetOptions(assets: unknown[], networks: unknown[]): AssetOption[] {
-  const networkById = new Map<string, { name: string; chain_code: string; mode: unknown }>();
-  for (const network of networks as Array<Record<string, unknown>>) {
-    if (typeof network?.id === "string") {
-      networkById.set(network.id, {
-        name: String(network.name ?? network.id),
-        chain_code: String(network.chain_code ?? ""),
-        mode: network.network,
-      });
-    }
-  }
-  const options: AssetOption[] = [];
-  for (const asset of assets as Array<Record<string, unknown>>) {
-    if (typeof asset?.id !== "string") continue;
-    if ((asset.capabilities as { withdraw?: unknown } | undefined)?.withdraw !== true) continue;
-    const networkId = String(asset.network_id ?? "");
-    const network = networkById.get(networkId) ?? { name: "unknown network", chain_code: "", mode: "" };
-    const symbol = String(asset.symbol ?? asset.asset_key ?? asset.id);
-    options.push({
-      value: asset.id,
-      label: `${symbol} · ${network.name}`,
-      symbol,
-      coinId: String(asset.coin_id ?? ""),
-      network: network.name,
-      networkTitle: networkTitle(network.name, network.mode),
-      chain: network.name,
-      networkId,
-      chainCode: network.chain_code,
-      standard: String(asset.standard ?? ""),
-      decimals: typeof asset.decimals === "number" ? asset.decimals : null,
-      usesTag: usesDestinationTag(network.chain_code),
-      destinationType: destinationTypeFor(asset.standard),
-    });
-  }
-  return options.sort((a, b) => a.network.localeCompare(b.network) || a.symbol.localeCompare(b.symbol));
 }
 
 export type PayoutNetwork = { id: string; title: string; chain: string; assets: AssetOption[] };
@@ -220,22 +160,6 @@ export function payoutNetworks(options: AssetOption[]): PayoutNetwork[] {
   return [...byId.values()]
     .map((network) => ({ ...network, assets: network.assets.sort((a, b) => native(a) - native(b) || a.symbol.localeCompare(b.symbol)) }))
     .sort((a, b) => a.title.localeCompare(b.title));
-}
-
-/** Every page of a console catalog route (custom:reference.read). */
-export async function readCatalog(collection: "assets" | "networks", read: typeof fetch = fetch): Promise<unknown[]> {
-  const items: unknown[] = [];
-  let cursor: string | null = null;
-  do {
-    const query = new URLSearchParams({ limit: "100" });
-    if (cursor) query.set("cursor", cursor);
-    const response = await read(`/admin/api/${collection}?${query}`, { cache: "no-store" });
-    const page = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(errorMessageOf(page, response.status));
-    items.push(...(page?.data ?? []));
-    cursor = page?.page?.next_cursor ?? null;
-  } while (cursor);
-  return items;
 }
 
 /** A typed field's problem in the page's few words, by the route's own rules; "" for a field left empty or fine. */
@@ -305,13 +229,13 @@ export type TreasuryReserve = { blockchain_id: string; reserve: string };
 
 // What the treasury must keep, as the backend's gates count it; null is an XRPL reserve not observed or not readable.
 export function treasuryFloor(
-  row: { blockchain_id?: unknown; chain_code?: unknown; standard?: unknown },
+  asset: Pick<AssetOption, "networkId" | "chainCode" | "standard">,
   reserves: TreasuryReserve[] | null,
 ): string | null {
-  if (row.standard !== "native") return "0";
-  if (row.chain_code === "solana") return SOLANA_RENT_EXEMPT_MINIMUM;
-  if (row.chain_code !== "xrpl") return "0";
-  return reserves?.find((reserve) => reserve.blockchain_id === row.blockchain_id)?.reserve ?? null;
+  if (asset.standard !== "native") return "0";
+  if (asset.chainCode === "solana") return SOLANA_RENT_EXEMPT_MINIMUM;
+  if (asset.chainCode !== "xrpl") return "0";
+  return reserves?.find((reserve) => reserve.blockchain_id === asset.networkId)?.reserve ?? null;
 }
 
 const NOT_SPENDABLE = "Payouts cannot use this balance right now.";
@@ -323,7 +247,7 @@ export function notSpendableReason(
   reserves: TreasuryReserve[] | null,
 ): string {
   if (ledger?.spendable !== false) return "";
-  const floor = treasuryFloor({ blockchain_id: asset.networkId, chain_code: asset.chainCode, standard: asset.standard }, reserves);
+  const floor = treasuryFloor(asset, reserves);
   if (floor === null) return reserves ? "Waiting for the treasury's XRPL reserve to be read." : NOT_SPENDABLE;
   try {
     const keep = canonicalExactDecimal(floor);

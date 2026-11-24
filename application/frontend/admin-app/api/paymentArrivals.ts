@@ -8,7 +8,8 @@ import {
   toPaymentArrivalsRequest,
 } from "../custom/paymentArrivals.js";
 import { sessionCan } from "../permissions.js";
-import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import { resolvePaymentArrivals, reviewPaymentArrivals, send } from "./publicApi.js";
 import { ACTOR_KEY, caseState } from "./treasuryIncidents.js";
 
 // Each payment's arrivals of an asset, closed ones per decision: $1 open, closed or all, $2 a network or every one, $3
@@ -97,12 +98,7 @@ export function initPaymentArrivalsApi(app: express.Application, admin: AdminFor
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(
-          { body: undefined, adminUser: req.adminUser },
-          res,
-          `/api/v1/admin/transactions/${transactionId.toLowerCase()}/unrequested-arrivals`,
-          "GET",
-        );
+        send(res, await reviewPaymentArrivals(transactionId.toLowerCase()));
       }),
     ),
   );
@@ -131,12 +127,7 @@ export function initPaymentArrivalsApi(app: express.Application, admin: AdminFor
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(
-          { body: toPaymentArrivalsRequest(decision, auditEventId), adminUser: req.adminUser },
-          res,
-          `/api/v1/admin/transactions/${decision.transaction_id}/unrequested-arrivals`,
-          "POST",
-        );
+        send(res, await resolvePaymentArrivals(decision.transaction_id, toPaymentArrivalsRequest(decision, auditEventId)));
       }),
     ),
   );

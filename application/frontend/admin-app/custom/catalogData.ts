@@ -20,22 +20,39 @@ export async function catalogResource<T>(callAdminForthApi: CatalogApi, adminUse
   }
 }
 
-/** The runtime catalog uses cursors and only includes networks running here. */
-export async function runtimeCatalog<T>(adminUser: unknown, path: "assets" | "networks"): Promise<T[]> {
-  if (!can(adminUser, "custom:reference.read")) throw new Error("Your role cannot read the runtime catalog.");
-  const rows: T[] = [];
-  let cursor = "";
-  const seen = new Set<string>();
-  do {
-    const query = new URLSearchParams({ limit: "100" });
-    if (cursor) query.set("cursor", cursor);
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/${path}?${query}`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    const body = await response.json();
-    if (!response.ok || !Array.isArray(body.data)) throw new Error(body.error || `Could not read ${path} (${response.status}).`);
-    rows.push(...body.data);
-    cursor = typeof body.page?.next_cursor === "string" ? body.page.next_cursor : "";
-    if (cursor && seen.has(cursor)) throw new Error(`Could not finish reading ${path}.`);
-    seen.add(cursor);
-  } while (cursor);
-  return rows;
+/** A network of the console's catalog; confirmation is its active rule, null before one is set. */
+export type CatalogNetwork = {
+  id: string;
+  name: string;
+  network: string | null;
+  chain_code: string;
+  explorer_url: string | null;
+  confirmation: { version: number; mode: string; required_confirmation_count: number | null; target_phase: string | null } | null;
+};
+
+/** An asset of the console's catalog: deposit and withdraw are what a person enabled, not what runs here. */
+export type CatalogAsset = {
+  id: string;
+  network_id: string;
+  coin_id: string;
+  coin_code: string;
+  symbol: string;
+  name: string;
+  logo_url: string | null;
+  standard: string;
+  decimals: number | null;
+  state: string;
+  deposit: boolean;
+  withdraw: boolean;
+};
+
+/** This mode's networks and assets, read from the console's own tables (GET /admin/api/catalog). */
+export async function consoleCatalog(adminUser: unknown): Promise<{ networks: CatalogNetwork[]; assets: CatalogAsset[] }> {
+  if (!can(adminUser, "custom:reference.read")) throw new Error("Your role cannot read the catalog.");
+  const response = await fetch(`${CONSOLE_BASE_URL}/api/catalog`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !Array.isArray(body?.networks) || !Array.isArray(body?.assets)) {
+    throw new Error(body?.error || `Could not read the catalog (${response.status}).`);
+  }
+  return { networks: body.networks, assets: body.assets };
 }

@@ -179,13 +179,13 @@ test("details never show a withheld destination, and name a failure's own words"
   assert.match(failed.why, /node refused a broadcast/);
 });
 
-test("Available in dollars only from a fresh, usable price of the asset's coin", () => {
-  const rate = { coin_id: "c-usdt", price: "1.0002", status: "fresh", usable_for_quote: true, expires_at: "2026-11-21T12:10:00Z" };
-  assert.equal(usdOf("850", "c-usdt", [rate as never], NOW), "≈ $850");
-  assert.equal(usdOf("850", "c-other", [rate as never], NOW), "");
-  assert.equal(usdOf("850", "c-usdt", [{ ...rate, expires_at: "2026-11-21T12:00:00Z" } as never], NOW), "", "an expired price");
-  assert.equal(usdOf("850", "c-usdt", [{ ...rate, usable_for_quote: false } as never], NOW), "", "a price not fit to quote");
-  assert.equal(usdOf(null, "c-usdt", [rate as never], NOW), "");
+test("Available in dollars only from a fresh, usable price of the asset's coin, found by its code", () => {
+  const rate = { coin_code: "usdt", price: "1.0002", status: "fresh", usable_for_quote: true, expires_at: "2026-11-21T12:10:00Z" };
+  assert.equal(usdOf("850", "usdt", [rate as never], NOW), "≈ $850");
+  assert.equal(usdOf("850", "other", [rate as never], NOW), "");
+  assert.equal(usdOf("850", "usdt", [{ ...rate, expires_at: "2026-11-21T12:00:00Z" } as never], NOW), "", "an expired price");
+  assert.equal(usdOf("850", "usdt", [{ ...rate, usable_for_quote: false } as never], NOW), "", "a price not fit to quote");
+  assert.equal(usdOf(null, "usdt", [rate as never], NOW), "");
 });
 
 test("the Payouts page reads the list as AdminForth's list and refreshes on the payouts topic", () => {

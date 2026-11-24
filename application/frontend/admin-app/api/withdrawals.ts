@@ -1,14 +1,19 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { networkTitle } from "../custom/chainHue.js";
 import {
+  destinationTypeFor,
+  ownAddressOf,
   parseWithdrawalSubmission,
-  toCreateWithdrawalRequest,
+  usesDestinationTag,
+  type AssetOption,
   type WithdrawalSubmission,
 } from "../custom/withdrawalForm.js";
 // The import cycle with fiatless.ts is inert: neither side runs anything at load time.
-import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
-import { ownAddressOf } from "../custom/withdrawalForm.js";
+import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
+import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
+import { createWithdrawal, runningAssets, send, type RunningAsset } from "./publicApi.js";
 import { RECEIVE_KEY } from "../custom/treasuryReceive.js";
 import { sessionCan } from "../permissions.js";
 import { readShortfalls } from "./overview.js";
@@ -35,15 +40,28 @@ export function withdrawalAudit(
   };
 }
 
-/** Only the two paging parameters cross to the backend; anything else the browser sends stays here. */
-function pageQuery(query: Record<string, unknown>): string {
-  const forwarded = new URLSearchParams();
-  for (const name of ["cursor", "limit"]) {
-    const value = query[name];
-    if (typeof value === "string" && value !== "") forwarded.set(name, value);
+type Row = Record<string, unknown>;
+
+// New payout's choices: each asset the backend can pay out now, named by the console's own catalog rows. The family
+// code that decides the XRPL tag and the floors comes from those rows, never from a public field.
+export function payoutOptions(networks: Row[], assets: Row[], running: RunningAsset[]): AssetOption[] {
+  const payable = new Set(running.filter((asset) => asset.withdraw).map((asset) => asset.id));
+  const byId = new Map(networks.map((network) => [String(network.id), network]));
+  const options: AssetOption[] = [];
+  for (const asset of assets) {
+    const network = byId.get(String(asset.network_id));
+    if (!network || !payable.has(String(asset.id))) continue;
+    const name = String(network.name);
+    const chainCode = String(network.chain_code);
+    const symbol = String(asset.symbol);
+    options.push({
+      value: String(asset.id), label: `${symbol} · ${name}`, symbol, coinCode: String(asset.coin_code), network: name,
+      networkTitle: networkTitle(name, network.network), chain: name, networkId: String(network.id), chainCode,
+      standard: String(asset.standard), decimals: typeof asset.decimals === "number" ? asset.decimals : null,
+      usesTag: usesDestinationTag(chainCode), destinationType: destinationTypeFor(asset.standard),
+    });
   }
-  const text = forwarded.toString();
-  return text === "" ? "" : `?${text}`;
+  return options.sort((a, b) => a.network.localeCompare(b.network) || a.symbol.localeCompare(b.symbol));
 }
 
 // Case folds on every family: a false warning costs a second look, a missed one a fake customer payment.
@@ -65,7 +83,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   const queryOf = (req: IAdminUserExpressRequest) =>
     ((req as unknown as express.Request).query ?? {}) as Record<string, unknown>;
   const query = async (sql: string, params: unknown[] = []) =>
-    (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Record<string, unknown>[];
+    (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
 
   // A queued payout's own page says what its asset's queue is short, as Home does; unknown (null) without the balances key.
   app.get(
@@ -102,21 +120,20 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   );
 
   app.get(
-    `${CONSOLE_API_BASE}/assets`,
+    `${CONSOLE_API_BASE}/withdrawals/options`,
     admin.express.authorize(
-      requireAction("custom:reference.read", async (req, res) => {
+      requireAction("custom:withdrawals.create", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, `/api/v1/assets${pageQuery(queryOf(req))}`, "GET");
-      }),
-    ),
-  );
-
-  app.get(
-    `${CONSOLE_API_BASE}/networks`,
-    admin.express.authorize(
-      requireAction("custom:reference.read", async (req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, `/api/v1/networks${pageQuery(queryOf(req))}`, "GET");
+        try {
+          const [networks, assets, running] = await Promise.all([
+            query(CATALOG_NETWORKS_SQL, [onMainnet()]), query(CATALOG_ASSETS_SQL, [onMainnet(), null]), runningAssets(),
+          ]);
+          res.json({ assets: payoutOptions(networks, assets, running) });
+        } catch (error: unknown) {
+          // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
+          console.error(`payout options failed: ${error instanceof Error ? error.message : String(error)}`);
+          res.status(503).json({ error: "The assets a payout can use are unavailable" });
+        }
       }),
     ),
   );
@@ -146,7 +163,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   );
 
   // The Idempotency-Key is minted once per submission in the dialog, so a retry reuses it; minting here would queue duplicates.
-  // So this route refuses a missing key instead of minting one, audits it first, and is the only place the header is set.
+  // So this route refuses a missing key instead of minting one, audits it first, and is the only caller of createWithdrawal.
   app.post(
     `${CONSOLE_API_BASE}/withdrawals`,
     admin.express.authorize(
@@ -163,13 +180,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
           return;
         }
         // Not req.body: the backend refuses unknown fields such as submission_id and reason.
-        await proxyToFiatless(
-          { body: toCreateWithdrawalRequest(submission), adminUser: req.adminUser },
-          res,
-          "/api/v1/withdrawals",
-          "POST",
-          { "Idempotency-Key": submission.submission_id },
-        );
+        send(res, await createWithdrawal(submission));
       }),
     ),
   );

@@ -142,7 +142,7 @@ import { gapLine, lastCountText, refusalLine, stakedText, type TreasuryNetwork }
 import { shortAddress, foreignKeyOf } from "./addressDisplay";
 import { networkTitle } from "./chainHue";
 import { blockchainExplorer } from "./blockchainExplorer";
-import { runtimeCatalog } from "./catalogData";
+import { consoleCatalog } from "./catalogData";
 import { chainPosition, explorerAddressUrl, fundingNote, historyText, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
 import { answerOf, loadSweepAssets, type SweepState } from "./sweeps";
 import { agoText, homeBalanceRows, treasurySeries, type AssetInfo, type Holding } from "./homeBalances";
@@ -316,15 +316,15 @@ async function caseCount(resourceId: string): Promise<number> {
 // A signal re-reads only the part it moves; a part whose read fails keeps its last good answer and says so.
 const parts: Record<string, () => unknown> = {
   status: () => can(user.value, "blockchains:list") && json("/admin/api/networks/status").then((answer) => { status.value = answer; now.value = Date.now(); }),
-  rule: () => can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
-    .then((found) => { rule.value = found.find((row) => row.id === id.value)?.confirmation_policy ?? null; }),
+  rule: () => can(user.value, "custom:reference.read") && consoleCatalog(user.value)
+    .then((found) => { rule.value = found.networks.find((row) => row.id === id.value)?.confirmation ?? null; }),
   sweep: () => can(user.value, "blockchains:show") && loadSweepAssets(id.value).then((answer) => { sweep.value = answer; }),
   treasury: () => can(user.value, "wallets:show") && json(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`).then((answer) => { treasury.value = answer; }),
   custody: () => canBalances.value && json("/admin/api/treasury").then((answer) => { custody.value = (answer.networks ?? []).find((row: TreasuryNetwork) => row.network_id === id.value) ?? null; }),
   prices: () => can(user.value, "custom:reference.read") && Promise.all([
     json("/admin/api/rates").then((answer) => (Array.isArray(answer.data) ? answer.data : [])),
-    runtimeCatalog<AssetInfo>(user.value, "assets"),
-  ]).then(([found, assets]) => { rates.value = found; catalog.value = assets; }),
+    consoleCatalog(user.value),
+  ]).then(([found, named]) => { rates.value = found; catalog.value = named.assets; }),
   incidents: () => canBalances.value && json(`/admin/api/treasury-incidents?network_id=${encodeURIComponent(id.value)}`).then((answer) => { incidents.value = Array.isArray(answer.incidents) ? answer.incidents : []; }),
   attention: () => can(user.value, "withdrawals:list") && json("/admin/api/overview/attention").then((answer) => {
     shortfalls.value = (Array.isArray(answer.shortfalls) ? answer.shortfalls : []).filter((item: Shortfall) => item.network_id === id.value);

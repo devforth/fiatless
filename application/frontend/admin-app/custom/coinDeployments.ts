@@ -11,10 +11,7 @@ export type Deployment = {
 };
 export type DeploymentsResponse = { coins: CatalogCoin[]; deployments: Deployment[] };
 
-// The Confirmations page's network as GET /admin/api/networks gives it.
-export type CatalogNetwork = { id: string; name: string; network: string; symbol?: string; chain_code?: string };
-
-export function networkLabel(network: CatalogNetwork): string {
+export function networkLabel(network: { name: string; network: string | null }): string {
   const mode = network.network ? network.network.charAt(0) + network.network.slice(1).toLowerCase() : "";
   return mode ? `${network.name} · ${mode}` : network.name;
 }

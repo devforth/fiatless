@@ -95,7 +95,7 @@ import { agoText } from "./homeBalances";
 import { setPageTitle } from "./pageTitle";
 import { payoutDetails, payoutRow, referenceText } from "./payoutList";
 import { ASK_TO_TOP_UP, type Shortfall } from "./treasuryReceive";
-import { readCatalog } from "./withdrawalForm";
+import { consoleCatalog } from "./catalogData";
 import { payoutDots, payoutMark } from "./withdrawalState";
 
 onMounted(() => setPageTitle("Payout"));
@@ -163,7 +163,7 @@ async function readShortfall(payout: Row) {
   }
   if (short.value && canTopUp.value && !coinId.value && can(core.adminUser, "custom:reference.read")) {
     try {
-      const assets = (await readCatalog("assets")) as Row[];
+      const { assets } = await consoleCatalog(core.adminUser);
       coinId.value = String(assets.find((asset) => asset.id === payout.chain_asset_id)?.coin_id ?? "");
     } catch {
       // Top up then opens Receive on the network's own coin.

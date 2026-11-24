@@ -6,7 +6,7 @@ import express from "express";
 import AdminForth from "adminforth";
 import { totpCode } from "./twoFactor.js";
 
-// A stand-in for the Fiatless backend's asset catalog: the one network the schema holds, BTC active on it.
+// A stand-in for the backend's runtime catalog: the one asset the schema holds runs here. Its names are the console's reads.
 const backendCalls: string[] = [];
 const backend = http.createServer((req, res) => {
   backendCalls.push(String(req.url));

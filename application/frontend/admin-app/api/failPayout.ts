@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import AdminForth from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { failPayoutDecision, parseFailPayoutSubmission, toFailPayoutRequest } from "../custom/failPayout.js";
-import { CONSOLE_API_BASE, proxyToFiatless, requireAction } from "./fiatless.js";
+import { failPayout, send } from "./publicApi.js";
+import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
 
 // The backend takes the person from this audit row, by its id, and fails the payout only if the row records this decision.
 export function initFailPayoutApi(app: express.Application, admin: AdminForth) {
@@ -33,12 +34,7 @@ export function initFailPayoutApi(app: express.Application, admin: AdminForth) {
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(
-          { body: toFailPayoutRequest(submission, auditEventId), adminUser: req.adminUser },
-          res,
-          `/api/v1/admin/withdrawals/${submission.withdrawal_id}/fail`,
-          "POST",
-        );
+        send(res, await failPayout(submission.withdrawal_id, toFailPayoutRequest(submission, auditEventId)));
       }),
     ),
   );

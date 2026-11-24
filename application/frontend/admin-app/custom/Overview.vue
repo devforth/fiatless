@@ -105,7 +105,7 @@ import ChainDot from "./ChainDot.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
 import SetAsideItems from "./SetAsideItems.vue";
 import { can } from "./can";
-import { runtimeCatalog } from "./catalogData";
+import { consoleCatalog } from "./catalogData";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import {
@@ -206,7 +206,7 @@ const readJSON = (signal: AbortSignal) => async (url: string) => {
 async function readBalances(read: (url: string) => Promise<any>) {
   const reference = can(core.adminUser, "custom:reference.read");
   // The catalog names assets on its own, so a payout line keeps its unit when a balance read fails.
-  const named = reference ? runtimeCatalog<AssetInfo>(core.adminUser, "assets").catch(() => []) : Promise.resolve([]);
+  const named: Promise<AssetInfo[]> = reference ? consoleCatalog(core.adminUser).then((found) => found.assets, () => []) : Promise.resolve([]);
   void named.then((catalog) => { if (catalog.length) assets.value = catalog; });
   const [body, custody, rates, catalog] = await Promise.all([
     read("/admin/api/overview/treasury"),

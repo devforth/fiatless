@@ -58,7 +58,7 @@ import { can } from "./can";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { LEDGER_HEADS, assetOptions, ledgerFilters, ledgerSort, linkedQuery, movementRow, networkOptions, type LedgerQuery } from "./ledgerQuery";
 import { PAGE_SIZE, pageOf } from "./payoutList";
-import { readCatalog } from "./withdrawalForm";
+import { consoleCatalog } from "./catalogData";
 
 type Row = Record<string, unknown>;
 const route = useRoute();
@@ -132,6 +132,6 @@ onMounted(async () => {
   // Without these the filter is left out; the rest still works.
   callAdminForthApi({ path: "/get_resource_foreign_data", method: "POST", body: { resourceId: "wallet_transactions", column: "blockchain_id", limit: 100, offset: 0 } })
     .then((answer) => { networks.value = networkOptions(answer?.items, mode === "mainnet"); }, () => {});
-  if (can(core.adminUser, "custom:reference.read")) readCatalog("assets").then((list) => { assets.value = assetOptions(list); }, () => {});
+  if (can(core.adminUser, "custom:reference.read")) consoleCatalog(core.adminUser).then((found) => { assets.value = assetOptions(found.assets); }, () => {});
 });
 </script>

@@ -49,6 +49,47 @@ export const RATE_SOURCES_SQL = `
    ORDER BY coin.code, mapping.key
 `;
 
+// The console's catalog of this mode's networks ($1: mainnet): names, family codes and the active confirmation rule.
+export const CATALOG_NETWORKS_SQL = `
+  SELECT network.id, network.name, network.network, family.code AS chain_code, network.explorer_url,
+         head.policy_version AS rule_version, policy.mode AS rule_mode, policy.required_confirmation_count,
+         policy.target_phase
+    FROM public.blockchains AS network
+    JOIN public.chains AS family ON family.id = network.chain_id
+    LEFT JOIN public.confirmation_policy_heads AS head ON head.blockchain_id = network.id
+    LEFT JOIN public.confirmation_policies AS policy
+      ON policy.id = head.policy_id AND policy.version = head.policy_version AND policy.blockchain_id = network.id
+   WHERE (network.network IS NOT DISTINCT FROM 'MAINNET') = $1
+   ORDER BY network.name, network.id
+`;
+
+// Each asset of this mode's networks ($1), or of one network ($2), with its coin; the flags are what a person enabled.
+export const CATALOG_ASSETS_SQL = `
+  SELECT deployment.chain_asset_id AS id, deployment.blockchain_id AS network_id, deployment.coin_id,
+         coin.code AS coin_code, coin.symbol, coin.name, coin.logo_url, deployment.standard, deployment.decimals,
+         deployment.state, deployment.deposit_enabled AS deposit, deployment.withdraw_enabled AS withdraw
+    FROM public.chain_asset_deployments AS deployment
+    JOIN public.coins AS coin ON coin.id = deployment.coin_id
+    JOIN public.blockchains AS network ON network.id = deployment.blockchain_id
+   WHERE (network.network IS NOT DISTINCT FROM 'MAINNET') = $1
+     AND ($2::uuid IS NULL OR deployment.blockchain_id = $2::uuid)
+   ORDER BY network.name, coin.symbol, deployment.chain_asset_id
+`;
+
+type Row = Record<string, unknown>;
+
+/** A network as the console's catalog names it. */
+export function catalogNetworkOf(row: Row) {
+  return {
+    id: row.id, name: row.name, network: row.network, chain_code: row.chain_code, explorer_url: row.explorer_url ?? null,
+    confirmation: row.rule_mode == null ? null : {
+      version: Number(row.rule_version), mode: row.rule_mode,
+      required_confirmation_count: row.required_confirmation_count == null ? null : Number(row.required_confirmation_count),
+      target_phase: row.target_phase ?? null,
+    },
+  };
+}
+
 // A running collector keeps each provider's next poll ahead of now; five minutes past it, nothing is collecting.
 export const RATE_PROVIDERS_SQL = `
   SELECT provider, next_poll_at, next_poll_at > now() - interval '5 minutes' AS polling
@@ -75,6 +116,23 @@ export function initCatalogApi(app: express.Application, admin: AdminForth) {
           res.json({ coins, deployments });
         } catch (error: unknown) {
           unavailable(res, "Assets", error);
+        }
+      }),
+    ),
+  );
+
+  app.get(
+    `${CONSOLE_API_BASE}/catalog`,
+    admin.express.authorize(
+      requireAction("custom:reference.read", async (_req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        try {
+          const [networks, assets] = await Promise.all([
+            query(CATALOG_NETWORKS_SQL, [onMainnet()]), query(CATALOG_ASSETS_SQL, [onMainnet(), null]),
+          ]);
+          res.json({ networks: networks.map(catalogNetworkOf), assets });
+        } catch (error: unknown) {
+          unavailable(res, "Networks and assets", error);
         }
       }),
     ),

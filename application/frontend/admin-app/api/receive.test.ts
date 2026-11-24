@@ -5,6 +5,7 @@ import { assistantView } from "../assistant.js";
 import { RECEIVE_KEY } from "../custom/treasuryReceive.js";
 import { catalogKeys } from "../permissions.js";
 import { seedRoleGrants } from "../seedRoles.js";
+import { CATALOG_ASSETS_SQL } from "./catalog.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { CHECKPOINT_SQL } from "./overview.js";
 import {
@@ -35,19 +36,25 @@ const session = (permissions: string[]) => ({
   permissions,
 });
 
-const asset = (id: string, network: string, coin: string, symbol: string, standard: string) =>
-  ({ id, network_id: network, coin_id: coin, symbol, standard, state: "active" });
+const asset = (id: string, network: string, coin: string, symbol: string, standard: string, state = "active") =>
+  ({ id, network_id: network, coin_id: coin, symbol, name: "", standard, state });
 
-// BTC on signet alone; USDT on Nile and BSC; TRX on Nile. A network with no treasury (no wallet_meta) lists nothing.
+// The console's catalog: BTC on signet alone; USDT on Nile and BSC; TRX on Nile. A network with no treasury (no
+// wallet_meta) lists nothing; an asset not active, or not running here, is no option.
 const CATALOG = [
   { ...asset("b1", SIGNET, BTC, "BTC", "native"), name: "Bitcoin" },
   asset("t1", NILE, TRX, "TRX", "native"),
   asset("u1", NILE, USDT, "USDT", "tron_trc20"),
   asset("u2", BSC, USDT, "USDT", "evm_bep20"),
   asset("x9", "99999999-9999-4999-8999-999999999999", BTC, "BTC", "native"),
+  asset("p1", NILE, USDT, "USDP", "tron_trc20", "pending_validation"),
+  asset("s1", BSC, TRX, "WTRX", "evm_bep20"),
 ];
+// The backend's runtime catalog: which assets run here (not s1), with fields the console never reads.
+const RUNNING = ["b1", "t1", "u1", "u2", "x9", "p1"].map((id) => ({ id, capabilities: { deposit: true, withdraw: true }, coin_id: "public" }));
 
 function rowsFor(sql: string, params: unknown[] = []): Row[] {
+  if (sql === CATALOG_ASSETS_SQL) return CATALOG;
   if (sql === RECEIVE_NETWORKS_SQL) {
     return [
       { blockchain_id: SIGNET, name: "Bitcoin", network: "signet", chain_code: "btc", explorer_url: "https://mempool.space/signet" },
@@ -91,8 +98,8 @@ function harness(options: { audit?: { ok: boolean; error?: string }; backend?: (
   initReceiveApi(app as never, admin as never);
   // Two pages, so a reader that stops at the first misses BSC's USDT.
   const backend = options.backend ?? ((url: string) => Response.json(url.includes("cursor=")
-    ? { data: CATALOG.slice(3), page: { next_cursor: null, has_more: false } }
-    : { data: CATALOG.slice(0, 3), page: { next_cursor: "page two", has_more: true } }));
+    ? { data: RUNNING.slice(3), page: { next_cursor: null, has_more: false } }
+    : { data: RUNNING.slice(0, 3), page: { next_cursor: "page two", has_more: true } }));
   async function get(route: string, permissions: string[], query: Row = {}) {
     const captured = { status: 200, body: undefined as any, headers: {} as Record<string, string> };
     const res = {
@@ -157,14 +164,16 @@ test("the options list each treasury's active assets by network with their statu
   assert.deepEqual(reply.body.networks.map((network: Row) => network.network_id), [SIGNET, NILE, BSC]);
   const [signet, nile, bsc] = reply.body.networks;
   assert.deepEqual(signet.assets, [{ asset_id: "b1", coin_id: BTC, symbol: "BTC", name: "Bitcoin", standard: "native", counted: false, reason: "history_incomplete" }]);
-  assert.deepEqual(nile.assets.map((entry: Row) => [entry.symbol, entry.counted]), [["TRX", null], ["USDT", true]]);
-  assert.deepEqual(bsc.assets.map((entry: Row) => entry.symbol), ["USDT"], "the catalog's second page was not read");
+  assert.deepEqual(nile.assets.map((entry: Row) => [entry.symbol, entry.counted]), [["TRX", null], ["USDT", true]],
+    "an asset not active is offered");
+  assert.deepEqual(bsc.assets.map((entry: Row) => entry.symbol), ["USDT"],
+    "the second page of what runs here was not read, or an asset not running here is offered");
   assert.equal(nile.scanner.scanner_lag, "0");
   assert.equal(signet.scanner, null, "a network the scanner never reported reads unknown, not healthy");
   assert.doesNotMatch(JSON.stringify(reply.body), /Treasury|tb1q/);
   assert.deepEqual(h.audited, [], "listing the options reveals nothing, so it records nothing");
   assert.ok(!h.order.includes("address"));
-  assert.ok(h.fetched.every((url) => url.includes("/api/v1/assets?state=active&limit=100")), h.fetched.join(" "));
+  assert.deepEqual(h.fetched.map((url) => new URL(url).search), ["?limit=100", "?limit=100&cursor=page+two"]);
 });
 
 test("an asset on one network answers its address in the same call, audited first, once", async () => {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { assetAdmitAudit, assetEnableAudit, coinCreateAudit, initAssetsApi } from "./assets.js";
+import { CATALOG_ASSETS_SQL } from "./catalog.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { AUDIT_UNWRITTEN, buildConsoleAuditRow } from "../consoleAudit.js";
 
@@ -33,6 +34,7 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   const order: string[] = [];
   const rows: Array<Record<string, unknown>> = [];
   const fetched: Array<{ url: string; method?: string; body?: string }> = [];
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
   let upstream: { status: number; body: unknown } = { status: 200, body: { ok: true } };
   const app = {
     get: (path: string, handler: Handler) => routes.set(`GET ${path}`, handler),
@@ -40,12 +42,18 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   };
   const admin = {
     express: { authorize: (handler: Handler) => handler },
-    resource: () => ({
+    resource: (id: string) => ({
       async create(record: Record<string, unknown>) {
         order.push("audit");
         rows.push(record);
         return audit;
       },
+      dataConnector: { client: { async query(sql: string, params: unknown[]) {
+        assert.equal(id, "blockchains");
+        order.push("query");
+        queries.push({ sql, params });
+        return { rows: [{ id: ASSET, network_id: NETWORK, symbol: "USDT", state: "active", deposit: true, withdraw: false }] };
+      } } },
     }),
   };
   initAssetsApi(app as never, admin as never);
@@ -60,7 +68,7 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   const answer = (status: number, body: unknown) => {
     upstream = { status, body };
   };
-  return { routes, order, rows, fetched, fetchStub, answer };
+  return { routes, order, rows, fetched, queries, fetchStub, answer };
 }
 
 function response() {
@@ -183,21 +191,16 @@ test("each write door names its own key in the refusal, before anything is recor
   assert.deepEqual(h.order, []);
 });
 
-test("the reads need only their read key and forward the network id with its paging", async () => {
+test("the reads need only their read key; a network's assets come from the console's own catalog", async () => {
   const h = harness();
-  h.answer(200, { data: [], page: { next_cursor: null } });
   const { captured, res } = response();
   await withProxy(h.fetchStub as never, () =>
     h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: NETWORK }, query: { limit: "100", cursor: "abc", other: "dropped" } }, res),
   );
-  assert.equal(captured.status, 200);
-  assert.ok(h.fetched[0].url.endsWith(`/api/v1/assets?network_id=${NETWORK}&cursor=abc&limit=100`), h.fetched[0].url);
-
-  const plain = response();
-  await withProxy(h.fetchStub as never, () =>
-    h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: NETWORK }, query: {} }, plain.res),
-  );
-  assert.ok(h.fetched[1].url.endsWith(`/api/v1/assets?network_id=${NETWORK}`), h.fetched[1].url);
+  assert.equal(captured.status ?? 200, 200, "express answers 200 when no status is set");
+  assert.deepEqual(captured.body, { data: [{ id: ASSET, network_id: NETWORK, symbol: "USDT", state: "active", deposit: true, withdraw: false }] });
+  assert.deepEqual(h.queries, [{ sql: CATALOG_ASSETS_SQL, params: [false, NETWORK] }], "this mode's catalog, that network");
+  assert.equal(h.fetched.length, 0, "the merchant API was asked for a network's assets");
 
   const refused = response();
   await withProxy(h.fetchStub as never, () =>
@@ -342,13 +345,13 @@ test("on mainnet, whose backend mounts none of these doors, each refuses before 
   }
   assert.deepEqual(h.order, [], "a mainnet door wrote an audit row or called the backend");
 
-  // The network's asset list is the merchant API's, which mainnet mounts.
-  h.answer(200, { data: [], page: { next_cursor: null } });
+  // The network's asset list is the console's own read, in both modes.
   const list = response();
   await withProxy(h.fetchStub as never, () =>
     h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: NETWORK }, query: {} }, list.res), "mainnet");
-  assert.equal(list.captured.status, 200);
-  assert.deepEqual(h.order, ["fetch"]);
+  assert.equal(list.captured.status ?? 200, 200);
+  assert.deepEqual(h.order, ["query"]);
+  assert.deepEqual(h.queries[0].params, [true, NETWORK]);
 });
 
 test("a change the audit trail cannot record is not attempted", async () => {

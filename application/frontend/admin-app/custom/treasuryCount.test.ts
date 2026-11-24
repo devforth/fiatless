@@ -16,11 +16,11 @@ import {
   payableOf,
   refusalLine,
   stakedText,
-  toCountRequest,
   typedBack,
   type TreasuryAsset,
 } from "./treasuryCount.js";
 import { formatConsoleDateTime } from "./consoleDate.js";
+import { countTreasuryRequest } from "../api/publicApi.js";
 import { homeBalanceRows, networkCards } from "./homeBalances.js";
 import { CONSOLE_COLORS, contrastRatio } from "../theme.js";
 
@@ -179,7 +179,7 @@ test("a submission is checked at the boundary, and on mainnet only with the amou
 });
 
 test("the backend gets exactly its six fields, with the console's audit event", () => {
-  const request = toCountRequest(valid, "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d");
+  const request = countTreasuryRequest(valid, "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d");
   assert.deepEqual(request, { ...valid, console_audit_event_id: "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d" });
   assert.deepEqual(Object.keys(request).sort(), ["chain_asset_id", "console_audit_event_id", "expected_gap", "network_id", "position", "reason"]);
 });

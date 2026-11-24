@@ -5,7 +5,8 @@ import { sessionCan } from "../permissions.js";
 import { homeBalanceRows, waited, type ArrivingRow, type TreasuryRow } from "../custom/homeBalances.js";
 import { NOT_SETTLED, type TreasuryNetwork } from "../custom/treasuryCount.js";
 import { PAYOUT_FAILURE_CODES } from "../custom/withdrawalState.js";
-import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL, treasuryNetworks } from "./overview.js";
+import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
+import { treasuryNetworks } from "./publicApi.js";
 import { OPEN_INCIDENTS_SQL } from "./treasuryIncidents.js";
 
 export const HOME_TOOL_PATH = "/assistant/home_overview";

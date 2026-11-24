@@ -19,8 +19,8 @@ export type TreasuryRow = {
   coin_code: string | null;
 };
 export type ArrivingRow = { blockchain_id: string; chain_asset_id: string; symbol: string | null; amount: string };
-/** The runtime asset catalog: names assets the treasury has never held. */
-export type AssetInfo = { id: string; symbol?: string; coin_id?: string };
+/** The console's asset catalog: names assets the treasury has never held. */
+export type AssetInfo = { id: string; symbol?: string; coin_id?: string; coin_code?: string };
 export type Checkpoint = {
   blockchain_id?: string;
   last_successful_scan_at: string | null;
@@ -86,8 +86,10 @@ export function homeBalanceRows(
   }
   const incoming = new Map((arriving ?? []).map((row) => [row.chain_asset_id, row]));
   const catalog = new Map(assets.map((asset) => [asset.id, asset]));
-  const rateOf = (assetId: string) => rates.find((entry) =>
-    (coins.has(assetId) && entry.coin_code === coins.get(assetId)) || (catalog.get(assetId)?.coin_id && entry.coin_id === catalog.get(assetId)?.coin_id));
+  const rateOf = (assetId: string) => {
+    const coin = coins.get(assetId) ?? catalog.get(assetId)?.coin_code;
+    return coin === undefined ? undefined : rates.find((entry) => entry.coin_code === coin);
+  };
   const arrivingOf = (assetId: string) => (arriving === null ? null : incoming.get(assetId)?.amount ?? "0");
 
   const rows: HomeRow[] = [];

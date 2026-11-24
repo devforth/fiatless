@@ -33,9 +33,8 @@ const network = (assets: TreasuryAsset[], extra: Partial<TreasuryNetwork> = {}):
   ({ network_id: NET, name: "Ethereum", namespace: "eip155", assets, ...extra });
 const named: TreasuryRow[] = [{ blockchain_id: NET, chain_name: "Ethereum", network: "SEPOLIA", chain_asset_id: "eth", coin_code: "eth" }];
 const rate = (extra: Partial<Rate> = {}): Rate => ({
-  coin_id: "coin-eth", coin_code: "eth", quote_currency: "USD", price: "2000", status: "fresh", source_count: 2,
-  sources: ["a", "b"], as_of: "2026-09-22T11:59:00Z", expires_at: "2026-09-22T12:05:00Z", usable_for_quote: true,
-  observations: [], ...extra,
+  coin_code: "eth", price: "2000", status: "fresh", as_of: "2026-09-22T11:59:00Z", expires_at: "2026-09-22T12:05:00Z",
+  usable_for_quote: true, ...extra,
 });
 
 test("the main figure is what is on chain, and ready to pay out is the backend's payable", () => {
@@ -238,7 +237,7 @@ test("arriving is exact, unknown when unread, and an asset only arriving still g
       { blockchain_id: NET, chain_asset_id: "eth", symbol: "ETH", amount: "0.000000000000000001" },
       { blockchain_id: NET, chain_asset_id: "usdc", symbol: "USDC", amount: "2.5" },
     ],
-    [], NOW, [{ id: "usdc", symbol: "USDC.e", coin_id: "coin-usdc" }],
+    [], NOW, [{ id: "usdc", symbol: "USDC.e", coin_id: "coin-usdc", coin_code: "usdc" }],
   );
   assert.deepEqual(rows.map((row) => [row.symbol, row.arriving, row.onChain, row.ready]), [
     ["ETH", "0.000000000000000001", "5.5", "3.2"],
@@ -261,9 +260,11 @@ test("USD is of the on-chain figure, exactly, and omitted when the rate is not e
   assert.equal(usd(rate({ usable_for_quote: false })), null);
   assert.equal(usd(rate({ expires_at: "2026-09-22T11:00:00Z" })), null);
   assert.equal(usd(rate({ price: null })), null);
-  // No coin code for the asset: the catalog's coin id finds the rate.
-  const viaCatalog = homeBalanceRows([network([asset()])], [], [], [rate({ coin_code: "other" })], NOW, [{ id: "eth", coin_id: "coin-eth" }]);
+  // No treasury row names the asset's coin: the console's catalog does, by code.
+  const viaCatalog = homeBalanceRows([network([asset()])], [], [], [rate({ coin_code: "other" }), rate()], NOW, [{ id: "eth", coin_id: "coin-eth", coin_code: "eth" }]);
   assert.equal(viaCatalog[0].usd, "11,000");
+  assert.equal(homeBalanceRows([network([asset()])], [], [], [rate()], NOW, [{ id: "eth", coin_id: "coin-eth" }])[0].usd, null,
+    "a coin id alone joined a rate");
 });
 
 test("a network is delayed unless it is scanned, at the head, fresh, not failing and not halted", () => {

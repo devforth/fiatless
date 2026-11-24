@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
-  assetOptions,
   destinationTypeFor,
   errorMessageOf,
   FEE_POLICIES,
@@ -15,11 +14,12 @@ import {
   payoutNetworks,
   reviewWarnings,
   sendPayout,
-  toCreateWithdrawalRequest,
   usesDestinationTag,
   validateAmount,
   validateTag,
+  type AssetOption,
 } from "./withdrawalForm.js";
+import { createWithdrawalRequest as toCreateWithdrawalRequest } from "../api/publicApi.js";
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -165,51 +165,6 @@ test("a refusal is shown as the backend wrote it", () => {
   assert.equal(errorMessageOf({ error: "" }, 500), "The request failed with status 500");
 });
 
-test("the asset select lists only what can be paid out, each naming its network", () => {
-  const networks = [
-    { id: "n-tron", name: "TRON Nile", chain_code: "tron" },
-    { id: "n-xrpl", name: "XRPL Testnet", chain_code: "xrpl" },
-    { id: "n-sol", name: "Solana Devnet", chain_code: "solana" },
-  ];
-  const assets = [
-    { id: "a-usdt-tron", network_id: "n-tron", symbol: "USDT", standard: "tron_trc20", decimals: 6, capabilities: { withdraw: true } },
-    { id: "a-trx", network_id: "n-tron", symbol: "TRX", standard: "native", decimals: 6, capabilities: { withdraw: true } },
-    { id: "a-xrp", network_id: "n-xrpl", symbol: "XRP", standard: "native", decimals: null, capabilities: { withdraw: true } },
-    { id: "a-usdc-sol", network_id: "n-sol", symbol: "USDC", standard: "solana_spl", decimals: 6, capabilities: { withdraw: true } },
-    { id: "a-orphan", network_id: "n-gone", symbol: "ORPHAN", standard: "native", decimals: 18, capabilities: { withdraw: true } },
-    { id: "a-off", network_id: "n-tron", symbol: "OFF", standard: "native", decimals: 6, capabilities: { withdraw: false } },
-    { id: "a-unknown", network_id: "n-tron", symbol: "UNK", standard: "native", decimals: 6 },
-    { symbol: "no id", capabilities: { withdraw: true } },
-  ];
-  const options = assetOptions(assets, networks);
-  assert.deepEqual(
-    options.map((option) => option.label),
-    [
-      "USDC · Solana Devnet",
-      "TRX · TRON Nile",
-      "USDT · TRON Nile",
-      "ORPHAN · unknown network",
-      "XRP · XRPL Testnet",
-    ],
-  );
-  const xrp = options.find((option) => option.value === "a-xrp")!;
-  assert.equal(xrp.usesTag, true);
-  assert.equal(xrp.decimals, null);
-  assert.equal(xrp.destinationType, "address");
-  assert.equal(xrp.networkId, "n-xrpl");
-  assert.equal(xrp.chainCode, "xrpl");
-  assert.equal(xrp.standard, "native");
-  const usdc = options.find((option) => option.value === "a-usdc-sol")!;
-  assert.equal(usdc.usesTag, false);
-  assert.equal(usdc.destinationType, "wallet_owner");
-  const usdt = options.find((option) => option.value === "a-usdt-tron")!;
-  assert.equal(usdt.usesTag, false);
-  assert.equal(usdt.decimals, 6);
-  assert.equal(usdt.destinationType, "address");
-  assert.equal(usdt.networkId, "n-tron");
-  assert.deepEqual(assetOptions([], []), []);
-});
-
 test("the payout form does not call every held-back balance blocked", () => {
   const form = readFileSync(new URL("./NewPayout.vue", import.meta.url), "utf8");
   assert.equal(/payouts are blocked/i.test(form), false, "NewPayout.vue says 'payouts are blocked' whatever the reason");
@@ -295,19 +250,18 @@ test("a Retry after an unknown result reaches the backend under the first send's
 });
 
 test("the network and asset pickers group the payable assets by network, native first", () => {
-  const networks = [
-    { id: "n-tron", name: "Tron", network: "NILE", chain_code: "tron" },
-    { id: "n-btc", name: "Bitcoin", network: "SIGNET", chain_code: "bitcoin" },
-  ];
-  const assets = [
-    { id: "a-usdt", coin_id: "c-usdt", network_id: "n-tron", symbol: "USDT", standard: "tron_trc20", decimals: 6, capabilities: { withdraw: true } },
-    { id: "a-trx", coin_id: "c-trx", network_id: "n-tron", symbol: "TRX", standard: "native", decimals: 6, capabilities: { withdraw: true } },
-    { id: "a-btc", coin_id: "c-btc", network_id: "n-btc", symbol: "BTC", standard: "native", decimals: 8, capabilities: { withdraw: true } },
-  ];
-  const grouped = payoutNetworks(assetOptions(assets, networks));
+  const option = (value: string, symbol: string, standard: string, networkId: string, networkTitle: string, chain: string): AssetOption => ({
+    value, label: `${symbol} · ${chain}`, symbol, coinCode: symbol.toLowerCase(), network: chain, networkTitle, chain, networkId,
+    chainCode: chain.toLowerCase(), standard, decimals: 6, usesTag: false, destinationType: "address",
+  });
+  const grouped = payoutNetworks([
+    option("a-usdt", "USDT", "tron_trc20", "n-tron", "Tron Nile", "Tron"),
+    option("a-btc", "BTC", "native", "n-btc", "Bitcoin Signet", "Bitcoin"),
+    option("a-trx", "TRX", "native", "n-tron", "Tron Nile", "Tron"),
+  ]);
   assert.deepEqual(grouped.map((network) => `${network.title}/${network.chain}: ${network.assets.map((asset) => asset.symbol).join(",")}`),
     ["Bitcoin Signet/Bitcoin: BTC", "Tron Nile/Tron: TRX,USDT"]);
-  assert.equal(grouped[1].assets[1].coinId, "c-usdt");
+  assert.equal(grouped[1].assets[1].coinCode, "usdt");
 });
 
 test("the form names a typed field's problem in a few words, the same rules the route applies", () => {

@@ -147,7 +147,7 @@ import PaymentArrivals from "./PaymentArrivals.vue";
 import StatusMark from "./StatusMark.vue";
 import { foreignKeyOf } from "./addressDisplay";
 import { can } from "./can";
-import { catalogResource, runtimeCatalog } from "./catalogData";
+import { catalogResource, consoleCatalog } from "./catalogData";
 import { caseTabOf, type CaseTab } from "./caseKinds";
 import {
   CASE_HEADS, CLOSED_STATUSES, OPEN_STATUSES, arrivalRows, caseTabsFor, gapRows, incidentRows, openCounts, payoutCaseRows,
@@ -324,7 +324,7 @@ const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
     if (!shortfalls.length) return { rows, more: full(incidents) };
     const canTopUp = attention.can_top_up === true;
     // Top up names the coin when the catalog can say it; the network alone otherwise.
-    if (canTopUp && !assets && can(core.adminUser, "custom:reference.read")) assets = runtimeCatalog<AssetInfo>(core.adminUser, "assets").catch(() => []);
+    if (canTopUp && !assets && can(core.adminUser, "custom:reference.read")) assets = consoleCatalog(core.adminUser).then((found) => found.assets, () => []);
     const catalog = canTopUp && assets ? await assets : [];
     return { rows: [...shortfallRows({
       shortfalls, payouts: Array.isArray(attention.withdrawals) ? attention.withdrawals : [], networks: networks.value, canTopUp,
