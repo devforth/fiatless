@@ -5,12 +5,12 @@
       <div>
         <h2 class="permission-eyebrow">Granted</h2>
         <p class="permission-total">{{ selectedCount }} <span>of {{ allKeys.length }}</span></p>
-        <p class="text-xs text-consoleTextDim">{{ selectedHighRiskCount }} high risk</p>
+        <p class="text-consoleTextDim">{{ selectedHighRiskCount }} high risk</p>
       </div>
       <p v-if="editable" role="status" aria-live="polite" class="text-sm text-consoleWarning">{{ changedCount ? `${changedCount} changed, not saved` : '' }}</p>
     </div>
-    <p class="flex items-center gap-1.5 text-xs text-consoleTextDim">
-      <span class="h-2.5 w-2.5 shrink-0 rounded ring-1 ring-pillWarningEdge bg-pillWarningFill" aria-hidden="true" />
+    <p class="flex items-center gap-1.5 text-consoleTextDim">
+      <span class="h-2.5 w-2.5 shrink-0 rounded border border-pillWarningEdge bg-pillWarningFill" aria-hidden="true" />
       Boxed: high risk, writes or reveals data
     </p>
 
@@ -42,7 +42,7 @@
       <p v-if="basedOnError" role="alert" class="text-sm text-consoleNegative">
         {{ basedOnError }}
       </p>
-      <p v-else class="text-xs text-consoleTextDim">Copies that role's ticks; no link is kept.</p>
+      <p v-else class="text-consoleTextDim">Copies that role's ticks; no link is kept.</p>
     </div>
 
     <p v-if="grid.length === 0" class="text-sm text-consoleTextDim" role="status">
@@ -51,20 +51,20 @@
 
     <section v-for="section in grid" :key="section.title" class="permission-section">
       <div class="permission-section-heading">
-        <label v-if="editable" class="permission-select-all">
+        <label v-if="editable" class="permission-check">
           <input type="checkbox" :checked="section.keys.length > 0 && countOf(section.keys) === section.keys.length" :indeterminate="countOf(section.keys) > 0 && countOf(section.keys) < section.keys.length" @change="apply(section.keys, ($event.target as HTMLInputElement).checked)" />
+          <span class="permission-box" aria-hidden="true"></span>
           <span class="sr-only">All {{ section.title }} permissions</span>
         </label>
-        <h3 class="text-sm font-semibold text-consoleText">{{ section.title }}<InfoTip v-if="section.note" :text="section.note" /></h3>
-        <span class="text-xs tabular-nums text-consoleTextDim">{{ countOf(section.keys) }} of {{ section.keys.length }}</span>
+        <h3 class="text-sm font-semibold text-consoleText">{{ section.title }}</h3>
+        <span class="tabular-nums text-consoleTextDim">{{ countOf(section.keys) }} of {{ section.keys.length }}</span>
       </div>
 
-      <!-- Scrolls sideways only when it must: an overflow-x box scrolls on both axes and would disable the sticky header. -->
-      <!-- Single-column sections never scroll, so their tooltips are not clipped. -->
+      <!-- Scrolls sideways only when it must. -->
       <div class="permission-scroll" :class="{ 'overflow-x-auto': section.columns.length > 1 }" :tabindex="scrollable(section) ? 0 : undefined" :role="scrollable(section) ? 'region' : undefined" :aria-label="scrollable(section) ? `${section.title} permissions; scroll horizontally on small screens` : undefined">
         <table class="permission-table text-left text-sm text-consoleText" :class="section.columns.length === 1 ? 'permission-table-single' : 'min-w-[34rem]'">
           <caption v-if="!editable" class="sr-only">{{ section.title }}: {{ countOf(section.keys) }} of {{ section.keys.length }} permissions granted</caption>
-          <thead class="sticky top-14 z-10 bg-consoleSurface text-xs uppercase text-consoleTextDim">
+          <thead class="bg-consoleSurface text-consoleTextDim">
             <tr>
               <th scope="col" class="py-2 pr-4 font-medium"><span class="sr-only">Permission</span></th>
               <th
@@ -73,8 +73,9 @@
                 scope="col"
                 class="px-2 py-2 text-center font-medium"
               >
-                <label v-if="editable && column.keys.length" class="permission-column-toggle">
+                <label v-if="editable && column.keys.length" class="permission-check permission-column-toggle">
                   <input type="checkbox" :checked="countOf(column.keys) === column.keys.length" :indeterminate="countOf(column.keys) > 0 && countOf(column.keys) < column.keys.length" @change="apply(column.keys, ($event.target as HTMLInputElement).checked)" />
+                  <span class="permission-box" aria-hidden="true"></span>
                   <span>{{ column.label }}</span>
                   <span class="sr-only"> — all {{ section.title }} subjects</span>
                 </label>
@@ -90,11 +91,12 @@
             >
               <th scope="row" class="py-2 pr-4 align-top text-left font-normal">
                 <div class="flex items-center gap-2 font-medium text-consoleText">
-                  <label v-if="editable" class="permission-select-all">
+                  <label v-if="editable" class="permission-check">
                     <input type="checkbox" :checked="row.keys.length > 0 && countOf(row.keys) === row.keys.length" :indeterminate="countOf(row.keys) > 0 && countOf(row.keys) < row.keys.length" @change="apply(row.keys, ($event.target as HTMLInputElement).checked)" />
+                    <span class="permission-box" aria-hidden="true"></span>
                     <span class="sr-only">All {{ row.label }} permissions</span>
                   </label>
-                  {{ row.label }}<InfoTip v-if="row.description && !section.note" :text="row.description" />
+                  {{ row.label }}
                 </div>
               </th>
               <td
@@ -110,17 +112,17 @@
                 <!-- Native label + checkbox so the whole cell is clickable; afcl's Checkbox brings a label that cannot nest. -->
                 <label
                   v-else-if="editable"
-                  class="relative mx-auto flex h-8 w-8 cursor-pointer items-center justify-center rounded"
+                  class="permission-check mx-auto rounded-lg"
                   :class="cell.high ? HIGH_CHIP : ''"
                 >
                   <input
                     type="checkbox"
-                    class="h-4 w-4 cursor-pointer accent-consoleLink [color-scheme:dark]"
                     :checked="selected.has(cell.key)"
                     @change="toggle(cell.key, $event)"
                   />
-                  <span class="sr-only">{{ cell.label }}</span>
-                  <span v-if="originalSelected.has(cell.key) !== selected.has(cell.key)" class="permission-change" :class="selected.has(cell.key) ? 'text-consolePositive' : 'text-consoleWarning'">{{ selected.has(cell.key) ? 'added' : 'removed' }}</span>
+                  <span class="permission-box" aria-hidden="true"></span>
+                  <span class="sr-only">{{ cell.label }}{{ originalSelected.has(cell.key) !== selected.has(cell.key) ? ", changed" : "" }}</span>
+                  <span v-if="originalSelected.has(cell.key) !== selected.has(cell.key)" class="permission-change" aria-hidden="true"></span>
                 </label>
                 <template v-else>
                   <span
@@ -165,7 +167,6 @@ import {
   keysFrom,
   selectionFrom,
 } from "./rolePermissions";
-import InfoTip from "./InfoTip.vue";
 
 // The grid's shape arrives in meta.catalog, never fetched; a null cell means no such key, not "not granted".
 // One component serves show, create and edit: meta.readonly says which.
@@ -198,7 +199,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: "update:value", value: string[]): void }>();
 
 /** High risk, said with a shape as well as a hue. */
-const HIGH_CHIP = "ring-1 ring-pillWarningEdge bg-pillWarningFill ring-pillWarningEdge bg-pillWarningFill";
+const HIGH_CHIP = "border border-pillWarningEdge bg-pillWarningFill";
 
 const meta = computed(() => (props.meta ?? {}) as { catalog?: CatalogSection[]; readonly?: boolean });
 const sections = computed<CatalogSection[]>(() =>
@@ -245,16 +246,12 @@ const grid = computed(() =>
       return {
         id: subject.id,
         label: subject.label,
-        description: subject.description,
         cells,
         keys: cells.filter((cell) => !cell.missing).map((cell) => cell.key),
       };
     });
-    const first = rows[0]?.description ?? "";
-    const note = first !== "" && rows.every((row) => row.description === first) ? first : "";
     return {
       title: section.title,
-      note,
       rows,
       columns: actions.map((action, actionIndex) => ({
         id: action.id,
@@ -400,13 +397,13 @@ onMounted(() => {
 :global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child) { justify-content:flex-end; margin-bottom:0; }
 :global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child nav) { margin-right:auto; }
 :global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child > div > button:nth-of-type(2)) { color:#0B1015; background:#6BA6FF; border-color:#6BA6FF; }
-:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child > div > button:nth-of-type(2):hover:not(:disabled)) { background:#91BDFF; border-color:#91BDFF; }
-.permission-summary { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px; border:1px solid #2C3742; border-radius:6px; background:#151C23; }
-.permission-eyebrow { color:#9AA7B4; font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
-.permission-total { margin:3px 0; font:600 24px ui-monospace,monospace; }
+:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child > div > button:nth-of-type(2):hover:not(:disabled)) { background:#7FB3FF; border-color:#7FB3FF; }
+.permission-summary { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px; border-radius:10px; background:#151C23; }
+.permission-eyebrow { margin:0; font-size:14px; line-height:20px; font-weight:400; color:#9AA7B4; }
+.permission-total { margin:4px 0 0; font-size:20px; line-height:28px; font-weight:600; font-variant-numeric:tabular-nums; }
 .permission-total span { font-size:14px; color:#9AA7B4; font-weight:400; }
-.permission-section { border:1px solid #2C3742; border-radius:6px; background:#151C23; }
-.permission-section-heading { min-height:42px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:4px 12px; background:#1C242D; border-bottom:1px solid #2C3742; border-radius:6px 6px 0 0; }
+.permission-section { border-radius:10px; background:#151C23; }
+.permission-section-heading { min-height:44px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:4px 12px; background:#1C242D; border-bottom:1px solid #212B35; border-radius:10px 10px 0 0; }
 .permission-table { width:100%; table-layout:fixed; }
 /* Keep absolute screen-reader labels inside the horizontal scroll region. */
 .permission-scroll { position:relative; }
@@ -415,17 +412,23 @@ onMounted(() => {
 :global(html.dark .af-resource-parent .role-permissions-editor .permission-table th) { padding:7px 8px; }
 :global(html.dark .af-resource-parent .role-permissions-editor .permission-table th:first-child) { padding-left:12px; }
 :global(html.dark .af-resource-parent .role-permissions-editor .permission-table td) { padding:6px 8px 16px; }
-.permission-select-all { display:inline-flex; width:28px; height:28px; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; }
-.permission-column-toggle { display:flex; align-items:center; justify-content:center; gap:6px; min-height:32px; cursor:pointer; }
-input[type=checkbox] { width:15px; height:15px; accent-color:#6BA6FF; color-scheme:dark; cursor:pointer; }
-.permission-change { position:absolute; top:31px; left:50%; transform:translateX(-50%); font-size:10px; line-height:12px; }
+/* A 44px checkbox: the native input covers its label unseen; the 16px box after it is what shows. */
+.permission-check { position:relative; display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; min-width:44px; min-height:44px; cursor:pointer; }
+/* Centred at 44px or more, whatever border the label carries. */
+.permission-check > input { position:absolute; left:50%; top:50%; width:max(100%, 44px); height:max(100%, 44px); margin:0; transform:translate(-50%, -50%); opacity:0; cursor:pointer; }
+.permission-box { width:16px; height:16px; box-sizing:border-box; border:2px solid #6B7785; border-radius:4px; }
+.permission-check > input:checked + .permission-box { border-color:#6BA6FF; background:#6BA6FF url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230B1015' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/12px no-repeat; }
+.permission-check > input:indeterminate + .permission-box { border-color:#6BA6FF; background:#6BA6FF linear-gradient(#0B1015, #0B1015) center/8px 2px no-repeat; }
+.permission-check > input:focus-visible + .permission-box { outline:2px solid #7FB3FF; outline-offset:2px; }
+.permission-column-toggle { gap:6px; }
+/* Changed and not saved: the S amber dot. */
+.permission-change { position:absolute; top:6px; right:0; width:6px; height:6px; border-radius:50%; background:#F2B45C; }
 .role-permissions-editor[data-editable="false"] .permission-summary { align-items:flex-start; }
 .role-permissions-editor[data-editable="false"] .permission-total { margin:6px 0; }
-.role-permissions-editor[data-editable="false"] .permission-table thead { position:static; }
 .permission-table-single th:first-child { width:auto; }
 .permission-table-single th:last-child { width:7rem; }
 .role-permissions-editor[data-editable="false"] .permission-section-heading { min-height:48px; padding:8px 12px; }
-.role-permissions-editor[data-editable="false"] .permission-scroll:focus-visible { outline:2px solid #6BA6FF; outline-offset:-2px; }
+.role-permissions-editor[data-editable="false"] .permission-scroll:focus-visible { outline:2px solid #7FB3FF; outline-offset:-2px; }
 :global(html.dark .af-resource-parent .role-permissions-editor[data-editable="false"] .permission-table tbody th),
 :global(html.dark .af-resource-parent .role-permissions-editor[data-editable="false"] .permission-table tbody td) { padding-top:10px; padding-bottom:10px; vertical-align:middle; }
 @media(max-width:600px) { .permission-summary { align-items:flex-start; flex-direction:column; } }

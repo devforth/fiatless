@@ -18,13 +18,6 @@ import { accountsViewOf as accountsView, amplification, refuseBeyond, refuseIfLa
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { seedRoleGrants } from "../seedRoles.js";
 
-// Migration 19's placeholder rows carry this label and the boot fill (seedRoles.ts) takes only those rows.
-// The database refuses it from the console (admin_roles_placeholder_label_guard).
-export const SEED_PLACEHOLDER_LABEL =
-  "Seeded at version 19 from an existing account; the console fills the permissions on boot";
-// What a placeholder becomes once an administrator saves it.
-export const RETIRED_PLACEHOLDER_LABEL = "Seeded at version 19 from an existing account";
-
 let permissionCatalog: CatalogSection[] = [];
 
 export function setPermissionCatalog(catalog: CatalogSection[]): void {
@@ -182,10 +175,6 @@ const resource = {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
-        // The next start would fill it with seed grants, and hand them to any account put in it meanwhile.
-        if (record.label === SEED_PLACEHOLDER_LABEL) {
-          return { ok: false, error: "That description is reserved for roles the console fills on start. Write another." };
-        }
         const validated = validateGrants(adminforth, record.permissions, adminUser);
         if (!validated.ok) return validated;
         record.permissions = validated.permissions;
@@ -216,8 +205,6 @@ const resource = {
         // Both sides: a role holding what you do not is not yours to change, or a delegate strips every stronger role.
         const standing = refuseBeyond(adminUser, grantsOf(oldRecord), `Editing role "${oldRecord.name}"`);
         if (standing) return standing;
-        // A saved placeholder is the administrator's: the boot fill must never touch it again.
-        if ((updates.label ?? oldRecord.label) === SEED_PLACEHOLDER_LABEL) updates.label = RETIRED_PLACEHOLDER_LABEL;
         if (updates.permissions !== undefined) {
           const validated = validateGrants(adminforth, updates.permissions, adminUser);
           if (!validated.ok) return validated;

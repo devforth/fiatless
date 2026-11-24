@@ -2,7 +2,6 @@ package schemaupgrade
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -39,21 +38,6 @@ func rolePlaceholderLabel(t *testing.T) string {
 		t.Fatal("migration 19 no longer writes a labelled placeholder")
 	}
 	return match[1]
-}
-
-// Lives in Go: the admin image lacks the migrations directory, so a TypeScript test would fail its build.
-func TestTheConsoleKnowsTheRolesMigrationsPlaceholderLabel(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "resources", "admin_roles.ts"))
-	if err != nil {
-		t.Fatalf("read resources/admin_roles.ts: %v", err)
-	}
-	match := regexp.MustCompile(`SEED_PLACEHOLDER_LABEL =\s*"([^"]+)"`).FindSubmatch(source)
-	if match == nil {
-		t.Fatal("resources/admin_roles.ts no longer declares SEED_PLACEHOLDER_LABEL as one string literal")
-	}
-	if got, want := string(match[1]), rolePlaceholderLabel(t); got != want {
-		t.Errorf("the console fills rows labelled %q, but migration 19 labelled its placeholders %q", got, want)
-	}
 }
 
 // A placeholder the console already filled, or one an administrator saved, is not one any more.
@@ -117,7 +101,7 @@ func placeholderFenceMigration(t *testing.T, direction string) string {
 	return filepath.Base(matches[0])
 }
 
-// The start fills a placeholder, so the console's own role may never write that label.
+// The console's own role may not write migration 19's placeholder label.
 func TestTheConsoleRoleCannotWriteTheRolePlaceholderLabel(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
@@ -137,7 +121,7 @@ func TestTheConsoleRoleCannotWriteTheRolePlaceholderLabel(t *testing.T) {
 			testutil.RequireRefusal(t, console.Exec(write.query, write.args...).Error,
 				"42501", "reserved for its role placeholders", write.what)
 		}
-		// What the console does write: the start's fill and the editor's save both replace the label.
+		// A write that replaces the label passes.
 		mustExec(t, console, `UPDATE admin_roles SET label = 'Operator', permissions = '["wallets:list"]' WHERE name = 'legacy'`)
 		mustExec(t, console, `INSERT INTO admin_roles (name, label, permissions) VALUES ('decoy', 'Seeded at version 19 from an existing account', '[]')`)
 	})
@@ -225,14 +209,9 @@ func TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart(t *testing.T) {
 	consoleNodeBin(t)
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
-	// An upgraded database: operator is still migration 19's empty placeholder; observer was filled by a console
-	// that kept the label.
-	mustExec(t, db, `INSERT INTO admin_roles (name, label, permissions) VALUES ('operator', ?, '[]'), ('observer', ?, '["wallets:list"]')`,
-		rolePlaceholderLabel(t), rolePlaceholderLabel(t))
 
 	type seeded struct {
 		Created []string `json:"created"`
-		Filled  []string `json:"filled"`
 		Failed  []any    `json:"failed"`
 	}
 	type role struct {
@@ -259,128 +238,28 @@ func TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(result.First.Created, []string{"merchant"}) ||
-		!slices.Equal(result.First.Filled, []string{"operator"}) || len(result.First.Failed) != 0 {
-		t.Fatalf("first boot = %+v, want merchant created and only the empty operator placeholder filled", result.First)
+	if !slices.Equal(result.First.Created, []string{"merchant", "observer", "operator"}) || len(result.First.Failed) != 0 {
+		t.Fatalf("first boot = %+v, want the three seeded roles created", result.First)
 	}
-	if result.OperatorAfterFirst.Label == rolePlaceholderLabel(t) ||
-		!slices.Contains(result.OperatorAfterFirst.Permissions, "custom:withdrawals.create") {
-		t.Fatalf("the filled placeholder = %+v, want the seed's label and grants", result.OperatorAfterFirst)
+	if !slices.Contains(result.OperatorAfterFirst.Permissions, "custom:withdrawals.create") {
+		t.Fatalf("the created operator = %+v, want the seed's grants", result.OperatorAfterFirst)
 	}
 	if len(result.Edits) != 3 || slices.ContainsFunc(result.Edits, func(edit any) bool { return edit != nil }) {
 		t.Fatalf("the roles editor refused to empty the roles: %v", result.Edits)
 	}
 
-	if len(result.Restart.Created)+len(result.Restart.Filled)+len(result.Restart.Failed) != 0 {
+	if len(result.Restart.Created)+len(result.Restart.Failed) != 0 {
 		t.Errorf("the restart seeded %+v, want nothing", result.Restart)
 	}
 	if len(result.Operator.Permissions) != 0 || len(result.Merchant.Permissions) != 0 || len(result.Observer.Permissions) != 0 {
 		t.Errorf("after a restart the emptied roles hold operator %v, merchant %v, observer %v", result.Operator.Permissions,
 			result.Merchant.Permissions, result.Observer.Permissions)
 	}
-	if result.Observer.Label == rolePlaceholderLabel(t) {
-		t.Errorf("the saved observer placeholder kept its label %q", result.Observer.Label)
-	}
 	// One audit row per write: the console's seeding, then the administrator's save.
 	want := []audit{{"admin_console.admin_roles.seed", "console-startup"}, {"admin_console.admin_roles.edit", "owner@example.com"}}
-	if !slices.Equal(result.OperatorAudits, want) || !slices.Equal(result.MerchantAudits, want) ||
-		!slices.Equal(result.ObserverAudits, want[1:]) {
-		t.Errorf("audit trail: operator %+v, merchant %+v, observer %+v, want %+v (observer: the save only)",
-			result.OperatorAudits, result.MerchantAudits, result.ObserverAudits, want)
-	}
-}
-
-// A delegated access administrator holds no payout door. Its doors refuse the plant now; one made before the fence
-// (merchant, an account let in while it held nothing) stays empty when the console starts again.
-func TestAPlantedRolePlaceholderGrantsNothingAcrossARestart(t *testing.T) {
-	consoleNodeBin(t)
-	t.Cleanup(startPostgres(t))
-	db := testutil.NewPostgresDB(t)
-	// As the Roles editor left merchant before the fence, and observer as an administrator emptied it.
-	mustExec(t, db, `INSERT INTO admin_roles (name, label, permissions) VALUES ('merchant', ?, '[]'), ('observer', 'Observer', '[]')`,
-		rolePlaceholderLabel(t))
-	mustExec(t, db, `
-		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-		VALUES (?, 'admin_user', 'access@example.com', 'admin_console.admin_roles.create', 'admin_role', 'merchant', '{}', now())`,
-		uuid.New())
-
-	type seeded struct {
-		Created []string
-		Filled  []string
-		Failed  []struct{ Name, Error string }
-	}
-	type reply struct {
-		Status int
-		Body   any
-	}
-	type role struct {
-		Label       string
-		Permissions []string
-	}
-	// Keys match case-insensitively: accessRole fills AccessRole.
-	type phase struct {
-		Boot                                  seeded
-		AccessRole, AccessAccount, CreateMule any
-		DeleteObserver, CreatePlaceholder     any
-		CreateDecoy                           any
-		AccessPayout, MulePayout              reply
-		MuleJar                               json.RawMessage
-		Merchant, Observer, Planted, Decoy    *role
-		BackendCalls                          []any
-	}
-	run := func(name string, env ...string) phase {
-		var result phase
-		output := runConsoleScript(t, db, "plantedRole.e2e.ts", "PROBE_RESULT", append(env, "PROBE_PHASE="+name)...)
-		if err := json.Unmarshal([]byte(output), &result); err != nil {
-			t.Fatal(err)
+	for name, trail := range map[string][]audit{"operator": result.OperatorAudits, "merchant": result.MerchantAudits, "observer": result.ObserverAudits} {
+		if !slices.Equal(trail, want) {
+			t.Errorf("%s's audit trail = %+v, want %+v", name, trail, want)
 		}
-		return result
-	}
-	plant := run("plant")
-	restart := run("restart", "PROBE_MULE_JAR="+string(plant.MuleJar))
-
-	// The console answers JSON, or an HTML error page when a write fails below its hooks.
-	field := func(body any, key string) any {
-		if object, isObject := body.(map[string]any); isObject {
-			return object[key]
-		}
-		return body
-	}
-	refusal := func(body any) string { return fmt.Sprint(field(body, "error")) }
-	const denied = "Your role does not hold custom:withdrawals.create"
-
-	// Premises: the owner set the delegate up through the console, and the mule is signed in but cannot pay.
-	if field(plant.AccessRole, "ok") != true || field(plant.AccessAccount, "ok") != true || field(plant.CreateMule, "ok") != true {
-		t.Fatalf("setup refused: access role %v, access account %v, mule %v", plant.AccessRole, plant.AccessAccount, plant.CreateMule)
-	}
-	for what, payout := range map[string]reply{"the delegate": plant.AccessPayout, "the mule": plant.MulePayout} {
-		if payout.Status != 403 || refusal(payout.Body) != denied {
-			t.Fatalf("premise: %s's payout = %+v, want 403 for the missing key", what, payout)
-		}
-	}
-
-	if !strings.Contains(refusal(plant.DeleteObserver), `Deleting role "observer" needs permissions your own role does not hold`) ||
-		plant.Observer == nil {
-		t.Errorf("the delegate deleting the emptied observer = %v (observer now %v), want the seed ceiling's refusal",
-			plant.DeleteObserver, plant.Observer)
-	}
-	if !strings.Contains(refusal(plant.CreatePlaceholder), "reserved for roles the console fills on start") || plant.Planted != nil {
-		t.Errorf("the delegate creating a role with the placeholder label = %v, want the create hook's refusal", plant.CreatePlaceholder)
-	}
-	if field(plant.CreateDecoy, "ok") != true || restart.Decoy == nil || len(restart.Decoy.Permissions) != 0 {
-		t.Errorf("control: a role with the retired label = %v, then %+v; want created and never filled", plant.CreateDecoy, restart.Decoy)
-	}
-
-	if boot := restart.Boot; !slices.Equal(boot.Created, []string{"operator"}) || len(boot.Filled) != 0 ||
-		len(boot.Failed) != 1 || boot.Failed[0].Name != "merchant" || !strings.Contains(boot.Failed[0].Error, "created in the Roles editor") {
-		t.Errorf("the start seeded %+v, want operator created, merchant reported as planted and nothing filled", boot)
-	}
-	if restart.Merchant == nil || len(restart.Merchant.Permissions) != 0 || restart.Observer == nil || len(restart.Observer.Permissions) != 0 {
-		t.Errorf("after the start merchant = %+v and observer = %+v, want both still empty", restart.Merchant, restart.Observer)
-	}
-	if restart.MulePayout.Status != 403 || refusal(restart.MulePayout.Body) != denied ||
-		len(plant.BackendCalls)+len(restart.BackendCalls) != 0 {
-		t.Errorf("after the start the mule's payout = %+v and the backend received %v %v, want 403 and nothing",
-			restart.MulePayout, plant.BackendCalls, restart.BackendCalls)
 	}
 }

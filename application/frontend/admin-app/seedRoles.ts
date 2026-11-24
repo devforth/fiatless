@@ -1,8 +1,8 @@
 // Starting grants for the seeded roles: created when missing, never reconciled once the console owns them.
 
 import { AdminForthFilterOperators, type IAdminForth } from "adminforth";
-import { CONSOLE_AUDIT_ACTION_PREFIX, guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
-import { SEED_PLACEHOLDER_LABEL, validateGrants } from "./resources/admin_roles.js";
+import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
+import { validateGrants } from "./resources/admin_roles.js";
 import {
   DOORS,
   MUTATING_ACTIONS,
@@ -13,7 +13,6 @@ import {
   doorKey,
   fieldKey,
   gateableActions,
-  grantsOf,
   pageKey,
   resourceIdOf,
   resourceKey,
@@ -131,23 +130,16 @@ export const CONSOLE_STARTUP_ACTOR = "console-startup";
 
 type Outcome = { ok: boolean; error?: string };
 
-export const PLANTED_PLACEHOLDER =
-  "it was created in the Roles editor, so it is not filled. Check who created it and who holds it, then save it under Roles.";
-
 export interface SeedRoleStore {
   get(name: string): Promise<{ label?: unknown; permissions?: unknown } | null>;
-  /** The Roles editor created this row, so it is not one of migration 19's placeholders. */
-  createdInConsole(name: string): Promise<boolean>;
   create(record: SeedRole): Promise<Outcome>;
-  /** Replaces the placeholder's label and permissions in one write. */
-  fill(record: SeedRole): Promise<Outcome>;
   validate(permissions: string[]): { ok: true; permissions: string[] } | { ok: false; error: string };
   /** Written before the change; a failed record stops it. */
-  audit(record: SeedRole, before: Record<string, unknown> | null): Promise<Outcome>;
+  audit(record: SeedRole): Promise<Outcome>;
 }
 
-// Creates a missing seeded role and fills an untouched placeholder. A role an administrator saved is
-// theirs, emptied or not. Failures are reported, not thrown: security_admin always exists.
+// Creates a missing seeded role; an existing one is never touched, emptied or not.
+// Failures are reported, not thrown: security_admin always exists.
 export async function seedConsoleRoles(
   store: SeedRoleStore,
   roles: readonly SeedRole[],
@@ -157,33 +149,24 @@ export async function seedConsoleRoles(
   failed: { name: string; error: string }[];
 }> {
   const created: string[] = [];
-  const filled: string[] = [];
   const failed: { name: string; error: string }[] = [];
 
   for (const role of roles) {
-    const existing = await store.get(role.name);
-    if (existing && (existing.label !== SEED_PLACEHOLDER_LABEL || grantsOf(existing).length > 0)) continue;
-    // Planted: whoever holds it was put there against an empty ceiling.
-    if (existing && (await store.createdInConsole(role.name))) {
-      failed.push({ name: role.name, error: PLANTED_PLACEHOLDER });
-      continue;
-    }
-
+    if (await store.get(role.name)) continue;
     const validated = store.validate(role.permissions);
     if (!validated.ok) {
       failed.push({ name: role.name, error: validated.error });
       continue;
     }
     const record = { ...role, permissions: validated.permissions };
-    const before = existing ? { label: existing.label, permissions: [] } : null;
-    const audited = await store.audit(record, before);
-    const result = !audited.ok ? audited : existing ? await store.fill(record) : await store.create(record);
+    const audited = await store.audit(record);
+    const result = audited.ok ? await store.create(record) : audited;
     if (!result.ok) failed.push({ name: role.name, error: result.error ?? "unknown error" });
-    else if (existing) filled.push(role.name);
     else created.push(role.name);
   }
 
-  return { created, filled, failed };
+  // filled is always empty; it goes once index.ts stops logging it.
+  return { created, filled: [], failed };
 }
 
 // The store index.ts seeds through, over the console's own data API and audit trail.
@@ -191,23 +174,15 @@ export function consoleRoleStore(admin: IAdminForth): SeedRoleStore {
   const roles = () => admin.resource("admin_roles");
   return {
     get: (name) => roles().get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
-    // The create hook writes this row before the role; the console role cannot delete it.
-    createdInConsole: async (name) =>
-      (await admin.resource("audit_events").count([
-        { field: "action", operator: AdminForthFilterOperators.EQ, value: `${CONSOLE_AUDIT_ACTION_PREFIX}admin_roles.create` },
-        { field: "target_type", operator: AdminForthFilterOperators.EQ, value: "admin_role" },
-        { field: "target_id", operator: AdminForthFilterOperators.EQ, value: name },
-      ])) > 0,
     create: (record) => roles().create(record as never),
-    fill: (record) => roles().update(record.name, { label: record.label, permissions: record.permissions } as never),
     validate: (permissions) => validateGrants(admin, permissions),
-    audit: (record, before) =>
+    audit: (record) =>
       guardWithAudit(admin.resource("audit_events") as unknown as ConsoleAuditSink, {
         adminUser: { pk: CONSOLE_STARTUP_ACTOR },
         action: "admin_roles.seed",
         targetType: "admin_role",
         targetId: record.name,
-        before,
+        before: null,
         after: { label: record.label, permissions: record.permissions },
       }),
   };
