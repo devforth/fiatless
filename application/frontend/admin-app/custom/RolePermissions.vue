@@ -161,7 +161,6 @@ import { computed, onMounted, ref, watch } from "vue";
 import { Select } from "@/afcl";
 import { callAdminForthApi } from "@/utils";
 import {
-  WILDCARD,
   adoptionOf,
   emissionFor,
   keysFrom,

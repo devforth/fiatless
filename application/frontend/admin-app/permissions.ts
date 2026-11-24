@@ -713,10 +713,3 @@ export function catalogKeys(input: CatalogInput): Set<PermissionKey> {
   }
   return keys;
 }
-
-export function roleSummary(role: { permissions?: unknown } | null | undefined, total: number): string {
-  const grants = grantsOf(role);
-  if (grants.includes(WILDCARD)) return "Full access";
-  if (grants.length === 0) return "No permissions";
-  return `${grants.length} of ${total}`;
-}

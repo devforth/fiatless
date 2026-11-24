@@ -23,7 +23,6 @@ import {
   permissionsForRole,
   permissionsOf,
   resourceKey,
-  roleSummary,
   sensitiveColumn,
   sessionCan,
   type ResourceShape,
@@ -581,13 +580,6 @@ test("custom resource renderers retain resource grants without adding page grant
   const keys = catalogKeys(input);
   assert.ok(keys.has("wallets:list"));
   assert.ok(!keys.has("page:/resource/wallets"));
-});
-
-test("a role's list-page summary names the wildcard instead of counting it", () => {
-  assert.equal(roleSummary({ permissions: [WILDCARD] }, 74), "Full access");
-  assert.equal(roleSummary({ permissions: [] }, 74), "No permissions");
-  assert.equal(roleSummary({ permissions: ["a", "b"] }, 74), "2 of 74");
-  assert.equal(roleSummary(null, 74), "No permissions");
 });
 
 test("the roles editor refuses a key nothing checks, and the wildcard", async () => {

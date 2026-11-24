@@ -1,27 +1,18 @@
 import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
-import type {
-  AdminForthResourceInput,
-  AdminUser,
-  AfterDataSourceResponseFunction,
-  IAdminForth,
-} from "adminforth";
+import type { AdminForthResourceInput, AdminUser, IAdminForth } from "adminforth";
 import {
   WILDCARD,
   catalogInputFromConfig,
   catalogKeys,
   grantsOf,
   permissionsOf,
-  roleSummary,
   type CatalogSection,
 } from "../permissions.js";
 import { accountsViewOf as accountsView, amplification, refuseBeyond, refuseIfLastAdministrator } from "../lockout.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { seedRoleGrants } from "../seedRoles.js";
 
-let permissionCatalog: CatalogSection[] = [];
-
 export function setPermissionCatalog(catalog: CatalogSection[]): void {
-  permissionCatalog = catalog;
   const column = (resource.columns ?? []).find((candidate) => candidate.name === "permissions");
   if (!column) throw new Error("admin_roles has no permissions column to attach the catalog to");
   const components = (column as { components?: Record<string, { meta?: Record<string, unknown> }> })
@@ -82,16 +73,6 @@ export function validateGrants(
   return { ok: true, permissions: [...new Set(keys)].sort() };
 }
 
-const summariseGrants: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
-  const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
-  if (rows.length === 0) return { ok: true };
-  const total = catalogKeys(catalogInputFromConfig(adminforth.config as never)).size;
-  for (const row of rows) {
-    row.summary = roleSummary(row as { permissions?: unknown }, total);
-  }
-  return { ok: true };
-};
-
 const resource = {
   dataSource: "maindb",
   table: "admin_roles",
@@ -102,7 +83,7 @@ const resource = {
     defaultSort: { columnName: "created_at", direction: "asc" },
     listPageSize: 25,
     fieldGroups: [
-      { groupName: "Role", columns: ["name", "label", "summary", "created_at"] },
+      { groupName: "Role", columns: ["name", "label", "created_at"] },
       { groupName: "Permissions", columns: ["permissions"], noTitle: true },
     ],
     showFieldGroups: [
@@ -149,13 +130,6 @@ const resource = {
       },
     },
     {
-      name: "summary",
-      label: "Grants",
-      type: AdminForthDataTypes.STRING,
-      virtual: true,
-      showIn: { list: true, show: false, edit: false, create: false, filter: false },
-    },
-    {
       name: "created_at",
       label: "Created",
       type: AdminForthDataTypes.DATETIME,
@@ -164,7 +138,6 @@ const resource = {
     },
   ],
   hooks: {
-    list: { afterDatasourceResponse: summariseGrants },
     create: {
       beforeSave: async ({
         record,
@@ -275,8 +248,3 @@ const resource = {
 } as AdminForthResourceInput;
 
 export default resource;
-
-/** Exposed for the test that checks the editor was handed a catalog at boot. */
-export function attachedCatalog(): CatalogSection[] {
-  return permissionCatalog;
-}
