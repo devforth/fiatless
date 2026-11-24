@@ -582,6 +582,16 @@ test("custom resource renderers retain resource grants without adding page grant
   assert.ok(!keys.has("page:/resource/wallets"));
 });
 
+test("Roles and Users open at their resource paths, each handed the live permission catalog", async () => {
+  const { admin, CONSOLE_CATALOG_INPUT } = await import("./index.js");
+  const pages = admin.config.customization.customPages ?? [];
+  for (const [path, file] of [["/resource/admin_roles", "@@/Roles.vue"], ["/resource/admin_users", "@@/Users.vue"]]) {
+    const component = pages.find((page) => page.path === path)?.component as { file?: string; meta?: { catalog?: unknown } } | undefined;
+    assert.equal(component?.file, file, `${path} does not open ${file}`);
+    assert.deepEqual(component?.meta?.catalog, catalogOf(CONSOLE_CATALOG_INPUT), `${path} has no catalog to draw its grid from`);
+  }
+});
+
 test("the roles editor refuses a key nothing checks, and the wildcard", async () => {
   const adminforth = { config: await liveConfig() } as never;
 
