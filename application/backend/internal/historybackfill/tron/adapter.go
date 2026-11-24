@@ -190,9 +190,10 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_invalid", err)
 	}
-	// A cursor from before walks went on in windows can sit where Tronscan serves no full page: walk it again.
+	// advanceCursor never stores one: past the ceiling Tronscan serves no full page, and a TRC-20 walk would end there.
 	if state.Offset+a.config.PageSize > tronscanCountCeiling {
-		state.Offset = 0
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_invalid", fmt.Errorf(
+			"the cursor's row offset %d reaches past Tronscan's %d-row ceiling", state.Offset, tronscanCountCeiling))
 	}
 	// A job frozen after an in-process listing would lose the new token's transfers to an older decoder.
 	if job.AllowlistRevision > a.revision {

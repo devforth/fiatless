@@ -5,7 +5,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/core"
 	"fiatless/pkg/blockchains/kernel"
-	"fiatless/pkg/blockchains/solana/client"
 	solana_wallet "fiatless/pkg/blockchains/solana/wallet"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
@@ -13,10 +12,9 @@ import (
 
 type WalletManager struct {
 	*core.Manager[*solana_wallet.SolanaWallet]
-	Client *client.Solana
 }
 
-func NewWalletManager(generator *wallet.SLIP10Ed25519KeyGenerator, client *client.Solana, repositories *repositories.Repositories, network kernel.SolanaNetwork) *WalletManager {
+func NewWalletManager(generator *wallet.SLIP10Ed25519KeyGenerator, repositories *repositories.Repositories, network kernel.SolanaNetwork) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*solana_wallet.SolanaWallet]{
 			Repos:        repositories,
@@ -28,10 +26,9 @@ func NewWalletManager(generator *wallet.SLIP10Ed25519KeyGenerator, client *clien
 				if err != nil {
 					return nil, err
 				}
-				return solana_wallet.NewSolanaWallet(&priv, client), nil
+				return solana_wallet.NewSolanaWallet(&priv), nil
 			},
 			AddressOf: func(w *solana_wallet.SolanaWallet) string { return w.GetAddress().String() },
 		}),
-		Client: client,
 	}
 }

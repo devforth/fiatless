@@ -14,8 +14,8 @@ import (
 	"fiatless/pkg/httpclient"
 )
 
-// Not pkg/blockchains/bitcoin/client: this one honours ctx, so a cancelled scan stops before its
-// lease expires, and returns raw bytes so no BTC amount passes through float64.
+// It honours ctx, so a cancelled scan stops before its lease expires, and returns raw bytes so no BTC amount
+// passes through float64.
 type NodeClient struct {
 	endpoint  string
 	username  string

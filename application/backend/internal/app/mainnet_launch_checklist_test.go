@@ -432,14 +432,14 @@ func treasuries(t *testing.T, seeds map[uuid.UUID]string) map[uuid.UUID]string {
 	for network, seed := range seeds {
 		generator := wallet.NewBIP44KeyGenerator(seed, "")
 		if network == constants.GetTronBlockchainID(models.TronMainnet) {
-			main, err := tron.NewWalletManager(generator, nil, nil, models.TronMainnet).GetMainWallet()
+			main, err := tron.NewWalletManager(generator, nil, models.TronMainnet).GetMainWallet()
 			if err != nil {
 				t.Fatal(err)
 			}
 			out[network] = main.GetAddress().String()
 			continue
 		}
-		main, err := evm_wallet.NewWalletManager(generator, nil, nil, network, utils.EthereumCoinType).GetMainWallet()
+		main, err := evm_wallet.NewWalletManager(generator, nil, network, utils.EthereumCoinType).GetMainWallet()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -50,7 +50,7 @@ func (c *evmChain) derivedTreasury(blockchainID uuid.UUID) (provisioning.SignerB
 		return provisioning.SignerBinding{}, "", err
 	}
 	generator := wallet.NewBIP44KeyGenerator(seed.mnemonic, seed.passphrase)
-	main, err := evm_wallet.NewWalletManager(generator, nil, nil, blockchainID, utils.EthereumCoinType).GetMainWallet()
+	main, err := evm_wallet.NewWalletManager(generator, nil, blockchainID, utils.EthereumCoinType).GetMainWallet()
 	if err != nil {
 		return provisioning.SignerBinding{}, "", fmt.Errorf("derive the %s treasury from %s: %w",
 			seed.network, seed.setting, err)
@@ -68,7 +68,7 @@ func (c *tronChain) derivedTreasury() (provisioning.SignerBinding, string, error
 	if err := seed.derivable(c.cfg.Mode); err != nil {
 		return provisioning.SignerBinding{}, "", err
 	}
-	c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), nil, nil, c.network())
+	c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), nil, c.network())
 	binding, err := c.signerBinding()
 	if err != nil {
 		return provisioning.SignerBinding{}, "", err

@@ -14,9 +14,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	evmwalletmanager "fiatless/internal/wallets/evm"
-	"fiatless/pkg/blockchains/ethereum"
-	ethmodels "fiatless/pkg/blockchains/ethereum/models"
-	ethaddress "fiatless/pkg/blockchains/ethereum/utils/address"
 	ethwallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
 	keywallet "fiatless/pkg/wallet"
 
@@ -193,7 +190,7 @@ func TestRegistryEVMSweepSourceSignerResolverRejectsManagerMismatch(t *testing.T
 		},
 		{
 			name:    "missing private key",
-			wallet:  ethwallet.NewEthereumWallet(nil, nil),
+			wallet:  ethwallet.NewEthereumWallet(nil),
 			wantErr: evmsweep.ErrSourceSignerMismatch,
 		},
 		{
@@ -348,7 +345,6 @@ func TestRegistryEVMSweepSourceSignerResolverWithRealManagerAndDatabase(t *testi
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	manager := evmwalletmanager.NewWalletManager(
 		generator,
-		nil,
 		repositories.NewRepositories(db),
 		blockchainID,
 		60,
@@ -539,24 +535,8 @@ func (manager *evmSweepResolverManager) GetBlockchainID() uuid.UUID {
 	return manager.blockchainID
 }
 
-func (*evmSweepResolverManager) GetBalance(
-	ethaddress.EthereumAddress,
-	bool,
-	[]ethaddress.EthereumAddress,
-) (ethmodels.EthereumWalletBalance, error) {
-	panic("unexpected GetBalance call")
-}
-
-func (*evmSweepResolverManager) GetWallets(bool) ([]*ethwallet.EthereumWallet, error) {
-	panic("unexpected GetWallets call")
-}
-
 func (*evmSweepResolverManager) GetMainWallet() (*ethwallet.EthereumWallet, error) {
 	panic("unexpected GetMainWallet call")
-}
-
-func (*evmSweepResolverManager) GetEthClient() *ethereum.EthClient {
-	panic("unexpected GetEthClient call")
 }
 
 func evmSweepResolverWallet(t *testing.T, privateKeyHex string) *ethwallet.EthereumWallet {
@@ -565,7 +545,7 @@ func evmSweepResolverWallet(t *testing.T, privateKeyHex string) *ethwallet.Ether
 	if err != nil {
 		t.Fatalf("decode resolver private key fixture: %v", err)
 	}
-	return ethwallet.NewEthereumWallet(privateKey, nil)
+	return ethwallet.NewEthereumWallet(privateKey)
 }
 
 func evmSweepResolverDerivedWallet(
@@ -579,7 +559,7 @@ func evmSweepResolverDerivedWallet(
 	if err != nil {
 		t.Fatalf("derive resolver wallet fixture: %v", err)
 	}
-	return ethwallet.NewEthereumWallet(privateKey, nil)
+	return ethwallet.NewEthereumWallet(privateKey)
 }
 
 func evmSweepResolverIdentity(

@@ -62,7 +62,7 @@ func TestValidateDynamicNativeDecimals(t *testing.T) {
 				!strings.Contains(failures[0].Error(), "eip155:137") {
 				t.Fatalf("failures = %v, want eip155:137 left out for %q", failures, test.wantError)
 			}
-			if _, err := chain.registry.GetEVMManager(dynamicDecimalsChainID); err == nil {
+			if chain.registry.GetEVMManagers()[dynamicDecimalsChainID] != nil {
 				t.Fatal("the network left out is still registered, so every consumer still runs it")
 			}
 		})
@@ -113,7 +113,7 @@ func dynamicDecimalsFixture(t *testing.T, runtimeDecimals int, tokenDecimals *in
 		},
 	}
 	if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
-		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, blockchainID, 60,
+		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, blockchainID, 60,
 	)); err != nil {
 		t.Fatalf("register the dynamic network: %v", err)
 	}

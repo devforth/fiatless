@@ -41,7 +41,6 @@ import (
 	"fiatless/internal/treasuryreaders"
 	"fiatless/internal/walletallocation"
 	evm_wallet "fiatless/internal/wallets/evm"
-	"fiatless/pkg/blockchains/ethereum"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
 	"fiatless/pkg/httpclient"
 	"fiatless/pkg/registry"
@@ -1239,11 +1238,8 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		return fmt.Errorf("the node at %s failed its chain id check: %w; point %s at a reachable node of chain %d "+
 			"and recreate the api with the new environment", spec.nodeSetting, err, spec.nodeSetting, spec.chainID)
 	}
-	client := ethereum.NewEthereum(rpcClient, spec.chainID)
-
 	generator := wallet.NewBIP44KeyGenerator(spec.seed.mnemonic, spec.seed.passphrase)
-	manager := evm_wallet.NewWalletManager(
-		generator, client, d.Repos, spec.blockchainID, utils.EthereumCoinType)
+	manager := evm_wallet.NewWalletManager(generator, d.Repos, spec.blockchainID, utils.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {
 		var bound string
@@ -1331,7 +1327,7 @@ func getEVMChainID(network models.EthereumNetwork) int64 {
 	case models.EthereumTestnetSepolia:
 		return 11155111
 	}
-	return 1
+	panic(fmt.Sprintf("unknown Ethereum network %q", network))
 }
 
 func getBSCChainID(network models.BSCNetwork) int64 {
@@ -1341,7 +1337,7 @@ func getBSCChainID(network models.BSCNetwork) int64 {
 	case models.BSCTestnet:
 		return 97
 	}
-	return 56
+	panic(fmt.Sprintf("unknown BSC network %q", network))
 }
 
 var (

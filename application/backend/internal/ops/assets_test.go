@@ -321,42 +321,7 @@ func TestAdmitRefusesAnUnsupportedStandard(t *testing.T) {
 	}
 }
 
-// Pre-v1 upgrades left the native asset pending_validation; no migration reproduces it, so it is staged by hand.
-func TestUpgradePinnedNativeAssetIsRepaired(t *testing.T) {
-	db := testutilDB(t)
-	blockchainID, _ := tronNetwork(t, db)
-
-	nativeID := nativeAssetID(t, db, blockchainID)
-	if err := db.Exec(`
-		UPDATE chain_asset_states
-		   SET state = 'pending_validation', reason_code = 'awaiting_initial_validation',
-		       deposit_enabled = false, withdraw_enabled = false, sweep_enabled = false
-		 WHERE chain_asset_id = ?`, nativeID).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
-		BlockchainID: blockchainID, Namespace: "tron", Reference: "0x2b6653dc",
-		NativeDecimals: 6, RequiredConfirmations: 1,
-		ProvisioningReason: "restart after upgrade", VerificationSource: "test",
-	}}, "upgrade-repair-test"); err != nil {
-		t.Fatalf("re-provision: %v", err)
-	}
-
-	var repaired int64
-	if err := db.Raw(`
-		SELECT count(*) FROM chain_asset_states
-		 WHERE chain_asset_id = ? AND state = 'active' AND reason_code IS NULL
-		   AND deposit_enabled AND withdraw_enabled
-	`, nativeID).Scan(&repaired).Error; err != nil {
-		t.Fatal(err)
-	}
-	if repaired != 1 {
-		t.Fatal("an upgrade-pinned native asset was not repaired: the chain cannot take its own currency")
-	}
-}
-
-func TestRepairLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
+func TestARestartLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := tronNetwork(t, db)
 

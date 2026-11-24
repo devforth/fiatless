@@ -419,7 +419,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	native := provisioning.DeriveCanonicalAssetID(network, "native")
 
 	generator := wallet.NewBIP44KeyGenerator(listingMnemonic, "")
-	manager := evmwallet.NewWalletManager(generator, nil, repositories.NewRepositories(db), network, utils.EthereumCoinType)
+	manager := evmwallet.NewWalletManager(generator, repositories.NewRepositories(db), network, utils.EthereumCoinType)
 	treasury, err := manager.GetMainWallet()
 	if err != nil {
 		t.Fatal(err)

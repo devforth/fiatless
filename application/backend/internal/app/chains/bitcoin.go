@@ -29,7 +29,6 @@ import (
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/bitcoin"
 	btc_address "fiatless/pkg/blockchains/bitcoin/address"
-	bitcoin_client "fiatless/pkg/blockchains/bitcoin/client"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
@@ -37,11 +36,10 @@ import (
 type bitcoinConfig struct {
 	// No env tag: the root config owns MODE.
 	Mode        config.Mode
-	Mnemonic    string  `env:"BITCOIN_WALLET_MNEMONIC"`
-	Passphrase  string  `env:"BITCOIN_WALLET_PASSPHRASE"`
-	NodeUrl     string  `env:"BITCOIN_NODE_URL"`
-	RPS         float64 `env:"BITCOIN_RPS, default=10"`
-	AddressType string  `env:"BITCOIN_WALLET_ADDRESS_TYPE, default=p2tr"`
+	Mnemonic    string `env:"BITCOIN_WALLET_MNEMONIC"`
+	Passphrase  string `env:"BITCOIN_WALLET_PASSPHRASE"`
+	NodeUrl     string `env:"BITCOIN_NODE_URL"`
+	AddressType string `env:"BITCOIN_WALLET_ADDRESS_TYPE, default=p2tr"`
 
 	// Own node required: the canonical lane reads blocks at verbosity 3, which no public endpoint offers.
 	NodeUser     string `env:"BITCOIN_NODE_USER"`
@@ -106,13 +104,7 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 
 	_, keyGen := bitcoinKeyScheme(addressType, c.cfg.Mnemonic, c.cfg.Passphrase)
 
-	rpcClient, err := bitcoin_client.NewBitcoinClient(c.cfg.NodeUrl, c.cfg.RPS)
-	if err != nil {
-		return false, fmt.Errorf("create bitcoin rpc client: %w", err)
-	}
-	client := bitcoin_client.NewBitcoin(rpcClient, c.network())
-
-	c.manager = bitcoin.NewWalletManager(keyGen, client, d.Repos, c.network(), addressType)
+	c.manager = bitcoin.NewWalletManager(keyGen, d.Repos, c.network(), addressType)
 	if err := c.manager.Init(); err != nil {
 		return false, fmt.Errorf("initialize bitcoin wallet manager: %w", c.seed().custodyRoot(err))
 	}

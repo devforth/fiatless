@@ -87,7 +87,7 @@ func (f *fixture) requireFollowed(t *testing.T, step string, pairs []Pair, want 
 }
 
 // Each confirmation, reorg and late event follows only its own payment's share, and every step leaves each incident
-// at what unrequested_arrivals counts; an incident from before the shares is counted once in full.
+// at what unrequested_arrivals counts.
 func TestEachPaymentsOwnFollowKeepsItsIncidentAtWhatTheViewCounts(t *testing.T) {
 	f := seed(t)
 	f.scanThrough(t, 20)
@@ -159,14 +159,6 @@ func TestEachPaymentsOwnFollowKeepsItsIncidentAtWhatTheViewCounts(t *testing.T) 
 	eventsOf(third, "orphaned")
 	f.followPayment(t, third, native(1))
 	f.requireFollowed(t, "after one of two payments left", pairs, "1.5", "5", "0", "0", "0", "0", "7", "0", "70")
-
-	// Incidents opened before the shares were recorded: the next follow counts them in full, once.
-	testutil.MustExec(t, f.db, `DELETE FROM unrequested_arrival_payments AS share USING unrequested_arrival_incidents AS incident
-		WHERE share.incident_id = incident.id AND incident.deposit_wallet_id = ?`, wallets[6])
-	late, _ := f.payment(t, 13, strangerAddress, true, leg{f.native, addresses[6], "0.25"})
-	f.followPayment(t, late, native(6), pairs[8])
-	f.requireFollowed(t, "after a follow at incidents without shares", pairs,
-		"1.5", "5", "0", "0", "0", "0", "7.25", "0", "70")
 }
 
 // count earlier payments of 1 wei each from a stranger to depositAddress, on statistics taken before them.

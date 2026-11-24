@@ -11,7 +11,7 @@ const testMnemonic = "abandon abandon abandon abandon abandon abandon abandon ab
 
 func TestMainWalletDerivationGolden(t *testing.T) {
 	gen := wallet.NewSLIP10Ed25519KeyGenerator(testMnemonic, "")
-	m := NewWalletManager(gen, nil, nil, kernel.SolanaMainnet)
+	m := NewWalletManager(gen, nil, kernel.SolanaMainnet)
 	mw, err := m.GetMainWallet()
 	if err != nil {
 		t.Fatalf("GetMainWallet: %v", err)

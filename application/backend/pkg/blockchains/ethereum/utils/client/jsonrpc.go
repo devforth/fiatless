@@ -3,25 +3,18 @@ package client
 import (
 	"context"
 	"errors"
-	"fiatless/pkg/blockchains/ethereum/models"
-	"fiatless/pkg/blockchains/ethereum/utils/address"
-	"fiatless/pkg/blockchains/ethereum/utils/contract"
 	"fiatless/pkg/httpclient"
-	"fmt"
-	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
-	"github.com/shopspring/decimal"
 )
 
 type EthereumClient struct {
-	rpcClient     *rpc.Client
-	ethClient     *ethclient.Client
-	rateTransport *httpclient.RateLimitedTransport
+	rpcClient *rpc.Client
+	ethClient *ethclient.Client
 	// go-ethereum's Close does nothing over HTTP, so Close drops the keep-alive connections here.
 	transport *http.Transport
 	// The client go-ethereum was handed, for calls read as they arrive.
@@ -138,11 +131,10 @@ func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) 
 		return nil, &RPCTransportError{cause: err}
 	}
 	return &EthereumClient{
-		rpcClient:     rpcClient,
-		ethClient:     ethclient.NewClient(rpcClient),
-		rateTransport: rateTransport,
-		transport:     restrictedTransport,
-		http:          httpClient,
+		rpcClient: rpcClient,
+		ethClient: ethclient.NewClient(rpcClient),
+		transport: restrictedTransport,
+		http:      httpClient,
 	}, nil
 }
 
@@ -154,90 +146,6 @@ func (c *EthereumClient) Client() *ethclient.Client {
 	return c.ethClient
 }
 
-func (c *EthereumClient) GetBalance(ctx context.Context, address address.EthereumAddress, includeETH bool, erc20Tokens []address.EthereumAddress) (models.EthereumWalletBalance, error) {
-	result := models.EthereumWalletBalance{}
-
-	if includeETH {
-		balance, err := c.ethClient.BalanceAt(ctx, address, nil)
-		if err != nil {
-			return models.EthereumWalletBalance{}, fmt.Errorf("failed to get ETH balance: %w", err)
-		}
-		result.ETHBalance = decimal.NewFromBigInt(balance, -18)
-	}
-
-	for _, tokenAddr := range erc20Tokens {
-		tokenBalance, err := c.getERC20Balance(ctx, address, tokenAddr)
-		if err != nil {
-			return models.EthereumWalletBalance{}, fmt.Errorf("failed to get token balance for %s: %w", tokenAddr, err)
-		}
-		tokenBalanceDecimal, err := c.GetDecimals(ctx, tokenAddr)
-		if err != nil {
-			return models.EthereumWalletBalance{}, fmt.Errorf("failed to get decimals: %w", err)
-		}
-		balanceDecimal := decimal.NewFromBigInt(&tokenBalance, -int32(tokenBalanceDecimal))
-
-		result.ERC20Balances = append(result.ERC20Balances, models.ERC20Balance{
-			ContractAddress: tokenAddr,
-			Balance:         balanceDecimal,
-		})
-	}
-
-	return result, nil
-}
-
-func (c *EthereumClient) getERC20Balance(ctx context.Context, address address.EthereumAddress, tokenAddress address.EthereumAddress) (big.Int, error) {
-	contract, err := contract.NewERC20Contract(c.ethClient, tokenAddress)
-	if err != nil {
-		return *big.NewInt(0), fmt.Errorf("failed to create contract: %w", err)
-	}
-
-	balanceOf, err := contract.Functions.Get("balanceOf")
-	if err != nil {
-		return *big.NewInt(0), fmt.Errorf("failed to get balanceOf function: %w", err)
-	}
-
-	result, err := balanceOf.Call(ctx, address)
-	if err != nil {
-		return *big.NewInt(0), err
-	}
-
-	if len(result) == 0 {
-		return *big.NewInt(0), fmt.Errorf("balanceOf returned no data")
-	}
-	balance, ok := result[0].(*big.Int)
-	if !ok || balance == nil {
-		return *big.NewInt(0), fmt.Errorf("unexpected balance type %T", result[0])
-	}
-
-	return *balance, nil
-}
-
-func (c *EthereumClient) GetDecimals(ctx context.Context, tokenAddress address.EthereumAddress) (uint8, error) {
-	contract, err := contract.NewERC20Contract(c.ethClient, tokenAddress)
-	if err != nil {
-		return 0, fmt.Errorf("failed to create contract: %w", err)
-	}
-
-	decimals, err := contract.Functions.Get("decimals")
-	if err != nil {
-		return 0, fmt.Errorf("failed to get decimals: %w", err)
-	}
-
-	decimalsResult, err := decimals.Call(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to get decimals: %w", err)
-	}
-
-	if len(decimalsResult) == 0 {
-		return 0, fmt.Errorf("decimals returned no data")
-	}
-	decimalsValue, ok := decimalsResult[0].(uint8)
-	if !ok {
-		return 0, fmt.Errorf("unexpected decimals type %T", decimalsResult[0])
-	}
-	return decimalsValue, nil
-}
-
 func (c *EthereumClient) Close() {
 	if c.rpcClient != nil {
 		c.rpcClient.Close()
@@ -245,8 +153,4 @@ func (c *EthereumClient) Close() {
 	if c.transport != nil {
 		c.transport.CloseIdleConnections()
 	}
-}
-
-func (c *EthereumClient) UpdateRateLimit(rps float64) {
-	c.rateTransport.UpdateRPS(rps)
 }

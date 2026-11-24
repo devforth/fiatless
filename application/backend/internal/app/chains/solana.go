@@ -315,12 +315,8 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 	}
 	c.deps = d
 
-	nodeURL := c.nodeURL()
 	keyGen := wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase)
-	rpcClient := solana_client.NewRPC(nodeURL, c.cfg.RPS)
-	client := solana_client.NewSolana(rpcClient)
-
-	c.manager = solana.NewWalletManager(keyGen, client, d.Repos, c.network())
+	c.manager = solana.NewWalletManager(keyGen, d.Repos, c.network())
 	if err := c.manager.Init(); err != nil {
 		return false, fmt.Errorf("initialize solana wallet manager: %w", c.seed().custodyRoot(err))
 	}

@@ -613,7 +613,7 @@ func newBuiltinChainIDRPCServer(t *testing.T, chainID int64) *httptest.Server {
 func deriveBuiltinBindingIdentity(t *testing.T, blockchainID uuid.UUID, passphrase string) (string, string) {
 	t.Helper()
 	generator := wallet.NewBIP44KeyGenerator(builtinTestMnemonic(blockchainID), passphrase)
-	manager := evm_wallet.NewWalletManager(generator, nil, nil, blockchainID, utils.EthereumCoinType)
+	manager := evm_wallet.NewWalletManager(generator, nil, blockchainID, utils.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {
 		t.Fatalf("derive built-in signer identity: %v", err)

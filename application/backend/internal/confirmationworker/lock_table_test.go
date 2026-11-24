@@ -350,7 +350,7 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
 		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transactions",
+		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transaction_roles",
 		"chain_runtime_identities"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -497,7 +497,7 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
 		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transactions",
+		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transaction_roles",
 		"chain_runtime_identities"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}

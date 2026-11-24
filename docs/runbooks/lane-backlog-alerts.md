@@ -1186,81 +1186,7 @@ Withdrawals are accepted but not claimed. Customer-visible.
 4. On EVM, is the treasury's address lane held (`active_evm_address_lanes`)?
    Payouts are serial per network. A consolidation holds the treasury only
    while it spends from it: a two-leg ERC-20 plan gives it back once its gas
-   top-up settles. A payout an earlier release's unsigned-claim recovery
-   moved out of `signing` while its preparation was committing holds the
-   treasury's nonce for good, so every payout on the network waits: it reads
-   `queued` (`last_error` `unsigned_claim_lease_expired`) or `failed`
-   (`withdrawal_attempts_exhausted`), and no lane or door takes it. This
-   release refuses that move. List such payouts:
-
-   ```sql
-   -- EVM payouts out of signing that still hold a live nonce
-   SELECT payout.id, payout.status, payout.failure_code, allocation.nonce,
-          EXISTS (
-              SELECT 1 FROM outbound_broadcast_attempts AS attempt
-               WHERE attempt.withdrawal_id = payout.id AND attempt.status = 'started'
-                 AND attempt.withdrawal_fencing_token = payout.lease_fencing_token
-                 AND (SELECT count(*) FROM outbound_broadcast_attempts AS started
-                       WHERE started.withdrawal_id = payout.id AND started.status = 'started') = 1
-                 AND (SELECT count(*) FROM withdrawal_reservations AS hold
-                       WHERE hold.withdrawal_id = payout.id AND hold.status = 'active') = 2
-                 AND (SELECT count(DISTINCT hold.purpose) FROM withdrawal_reservations AS hold
-                       WHERE hold.withdrawal_id = payout.id AND hold.status = 'active'
-                         AND hold.purpose IN ('principal', 'network_fee')
-                         AND hold.withdrawal_fencing_token = attempt.withdrawal_fencing_token
-                         AND hold.reserved_by = attempt.worker_id) = 2) AS repairable
-     FROM withdrawals AS payout
-     JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = payout.id
-    WHERE payout.status IN ('queued', 'failed')
-      AND public.evm_payout_holds_a_live_nonce(payout.id);
-   ```
-
-   Nothing was sent: its worker lost the lease before it could send. Put the
-   claim back as the schema owner (the role migrations run as), one
-   `repairable` payout at a time, and within a cycle the payout lane opens its
-   reconciliation case and sends the bytes it signed (see
-   **OutboundReconciliationNotResolving** if it stays there). The repair matches
-   only that shape: the one attempt the claim started, at the payout's fencing
-   token, and its principal and network-fee holds still active. A payout the
-   list shows with `repairable` false, or one the repair answers `UPDATE 0`
-   for, is not that shape: leave it as it is and keep it for an engineer, since
-   the payout lane would refuse it on every pass. A `queued` one is still the
-   merchant's payout: they were sent `withdrawal.retry_scheduled`. A `failed`
-   one was announced as `withdrawal.attempts_exhausted` but kept its holds, and
-   putting it back pays it: ask the merchant first, since one they already paid
-   another way would be paid twice.
-
-   ```sql
-   -- Put back the claim the earlier release took from the payout
-   BEGIN;
-   ALTER TABLE public.withdrawals DISABLE TRIGGER withdrawals_identity_lifecycle_guard;
-   ALTER TABLE public.withdrawals DISABLE TRIGGER withdrawals_lease_fence_guard;
-   UPDATE public.withdrawals AS payout
-      SET status = 'signing', next_attempt_at = NULL, completed_at = NULL,
-          failure_code = NULL, failure_message = NULL, failure_retryable = NULL,
-          lease_owner = attempt.worker_id, lease_acquired_at = payout.last_attempt_at,
-          lease_expires_at = clock_timestamp(), updated_at = clock_timestamp()
-     FROM public.outbound_broadcast_attempts AS attempt
-    WHERE payout.id = '<payout id>' AND payout.status IN ('queued', 'failed')
-      AND attempt.withdrawal_id = payout.id AND attempt.status = 'started'
-      AND attempt.withdrawal_fencing_token = payout.lease_fencing_token
-      AND public.evm_payout_holds_a_live_nonce(payout.id)
-      AND (SELECT count(*) FROM public.outbound_broadcast_attempts AS started
-            WHERE started.withdrawal_id = payout.id AND started.status = 'started') = 1
-      AND (SELECT count(*) FROM public.withdrawal_reservations AS hold
-            WHERE hold.withdrawal_id = payout.id AND hold.status = 'active') = 2
-      AND (SELECT count(DISTINCT hold.purpose) FROM public.withdrawal_reservations AS hold
-            WHERE hold.withdrawal_id = payout.id AND hold.status = 'active'
-              AND hold.purpose IN ('principal', 'network_fee')
-              AND hold.withdrawal_fencing_token = attempt.withdrawal_fencing_token
-              AND hold.reserved_by = attempt.worker_id) = 2;
-   SET CONSTRAINTS ALL IMMEDIATE;
-   ALTER TABLE public.withdrawals ENABLE TRIGGER withdrawals_lease_fence_guard;
-   ALTER TABLE public.withdrawals ENABLE TRIGGER withdrawals_identity_lifecycle_guard;
-   COMMIT;
-   ```
-
-   The list is then empty for that payout.
+   top-up settles.
 5. Is a node read after the claim failing? One that goes unanswered spends no
    attempt: the payout goes back to the queue, its attempt refunded, with
    `last_error` naming the read, and waits the outage out. Tron's head block
@@ -3201,14 +3127,11 @@ wallet has gas, and **DepositsNotSwept** pages while it waits. Send the
 wallet that leg's gas limit times its max fee per gas from the treasury: the
 lane lands its bytes and the plan settles. If that leg's own nonce is taken
 instead, the lane ends the plan as it ends any leg whose nonce was taken. A
-top-up the door closed before this release goes the same way once its nonce
-is taken: the lane records the proof, which frees the treasury, and its plan
-ends as above. While that nonce is free, take it with any treasury
-transaction at that nonce, not with the top-up's own bytes, which would land
-beside a plan nothing ends. The same holds for a parked top-up whose proof a
-later reorg took back (the transaction that took its nonce left the chain):
-its plan holds the treasury again and nothing sends its bytes, until that
-transaction lands again or you take the nonce.
+parked top-up whose proof a later reorg took back (the transaction that took
+its nonce left the chain) holds the treasury again and nothing sends its
+bytes, until that transaction lands again or you take the nonce with any
+treasury transaction at that nonce, not with the top-up's own bytes, which
+would land beside a plan nothing ends.
 
 Off EVM (Tron, Solana, XRPL) nothing sends a reorged leg again. Once its
 transaction has expired with its hash not on chain, its bytes can never land.

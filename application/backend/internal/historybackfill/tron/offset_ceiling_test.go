@@ -140,20 +140,21 @@ func TestATronWalkPastTronscansOffsetCeilingCompletes(t *testing.T) {
 	}
 }
 
-// A cursor an older build left at Tronscan's ceiling would read the one row Tronscan answers there and stop: the walk
-// starts that window again instead, and completes.
-func TestACursorLeftAtTheCeilingWalksItsWindowAgain(t *testing.T) {
+// A cursor at Tronscan's ceiling would read the one row Tronscan answers there and end a TRC-20 walk complete: no
+// walk writes one, so it is refused by name before anything is asked.
+func TestACursorPastTheCeilingIsRefused(t *testing.T) {
 	index := &windowedIndex{rows: windowRows(12_001, 900_000), token: true}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}
 	adapter, blockchainID := newPagedTestAdapter(t, index, blocks, []string{usdtContract})
 	start := []byte(`{"v":1,"phase":"trc20","asset":0,"offset":10000}`)
-	if err := walkWindowed(t, index, testJob(t, blockchainID, 1_000_000, start), adapter); err != nil {
-		t.Fatalf("the walk ended %v", err)
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1_000_000, start))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || safe.Code != "history_tron_cursor_invalid" || safe.Retryable || page.Done {
+		t.Fatalf("a cursor past the ceiling: page %+v err %v, want a permanent history_tron_cursor_invalid", page, err)
 	}
-	if index.asked[0] != "0@0" {
-		t.Fatalf("a cursor at the ceiling asked %v first, want the window from its start", index.asked[0])
+	if len(index.asked) != 0 {
+		t.Fatalf("a refused cursor asked Tronscan %v", index.asked)
 	}
-	requireEveryBlockRead(t, index.rows, blocks)
 }
 
 // Rows that arrive after the first window opened sit above every window and do not count against the walk.

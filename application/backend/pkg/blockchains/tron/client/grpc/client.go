@@ -92,29 +92,6 @@ func (c *TronClient) Close() error {
 
 // Each helper derives its timeout from the caller's context; do not add context-less forms.
 
-func (c *TronClient) TransferContext(ctx context.Context, from, to *address.TronAddress, amount int64) (*api_tronpb.TransactionExtention, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	return c.client.CreateTransaction2(ctx, &core_tronpb.TransferContract{
-		OwnerAddress: from.Bytes(),
-		ToAddress:    to.Bytes(),
-		Amount:       amount,
-	})
-}
-
-func (c *TronClient) TriggerContractContext(ctx context.Context, owner, contract *address.TronAddress, data string, feeLimit, callValue int64, tokenId int64) (*api_tronpb.TransactionExtention, error) {
-	dataBytes, _ := hex.DecodeString(data)
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	return c.client.TriggerContract(ctx, &core_tronpb.TriggerSmartContract{
-		OwnerAddress:    owner.Bytes(),
-		ContractAddress: contract.Bytes(),
-		Data:            dataBytes,
-		CallValue:       callValue,
-		TokenId:         tokenId,
-	})
-}
-
 // Estimates and reads must use this: TriggerContract only assembles a transaction and reports energy_used 0.
 func (c *TronClient) TriggerConstantContractContext(ctx context.Context, owner, contract *address.TronAddress, data string) (*api_tronpb.TransactionExtention, error) {
 	dataBytes, _ := hex.DecodeString(data)
@@ -125,16 +102,4 @@ func (c *TronClient) TriggerConstantContractContext(ctx context.Context, owner, 
 		ContractAddress: contract.Bytes(),
 		Data:            dataBytes,
 	})
-}
-
-func (c *TronClient) GetNowBlockContext(ctx context.Context) (*api_tronpb.BlockExtention, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	return c.client.GetNowBlock2(ctx, &api_tronpb.EmptyMessage{})
-}
-
-func (c *TronClient) GetBlockByNumContext(ctx context.Context, num int64) (*api_tronpb.BlockExtention, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	return c.client.GetBlockByNum2(ctx, &api_tronpb.NumberMessage{Num: num})
 }

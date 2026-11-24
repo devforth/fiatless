@@ -7,13 +7,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-type ProjectStatus string
-
-const (
-	ProjectStatusActive    ProjectStatus = "active"
-	ProjectStatusSuspended ProjectStatus = "suspended"
-)
-
 type APIScope string
 
 const (
@@ -54,16 +47,6 @@ const (
 	AuditActorTypeSystem    AuditActorType = "system"
 	AuditActorTypeWorker    AuditActorType = "worker"
 )
-
-type Project struct {
-	ID        uuid.UUID      `gorm:"type:uuid;primaryKey"`
-	Slug      string         `gorm:"type:varchar(100)"`
-	Name      string         `gorm:"type:varchar(255)"`
-	Status    ProjectStatus  `gorm:"type:varchar(16);default:active"`
-	Metadata  datatypes.JSON `gorm:"type:jsonb;not null"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
 
 // Both the in-flight command claim and its terminal replay snapshot.
 type IdempotencyKey struct {

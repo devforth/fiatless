@@ -678,35 +678,6 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 	}
 }
 
-// An older writer spelled the generation as a JSON string; such a confirmation still counts as its generation's.
-func TestAConfirmationWithAStringGenerationStillCounts(t *testing.T) {
-	fixture := seedConfirmedTransactionWithoutVisibility(t)
-	confirmThroughTheLateClaim(t, fixture)
-	first := restWallets(getTransactionRecord(t, fixture))
-	// "fixture" keeps the catalog check off the hand-made row.
-	testutil.WithTriggersDisabled(t, fixture.db, "outbox_events", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			UPDATE outbox_events
-			   SET payload = jsonb_set(payload, '{canonicality_generation}',
-			                           to_jsonb(payload->>'canonicality_generation')) || '{"fixture": true}'
-			 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'`, fixture.transactionID.String())
-	})
-	announceAgain(t, fixture)
-	var confirmations int64
-	if err := fixture.db.Raw(`SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = ?`,
-		fixture.transactionID.String(), "transaction.confirmed").Scan(&confirmations).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(first) != 1 || confirmations != 1 {
-		t.Fatalf("%d transaction.confirmed after an unchanged pass, want the one naming %+v", confirmations, first)
-	}
-	revertThroughTheScanner(t, fixture)
-	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
-		!reflect.DeepEqual(reverted[0].Wallets, first) {
-		t.Fatalf("transaction.reverted = %+v, want one naming %+v", reverted, first)
-	}
-}
-
 // The fixture names no sender, so a late debit at the treasury makes the payment our own spend: the repeat names no one,
 // the revert both confirmations' customers.
 func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {

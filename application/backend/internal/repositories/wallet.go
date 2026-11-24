@@ -26,14 +26,6 @@ func (r *SQLWalletRepository) GetWalletByID(ctx context.Context, id uuid.UUID) (
 	return &wallet, nil
 }
 
-func (r *SQLWalletRepository) GetWalletsByMetadataID(ctx context.Context, metadataID uuid.UUID) ([]*models.Wallet, error) {
-	var wallets []*models.Wallet
-	if err := r.db.WithContext(ctx).Where("meta_id = ?", metadataID).Find(&wallets).Error; err != nil {
-		return nil, wrap("get wallets by metadata id", err)
-	}
-	return wallets, nil
-}
-
 func (r *SQLWalletRepository) GetWalletByMetadataIDAndAddress(ctx context.Context, metadataID uuid.UUID, address string) (*models.Wallet, error) {
 	var wallet models.Wallet
 	if err := r.db.WithContext(ctx).

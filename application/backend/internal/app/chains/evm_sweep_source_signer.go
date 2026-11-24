@@ -113,7 +113,7 @@ func (resolver *registryEVMSweepSourceSignerResolver) ResolveSourceSigner(
 	if derivationErr != nil || privateKey == nil {
 		return evmsweep.ResolvedSourceSigner{}, evmsweep.ErrSourceSignerMismatch
 	}
-	derivedSigner := ethwallet.NewEthereumWallet(privateKey, nil)
+	derivedSigner := ethwallet.NewEthereumWallet(privateKey)
 	derivedAddress := derivedSigner.GetAddress()
 	if derivedAddress == nil || *derivedAddress == (common.Address{}) ||
 		*derivedAddress != source || *derivedAddress != *managerAddress ||

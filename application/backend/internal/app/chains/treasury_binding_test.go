@@ -30,7 +30,7 @@ func TestTheTerminalDerivesTheTreasuryTheServerVerifies(t *testing.T) {
 	t.Setenv("TRON_WALLET_MNEMONIC", mainnetTestMnemonic)
 	derive := Treasuries(config.ModeMainnet)
 
-	tronMain, err := tron.NewWalletManager(wallet.NewBIP44KeyGenerator(mainnetTestMnemonic, ""), nil, nil,
+	tronMain, err := tron.NewWalletManager(wallet.NewBIP44KeyGenerator(mainnetTestMnemonic, ""), nil,
 		models.TronMainnet).GetMainWallet()
 	if err != nil {
 		t.Fatal(err)

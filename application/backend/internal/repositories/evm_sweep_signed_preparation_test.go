@@ -49,7 +49,7 @@ func sweepFixtureKey(t *testing.T, label string) *ethwallet.EthereumWallet {
 	if err != nil {
 		t.Fatalf("derive sweep fixture key %q: %v", label, err)
 	}
-	return ethwallet.NewEthereumWallet(privateKey, nil)
+	return ethwallet.NewEthereumWallet(privateKey)
 }
 
 func sweepFixtureSignerForWallet(
@@ -972,7 +972,7 @@ func TestEVMSweepPrepareSignedAttemptRejectsForeignSigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign := ethwallet.NewEthereumWallet(foreignKey, nil)
+	foreign := ethwallet.NewEthereumWallet(foreignKey)
 	if strings.EqualFold(foreign.GetAddress().Hex(), fixture.lease.SourceAddress) {
 		t.Fatal("foreign signer fixture collides with the source address")
 	}

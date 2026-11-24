@@ -83,9 +83,9 @@ func TestAPageOfEmptyRowsDecodesIntoNothing(t *testing.T) {
 			page, err := c.ListTRC20Transfers(context.Background(), "Tw", "Tc", 0, 0, 0, asked)
 			return len(page.Transfers), err
 		}},
-		"TRX transfers": {`{"total":1,"data":[%s]}`, asked, func(c *Client) (int, error) {
-			page, err := c.ListTRXTransfers(context.Background(), "Tw", 0, 0, 0, asked)
-			return len(page.Transfers), err
+		"transactions": {`{"total":1,"data":[%s]}`, asked, func(c *Client) (int, error) {
+			page, err := c.ListTransactions(context.Background(), "Tw", 0, 0, 0, asked)
+			return len(page.Rows), err
 		}},
 		"blocks by number": {`{"data":[%s]}`, maxBlockRows, func(c *Client) (int, error) {
 			_, _, err := c.BlockByNumber(context.Background(), 7)

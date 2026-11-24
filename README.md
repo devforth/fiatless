@@ -83,9 +83,8 @@ managing webhooks needs a dedicated key configured with those scopes.
 The local Compose stack is deliberately testnet only because it ships demo
 credentials (the role passwords and its API key); the code itself behaves the
 same on both networks. The former all-in-one `demo` image was removed. The role-bootstrap script refuses to run without its internal local/demo
-guard and is not a production ownership-cutover procedure. Provision production
-roles and transfer reviewed object ownership through an operator runbook before
-running migrations as `fiatless_schema_owner`.
+guard. Production creates the three roles and an empty database owned by
+`fiatless_schema_owner` before the first migration runs as that role.
 
 ## API authentication
 

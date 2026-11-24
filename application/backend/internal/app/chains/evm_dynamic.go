@@ -20,7 +20,6 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	evm_wallet "fiatless/internal/wallets/evm"
-	"fiatless/pkg/blockchains/ethereum"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
 	"fiatless/pkg/wallet"
 
@@ -115,9 +114,7 @@ func (c *evmChain) admitDynamic(ctx context.Context, d Deps, spec dynamicEVMRunt
 			spec.blockchainID, &dynamicNodeAdmissionError{cause: err})
 	}
 	generator := wallet.NewBIP44KeyGenerator(spec.signer.mnemonic, spec.signer.passphrase)
-	manager := evm_wallet.NewWalletManager(
-		generator, ethereum.NewEthereum(rpcClient, spec.chainID), d.Repos, spec.blockchainID, spec.slip44,
-	)
+	manager := evm_wallet.NewWalletManager(generator, d.Repos, spec.blockchainID, spec.slip44)
 	// Derive before Init so a malformed signer fails before wallet metadata is written.
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {

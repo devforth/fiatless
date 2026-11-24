@@ -147,7 +147,7 @@ func TestAChainThatCannotInitializeLeavesOnlyItselfOut(t *testing.T) {
 	}{
 		{
 			name: "its configuration does not parse",
-			env:  map[string]string{"BITCOIN_RPS": "fast"}, reason: "BITCOIN_RPS is not a number",
+			env:  map[string]string{"BITCOIN_HISTORY_INDEX_RPS": "fast"}, reason: "BITCOIN_HISTORY_INDEX_RPS is not a number",
 		},
 		{
 			name:   "its Init refuses",
@@ -175,7 +175,7 @@ func TestAChainThatCannotInitializeLeavesOnlyItselfOut(t *testing.T) {
 
 // Dropped before its mode applies, a chain whose configuration does not read still claims this mode's network.
 func TestAnUnreadableChainClaimsTheNetworkOfTheProcessMode(t *testing.T) {
-	t.Setenv("BITCOIN_RPS", "fast")
+	t.Setenv("BITCOIN_HISTORY_INDEX_RPS", "fast")
 	var bitcoin chains.Chain
 	for _, chain := range chains.All() {
 		if chain.Name() == "Bitcoin" {
@@ -184,7 +184,7 @@ func TestAnUnreadableChainClaimsTheNetworkOfTheProcessMode(t *testing.T) {
 	}
 	_, failures, err := composeChains(context.Background(), chains.Deps{Mode: config.ModeMainnet}, []chains.Chain{bitcoin})
 	want := []uuid.UUID{constants.GetBitcoinBlockchainID(models.BitcoinMainnet)}
-	if err != nil || len(failures) != 1 || !strings.Contains(failures[0].Err.Error(), "BITCOIN_RPS is not a number") ||
+	if err != nil || len(failures) != 1 || !strings.Contains(failures[0].Err.Error(), "BITCOIN_HISTORY_INDEX_RPS is not a number") ||
 		!slices.Equal(failures[0].Networks, want) {
 		t.Fatalf("failures %v (error %v), want Bitcoin's read failure claiming %s", failures, err, want)
 	}

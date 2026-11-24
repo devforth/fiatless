@@ -319,7 +319,7 @@ func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
 			}
 			custody := func(passphrase string) *tronChain {
 				return &tronChain{cfg: tronConfig{Mode: mode}, manager: tron.NewWalletManager(
-					wallet.NewBIP44KeyGenerator(mnemonic, passphrase), nil, nil, kind)}
+					wallet.NewBIP44KeyGenerator(mnemonic, passphrase), nil, kind)}
 			}
 			bound, err := custody("reviewed").signerBinding()
 			if err != nil {

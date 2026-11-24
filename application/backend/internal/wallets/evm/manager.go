@@ -3,9 +3,6 @@ package evm
 import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/core"
-	"fiatless/pkg/blockchains/ethereum"
-	"fiatless/pkg/blockchains/ethereum/models"
-	"fiatless/pkg/blockchains/ethereum/utils/address"
 	eth_wallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
 	wallet_types "fiatless/pkg/wallet"
 
@@ -14,11 +11,10 @@ import (
 
 type WalletManager struct {
 	*core.Manager[*eth_wallet.EthereumWallet]
-	EthClient    *ethereum.EthClient
 	blockchainID uuid.UUID
 }
 
-func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, client *ethereum.EthClient, repositories *repositories.Repositories, blockchainID uuid.UUID, coinType uint32) *WalletManager {
+func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, repositories *repositories.Repositories, blockchainID uuid.UUID, coinType uint32) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*eth_wallet.EthereumWallet]{
 			Repos:          repositories,
@@ -29,19 +25,12 @@ func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, client *ethere
 				if err != nil {
 					return nil, err
 				}
-				return eth_wallet.NewEthereumWallet(priv, client), nil
+				return eth_wallet.NewEthereumWallet(priv), nil
 			},
 			AddressOf: func(w *eth_wallet.EthereumWallet) string { return w.GetAddress().String() },
 		}),
-		EthClient:    client,
 		blockchainID: blockchainID,
 	}
 }
 
 func (m *WalletManager) GetBlockchainID() uuid.UUID { return m.blockchainID }
-
-func (m *WalletManager) GetEthClient() *ethereum.EthClient { return m.EthClient }
-
-func (m *WalletManager) GetBalance(addr address.EthereumAddress, includeETH bool, erc20Tokens []address.EthereumAddress) (models.EthereumWalletBalance, error) {
-	return m.EthClient.GetBalance(addr, includeETH, erc20Tokens)
-}

@@ -175,34 +175,6 @@ func (m *Manager[W]) GetWallet(addr string) (W, error) {
 	return wallet, nil
 }
 
-func (m *Manager[W]) GetWallets(excludeMainWallet bool) ([]W, error) {
-	metaID, err := m.metaID()
-	if err != nil {
-		return nil, err
-	}
-	mainWallet, err := m.GetMainWallet()
-	if err != nil {
-		return nil, err
-	}
-	mainAddr := m.d.AddressOf(mainWallet)
-	dbWallets, err := m.d.Repos.Wallet.GetWalletsByMetadataID(context.Background(), metaID)
-	if err != nil {
-		return nil, err
-	}
-	wallets := make([]W, 0, len(dbWallets))
-	for _, dbWallet := range dbWallets {
-		if excludeMainWallet && dbWallet.Address == mainAddr {
-			continue
-		}
-		wallet, err := m.d.Derive(dbWallet.Index)
-		if err != nil {
-			return nil, err
-		}
-		wallets = append(wallets, wallet)
-	}
-	return wallets, nil
-}
-
 func (m *Manager[W]) IsInitialized() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

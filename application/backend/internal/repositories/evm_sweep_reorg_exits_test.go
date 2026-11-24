@@ -415,18 +415,18 @@ func TestTheReorgDoorEndsASweepCaseWhoseBytesCannotLand(t *testing.T) {
 	}
 }
 
-// A case parked for a human before this release, or on diverging evidence, is no longer absorbing: the door ends it.
+// A case parked on diverging evidence is no longer absorbing: the door ends it.
 func TestTheReorgDoorEndsAParkedSweepCase(t *testing.T) {
 	sweep := settleAndReorgSweep(t)
 	caseID := sweepReorgCaseID(t, sweep)
 	testutil.MustExec(t, sweep.reorg.db, `
 		UPDATE evm_sweep_canonical_reorg_cases
 		   SET status = 'operator_attention', operator_attention_at = clock_timestamp(),
-		       attention_reason_code = 'reappearance_timed_out', updated_at = clock_timestamp()
+		       attention_reason_code = 'reappeared_sender_mismatch', updated_at = clock_timestamp()
 		 WHERE id = ?`, caseID)
 	testutil.MustExec(t, sweep.reorg.db, `
 		UPDATE evm_sweep_leg_executions
-		   SET status = 'operator_attention', attention_reason_code = 'reappearance_timed_out',
+		   SET status = 'operator_attention', attention_reason_code = 'reappeared_sender_mismatch',
 		       attention_requested_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE id = ?`, sweep.reorg.executionID)
 
@@ -440,7 +440,7 @@ func TestTheReorgDoorEndsAParkedSweepCase(t *testing.T) {
 	if state := readSweepReorgState(t, sweep); state != (sweepReorgState{"resolved", "operator_attention", 0}) {
 		t.Fatalf("after the door = %+v, want the case resolved and nothing frozen", state)
 	}
-	if reason := legAttention(t, sweep); reason != "reappearance_timed_out" {
+	if reason := legAttention(t, sweep); reason != "reappeared_sender_mismatch" {
 		t.Fatalf("the parked leg now says %q, want its own reason kept", reason)
 	}
 }

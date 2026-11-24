@@ -85,12 +85,11 @@ func TestHistoryReadsWaitBehindAPayoutsLookups(t *testing.T) {
 	client := NewClient("https://tronscan.test", "", 1000, recorder)
 	ctx := context.Background()
 	_, _ = client.ListTransactions(ctx, "Tw", 0, 0, 0, 10)
-	_, _ = client.ListTRXTransfers(ctx, "Tw", 0, 0, 0, 10)
 	_, _ = client.ListTRC20Transfers(ctx, "Tw", "Tc", 0, 0, 0, 10)
 	_, _ = client.LatestBlock(ctx)
 	_, _ = client.TransactionKnown(ctx, knownTxID)
 	want := map[string]bool{
-		transactionsPath: true, "/api/transfer/trx": true, "/api/token_trc20/transfers": true,
+		transactionsPath: true, "/api/token_trc20/transfers": true,
 		"/api/block": false, transactionInfoPath: false,
 	}
 	for path, wantBackground := range want {

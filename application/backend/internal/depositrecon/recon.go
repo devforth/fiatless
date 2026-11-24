@@ -324,7 +324,7 @@ func LockArrivals(tx *gorm.DB, depositWalletIDs ...uuid.UUID) error {
 
 // Each wallet's LockArrivals, in one order for every caller. Past raiseChunk advisory locks in one transaction, the
 // incidents table instead: every follow writes it and every decision locks its incident before it counts, so the
-// table excludes them as the wallets' keys do, an older release's included.
+// table excludes them as the wallets' keys do.
 func lockArrivals(tx *gorm.DB, depositWalletIDs string) error {
 	var whole bool
 	if err := tx.Raw(`
@@ -522,18 +522,6 @@ func pairArrays(pairs []Pair) (string, string) {
 	return "{" + strings.Join(wallets, ",") + "}", "{" + strings.Join(assets, ",") + "}"
 }
 
-// The pairs' open incidents that record no payment's share: opened before version 124 counted them.
-const unsharedIncidentsSQL = `
-	SELECT incident.deposit_wallet_id, incident.chain_asset_id
-	  FROM unnest(?::uuid[], ?::uuid[]) AS wanted (deposit_wallet_id, chain_asset_id)
-	 CROSS JOIN LATERAL (
-	        SELECT incident.id, incident.deposit_wallet_id, incident.chain_asset_id
-	          FROM unrequested_arrival_incidents AS incident
-	         WHERE incident.deposit_wallet_id = wanted.deposit_wallet_id
-	           AND incident.chain_asset_id = wanted.chain_asset_id AND incident.status = 'open'
-	        OFFSET 0) AS incident
-	 WHERE NOT EXISTS (SELECT 1 FROM unrequested_arrival_payments AS counted WHERE counted.incident_id = incident.id)`
-
 // One payment's undecided share at each customer address and asset, from its own events and effects alone. Binds the
 // payment three times.
 var paymentSharesSQL = `
@@ -660,21 +648,7 @@ func followPayments(tx *gorm.DB, shares []paymentShare) error {
 	return nil
 }
 
-// The pairs' open incidents from before version 124, which record no payment's share, counted in full once.
-func countUnshared(tx *gorm.DB, pairs []Pair) error {
-	wallets, assets := pairArrays(pairs)
-	var unshared []Pair
-	if err := tx.Raw(unsharedIncidentsSQL, wallets, assets).Scan(&unshared).Error; err != nil {
-		return fmt.Errorf("find the incidents that record no payment's share: %w", err)
-	}
-	if len(unshared) > 0 {
-		return followArrivals(tx, unshared)
-	}
-	return nil
-}
-
-// FollowPayment moves each pair's incident by the payment's own share, never recounting the address; an incident from
-// before version 124 records no share and is counted in full once.
+// FollowPayment moves each pair's incident by the payment's own share, never recounting the address.
 func FollowPayment(tx *gorm.DB, transactionID uuid.UUID, pairs ...Pair) error {
 	pairs = slices.Compact(slices.SortedFunc(slices.Values(pairs), comparePairs))
 	if len(pairs) == 0 {
@@ -682,9 +656,6 @@ func FollowPayment(tx *gorm.DB, transactionID uuid.UUID, pairs ...Pair) error {
 	}
 	wallets, _ := pairArrays(pairs)
 	if err := lockArrivals(tx, wallets); err != nil {
-		return err
-	}
-	if err := countUnshared(tx, pairs); err != nil {
 		return err
 	}
 	var shares []paymentShare
@@ -762,7 +733,7 @@ var driftedSharesSQL = `
 	        SELECT 1 FROM chain_asset_states AS state
 	         WHERE state.chain_asset_id = touched.chain_asset_id AND state.state = 'active'))`
 
-// Open incidents whose shares do not add up to them (none, before version 124), which a payment's follow keeps apart.
+// Open incidents whose shares do not add up to them, which a payment's follow keeps apart.
 // Binds the network.
 const brokenIncidentsSQL = `
 	SELECT incident.deposit_wallet_id, incident.chain_asset_id
@@ -905,9 +876,6 @@ func followDrifted(ctx context.Context, db *gorm.DB, payments []uuid.UUID, broke
 		if err := lockArrivals(tx, wallets); err != nil {
 			return err
 		}
-		if err := countUnshared(tx, pairs); err != nil {
-			return err
-		}
 		// Read again under the locks: a dismissal committed before them is not counted.
 		moves, err := driftedShares(tx, again, func(share paymentShare) bool {
 			return locked[share.DepositWalletID] &&
@@ -969,7 +937,7 @@ func compare(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
 const LedgerCounts = `(movement.wallet_id IS NOT NULL
 	OR EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = movement.id)
 	OR EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link
-	             JOIN project_chain_transactions AS visibility
+	             JOIN project_chain_transaction_roles AS visibility
 	               ON visibility.chain_transaction_id = link.chain_transaction_id
 	              AND visibility.blockchain_id = link.blockchain_id
 	            WHERE link.chain_transaction_id = movement.chain_transaction_id

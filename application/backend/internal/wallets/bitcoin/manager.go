@@ -5,7 +5,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/core"
 	"fiatless/pkg/blockchains/bitcoin/address"
-	"fiatless/pkg/blockchains/bitcoin/client"
 	"fiatless/pkg/blockchains/bitcoin/wallet"
 	"fiatless/pkg/blockchains/kernel"
 	"fiatless/pkg/utils"
@@ -14,10 +13,9 @@ import (
 
 type WalletManager struct {
 	*core.Manager[*wallet.BitcoinWallet]
-	Client *client.Bitcoin
 }
 
-func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, client *client.Bitcoin, repositories *repositories.Repositories, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *WalletManager {
+func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, repositories *repositories.Repositories, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*wallet.BitcoinWallet]{
 			Repos:          repositories,
@@ -28,10 +26,9 @@ func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, client *client
 				if err != nil {
 					return nil, err
 				}
-				return wallet.NewBitcoinWallet(priv, client, network, addressType), nil
+				return wallet.NewBitcoinWallet(priv, network, addressType), nil
 			},
 			AddressOf: func(w *wallet.BitcoinWallet) string { return w.GetAddress().String() },
 		}),
-		Client: client,
 	}
 }

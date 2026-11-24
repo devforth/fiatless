@@ -434,7 +434,7 @@ func startDocsInstall(t *testing.T) docsInstall {
 	t.Cleanup(server.Close)
 
 	// The Bitcoin chain's allocator over a node-less manager: the allocation cycle getWallet needs.
-	manager := bitcoinwallets.NewWalletManager(bipwallet.NewBIP86KeyGenerator(docsMnemonic, ""), nil,
+	manager := bitcoinwallets.NewWalletManager(bipwallet.NewBIP86KeyGenerator(docsMnemonic, ""),
 		repositories.NewRepositories(runtimeDB), models.BitcoinSignet, btcaddress.P2TR)
 	if err := manager.Init(); err != nil {
 		t.Fatalf("initialize the wallet manager: %v", err)

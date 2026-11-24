@@ -4,21 +4,15 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/pkg/blockchains/ethereum"
-	"fiatless/pkg/blockchains/ethereum/models"
-	"fiatless/pkg/blockchains/ethereum/utils/address"
 	"fiatless/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/google/uuid"
 )
 
 type EVMWalletManager interface {
-	GetBalance(address address.EthereumAddress, includeETH bool, erc20Tokens []address.EthereumAddress) (models.EthereumWalletBalance, error)
 	GetWallet(address string) (*wallet.EthereumWallet, error)
-	GetWallets(excludeMainWallet bool) ([]*wallet.EthereumWallet, error)
 	GetMainWallet() (*wallet.EthereumWallet, error)
 	GetBlockchainID() uuid.UUID
-	GetEthClient() *ethereum.EthClient
 }
 
 type Registry struct {
@@ -57,14 +51,6 @@ func (r *Registry) RemoveEVMManager(chainID int64) {
 	if r != nil {
 		delete(r.evmManagers, chainID)
 	}
-}
-
-func (r *Registry) GetEVMManager(chainId int64) (EVMWalletManager, error) {
-	manager, ok := r.evmManagers[chainId]
-	if !ok {
-		return nil, errors.New("EVM manager not found for chain ID")
-	}
-	return manager, nil
 }
 
 func (r *Registry) GetEVMManagers() map[int64]EVMWalletManager {

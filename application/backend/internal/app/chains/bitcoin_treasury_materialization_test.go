@@ -249,7 +249,7 @@ func deriveBitcoinTreasury(
 		t.Fatalf("derive the treasury key: %v", err)
 	}
 	return btcwallet.NewBitcoinWallet(
-			treasuryKey, nil, chain.network(), addressType).GetAddress().String(),
+			treasuryKey, chain.network(), addressType).GetAddress().String(),
 		keyGen.GetDerivationPath(utils.BitcoinCoinType, 0, 0, 0)
 }
 

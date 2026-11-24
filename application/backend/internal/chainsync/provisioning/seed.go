@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
@@ -183,9 +182,6 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 			return fmt.Errorf("asset sweep capability: %w", err)
 		}
 	}
-	if err := repairPinnedNativeAsset(tx, assetID, network, verifiedPosition, verification, now); err != nil {
-		return fmt.Errorf("native asset lifecycle repair: %w", err)
-	}
 
 	if err := seedSignerBinding(tx, network.BlockchainID, network.Signer, owner); err != nil {
 		return err
@@ -247,34 +243,6 @@ func nativeCoinID(tx *gorm.DB, blockchainID uuid.UUID) (uuid.UUID, error) {
 		return uuid.Nil, errors.New("chain has no native coin")
 	}
 	return *chain.NativeCoinID, nil
-}
-
-// Native only, from pending_validation only: a quarantined or rejected asset was someone's decision.
-func repairPinnedNativeAsset(
-	tx *gorm.DB,
-	assetID uuid.UUID,
-	network Network,
-	verifiedPosition int64,
-	verification string,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE chain_asset_states
-		   SET state = 'active', reason_code = NULL,
-		       deposit_enabled = true, withdraw_enabled = true, sweep_enabled = ?,
-		       verified_position = COALESCE(verified_position, ?),
-		       verification = ?::jsonb, updated_at = ?
-		 WHERE chain_asset_id = ? AND blockchain_id = ?
-		   AND state = 'pending_validation'
-		   AND EXISTS (
-		       SELECT 1 FROM chain_assets
-		        WHERE id = chain_asset_states.chain_asset_id
-		          AND standard = 'native'
-		   )
-	`, network.provisionedSweep(), verifiedPosition,
-		string(verificationJSON(verification)), now,
-		assetID, network.BlockchainID)
-	return result.Error
 }
 
 // probe must point to a zero model value. Never updates, so it is safe on immutable tables.

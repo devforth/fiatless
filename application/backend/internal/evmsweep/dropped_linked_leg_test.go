@@ -507,19 +507,19 @@ func (p provenExpiry) linkThenRevert(t *testing.T, hash string) string {
 	return hash
 }
 
-// On every family a link to a reverted transaction claims nothing, live or parked by an earlier release.
+// On every family a link to a reverted transaction claims nothing, live or parked on a refused expiry proof.
 func TestALinkedLegARewindDroppedExpiresOnEveryFamily(t *testing.T) {
 	for _, family := range droppedLinkedLegs {
 		for _, parkedBefore := range []bool{false, true} {
 			name := family.name + "/live"
 			if parkedBefore {
-				name = family.name + "/parked by an earlier release"
+				name = family.name + "/parked on a refused expiry proof"
 			}
 			t.Run(name, func(t *testing.T) {
 				p, _ := family.build(t)
 				leg := p.anyExecution(t)
 				if parkedBefore {
-					// Exactly what the exit wrote before this release.
+					// What the exit writes when the guard refuses its proof.
 					testutil.MustExec(t, p.db, `
 						UPDATE evm_sweep_leg_executions
 						   SET status = 'operator_attention', attention_reason_code = 'expiry_proof_refused',
@@ -569,7 +569,7 @@ func TestAnExpiredLegCannotCommitBesideALinkedTransactionThatCameBack(t *testing
 	}
 }
 
-// An exit that leaves the leg's case open, as one before this release did, cannot commit on any family.
+// An exit that leaves the leg's case open cannot commit on any family.
 func TestAnExpiredLegCannotKeepAnOpenCase(t *testing.T) {
 	for _, family := range provenExpiries {
 		t.Run(family.name, func(t *testing.T) {
@@ -650,7 +650,7 @@ func TestTheUpgradeClosesTheCasesOfLegsThatAlreadyExpired(t *testing.T) {
 	}
 }
 
-// expireAsTheExitDid writes the exit's four rows as it did before this release, which left the case open.
+// expireAsTheExitDid writes the exit's four rows and leaves the case open.
 func expireAsTheExitDid(t *testing.T, tx *gorm.DB, leg uuid.UUID) {
 	t.Helper()
 	for _, write := range []string{

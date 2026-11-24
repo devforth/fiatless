@@ -214,7 +214,7 @@ func TestAGapCreditIsReversedOnlyAsItsMovementPosts(t *testing.T) {
 		TracePath: "0", From: f.caller, To: strings.ToLower(f.customerA), ValueAtomic: "1500000000000000000"}})
 	transactionID := writeAsScanner(t, f.db, f.blockchainID, transaction, f.addressMode())
 	// Not yet the project's: its link arrives late.
-	for _, table := range []string{"project_chain_transaction_roles", "project_chain_transactions"} {
+	for _, table := range []string{"project_chain_transaction_roles"} {
 		testutil.WithTriggersDisabled(t, f.db, table, func(tx *gorm.DB) {
 			mustExec(t, tx, `DELETE FROM `+table+` WHERE chain_transaction_id = ?`, transactionID)
 		})

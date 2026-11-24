@@ -131,9 +131,9 @@ func seedCanonicalReorgExternalAPIWallet(
 
 func externalReorgBalanceForAsset(
 	t *testing.T,
-	balances []repositories.ExternalWalletBalanceRecord,
+	balances []repositories.ExternalProjectBalanceRecord,
 	assetID uuid.UUID,
-) repositories.ExternalWalletBalanceRecord {
+) repositories.ExternalProjectBalanceRecord {
 	t.Helper()
 	for _, balance := range balances {
 		if balance.ChainAssetID == assetID {
@@ -141,7 +141,7 @@ func externalReorgBalanceForAsset(
 		}
 	}
 	t.Fatalf("asset %s absent from balances: %#v", assetID, balances)
-	return repositories.ExternalWalletBalanceRecord{}
+	return repositories.ExternalProjectBalanceRecord{}
 }
 
 func assertExternalReorgWithdrawalStatus(

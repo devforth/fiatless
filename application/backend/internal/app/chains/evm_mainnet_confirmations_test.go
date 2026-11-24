@@ -276,7 +276,7 @@ func TestMainnetNeverSeedsADynamicEVMNetwork(t *testing.T) {
 		8453: uuid.New(),
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
-			wallet.NewBIP44KeyGenerator(freshTestMnemonic(t), ""), nil, nil, networkID, utils.EthereumCoinType,
+			wallet.NewBIP44KeyGenerator(freshTestMnemonic(t), ""), nil, networkID, utils.EthereumCoinType,
 		)); err != nil {
 			t.Fatal(err)
 		}
@@ -311,7 +311,7 @@ func freshTestMnemonic(t *testing.T) string {
 func mainnetTreasuryOf(t *testing.T, mnemonic string, networkID uuid.UUID) (string, string) {
 	t.Helper()
 	generator := wallet.NewBIP44KeyGenerator(mnemonic, "")
-	main, err := evm_wallet.NewWalletManager(generator, nil, nil, networkID, utils.EthereumCoinType).GetMainWallet()
+	main, err := evm_wallet.NewWalletManager(generator, nil, networkID, utils.EthereumCoinType).GetMainWallet()
 	if err != nil {
 		t.Fatalf("derive the treasury of %s: %v", networkID, err)
 	}

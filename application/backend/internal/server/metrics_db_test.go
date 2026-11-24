@@ -268,7 +268,7 @@ func TestTheDeliveryLaneReadsAHandfulOfRowsBehindDust(t *testing.T) {
 const (
 	metricsLaneTaskName  = "MetricsMoneyLane"
 	optionalLaneTaskName = "MetricsOptionalLane"
-	removedTaskName      = "canonical-evm-sweep-reorg-escalation"
+	removedTaskName      = "MetricsDroppedNetworkLane"
 )
 
 // Scrapes as fiatless_runtime, the deployed role, so a missing GRANT fails here.
@@ -281,11 +281,12 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 
 	ownerDB := testutil.NewPostgresDB(t)
 	seedHaltedCheckpoint(t, ownerDB)
-	// A task an older release scheduled: its row stays behind, and nothing will write it again.
+	// A task no process schedules any more, as a network dropped from the configuration leaves: its row stays
+	// behind, and nothing will write it again.
 	mustSeed(t, ownerDB, `
 		INSERT INTO task_health (task_name, state, cycle_delay_seconds, timeout_seconds, runner_id,
 		                         last_started_at, last_success_at, run_count, success_count, created_at, updated_at)
-		VALUES (?, 'succeeded', 60, 60, 'old-release', now() - interval '2 hours', now() - interval '2 hours',
+		VALUES (?, 'succeeded', 60, 60, 'earlier-process', now() - interval '2 hours', now() - interval '2 hours',
 		        1, 1, now() - interval '2 hours', now() - interval '2 hours')`, removedTaskName)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
 	scheduler := seedLaneHeartbeat(t, runtimeDB, metricsLaneTaskName)

@@ -88,7 +88,7 @@ func (s *ExecutionStore) consumedLegCandidates(
 		          AND sibling.status <> 'settled'
 		          AND NOT (
 		              sibling.kind = 'gas_top_up' AND sibling.status = 'operator_attention'
-		              AND sibling.attention_reason_code IN (?, ?)
+		              AND sibling.attention_reason_code = ?
 		              AND EXISTS (
 		                  SELECT 1
 		                    FROM evm_sweep_nonce_allocations AS sibling_allocation
@@ -114,7 +114,7 @@ func (s *ExecutionStore) consumedLegCandidates(
 		   )
 		 ORDER BY random()
 		 LIMIT ?
-	`, allowed, consumedLegCode, consumedLegCode, reorgDoorCode, consumedLegBatch).Scan(&legs).Error; err != nil {
+	`, allowed, consumedLegCode, consumedLegCode, consumedLegBatch).Scan(&legs).Error; err != nil {
 		return nil, fmt.Errorf("find signed EVM sweep legs a consumed nonce may end: %w", err)
 	}
 	var reorged []consumedLegCheck
@@ -175,7 +175,7 @@ func (s *ExecutionStore) consumedLegCandidates(
 		   AND intent.protocol = 'evm'
 		   -- Waiting on its case, or parked with its plan to end or, beside a signed token leg, no proof yet.
 		   AND ((execution.status = 'reorg_pending' AND reorg_case.id IS NOT NULL) OR
-		        (execution.status = 'operator_attention' AND execution.attention_reason_code IN (?, ?)
+		        (execution.status = 'operator_attention' AND execution.attention_reason_code = ?
 		         AND (token.id IS NULL OR unsigned_token.id IS NOT NULL OR
 		              NOT evm_nonce_consumed_elsewhere(allocation.blockchain_id, allocation.address, allocation.nonce,
 		                  intent.tx_hash))))
@@ -194,14 +194,11 @@ func (s *ExecutionStore) consumedLegCandidates(
 		   )
 		 ORDER BY random()
 		 LIMIT ?
-	`, allowed, consumedLegCode, reorgDoorCode, consumedLegBatch).Scan(&reorged).Error; err != nil {
+	`, allowed, consumedLegCode, consumedLegBatch).Scan(&reorged).Error; err != nil {
 		return nil, fmt.Errorf("find reorged EVM sweep top-ups a consumed nonce may end: %w", err)
 	}
 	return append(legs, reorged...), nil
 }
-
-// The door's code on a leg it closed (ops.ReorgCaseClosedCode, which imports this package).
-const reorgDoorCode = "closed_by_operator"
 
 // One transaction: the proof, then the leg parks, its allocation is replaced, its cases resolve, its item skips
 // and its fee hold goes back to the project. Write order matters: each guard reads the row before it.

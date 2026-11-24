@@ -836,11 +836,12 @@ func ownedEffectsQuery(events string) string {
 		    SELECT effect.*, event.chain_transaction_id, event.block_position,
 		           COALESCE(event.event_time, clock_timestamp()) AS effective_at
 		      FROM event
+		     -- LIMIT 1: a transaction holds a row per role, and a second row would post every effect twice.
 		     CROSS JOIN LATERAL (
-		            SELECT 1 FROM project_chain_transactions visibility
+		            SELECT 1 FROM project_chain_transaction_roles visibility
 		             WHERE visibility.chain_transaction_id = event.chain_transaction_id
 		               AND visibility.blockchain_id = event.blockchain_id
-		            OFFSET 0) AS visibility
+		            LIMIT 1) AS visibility
 		     CROSS JOIN LATERAL (
 		            SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.kind,
 		                   effect.effect_index, effect.wallet_id, effect.address
@@ -1179,7 +1180,7 @@ func (p *Processor) appendStatusOutbox(
 	var visible bool
 	if err := tx.Raw(`
 		SELECT EXISTS (
-			SELECT 1 FROM project_chain_transactions
+			SELECT 1 FROM project_chain_transaction_roles
 			 WHERE chain_transaction_id = landed.id
 		) AND (? <> 'confirmed' OR NOT `+fmt.Sprintf(payoutHold, "landed")+`)
 		  FROM chain_transactions AS landed
@@ -1303,7 +1304,6 @@ func confirmationRepeat(
 		Taken bool `gorm:"column:taken"`
 		Same  bool `gorm:"column:same"`
 	}
-	// As text: an older writer spelled the generation as a JSON string.
 	if err := tx.Raw(`
 		SELECT EXISTS (SELECT 1 FROM outbox_events WHERE deduplication_key = ?) AS taken,
 		       COALESCE(bool_or(payload->'wallets' IS NOT DISTINCT FROM ?::jsonb

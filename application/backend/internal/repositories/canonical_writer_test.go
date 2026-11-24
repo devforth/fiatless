@@ -326,11 +326,11 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 		effects[1].Amount.String() != "123456789012345678901.234567890123456789" {
 		t.Fatalf("exact canonical amounts = %s, %s", effects[0].Amount.String(), effects[1].Amount.String())
 	}
-	var visibility []models.ProjectChainTransaction
+	var visibility []models.ProjectChainTransactionRole
 	if err := db.Where("chain_transaction_id = ?", transaction.ID).Find(&visibility).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(visibility) != 1 || visibility[0].Source != models.ProjectTransactionSourceDeposit {
+	if len(visibility) != 1 || visibility[0].Role != models.ProjectTransactionSourceDeposit {
 		t.Fatalf("transaction visibility = %#v", visibility)
 	}
 
@@ -415,14 +415,6 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	if len(roles) != 2 || roles[0].Role != models.ProjectTransactionSourceDeposit ||
 		roles[1].Role != models.ProjectTransactionSourceWithdrawal {
 		t.Fatalf("transaction roles = %#v", roles)
-	}
-	var compatibility []models.ProjectChainTransaction
-	if err := db.Where("chain_transaction_id = ?", transaction.ID).
-		Find(&compatibility).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(compatibility) != 1 || compatibility[0].Source != models.ProjectTransactionSourceWithdrawal {
-		t.Fatalf("compatibility visibility was overwritten: %#v", compatibility)
 	}
 }
 

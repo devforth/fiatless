@@ -194,46 +194,6 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 	return TRC20Page{Total: total, Transfers: rows}, nil
 }
 
-// Older deployments name a few fields differently; both spellings decode.
-type TRXTransfer struct {
-	Hash           string      `json:"hash"`
-	Block          int64       `json:"block"`
-	BlockTimestamp int64       `json:"block_timestamp"` // milliseconds
-	Timestamp      int64       `json:"timestamp"`       // legacy spelling
-	From           string      `json:"from"`
-	To             string      `json:"to"`
-	LegacyFrom     string      `json:"transferFromAddress"`
-	LegacyTo       string      `json:"transferToAddress"`
-	Amount         json.Number `json:"amount"` // SUN (10^-6 TRX)
-	Confirmed      FlexBool    `json:"confirmed"`
-	Revert         FlexBool    `json:"revert"`
-	ContractRet    string      `json:"contract_ret"`
-	ContractType   string      `json:"contract_type"`
-	Direction      int         `json:"direction"`
-	Decimals       int         `json:"decimals"`
-}
-
-func (t TRXTransfer) TimestampMS() int64 {
-	if t.BlockTimestamp > 0 {
-		return t.BlockTimestamp
-	}
-	return t.Timestamp
-}
-
-func (t TRXTransfer) Sender() string {
-	if t.From != "" {
-		return t.From
-	}
-	return t.LegacyFrom
-}
-
-func (t TRXTransfer) Recipient() string {
-	if t.To != "" {
-		return t.To
-	}
-	return t.LegacyTo
-}
-
 // Only where the row sits is read: discovery finds which blocks, and the node supplies every ledger value.
 type TransactionRow struct {
 	Block int64 `json:"block"`
@@ -357,51 +317,6 @@ func (c *Client) BlockByNumber(ctx context.Context, number int64) (Block, bool, 
 		}
 	}
 	return Block{}, false, nil
-}
-
-type TRXPage struct {
-	Total     int64
-	Transfers []TRXTransfer
-}
-
-func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TRXPage, error) {
-	// A history read: a payout's lookup on the same limiter goes first.
-	ctx = httpclient.WithBackgroundPriority(ctx)
-	q := url.Values{
-		"address":   {address},
-		"start":     {strconv.Itoa(start)},
-		"limit":     {strconv.Itoa(limit)},
-		"direction": {"0"},
-		"reverse":   {"true"},
-		"fee":       {"true"},
-		// Tronscan omits total unless asked, and history needs it to prove coverage.
-		"count":      {"true"},
-		"db_version": {"1"},
-	}
-	if startTS > 0 {
-		q.Set("start_timestamp", strconv.FormatInt(startTS, 10))
-	}
-	if endTS > 0 {
-		q.Set("end_timestamp", strconv.FormatInt(endTS, 10))
-	}
-
-	var envelope struct {
-		Total      *int64          `json:"total"`
-		RangeTotal int64           `json:"rangeTotal"` // total is capped at 10000
-		Data       json.RawMessage `json:"data"`
-	}
-	if err := c.get(ctx, "/api/transfer/trx", q, &envelope); err != nil {
-		return TRXPage{}, err
-	}
-	data, err := pageRows[TRXTransfer]("/api/transfer/trx", envelope.Data, limit)
-	if err != nil {
-		return TRXPage{}, err
-	}
-	total, rows, err := listed("/api/transfer/trx", envelope.Total, envelope.RangeTotal, data)
-	if err != nil {
-		return TRXPage{}, err
-	}
-	return TRXPage{Total: total, Transfers: rows}, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {

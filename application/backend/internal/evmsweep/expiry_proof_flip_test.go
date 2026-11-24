@@ -98,7 +98,7 @@ func TestAScannerTickBetweenTheExpiryChoiceAndItsGuardParksNothing(t *testing.T)
 }
 
 // The guard refusing a proof a fresh read still admits is a mirror mismatch: the leg parks as expiry_proof_refused,
-// and the exit takes it once the guard agrees. A leg parked before this release leaves the same way.
+// and the exit takes it once the guard agrees.
 func TestALegParkedOnARefusedExpiryProofExpiresOnceTheGuardAgrees(t *testing.T) {
 	for _, family := range provenExpiries {
 		t.Run(family.name, func(t *testing.T) {

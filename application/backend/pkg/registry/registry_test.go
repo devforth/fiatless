@@ -3,9 +3,6 @@ package registry
 import (
 	"testing"
 
-	"fiatless/pkg/blockchains/ethereum"
-	ethmodels "fiatless/pkg/blockchains/ethereum/models"
-	"fiatless/pkg/blockchains/ethereum/utils/address"
 	ethwallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/google/uuid"
@@ -15,18 +12,11 @@ type registryTestManager struct {
 	id uuid.UUID
 }
 
-func (m registryTestManager) GetBalance(address.EthereumAddress, bool, []address.EthereumAddress) (ethmodels.EthereumWalletBalance, error) {
-	return ethmodels.EthereumWalletBalance{}, nil
-}
 func (m registryTestManager) GetWallet(string) (*ethwallet.EthereumWallet, error) {
-	return nil, nil
-}
-func (m registryTestManager) GetWallets(bool) ([]*ethwallet.EthereumWallet, error) {
 	return nil, nil
 }
 func (m registryTestManager) GetMainWallet() (*ethwallet.EthereumWallet, error) { return nil, nil }
 func (m registryTestManager) GetBlockchainID() uuid.UUID                        { return m.id }
-func (m registryTestManager) GetEthClient() *ethereum.EthClient                 { return nil }
 
 func TestRegisterEVMManagerRejectsOverwriteAndIdentityCollision(t *testing.T) {
 	registry := NewRegistry()
@@ -40,9 +30,8 @@ func TestRegisterEVMManagerRejectsOverwriteAndIdentityCollision(t *testing.T) {
 	if err := registry.RegisterEVMManager(2, first); err == nil {
 		t.Fatal("registry registered one blockchain UUID under two chain IDs")
 	}
-	manager, err := registry.GetEVMManager(1)
-	if err != nil || manager.GetBlockchainID() != first.id {
-		t.Fatalf("incumbent manager changed: %#v, %v", manager, err)
+	if manager := registry.GetEVMManagers()[1]; manager == nil || manager.GetBlockchainID() != first.id {
+		t.Fatalf("incumbent manager changed: %#v", manager)
 	}
 }
 

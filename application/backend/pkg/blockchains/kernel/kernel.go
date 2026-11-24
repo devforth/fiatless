@@ -13,14 +13,6 @@ const (
 
 type BlockchainNetwork string
 
-type TransactionType string
-
-const (
-	TransactionTypeDeposit  TransactionType = "DEPOSIT"
-	TransactionTypeWithdraw TransactionType = "WITHDRAW"
-	TransactionTypeTransfer TransactionType = "TRANSFER"
-)
-
 type (
 	EthereumNetwork BlockchainNetwork
 	TronNetwork     BlockchainNetwork

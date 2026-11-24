@@ -111,7 +111,7 @@ func TestBitcoinConcurrentCreateWalletWithIDRecoversToOneWallet(t *testing.T) {
 				t.Fatalf("derive the winner's key: %v", err)
 			}
 			winnerAddress := btcwallet.NewBitcoinWallet(
-				winnerKey, nil, chain.network(), addressType).GetAddress().String()
+				winnerKey, chain.network(), addressType).GetAddress().String()
 			winnerPath := keyGen.GetDerivationPath(utils.BitcoinCoinType, 0, 0, winnerIndex)
 			assertBitcoinAddressForm(t, winnerAddress, form.prefix, form.addressType)
 

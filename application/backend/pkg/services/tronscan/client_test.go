@@ -111,33 +111,13 @@ func TestListTRC20FallsBackToDataField(t *testing.T) {
 	}
 }
 
-func TestListTRXDecodesLegacyFields(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Legacy spellings: timestamp, transferFromAddress/transferToAddress.
-		_, _ = w.Write([]byte(`{"total":1,"data":[{"hash":"h1","block":9,"timestamp":1700000000123,"transferFromAddress":"Tf","transferToAddress":"Tt","amount":"1500000","confirmed":true,"contract_ret":"SUCCESS"}]}`))
-	}))
-	defer server.Close()
-	client := NewClient(server.URL, "", 0, nil)
-	page, err := client.ListTRXTransfers(context.Background(), "Tw", 0, 0, 0, 50)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(page.Transfers) != 1 {
-		t.Fatalf("want 1 transfer, got %d", len(page.Transfers))
-	}
-	tr := page.Transfers[0]
-	if tr.Sender() != "Tf" || tr.Recipient() != "Tt" || tr.TimestampMS() != 1700000000123 {
-		t.Fatalf("legacy field decode failed: %+v", tr)
-	}
-}
-
 func TestRateLimitErrorIsTyped(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer server.Close()
 	client := NewClient(server.URL, "secret-key", 0, nil)
-	_, err := client.ListTRXTransfers(context.Background(), "Tw", 0, 0, 0, 50)
+	_, err := client.ListTransactions(context.Background(), "Tw", 0, 0, 0, 50)
 	if !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("err = %v, want ErrRateLimited", err)
 	}
@@ -151,8 +131,8 @@ func TestBothListersAskForTheirTotal(t *testing.T) {
 		name string
 		call func(*Client) error
 	}{
-		{"trx", func(c *Client) error {
-			_, err := c.ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
+		{"transactions", func(c *Client) error {
+			_, err := c.ListTransactions(context.Background(), "TTest", 0, 0, 0, 10)
 			return err
 		}},
 		{"trc20", func(c *Client) error {
@@ -196,10 +176,6 @@ func TestAPageWithoutItsListOrItsTotalIsRefused(t *testing.T) {
 			_, err := c.ListTRC20Transfers(context.Background(), "TTest", "TContract", 0, 0, 0, 10)
 			return err
 		}},
-		{"trx", []string{"data"}, func(c *Client) error {
-			_, err := c.ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
-			return err
-		}},
 	} {
 		bodies := map[string]bool{
 			`{}`:                                 true,
@@ -229,26 +205,19 @@ func TestAPageWithoutItsListOrItsTotalIsRefused(t *testing.T) {
 	}
 }
 
-// The live payload shapes (true on TRC-20, 1 on TRX); true/false on both would pass against the defect.
-func TestBothEndpointSpellingsOfConfirmedDecode(t *testing.T) {
+// Tronscan spells a flag as a boolean on TRC-20 and as an integer elsewhere; both decode.
+func TestBothSpellingsOfConfirmedDecode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		body string
 		want bool
 	}{
-		{"trx endpoint spells it as an integer", `{"confirmed":1,"revert":0}`, true},
-		{"trc20 endpoint spells it as a boolean", `{"confirmed":true,"revert":false}`, true},
+		{"an integer", `{"confirmed":1,"revert":0}`, true},
+		{"a boolean", `{"confirmed":true,"revert":false}`, true},
 		{"integer zero is false", `{"confirmed":0,"revert":1}`, false},
 		{"absent field stays false", `{}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var trx TRXTransfer
-			if err := json.Unmarshal([]byte(tc.body), &trx); err != nil {
-				t.Fatalf("TRXTransfer: %v", err)
-			}
-			if bool(trx.Confirmed) != tc.want {
-				t.Fatalf("TRXTransfer.Confirmed = %v, want %v", bool(trx.Confirmed), tc.want)
-			}
 			var trc20 TRC20Transfer
 			if err := json.Unmarshal([]byte(tc.body), &trc20); err != nil {
 				t.Fatalf("TRC20Transfer: %v", err)
@@ -259,8 +228,8 @@ func TestBothEndpointSpellingsOfConfirmedDecode(t *testing.T) {
 		})
 	}
 
-	var trx TRXTransfer
-	if err := json.Unmarshal([]byte(`{"confirmed":"maybe"}`), &trx); err == nil {
+	var trc20 TRC20Transfer
+	if err := json.Unmarshal([]byte(`{"confirmed":"maybe"}`), &trc20); err == nil {
 		t.Fatal("an unreadable boolean was accepted; it must be refused, not defaulted")
 	}
 }
@@ -273,13 +242,13 @@ func TestTheUncappedRowCountWins(t *testing.T) {
 	defer server.Close()
 	client := NewClient(server.URL, "", 0, nil)
 
-	trx, err := client.ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
+	transactions, err := client.ListTransactions(context.Background(), "TTest", 0, 0, 0, 10)
 	if err != nil {
-		t.Fatalf("ListTRXTransfers: %v", err)
+		t.Fatalf("ListTransactions: %v", err)
 	}
-	if trx.Total != 237965 {
-		t.Fatalf("TRX total = %d, want the uncapped 237965; a capped 10000 marks an "+
-			"incomplete history complete", trx.Total)
+	if transactions.Total != 237965 {
+		t.Fatalf("transactions total = %d, want the uncapped 237965; a capped 10000 marks an "+
+			"incomplete history complete", transactions.Total)
 	}
 
 	trc20, err := client.ListTRC20Transfers(context.Background(), "TTest", "TContract", 0, 0, 0, 10)
@@ -293,9 +262,9 @@ func TestTheUncappedRowCountWins(t *testing.T) {
 	plain := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"total":24,"data":[]}`)) }))
 	defer plain.Close()
-	small, err := NewClient(plain.URL, "", 0, nil).ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
+	small, err := NewClient(plain.URL, "", 0, nil).ListTransactions(context.Background(), "TTest", 0, 0, 0, 10)
 	if err != nil {
-		t.Fatalf("small ListTRXTransfers: %v", err)
+		t.Fatalf("small ListTransactions: %v", err)
 	}
 	if small.Total != 24 {
 		t.Fatalf("small total = %d, want 24", small.Total)

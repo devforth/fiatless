@@ -36,7 +36,6 @@ import (
 	"fiatless/internal/tronoutbound"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/tron"
-	tron_client "fiatless/pkg/blockchains/tron/client"
 	tron_grpc "fiatless/pkg/blockchains/tron/client/grpc"
 	tronapi "fiatless/pkg/proto/tron/api"
 	"fiatless/pkg/services/tronscan"
@@ -160,12 +159,11 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("create tron grpc client: %w", err)
 	}
-	client := tron_client.NewTron(grpcClient)
 	c.node = tronsync.NewNodeRPC(grpcClient)
 	c.grpcClient = grpcClient
 
 	// Initialized in Provision, once the stored binding has been compared.
-	c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), client, d.Repos, c.network())
+	c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), d.Repos, c.network())
 	return true, nil
 }
 

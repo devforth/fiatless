@@ -126,7 +126,7 @@ func TestBIP49DerivesTheStandardsPublishedAddress(t *testing.T) {
 	}
 	// Through the production wallet: its address constructor is half of what this asserts.
 	derived := btc_wallet.NewBitcoinWallet(
-		key, nil, models.BitcoinSignet, btc_address.P2SH).GetAddress()
+		key, models.BitcoinSignet, btc_address.P2SH).GetAddress()
 	if derived == nil {
 		t.Fatal("the BIP-49 wallet produced no address")
 	}

@@ -121,7 +121,7 @@ func TestAReinclusionAtAnotherFeeKeepsTheChainScanning(t *testing.T) {
 	}
 }
 
-// A chain the previous release halted on such a re-inclusion resumes once the halt is cleared, and never re-halts.
+// A chain halted at such a re-inclusion's block resumes once the halt is cleared, and never re-halts.
 func TestAChainHaltedOnAReinclusionAtAnotherFeeResumesOnceCleared(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash1, old2, new2, hash3 := testHash(1), testHash(20), testHash(21), testHash(30)
@@ -141,7 +141,7 @@ func TestAChainHaltedOnAReinclusionAtAnotherFeeResumesOnceCleared(t *testing.T) 
 			t.Fatalf("rewind and block 2', step %d: %v", step, err)
 		}
 	}
-	// Where the previous release stopped: block 3 refused and the checkpoint halted before it.
+	// The halt: block 3 refused and the checkpoint halted before it.
 	checkpoint := fixture.checkpoint(t)
 	if err := fixture.db.Exec(`
 		UPDATE chain_sync_checkpoints

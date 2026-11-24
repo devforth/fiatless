@@ -14,7 +14,6 @@ import (
 	historybitcoin "fiatless/internal/historybackfill/bitcoin"
 	historyxrpl "fiatless/internal/historybackfill/xrpl"
 	"fiatless/internal/xrploutbound"
-	bitcoin_client "fiatless/pkg/blockchains/bitcoin/client"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
 	solana_client "fiatless/pkg/blockchains/solana/client"
 	"fiatless/pkg/httpclient"
@@ -36,14 +35,6 @@ func TestNoNodeClientShowsItsURLKeyOrFollowsARedirect(t *testing.T) {
 				return err
 			}
 			_, err = node.BlockCount(ctx)
-			return err
-		},
-		"Bitcoin wallet client (BITCOIN_NODE_URL)": func(base string) error {
-			client, err := bitcoin_client.NewBitcoinClient(base, 0)
-			if err != nil {
-				return err
-			}
-			_, err = client.GetBlockCount()
 			return err
 		},
 		"Esplora (BITCOIN_HISTORY_INDEX_URL)": func(base string) error {

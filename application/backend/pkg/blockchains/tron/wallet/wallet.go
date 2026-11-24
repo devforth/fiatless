@@ -3,18 +3,14 @@ package wallet
 import (
 	"crypto/ecdsa"
 	"fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/blockchains/tron/client"
-
-	"github.com/shopspring/decimal"
 )
 
 type TronWallet struct {
 	PrivateKey *ecdsa.PrivateKey
-	client     *client.Tron
 }
 
-func NewTronWallet(privateKey *ecdsa.PrivateKey, client *client.Tron) *TronWallet {
-	return &TronWallet{PrivateKey: privateKey, client: client}
+func NewTronWallet(privateKey *ecdsa.PrivateKey) *TronWallet {
+	return &TronWallet{PrivateKey: privateKey}
 }
 
 func (w *TronWallet) GetAddress() *address.TronAddress {
@@ -27,11 +23,4 @@ func (w *TronWallet) GetAddress() *address.TronAddress {
 
 func (w *TronWallet) GetPrivateKey() *ecdsa.PrivateKey {
 	return w.PrivateKey
-}
-
-func (w *TronWallet) GetBalance() (decimal.Decimal, error) {
-	if w.GetAddress() == nil {
-		return decimal.Zero, nil
-	}
-	return w.client.GetAccountBalance(w.GetAddress().String())
 }

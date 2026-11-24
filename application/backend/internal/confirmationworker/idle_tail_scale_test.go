@@ -84,7 +84,7 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 	// Analyzed with the customers, never after a multi-send.
 	mustExec(t, f.db, `ANALYZE`)
 	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "project_asset_postings",
-		"project_chain_transactions", "project_chain_transaction_roles", "late_work_transactions",
+		"project_chain_transaction_roles", "late_work_transactions",
 		"late_work_addresses"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}

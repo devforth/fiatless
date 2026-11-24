@@ -198,7 +198,7 @@ func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T)
 	if err := fixture.db.Model(&models.ChainEventObservation{}).Where("blockchain_id = ?", fixture.network.blockchainID).Count(&observationCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Model(&models.ProjectChainTransaction{}).Where("blockchain_id = ?", fixture.network.blockchainID).Count(&visibilityCount).Error; err != nil {
+	if err := fixture.db.Model(&models.ProjectChainTransactionRole{}).Where("blockchain_id = ?", fixture.network.blockchainID).Count(&visibilityCount).Error; err != nil {
 		t.Fatal(err)
 	}
 	if eventCount != 1 || effectCount != 2 || observationCount != 1 || visibilityCount != 1 {

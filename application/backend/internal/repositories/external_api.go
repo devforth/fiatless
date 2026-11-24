@@ -274,9 +274,6 @@ type ExternalProjectBalanceRecord struct {
 	Spendable    bool
 }
 
-// Alias kept for an evmoutbound test; nothing in it is wallet scoped.
-type ExternalWalletBalanceRecord = ExternalProjectBalanceRecord
-
 type ExternalFailure struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`

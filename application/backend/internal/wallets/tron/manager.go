@@ -5,7 +5,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/core"
 	"fiatless/pkg/blockchains/kernel"
-	"fiatless/pkg/blockchains/tron/client"
 	tron_wallet "fiatless/pkg/blockchains/tron/wallet"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
@@ -13,10 +12,9 @@ import (
 
 type WalletManager struct {
 	*core.Manager[*tron_wallet.TronWallet]
-	Client *client.Tron
 }
 
-func NewWalletManager(generator *wallet.BIPKeyGenerator, client *client.Tron, repositories *repositories.Repositories, network kernel.TronNetwork) *WalletManager {
+func NewWalletManager(generator *wallet.BIPKeyGenerator, repositories *repositories.Repositories, network kernel.TronNetwork) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*tron_wallet.TronWallet]{
 			Repos:        repositories,
@@ -28,10 +26,9 @@ func NewWalletManager(generator *wallet.BIPKeyGenerator, client *client.Tron, re
 				if err != nil {
 					return nil, err
 				}
-				return tron_wallet.NewTronWallet(priv, client), nil
+				return tron_wallet.NewTronWallet(priv), nil
 			},
 			AddressOf: func(w *tron_wallet.TronWallet) string { return w.GetAddress().String() },
 		}),
-		Client: client,
 	}
 }

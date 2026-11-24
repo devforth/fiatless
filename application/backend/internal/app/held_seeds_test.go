@@ -221,7 +221,7 @@ func auditMainnetCustody(t *testing.T, admin *gorm.DB) {
 	var audited []evmprovisioning.Network
 	for _, network := range evmNetworks {
 		main, err := evm_wallet.NewWalletManager(
-			generator, nil, nil, network.id, utils.EthereumCoinType).GetMainWallet()
+			generator, nil, network.id, utils.EthereumCoinType).GetMainWallet()
 		if err != nil {
 			t.Fatalf("derive the treasury of eip155:%d: %v", network.chainID, err)
 		}
@@ -236,7 +236,7 @@ func auditMainnetCustody(t *testing.T, admin *gorm.DB) {
 		context.Background(), admin, audited, "mainnet-leak-check"); err != nil {
 		t.Fatalf("perform the audited mainnet canonical EVM step: %v", err)
 	}
-	manager := tron.NewWalletManager(generator, nil, nil, models.TronMainnet)
+	manager := tron.NewWalletManager(generator, nil, models.TronMainnet)
 	main, err := manager.GetMainWallet()
 	if err != nil {
 		t.Fatalf("derive the Tron treasury: %v", err)

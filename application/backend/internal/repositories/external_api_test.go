@@ -358,9 +358,9 @@ func consumeBalanceReservation(
 	if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
 		t.Fatalf("create consumed-reservation transaction: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
+	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.BlockchainID, Source: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
 		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("create consumed-reservation project visibility: %v", err)
@@ -874,9 +874,9 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&chainTransaction).Error; err != nil {
 		t.Fatalf("create guard chain transaction: %v", err)
 	}
-	visibility := models.ProjectChainTransaction{
+	visibility := models.ProjectChainTransactionRole{
 		ChainTransactionID: chainTransaction.ID,
-		BlockchainID:       fixture.NetworkID, Source: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceWithdrawal,
 	}
 	if err := db.Omit(clause.Associations).Create(&visibility).Error; err != nil {
 		t.Fatalf("create guard visibility: %v", err)
@@ -923,9 +923,9 @@ func TestExternalAPIStablePaginationAndProjectTransactionReads(t *testing.T) {
 		if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
 			t.Fatalf("create paged transaction: %v", err)
 		}
-		if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
+		if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
 			ChainTransactionID: id,
-			BlockchainID:       fixture.NetworkID, Source: models.ProjectTransactionSourceDeposit,
+			BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceDeposit,
 			CreatedAt: createdAt,
 		}).Error; err != nil {
 			t.Fatalf("create paged visibility: %v", err)
@@ -966,12 +966,12 @@ func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
 		t.Fatalf("create multi-role transaction: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
+	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.NetworkID, Source: models.ProjectTransactionSourceDeposit,
+		BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceDeposit,
 		CreatedAt: transaction.CreatedAt,
 	}).Error; err != nil {
-		t.Fatalf("create compatibility deposit visibility: %v", err)
+		t.Fatalf("create deposit visibility: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
 		ChainTransactionID: transaction.ID,

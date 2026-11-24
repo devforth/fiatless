@@ -433,10 +433,10 @@ func TestAPrunedNodeIsWaitedOnByNameNotSkippedAndHalted(t *testing.T) {
 	}
 }
 
-// An earlier release took slots 106 and 107, which hold blocks, for empty: the checkpoint rests at 108 with
-// block 105 last. The walk from 108's parent reads the block stored before 105, so the runbook's door is a
+// The checkpoint passed slots 106 and 107, which hold blocks, as empty, as a node that answered them skipped leaves
+// it: it rests at 108 with block 105 last. The walk from 108's parent reads the block stored before 105, so the runbook's door is a
 // node that holds 104; on one that starts at 105 the walk waits on the node.
-func TestASlotSkippedByAnEarlierReleaseIsRecoveredOnANodeHoldingTheBlockBeforeTheLast(t *testing.T) {
+func TestASlotPassedAsEmptyIsRecoveredOnANodeHoldingTheBlockBeforeTheLast(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 	payer, customer, treasury := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey(),
@@ -483,7 +483,7 @@ func TestASlotSkippedByAnEarlierReleaseIsRecoveredOnANodeHoldingTheBlockBeforeTh
 		t.Fatalf("premise: the deposit at 105 should be confirmed and credited 1 SOL: %+v", got)
 	}
 
-	// What the earlier release left: no block row for 106 or 107, and the checkpoint past them.
+	// What such a node leaves: no block row for 106 or 107, and the checkpoint past them.
 	testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET next_position = 108
 		WHERE blockchain_id = ? AND stream = ?`, blockchainID, chainsolana.Stream)
 	node.mu.Lock()
@@ -525,6 +525,6 @@ func TestASlotSkippedByAnEarlierReleaseIsRecoveredOnANodeHoldingTheBlockBeforeTh
 	}
 	if got, want := readDeposit(t, db, blockchainID, missed),
 		(depositView{State: "confirmed", Credited: "2", Confirmed: 1}); got != want {
-		t.Fatalf("the deposit at 106 the earlier release missed = %+v, want %+v", got, want)
+		t.Fatalf("the deposit at 106 the checkpoint passed = %+v, want %+v", got, want)
 	}
 }

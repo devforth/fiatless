@@ -9,8 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	xrpl_rpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
-
 	"fiatless/internal/chainsync/provisioning"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
@@ -26,7 +24,6 @@ import (
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/xrpl"
 	"fiatless/internal/xrploutbound"
-	xrpl_client "fiatless/pkg/blockchains/xrpl/client"
 	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
 	"fiatless/pkg/httpclient"
 	"fiatless/pkg/utils"
@@ -383,15 +380,13 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 	}
 	c.deps = d
 
-	// Before the client: xrpl-go logs a plaintext endpoint as given.
 	if c.cfg.NodeUrl != "" {
 		if err := nodeURLGate(c.cfg.Mode, "XRPL_NODE_URL", c.cfg.NodeUrl); err != nil {
 			return false, err
 		}
 	}
-	client := xrpl_client.NewXRPLClient(&xrpl_rpc.Config{URL: c.cfg.NodeUrl}, c.cfg.RPS)
 
-	c.manager = xrpl.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), client, d.Repos, c.network())
+	c.manager = xrpl.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), d.Repos, c.network())
 	if err := c.manager.Init(); err != nil {
 		return false, fmt.Errorf("initialize xrpl wallet manager: %w", c.seed().custodyRoot(err))
 	}

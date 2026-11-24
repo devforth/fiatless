@@ -6,7 +6,6 @@ import (
 	"fiatless/pkg/blockchains/kernel"
 
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 	"gorm.io/datatypes"
 )
 
@@ -14,7 +13,6 @@ import (
 type (
 	TokenType         = kernel.TokenType
 	BlockchainNetwork = kernel.BlockchainNetwork
-	TransactionType   = kernel.TransactionType
 	EthereumNetwork   = kernel.EthereumNetwork
 	TronNetwork       = kernel.TronNetwork
 	BSCNetwork        = kernel.BSCNetwork
@@ -29,10 +27,6 @@ const (
 	TokenTypeNative = kernel.TokenTypeNative
 	TokenTypeERC20  = kernel.TokenTypeERC20
 	TokenTypeBEP20  = kernel.TokenTypeBEP20
-
-	TransactionTypeDeposit  = kernel.TransactionTypeDeposit
-	TransactionTypeWithdraw = kernel.TransactionTypeWithdraw
-	TransactionTypeTransfer = kernel.TransactionTypeTransfer
 
 	TronTestnetNile        = kernel.TronTestnetNile
 	EthereumTestnetSepolia = kernel.EthereumTestnetSepolia
@@ -74,7 +68,6 @@ type Chain struct {
 	Meta         *datatypes.JSON `gorm:"type:jsonb"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
-	Networks     []Blockchain `gorm:"foreignKey:ChainID"`
 }
 
 type Token struct {
@@ -113,7 +106,6 @@ type Wallet struct {
 	ID             uuid.UUID `gorm:"type:uuid;primary_key"`
 	Address        string
 	MetaID         uuid.UUID `gorm:"type:uuid"`
-	Meta           WalletMeta
 	Index          uint32
 	DerivationPath string
 	CreatedAt      time.Time
@@ -124,31 +116,7 @@ type WalletMeta struct {
 	ID           uuid.UUID `gorm:"type:uuid;primary_key"`
 	MainWallet   string
 	LastIndex    uint32
-	BlockchainID uuid.UUID  `gorm:"type:uuid"`
-	Blockchain   Blockchain `gorm:"foreignKey:BlockchainID"`
-}
-
-type Transaction struct {
-	ID        uuid.UUID `gorm:"type:uuid;primary_key"`
-	TxID      string
-	TokenID   uuid.UUID `gorm:"type:uuid"`
-	Token     Token     `gorm:"foreignKey:TokenID"`
-	ToAddress string
-	Amount    decimal.Decimal
-	Fee       decimal.Decimal
-	Type      TransactionType
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
-type UTXO struct {
-	ID                uuid.UUID   `gorm:"type:uuid;primary_key"`
-	TransactionID     uuid.UUID   `gorm:"type:uuid"`
-	Transaction       Transaction `gorm:"foreignKey:TransactionID"`
-	Address           string
-	Vout              int
-	ScriptPubKeyBytes []byte `gorm:"column:scriptpubkeybytes"`
-	Amount            decimal.Decimal
+	BlockchainID uuid.UUID `gorm:"type:uuid"`
 }
 
 func (Blockchain) TableName() string {

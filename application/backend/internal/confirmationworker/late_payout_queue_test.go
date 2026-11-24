@@ -29,7 +29,7 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 	// Statistics of the one-payout network, before the others.
 	mustExec(t, db, `ANALYZE`)
 	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents",
-		"project_chain_transaction_roles", "project_chain_transactions", "outbox_events", "late_work_transactions"}
+		"project_chain_transaction_roles", "outbox_events", "late_work_transactions"}
 	for _, table := range tables {
 		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -213,7 +213,7 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 	db := fixture.db
 	mustExec(t, db, `ANALYZE`)
 	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents",
-		"project_chain_transaction_roles", "project_chain_transactions", "outbox_events", "late_work_transactions"}
+		"project_chain_transaction_roles", "outbox_events", "late_work_transactions"}
 	for _, table := range tables {
 		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}

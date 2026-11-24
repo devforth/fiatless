@@ -381,7 +381,7 @@ func seedConfirmedHistory(t *testing.T, fixture lateLinkFixture, rows int) {
 		fixture.blockchainID, fixture.assetID, fixture.blockchainID)
 	// ANALYZE: a fresh clone has no statistics, and a blind plan is not the one being measured.
 	mustExec(t, fixture.db, `ANALYZE chain_transactions, chain_events, chain_effects,
-		project_chain_transactions, project_asset_postings, deposit_wallets`)
+		project_chain_transaction_roles, project_asset_postings, deposit_wallets`)
 }
 
 type noWorkSource struct{ head scan.Head }

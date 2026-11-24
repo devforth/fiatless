@@ -1,6 +1,8 @@
 package constants
 
 import (
+	"fmt"
+
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -33,7 +35,7 @@ func GetEthereumBlockchainID(network models.EthereumNetwork) uuid.UUID {
 	case models.EthereumTestnetSepolia:
 		return uuid.MustParse(EthereumSepoliaBlockchainID)
 	}
-	return uuid.MustParse(EthereumMainnetBlockchainID)
+	panic(unknownNetwork(network))
 }
 
 func GetTronBlockchainID(network models.TronNetwork) uuid.UUID {
@@ -43,7 +45,7 @@ func GetTronBlockchainID(network models.TronNetwork) uuid.UUID {
 	case models.TronTestnetNile:
 		return uuid.MustParse(TronNileBlockchainID)
 	}
-	return uuid.MustParse(TronMainnetBlockchainID)
+	panic(unknownNetwork(network))
 }
 
 func GetBSCBlockchainID(network models.BSCNetwork) uuid.UUID {
@@ -53,7 +55,7 @@ func GetBSCBlockchainID(network models.BSCNetwork) uuid.UUID {
 	case models.BSCTestnet:
 		return uuid.MustParse(BSCTestnetBlockchainID)
 	}
-	return uuid.MustParse(BSCMainnetBlockchainID)
+	panic(unknownNetwork(network))
 }
 
 func GetBitcoinBlockchainID(network models.BitcoinNetwork) uuid.UUID {
@@ -63,7 +65,7 @@ func GetBitcoinBlockchainID(network models.BitcoinNetwork) uuid.UUID {
 	case models.BitcoinSignet:
 		return uuid.MustParse(BitcoinSignetBlockchainID)
 	}
-	return uuid.MustParse(BitcoinMainnetBlockchainID)
+	panic(unknownNetwork(network))
 }
 
 func GetSolanaBlockchainID(network models.SolanaNetwork) uuid.UUID {
@@ -73,7 +75,7 @@ func GetSolanaBlockchainID(network models.SolanaNetwork) uuid.UUID {
 	case models.SolanaDevnet:
 		return uuid.MustParse(SolanaDevnetBlockchainID)
 	}
-	return uuid.MustParse(SolanaMainnetBlockchainID)
+	panic(unknownNetwork(network))
 }
 
 func GetXRPLBlockchainID(network models.XRPLNetwork) uuid.UUID {
@@ -83,5 +85,8 @@ func GetXRPLBlockchainID(network models.XRPLNetwork) uuid.UUID {
 	case models.XRPLTestnet:
 		return uuid.MustParse(XRPLTestnetBlockchainID)
 	}
-	return uuid.MustParse(XRPLMainnetBlockchainID)
+	panic(unknownNetwork(network))
 }
+
+// A network only the code can name: a miss is a programming error, never mainnet.
+func unknownNetwork(network any) string { return fmt.Sprintf("unknown network %q", network) }

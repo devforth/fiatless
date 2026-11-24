@@ -39,10 +39,10 @@ if [ "${FIATLESS_REQUIRE_URI_SAFE_ROLE_PASSWORDS:-false}" = true ]; then
   done
 fi
 
-# This local/demo-only cutover resets role passwords and public-object owners.
-# Production roles and ownership require a separately reviewed operator runbook.
-# Role names are fixed because the v1 baseline verifies this exact trust boundary
-# (baseline version 8; migration 24 in the pre-v1 stream).
+# Local-only: creates the three roles, resets their passwords and creates an
+# empty database owned by fiatless_schema_owner. Production roles come from the
+# production deploy runbook. Role names are fixed because the baseline verifies
+# this exact trust boundary.
 # Values supplied through psql variables are SQL-quoted by psql.
 psql -X --dbname=postgres --set=ON_ERROR_STOP=1 \
   --set=db_name="$DB_NAME" <<'SQL'
@@ -97,54 +97,8 @@ REVOKE ALL ON DATABASE :"db_name" FROM PUBLIC, fiatless_runtime, fiatless_admin;
 GRANT CONNECT ON DATABASE :"db_name" TO fiatless_schema_owner, fiatless_runtime, fiatless_admin;
 SQL
 
-# Upgrade local/demo databases created by the former shared owner. Limit the
-# ownership cutover to application objects in public; never reassign system
-# objects owned by the PostgreSQL bootstrap superuser.
+# Inside the database: its public schema is the schema owner's, and no other role creates in it.
 psql -X --dbname="$DB_NAME" --set=ON_ERROR_STOP=1 <<'SQL'
 ALTER SCHEMA public OWNER TO fiatless_schema_owner;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, fiatless_runtime, fiatless_admin;
-
-SELECT format(
-  'ALTER %s %I.%I OWNER TO fiatless_schema_owner',
-  CASE c.relkind
-    WHEN 'S' THEN 'SEQUENCE'
-    WHEN 'v' THEN 'VIEW'
-    WHEN 'm' THEN 'MATERIALIZED VIEW'
-    WHEN 'f' THEN 'FOREIGN TABLE'
-    ELSE 'TABLE'
-  END,
-  n.nspname,
-  c.relname
-)
-FROM pg_class AS c
-JOIN pg_namespace AS n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public'
-  AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')
-ORDER BY c.relkind, c.relname
-\gexec
-
-SELECT format(
-  'ALTER %s %s OWNER TO fiatless_schema_owner',
-  CASE p.prokind WHEN 'a' THEN 'AGGREGATE' WHEN 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END,
-  p.oid::regprocedure
-)
-FROM pg_proc AS p
-JOIN pg_namespace AS n ON n.oid = p.pronamespace
-WHERE n.nspname = 'public'
-ORDER BY p.oid
-\gexec
-
-SELECT format(
-  'ALTER %s %I.%I OWNER TO fiatless_schema_owner',
-  CASE t.typtype WHEN 'd' THEN 'DOMAIN' ELSE 'TYPE' END,
-  n.nspname,
-  t.typname
-)
-FROM pg_type AS t
-JOIN pg_namespace AS n ON n.oid = t.typnamespace
-LEFT JOIN pg_class AS c ON c.oid = t.typrelid
-WHERE n.nspname = 'public'
-  AND (t.typtype IN ('d', 'e') OR (t.typtype = 'c' AND c.relkind = 'c'))
-ORDER BY t.oid
-\gexec
 SQL

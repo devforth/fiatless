@@ -13,7 +13,6 @@ import (
 type RateLimitedTransport struct {
 	baseTransport http.RoundTripper
 	limiter       *rate.Limiter // nil disables limiting
-	mu            sync.RWMutex
 	// Held while one background request waits for its token, so a foreground request waits behind at most one.
 	background sync.Mutex
 }
@@ -38,12 +37,8 @@ func NewRateLimitedTransport(rps float64, base http.RoundTripper) *RateLimitedTr
 func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 
-	t.mu.RLock()
-	limiter := t.limiter
-	t.mu.RUnlock()
-
-	if limiter != nil {
-		if err := AwaitToken(ctx, limiter, &t.background); err != nil {
+	if t.limiter != nil {
+		if err := AwaitToken(ctx, t.limiter, &t.background); err != nil {
 			return nil, err
 		}
 	}
@@ -81,21 +76,6 @@ func AwaitToken(ctx context.Context, limiter *rate.Limiter, background *sync.Mut
 	case <-ctx.Done():
 		reservation.Cancel()
 		return ctx.Err()
-	}
-}
-
-func (t *RateLimitedTransport) UpdateRPS(rps float64) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if rps <= 0 {
-		t.limiter = nil
-	} else {
-		if t.limiter == nil {
-			t.limiter = rate.NewLimiter(rate.Limit(rps), 1)
-		} else {
-			t.limiter.SetLimit(rate.Limit(rps))
-		}
 	}
 }
 

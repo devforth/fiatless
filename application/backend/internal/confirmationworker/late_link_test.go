@@ -192,6 +192,28 @@ func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 	}
 }
 
+// A transaction holds a row per role, as a payout to a customer address is the payout's and the deposit's: each of its
+// effects is still read once and posted once.
+func TestATransactionWithTwoRolesPostsEachEffectOnce(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	linkTransactionToProject(t, fixture)
+	mustExec(t, fixture.db, `
+		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		VALUES (?, ?, 'withdrawal', now())`, fixture.transactionID, fixture.blockchainID)
+	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, []uuid.UUID{fixture.ownedEffectID})
+
+	processor, err := NewProcessor(fixture.db, "two-role-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); err != nil {
+		t.Fatalf("materialize the two-role transaction: %v", err)
+	}
+	if count := chainEffectPostings(t, fixture); count != 1 {
+		t.Fatalf("chain-effect postings of a two-role transaction = %d, want 1", count)
+	}
+}
+
 // Writes the production writer's row, not the compatibility table; a trigger mirrors it.
 func linkTransactionToProject(t *testing.T, fixture lateLinkFixture) {
 	t.Helper()

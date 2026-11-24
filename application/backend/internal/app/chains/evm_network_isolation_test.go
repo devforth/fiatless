@@ -173,7 +173,7 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 		isolatedHealthyChainID: uuid.New(),
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
-			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, blockchainID, 60,
+			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, blockchainID, 60,
 		)); err != nil {
 			t.Fatal(err)
 		}
@@ -235,7 +235,7 @@ func TestARefusedDynamicRowNeverRemovesTheNetworkItClaims(t *testing.T) {
 	}
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	if err := chain.registry.RegisterEVMManager(1, evm_wallet.NewWalletManager(
-		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, ethereum, 60,
+		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, ethereum, 60,
 	)); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestARefusedDynamicRowNeverRemovesTheNetworkItClaims(t *testing.T) {
 	if reason := refusedDynamicSpec(t, chain, claiming, 1); !strings.Contains(reason, "reserved") {
 		t.Fatalf("refused for the wrong reason: %v", reason)
 	}
-	if _, err := chain.registry.GetEVMManager(1); err != nil {
+	if chain.registry.GetEVMManagers()[1] == nil {
 		t.Fatal("a refused dynamic row removed the running built-in network it claimed")
 	}
 }
@@ -459,4 +459,21 @@ func checkpointNextPosition(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) i
 		t.Fatalf("read the checkpoint of %s: %v", blockchainID, err)
 	}
 	return next
+}
+
+// A network the code does not know is refused, never taken for mainnet's chain.
+func TestAnUnknownEVMNetworkIsNeverMainnet(t *testing.T) {
+	for name, chainID := range map[string]func() int64{
+		"Ethereum": func() int64 { return getEVMChainID("goerli") },
+		"BSC":      func() int64 { return getBSCChainID("chapel") },
+	} {
+		func() {
+			defer func() {
+				if recovered := recover(); recovered == nil || !strings.Contains(fmt.Sprint(recovered), "unknown") {
+					t.Errorf("%s: an unknown network was not refused by name: %v", name, recovered)
+				}
+			}()
+			t.Errorf("%s: an unknown network answered chain %d", name, chainID())
+		}()
+	}
 }

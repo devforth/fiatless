@@ -69,7 +69,7 @@ func (s *Store) LinkSweepTransaction(
 			return ErrSweepNotSettled
 		}
 
-		// Visibility first: the confirmation worker's ownership query joins project_chain_transactions.
+		// Visibility first: the confirmation worker's ownership query reads project_chain_transaction_roles.
 		if err := tx.Exec(`
 			INSERT INTO project_chain_transaction_roles (
 				chain_transaction_id, blockchain_id, role, created_at)

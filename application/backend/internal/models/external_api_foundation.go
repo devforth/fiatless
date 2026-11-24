@@ -238,13 +238,6 @@ type Withdrawal struct {
 	UpdatedAt          time.Time
 }
 
-type ProjectChainTransaction struct {
-	ChainTransactionID uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID       uuid.UUID `gorm:"type:uuid"`
-	Source             ProjectTransactionSource
-	CreatedAt          time.Time
-}
-
 type ProjectChainTransactionRole struct {
 	ChainTransactionID uuid.UUID                `gorm:"type:uuid;primaryKey"`
 	BlockchainID       uuid.UUID                `gorm:"type:uuid"`

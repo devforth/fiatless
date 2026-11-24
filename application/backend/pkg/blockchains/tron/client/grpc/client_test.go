@@ -62,7 +62,7 @@ func TestTheClientSendsTheKeyUnderItsHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	if _, err := client.GetNowBlockContext(context.Background()); err != nil {
+	if _, err := client.GetRawClient().GetNowBlock2(context.Background(), &api_tronpb.EmptyMessage{}); err != nil {
 		t.Fatal(err)
 	}
 	seen := <-spy.seen

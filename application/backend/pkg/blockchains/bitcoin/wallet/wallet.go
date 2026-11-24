@@ -3,7 +3,6 @@ package wallet
 import (
 	"crypto/ecdsa"
 	"fiatless/pkg/blockchains/bitcoin/address"
-	"fiatless/pkg/blockchains/bitcoin/client"
 	"fiatless/pkg/blockchains/kernel"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -11,10 +10,9 @@ import (
 
 type BitcoinWallet struct {
 	BaseBitcoinWallet
-	client *client.Bitcoin
 }
 
-func NewBitcoinWallet(privateKey *ecdsa.PrivateKey, client *client.Bitcoin, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *BitcoinWallet {
+func NewBitcoinWallet(privateKey *ecdsa.PrivateKey, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *BitcoinWallet {
 	//nolint:staticcheck // stdlib PrivateKey.Bytes rejects secp256k1; btcec needs raw scalar bytes.
 	btcecPrivateKey, _ := btcec.PrivKeyFromBytes(privateKey.D.Bytes())
 	return &BitcoinWallet{
@@ -23,6 +21,5 @@ func NewBitcoinWallet(privateKey *ecdsa.PrivateKey, client *client.Bitcoin, netw
 			AddressType: addressType,
 			Network:     network,
 		},
-		client: client,
 	}
 }

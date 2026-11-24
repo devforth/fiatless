@@ -199,7 +199,7 @@ func TestABindingRefusalNamesNoSecret(t *testing.T) {
 				}
 			}
 			generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, scenario.passphrase)
-			treasury, err := evm_wallet.NewWalletManager(generator, nil, nil,
+			treasury, err := evm_wallet.NewWalletManager(generator, nil,
 				constants.GetEthereumBlockchainID(models.EthereumMainnet), utils.EthereumCoinType).GetMainWallet()
 			if err != nil {
 				t.Fatal(err)
@@ -211,7 +211,7 @@ func TestABindingRefusalNamesNoSecret(t *testing.T) {
 			}
 			// And Tron, once its treasury is bound, naming the passphrase setting and the treasury it derives.
 			if scenario.bound {
-				tronTreasury, err := tron.NewWalletManager(generator, nil, nil, models.TronMainnet).GetMainWallet()
+				tronTreasury, err := tron.NewWalletManager(generator, nil, models.TronMainnet).GetMainWallet()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -301,11 +301,11 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 			}
 			treasuries := func(passphrase string) map[uuid.UUID]string {
 				generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, passphrase)
-				evm, err := evm_wallet.NewWalletManager(generator, nil, nil, ethereum, utils.EthereumCoinType).GetMainWallet()
+				evm, err := evm_wallet.NewWalletManager(generator, nil, ethereum, utils.EthereumCoinType).GetMainWallet()
 				if err != nil {
 					t.Fatal(err)
 				}
-				tronMain, err := tron.NewWalletManager(generator, nil, nil, models.TronMainnet).GetMainWallet()
+				tronMain, err := tron.NewWalletManager(generator, nil, models.TronMainnet).GetMainWallet()
 				if err != nil {
 					t.Fatal(err)
 				}

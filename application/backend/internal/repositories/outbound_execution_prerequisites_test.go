@@ -47,20 +47,12 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	).Create(&transaction).Error; err != nil {
 		t.Fatalf("create chain transaction: %v", err)
 	}
-	compatibility := models.ProjectChainTransaction{
+	depositRole := models.ProjectChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.BlockchainID, Source: models.ProjectTransactionSourceDeposit,
+		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceDeposit,
 	}
-	if err := db.Omit(clause.Associations).Create(&compatibility).Error; err != nil {
-		t.Fatalf("create compatibility visibility: %v", err)
-	}
-
-	var backfilled models.ProjectChainTransactionRole
-	if err := db.First(&backfilled,
-		"chain_transaction_id = ? AND role = ?",
-		transaction.ID, models.ProjectTransactionSourceDeposit,
-	).Error; err != nil {
-		t.Fatalf("the role mirror did not produce a deposit role: %v", err)
+	if err := db.Omit(clause.Associations).Create(&depositRole).Error; err != nil {
+		t.Fatalf("create the deposit role: %v", err)
 	}
 
 	withdrawalRole := models.ProjectChainTransactionRole{
@@ -79,54 +71,11 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	if roleCount != 2 {
 		t.Fatalf("transaction role count = %d, want 2", roleCount)
 	}
-	var retainedCompatibility models.ProjectChainTransaction
-	if err := db.First(&retainedCompatibility,
-		"chain_transaction_id = ?", transaction.ID,
-	).Error; err != nil {
-		t.Fatalf("load retained compatibility visibility: %v", err)
-	}
-	if retainedCompatibility.Source != models.ProjectTransactionSourceDeposit {
-		t.Fatalf("compatibility source = %q, want original deposit", retainedCompatibility.Source)
-	}
 	if err := db.Model(&models.ProjectChainTransactionRole{}).
 		Where("chain_transaction_id = ? AND role = ?",
 			transaction.ID, models.ProjectTransactionSourceWithdrawal).
 		Update("role", models.ProjectTransactionSourceManual).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("role mutation error = %v, want append-only rejection", err)
-	}
-
-	compatMirrored := newDetectedCountTransaction(fixture.BlockchainID, policyID, 1, required, "compat-mirror-"+uuid.NewString())
-	if err := db.Omit(clause.Associations).Create(&compatMirrored).Error; err != nil {
-		t.Fatalf("create compatibility-mirror transaction: %v", err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
-		ChainTransactionID: compatMirrored.ID,
-		BlockchainID:       fixture.BlockchainID, Source: models.ProjectTransactionSourceSweep,
-	}).Error; err != nil {
-		t.Fatalf("insert compatibility row after v11: %v", err)
-	}
-	if err := db.First(&models.ProjectChainTransactionRole{},
-		"chain_transaction_id = ? AND role = ?",
-		compatMirrored.ID, models.ProjectTransactionSourceSweep,
-	).Error; err != nil {
-		t.Fatalf("load compatibility-mirrored role: %v", err)
-	}
-
-	roleMirrored := newDetectedCountTransaction(fixture.BlockchainID, policyID, 1, required, "role-mirror-"+uuid.NewString())
-	if err := db.Omit(clause.Associations).Create(&roleMirrored).Error; err != nil {
-		t.Fatalf("create role-mirror transaction: %v", err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
-		ChainTransactionID: roleMirrored.ID,
-		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceManual,
-	}).Error; err != nil {
-		t.Fatalf("insert role-first visibility: %v", err)
-	}
-	if err := db.First(&models.ProjectChainTransaction{},
-		"chain_transaction_id = ? AND source = ?",
-		roleMirrored.ID, models.ProjectTransactionSourceManual,
-	).Error; err != nil {
-		t.Fatalf("load role-mirrored compatibility row: %v", err)
 	}
 
 	if err := db.Model(&models.ChainTransaction{}).Where("id = ?", transaction.ID).

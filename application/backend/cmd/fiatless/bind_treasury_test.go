@@ -29,7 +29,7 @@ func TestTheBinaryBindsTheTreasuryItsSeedDerives(t *testing.T) {
 		t.Fatal(err)
 	}
 	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
-	derived, err := evm_wallet.NewWalletManager(wallet.NewBIP44KeyGenerator(seed, ""), nil, nil, sepolia,
+	derived, err := evm_wallet.NewWalletManager(wallet.NewBIP44KeyGenerator(seed, ""), nil, sepolia,
 		utils.EthereumCoinType).GetMainWallet()
 	if err != nil {
 		t.Fatal(err)

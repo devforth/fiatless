@@ -75,7 +75,7 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 		97:                constants.GetBSCBlockchainID(models.BSCTestnet), knobDynamicChainID: uuid.New(),
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
-			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, blockchainID, 60,
+			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, blockchainID, 60,
 		)); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 		canonicalRPC: map[int64]*eth_client.EthereumClient{56: node},
 	}
 	if err := chain.registry.RegisterEVMManager(56, evm_wallet.NewWalletManager(
-		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, constants.GetBSCBlockchainID(models.BSCMainnet), 60,
+		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, constants.GetBSCBlockchainID(models.BSCMainnet), 60,
 	)); err != nil {
 		t.Fatal(err)
 	}

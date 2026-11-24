@@ -245,27 +245,29 @@ func TestTheDoorRefusesAReorgedTopUpWhosePlanIsOpen(t *testing.T) {
 	}
 }
 
-// What the door did to a reorged top-up before this release: parked, its case resolved, the network thawed.
-func closeTopUpAtTheOldDoor(t *testing.T, fixture twoLegSigningFixture, topUp topUpLeg) {
+// The lane's park of a reorged top-up without the proof it writes beside it: parked, its case resolved, the network
+// thawed.
+func parkTopUpWithoutItsProof(t *testing.T, fixture twoLegSigningFixture, topUp topUpLeg) {
 	t.Helper()
 	caseID := sweepIDScalar(t, fixture.db, `SELECT id FROM evm_sweep_canonical_reorg_cases
 		WHERE evm_sweep_leg_execution_id = ?`, topUp.ExecutionID)
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		auditID := uuid.New()
 		if err := tx.Exec(`INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id,
-			metadata, occurred_at, created_at) VALUES (?, 'admin_user', 'reorg-operator',
+			metadata, occurred_at, created_at) VALUES (?, 'worker', 'proof-test',
 			'sweep.canonical_reorg_superseded', 'evm_sweep_leg_execution', ?, '{}'::jsonb, clock_timestamp(),
 			clock_timestamp())`, auditID, topUp.ExecutionID.String()).Error; err != nil {
 			return err
 		}
 		if err := tx.Exec(`UPDATE evm_sweep_leg_executions SET status = 'operator_attention',
-			attention_reason_code = ?, attention_requested_at = clock_timestamp(), updated_at = clock_timestamp()
-			WHERE id = ? AND status = 'reorg_pending'`, ops.ReorgCaseClosedCode, topUp.ExecutionID).Error; err != nil {
+			attention_reason_code = 'nonce_consumed_elsewhere', attention_requested_at = clock_timestamp(),
+			updated_at = clock_timestamp() WHERE id = ? AND status = 'reorg_pending'`, topUp.ExecutionID).Error; err != nil {
 			return err
 		}
 		if err := tx.Exec(`UPDATE evm_sweep_canonical_reorg_cases SET status = 'resolved',
-			resolved_at = clock_timestamp(), updated_at = clock_timestamp(), superseded_reason_code = ?,
-			superseded_audit_event_id = ? WHERE id = ?`, ops.ReorgCaseClosedCode, auditID, caseID).Error; err != nil {
+			resolved_at = clock_timestamp(), updated_at = clock_timestamp(),
+			superseded_reason_code = 'nonce_consumed_elsewhere', superseded_audit_event_id = ? WHERE id = ?`,
+			auditID, caseID).Error; err != nil {
 			return err
 		}
 		var now time.Time
@@ -274,25 +276,8 @@ func closeTopUpAtTheOldDoor(t *testing.T, fixture twoLegSigningFixture, topUp to
 		}
 		return outbound.ThawSweepReorgCaseAccounts(tx, caseID, now)
 	}); err != nil {
-		t.Fatalf("close the top-up as the door did: %v", err)
+		t.Fatalf("park the top-up without its proof: %v", err)
 	}
-}
-
-// A top-up the door closed before this release still owns its plan; the lane ends the plan once the nonce is taken.
-func TestATopUpTheDoorClosedEndsItsPlanOnceItsNonceIsTaken(t *testing.T) {
-	fixture := newTwoLegSigningFixture(t)
-	settleTwoLegGasTopUp(t, fixture)
-	topUp := reorgTopUp(t, fixture)
-	signed, _ := signedTopUp(t, fixture, topUp.ExecutionID)
-	closeTopUpAtTheOldDoor(t, fixture, topUp)
-
-	if plan := readTopUpPlan(t, fixture, topUp.ExecutionID); plan.Hold != "active" || plan.Lanes != 1 {
-		t.Fatalf("after the old door = %+v, want the plan still holding the treasury", plan)
-	}
-	if err := reconcileTopUp(t, fixture, nonceTaken(signed)); err != nil {
-		t.Fatalf("reconcile with the nonce taken: %v", err)
-	}
-	assertTopUpPlanEnded(t, readTopUpPlan(t, fixture, topUp.ExecutionID), ops.ReorgCaseClosedCode)
 }
 
 // C1b's plan: the token leg a worker claimed and lost before it signed ends with the top-up.
@@ -375,19 +360,13 @@ func TestAReorgedTopUpKeepsAPlanWhoseTokenLegSigned(t *testing.T) {
 	}
 }
 
-// A plan whose sent token leg waits on gas its reorged top-up no longer delivers: the top-up parked, by the lane or
-// first by the door as before this release, and its taken nonce proven. takeTokenNonce has the node report the token
-// leg's nonce taken too.
-func parkTopUpBesideSentTokenLeg(t *testing.T, closedAtTheOldDoor bool) (
-	twoLegSigningFixture, topUpLeg, *recoveryNode, func(),
-) {
+// A plan whose sent token leg waits on gas its reorged top-up no longer delivers: the lane parked the top-up on the
+// proof of its taken nonce. takeTokenNonce has the node report the token leg's nonce taken too.
+func parkTopUpBesideSentTokenLeg(t *testing.T) (twoLegSigningFixture, topUpLeg, *recoveryNode, func()) {
 	t.Helper()
 	fixture, token := twoLegPlanWithASignedTokenLeg(t, true)
 	topUp := reorgTopUp(t, fixture)
 	signed, _ := signedTopUp(t, fixture, topUp.ExecutionID)
-	if closedAtTheOldDoor {
-		closeTopUpAtTheOldDoor(t, fixture, topUp)
-	}
 	deposit, err := types.Sender(types.LatestSignerForChainID(token.ChainId()), token)
 	if err != nil {
 		t.Fatal(err)
@@ -410,7 +389,7 @@ func parkTopUpBesideSentTokenLeg(t *testing.T, closedAtTheOldDoor bool) (
 
 // The parked top-up can never spend a treasury nonce again: payouts go out while its plan waits on the token leg.
 func TestAParkedTopUpFreesTheTreasuryWhileItsTokenLegWaits(t *testing.T) {
-	fixture, _, _, _ := parkTopUpBesideSentTokenLeg(t, false)
+	fixture, _, _, _ := parkTopUpBesideSentTokenLeg(t)
 	if treasury, source := treasurySweepLanes(t, fixture), sourceSweepLanes(t, fixture); treasury != 0 || source != 1 {
 		t.Fatalf("the plan holds %d treasury and %d source lanes, want only the token leg's source", treasury, source)
 	}
@@ -423,7 +402,7 @@ func TestAParkedTopUpFreesTheTreasuryWhileItsTokenLegWaits(t *testing.T) {
 
 // Both legs' nonces taken: the top-up parks first; the sent token leg's own consumed nonce then ends the plan.
 func TestAPlanWhoseSentTokenLegsNonceIsTakenTooEnds(t *testing.T) {
-	fixture, topUp, node, takeTokenNonce := parkTopUpBesideSentTokenLeg(t, false)
+	fixture, topUp, node, takeTokenNonce := parkTopUpBesideSentTokenLeg(t)
 	takeTokenNonce()
 	for tick := 0; tick < 2; tick++ {
 		if err := reconcileTopUp(t, fixture, node); err != nil {
@@ -471,7 +450,7 @@ func TestAReorgedTopUpWaitsOutItsTokenLegsLiveLease(t *testing.T) {
 // A parked top-up whose own bytes turn up on chain after all no longer proves its nonce taken: its plan holds the
 // treasury again, and the token leg's consumed nonce alone does not end the plan.
 func TestAParkedTopUpBackOnChainKeepsItsSentTokenLegsPlan(t *testing.T) {
-	fixture, topUp, node, takeTokenNonce := parkTopUpBesideSentTokenLeg(t, false)
+	fixture, topUp, node, takeTokenNonce := parkTopUpBesideSentTokenLeg(t)
 	testutil.MustExec(t, fixture.db, `
 		UPDATE chain_transactions AS transaction
 		   SET state = 'detected', reverted_at = NULL, confirmed_at = NULL,
@@ -499,27 +478,6 @@ func TestAParkedTopUpBackOnChainKeepsItsSentTokenLegsPlan(t *testing.T) {
 	}
 }
 
-// A top-up the door closed before this release, beside a sent token leg: the lane proves its nonce taken, which frees
-// the treasury, and the token leg's own taken nonce then ends the plan.
-func TestATopUpTheDoorClosedBesideASentTokenLegFreesTheTreasury(t *testing.T) {
-	fixture, topUp, node, takeTokenNonce := parkTopUpBesideSentTokenLeg(t, true)
-	if lanes := treasurySweepLanes(t, fixture); lanes != 0 {
-		t.Fatalf("the plan holds %d treasury lanes once the door-closed top-up's nonce is proven taken, want 0", lanes)
-	}
-	takeTokenNonce()
-	for tick := 0; tick < 2; tick++ {
-		if err := reconcileTopUp(t, fixture, node); err != nil {
-			t.Fatalf("reconcile with both nonces taken, tick %d: %v", tick, err)
-		}
-	}
-	plan := readTopUpPlan(t, fixture, topUp.ExecutionID)
-	if plan.Item != "skipped" || plan.Hold != "released" || text(plan.Reason) != ops.ReorgCaseClosedCode ||
-		tokenLegState(t, fixture) != "operator_attention/nonce_consumed_elsewhere" {
-		t.Fatalf("plan = %+v, token leg %s: want the plan ended once neither leg can land", plan,
-			tokenLegState(t, fixture))
-	}
-}
-
 // The item trigger's side: a reorged top-up's item skips only on a proof that another transaction took its nonce
 // while its own bytes are off chain.
 func TestAReorgedTopUpsItemSkipsOnlyOnAProofItsNonceWasTaken(t *testing.T) {
@@ -527,7 +485,7 @@ func TestAReorgedTopUpsItemSkipsOnlyOnAProofItsNonceWasTaken(t *testing.T) {
 	settleTwoLegGasTopUp(t, fixture)
 	topUp := reorgTopUp(t, fixture)
 	signed, _ := signedTopUp(t, fixture, topUp.ExecutionID)
-	closeTopUpAtTheOldDoor(t, fixture, topUp)
+	parkTopUpWithoutItsProof(t, fixture, topUp)
 	var check evmoutbound.ConsumedNonceCheck
 	if err := fixture.db.Raw(`
 		SELECT allocation.blockchain_id, allocation.address AS source_address, allocation.nonce::text AS nonce,

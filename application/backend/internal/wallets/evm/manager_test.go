@@ -13,7 +13,7 @@ const testMnemonic = "abandon abandon abandon abandon abandon abandon abandon ab
 
 func TestMainWalletDerivationGolden(t *testing.T) {
 	gen := wallet.NewBIP44KeyGenerator(testMnemonic, "")
-	m := NewWalletManager(gen, nil, nil, uuid.Nil, utils.EthereumCoinType)
+	m := NewWalletManager(gen, nil, uuid.Nil, utils.EthereumCoinType)
 	mw, err := m.GetMainWallet()
 	if err != nil {
 		t.Fatalf("GetMainWallet: %v", err)
