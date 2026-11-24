@@ -21,6 +21,7 @@ import (
 
 // The process's own path: DATABASE_ settings, then gorm's driver, which reads TimeZone from the string itself.
 func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
+	testutil.NeedsPostgres(t)
 	// gorm takes the first timezone= anywhere in the string, a password's included.
 	const password = `gen pass'w"rd\#=1\ timezone=Mars&`
 	ctx := context.Background()

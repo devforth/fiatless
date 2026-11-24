@@ -42,6 +42,7 @@ type privateCAPostgres struct {
 // A managed PostgreSQL (RDS, Cloud SQL, DigitalOcean) whose certificate a private CA signed.
 func startPrivateCAPostgres(t *testing.T) privateCAPostgres {
 	t.Helper()
+	testutil.NeedsPostgres(t)
 	const password = "private-ca-test-password"
 	ctx := context.Background()
 	container, err := tcpostgres.Run(ctx, testutil.PostgresImage,
