@@ -109,6 +109,73 @@ export function flowFee(flow: BitcoinFlow | null, keys: { from: boolean; to: boo
   return left === null ? null : satoshiText(left, unit);
 }
 
+export type FlowRows = { shown: BitcoinFlowEntry[]; rest: { count: number; sats: string | null; ours: number } | null };
+
+/**
+ * The rows a side's list shows: all of them while the side is open or holds at most `cap`; else `cap - 1`, ours kept in
+ * their place, and one "+N more" row with the others' sum (null when one of them has no value) and how many are ours.
+ */
+export function flowRows(entries: BitcoinFlowEntry[], cap: number, all: boolean, ours: (entry: BitcoinFlowEntry) => boolean): FlowRows {
+  if (all || entries.length <= cap) return { shown: entries, rest: null };
+  const pinned = entries.filter(ours).slice(0, cap - 1);
+  let room = cap - 1 - pinned.length;
+  const shown = entries.filter((entry) => pinned.includes(entry) || room-- > 0);
+  const others = entries.filter((entry) => !shown.includes(entry));
+  return { shown, rest: { count: others.length, sats: totalSatoshis(others), ours: others.filter(ours).length } };
+}
+
+/** A list row's height: each ribbon ends on its row's centre. */
+export const RIBBON_ROW = 44;
+// The larger side's total, a value's floor, a zero value's hairline, an unknown value's band, the room the fee hangs in,
+// and the most rows a side may show and still be drawn: past it the bands run near-vertical to a far hub.
+const BAND = 32, THIN = 2, HAIR = 1, GHOST = 8, FEE_ROOM = 40, MOST_ROWS = 12;
+
+export type Ribbon = { d: string; tone: 'ours' | 'other' | 'unknown'; width: number };
+export type FlowRibbons = { height: number; ribbons: Ribbon[]; hub: [number, number]; fee: number | null };
+
+/**
+ * Bands from the inputs' rows (x 0) and the outputs' (x 100) into one hub at x 50; y is in px. Each band takes its
+ * value's true share of the hub on one scale, so the part no output takes is the fee; it is drawn at least THIN thick,
+ * centred on its share. An unknown value (a missing prevout, the block reward, a "+N more" holding one) is a ghost band
+ * of no scale. A "+N more" band is ours when every row it folds is.
+ */
+export function flowRibbons(inputs: FlowRows, outputs: FlowRows, ours: (entry: BitcoinFlowEntry) => boolean, fee: string | null): FlowRibbons | null {
+  const ends = (rows: FlowRows) => [
+    ...rows.shown.map((entry) => ({ value: entry.coinbase ? null : satoshis(entry.value_sats), ours: ours(entry) })),
+    ...(rows.rest ? [{ value: satoshis(rows.rest.sats), ours: rows.rest.ours === rows.rest.count }] : []),
+  ];
+  const sides = [ends(inputs), ends(outputs)];
+  if (!sides[0].length || !sides[1].length || sides.some((side) => side.length > MOST_ROWS)) return null;
+  const [left, right] = sides.map((side) => side.reduce((total, end) => total + (end.value ?? 0n), 0n));
+  const scale = Number(left > right ? left : right);
+  const share = (value: bigint | null) => value === null ? GHOST : value === 0n ? 0 : (Number(value) / scale) * BAND;
+  const width = (value: bigint | null) => value === null ? GHOST : value === 0n ? HAIR : Math.max(THIN, share(value));
+  const span = Math.max(...sides.map((side) => side.reduce((total, end) => total + share(end.value), 0)));
+  const due = satoshis(fee);
+  const room = due !== null && due > 0n ? FEE_ROOM : 2;
+  const rows = Math.max(sides[0].length, sides[1].length) * RIBBON_ROW;
+  // Between the two sides' middles, inside the drawing, the fee's room below it.
+  const top = Math.max(2, Math.min(((sides[0].length + sides[1].length) * RIBBON_ROW) / 4 - span / 2, rows - span - room));
+  const ribbons = sides.flatMap((side, index) => {
+    let at = top;
+    return side.map((end, row) => {
+      const part = share(end.value);
+      const d = link(index ? 100 : 0, row * RIBBON_ROW + RIBBON_ROW / 2, at + part / 2);
+      at += part;
+      return { d, tone: end.value === null ? 'unknown' as const : end.ours ? 'ours' as const : 'other' as const, width: width(end.value) };
+    });
+  });
+  return { height: Math.ceil(Math.max(rows, top + span + room)), ribbons, hub: [top, top + span], fee: room === FEE_ROOM ? top + span : null };
+}
+
+// A band's centre line from its row (x0, y0) to the hub (50, y1), level at both ends. It is drawn as a stroke its width
+// thick, so a steep band keeps its thickness along the run.
+function link(x0: number, y0: number, y1: number): string {
+  const r = (n: number) => Math.round(n * 100) / 100;
+  const m = (x0 + 50) / 2;
+  return `M${x0} ${r(y0)}C${m} ${r(y0)} ${m} ${r(y1)} 50 ${r(y1)}`;
+}
+
 /** The console's read of a transaction's inputs and outputs; a refusal keeps its status for the caller. */
 export async function readBitcoinFlow(resourceId: string, recordId: string, signal?: AbortSignal): Promise<BitcoinFlow> {
   const response = await fetch(`${CONSOLE_BASE_URL}/api/transactions/${encodeURIComponent(resourceId)}/${encodeURIComponent(recordId)}/bitcoin-flow`,

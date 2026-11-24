@@ -1,6 +1,6 @@
 <template>
-  <!-- A Bitcoin transaction's inputs and outputs, as the node reads them: two lists and their totals, in BTC or sat.
-       Its own card on the on-chain record page; bare inside a transaction page's Evidence. -->
+  <!-- A Bitcoin transaction's inputs and outputs, as the node reads them: two lists and their totals, in BTC or sat, joined
+       by ribbons where the card is wide enough. Its own card on the on-chain record page; bare inside a transaction page's Evidence. -->
   <section v-if="showPanel" aria-labelledby="bitcoin-flow-title" class="ledger-flow" :class="{ 's-card ledger-flow-card': !bare }" :aria-busy="loading ? 'true' : 'false'">
     <div class="ledger-flow-bar">
       <h3 id="bitcoin-flow-title" :class="bare ? 'sr-only' : 'ledger-flow-title'">Inputs and outputs</h3>
@@ -12,21 +12,40 @@
       <button v-if="retryable && data?.retryable !== false" type="button" class="s-link" @click="load">Try again</button>
     </p>
     <div v-else class="ledger-flow-sides">
-      <div v-for="side in sides" :key="side.key" class="min-w-0">
+      <div v-for="side in sides" :key="side.key" class="min-w-0" :class="`ledger-flow-${side.key}`">
         <p :id="`bitcoin-${side.key}`" class="ledger-flow-head s-muted"><span>{{ side.title }}</span><span class="s-num">{{ side.total }}</span></p>
         <ul v-if="side.visible" role="list" :aria-labelledby="`bitcoin-${side.key}`" class="ledger-flow-list">
-          <li v-for="entry in (expanded[side.key] ? side.entries : side.entries.slice(0, CAP))" :key="entry.index">
+          <li v-for="entry in side.rows.shown" :key="entry.index">
             <span class="ledger-flow-addr">
               <span :title="entry.address || undefined" class="truncate s-num" :class="{ 's-muted': !entry.address }">{{ label(entry) }}</span>
-              <span v-if="entry.address && ours.includes(entry.address)" class="ledger-chip">Ours</span>
+              <span v-if="isOurs(entry)" class="ledger-chip">Ours</span>
               <CopyValue v-if="entry.address" :value="entry.address" :what="`address ${shortAddress(entry.address)}`" icon />
             </span>
-            <span class="font-semibold s-num whitespace-nowrap">{{ entry.coinbase ? '' : satoshiText(entry.value_sats, unit) }}</span>
+            <span class="s-num whitespace-nowrap" :class="entry.value_sats === null ? 's-muted' : 'font-semibold'">{{ entry.coinbase ? '' : satoshiText(entry.value_sats, unit) }}</span>
           </li>
         </ul>
-        <button v-if="side.visible && side.entries.length > CAP" type="button" class="s-link" :aria-expanded="expanded[side.key] ? 'true' : 'false'"
-          @click="expanded[side.key] = !expanded[side.key]">{{ expanded[side.key] ? 'Show fewer' : `Show all ${side.entries.length}` }}</button>
+        <!-- Folded, the last row: how many more, how many of them are ours, and their sum, where their one ribbon ends. -->
+        <button v-if="side.visible && side.entries.length > CAP" type="button" class="s-link ledger-flow-more" :aria-expanded="expanded[side.key] ? 'true' : 'false'"
+          @click="expanded[side.key] = !expanded[side.key]">
+          <template v-if="side.rows.rest">
+            <span class="ledger-flow-addr">
+              <span>+{{ side.rows.rest.count }} more<span class="sr-only"> {{ side.key }}</span></span>
+              <span v-if="side.rows.rest.ours" class="ledger-chip">{{ side.rows.rest.ours === side.rows.rest.count ? 'Ours' : `${side.rows.rest.ours} ours` }}</span>
+            </span>
+            <span class="s-muted s-num">{{ satoshiText(side.rows.rest.sats, unit) }}</span>
+          </template>
+          <template v-else>Show fewer</template>
+        </button>
         <p v-if="!side.visible" class="ledger-flow-withheld s-muted">Withheld</p>
+      </div>
+      <!-- Where the money went, drawn from the rows beside it; the rows say it all in words. -->
+      <div v-if="drawing" class="ledger-flow-ribbons" aria-hidden="true">
+        <svg :viewBox="`0 0 100 ${drawing.height}`" preserveAspectRatio="none" width="100%" :height="drawing.height" focusable="false">
+          <path v-for="(ribbon, at) in drawing.ribbons" :key="at" :d="ribbon.d" :class="`ledger-ribbon-${ribbon.tone}`" :stroke-width="ribbon.width" vector-effect="non-scaling-stroke" />
+          <line x1="50" x2="50" :y1="drawing.hub[0]" :y2="drawing.hub[1]" class="ledger-ribbon-hub" vector-effect="non-scaling-stroke" />
+          <line v-if="drawing.fee !== null" x1="50" x2="50" :y1="drawing.fee" :y2="drawing.fee + 10" class="ledger-ribbon-tick" vector-effect="non-scaling-stroke" />
+        </svg>
+        <span v-if="drawing.fee !== null" class="ledger-flow-fee" :style="{ top: `${drawing.fee + 12}px` }">Fee</span>
       </div>
     </div>
   </section>
@@ -37,7 +56,9 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import CopyValue from "./CopyValue.vue";
 import Segmented from "./Segmented.vue";
 import { shortAddress } from "./addressDisplay";
-import { opReturnText, readBitcoinFlow, satoshiText, showsFlowPanel, totalSatoshis, type BitcoinFlow, type BitcoinFlowEntry } from "./bitcoinFlow";
+import {
+  feeSatoshis, flowRibbons, flowRows, opReturnText, readBitcoinFlow, satoshiText, showsFlowPanel, totalSatoshis, type BitcoinFlow, type BitcoinFlowEntry,
+} from "./bitcoinFlow";
 
 // An injection gets record and resource; a transaction page also binds the unit and names its own addresses (ours).
 const props = withDefaults(defineProps<{
@@ -62,8 +83,21 @@ const sides = computed(() => (["inputs", "outputs"] as const).map((key) => {
   const entries = data.value?.[key] ?? [];
   const visible = Boolean(data.value?.[key === "inputs" ? "inputs_visible" : "outputs_visible"]);
   const sum = totalSatoshis(entries);
-  return { key, title: key === "inputs" ? "Inputs" : "Outputs", entries, visible, total: visible && sum !== null ? satoshiText(sum, unit.value) : "" };
+  return {
+    key, title: key === "inputs" ? "Inputs" : "Outputs", entries, visible, rows: flowRows(entries, CAP, expanded.value[key], isOurs),
+    total: visible && sum !== null ? satoshiText(sum, unit.value) : "",
+  };
 }));
+// Drawn only where both sides are read: the fee and the scale take both.
+const drawing = computed(() => {
+  const [inputs, outputs] = sides.value;
+  return available.value && inputs.visible && outputs.visible
+    ? flowRibbons(inputs.rows, outputs.rows, isOurs, feeSatoshis(inputs.entries, outputs.entries)) : null;
+});
+
+function isOurs(entry: BitcoinFlowEntry) {
+  return Boolean(entry.address && props.ours.includes(entry.address));
+}
 
 function setUnit(value: string) {
   ownUnit.value = value === "sat" ? "sat" : "BTC";

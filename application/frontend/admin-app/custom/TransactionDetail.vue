@@ -65,7 +65,7 @@
 
         <div class="ledger-more-wrap">
           <h2 class="m-0 text-sm">
-            <button type="button" class="s-row ledger-more" :aria-expanded="evidence ? 'true' : 'false'" aria-controls="tx-evidence" @click="evidence = !evidence">
+            <button type="button" class="s-row ledger-more" :aria-expanded="evidence ? 'true' : 'false'" aria-controls="tx-evidence" @click="opened = !evidence">
               <span>Evidence</span>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA7B4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path :d="evidence ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" /></svg>
             </button>
@@ -111,6 +111,7 @@ import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { flowFee, type BitcoinFlow } from "./bitcoinFlow";
 import { networkTitle } from "./chainHue";
+import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { recordLinks, transactionView } from "./ledgerQuery";
 import { setPageTitle } from "./pageTitle";
 
@@ -134,12 +135,15 @@ const record = ref<Record<string, any> | null>(null);
 const missing = ref(false);
 const loading = ref(false);
 const error = ref("");
-const evidence = ref(false);
+const opened = ref<boolean | null>(null);
 const flow = ref<BitcoinFlow | null>(null);
 const unit = ref<"BTC" | "sat">("BTC");
 
 const view = computed(() => transactionView(record.value ?? {}, resourceId, keys.value));
 const bitcoin = computed(() => record.value?._chain_code === "bitcoin");
+// Bitcoin opens its Evidence (where its inputs and outputs are drawn) until the reader closes it. Other families keep it
+// closed, and so does mainnet, where the console serves no inputs and outputs (api/bitcoinFlow.ts).
+const evidence = computed(() => opened.value ?? (bitcoin.value && resolveDeploymentMode(runtimeModeMeta(core.config)) !== "mainnet"));
 const links = computed(() => recordLinks(record.value ?? {}, (key) => can(core.adminUser, key)));
 const explorer = computed(() => links.value.explorer);
 const network = computed(() => networkTitle(record.value?._chain_name, record.value?._chain_network));
@@ -158,7 +162,7 @@ const inputs = computed(() => {
 const fee = computed(() => (bitcoin.value ? flowFee(flow.value, keys.value, unit.value) : null) ?? view.value.fee);
 
 async function showInputs() {
-  evidence.value = true;
+  opened.value = true;
   await nextTick();
   document.getElementById("bitcoin-flow-title")?.closest("section")?.scrollIntoView({ block: "start" });
 }

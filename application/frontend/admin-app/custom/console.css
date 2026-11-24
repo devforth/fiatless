@@ -610,23 +610,50 @@ html.dark .ledger-hash dt { color: #9AA7B4; }
 html.dark .ledger-hash dd { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 html.dark .ledger-hash-value { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
-/* A Bitcoin transaction's inputs and outputs. */
-html.dark .ledger-flow { margin-top: 8px; padding: 12px 24px 0; border-top: 1px solid #212B35; }
+/* A Bitcoin transaction's inputs and outputs: stacked lists in a narrow card; in a wide one side by side, with the ribbons
+   between them where they are drawn. */
+html.dark .ledger-flow { margin-top: 8px; padding: 12px 24px 0; border-top: 1px solid #212B35; container-type: inline-size; }
 html.dark .ledger-flow-card { margin-top: 24px; padding: 16px 24px; border-top: 0; }
 html.dark .ledger-flow-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
 html.dark .ledger-flow-card .ledger-flow-bar { justify-content: space-between; }
 html.dark h3.ledger-flow-title[class] { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
-html.dark .ledger-flow-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; margin-top: 8px; }
+html.dark .ledger-flow-sides { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 24px; margin-top: 8px; }
 html.dark .ledger-flow-head { margin: 0; display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 44px; }
 html.dark .ledger-flow-list { list-style: none; margin: 0; padding: 0; }
-html.dark .ledger-flow-list > li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; border-top: 1px solid #212B35; }
+/* Rows stay 44 high (the copy target overhangs), so a ribbon meets each one's middle. */
+html.dark .ledger-flow-list > li,
+html.dark .ledger-flow-more[class] { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; border-top: 1px solid #212B35; }
+html.dark .ledger-flow-more[class] { width: 100%; padding: 0; }
+html.dark .ledger-flow-list .s-copy-icon { margin-top: -12px; margin-bottom: -12px; }
 html.dark .ledger-flow-addr { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
 html.dark .ledger-flow-withheld,
 html.dark .ledger-flow-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; border-top: 1px solid #212B35; }
+html.dark .ledger-flow-ribbons { display: none; position: relative; margin-top: 44px; }
+html.dark .ledger-flow-ribbons svg { display: block; overflow: visible; }
+/* A band is its centre line stroked as thick as its stroke-width, so a steep one keeps its thickness along the run. */
+html.dark .ledger-flow-ribbons path { fill: none; stroke: #9AA7B4; stroke-opacity: 0.32; }
+html.dark .ledger-flow-ribbons .ledger-ribbon-ours { stroke: #F7931A; stroke-opacity: 0.85; }
+html.dark .ledger-flow-ribbons .ledger-ribbon-unknown { stroke-opacity: 1; stroke-width: 1.5px; stroke-dasharray: 4 3; }
+html.dark .ledger-flow-ribbons line { stroke: #9AA7B4; stroke-width: 1.5px; }
+html.dark .ledger-flow-ribbons .ledger-ribbon-hub { stroke-width: 4px; }
+/* The card's fill behind the word keeps it legible where a steep ribbon passes. */
+html.dark .ledger-flow-fee { position: absolute; left: 50%; transform: translateX(-50%); padding: 0 4px; background: #151C23; color: #9AA7B4; white-space: nowrap; }
+/* From 768 of content (about 816 of card): narrower, an Ours row with an 8-decimal amount (about 300px) would cut its short
+   address to a few letters. */
+@container (min-width: 768px) {
+  html.dark .ledger-flow-sides { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* The ribbons' column, only where they are drawn; forced colours paint over their tones, so there the lists carry it alone. */
+@media (forced-colors: none) {
+  @container (min-width: 768px) {
+    html.dark .ledger-flow-sides:has(> .ledger-flow-ribbons) { grid-template-columns: minmax(0, 1fr) clamp(112px, 18%, 224px) minmax(0, 1fr); column-gap: 12px; }
+    html.dark .ledger-flow-sides:has(> .ledger-flow-ribbons) > .ledger-flow-outputs { grid-column: 3; grid-row: 1; }
+    html.dark .ledger-flow-ribbons { display: block; grid-column: 2; grid-row: 1; }
+  }
+}
 
 @media (max-width: 1100px) {
   html.dark .ledger-tx-facts.ledger-dgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  html.dark .ledger-flow-sides { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 819px) {
   /* A phone's ledger lists: rows take two lines and the head, time and chevron hide; panels take 16px sides. */
