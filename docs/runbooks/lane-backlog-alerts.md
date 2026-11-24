@@ -1507,7 +1507,7 @@ at the highest. A node that reports dynamic energy on (`getAllowDynamicEnergy`
 1) but either factor as 0 or not at all is no answer: the payout waits as
 `rpc_estimate_failed`, refunded, as it does when the node is down. Above
 `TRON_OUTBOUND_FEE_LIMIT_SUN`, or above
-`TRON_OUTBOUND_MAX_FEE_SUN` less 400 bytes of bandwidth at today's price, it is
+its hold (that limit plus 400000 sun) less 400 bytes of bandwidth at today's price, it is
 not signed: signed short, it would run out of energy, burn its whole limit and
 fail. It waits in `queued` with `last_error` `network_fee_above_limit`, spending
 no attempt and burning nothing, and is priced again at each retry, about every
@@ -1538,8 +1538,8 @@ that.
    Once it falls back, the claimed payout goes out at its next retry and the
    token's other payouts are claimed behind it.
 2. To send meanwhile, raise `TRON_OUTBOUND_FEE_LIMIT_SUN` to at least the logged
-   `fee_limit_sun`, and `TRON_OUTBOUND_MAX_FEE_SUN` to at least that plus 400000,
-   then recreate the `api`
+   `fee_limit_sun` (each payout then holds it plus 400000 sun), then recreate
+   the `api`
    (`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`;
    a `restart` keeps the old environment file). Every payout then holds the
    larger fee against the project's TRX balance and needs the treasury to hold
@@ -2283,7 +2283,7 @@ and went on with the items behind it. The lanes that do this, and what fails:
   rolling back;
 * `sweep_reconciliation`: an EVM sweep case whose claim conflicts with its own
   evidence;
-* `history`: a history job whose claim, completion, yield or finalization keeps
+* `history`: a history job whose claim, completion or yield keeps
   rolling back.
 
 Back-pressure never counts: a node that does not answer, a rate limit, a lost
@@ -2705,8 +2705,7 @@ Causes, cheapest first:
    **Count** for it on the console's Home page so the project's ledger can hold
    the fees; the sweeps resume by themselves and the log says "its sweeps
    resume" at INFO. Payouts leave the floor and one consolidation's fee, twice
-   `SOLANA_OUTBOUND_FEE_LAMPORTS` (keep `SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE`
-   no higher). Token sweeps bring no SOL back, though, and a SOL sweep smaller
+   Solana's 5000-lamport base fee. Token sweeps bring no SOL back, though, and a SOL sweep smaller
    than its fee brings back less than it costs, so their fees lower the
    treasury until a SOL sweep or SOL you send refills it. An asset whose
    sweeps wait sits out each pass of the reserve task, which goes on to the
@@ -2740,9 +2739,8 @@ Causes, cheapest first:
    `reserved`, the network's `-sweep-` tasks succeed in `task_health`, and
    their number grows: deposits arrive faster than the lane takes them. Each
    stage's pace, per network:
-   - a session opens for each swept asset at the next tick of
-     `*_SWEEP_POLL_INTERVAL` (`TRON_`, `SOLANA_`, `XRPL_`, `EVM_`; 30 s by
-     default) once its last one completed, or once that one has drained for an
+   - a session opens for each swept asset at the lane's next tick (every
+     30 s) once its last one completed, or once that one has drained for an
      hour, and plans about 100,000 wallets in a minute and a half. Such a
      following session plans only the wallets the earlier one does not hold
      (new deposits, and wallets whose money moved since their skip), and
@@ -2778,8 +2776,7 @@ Causes, cheapest first:
    EVM and Tron a replica's scanner and lanes share one client, and a scanner
    request waits behind at most one sweep request; on Solana and XRPL each lane
    and the scanner hold a client of their own at `*_RPS`, so one replica can
-   send several times it. A shorter `*_SWEEP_POLL_INTERVAL` only starts each
-   stage sooner. Payouts spend the treasury only, so while the backlog drains,
+   send several times it. Payouts spend the treasury only, so while the backlog drains,
    fund the treasury from outside and press **Count** for it on the console's
    Home page (door `treasury.count`) if payouts wait as
    `treasury_funds_insufficient`.
