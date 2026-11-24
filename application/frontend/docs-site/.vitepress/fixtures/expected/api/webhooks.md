@@ -4,7 +4,7 @@ title: "Webhooks"
 
 # Webhooks
 
-## Replay a delivery {#replayWebhookDelivery}
+## Replay a delivery {#replaywebhookdelivery}
 
 `replayWebhookDelivery` · `POST /api/v1/webhook-deliveries/{id}/replay` · scope `webhooks:manage`
 

@@ -6,6 +6,10 @@ import { parse, stringify } from 'yaml'
 import { FAMILIES, eventBody } from './rails.mjs'
 import { tokensCss } from './tokens.mjs'
 
+
+// VitePress lowercases every link fragment, so a heading id with capitals is never reached: ids are the lowercase operationId.
+export const anchorOf = (operationId) => operationId.toLowerCase()
+
 export const siteRoot = fileURLToPath(new URL('..', import.meta.url))
 const apiDir = join(siteRoot, '../../backend/api')
 const METHODS = ['get', 'put', 'post', 'patch', 'delete']
@@ -185,7 +189,7 @@ function resources(doc, pages) {
   for (const page of pages) {
     for (const op of page.ops) {
       const name = op.method === 'get' && op.path.endsWith('}') && success(doc, op)?.media.schema.$ref?.split('/').pop()
-      if (name) out[name] = `/api/${page.slug}#${op.operationId}`
+      if (name) out[name] = `/api/${page.slug}#${anchorOf(op.operationId)}`
     }
   }
   return out
@@ -209,7 +213,7 @@ function operation(doc, op, ctx) {
   const params = op.parameters.map((p) => deref(doc, p)).filter((p) => p.name !== 'X-Request-ID')
   const scopes = op['x-required-scopes'] ?? []
   const out = [
-    `## ${(op.summary ?? op.operationId).replace(/\.$/, '')} {#${op.operationId}}`,
+    `## ${(op.summary ?? op.operationId).replace(/\.$/, '')} {#${anchorOf(op.operationId)}}`,
     '',
     [code(op.operationId), code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`), ...(scopes.length ? [`scope ${scopes.map(code).join(', ')}`] : [])].join(' · '),
     '',
@@ -245,7 +249,7 @@ function operation(doc, op, ctx) {
 function indexPage(pages, ctx) {
   const rows = pages.flatMap((page) =>
     page.ops.map((op) => [
-      `[${code(op.operationId)}](/api/${page.slug}#${op.operationId})`,
+      `[${code(op.operationId)}](/api/${page.slug}#${anchorOf(op.operationId)})`,
       code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`),
       (op['x-required-scopes'] ?? []).map(code).join(', '),
     ]),
@@ -358,7 +362,7 @@ export function mergedSpec(spec, catalog) {
 }
 
 // Local search reads each page from disk; these sections prove the generated pages were indexed.
-export async function assertSearchIndex(outDir, anchors = ['/api/wallets#createWallet', '/webhooks/events/withdrawal#withdrawal.failed']) {
+export async function assertSearchIndex(outDir, anchors = ['/api/wallets#createwallet', '/webhooks/events/withdrawal#withdrawal.failed']) {
   const dir = join(outDir, 'assets/chunks')
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('@localSearchIndexroot')) : []
   const ids = new Set()

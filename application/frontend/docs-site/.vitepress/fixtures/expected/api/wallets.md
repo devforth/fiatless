@@ -4,7 +4,7 @@ title: "Wallets"
 
 # Wallets
 
-## List customer addresses {#listWallets}
+## List customer addresses {#listwallets}
 
 `listWallets` · `GET /api/v1/wallets` · scope `ledger:read`
 
@@ -31,12 +31,12 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
 
 | Field | Type | Note |
 |---|---|---|
-| `data` | [Wallet](/api/wallets#getWallet)[] |  |
+| `data` | [Wallet](/api/wallets#getwallet)[] |  |
 | `page` | object |  |
 | `page.next_cursor` | string or null |  |
 | `page.has_more` | boolean |  |
 
-## Create customer address {#createWallet}
+## Create customer address {#createwallet}
 
 `createWallet` · `POST /api/v1/wallets` · scope `wallets:write`
 
@@ -104,7 +104,7 @@ JSON
 }
 ```
 
-## Get customer address {#getWallet}
+## Get customer address {#getwallet}
 
 `getWallet` · `GET /api/v1/wallets/{id}` · scope `ledger:read`
 
