@@ -1,6 +1,5 @@
 // The credit for a deposit no decoder understood: the dialog and the door run the same checks.
 import { can } from "./can.js";
-import type { DeploymentMode } from "./deploymentMode.js";
 import { checkCountReason, typedBack } from "./treasuryCount.js";
 import { errorMessageOf, isUuid, validateAmount, type Validation } from "./withdrawalForm.js";
 
@@ -17,10 +16,8 @@ export function offersDepositGapCredit(adminUser: unknown, row: Record<string, u
 
 export type DepositGapCreditSubmission = { incident_id: string; expected_delta: string; reason: string; tx_hash: string };
 
-// The trust boundary: on mainnet the operator must have typed the amount back.
-export function parseDepositGapCredit(
-  incidentId: unknown, body: unknown, mode: DeploymentMode,
-): Validation<DepositGapCreditSubmission> {
+// The trust boundary: the operator must have typed the amount back.
+export function parseDepositGapCredit(incidentId: unknown, body: unknown): Validation<DepositGapCreditSubmission> {
   if (!isUuid(incidentId)) return { ok: false, error: "A deposit gap id is required" };
   const input = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const delta = typeof input.expected_delta === "string" ? input.expected_delta.trim() : "";
@@ -29,7 +26,7 @@ export function parseDepositGapCredit(
   if (!reason.ok) return reason;
   const txHash = typeof input.tx_hash === "string" ? input.tx_hash.trim() : "";
   if (txHash !== "" && !TX_HASH.test(txHash)) return { ok: false, error: "That is not a transaction hash" };
-  if (mode === "mainnet" && !typedBack(input.typed_amount, delta)) {
+  if (!typedBack(input.typed_amount, delta)) {
     return { ok: false, error: "Type the amount exactly as shown to credit it" };
   }
   return {

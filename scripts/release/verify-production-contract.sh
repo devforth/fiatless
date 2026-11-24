@@ -454,8 +454,8 @@ $(printf '%s\n' "$seeds" | sed "s|^$ROOT/||" | sed 's/^/     /')"
         fi
         if ! grep -qE 'ADMINFORTH_BOOTSTRAP_PASSWORD:[[:space:]]*\$\{ADMINFORTH_BOOTSTRAP_PASSWORD:-\}[[:space:]]*$' "$LOCAL_COMPOSE"; then
             fail PC3 "the demo compose stack no longer leaves ADMINFORTH_BOOTSTRAP_PASSWORD empty;
-     an unset password is what makes first boot mint a strong credential into a private file
-     instead of shipping one"
+     an unset password is what makes first boot mint a strong credential, shown once in the
+     console's log, instead of shipping one"
         fi
         # Its local-secrets service generates these per install; a value here would ship one to every install.
         if grep -qE "^[[:space:]]*(-[[:space:]]*)?[\"']?(ADMINFORTH_SECRET|WEBHOOK_SIGNING_KEY)[\"']?[[:space:]]*[:=]" \

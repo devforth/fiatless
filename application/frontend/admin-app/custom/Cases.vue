@@ -125,8 +125,8 @@
         :facts="actingFacts" @done="refresh([acting.tab])" />
       <AcknowledgeIncident v-else-if="acting.action.door === 'ack'" v-model:open="dialogOpen" :incident-id="String(acting.record.id)" :facts="actingFacts"
         @done="refresh([acting.tab])" />
-      <CreditDepositGap v-else-if="acting.action.door === 'credit'" v-model:open="dialogOpen" bare :record="acting.record" :meta="modeMeta"
-        :facts="actingFacts" @done="refresh([acting.tab])" />
+      <CreditDepositGap v-else-if="acting.action.door === 'credit'" v-model:open="dialogOpen" bare :record="acting.record" :facts="actingFacts"
+        @done="refresh([acting.tab])" />
       <PaymentArrivals v-else-if="acting.action.door === 'decide'" v-model:open="dialogOpen" bare :record="{ id: acting.record.transaction_id }"
         :asset="String(acting.record.chain_asset_id)" :facts="actingFacts" @done="refresh([acting.tab])" />
     </template>
@@ -156,6 +156,7 @@ import {
 import { networkTitle } from "./chainHue";
 import { formatConsoleDateTime } from "./consoleDate";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
+import { inDeploymentMode } from "./networkMode";
 import { agoText, type AssetInfo } from "./homeBalances";
 import { ASK_TO_TOP_UP, TOP_UP } from "./treasuryReceive";
 
@@ -218,7 +219,7 @@ function retryTab() {
 // This deployment's networks, or the ones the cases name when the network list cannot be read.
 const networkFilter = computed(() => {
   const mainnet = resolveDeploymentMode(modeMeta.value) === "mainnet";
-  const listed = [...networks.value].filter(([, entry]) => (entry.network.toUpperCase() === "MAINNET") === mainnet)
+  const listed = [...networks.value].filter(([, entry]) => inDeploymentMode(entry.network, mainnet))
     .map(([id, entry]) => ({ id, name: entry.name, chain: entry.chain }));
   const named = listed.length ? listed : [...new Map(Object.values(open.value).flat().map((item) =>
     [item.networkId, { id: item.networkId, name: item.network, chain: item.chain }])).values()].filter((entry) => entry.id);

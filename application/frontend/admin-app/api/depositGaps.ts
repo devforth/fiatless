@@ -2,7 +2,6 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import AdminForth from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import type { DeploymentMode } from "../custom/deploymentMode.js";
 import {
   depositGapCreditAttestation,
   parseDepositGapCredit,
@@ -41,7 +40,7 @@ export function outflowOf(row: Record<string, unknown>): Outflow {
 }
 
 // The backend takes the person from this audit row, by its id, and credits only what the row records.
-export function initDepositGapsApi(app: express.Application, admin: AdminForth, mode: DeploymentMode) {
+export function initDepositGapsApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const client = () => admin.resource("deposit_gaps").dataConnector.client;
 
@@ -76,7 +75,7 @@ export function initDepositGapsApi(app: express.Application, admin: AdminForth, 
     admin.express.authorize(
       requireAction("custom:deposit_gaps.credit", async (req, res) => {
         const request = req as unknown as express.Request;
-        const parsed = parseDepositGapCredit(request.params?.id, request.body, mode);
+        const parsed = parseDepositGapCredit(request.params?.id, request.body);
         if (!parsed.ok) {
           res.status(400).json({ error: parsed.error });
           return;

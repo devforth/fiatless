@@ -387,7 +387,6 @@ test("the bootstrap security admin sets up a factor at its first sign-in", async
   await bootstrapAdminUser({
     users: { count: async () => 0, create: async (record) => { created.push(record as unknown as Row); return { ok: true }; } },
     environment: { ADMINFORTH_BOOTSTRAP_EMAIL: "owner@example.com", ADMINFORTH_BOOTSTRAP_PASSWORD: password },
-    mode: "testnet",
     hashPassword: AdminForth.Utils.generatePasswordHash,
   });
   const id = randomUUID();

@@ -3216,7 +3216,7 @@ SELECT gap.id, gap.kind, deposit.external_id, gap.chain_asset_id, gap.position, 
 Find the transaction on an explorer, then credit the gap from its page
 (Credit, with a reason and, if you found it, the transaction hash). The door
 needs `custom:deposit_gaps.credit`, which no seeded role holds
-(`security_admin` has it through `*`); on mainnet you type the amount back. It
+(`security_admin` has it through `*`); you type the amount back. It
 credits exactly the delta you saw as an `operator_adjustment` posting, records
 your name, the block, the delta and the hash, closes the incident as
 `credited`, and sends the merchant `wallet.deposit_credited`. A second call

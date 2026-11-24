@@ -6,7 +6,7 @@ import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
 
 import { ASSISTANT_KEY, ASSISTANT_TOOLS, READ_ACTION, assistantGate, pruneAssistantTools, toolNameOf } from "../assistant.js";
 import { PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES } from "../custom/withdrawalState.js";
-import { WILDCARD, catalogKeys } from "../permissions.js";
+import { DOORS, WILDCARD, catalogKeys, doorKey } from "../permissions.js";
 import { HOME_TOOL_PATH } from "./assistantHome.js";
 import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
 import { OPEN_INCIDENTS_SQL } from "./treasuryIncidents.js";
@@ -213,6 +213,29 @@ test("the Home tool is on the allowlist, the agent sees exactly the allowlist, a
   assert.deepEqual(offered, [...ASSISTANT_TOOLS, "fetch_skill"].sort());
   const skill = readFileSync(new URL("../custom/skills/fiatless_console/SKILL.md", import.meta.url), "utf8");
   assert.match(skill, new RegExp(`\`${TOOL}\``), "the model loads only the tools its skill names");
+});
+
+// The assistant answers "where do I ...?" from its skill: a page or a door it does not know sends people the wrong way.
+test("the skill maps every menu page by its link, and says who may press every door", async () => {
+  const { admin } = await home();
+  const skill = readFileSync(new URL("../custom/skills/fiatless_console/SKILL.md", import.meta.url), "utf8");
+  const section = (title: string) => {
+    const start = skill.indexOf(`\n# ${title}\n`);
+    assert.ok(start >= 0, `the skill has no ${title} section`);
+    const end = skill.indexOf("\n# ", start + 1);
+    return skill.slice(start, end === -1 ? undefined : end);
+  };
+  type MenuItem = { type?: string; label?: string; path?: string; resourceId?: string; children?: MenuItem[] };
+  const flat = (items: MenuItem[]): MenuItem[] => items.flatMap((item) => [item, ...flat(item.children ?? [])]);
+  const entries = flat(admin.config.menu as MenuItem[]).filter((item) => item.type !== "heading" && item.label);
+  assert.ok(entries.length >= 13, `premise: the menu lists ${entries.length} pages`);
+  const pages = entries.map((item) => `${item.label} (${admin.config.baseUrl}${item.path ?? `/resource/${item.resourceId}`})`);
+  const mapped = [...section("Pages").matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+  assert.deepEqual([...mapped].sort(), [...pages].sort(), "the skill's pages and the menu differ");
+
+  const doors = DOORS.map((door) => doorKey(door.door));
+  const listed = [...section("Who may act").matchAll(/^- `([^`]+)`: \S/gm)].map((match) => match[1]);
+  assert.deepEqual([...listed].sort(), [...doors].sort(), "the skill's doors and the console's differ");
 });
 
 test("without the assistant marker nothing is read, over HTTP or through the registry", async () => {

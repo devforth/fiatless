@@ -1,6 +1,6 @@
 ---
 name: fiatless_console
-description: How Fiatless payments, payouts, cases, scanners and the Home page work, and the only tools that read them. Load it before any question about console data.
+description: The map of the Fiatless console, page by page with who may act on each, and how payments, payouts, cases, scanners and the Home page work, with the only tools that read them. Load it before any question about the console or its data.
 ---
 
 # Involved tools
@@ -14,11 +14,88 @@ These are the only data tools. Other skills name tools such as `aggregate`, `cre
 - `payments`: money customers sent to their deposit addresses: time, customer, amount, asset, network, status.
 - `withdrawals` (Payouts): payouts from the treasury. Report `_display_status`, not `status`: an open reorg case overrides the status with `reconciliation_required` or `operator_attention`.
 - `deposit_wallets` (Customers): one customer id per deposit address.
-- `outbound_reconciliation_cases` and `outbound_canonical_reorg_cases`: the cases behind stuck or reorged payouts.
+- `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases` and `deposit_gaps`: the cases behind stuck or reorged payouts, and customer addresses whose balance on chain differs from what the ledger counts.
 - `chain_sync_checkpoints`: each network's scanner.
-- `blockchains` (Networks), `coins`, `wallet_transactions`, `chain_transactions`, `audit_events`.
+- `blockchains` (Networks), `coins` (Assets), `confirmation_policy_heads`, `wallet_transactions` (Transactions), `chain_transactions`, `audit_events` (Audit log).
 
 Addresses, destination tags, memos and audit payloads are withheld from you. Never filter or sort by them; the tool refuses. `admin_users` and `admin_roles` are not readable.
+
+# Pages
+
+Every page is under /admin. Give a page as a markdown link to its path, for example [Receive](/admin/receive). A record opens at its list's path plus /show/ and its id, for example /admin/resource/withdrawals/show/ followed by the payout's id; use the id as the link text. A link carries no query, with one exception: Receive takes the coin and the network, /admin/receive?coin=COIN_ID&network=NETWORK_ID, where COIN_ID is the `id` of a `coins` row and NETWORK_ID the `id` of a `blockchains` row; network=NETWORK_ID alone chooses that network and its own coin. A page shows only what the viewer's role may read, and a button only to a role that may press it (see Who may act).
+
+## Home (/admin/overview)
+What is in custody and ready to pay out, the treasury over the past month, what needs attention (payouts waiting or failed, money spent outside Fiatless, items a lane set aside), each network's holdings, and the latest payments and payouts. Read its figures with `assistant_home_overview`. Buttons: Receive and Top up, Acknowledge on money spent outside Fiatless, Return to lane (or Fail payout) on a set-aside item.
+
+## Receive (/admin/receive)
+The treasury's address for one coin on one network, to top the treasury up: choose the coin first, then the network among those that carry it (a coin on one network needs no choice). Each address shown is audited. Every page then says when a deposit to the treasury is seen in a block and when it is credited, or that it needs a Count.
+
+## Payments (/admin/resource/payments)
+Money customers sent to their deposit addresses, newest first: search by customer, filter by status (Pending, Confirming, Confirmed), network, asset and time. A confirming row shows its count, such as "Confirming 2/6". A payment opens a panel with its transaction and confirmations. Nothing to press.
+
+## Payouts (/admin/resource/withdrawals)
+Payouts from the treasury: search by reference, filter by status (Queued, Signing, Sent, Confirming, Confirmed, Failed) and network. New payout opens /admin/resource/withdrawals/create. A payout's page says why it waits or failed, offers Top up when the treasury is short, and Fail payout for one that can never be paid.
+
+## Customers (/admin/resource/deposit_wallets)
+One row per customer id and deposit address, with its network and status: Ready, Syncing, Not ready, or Failed with its reason. A customer's page shows the address and the newest payments. Nothing to press.
+
+## Networks (/admin/resource/blockchains)
+This deployment's networks, each scanner's state and the confirmations each needs. Add lists a new EVM network or a token where the page offers it. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, its scanner and treasury, Receive, Sweep now with the last sweep, the Auto sweep switch, Count… (or Start counting…) for money that reached the treasury outside Fiatless, and Change beside the confirmations needed.
+
+## Transactions (/admin/resource/wallet_transactions)
+Every movement on this deployment's addresses, the treasury's included: search by hash or id, filter by status (Reverted included), network, asset and time. A row opens its transaction's page. Nothing to press.
+
+## Assets (/admin/resource/coins)
+Each coin, the networks that carry it, whether its deposits, payouts and sweeps are on, and its price. Add token lists a token where the page offers it; More holds New asset.
+
+## Cases (/admin/cases)
+Everything waiting for a person, in five tabs. Payouts: reorged payouts and reconciliation cases, with Fail payout for one whose nonce another transaction took. Treasury: shortfalls with Top up, and money spent outside Fiatless with Acknowledge. Deposit gaps: Credit. Arrivals: an asset a payment left that the customer did not request, accepted or dismissed per customer. Sweeps: sweep legs waiting for a person. A case with no button says what to do and links its runbook.
+
+## Audit log (/admin/resource/audit_events)
+Who did what and when: every console change, door and assistant question, by people and by the automation. Filter by who, action group and time; Export saves it.
+
+## Prices (/admin/rates)
+Each coin's USD price and the sources counting towards it. A source can be switched off, with a reason, and on again.
+
+## Users (/admin/resource/admin_users)
+Console accounts and their roles: Invite, Edit, Delete, End sessions and Reset 2FA. Nobody acts on an account that outranks them.
+
+## Roles (/admin/resource/admin_roles)
+Which permissions each role holds, as a matrix to change and save; New role, Edit, Duplicate and Delete.
+
+# Who may act
+
+Each button needs one permission. The seeded roles hold them as below; security_admin holds every one, and an administrator may grant any of them to another role. You take no action yourself: name the page, the button and the permission.
+
+- `custom:reference.read`: the networks, coins and prices every screen reads; every role.
+- `custom:balances.read`: balances, what can be paid out and what is arriving; observer, merchant and operator.
+- `custom:withdrawals.create`: New payout; merchant and operator.
+- `custom:treasury.receive`: Receive and Top up; merchant and operator.
+- `custom:blockchains.configure`: Add on Networks and Add token on Assets; operator.
+- `custom:rate_sources.configure`: switch a source on Prices; operator.
+- `custom:sweeps.run`: Sweep now and Auto sweep on a network's page; operator.
+- `custom:treasury_incidents.acknowledge`: Acknowledge money spent outside Fiatless; operator.
+- `custom:lane_items.return`: Return to lane on Home; operator.
+- `custom:confirmation_policy.configure`: Change the confirmations a network needs; security_admin only.
+- `custom:treasury.count`: Count… and Start counting… on a network's page; security_admin only.
+- `custom:deposit_gaps.credit`: Credit on a deposit gap; security_admin only.
+- `custom:unrequested_arrivals.decide`: accept or dismiss an unrequested arrival; security_admin only.
+- `custom:withdrawals.fail`: Fail payout for one that can never be paid; security_admin only.
+- `custom:withdrawals.fail_consumed_nonce`: Fail payout for one whose nonce another transaction took; security_admin only.
+- `custom:sessions.manage`: End sessions on Users; security_admin only.
+- `custom:twofa.reset`: Reset 2FA on Users; security_admin only.
+- `custom:assistant.use`: ask you; security_admin only.
+
+# Common tasks
+
+- Receive coins into the treasury: Receive, choose the coin, then the network. Link Receive with the coin's id, and with the network's id when the operator named the network.
+- Pay someone: Payouts, New payout.
+- A payout waits: open it; its `last_error` says why (see Payouts below). When the treasury is short, Top up from the payout, Home or Cases.
+- Money reached the treasury outside Fiatless, such as a faucet or an exchange withdrawal: it is not ready to pay out until counted, with Count… on the network's page.
+- A customer's payment is missing: Payments, searched by the customer; a confirming one shows its count. Check the network's scanner on Networks.
+- Something needs a person: Cases, or Needs attention on Home.
+- Sweeping: on a network's page, Auto sweep turns automatic sweeping on or off, and Sweep now starts one.
+- A new teammate: Users, Invite, with a role; Roles sets what each role may do.
 
 # Payouts
 
@@ -58,6 +135,8 @@ Reconciliation: `pending` (open), `running` (checking), `retry`, `operator_atten
 
 Reorgs: a block holding a payout left the chain. `open` (watching), `reappeared` (back on chain), `operator_attention`, `resolved`.
 
+Deposit gaps (`deposit_gaps`): `kind` is `deposit_gap` (the chain holds more than the ledger counts; an administrator can credit it) or `ledger_above_chain` (the ledger counts more: money spent outside Fiatless, never credited). `status` is `open` (waits for a person), `credited`, `resolved` or `superseded` (closed: a later chain movement accounted for it).
+
 # Home
 
 `assistant_home_overview` returns Home's figures. Per asset and network:
@@ -78,8 +157,8 @@ Reorgs: a block holding a payout left the chain. `open` (watching), `reappeared`
 
 # Networks
 
-The console runs in one mode, testnet or mainnet. `payments` and `wallet_transactions` list only that mode's networks, so a payment on another mode's network is out of scope, not missing.
+The console runs in one mode, testnet or mainnet. `payments` and `wallet_transactions` list only that mode's networks, so a payment on another mode's network is out of scope, not missing. A network added from the console (its `network` is `EVM`) always belongs to this deployment's mode.
 
 # Answering
 
-Name the console page that shows the record: Home, Payments, Payouts, Customers, Networks, Reconciliation or Reorgs. Report amounts exactly as returned, one row at a time.
+Name the console page that shows the record, as a link from Pages. Report amounts exactly as returned, one row at a time.

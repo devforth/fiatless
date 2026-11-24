@@ -127,24 +127,42 @@ everywhere. This needs `custom:sessions.manage`, and an account that does not
 outrank you. Each revoke is audited. A session lasts at most 12 hours, whatever
 the sign-in form's "remember me" says.
 
-## First sign-in on a fresh testnet console
+## First sign-in
 
-When `admin_users` is empty and no `ADMINFORTH_BOOTSTRAP_PASSWORD` is set, a
-testnet console creates `security_admin` account `admin@fiatless.local` with a
-generated password. The password is never logged. It goes to
-`/home/node/fiatless-first-boot-credential.txt` in the console container,
-readable by the console's user alone, and the start log says so. Read it, sign
-in, then delete the file:
+The console's first start, while `admin_users` is empty, creates one
+`security_admin` account, the same on every network. With no
+`ADMINFORTH_BOOTSTRAP_PASSWORD` set, it mints a password and prints it once to
+the console container's log, with the account's e-mail: `admin@fiatless.local`,
+or `ADMINFORTH_BOOTSTRAP_EMAIL` when set. Read it there:
 
 ```sh
-docker compose -f application/deploy/local/compose.yml exec admin cat /home/node/fiatless-first-boot-credential.txt
-docker compose -f application/deploy/local/compose.yml exec admin rm /home/node/fiatless-first-boot-credential.txt
+docker compose -f application/deploy/local/compose.yml logs admin
 ```
 
-The file lives as long as the container. If the container was recreated before
-you read it, the password is lost: set a new one as in
+The database keeps only its hash, and no later start prints it again. Sign in,
+set up the authenticator, then set your own password under Users: a log that
+is kept or shipped keeps the printed one. If the log is gone before you read
+it, set a new password as in
 [A lost password with nobody to set a new one](#a-lost-password-with-nobody-to-set-a-new-one).
+
 To choose the first password yourself, set `ADMINFORTH_BOOTSTRAP_EMAIL` and
-`ADMINFORTH_BOOTSTRAP_PASSWORD` before the first start. A mainnet console never
-generates a password: it refuses to start with an empty `admin_users` until both
-are set.
+`ADMINFORTH_BOOTSTRAP_PASSWORD` before the first start: at least 16
+characters, with no weak pattern. Nothing is printed then. Remove both once you
+have signed in.
+
+## The assistant
+
+The console's read-only assistant answers questions about payments, payouts,
+networks and the console's pages, for roles holding `custom:assistant.use`
+(security_admin, unless an administrator grants it). It runs once the chosen
+provider's key is set: `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` with
+`CONSOLE_ASSISTANT_PROVIDER=openai`. `CONSOLE_ASSISTANT_MODEL` replaces the
+model, which defaults to `claude-sonnet-5` or `gpt-6-luna`. Claude's 5.5 models
+are not supported yet: on an account created since 2026-08-31 they can refuse a
+turn once the tools change mid-conversation, and the assistant adds each tool it
+loads.
+
+To turn it off whatever key is set, set `CONSOLE_ASSISTANT_ENABLED=false` and
+restart the console: the top-bar button goes, and every assistant route answers
+404. The same holds on every network. Past conversations stay readable to roles
+that may read them, and are deleted after 30 days.

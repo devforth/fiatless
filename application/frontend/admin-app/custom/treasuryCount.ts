@@ -2,7 +2,6 @@
 // the door run the same checks.
 import { can } from "./can.js";
 import type { ConsoleTone } from "./consoleTone.js";
-import type { DeploymentMode } from "./deploymentMode.js";
 import { canonicalExactDecimal, formatAssetAmount, isPositiveExactDecimal } from "./exactDecimal.js";
 import { errorMessageOf, isUuid, validateAmount, type Validation } from "./withdrawalForm.js";
 
@@ -193,8 +192,8 @@ export function countBody(networkId: string, asset: TreasuryAsset, reason: strin
   };
 }
 
-// The trust boundary: on mainnet the operator must have typed the amount back.
-export function parseCountSubmission(body: unknown, mode: DeploymentMode): Validation<CountSubmission> {
+// The trust boundary: the operator must have typed the amount back.
+export function parseCountSubmission(body: unknown): Validation<CountSubmission> {
   const input = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   if (!isUuid(input.network_id) || !isUuid(input.chain_asset_id)) {
     return { ok: false, error: "A network id and a chain asset id are required" };
@@ -209,7 +208,7 @@ export function parseCountSubmission(body: unknown, mode: DeploymentMode): Valid
   if (!start && !validateAmount(gap).ok) return { ok: false, error: "The amount to count must be a positive decimal, or 0 to start counting" };
   const reason = checkCountReason(input.reason);
   if (!reason.ok) return reason;
-  if (mode === "mainnet" && !start && !typedBack(input.typed_amount, gap)) {
+  if (!start && !typedBack(input.typed_amount, gap)) {
     return { ok: false, error: "Type the amount exactly as shown to count it" };
   }
   return {

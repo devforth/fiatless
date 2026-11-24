@@ -48,13 +48,14 @@ export const FAILED_PAYOUTS_SQL = `
    WHERE status = 'failed' AND completed_at > now() - interval '24 hours'
 `;
 
-// This mode's live scanners that are halted, failing or stale (an unknown staleness counts).
+// This mode's live scanners that are halted, failing or stale (an unknown staleness counts). A console-added EVM
+// network ('EVM') is always this mode's.
 export const NETWORKS_BEHIND_SQL = `
   SELECT count(*)::int AS n
     FROM public.chain_sync_checkpoints AS point
     JOIN public.blockchains AS chain ON chain.id = point.blockchain_id
    WHERE point.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-     AND (chain.network = 'MAINNET') = $1::boolean
+     AND (chain.network = 'EVM' OR (chain.network = 'MAINNET') = $1::boolean)
      AND (point.halted_at IS NOT NULL OR point.scanner_stale IS NOT FALSE OR point.last_error IS NOT NULL)
 `;
 

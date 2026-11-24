@@ -2,7 +2,6 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import type { DeploymentMode } from "../custom/deploymentMode.js";
 import { parseCountSubmission, type CountSubmission } from "../custom/treasuryCount.js";
 import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
 import { countTreasury, send, treasury } from "./publicApi.js";
@@ -22,7 +21,7 @@ function treasuryCountAudit(adminUser: IAdminUserExpressRequest["adminUser"], su
   };
 }
 
-export function initTreasuryApi(app: express.Application, admin: AdminForth, mode: DeploymentMode) {
+export function initTreasuryApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
 
   app.get(
@@ -40,7 +39,7 @@ export function initTreasuryApi(app: express.Application, admin: AdminForth, mod
     `${CONSOLE_API_BASE}/treasury/counts`,
     admin.express.authorize(
       requireAction("custom:treasury.count", async (req, res) => {
-        const parsed = parseCountSubmission((req as unknown as express.Request).body, mode);
+        const parsed = parseCountSubmission((req as unknown as express.Request).body);
         if (!parsed.ok) {
           res.status(400).json({ error: parsed.error });
           return;

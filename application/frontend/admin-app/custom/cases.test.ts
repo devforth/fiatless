@@ -233,7 +233,7 @@ test("every status a case list can hold is open or closed, never both", () => {
     ((resource as { columns: { name: string; enum?: { value: string }[] }[] }).columns.find((column) => column.name === "status")?.enum ?? [])
       .map((entry) => entry.value);
   for (const [id, resource] of [["outbound_reconciliation_cases", reconciliation], ["outbound_canonical_reorg_cases", reorgs],
-    ["deposit_gaps", deposits("testnet")]] as const) {
+    ["deposit_gaps", deposits]] as const) {
     const open: readonly string[] = OPEN_STATUSES[id], closed: readonly string[] = CLOSED_STATUSES[id];
     assert.deepEqual([...open, ...closed].sort(), enumOf(resource).sort(), id);
     assert.ok(open.every((status) => !closed.includes(status)), id);
@@ -287,6 +287,9 @@ test("each door checks what its route checks before it posts, to its own route; 
   // The gap's record page and the transaction's record page show their door only to its key holder.
   assert.match(source("CreditDepositGap.vue"), /const offered = computed\(\(\) => offersDepositGapCredit\(core\.adminUser, props\.record\)\);/);
   assert.match(source("CreditDepositGap.vue"), /<CaseDialog v-if="offered"/);
+  // The credit asks for the amount typed back on every network.
+  assert.match(source("CreditDepositGap.vue"), /<div>\s*<label :for="`\$\{uid\}-typed`" class="credit-label">Type \{\{ delta \}\} to confirm<\/label>/);
+  assert.doesNotMatch(source("CreditDepositGap.vue"), /mainnet|\bmode\b|\bmeta\b/i);
   assert.match(source("PaymentArrivals.vue"), /const decides = computed\(\(\) => can\(core\.adminUser, PAYMENT_ARRIVALS_DOOR\)\);/);
   assert.match(source("PaymentArrivals.vue"), /<CaseDialog v-if="decides"/);
   assert.match(source("PaymentArrivals.vue"), /if \(!decides\.value \|\| id\.value === ""\) return "";/);

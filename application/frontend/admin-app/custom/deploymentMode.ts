@@ -28,10 +28,6 @@ export function testnetPlate(meta?: { mode?: unknown } | null): string {
   return resolveDeploymentMode(meta) === "mainnet" ? "" : `${PLATE.mode} · ${PLATE.note}`;
 }
 
-// The API's startup warning, here too. Silent only on exactly testnet, so an unreadable mode still warns.
-export function seedCustodyWarning(meta?: { mode?: unknown } | null): string {
-  const raw = meta?.mode;
-  if (typeof raw === "string" && raw.trim().toLowerCase() === "testnet") return "";
-  return "The API process holds each network's wallet seed phrase: anyone with access to its server or " +
-    "environment can take every deposit and treasury balance. An external signer is planned.";
-}
+// The API's startup warning, here too: the seeds sit in the API process on every network.
+export const SEED_CUSTODY_WARNING = "The API process holds each network's wallet seed phrase: anyone with access to its server or " +
+  "environment can take every deposit and treasury balance. An external signer is planned.";

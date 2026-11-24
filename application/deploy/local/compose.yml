@@ -126,15 +126,16 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://fiatless_admin:${FIATLESS_ADMIN_PASSWORD:-fiatless-admin-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=verify-full&sslrootcert=/run/secrets/fiatless-local/ca.pem
       ADMINFORTH_SECRET_FILE: /run/secrets/fiatless-local/adminforth-secret
-      # Left empty: an unset password makes first boot mint a strong credential
-      # into a file only the console's user reads (bootstrapAdmin.ts). Production injects both values
-      # from a secret store and removes them once the first administrator exists.
+      # Left empty: an unset password makes first boot mint a strong credential and
+      # print it once to this container's log (bootstrapAdmin.ts). An operator may set both
+      # instead, and removes them once the first administrator exists.
       ADMINFORTH_BOOTSTRAP_EMAIL: ${ADMINFORTH_BOOTSTRAP_EMAIL:-}
       ADMINFORTH_BOOTSTRAP_PASSWORD: ${ADMINFORTH_BOOTSTRAP_PASSWORD:-}
       FIATLESS_BASE_URL: http://fiatless:8080
       # Server-only credential. Never rename this to a VITE_* variable.
       FIATLESS_API_KEY: fiatless-local-admin-key
-      # The console assistant stays off while the chosen provider's key is empty.
+      # The console assistant stays off while the chosen provider's key is empty, or with CONSOLE_ASSISTANT_ENABLED=false.
+      CONSOLE_ASSISTANT_ENABLED: ${CONSOLE_ASSISTANT_ENABLED:-}
       CONSOLE_ASSISTANT_PROVIDER: ${CONSOLE_ASSISTANT_PROVIDER:-}
       CONSOLE_ASSISTANT_MODEL: ${CONSOLE_ASSISTANT_MODEL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

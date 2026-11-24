@@ -23,7 +23,7 @@ import auditEventsResource from "./resources/audit_events.js";
 import adminRolesResource, { setPermissionCatalog } from "./resources/admin_roles.js";
 import agentSessionsResource from "./resources/agent_sessions.js";
 import agentTurnsResource from "./resources/agent_turns.js";
-import { assistantPlugins, installAssistant, startAssistant } from "./assistant.js";
+import { assistantPlugins, closeAssistant, installAssistant, startAssistant } from "./assistant.js";
 import { fileURLToPath } from "url";
 import path from "path";
 import { closeApiDocs } from "./api/closedRoutes.js";
@@ -47,14 +47,7 @@ import { initHoldingsApi } from "./api/holdings.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
-import { homedir } from "node:os";
-import {
-  FIRST_BOOT_CREDENTIAL_FILE,
-  bootstrapAdminUser,
-  describeGeneratedCredential,
-  generateBootstrapPassword,
-  writeCredentialFile,
-} from "./bootstrapAdmin.js";
+import { bootstrapAdminUser, generateBootstrapPassword } from "./bootstrapAdmin.js";
 import { readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 import { checkDatabase } from "./databasePreflight.js";
 import {
@@ -190,7 +183,7 @@ const consoleResources = withPermissionGates([
   chainSyncCheckpointsResource,
   reconciliationCasesResource,
   reorgCasesResource,
-  depositGapsResource(appMode),
+  depositGapsResource,
   auditEventsResource,
   agentSessionsResource,
   agentTurnsResource,
@@ -371,7 +364,7 @@ export const admin = new AdminForth({
 });
 pinSpaPackages(admin);
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
-registerAssistantHomeTool(admin);
+if (assistant.length > 0) registerAssistantHomeTool(admin);
 // AdminForth 4's "Delete checked" deletes every record whose hook passes and reports only the first refusal.
 for (const resource of admin.config.resources) {
   resource.options.bulkActions = resource.options.bulkActions?.filter((action) => action.label !== "Delete checked");
@@ -381,6 +374,7 @@ async function startAdminApp(): Promise<void> {
   const app = express();
   initSecurityHeaders(app, admin);
   closeApiDocs(app, CONSOLE_BASE_URL);
+  if (assistant.length === 0) closeAssistant(app, CONSOLE_BASE_URL);
   app.use(express.json());
 
   initInternalApi(app, admin);
@@ -390,10 +384,10 @@ async function startAdminApp(): Promise<void> {
   initWalletsApi(app, admin);
   initBitcoinFlowApi(app, admin, appMode);
   initTreasuryIncidentsApi(app, admin);
-  initTreasuryApi(app, admin, appMode);
+  initTreasuryApi(app, admin);
   initConsumedPayoutApi(app, admin);
   initFailPayoutApi(app, admin);
-  initDepositGapsApi(app, admin, appMode);
+  initDepositGapsApi(app, admin);
   initPaymentArrivalsApi(app, admin);
   initQuarantineApi(app, admin);
   initReceiveApi(app, admin);
@@ -413,19 +407,14 @@ async function startAdminApp(): Promise<void> {
     console.error(`Could not seed the ${failure.name} role: ${failure.error}`);
   }
 
-  const bootstrap = await bootstrapAdminUser({
+  await bootstrapAdminUser({
     users: admin.resource("admin_users"),
     environment: process.env,
-    mode: appMode,
     hashPassword: AdminForth.Utils.generatePasswordHash,
     generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
-    keepPassword: (email, password) =>
-      writeCredentialFile(path.join(homedir(), FIRST_BOOT_CREDENTIAL_FILE), email, password),
+    // stdout is the container log, the only place a minted password is ever written.
+    revealPassword: (text) => console.log(text),
   });
-  const reveal = describeGeneratedCredential(bootstrap);
-  if (reveal) {
-    console.log(reveal);
-  }
 
   await bundleConsole(admin, process.env);
   console.log("Bundling AdminForth SPA done.");

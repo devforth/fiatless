@@ -9,6 +9,13 @@ export function isMainnetNetwork(network: unknown): boolean {
   return network === MAINNET_NETWORK;
 }
 
+// A console-added EVM network: only this deployment stages one, and the API refuses one staged for the other mode.
+export const DYNAMIC_EVM_NETWORK = "EVM";
+
+export function inDeploymentMode(network: unknown, mainnet: boolean): boolean {
+  return network === DYNAMIC_EVM_NETWORK || isMainnetNetwork(network) === mainnet;
+}
+
 // An empty list means "nothing qualifies": callers must filter to nothing, never drop the filter.
 export function inModeBlockchainIds(
   mode: AdminRuntimeMode,
@@ -54,7 +61,7 @@ function collectInModeIds(
   const ids: string[] = [];
   for (const row of rows) {
     if (typeof row?.id !== "string" || row.id.length === 0) continue;
-    if (isMainnetNetwork(row.network) === wantMainnet) ids.push(row.id);
+    if (inDeploymentMode(row.network, wantMainnet)) ids.push(row.id);
   }
   return ids;
 }

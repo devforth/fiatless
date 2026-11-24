@@ -56,7 +56,7 @@
             <TreasuryIncidents :incidents="incidents" :show-network="false" @acknowledged="refresh('incidents')" />
           </ul>
         </section>
-        <TreasuryCount ref="counter" :network-id="id" :mode="mode" @counted="refresh('custody')" @changed="refresh('custody')" />
+        <TreasuryCount ref="counter" :network-id="id" @counted="refresh('custody')" @changed="refresh('custody')" />
 
         <section class="s-card" aria-labelledby="network-details">
           <h2 id="network-details" class="m-0 text-sm">

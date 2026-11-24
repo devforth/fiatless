@@ -4,10 +4,10 @@ import test from "node:test";
 
 import {
   PLATE,
+  SEED_CUSTODY_WARNING,
   deploymentModeLabel,
   resolveDeploymentMode,
   runtimeModeMeta,
-  seedCustodyWarning,
   testnetPlate,
 } from "./deploymentMode.js";
 
@@ -21,12 +21,18 @@ test("testnet and an unreadable mode carry the plate; exactly mainnet carries no
   assert.deepEqual(PLATE, { mode: "Testnet", note: "test coins, not real money" });
 });
 
-test("the plate is the S plate: a note named Environment with its words; mainnet keeps its pill and the seeds pill", () => {
+test("the plate is the S plate: a note named Environment with its words; mainnet keeps its pill, and every mode the seeds pill", () => {
   const badge = source("./ModeBadge.vue");
   assert.match(badge, /<div v-if="plate" class="console-plate" role="note" aria-label="Environment">\s*<strong>\{\{ PLATE\.mode \}\}<\/strong><span aria-hidden="true">·<\/span><span>\{\{ PLATE\.note \}\}<\/span>/);
   assert.match(badge, /v-if="mainnet"[^>]*>\{\{ deploymentModeLabel\('mainnet'\) \}\}<\/span>/);
   assert.match(badge, /const mainnet = computed\(\(\) => resolveDeploymentMode\(props\.meta\) === "mainnet"\);/);
-  assert.match(badge, /v-if="custody"[\s\S]*>Seeds on server<\/span>/);
+  // The seeds pill and the span around it render whatever the mode: custody is the same on every network.
+  const pill = badge.slice(badge.indexOf("</div>"), badge.indexOf("Seeds on server</span></span>"));
+  assert.match(pill, /^<\/div>\s*<span class="inline-flex items-center gap-2">/);
+  assert.match(pill, /role="note"\s*:title="SEED_CUSTODY_WARNING"\s*:aria-label="SEED_CUSTODY_WARNING"\s*><svg class="sm:hidden" [^>]*aria-hidden="true">/);
+  // A phone's bar holds the title and one button: there the pill shows its key alone, named by its aria-label.
+  assert.match(pill, /<\/svg><span class="max-sm:hidden">$/);
+  assert.equal(pill.match(/v-if/g)?.length, 1, "only the Mainnet pill is conditional");
   // The plate is fixed above everything; the shell moves down only while it is on the page.
   const css = source("./console.css");
   assert.match(css, /html\.dark:has\(\.console-plate\) \{ --console-plate: 32px; \}/);
@@ -118,14 +124,9 @@ test("an absent or unreadable mode warns rather than reassures", () => {
   assert.equal(resolveDeploymentMode({ mode: "mainnet-fork" }), "testnet");
 });
 
-test("the seed custody warning shows everywhere but exactly testnet", () => {
-  for (const meta of [{ mode: "mainnet" }, { mode: " MAINNET " }, {}, undefined, null, { mode: 1 as never }, { mode: "main" }]) {
-    const warning = seedCustodyWarning(meta);
-    assert.match(warning, /wallet seed phrase/, JSON.stringify(meta));
-    assert.match(warning, /external signer is planned/, JSON.stringify(meta));
-  }
-  assert.equal(seedCustodyWarning({ mode: "testnet" }), "");
-  assert.equal(seedCustodyWarning({ mode: " Testnet " }), "");
+test("the seed custody warning says what the API process holds", () => {
+  assert.match(SEED_CUSTODY_WARNING, /wallet seed phrase/);
+  assert.match(SEED_CUSTODY_WARNING, /external signer is planned/);
 });
 
 test("the label follows the resolved mode", () => {

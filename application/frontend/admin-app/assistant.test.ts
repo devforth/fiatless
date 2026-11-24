@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import express from "express";
 import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
 import { AgentToolProvider } from "@adminforth/agent/dist/tools/agentToolProvider.js";
@@ -20,6 +22,7 @@ import {
   assistantPlugins,
   assistantSettings,
   assistantView,
+  closeAssistant,
   completionAdapterFor,
   pruneAssistantTools,
   toolNameOf,
@@ -121,6 +124,61 @@ test("an unknown provider is named by its setting and the allowed values, never 
   assert.ok(!lines.join("\n").toLowerCase().includes("sentinel"), "the value reached the log");
 });
 
+test("CONSOLE_ASSISTANT_ENABLED=false installs nothing whatever key is set; unset or true leaves the key to decide", (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const keys = { ANTHROPIC_API_KEY: "sk-test", OPENAI_API_KEY: "sk-test" };
+  for (const off of ["false", " FALSE ", "False"]) {
+    assert.equal(assistantSettings({ ...keys, CONSOLE_ASSISTANT_ENABLED: off }), null, off);
+    assert.equal(assistantSettings({ ...keys, CONSOLE_ASSISTANT_PROVIDER: "openai", CONSOLE_ASSISTANT_ENABLED: off }), null, off);
+    assert.deepEqual(assistantPlugins({ ...keys, CONSOLE_ASSISTANT_ENABLED: off }), [], off);
+  }
+  assert.deepEqual(logged.mock.calls, [], "switching it off is not an error");
+  // Positive half: an assistant that never turns on would satisfy the assertions above.
+  for (const on of [undefined, "", "  ", "true", " TRUE "]) {
+    assert.equal(assistantSettings({ ...keys, CONSOLE_ASSISTANT_ENABLED: on })?.provider, "anthropic", String(on));
+  }
+  assert.equal(assistantPlugins({ ...keys, CONSOLE_ASSISTANT_ENABLED: "true" }).length, 2);
+});
+
+test("a switch value that is neither true nor false turns the assistant off and is never logged", (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  for (const value of ["0", "no", "off", "flase", "AdPw9c26-Sentinel"]) {
+    assert.equal(assistantSettings({ ANTHROPIC_API_KEY: "sk-test", CONSOLE_ASSISTANT_ENABLED: value }), null, value);
+  }
+  const lines = logged.mock.calls.map((call) => String(call.arguments.join(" ")));
+  assert.deepEqual(new Set(lines), new Set(["CONSOLE_ASSISTANT_ENABLED must be true or false; the assistant is off."]));
+  assert.ok(!lines.join("\n").toLowerCase().includes("sentinel"), "the value reached the log");
+});
+
+test("switched off, every assistant path answers 404, a GET included, and no other path is closed", async (t) => {
+  const app = express();
+  closeAssistant(app, "/admin");
+  // Stands in for AdminForth's SPA catch-all, which answers any GET under the base with its page.
+  app.use((_req, res) => {
+    res.status(200).send("spa");
+  });
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  for (const [method, path] of [
+    ["POST", `${AGENT}/response`],
+    ["POST", `${AGENT}/get-sessions`],
+    ["GET", "/admin/adminapi/v1/assistant/home_overview"],
+    ["GET", "/ADMIN/adminapi/v1/Agent/response/"],
+  ]) {
+    assert.equal((await fetch(`${base}${path}`, { method })).status, 404, `${method} ${path}`);
+  }
+  for (const path of ["/admin/adminapi/v1/get_resource_data", "/admin/adminapi/v1/agentx", "/admin/overview"]) {
+    assert.equal((await fetch(`${base}${path}`)).status, 200, path);
+  }
+  // The console closes them exactly when no plugin is installed, and registers the Home tool exactly when one is.
+  const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.match(index, /^ {2}if \(assistant\.length === 0\) closeAssistant\(app, CONSOLE_BASE_URL\);$/m);
+  assert.match(index, /^if \(assistant\.length > 0\) registerAssistantHomeTool\(admin\);$/m);
+  assert.equal(index.match(/registerAssistantHomeTool\(|closeAssistant\(/g)?.length, 2);
+});
+
 test("Claude is the default provider; the provider and the model come from the environment", () => {
   assert.deepEqual(assistantSettings({ ANTHROPIC_API_KEY: "sk-test" }), {
     provider: "anthropic",
@@ -129,7 +187,7 @@ test("Claude is the default provider; the provider and the model come from the e
   });
   assert.deepEqual(assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: " OpenAI ", OPENAI_API_KEY: "sk-test" }), {
     provider: "openai",
-    model: "gpt-5.4-mini",
+    model: "gpt-6-luna",
     apiKey: "sk-test",
   });
   assert.equal(assistantSettings({ ANTHROPIC_API_KEY: "sk-test", CONSOLE_ASSISTANT_MODEL: "claude-opus-5-5" })?.model, "claude-opus-5-5");
@@ -150,7 +208,7 @@ test("OpenAI runs at low reasoning effort on every call, summaries included", as
   const adapter = completionAdapterFor({ provider: "openai", model: DEFAULT_MODELS.openai, apiKey: "test-not-a-key" });
   for (const purpose of ["primary", "summary"] as const) {
     const params = (await adapter.getLangChainAgentSpec({ maxTokens: 16000, purpose })).model.invocationParams({}) as Record<string, unknown>;
-    assert.equal(params.model, "gpt-5.4-mini");
+    assert.equal(params.model, "gpt-6-luna");
     assert.equal((params.reasoning as { effort?: string }).effort, "low", purpose);
     assert.equal(params.temperature, undefined);
   }

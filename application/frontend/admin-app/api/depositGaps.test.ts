@@ -8,7 +8,6 @@ import {
   depositGapCreditRefusal,
   offersDepositGapCredit,
 } from "../custom/depositGapCredit.js";
-import type { DeploymentMode } from "../custom/deploymentMode.js";
 
 const GAP = "4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60";
 const DOOR = "custom:deposit_gaps.credit";
@@ -30,7 +29,6 @@ const crediting = (body: unknown, permissions = [DOOR], id = GAP) => ({ adminUse
 
 // Routes are captured, not served; `order` records whether the audit row, a query or the backend call came first.
 function harness(
-  mode: DeploymentMode = "mainnet",
   audit: { ok: boolean; error?: string } = { ok: true },
   query: (sql: string, params: unknown[]) => Promise<{ rows: Row[] }> = async () => ({ rows: [] }),
 ) {
@@ -57,7 +55,7 @@ function harness(
       return { create: async (row: Row) => { order.push("audit"); audited.push(row); return audit; } };
     },
   };
-  initDepositGapsApi(app as never, admin as never, mode);
+  initDepositGapsApi(app as never, admin as never);
   const fetchStub = async (url: string, init?: { method?: string; body?: string }) => {
     order.push("proxy");
     fetched.push({ url, method: init?.method, body: init?.body });
@@ -102,13 +100,13 @@ test("the outflow needs deposit_gaps:show before any query; the credit key alone
   }
   assert.deepEqual(h.order, []);
   // Positive half: refusing everybody would satisfy the assertions above.
-  const shown = harness(undefined, undefined, async () => ({ rows: [{ credit_id: null, tx_hash: null }] }));
+  const shown = harness(undefined, async () => ({ rows: [{ credit_id: null, tx_hash: null }] }));
   assert.equal((await shown.call({ adminUser: session([SHOW]), params: { id: GAP } }, OUTFLOW)).status, 200);
   assert.equal((await shown.call({ adminUser: session(["*"]), params: { id: GAP } }, OUTFLOW)).status, 200);
 });
 
 test("the outflow reads one gap's row by id, writes nothing, and a malformed id goes nowhere", async () => {
-  const h = harness(undefined, undefined, async () => ({ rows: [{ credit_id: null, tx_hash: HASH, block: "4", block_time: "t" }] }));
+  const h = harness(undefined, async () => ({ rows: [{ credit_id: null, tx_hash: HASH, block: "4", block_time: "t" }] }));
   const reply = await h.call({ adminUser: session([SHOW]), params: { id: GAP.toUpperCase() } }, OUTFLOW);
   assert.equal(reply.status, 200);
   assert.equal(reply.headers["Cache-Control"], "no-store");
@@ -140,7 +138,7 @@ test("the outflow names the likeliest cause: a credit counted twice, then a spen
 });
 
 test("a failed outflow query is a state, never the database's words", async () => {
-  const h = harness(undefined, undefined, async () => { throw new Error("permission denied for view deposit_gap_outflows"); });
+  const h = harness(undefined, async () => { throw new Error("permission denied for view deposit_gap_outflows"); });
   const realError = console.error;
   console.error = () => {};
   try {
@@ -223,15 +221,17 @@ test("a malformed credit reaches neither the audit trail nor the backend", async
   assert.deepEqual(h.order, []);
 });
 
-test("off mainnet the amount need not be typed back; trailing zeros never matter", async () => {
-  const testnet = harness("testnet");
-  assert.equal((await testnet.call(crediting({ ...valid, typed_amount: undefined }))).status, 201);
-  const mainnet = harness("mainnet");
-  assert.equal((await mainnet.call(crediting({ ...valid, typed_amount: "0.250" }))).status, 201);
+test("the amount is always typed back; trailing zeros never matter", async () => {
+  const h = harness();
+  const untyped = await h.call(crediting({ ...valid, typed_amount: undefined }));
+  assert.equal(untyped.status, 400);
+  assert.deepEqual(untyped.body, { error: "Type the amount exactly as shown to credit it" });
+  assert.deepEqual(h.order, []);
+  assert.equal((await h.call(crediting({ ...valid, typed_amount: "0.250" }))).status, 201);
 });
 
 test("a failed audit write stops the credit", async () => {
-  const h = harness("mainnet", { ok: false, error: "disk full" });
+  const h = harness({ ok: false, error: "disk full" });
   const reply = await h.call(crediting(valid));
   assert.equal(reply.status, 503);
   assert.deepEqual(h.order, ["audit"]);

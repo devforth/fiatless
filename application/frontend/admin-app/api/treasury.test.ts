@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import { initTreasuryApi } from "./treasury.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
-import type { DeploymentMode } from "../custom/deploymentMode.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -23,9 +22,11 @@ const session = (permissions: string[]) => ({
 
 const counting = (body: Row, permissions = [DOOR]) => ({ adminUser: session(permissions), body });
 const valid = { network_id: NETWORK, chain_asset_id: ASSET, position: 120, expected_gap: "0.00136473", reason: "Faucet top-up" };
+// What the dialog posts: the backend's fields and the amount typed back.
+const typed = { ...valid, typed_amount: "0.00136473" };
 
 // Routes are captured, not served; `order` records whether the audit row or the backend call came first.
-function harness(mode: DeploymentMode = "testnet", audit: { ok: boolean; error?: string } = { ok: true }, upstream = { status: 201, body: { id: "count" } as unknown }) {
+function harness(audit: { ok: boolean; error?: string } = { ok: true }, upstream = { status: 201, body: { id: "count" } as unknown }) {
   const routes = new Map<string, Handler>();
   const order: string[] = [];
   const audited: Row[] = [];
@@ -41,7 +42,7 @@ function harness(mode: DeploymentMode = "testnet", audit: { ok: boolean; error?:
       return { create: async (row: Row) => { order.push("audit"); audited.push(row); return audit; } };
     },
   };
-  initTreasuryApi(app as never, admin as never, mode);
+  initTreasuryApi(app as never, admin as never);
   const fetchStub = async (url: string, init?: { method?: string; body?: string }) => {
     order.push("proxy");
     fetched.push({ url, method: init?.method, body: init?.body });
@@ -83,16 +84,16 @@ test("each route refuses before any audit or backend call without its own key", 
   assert.deepEqual(read.body, { error: `Your role does not hold ${BALANCES}` });
   // Every other money door, and reading balances, is not the Count.
   const others = [BALANCES, "custom:withdrawals.create", "custom:sweeps.run", "custom:treasury_incidents.acknowledge", "custom:blockchains.configure"];
-  const count = await h.call(COUNT, counting(valid, others));
+  const count = await h.call(COUNT, counting(typed, others));
   assert.equal(count.status, 403);
   assert.deepEqual(count.body, { error: `Your role does not hold ${DOOR}` });
   assert.deepEqual(h.order, []);
 
   // Positive half: refusing everybody would satisfy the assertions above.
-  const reading = harness("testnet", { ok: true }, { status: 200, body: { networks: [] } });
+  const reading = harness({ ok: true }, { status: 200, body: { networks: [] } });
   assert.equal((await reading.call(READ, { adminUser: session([BALANCES]) })).status, 200);
-  assert.equal((await h.call(COUNT, counting(valid))).status, 201);
-  assert.equal((await h.call(COUNT, counting(valid, ["*"]))).status, 201, "security_admin holds it through the wildcard");
+  assert.equal((await h.call(COUNT, counting(typed))).status, 201);
+  assert.equal((await h.call(COUNT, counting(typed, ["*"]))).status, 201, "security_admin holds it through the wildcard");
 });
 
 test("the read is the backend's treasury overview, field by field, never cached", async () => {
@@ -107,7 +108,7 @@ test("the read is the backend's treasury overview, field by field, never cached"
     funding: { counted: false, reason: "needs_count", counted_since: null, last_count: null },
   };
   const overview = { networks: [{ network_id: NETWORK, name: "Bitcoin Signet", namespace: "bip122", assets: [asset] }] };
-  const h = harness("testnet", { ok: true }, { status: 200, body: { ...overview, unknown_field: "dropped" } });
+  const h = harness({ ok: true }, { status: 200, body: { ...overview, unknown_field: "dropped" } });
   const reply = await h.call(READ, { adminUser: session([BALANCES]) });
   assert.equal(reply.status, 200);
   assert.equal(reply.headers["Cache-Control"], "no-store");
@@ -120,7 +121,7 @@ test("the read is the backend's treasury overview, field by field, never cached"
 
 test("a Count records the person first, then sends that record's id with exactly the backend's fields", async () => {
   const h = harness();
-  const reply = await h.call(COUNT, counting({ ...valid, reason: "  Faucet top-up  ", typed_amount: "junk", console_audit_event_id: "forged", created_by: "someone" }));
+  const reply = await h.call(COUNT, counting({ ...valid, reason: "  Faucet top-up  ", typed_amount: " 0.001364730 ", console_audit_event_id: "forged", created_by: "someone" }));
   assert.equal(reply.status, 201);
   assert.deepEqual(h.order, ["audit", "proxy"], "the audit row must land before the backend call");
 
@@ -140,7 +141,7 @@ test("a Count records the person first, then sends that record's id with exactly
   assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...valid, console_audit_event_id: row.id });
   assert.match(String(row.id), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
-  const again = await h.call(COUNT, counting(valid));
+  const again = await h.call(COUNT, counting(typed));
   assert.equal(again.status, 201);
   assert.notEqual(h.audited[1].id, row.id, "every Count gets its own audit row");
   assert.equal(JSON.parse(h.fetched[1].body ?? "{}").console_audit_event_id, h.audited[1].id);
@@ -149,14 +150,14 @@ test("a Count records the person first, then sends that record's id with exactly
 test("a malformed Count reaches neither the audit trail nor the backend", async () => {
   const h = harness();
   for (const body of [
-    { ...valid, network_id: "tron' OR 1=1" },
-    { ...valid, position: -1 },
-    { ...valid, position: "120" },
-    { ...valid, expected_gap: "0.0" },
-    { ...valid, expected_gap: "-0.5" },
-    { ...valid, reason: "" },
-    { ...valid, reason: "line\nbreak" },
-    { ...valid, reason: "я".repeat(201) },
+    { ...typed, network_id: "tron' OR 1=1" },
+    { ...typed, position: -1 },
+    { ...typed, position: "120" },
+    { ...typed, expected_gap: "0.0" },
+    { ...typed, expected_gap: "-0.5" },
+    { ...typed, reason: "" },
+    { ...typed, reason: "line\nbreak" },
+    { ...typed, reason: "я".repeat(201) },
     {},
   ]) {
     const reply = await h.call(COUNT, counting(body));
@@ -166,8 +167,8 @@ test("a malformed Count reaches neither the audit trail nor the backend", async 
   assert.deepEqual(h.order, []);
 });
 
-test("on mainnet a Count needs the amount typed back, and the typed amount never reaches the backend", async () => {
-  const h = harness("mainnet");
+test("a Count needs the amount typed back, and the typed amount never reaches the backend", async () => {
+  const h = harness();
   const untyped = await h.call(COUNT, counting(valid));
   assert.equal(untyped.status, 400);
   assert.deepEqual(untyped.body, { error: "Type the amount exactly as shown to count it" });
@@ -175,23 +176,20 @@ test("on mainnet a Count needs the amount typed back, and the typed amount never
   assert.equal(mistyped.status, 400);
   assert.deepEqual(h.order, []);
 
-  const typed = await h.call(COUNT, counting({ ...valid, typed_amount: "0.001364730" }));
-  assert.equal(typed.status, 201);
+  const reply = await h.call(COUNT, counting({ ...valid, typed_amount: "0.001364730" }));
+  assert.equal(reply.status, 201);
   assert.deepEqual(h.order, ["audit", "proxy"]);
   assert.equal("typed_amount" in JSON.parse(h.fetched[0].body ?? "{}"), false);
-
-  // Testnet asks for no typing.
-  assert.equal((await harness("testnet").call(COUNT, counting(valid))).status, 201);
 });
 
-test("starting to count is the same door: its own key, a reason, the audit row first, and no typing on mainnet", async () => {
+test("starting to count is the same door: its own key, a reason, the audit row first, and no typing", async () => {
   const start = { ...valid, expected_gap: "0" };
-  const refused = harness("mainnet");
+  const refused = harness();
   assert.equal((await refused.call(COUNT, counting(start, [BALANCES]))).status, 403);
   assert.equal((await refused.call(COUNT, counting({ ...start, reason: " " }))).status, 400);
   assert.deepEqual(refused.order, []);
 
-  const h = harness("mainnet");
+  const h = harness();
   const reply = await h.call(COUNT, counting(start));
   assert.equal(reply.status, 201);
   assert.deepEqual(h.order, ["audit", "proxy"]);
@@ -202,8 +200,8 @@ test("starting to count is the same door: its own key, a reason, the audit row f
 });
 
 test("a Count the audit trail cannot record is not attempted", async () => {
-  const h = harness("testnet", { ok: false, error: "audit_events is full" });
-  const reply = await h.call(COUNT, counting(valid));
+  const h = harness({ ok: false, error: "audit_events is full" });
+  const reply = await h.call(COUNT, counting(typed));
   assert.equal(reply.status, 503);
   assert.match(String((reply.body as { error: string }).error), /^This change could not be recorded/);
   assert.deepEqual(h.order, ["audit"], "the backend was called after the audit was refused");
@@ -211,8 +209,8 @@ test("a Count the audit trail cannot record is not attempted", async () => {
 
 test("a refusal comes back as the backend wrote it, status and all", async () => {
   const refusal = { error: { code: "not_settled", message: "the reading's position is not settled: payout_unsettled", rule: "payout_unsettled" }, request_id: "r1" };
-  const h = harness("testnet", { ok: true }, { status: 409, body: refusal });
-  const reply = await h.call(COUNT, counting(valid));
+  const h = harness({ ok: true }, { status: 409, body: refusal });
+  const reply = await h.call(COUNT, counting(typed));
   assert.equal(reply.status, 409);
   assert.deepEqual(reply.body, { error: refusal.error });
 });

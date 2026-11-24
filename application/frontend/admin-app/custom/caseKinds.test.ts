@@ -45,7 +45,7 @@ test("the payout kinds split on the nonce exit exactly as the exit door offers i
 
 test("a superseded gap reads as closed, and the gap list names every status it can hold", () => {
   assert.deepEqual([...CLOSED_GAP_STATUSES], ["credited", "resolved", "superseded"]);
-  const status = depositGaps("testnet").columns?.find((column) => column.name === "status") as { enum?: { value: string; label: string }[] };
+  const status = depositGaps.columns?.find((column) => column.name === "status") as { enum?: { value: string; label: string }[] };
   assert.deepEqual(status.enum?.map((entry) => entry.value), ["open", ...CLOSED_GAP_STATUSES]);
   assert.equal(status.enum?.find((entry) => entry.value === "superseded")?.label, "Closed");
 });

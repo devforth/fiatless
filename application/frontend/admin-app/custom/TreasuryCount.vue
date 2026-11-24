@@ -32,10 +32,10 @@
           <input :id="`${uid}-reason`" v-model="reason" type="text" required autofocus autocomplete="off" :placeholder="starting ? 'Audit only, e.g. the ledger matches the chain' : 'Audit only, e.g. the faucet top-up'" :aria-invalid="reasonError !== ''" :aria-describedby="`${uid}-reason-help`" />
           <p :id="`${uid}-reason-help`" class="count-help" :class="reasonError ? 'text-consoleNegative' : 'text-consoleTextDim'">{{ reasonError || 'Kept in the audit log with your name.' }}</p>
 
-          <template v-if="mode === 'mainnet' && !starting">
+          <template v-if="!starting">
             <label :for="`${uid}-typed`">Type {{ shown.gap }} to confirm</label>
             <input :id="`${uid}-typed`" v-model="typed" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" class="tabular-nums" :aria-invalid="typedWrong" :aria-describedby="`${uid}-typed-help`" />
-            <p :id="`${uid}-typed-help`" class="count-help" :class="typedWrong ? 'text-consoleNegative' : 'text-consoleTextDim'">{{ typedWrong ? 'This is not the amount shown.' : 'Mainnet: the amount must be typed back.' }}</p>
+            <p :id="`${uid}-typed-help`" class="count-help" :class="typedWrong ? 'text-consoleNegative' : 'text-consoleTextDim'">{{ typedWrong ? 'This is not the amount shown.' : 'Type the amount back to confirm it.' }}</p>
           </template>
 
           <p v-if="failure" role="alert" class="m-0 mt-4 text-consoleNegative">{{ failure }}</p>
@@ -55,11 +55,10 @@ import { computed, nextTick, ref, useId } from "vue";
 import adminforth from "@/adminforth";
 import { chainPosition } from "./chainStatus";
 import { formatConsoleDateTime } from "./consoleDate";
-import type { DeploymentMode } from "./deploymentMode";
 import { checkCountReason, countBody, countedMessage, countRefusal, parseCountSubmission, typedBack, type TreasuryAsset } from "./treasuryCount";
 
 // The page opens it with an asset its countOffer offered; the dialog keeps what it was opened with.
-const props = defineProps<{ networkId: string; mode: DeploymentMode }>();
+const props = defineProps<{ networkId: string }>();
 // counted: the Count landed; changed: it was refused, and the figures behind it may have moved.
 const emit = defineEmits<{ (e: "counted"): void; (e: "changed"): void }>();
 
@@ -74,7 +73,7 @@ const failure = ref("");
 const starting = computed(() => shown.value?.gap_state === "none");
 
 const check = computed(() => shown.value
-  ? parseCountSubmission(countBody(props.networkId, shown.value, reason.value, typed.value), props.mode)
+  ? parseCountSubmission(countBody(props.networkId, shown.value, reason.value, typed.value))
   : { ok: false as const, error: "" });
 const reasonError = computed(() => {
   if (reason.value.trim() === "") return "";

@@ -122,13 +122,13 @@ test("with no gap, an asset waiting for its first Count is offered a start, and 
   assert.equal(countOffer(holder, waiting({ gap: "0.5", gap_state: "countable" })), "count");
 });
 
-test("a start is a Count of 0: a reason is required and nothing is typed back, on mainnet too", () => {
+test("a start is a Count of 0: a reason is required and nothing is typed back", () => {
   const start = { ...valid, expected_gap: "0" };
-  for (const mode of ["testnet", "mainnet"] as const) assert.deepEqual(parseCountSubmission(start, mode), { ok: true, value: start }, mode);
-  assert.equal(parseCountSubmission({ ...start, reason: " " }, "mainnet").ok, false);
+  assert.deepEqual(parseCountSubmission(start), { ok: true, value: start });
+  assert.equal(parseCountSubmission({ ...start, reason: " " }).ok, false);
   // The backend's own spelling only.
-  for (const zero of ["0.0", "00", "-0", "+0"]) assert.equal(parseCountSubmission({ ...start, expected_gap: zero }, "testnet").ok, false, zero);
-  assert.deepEqual(parseCountSubmission(countBody(NETWORK, waiting(), "Start counting", ""), "mainnet"), { ok: true, value: { ...start, reason: "Start counting" } });
+  for (const zero of ["0.0", "00", "-0", "+0"]) assert.equal(parseCountSubmission({ ...start, expected_gap: zero, typed_amount: zero }).ok, false, zero);
+  assert.deepEqual(parseCountSubmission(countBody(NETWORK, waiting(), "Start counting", "")), { ok: true, value: { ...start, reason: "Start counting" } });
 });
 
 test("a reason follows the backend's rule: 1 to 200 readable characters on one line", () => {
@@ -159,21 +159,22 @@ test("typing the amount back must give the gap itself", () => {
   assert.equal(typedBack("1000", "1,000"), false);
 });
 
-test("a submission is checked at the boundary, and on mainnet only with the amount typed back", () => {
-  assert.deepEqual(parseCountSubmission(valid, "testnet"), { ok: true, value: valid });
-  assert.deepEqual(parseCountSubmission({ ...valid, reason: "  Faucet top-up ", typed_amount: "junk", extra: 1 }, "testnet"), { ok: true, value: valid });
-  assert.deepEqual(parseCountSubmission(valid, "mainnet"), { ok: false, error: "Type the amount exactly as shown to count it" });
-  assert.equal(parseCountSubmission({ ...valid, typed_amount: "0.00136474" }, "mainnet").ok, false);
-  assert.deepEqual(parseCountSubmission({ ...valid, typed_amount: "0.00136473" }, "mainnet"), { ok: true, value: valid });
+test("a submission is checked at the boundary, and only with the amount typed back", () => {
+  const typed = { ...valid, typed_amount: "0.00136473" };
+  assert.deepEqual(parseCountSubmission(typed), { ok: true, value: valid });
+  assert.deepEqual(parseCountSubmission({ ...valid, reason: "  Faucet top-up ", typed_amount: " 0.001364730 ", extra: 1 }), { ok: true, value: valid });
+  for (const wrong of [undefined, "", "junk", "0.00136474", "0.0013647"]) {
+    assert.deepEqual(parseCountSubmission({ ...valid, typed_amount: wrong }), { ok: false, error: "Type the amount exactly as shown to count it" }, String(wrong));
+  }
 
-  const refused = (body: unknown) => parseCountSubmission(body, "testnet");
+  const refused = (body: unknown) => parseCountSubmission(body);
   for (const [field, value] of [
     ["network_id", "tron' OR 1=1"], ["chain_asset_id", undefined],
     ["position", -1], ["position", 1.5], ["position", "120"], ["position", 2 ** 53], ["position", null],
     ["expected_gap", "0.0"], ["expected_gap", "-1"], ["expected_gap", "1e3"], ["expected_gap", 1], ["expected_gap", ""],
     ["reason", ""], ["reason", "a\nb"],
   ] as const) {
-    assert.equal(refused({ ...valid, [field]: value }).ok, false, `${field} = ${String(value)}`);
+    assert.equal(refused({ ...typed, [field]: value }).ok, false, `${field} = ${String(value)}`);
   }
   for (const body of [null, undefined, "text", []]) assert.equal(refused(body).ok, false, String(body));
 });
@@ -188,8 +189,9 @@ test("the dialog posts the reading it showed, and what was typed", () => {
   assert.deepEqual(countBody(NETWORK, asset(), "Faucet top-up", "0.00136473"), {
     network_id: NETWORK, chain_asset_id: ASSET, position: 120, expected_gap: "0.00136473", reason: "Faucet top-up", typed_amount: "0.00136473",
   });
-  assert.equal(parseCountSubmission(countBody(NETWORK, asset(), "Faucet top-up", ""), "testnet").ok, true);
-  assert.equal(parseCountSubmission(countBody(NETWORK, asset({ custody: null }), "Faucet top-up", ""), "testnet").ok, false);
+  assert.equal(parseCountSubmission(countBody(NETWORK, asset(), "Faucet top-up", "0.00136473")).ok, true);
+  assert.equal(parseCountSubmission(countBody(NETWORK, asset(), "Faucet top-up", "")).ok, false, "a Count with nothing typed back");
+  assert.equal(parseCountSubmission(countBody(NETWORK, asset({ custody: null }), "Faucet top-up", "0.00136473")).ok, false);
 });
 
 test("every refusal reads in plain words", () => {
@@ -292,18 +294,19 @@ test("the network page offers the Count and the start only through countOffer, a
   assert.equal(page.match(/counter\?\.open\(/g)?.length, 1);
   assert.match(page, /<button v-else-if="line\.count\?\.offer" type="button" class="s-btn" @click="counter\?\.open\(line\.count\.asset\)">\{\{ line\.count\.offer === 'start' \? 'Start counting…' : 'Count…' \}\}<\/button>/);
   assert.equal(page.match(/<TreasuryCount /g)?.length, 1);
-  assert.match(page, /<TreasuryCount ref="counter" :network-id="id" :mode="mode"/);
-  assert.match(page, /const mode = computed\(\(\) => resolveDeploymentMode\(modeMeta\.value\)\)/);
+  assert.match(page, /<TreasuryCount ref="counter" :network-id="id" @counted=/);
   // Payable as the backend read it: the hero's Ready for one asset, each asset's in Details.
   assert.match(lines, /ready: holding\(asset\.payable, asset\.symbol\),/);
   assert.match(lines, /helper: stakedText\(asset\)\?\.text \?\? "",/);
   assert.match(page, /\.\.\.\(stakedText\(asset\) \? \[\{ text: stakedText\(asset\)!\.text, warn: false \}\] : \[\]\)/);
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
   assert.match(dialog, /fetch\("\/admin\/api\/treasury\/counts"/);
-  assert.match(dialog, /parseCountSubmission\(countBody\(props\.networkId, shown\.value, reason\.value, typed\.value\), props\.mode\)/);
+  assert.match(dialog, /parseCountSubmission\(countBody\(props\.networkId, shown\.value, reason\.value, typed\.value\)\)/);
   assert.match(dialog, /async function open\(asset: TreasuryAsset\) \{\s*shown\.value = JSON\.parse\(JSON\.stringify\(asset\)\) as TreasuryAsset;/);
   assert.match(dialog, /const starting = computed\(\(\) => shown\.value\?\.gap_state === "none"\)/);
-  assert.match(dialog, /v-if="mode === 'mainnet' && !starting"/);
+  // A Count asks for the amount typed back on every network; a start credits nothing, so it asks for none.
+  assert.match(dialog, /<template v-if="!starting">\s*<label :for="`\$\{uid\}-typed`">Type \{\{ shown\.gap \}\} to confirm<\/label>/);
+  assert.doesNotMatch(dialog, /mainnet|\bmode\b/i);
   assert.match(dialog, /From now on, \{\{ shown\.symbol \}\} top-ups and outside spends count by themselves\./);
 });
 

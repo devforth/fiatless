@@ -71,6 +71,18 @@ test("the chat's markdown profile drops page styles, forms and links to other si
   }
 });
 
+test("the one query a chat link keeps is Receive's coin and network ids, which only choose what the page shows", () => {
+  const coin = "9b1c0de5-3f7a-4e2b-8c6d-1a2b3c4d5e6f", network = "6E0B6D56-AADA-4742-9834-E30FA25E13CE";
+  for (const url of [`/admin/receive?coin=${coin}`, `/admin/receive?network=${network}`, `/admin/receive?coin=${coin}&network=${network}`]) {
+    assert.match(url, CHAT_MARKUP.ALLOWED_URI_REGEXP, url);
+  }
+  for (const url of [`/admin/receive?coin=${coin}&values=e30`, `/admin/receive?values=e30&coin=${coin}`, `/admin/receive?coin=USDT`,
+    `/admin/receive?network=${network}&coin=${coin}`, `/admin/receive?coin=${coin}#x`, `/admin/receive/?coin=${coin}`,
+    `/admin/resource/admin_users/create?coin=${coin}`, `/admin/resource/withdrawals/create?network=${network}`, `//admin/receive?coin=${coin}`]) {
+    assert.doesNotMatch(url, CHAT_MARKUP.ALLOWED_URI_REGEXP, url);
+  }
+});
+
 test("the profile is set on the DOMPurify the chat sanitizes with, before the chat can render", async () => {
   const gate = await readFile(new URL("./AssistantGate.vue", import.meta.url), "utf8");
   assert.match(gate, /defineAsyncComponent\(async \(\) => \{\s*const \[\{ default: purify \}, surface\] = await Promise\.all\(\[\s*import\("dompurify"\),\s*import\("@@\/plugins\/AdminForthAgentPlugin\/ChatSurface\.vue"\),\s*\]\);\s*purify\.setConfig\(CHAT_MARKUP\);\s*return surface;/);

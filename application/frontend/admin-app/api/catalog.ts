@@ -20,7 +20,7 @@ export const DEPLOYMENTS_SQL = `
     FROM public.chain_asset_deployments AS deployment
     JOIN public.blockchains AS network ON network.id = deployment.blockchain_id
     JOIN public.chains AS family ON family.id = network.chain_id
-   WHERE (network.network IS NOT DISTINCT FROM 'MAINNET') = $1
+   WHERE (network.network = 'EVM' OR (network.network IS NOT DISTINCT FROM 'MAINNET') = $1)
    ORDER BY network.name, deployment.chain_asset_id
 `;
 
@@ -50,6 +50,7 @@ export const RATE_SOURCES_SQL = `
 `;
 
 // The console's catalog of this mode's networks ($1: mainnet): names, family codes and the active confirmation rule.
+// A console-added EVM network ('EVM') is always this mode's, here and in the two asset reads.
 export const CATALOG_NETWORKS_SQL = `
   SELECT network.id, network.name, network.network, family.code AS chain_code, network.explorer_url,
          head.policy_version AS rule_version, policy.mode AS rule_mode, policy.required_confirmation_count,
@@ -59,7 +60,7 @@ export const CATALOG_NETWORKS_SQL = `
     LEFT JOIN public.confirmation_policy_heads AS head ON head.blockchain_id = network.id
     LEFT JOIN public.confirmation_policies AS policy
       ON policy.id = head.policy_id AND policy.version = head.policy_version AND policy.blockchain_id = network.id
-   WHERE (network.network IS NOT DISTINCT FROM 'MAINNET') = $1
+   WHERE (network.network = 'EVM' OR (network.network IS NOT DISTINCT FROM 'MAINNET') = $1)
    ORDER BY network.name, network.id
 `;
 
@@ -71,7 +72,7 @@ export const CATALOG_ASSETS_SQL = `
     FROM public.chain_asset_deployments AS deployment
     JOIN public.coins AS coin ON coin.id = deployment.coin_id
     JOIN public.blockchains AS network ON network.id = deployment.blockchain_id
-   WHERE (network.network IS NOT DISTINCT FROM 'MAINNET') = $1
+   WHERE (network.network = 'EVM' OR (network.network IS NOT DISTINCT FROM 'MAINNET') = $1)
      AND ($2::uuid IS NULL OR deployment.blockchain_id = $2::uuid)
    ORDER BY network.name, coin.symbol, deployment.chain_asset_id
 `;

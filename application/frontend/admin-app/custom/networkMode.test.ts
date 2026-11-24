@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  DYNAMIC_EVM_NETWORK,
   MAINNET_NETWORK,
   NETWORK_MODE_ENUM,
   NETWORK_MODE_FIELD,
   NO_BLOCKCHAIN,
+  inDeploymentMode,
   inModeBlockchainIds,
   isMainnetNetwork,
   modeBlockchainFilterValue,
@@ -72,6 +75,37 @@ test("an unfamiliar network reads as a testnet, never as mainnet", () => {
   assert.ok(!isMainnetNetwork("mainnet"));
   assert.ok(!isMainnetNetwork(" MAINNET"));
   assert.ok(isMainnetNetwork(MAINNET_NETWORK));
+});
+
+test("a console-added EVM network is the deployment's own in either mode", () => {
+  const added = { id: "evm-80002", network: DYNAMIC_EVM_NETWORK };
+  assert.deepEqual(inModeBlockchainIds("mainnet", [...CATALOG, added]), [...inModeBlockchainIds("mainnet", CATALOG), added.id]);
+  assert.deepEqual(inModeBlockchainIds("testnet", [...CATALOG, added]), [...inModeBlockchainIds("testnet", CATALOG), added.id]);
+  assert.deepEqual(modeBlockchainFilterValue("mainnet", [added]), [added.id]);
+  for (const mainnet of [true, false]) assert.equal(inDeploymentMode("EVM", mainnet), true);
+  // Exactly that spelling: any other name stays a testnet's.
+  for (const other of ["evm", " EVM", "EVM ", "Evm", null]) assert.equal(inDeploymentMode(other, true), false, String(other));
+});
+
+// Every read that keeps one mode's networks, SQL or not, keeps console-added EVM networks too.
+test("every mode fence in the console keeps console-added EVM networks", () => {
+  const root = new URL("../", import.meta.url);
+  const files = [
+    ...readdirSync(root).filter((name) => name.endsWith(".ts")),
+    ...["api", "custom", "resources"].flatMap((dir) => readdirSync(new URL(dir, root)).map((name) => `${dir}/${name}`)),
+  ].filter((name) => /\.(ts|vue)$/.test(name) && !/\.(test|e2e)\.ts$/.test(name));
+  let fences = 0;
+  for (const file of files) {
+    const text = readFileSync(new URL(file, root), "utf8");
+    for (const match of text.matchAll(/\(([a-z_.]*network) (?:=|IS NOT DISTINCT FROM) 'MAINNET'\)/g)) {
+      fences += 1;
+      assert.ok(text.slice(0, match.index).endsWith(`${match[1]} = 'EVM' OR `), `${file}: ${match[0]} without its 'EVM' arm`);
+    }
+    if (file !== "custom/networkMode.ts" && file !== "custom/chainHue.ts") {
+      assert.doesNotMatch(text, /["']MAINNET["']\s*[!=]==|[!=]==\s*["']MAINNET["']/, `${file} decides a network's mode without inDeploymentMode`);
+    }
+  }
+  assert.ok(fences >= 5, `premise: found ${fences} SQL fences`);
 });
 
 test("an empty answer is an answer, and a mode that is not a mode yields one", () => {

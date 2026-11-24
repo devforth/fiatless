@@ -1,7 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
-import type { DeploymentMode } from "../custom/deploymentMode.js";
 import { actorColumn } from "../permissions.js";
 
 // public.deposit_gaps: a customer address read on chain against the ledger. Read only; the credit is an audited door.
@@ -10,7 +9,7 @@ const showOnly = { show: true, list: false, filter: false };
 const amount = (name: string, label: string, list = true) =>
   ({ name, label, type: AdminForthDataTypes.STRING, showIn: { show: true, list, filter: false } });
 
-export default (mode: DeploymentMode): AdminForthResourceInput => ({
+export default {
   dataSource: "maindb",
   table: "deposit_gaps",
   resourceId: "deposit_gaps",
@@ -19,7 +18,7 @@ export default (mode: DeploymentMode): AdminForthResourceInput => ({
   options: {
     allowedActions: { create: false, edit: false, delete: false },
     defaultSort: { columnName: "detected_at", direction: "desc" },
-    pageInjections: { show: { bottom: [{ file: "@@/CreditDepositGap.vue", meta: { mode } }] } },
+    pageInjections: { show: { bottom: [{ file: "@@/CreditDepositGap.vue" }] } },
     showFieldGroups: [
       { groupName: "Gap", columns: ["kind", "status", "customer", "blockchain_id", "symbol", "delta"] },
       { groupName: "Read on chain", columns: ["chain_balance", "ledger_balance", "position", "block_hash", "last_seen_at"] },
@@ -80,4 +79,4 @@ export default (mode: DeploymentMode): AdminForthResourceInput => ({
     { name: "posting_id", label: "Posting", type: AdminForthDataTypes.STRING, showIn: showOnly },
     { name: "audit_event_id", label: "Audit event", type: AdminForthDataTypes.STRING, showIn: showOnly },
   ],
-});
+} as AdminForthResourceInput;

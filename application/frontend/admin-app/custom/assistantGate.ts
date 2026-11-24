@@ -7,13 +7,15 @@ export const mayAsk = (adminUser: unknown) => can(adminUser, ASSISTANT_DOOR);
 
 type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
+const ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+
 // DOMPurify's default profile, which the chat's markdown goes through, keeps <style>, forms, inline styles and other sites.
 export const CHAT_MARKUP = {
   FORBID_TAGS: ["style", "form", "input", "textarea", "select", "iframe", "object", "embed", "dialog"],
   FORBID_ATTR: ["style", "action", "formaction"],
   // Console paths without a query, and in-page anchors; a browser reads "/\host" as "//host",
-  // and a query can prefill a create form (?values=).
-  ALLOWED_URI_REGEXP: /^(?:\/(?![/\\])[^?]*$|#)/,
+  // and a query can prefill a create form (?values=). Receive's coin and network ids only choose what it shows.
+  ALLOWED_URI_REGEXP: new RegExp(`^(?:\\/(?![/\\\\])[^?]*$|#|\\/admin\\/receive\\?(?:coin=${ID}(?:&network=${ID})?|network=${ID})$)`),
 };
 
 // The vendor's words, by their translation keys: the console calls it the assistant, and it only reads.

@@ -112,7 +112,7 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { networkTitle } from "./chainHue";
 import { consoleCatalog } from "./catalogData";
-import { isMainnetNetwork } from "./networkMode";
+import { inDeploymentMode } from "./networkMode";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, type ChainRow, type ConfirmationRule } from "./chainStatus";
 import { confirmationsText, networkMark } from "./networkPage";
@@ -150,7 +150,7 @@ const addButton = ref<HTMLButtonElement | null>(null);
 const addList = ref<HTMLElement | null>(null);
 const now = ref(Date.now());
 
-const inMode = (network: Network) => (isMainnetNetwork(network.network) ? "mainnet" : "testnet") === mode.value;
+const inMode = (network: Network) => inDeploymentMode(network.network, mode.value === "mainnet");
 const titleOf = (network: Network) => networkTitle(network.name, network.network);
 const byTitle = (a: Network, b: Network) => titleOf(a).localeCompare(titleOf(b), "en", { sensitivity: "base" });
 const here = computed(() => networks.value.filter(inMode).sort(byTitle));

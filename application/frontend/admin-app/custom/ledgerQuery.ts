@@ -5,6 +5,7 @@ import { confirmationMark, listStatus } from "./confirmationProgress.js";
 import { formatConsoleUtc } from "./consoleDate.js";
 import { formatAssetAmount, isNonZeroExactDecimal, isPositiveExactDecimal } from "./exactDecimal.js";
 import { agoText } from "./homeBalances.js";
+import { inDeploymentMode } from "./networkMode.js";
 import { dayStart, literal, type Filter } from "./payoutList.js";
 
 export type LedgerKind = "payments" | "transactions";
@@ -136,7 +137,7 @@ export function networkOptions(items: unknown, mainnet: boolean): { id: string; 
   const options: { id: string; label: string; chain: string }[] = [];
   for (const item of Array.isArray(items) ? items : []) {
     const parts = typeof item?.label === "string" ? /^(.*) \(([^()]*)\)$/.exec(item.label) : null;
-    if (!parts || typeof item.value !== "string" || (parts[2].toUpperCase() === "MAINNET") !== mainnet) continue;
+    if (!parts || typeof item.value !== "string" || !inDeploymentMode(parts[2].toUpperCase(), mainnet)) continue;
     options.push({ id: item.value, label: networkTitle(parts[1], parts[2]), chain: parts[1] });
   }
   return options.sort((a, b) => a.label.localeCompare(b.label));

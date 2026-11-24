@@ -10,7 +10,7 @@
       <label :for="`${uid}-hash`" class="credit-label">Transaction, optional</label>
       <input :id="`${uid}-hash`" v-model="txHash" class="s-field" type="text" autocomplete="off" spellcheck="false" />
     </div>
-    <div v-if="mode === 'mainnet'">
+    <div>
       <label :for="`${uid}-typed`" class="credit-label">Type {{ delta }} to confirm</label>
       <input :id="`${uid}-typed`" v-model="typed" class="s-field" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"
         :aria-invalid="typedWrong" />
@@ -22,13 +22,11 @@
 import { computed, ref, useId, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
 import CaseDialog from "./CaseDialog.vue";
-import { resolveDeploymentMode } from "./deploymentMode";
 import { depositGapCreditRefusal, offersDepositGapCredit, parseDepositGapCredit } from "./depositGapCredit";
 import { typedBack } from "./treasuryCount";
 
 const props = defineProps<{
   record?: Record<string, unknown> | null;
-  meta?: { mode?: unknown } | null;
   bare?: boolean;
   facts?: { k: string; v: string }[];
 }>();
@@ -37,7 +35,6 @@ const emit = defineEmits<{ (e: "done"): void }>();
 
 const core = useCoreStore();
 const uid = useId();
-const mode = computed(() => resolveDeploymentMode(props.meta));
 const offered = computed(() => offersDepositGapCredit(core.adminUser, props.record));
 const delta = computed(() => String(props.record?.delta ?? ""));
 const symbol = computed(() => String(props.record?.symbol ?? ""));
@@ -63,7 +60,7 @@ watch(open, (value) => {
 
 const body = (reason: string) => ({ expected_delta: delta.value, reason, tx_hash: txHash.value, typed_amount: typed.value });
 // The reason is the dialog's to check; the rest is this door's own rule, the same one the route runs.
-const check = computed(() => parseDepositGapCredit(id.value, body("reason"), mode.value));
+const check = computed(() => parseDepositGapCredit(id.value, body("reason")));
 const typedWrong = computed(() => typed.value.trim() !== "" && !typedBack(typed.value, delta.value));
 
 function credited() {
@@ -72,7 +69,7 @@ function credited() {
 }
 
 async function send(reason: string): Promise<string | null> {
-  const parsed = parseDepositGapCredit(id.value, body(reason), mode.value);
+  const parsed = parseDepositGapCredit(id.value, body(reason));
   if (!parsed.ok) return parsed.error;
   try {
     const response = await fetch(`/admin/api/deposit-gaps/${encodeURIComponent(id.value)}/credit`, {
