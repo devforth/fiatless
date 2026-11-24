@@ -224,11 +224,7 @@ func TestEveryConsoleStatementPlansAsTheConsoleRole(t *testing.T) {
 		t.Fatalf("found %d console statements, want at least 100: %v", len(statements), counts)
 	}
 
-	stop, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start shared postgres: %v", err)
-	}
-	t.Cleanup(stop)
+	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
 		// Control: planning checks the grants, so a raw money table the console may not read is refused.
