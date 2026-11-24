@@ -228,40 +228,36 @@ spending no attempt.
    block readably, the chain moves on and nothing else is needed.
 2. Every node renders it the same: this release cannot read a transaction the
    cluster executed. Report it, and prove from the node's own parse that it
-   moves nothing of this deployment's:
+   moves nothing of this deployment's, in the api's environment
+   (`blockchain_id` is the checkpoint's):
+
+   ```sh
+   fiatless solana-unreadable-check -chain <blockchain_id> -tx <signature> -block <block hash>
+   ```
+
+   It asks the configured node for the transaction (`getTransaction` in
+   `jsonParsed`) and for its finalized block, and compares every account key
+   (lookup-table ones included), every token balance's `owner` (a token
+   deposit credits the owner, which is not one of the keys) and any address
+   anywhere in the answer with the addresses the scanner tracks on that
+   network. It prints each address with where it was found, and writes nothing.
+3. It refuses, and nothing may be passed, when:
+   - a tracked address appears: the transaction moves this deployment's money,
+     so it must be read, not skipped. Wait for a release that reads it;
+   - an account key or a token balance's owner is no address it can compare,
+     or the node holds the transaction in another block than the one named.
+4. No tracked address: record its output and the node's two answers in the
+   incident:
 
    ```sh
    curl -s <SOLANA_NODE_URL> -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getTransaction","params":["<signature>",{"encoding":"jsonParsed","commitment":"finalized","maxSupportedTransactionVersion":1}]}'
    curl -s <SOLANA_NODE_URL> -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getBlock","params":[<slot>,{"commitment":"finalized","transactionDetails":"signatures","maxSupportedTransactionVersion":1,"rewards":false}]}'
    ```
 
-   The first lists every account the transaction names in
-   `transaction.message.accountKeys` (lookup-table ones carry
-   `"source":"lookupTable"`), the lamports each held before and after in
-   `meta.preBalances` and `meta.postBalances`, and each token account's mint,
-   owner and amount in `meta.preTokenBalances` and `meta.postTokenBalances`.
-   The second gives the block's `blockhash`, which must be the one named, with
-   the signature at the index named.
-3. List every account key and every token balance's `owner`: a token deposit
-   credits the owner, which is not one of the keys. Compare the list with the
-   addresses the scanner tracks on that network (`blockchain_id` is the
-   checkpoint's); both are base58, so compare them as text:
-
-   ```sql
-   SELECT wallet.address FROM wallets AS wallet
-     JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
-    WHERE meta.blockchain_id = '<blockchain_id>'
-   UNION SELECT main_wallet FROM wallet_meta WHERE blockchain_id = '<blockchain_id>'
-   UNION SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = '<blockchain_id>';
-   ```
-
-   Any match stops here: the transaction moves this deployment's money, so it
-   must be read, not skipped. Wait for a release that reads it.
-4. No match: record both answers and the query's result in the incident, set
-   `SOLANA_CANONICAL_PASS_UNREADABLE=<signature>@<block hash>` (base58 as the
-   node prints them, or 0x-hex; comma-separate several) and recreate the api as
-   in step 1. A malformed entry leaves Solana out at startup, with the reason in
-   the log, while the other chains run.
+   Then set `SOLANA_CANONICAL_PASS_UNREADABLE=<signature>@<block hash>` (base58
+   as the node prints them, or 0x-hex; comma-separate several) and recreate the
+   api as in step 1. A malformed entry leaves Solana out at startup, with the
+   reason in the log, while the other chains run.
 
 The scanner and the history lane then skip that transaction alone, only in that
 block and only while it stays unreadable: the block's other transactions are

@@ -222,11 +222,11 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 		},
 		// Its rule sits in the terminal's runner, its only way in.
 		"reanchor": func(operator, reason string) error {
-			return Run(ctx, db, nil, io.Discard, []string{"reanchor", "-chain", id.String(), "-anchor", "1",
+			return Run(ctx, db, Dependencies{}, io.Discard, []string{"reanchor", "-chain", id.String(), "-anchor", "1",
 				"-archive", "https://archive.invalid", "-operator", operator, "-reason", reason})
 		},
 		"evm-untraceable-pass": func(operator, reason string) error {
-			return Run(ctx, db, nil, io.Discard, []string{"evm-untraceable-pass", "-chain", id.String(),
+			return Run(ctx, db, Dependencies{}, io.Discard, []string{"evm-untraceable-pass", "-chain", id.String(),
 				"-tx", "0x" + strings.Repeat("ab", 32), "-archive", "https://archive.invalid", "-operator", operator,
 				"-reason", reason})
 		},

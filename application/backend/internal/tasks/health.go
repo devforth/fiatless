@@ -8,7 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -19,16 +18,8 @@ import (
 
 const maxTaskHealthError = 2000
 
-// Package-level: gocron calls runTask with none of our dependencies. Nil disables heartbeats.
-var healthDB atomic.Pointer[gorm.DB]
-
 // Attribution only: the row is keyed by task name and shared across replicas.
 var runnerID = defaultRunnerID()
-
-// Call once during composition, before StartTasks.
-func UseHeartbeats(db *gorm.DB) {
-	healthDB.Store(db)
-}
 
 // Recurring lanes only: one-shot per-wallet backfills would leave a permanent row per wallet.
 func recordsHealth(task Task) bool {
@@ -43,9 +34,8 @@ func defaultRunnerID() string {
 	return host + "/" + strconv.Itoa(os.Getpid())
 }
 
-// Errors are logged, never propagated: a heartbeat failure must not stop the lane.
-func recordTaskStarted(ctx context.Context, task Task) {
-	db := healthDB.Load()
+// Errors are logged, never propagated: a heartbeat failure must not stop the lane. A nil db records none.
+func recordTaskStarted(ctx context.Context, db *gorm.DB, task Task) {
 	if db == nil || !recordsHealth(task) {
 		return
 	}
@@ -81,8 +71,7 @@ func recordTaskStarted(ctx context.Context, task Task) {
 
 // Two successes in a row clear the failure streak; one would let an alternating lane never page.
 // Limit: a lane failing one cycle in three is not caught.
-func recordTaskFinished(ctx context.Context, task Task, taskErr error) {
-	db := healthDB.Load()
+func recordTaskFinished(ctx context.Context, db *gorm.DB, task Task, taskErr error) {
 	if db == nil || !recordsHealth(task) {
 		return
 	}

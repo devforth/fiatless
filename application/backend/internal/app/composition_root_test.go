@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/config"
 	"fiatless/internal/testutil"
@@ -169,6 +170,18 @@ func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
 		if len(jobs) == 0 {
 			t.Fatal("StartTasks registered no jobs, so the case above is not being " +
 				"compared against a deployment that would otherwise schedule work")
+		}
+		// The runner was handed the database: each recurring lane's first run records its heartbeat there.
+		var heartbeats int64
+		for deadline := time.Now().Add(30 * time.Second); heartbeats == 0 && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond)
+			if err := application.Repositories.DB.Raw(`SELECT count(*) FROM task_health`).
+				Scan(&heartbeats).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if heartbeats == 0 {
+			t.Fatal("no lane recorded a heartbeat: the task runner has no database")
 		}
 	})
 }

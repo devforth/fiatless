@@ -125,7 +125,7 @@ func TestALegParkedOnARefusedExpiryProofExpiresOnceTheGuardAgrees(t *testing.T) 
 			testutil.SetCheckpoint(t, p.db, p.blockchainID, p.stream, `last_error = 'read_head_failed'`)
 			runLaneTask(t, p.lane, "expiry")
 			requireParkedOnTheProof(t, p)
-			requireSweepRefusal(t, expireParkedLeg(p), "55000", "the scanner has not passed")
+			requireSweepRefusal(t, expireParkedLeg(p), "55000", expiryPassedConstraint)
 
 			testutil.SetCheckpoint(t, p.db, p.blockchainID, p.stream, testutil.HealthyCheckpoint)
 			if err := runExpiryAsRuntime(t, p); err != nil {

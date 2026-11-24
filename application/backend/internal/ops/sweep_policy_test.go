@@ -322,15 +322,11 @@ func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
 	nativeID := nativeAssetID(t, db, blockchainID)
-	rules := SweepPolicyRules
-	SweepPolicyRules = evmsweep.ValidateEnteredPolicy
-	t.Cleanup(func() { SweepPolicyRules = rules })
-
 	var out strings.Builder
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		terminal := func(args ...string) error {
 			out.Reset()
-			return Run(context.Background(), runtime, nil, &out,
+			return Run(context.Background(), runtime, Dependencies{SweepPolicyRules: evmsweep.ValidateEnteredPolicy}, &out,
 				append(args, "-operator", "treasury@example.com", "-reason", "pilot consolidation"))
 		}
 		if err := terminal("set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1"); !errors.Is(
@@ -393,9 +389,6 @@ func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
 	nativeID := nativeAssetID(t, db, blockchainID)
-	rules := SweepPolicyRules
-	SweepPolicyRules = evmsweep.ValidateEnteredPolicy
-	t.Cleanup(func() { SweepPolicyRules = rules })
 	setPolicy(t, db, nativeID, "10")
 	audits := func() int64 {
 		var count int64
@@ -407,7 +400,8 @@ func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 	}
 	before := audits()
 	terminal := func(args ...string) error {
-		return Run(context.Background(), db, nil, &strings.Builder{}, args)
+		return Run(context.Background(), db, Dependencies{SweepPolicyRules: evmsweep.ValidateEnteredPolicy},
+			&strings.Builder{}, args)
 	}
 	// Characters, not bytes: 201 Cyrillic letters are too long, 200 are not. Invalid UTF-8 is named.
 	for name, reason := range map[string]string{

@@ -41,7 +41,7 @@ func readFunctionDefinitions(t *testing.T, tx *gorm.DB) map[string]string {
 }
 
 // prove-reversible cannot see this: its up-one re-applies the version before the dump. Its rollback must leave both
-// functions as the catalog held them: the head's own text with exactly the two margins taken back.
+// functions as the catalog held them: the version's own text with exactly the two margins taken back.
 func TestTheSolanaRewindMarginRollbackRestoresBothFunctionsVerbatim(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	up := migrationBySlug(t, solanaRewindMarginSlug, "up")
@@ -50,17 +50,21 @@ func TestTheSolanaRewindMarginRollbackRestoresBothFunctionsVerbatim(t *testing.T
 		t.Fatal(err)
 	}
 	db := testutil.NewPostgresDB(t)
-	want := map[string]string{}
-	for signature, text := range readFunctionDefinitions(t, db) {
-		before, added := solanaRewindMargins[signature][0], solanaRewindMargins[signature][1]
-		if strings.Count(text, added) != 1 || strings.Contains(text, before) {
-			t.Fatalf("the head's %s does not hold the margin once:\n%s", signature, text)
-		}
-		want[signature] = strings.Replace(text, added, before, 1)
-	}
 	rolledBack := errors.New("rolled back")
 	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, version)).Error; err != nil {
+		// A later version may rewrite these functions too: compare with the text this version left.
+		if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, version+1)).Error; err != nil {
+			return err
+		}
+		want := map[string]string{}
+		for signature, text := range readFunctionDefinitions(t, tx) {
+			before, added := solanaRewindMargins[signature][0], solanaRewindMargins[signature][1]
+			if strings.Count(text, added) != 1 || strings.Contains(text, before) {
+				t.Fatalf("version %d's %s does not hold the margin once:\n%s", version, signature, text)
+			}
+			want[signature] = strings.Replace(text, added, before, 1)
+		}
+		if err := tx.Exec(migrationBody(t, migrationBySlug(t, solanaRewindMarginSlug, "down"))).Error; err != nil {
 			return err
 		}
 		for signature, text := range readFunctionDefinitions(t, tx) {

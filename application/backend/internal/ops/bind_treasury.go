@@ -20,9 +20,6 @@ import (
 type TreasuryDeriver func(ctx context.Context, blockchainID uuid.UUID) (
 	binding provisioning.SignerBinding, settings string, err error)
 
-// Set by main, as SweepPolicyRules is: the chains that derive it import packages whose tests import ops.
-var Treasuries TreasuryDeriver
-
 var ErrTreasuryNotDerived = errors.New("the address is not the treasury this environment's seed derives")
 
 type BindTreasuryRequest struct {
@@ -143,7 +140,9 @@ func alreadyBound(
 		network, blockchainID, stored.MainAddress, stored.MainDerivationPath, stored.SignerProfile)
 }
 
-func runBindTreasury(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+func runBindTreasury(
+	ctx context.Context, db *gorm.DB, treasuries TreasuryDeriver, output io.Writer, args []string,
+) error {
 	set := flag.NewFlagSet("bind-treasury", flag.ContinueOnError)
 	set.SetOutput(output)
 	chain := set.String("chain", "", "blockchain id")
@@ -163,7 +162,7 @@ func runBindTreasury(ctx context.Context, db *gorm.DB, output io.Writer, args []
 	}
 	bound, err := BindTreasury(ctx, db, BindTreasuryRequest{
 		BlockchainID: blockchainID, Address: *address, Operator: who, Reason: *reason,
-	}, Treasuries)
+	}, treasuries)
 	if err != nil {
 		return err
 	}

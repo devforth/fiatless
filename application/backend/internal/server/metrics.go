@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/applog"
+	"fiatless/internal/buildinfo"
 	"fiatless/internal/outbound"
 	"fiatless/internal/routes"
 	"fiatless/internal/sqlfrag"
@@ -84,6 +85,7 @@ type metricsCollector struct {
 	now      func() time.Time
 
 	unswept unsweptReads
+	kept    keptTotalsReads
 }
 
 func newMetricsCollector(db *gorm.DB, scheduler gocron.Scheduler, ready readinessCheck) *metricsCollector {
@@ -280,9 +282,14 @@ var metricsStateQueries = []stateCountQuery{
 }
 
 func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error) {
+	release, revision := buildinfo.Get()
 	samples := []metricsSample{{
 		name: "fiatless_up", kind: "gauge", value: 1,
 		help: "Always 1 when the API can read its own operational state.",
+	}, {
+		name: "fiatless_build_info", kind: "gauge", value: 1,
+		labels: map[string]string{"version": release, "commit": revision},
+		help:   "Always 1; its labels name the release and the commit this replica runs.",
 	}}
 
 	for _, query := range metricsStateQueries {
@@ -359,6 +366,7 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		return nil, err
 	}
 	samples = append(samples, money...)
+	samples = append(samples, c.keptTotalsDrift()...)
 
 	if c.ready != nil {
 		ready := 0.0

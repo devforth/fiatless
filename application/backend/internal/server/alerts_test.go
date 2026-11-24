@@ -46,6 +46,8 @@ var requiredAlertDomains = map[string]string{
 	"unrequested":      "fiatless_unrequested_arrivals_open",
 	"sweep fee funds":  "fiatless_sweeps_waiting_for_native_funds",
 	"recovery hold":    "fiatless_recovery_hold_open",
+	"kept totals":      "fiatless_kept_totals_drifted",
+	"kept totals age":  "fiatless_kept_totals_checked_seconds",
 }
 
 type alertRuleFile struct {
@@ -317,7 +319,10 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	scheduler := seedLaneHeartbeat(t, runtimeDB, "AlertFixtureLane")
 	ready := func(context.Context) readinessReport { return readinessReport{Status: readinessReady} }
 
-	rendered, err := newMetricsCollector(runtimeDB, scheduler, ready).render(context.Background())
+	collector := newMetricsCollector(runtimeDB, scheduler, ready)
+	// The drift series exist once a pass has read them.
+	collector.checkKeptTotals(context.Background())
+	rendered, err := collector.render(context.Background())
 	if err != nil {
 		t.Fatalf("render metrics: %v", err)
 	}

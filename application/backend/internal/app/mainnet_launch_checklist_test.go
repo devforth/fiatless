@@ -112,14 +112,12 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 
 	// Section 4.2: the checklist's own command, once per network, deriving from the api's environment.
 	cli := runtimeConnection(t, admin)
-	derive := ops.Treasuries
-	ops.Treasuries = chains.Treasuries(config.ModeMainnet)
-	t.Cleanup(func() { ops.Treasuries = derive })
 	for network, address := range treasuries(t, seeds) {
-		runChecklistCommand(t, cli, nil, doc.command(t, "4.", "bind-treasury", map[string]string{
-			"<blockchain_id>": network.String(), "<treasury_address>": address,
-			"<you>": "launch-checklist-test", "<why>": "mainnet pilot treasury",
-		}))
+		runChecklistCommand(t, cli, ops.Dependencies{Treasuries: chains.Treasuries(config.ModeMainnet)},
+			doc.command(t, "4.", "bind-treasury", map[string]string{
+				"<blockchain_id>": network.String(), "<treasury_address>": address,
+				"<you>": "launch-checklist-test", "<why>": "mainnet pilot treasury",
+			}))
 	}
 
 	// Section 4.3: the restart seeds each network at its approval and composes its three lanes.
@@ -136,15 +134,13 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	}
 
 	// Section 5: each line runs as the api does. Tron's reader stands in for a TRC-20 call the fake node lacks.
-	rules := ops.SweepPolicyRules
-	ops.SweepPolicyRules = evmsweep.ValidateEnteredPolicy
-	t.Cleanup(func() { ops.SweepPolicyRules = rules })
-	readers := func(ctx context.Context, network uuid.UUID) (tokenmeta.Describer, func(), error) {
-		if network == tronID {
-			return testutil.TokenContract{Decimals: 6}.Readers(ctx, network)
-		}
-		return chains.TokenReaders(config.ModeMainnet)(ctx, network)
-	}
+	readers := ops.Dependencies{SweepPolicyRules: evmsweep.ValidateEnteredPolicy,
+		TokenReaders: func(ctx context.Context, network uuid.UUID) (tokenmeta.Describer, func(), error) {
+			if network == tronID {
+				return testutil.TokenContract{Decimals: 6}.Readers(ctx, network)
+			}
+			return chains.TokenReaders(config.ModeMainnet)(ctx, network)
+		}}
 	admitted := regexp.MustCompile(`admitted asset ([0-9a-f-]{36})`)
 	var tokens []string
 	for _, row := range listing {
@@ -267,10 +263,10 @@ func (doc launchChecklist) command(t *testing.T, number, subcommand string, valu
 	return args
 }
 
-func runChecklistCommand(t *testing.T, db *gorm.DB, readers ops.TokenReaders, args []string) string {
+func runChecklistCommand(t *testing.T, db *gorm.DB, deps ops.Dependencies, args []string) string {
 	t.Helper()
 	var out strings.Builder
-	if err := ops.Run(context.Background(), db, readers, &out, args); err != nil {
+	if err := ops.Run(context.Background(), db, deps, &out, args); err != nil {
 		t.Fatalf("fiatless %s: %v\n%s", strings.Join(args, " "), err, out.String())
 	}
 	return out.String()

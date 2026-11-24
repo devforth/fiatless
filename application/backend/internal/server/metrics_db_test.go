@@ -292,7 +292,7 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 	scheduler := seedLaneHeartbeat(t, runtimeDB, metricsLaneTaskName)
 	// Optional lanes skip /readyz but not the alerts: the treasury custody readers are optional.
 	cycle := time.Minute
-	if err := tasks.Schedule(scheduler, tasks.Task{
+	if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 		Name: optionalLaneTaskName, Timeout: 10 * time.Second, CycleDelay: &cycle, Optional: true,
 		Do: func(context.Context) error { return nil },
 	}); err != nil {
@@ -344,6 +344,19 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 	if strings.HasSuffix(success, " -1") {
 		t.Fatalf("a lane that succeeded reports the never-succeeded sentinel: %q", success)
 	}
+
+	// The process's collector compares the kept totals beside its scrapes: a scrape past the cache shows the pass.
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		time.Sleep(500 * time.Millisecond)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if age, ok := gaugeValue(response.Body.String(), "fiatless_kept_totals_checked_seconds"); ok && age >= 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no kept totals pass finished beside the scrapes:\n%s", response.Body.String())
+		}
+	}
 }
 
 func metricLine(t *testing.T, rendered, prefix string) string {
@@ -360,9 +373,6 @@ func metricLine(t *testing.T, rendered, prefix string) string {
 func seedLaneHeartbeat(t *testing.T, runtimeDB *gorm.DB, name string) gocron.Scheduler {
 	t.Helper()
 
-	tasks.UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { tasks.UseHeartbeats(nil) })
-
 	scheduler, err := gocron.NewScheduler()
 	if err != nil {
 		t.Fatalf("create scheduler: %v", err)
@@ -370,7 +380,7 @@ func seedLaneHeartbeat(t *testing.T, runtimeDB *gorm.DB, name string) gocron.Sch
 	t.Cleanup(func() { _ = scheduler.Shutdown() })
 
 	cycle := time.Minute
-	if err := tasks.Schedule(scheduler, tasks.Task{
+	if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 		Name:       name,
 		Timeout:    10 * time.Second,
 		CycleDelay: &cycle,

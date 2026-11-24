@@ -333,6 +333,21 @@ Operator actions (each records an audit_events row):
                                     from FIATLESS_TRON_TRACE_NODE_URL
                                     or its _FILE
 
+  solana-unreadable-check
+               Check, before you pass it with SOLANA_CANONICAL_PASS_UNREADABLE,
+               that a transaction the Solana scanner cannot read
+               (solana_transaction_unreadable) names no address this
+               deployment tracks. It asks the network's configured node
+               (SOLANA_NODE_URL) for the transaction in jsonParsed and for its
+               finalized block, and compares every account key, every token
+               balance's owner and any address anywhere in the answer with the
+               tracked addresses. Refused, naming why, when one is tracked, when
+               an account or owner is no address, or when the block is not the
+               one named. Read-only: it records nothing.
+               -chain <uuid>        the checkpoint's blockchain id
+               -tx <signature>      the transaction the scanner names
+               -block <hash>        the block the scanner names
+
   reverse-gap-credit
                Reverse an operator's deposit gap credit that a decoder later
                recorded again, when the ledger counts exactly that credit more
@@ -436,7 +451,8 @@ Holding payout sends for a planned backup or a drill.
                -operator <name>     who is accountable
                -reason <text>       why the hold ends
 
-With no command, fiatless runs the server.
+With no command, fiatless runs the server. fiatless version prints the release
+and the commit this binary was built from, as fiatless_build_info does.
 
 Credentials come from API_AUTH_KEYS_JSON and nowhere else; changing or
 withdrawing one means editing that variable and recreating the api with the
@@ -447,10 +463,18 @@ front of it.
 // Opens a reader of a network's token contracts over its configured node; release closes the connection.
 type TokenReaders func(ctx context.Context, blockchainID uuid.UUID) (reader tokenmeta.Describer, release func(), err error)
 
+// What the commands need from packages that import ops, whose tests import ops in turn: main builds it.
+type Dependencies struct {
+	TokenReaders     TokenReaders
+	Treasuries       TreasuryDeriver
+	ReanchorNodes    ReanchorNodeOpener
+	SweepPolicyRules SweepPolicyValidator
+}
+
 // Returns flag.ErrHelp for a usage request, so main can exit 0.
-func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
+func Run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, args []string) error {
 	// Node and merchant text reaches the operator's terminal through both: escape what would drive it.
-	if err := run(ctx, db, readers, terminalSafeWriter{output}, args); err != nil {
+	if err := run(ctx, db, deps, terminalSafeWriter{output}, args); err != nil {
 		return terminalSafeError{err}
 	}
 	return nil
@@ -471,7 +495,7 @@ func (e terminalSafeError) Error() string { return terminalsafe.Escape(e.error.E
 
 func (e terminalSafeError) Unwrap() error { return e.error }
 
-func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
+func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, args []string) error {
 	if len(args) == 0 {
 		fmt.Fprint(output, Usage)
 		return flag.ErrHelp
@@ -505,7 +529,7 @@ func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 	case "resolve-payment-arrivals":
 		return runResolvePaymentArrivals(ctx, db, output, args[1:])
 	case "admit-asset":
-		return runAdmitAsset(ctx, db, readers, output, args[1:])
+		return runAdmitAsset(ctx, db, deps.TokenReaders, output, args[1:])
 	case "enable-asset":
 		return runEnableAsset(ctx, db, output, args[1:])
 	case "enable-asset-deposit":
@@ -513,9 +537,9 @@ func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 	case "enable-asset-withdraw":
 		return runEnableCapability(ctx, db, output, args[1:], "withdraw")
 	case "bind-treasury":
-		return runBindTreasury(ctx, db, output, args[1:])
+		return runBindTreasury(ctx, db, deps.Treasuries, output, args[1:])
 	case "set-sweep-policy":
-		return runSetSweepPolicy(ctx, db, output, args[1:])
+		return runSetSweepPolicy(ctx, db, deps.SweepPolicyRules, output, args[1:])
 	case "remove-sweep-policy":
 		return runRemoveSweepPolicy(ctx, db, output, args[1:])
 	case "approve-xrpl-issuer":
@@ -547,11 +571,13 @@ func run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 	case "release-payout-sends":
 		return runPayoutSendHold(ctx, db, output, args[1:], false)
 	case "reanchor":
-		return runReanchor(ctx, db, output, args[1:])
+		return runReanchor(ctx, db, deps.ReanchorNodes, output, args[1:])
 	case "evm-untraceable-pass":
-		return runPassUntraceable(ctx, db, output, args[1:])
+		return runPassUntraceable(ctx, db, deps.ReanchorNodes, output, args[1:])
 	case "tron-unreadable-check":
-		return runTronUnreadableCheck(ctx, db, readers, output, args[1:])
+		return runTronUnreadableCheck(ctx, db, deps.TokenReaders, output, args[1:])
+	case "solana-unreadable-check":
+		return runSolanaUnreadableCheck(ctx, db, deps.TokenReaders, output, args[1:])
 	case "reverse-gap-credit":
 		return runReverseGapCredit(ctx, db, output, args[1:])
 	default:
@@ -1253,7 +1279,9 @@ func runEnableCapability(ctx context.Context, db *gorm.DB, output io.Writer, arg
 	return nil
 }
 
-func runSetSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+func runSetSweepPolicy(
+	ctx context.Context, db *gorm.DB, rules SweepPolicyValidator, output io.Writer, args []string,
+) error {
 	set := flag.NewFlagSet("set-sweep-policy", flag.ContinueOnError)
 	set.SetOutput(output)
 	asset := set.String("asset", "", "chain asset id")
@@ -1275,7 +1303,7 @@ func runSetSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	policy, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: *minimum, RetainAmount: *retain,
 		Operator: who, Reason: *reason,
-	}, SweepPolicyRules)
+	}, rules)
 	if errors.Is(err, ErrAssetNotActive) {
 		return fmt.Errorf("%w — run enable-asset first", err)
 	}

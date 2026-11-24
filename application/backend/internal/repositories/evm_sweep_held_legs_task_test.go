@@ -129,8 +129,6 @@ func TestHeldDepositLegsFailNoBroadcastCycle(t *testing.T) {
 	}
 
 	logs := captureSweepLaneLog(t)
-	tasks.UseHeartbeats(f.db)
-	t.Cleanup(func() { tasks.UseHeartbeats(nil) })
 	var broadcast *tasks.Task
 	scheduled := f.sweeps.Tasks(evmsweep.SweepTaskConfig{
 		Owner: "drain-lane", LeaseDuration: 2 * time.Minute, PlanningPageSize: 100, PollInterval: time.Second,
@@ -149,7 +147,7 @@ func TestHeldDepositLegsFailNoBroadcastCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tasks.Schedule(scheduler, *broadcast); err != nil {
+	if err := tasks.Schedule(scheduler, f.db, *broadcast); err != nil {
 		t.Fatal(err)
 	}
 	claimed := func() int64 {

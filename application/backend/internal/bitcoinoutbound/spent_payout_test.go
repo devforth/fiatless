@@ -65,7 +65,7 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 		if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutNotQueued {
 			t.Fatalf("fail-payout = %v, want %s", err, ops.FailPayoutNotQueued)
 		}
-		if err := ops.Run(ctx, runtime, nil, &out, []string{"fail-spent-payout", "-withdrawal", f.withdrawalID.String(),
+		if err := ops.Run(ctx, runtime, ops.Dependencies{}, &out, []string{"fail-spent-payout", "-withdrawal", f.withdrawalID.String(),
 			"-spender-is-not-this-payout", "-operator", "operator@example.test",
 			"-reason", "the coin went to a transaction this payout never signed"}); err != nil {
 			t.Fatalf("fail-spent-payout: %v", err)

@@ -37,7 +37,7 @@ func cliAs(t *testing.T, db *gorm.DB, args ...string) (string, error) {
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = Run(context.Background(), runtime, nil, &out, args)
+		err = Run(context.Background(), runtime, Dependencies{}, &out, args)
 	})
 	return out.String(), err
 }

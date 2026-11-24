@@ -25,7 +25,7 @@ func usageCommands(t *testing.T) []string {
 func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 	for _, command := range usageCommands(t) {
 		var out strings.Builder
-		err := Run(context.Background(), nil, nil, &out, []string{command, "twice"})
+		err := Run(context.Background(), nil, Dependencies{}, &out, []string{command, "twice"})
 		if err == nil || !strings.Contains(err.Error(), command+` takes flags only, and "twice" follows them`) {
 			t.Errorf("%s with a stray word returned %v", command, err)
 		}

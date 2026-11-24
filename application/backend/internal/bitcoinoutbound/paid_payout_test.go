@@ -119,7 +119,7 @@ func TestAPayoutAnotherTransactionPaidIsConfirmedOnItAndCountedOnce(t *testing.T
 
 	var out bytes.Buffer
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := ops.Run(ctx, runtime, nil, &out, []string{"settle-spent-payout", "-withdrawal",
+		if err := ops.Run(ctx, runtime, ops.Dependencies{}, &out, []string{"settle-spent-payout", "-withdrawal",
 			f.withdrawalID.String(), "-spender-is-this-payout", "-operator", "operator@example.test",
 			"-reason", "the transaction that spent its coin paid its destination the amount"}); err != nil {
 			t.Fatalf("settle-spent-payout: %v", err)

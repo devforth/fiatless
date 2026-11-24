@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/outbound"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -36,6 +37,9 @@ func TestReservationDisplayAmountUsesConfiguredDecimals(t *testing.T) {
 }
 
 func TestNormalizeReservationErrorKeepsStablePublicErrors(t *testing.T) {
+	unnamedShortage := &pgconn.PgError{
+		Code: "23514", Message: "insufficient confirmed project asset balance for reservation",
+	}
 	for _, test := range []struct {
 		name string
 		err  error
@@ -57,12 +61,16 @@ func TestNormalizeReservationErrorKeepsStablePublicErrors(t *testing.T) {
 			want: ErrReservationConflict,
 		},
 		{
-			name: "shared solvency",
+			name: "shared solvency, by the guard's name whatever its message says",
 			err: &pgconn.PgError{
-				Code:    "23514",
-				Message: "insufficient confirmed project asset balance for reservation",
+				Code: "23514", Message: "a reworded refusal", ConstraintName: outbound.PostedBalanceConstraint,
 			},
 			want: evmoutbound.ErrInsufficientBalance,
+		},
+		{
+			name: "the guard's message without its name is no shortage",
+			err:  unnamedShortage,
+			want: unnamedShortage,
 		},
 		{
 			name: "no eligible planning item",
@@ -136,4 +144,16 @@ func TestCollapsedNativeReservationRefusesAnInvalidNetwork(t *testing.T) {
 			t.Fatalf("got %v, want ErrInvalidReservationNetwork", err)
 		}
 	})
+}
+
+// Every family's horizon arm refuses by one name: a reworded message still parks the leg as expiry_proof_refused.
+func TestTheLegGuardsExpiryRefusalIsReadByItsName(t *testing.T) {
+	named := &pgconn.PgError{Code: "55000", Message: "reworded", ConstraintName: expiryPassedConstraint}
+	unnamed := &pgconn.PgError{Code: "55000",
+		Message: "a sweep intent whose expiration the scanner has not passed cannot be terminalized unsent"}
+	if !expiryProofRefused(named) || expiryProofRefused(unnamed) ||
+		expiryProofRefused(&pgconn.PgError{Code: "23514", ConstraintName: expiryPassedConstraint}) {
+		t.Fatalf("named %t, unnamed %t; want only the guard's name under 55000 read as the refusal",
+			expiryProofRefused(named), expiryProofRefused(unnamed))
+	}
 }

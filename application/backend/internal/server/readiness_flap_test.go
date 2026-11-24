@@ -34,7 +34,7 @@ func TestReadinessFlappingLane(t *testing.T) {
 
 		var runs atomic.Int64
 		cycle := time.Second
-		if err := tasks.Schedule(scheduler, tasks.Task{
+		if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 			Name:       flappingLaneTaskName,
 			Timeout:    5 * time.Second,
 			CycleDelay: &cycle,
@@ -65,7 +65,7 @@ func TestReadinessFlappingLane(t *testing.T) {
 
 		var runs atomic.Int64
 		cycle := time.Second
-		if err := tasks.Schedule(scheduler, tasks.Task{
+		if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 			Name:       isolatedLaneTaskName,
 			Timeout:    5 * time.Second,
 			CycleDelay: &cycle,

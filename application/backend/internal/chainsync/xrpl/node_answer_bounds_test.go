@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,24 +20,26 @@ import (
 	"fiatless/internal/chainsync/scan"
 )
 
-// The most the heap grew above where it stood while read ran.
+// The most the live heap grew above where it stood while read ran.
 func heapGrowth(read func()) uint64 {
+	// What each collection marked, collecting at every hundredth more: garbage a busy host sweeps late never counts.
+	defer debug.SetGCPercent(debug.SetGCPercent(1))
+	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 	runtime.GC()
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	base, peak := stats.HeapInuse, new(atomic.Uint64)
+	metrics.Read(live)
+	base, peak := live[0].Value.Uint64(), new(atomic.Uint64)
 	stop := make(chan struct{})
 	sampled := make(chan struct{})
 	go func() {
 		defer close(sampled)
-		var sample runtime.MemStats
+		sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 		for {
 			select {
 			case <-stop:
 				return
-			case <-time.After(2 * time.Millisecond):
-				runtime.ReadMemStats(&sample)
-				peak.Store(max(peak.Load(), sample.HeapInuse))
+			case <-time.After(time.Millisecond):
+				metrics.Read(sample)
+				peak.Store(max(peak.Load(), sample[0].Value.Uint64()))
 			}
 		}
 	}()

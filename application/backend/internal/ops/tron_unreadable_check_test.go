@@ -217,7 +217,7 @@ func TestTheUnreadableCheckPassesATransferThatNamesNoTrackedAddress(t *testing.T
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = Run(context.Background(), runtime, configuredUnreadable.readers(), &out,
+		err = Run(context.Background(), runtime, Dependencies{TokenReaders: configuredUnreadable.readers()}, &out,
 			runbookUnreadableCheck(t, nileUnreadable, nileBlock, node.serve(t)))
 	})
 	output := out.String()

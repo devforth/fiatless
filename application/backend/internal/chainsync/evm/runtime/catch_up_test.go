@@ -96,7 +96,7 @@ func TestAScannerBehindTheHeadDrainsAgainWithoutThePollDelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = scheduler.Shutdown() })
-	if err := tasks.Schedule(scheduler, liveTaskOf(t, bundle, blockchainID)); err != nil {
+	if err := tasks.Schedule(scheduler, nil, liveTaskOf(t, bundle, blockchainID)); err != nil {
 		t.Fatal(err)
 	}
 	scheduler.Start()

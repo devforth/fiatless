@@ -50,7 +50,7 @@ func admitAtTheCLI(t *testing.T, db *gorm.DB, readers TokenReaders, blockchainID
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = Run(context.Background(), runtime, readers, &out, []string{"admit-asset",
+		err = Run(context.Background(), runtime, Dependencies{TokenReaders: readers}, &out, []string{"admit-asset",
 			"-chain", blockchainID.String(), "-standard", "tron_trc20", "-contract", usdtNile,
 			"-decimals", decimals, "-coin", coin, "-operator", "listing@example.com", "-reason", "pilot USDT"})
 	})

@@ -43,9 +43,6 @@ type reanchorNode interface {
 type ReanchorNodeOpener func(ctx context.Context, blockchainID uuid.UUID, archiveURL string) (
 	configured, archive *eth_client.EthereumClient, err error)
 
-// Set by main, as Treasuries is.
-var ReanchorNodes ReanchorNodeOpener
-
 // The reasons a live EVM scanner records for a block its node no longer keeps.
 var retentionReasons = []string{chainevm.NodeStateUnavailable, chainevm.NodeHistoryUnavailable,
 	chainevm.NodeResponseTooLarge}
@@ -718,7 +715,7 @@ func flagOrSetting(flagValue, setting string) string {
 	return strings.TrimSpace(os.Getenv(setting))
 }
 
-func runReanchor(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+func runReanchor(ctx context.Context, db *gorm.DB, nodes ReanchorNodeOpener, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("reanchor", flag.ContinueOnError)
 	set.SetOutput(output)
 	chain := set.String("chain", "", "blockchain id")
@@ -749,7 +746,7 @@ func runReanchor(ctx context.Context, db *gorm.DB, output io.Writer, args []stri
 	if err := terminalReason(*reason); err != nil {
 		return err
 	}
-	done, err := Reanchor(ctx, db, ReanchorNodes, ReanchorRequest{
+	done, err := Reanchor(ctx, db, nodes, ReanchorRequest{
 		BlockchainID: blockchainID, Anchor: position, ArchiveURL: *archive, LogSpan: *span,
 		Operator: who, Reason: *reason, Progress: output,
 	})

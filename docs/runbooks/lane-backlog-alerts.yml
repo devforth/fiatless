@@ -470,6 +470,30 @@ groups:
           summary: "A customer address on network {{ $labels.network_id }} received an asset it did not request."
           runbook: docs/runbooks/lane-backlog-alerts.md#unrequestedarrivalsopen
 
+  - name: fiatless-kept-totals
+    rules:
+      - alert: KeptTotalDrifted
+        # A total the payout gates, Home or the treasury page read is not the sum of its history: something wrote
+        # past the schema's triggers. Every replica compares, so one series per table and network pages.
+        expr: max by (kept, network_id) (fiatless_kept_totals_drifted) > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "The kept {{ $labels.kept }} of network {{ $labels.network_id }} differs from the history it sums."
+          runbook: docs/runbooks/lane-backlog-alerts.md#kepttotaldrifted
+
+      - alert: KeptTotalsUnchecked
+        # A pass runs every 15 minutes; one that cannot finish leaves a drift unseen. -1 is a replica that never
+        # finished one.
+        expr: fiatless_kept_totals_checked_seconds > 3600 or fiatless_kept_totals_checked_seconds < 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "No pass has compared every kept total with its history for over an hour."
+          runbook: docs/runbooks/lane-backlog-alerts.md#kepttotalsunchecked
+
   - name: fiatless-webhooks
     rules:
       - alert: OutboxNotDraining

@@ -69,13 +69,11 @@ func TestAScannerWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t 
 	}
 
 	t.Setenv("ETHEREUM_NODE_URL", chain.PrunedURL())
-	previous := ops.ReanchorNodes
-	ops.ReanchorNodes = ReanchorNodes(&config.Config{Mode: config.ModeTestnet}, db)
-	t.Cleanup(func() { ops.ReanchorNodes = previous })
+	nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet}, db)}
 	anchor := chain.Finalized()
 	var out strings.Builder
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = ops.Run(ctx, runtime, nil, &out, []string{"reanchor", "-chain", network.String(),
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"reanchor", "-chain", network.String(),
 			// Another host name than the configured node's 127.0.0.1: the door refuses that host.
 			"-anchor", strconv.FormatUint(anchor, 10), "-archive", strings.Replace(chain.ArchiveURL(), "127.0.0.1",
 				"localhost", 1),

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -25,7 +26,7 @@ const (
 )
 
 // The most arrivals the console's accept names in one decision: naming rewrites each, and the console waits 60 s.
-var ConsoleAcceptArrivals = 100_000
+const ConsoleAcceptArrivals = 100_000
 
 // One payment's open unrequested arrivals of one asset: the open incidents holding an undecided arrival of it.
 type PaymentArrivals struct {
@@ -56,6 +57,8 @@ type ResolvePaymentArrivalsRequest struct {
 	Reason            string
 	// The console's: the audit row it wrote before calling. The CLI has none.
 	ConsoleAuditEventID uuid.UUID
+	// Tests lower ConsoleAcceptArrivals here, so a few arrivals cross it; zero is the constant.
+	ConsoleAcceptLimit int
 }
 
 type ResolvedPaymentArrivals struct {
@@ -166,12 +169,13 @@ func ResolvePaymentArrivals(
 		if len(incidents) == 0 {
 			return repeatPaymentDecision(tx, &resolved, status)
 		}
+		bound := cmp.Or(request.ConsoleAcceptLimit, ConsoleAcceptArrivals)
 		if arrivals := arrivedAt(incidents); request.Outcome == ArrivalAccept &&
-			request.ConsoleAuditEventID != uuid.Nil && arrivals > ConsoleAcceptArrivals {
+			request.ConsoleAuditEventID != uuid.Nil && arrivals > bound {
 			return &UnrequestedArrivalRefusal{Code: ArrivalsExceedConsole, Message: fmt.Sprintf(
 				"accepting names the %d arrivals at these %d addresses, more than the console names in one decision "+
 					"(%d); accept them with fiatless resolve-payment-arrivals, which has no wait (runbook: unrequested "+
-					"arrivals); nothing changed", arrivals, len(incidents), ConsoleAcceptArrivals)}
+					"arrivals); nothing changed", arrivals, len(incidents), bound)}
 		}
 		wallets := make([]uuid.UUID, len(incidents))
 		for index, incident := range incidents {

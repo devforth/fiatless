@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
+	"gorm.io/gorm"
 
 	"fiatless/internal/applog"
 )
@@ -47,7 +48,8 @@ func Pace(poll time.Duration) (slow, fast time.Duration) {
 	return poll, fast
 }
 
-func Schedule(scheduler gocron.Scheduler, task Task) error {
+// Each run records its heartbeat in heartbeats; nil records none.
+func Schedule(scheduler gocron.Scheduler, heartbeats *gorm.DB, task Task) error {
 	definition := gocron.OneTimeJob(gocron.OneTimeJobStartImmediately())
 	options := []gocron.JobOption{gocron.WithName(task.Name)}
 	if task.CycleDelay != nil {
@@ -63,15 +65,16 @@ func Schedule(scheduler gocron.Scheduler, task Task) error {
 
 	_, err := scheduler.NewJob(
 		definition,
-		gocron.NewTask(runTask, task),
+		gocron.NewTask(func(ctx context.Context) { runTask(ctx, heartbeats, task) }),
 		options...,
 	)
 	return err
 }
 
 // Each run keeps its own timeout and heartbeat, so a lane that runs again at once never looks hung.
-func runTask(ctx context.Context, task Task) {
-	for (runOnce(ctx, task) || task.AgainAfterFailure) && task.Again != nil && ctx.Err() == nil && task.Again() {
+func runTask(ctx context.Context, heartbeats *gorm.DB, task Task) {
+	for (runOnce(ctx, heartbeats, task) || task.AgainAfterFailure) && task.Again != nil && ctx.Err() == nil &&
+		task.Again() {
 	}
 }
 
@@ -98,7 +101,7 @@ func Lift(ctx context.Context, deadline time.Time) (context.Context, context.Can
 	return lifted, func() { stopRun(); stopShutdown(); cancel() }
 }
 
-func runOnce(parent context.Context, task Task) (succeeded bool) {
+func runOnce(parent context.Context, heartbeats *gorm.DB, task Task) (succeeded bool) {
 	logger := applog.L().With(slog.String("task", task.Name))
 	ctx, cancel := RunContext(parent, task.Timeout)
 	defer cancel()
@@ -109,40 +112,40 @@ func runOnce(parent context.Context, task Task) (succeeded bool) {
 				slog.Any("panic", rec),
 				slog.String("stack", string(debug.Stack())),
 			)
-			recordTaskFinished(ctx, task, fmt.Errorf("task panic: %v", rec))
+			recordTaskFinished(ctx, heartbeats, task, fmt.Errorf("task panic: %v", rec))
 			succeeded = false
 		}
 	}()
 
 	logger.Info("task starting")
-	recordTaskStarted(ctx, task)
+	recordTaskStarted(ctx, heartbeats, task)
 	if err := task.Do(ctx); err != nil {
 		if errors.Is(err, ErrContended) {
 			logger.Info("task contended", slog.Any("err", err))
-			recordTaskFinished(ctx, task, err)
+			recordTaskFinished(ctx, heartbeats, task, err)
 			return false
 		}
 		if errors.Is(err, ErrBackingOff) {
 			logger.Info("task backing off", slog.Any("err", err))
-			recordTaskFinished(ctx, task, err)
+			recordTaskFinished(ctx, heartbeats, task, err)
 			return false
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			logger.Warn("task stopped by context", slog.Any("err", err), slog.Any("context_err", ctxErr))
 			// Cut by shutdown: a heartbeat with no outcome, as a contended run records, or quick restarts read as failures.
 			if errors.Is(ctxErr, context.Canceled) {
-				recordTaskFinished(ctx, task, ErrContended)
+				recordTaskFinished(ctx, heartbeats, task, ErrContended)
 				return false
 			}
 			// A cycle its timeout cut is a failure, or a lane whose every run times out looks healthy.
-			recordTaskFinished(ctx, task, fmt.Errorf("%w (context: %w)", err, ctxErr))
+			recordTaskFinished(ctx, heartbeats, task, fmt.Errorf("%w (context: %w)", err, ctxErr))
 			return false
 		}
 		logger.Error("task failed", slog.Any("err", err))
-		recordTaskFinished(ctx, task, err)
+		recordTaskFinished(ctx, heartbeats, task, err)
 		return false
 	}
 	logger.Info("task completed")
-	recordTaskFinished(ctx, task, nil)
+	recordTaskFinished(ctx, heartbeats, task, nil)
 	return true
 }

@@ -22,6 +22,8 @@ const (
 	// Any other refusal of a leg a fresh read still chooses: the choice and the schema disagree.
 	expiryExitRefusedParkReason = "expiry_exit_refused"
 	expiredUnsentCaseResolution = "expired_unsent"
+	// The name the leg guard refuses an unproven expiry with; Go matches it, never the message.
+	expiryPassedConstraint = "unsent_leg_past_its_expiry"
 )
 
 var ErrNoExpiredUnsentExecution = errors.New("no expired-unsent sweep execution")
@@ -150,8 +152,7 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 // The leg guard's horizon refusal on every family: Tron's expiration, XRPL's last ledger, Solana's blockhash height.
 func expiryProofRefused(err error) bool {
 	var refusal *pgconn.PgError
-	return errors.As(err, &refusal) && refusal.Code == "55000" &&
-		strings.HasSuffix(refusal.Message, "the scanner has not passed cannot be terminalized unsent")
+	return errors.As(err, &refusal) && refusal.Code == "55000" && refusal.ConstraintName == expiryPassedConstraint
 }
 
 func (s *ExecutionStore) expiryStillChosen(

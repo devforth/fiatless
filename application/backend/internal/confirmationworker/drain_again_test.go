@@ -51,7 +51,7 @@ func TestAParkedTransactionDoesNotStopTheConfirmationTaskRunningAgain(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = scheduler.Shutdown() })
-	if err := tasks.Schedule(scheduler, task); err != nil {
+	if err := tasks.Schedule(scheduler, nil, task); err != nil {
 		t.Fatal(err)
 	}
 	scheduler.Start()

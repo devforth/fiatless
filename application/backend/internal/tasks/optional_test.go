@@ -25,7 +25,7 @@ func TestOptionalTasksKeepHealthWithoutGatingReadiness(t *testing.T) {
 		if !recordsHealth(task) {
 			t.Fatal("optional task lost durable health")
 		}
-		if err := Schedule(scheduler, task); err != nil {
+		if err := Schedule(scheduler, nil, task); err != nil {
 			t.Fatal(err)
 		}
 	}

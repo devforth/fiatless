@@ -89,8 +89,6 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	applog.L().Info("database connection established")
 
 	repos := repositories.NewRepositories(database)
-	// Before anything is scheduled, so every task records its heartbeat.
-	tasks.UseHeartbeats(database)
 	if err := initDatabaseVariables(ctx, repos); err != nil {
 		return nil, err
 	}

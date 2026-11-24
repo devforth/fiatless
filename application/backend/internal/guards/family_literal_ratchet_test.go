@@ -43,7 +43,7 @@ var (
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
 		"internal/models/chain_event_foundation.go":     6,
 		"internal/ops/assets.go":                        1,
-		"internal/ops/cli.go":                           2, // each family door's command name
+		"internal/ops/cli.go":                           3, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_payout.go":                   3,
 		"internal/ops/payment_arrivals.go":              5,
@@ -76,6 +76,7 @@ var (
 		"internal/models/evm_sweep_erc20_plan.go":                0,
 		"internal/models/evm_sweep_native_plan.go":               0,
 		"internal/ops/evm_untraceable_pass.go":                   1,
+		"internal/ops/solana_unreadable_check.go":                2,
 		"internal/ops/tron_unreadable_check.go":                  2,
 		"internal/routes/transactions/bitcoin_flow.go":           2,
 		"internal/treasuryreaders/evm.go":                        1,

@@ -171,4 +171,21 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	if elapsed > 1500*time.Millisecond {
 		t.Fatalf("the scrape took %s of its %s", elapsed, metricsTimeout)
 	}
+
+	// The kept totals pass sums the whole history beside the scrape: every comparison finishes inside its budget.
+	collector := newMetricsCollector(openRuntimeDatabase(t, db), nil, nil)
+	started = time.Now()
+	collector.checkKeptTotals(context.Background())
+	elapsed = time.Since(started)
+	t.Logf("the kept totals pass compared the storm's history in %s", elapsed)
+	if collector.kept.checked.IsZero() {
+		t.Fatal("a comparison of the storm's history ran out of its budget; the pass is incomplete")
+	}
+	for _, check := range keptTotalsChecks {
+		requireGauge(t, renderPrometheusText(collector.keptTotalsDrift()), driftSeries(check.kept, n.blockchainID), 0, 0)
+	}
+	// About 0.4 s on this host; a comparison that rescans the network for each credit took 14 s here.
+	if elapsed > 3*time.Second {
+		t.Fatalf("the pass took %s over 22,000 rows: a comparison grows faster than the network's history", elapsed)
+	}
 }

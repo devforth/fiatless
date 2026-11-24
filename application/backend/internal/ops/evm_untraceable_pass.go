@@ -352,7 +352,9 @@ func writeUntraceablePass(
 	return nil
 }
 
-func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+func runPassUntraceable(
+	ctx context.Context, db *gorm.DB, nodes ReanchorNodeOpener, output io.Writer, args []string,
+) error {
 	set := flag.NewFlagSet("evm-untraceable-pass", flag.ContinueOnError)
 	set.SetOutput(output)
 	chain := set.String("chain", "", "blockchain id")
@@ -386,7 +388,7 @@ func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args
 	if *blocks < 1 {
 		return fmt.Errorf("-blocks %d: pass at least the block the scanner waits on", *blocks)
 	}
-	done, err := PassUntraceable(ctx, db, ReanchorNodes, UntraceablePassRequest{
+	done, err := PassUntraceable(ctx, db, nodes, UntraceablePassRequest{
 		BlockchainID: blockchainID, Blocks: *blocks, Untraced: hashes, ArchiveURL: *archive, Uncredited: *uncredited,
 		Operator: who, Reason: *reason, Progress: output,
 	})

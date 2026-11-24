@@ -15,8 +15,6 @@ import (
 
 func TestTaskHealthCountsFailuresUntilTwoCleanCycles(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	const lane = "HealthFlappingLane"
 	ctx := context.Background()
@@ -34,27 +32,27 @@ func TestTaskHealthCountsFailuresUntilTwoCleanCycles(t *testing.T) {
 	}
 
 	for step, outcome := range []Task{fail, pass, fail, pass, fail} {
-		runTask(ctx, outcome)
+		runTask(ctx, runtimeDB, outcome)
 		if got, want := count(), step/2+1; got != want {
 			t.Fatalf("alternating lane after step %d: consecutive_failures = %d, want %d", step, got, want)
 		}
 	}
 
-	runTask(ctx, pass)
+	runTask(ctx, runtimeDB, pass)
 	if got := count(); got != 3 {
 		t.Fatalf("one success cleared the count: %d", got)
 	}
-	runTask(ctx, pass)
+	runTask(ctx, runtimeDB, pass)
 	if got := count(); got != 0 {
 		t.Fatalf("two clean cycles did not clear the count: %d", got)
 	}
 
-	runTask(ctx, fail)
-	runTask(ctx, pass)
+	runTask(ctx, runtimeDB, fail)
+	runTask(ctx, runtimeDB, pass)
 	if got := count(); got != 1 {
 		t.Fatalf("isolated failure then one success: %d", got)
 	}
-	runTask(ctx, pass)
+	runTask(ctx, runtimeDB, pass)
 	if got := count(); got != 0 {
 		t.Fatalf("isolated failure then two clean cycles: %d", got)
 	}
@@ -63,18 +61,16 @@ func TestTaskHealthCountsFailuresUntilTwoCleanCycles(t *testing.T) {
 // A few quick restarts cut a cycle each; that is no outcome, while a cycle its own timeout cut still fails.
 func TestACycleCutByShutdownIsNoOutcomeButATimeoutIsAFailure(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	const lane = "HealthShutdownLane"
 	blocked := func(ctx context.Context) error {
 		<-ctx.Done()
 		return fmt.Errorf("read the next block: %w", ctx.Err())
 	}
-	runTask(context.Background(), recurring(lane, time.Minute, func(context.Context) error { return nil }))
+	runTask(context.Background(), runtimeDB, recurring(lane, time.Minute, func(context.Context) error { return nil }))
 	for restart := range 4 {
 		scheduler, shutdown := context.WithCancel(context.Background())
-		runTask(scheduler, recurring(lane, time.Minute, func(ctx context.Context) error {
+		runTask(scheduler, runtimeDB, recurring(lane, time.Minute, func(ctx context.Context) error {
 			shutdown()
 			return blocked(ctx)
 		}))
@@ -86,7 +82,7 @@ func TestACycleCutByShutdownIsNoOutcomeButATimeoutIsAFailure(t *testing.T) {
 	}
 
 	cycle := time.Minute
-	runTask(context.Background(), Task{Name: lane, Timeout: 50 * time.Millisecond, CycleDelay: &cycle, Do: blocked})
+	runTask(context.Background(), runtimeDB, Task{Name: lane, Timeout: 50 * time.Millisecond, CycleDelay: &cycle, Do: blocked})
 	row, _ := readHealth(t, runtimeDB, lane)
 	if row.State != "failed" || row.FailureCount != 1 || row.ConsecutiveFailures != 1 || row.LastError == nil ||
 		!strings.Contains(*row.LastError, "context deadline exceeded") {
@@ -97,8 +93,6 @@ func TestACycleCutByShutdownIsNoOutcomeButATimeoutIsAFailure(t *testing.T) {
 // Replicas share the row: a run that found the lease held must not count as a clean cycle or a failed one.
 func TestAContendedRunNeitherClearsNorExtendsTheFailureStreak(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	const lane = "HealthContendedLane"
 	ctx := context.Background()
@@ -127,7 +121,7 @@ func TestAContendedRunNeitherClearsNorExtendsTheFailureStreak(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	runTask(ctx, contended)
+	runTask(ctx, runtimeDB, contended)
 	if !strings.Contains(logs.String(), "task contended") || strings.Contains(logs.String(), "level=ERROR") {
 		t.Fatalf("a contended run was logged as a failure:\n%s", logs.String())
 	}
@@ -138,7 +132,7 @@ func TestAContendedRunNeitherClearsNorExtendsTheFailureStreak(t *testing.T) {
 	// A failing holder, and the other replicas' runs while it holds the lease.
 	for step, outcome := range []Task{fail, contended, contended, fail, contended, contended, contended, fail} {
 		_, before := read()
-		runTask(ctx, outcome)
+		runTask(ctx, runtimeDB, outcome)
 		row, after := read()
 		if !after.After(before) {
 			t.Fatalf("step %d recorded no heartbeat", step)
@@ -154,7 +148,7 @@ func TestAContendedRunNeitherClearsNorExtendsTheFailureStreak(t *testing.T) {
 
 	// A healthy holder: contended runs between its clean cycles neither fail it nor keep the streak open.
 	for _, outcome := range []Task{pass, contended, contended, pass, contended} {
-		runTask(ctx, outcome)
+		runTask(ctx, runtimeDB, outcome)
 	}
 	row, _ = read()
 	if row.ConsecutiveFailures != 0 || row.FailureCount != 3 || row.SuccessCount != 2 || row.State != "succeeded" {
@@ -166,8 +160,6 @@ func TestAContendedRunNeitherClearsNorExtendsTheFailureStreak(t *testing.T) {
 // one failure per try, not one per cycle, and logs the wait without paging.
 func TestABackedOffRunHeartBeatsWithoutAddingAFailure(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	const lane = "HealthBackedOffLane"
 	ctx := context.Background()
@@ -193,7 +185,7 @@ func TestABackedOffRunHeartBeatsWithoutAddingAFailure(t *testing.T) {
 		if step > 0 {
 			before = updated()
 		}
-		runTask(ctx, outcome)
+		runTask(ctx, runtimeDB, outcome)
 		if row, _ := readHealth(t, runtimeDB, lane); row.State != "failed" || !updated().After(before) {
 			t.Fatalf("step %d: state %q; want the try's failure kept and a heartbeat recorded", step, row.State)
 		}

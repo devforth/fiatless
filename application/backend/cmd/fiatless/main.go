@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -13,11 +14,14 @@ import (
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
 	"fiatless/internal/applog"
+	"fiatless/internal/buildinfo"
 	"fiatless/internal/config"
 	"fiatless/internal/db"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/ops"
 	"fiatless/internal/server"
+
+	"gorm.io/gorm"
 )
 
 // Chains left out at startup are composed again at these intervals.
@@ -26,15 +30,16 @@ var composeRetryFirst, composeRetryCeiling = 15 * time.Second, 5 * time.Minute
 // EX_TEMPFAIL: non-zero, so a policy that restarts only failed processes restarts this one too.
 const recomposeExitCode = 75
 
-// The rules the console's sweep door checks, for set-sweep-policy: ops cannot import them.
-func init() { ops.SweepPolicyRules = evmsweep.ValidateEnteredPolicy }
-
 func main() {
 	// Usage before configuration: listing commands must not require the server's env.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "help", "-h", "--help":
 			os.Stdout.WriteString(ops.Usage)
+			return
+		case "version":
+			release, revision := buildinfo.Get()
+			fmt.Printf("fiatless %s %s\n", release, revision)
 			return
 		}
 	}
@@ -52,9 +57,7 @@ func main() {
 		if dbErr != nil {
 			log.Fatalf("Failed to connect to the database: %v", dbErr)
 		}
-		ops.Treasuries = chains.Treasuries(cfg.Mode)
-		ops.ReanchorNodes = chains.ReanchorNodes(cfg, database)
-		if err := ops.Run(ctx, database, chains.TokenReaders(cfg.Mode), os.Stdout, os.Args[1:]); err != nil {
+		if err := ops.Run(ctx, database, operatorDependencies(cfg, database), os.Stdout, os.Args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return
 			}
@@ -90,6 +93,14 @@ func main() {
 	}
 
 	log.Println("Shutdown complete")
+}
+
+// The operator commands' inputs from packages ops cannot import; set-sweep-policy checks the console door's rules.
+func operatorDependencies(cfg *config.Config, database *gorm.DB) ops.Dependencies {
+	return ops.Dependencies{
+		TokenReaders: chains.TokenReaders(cfg.Mode), Treasuries: chains.Treasuries(cfg.Mode),
+		ReanchorNodes: chains.ReanchorNodes(cfg, database), SweepPolicyRules: evmsweep.ValidateEnteredPolicy,
+	}
 }
 
 // Past app.New the log package writes through slog at INFO, so a failed start says ERROR here.

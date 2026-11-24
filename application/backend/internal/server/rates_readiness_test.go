@@ -20,7 +20,7 @@ func TestRateProviderOutageDoesNotDisableCustodyReadiness(t *testing.T) {
 	runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))
 	router, scheduler := readinessFixture(t, runtimeDB)
 	cycle := 100 * time.Millisecond
-	if err := tasks.Schedule(scheduler, tasks.Task{
+	if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 		Name: "market-rates", Timeout: time.Second, CycleDelay: &cycle, Optional: true,
 		Do: func(context.Context) error { return errors.New("rate providers unavailable") },
 	}); err != nil {

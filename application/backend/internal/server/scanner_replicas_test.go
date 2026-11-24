@@ -158,8 +158,6 @@ func startTronReplicas(t *testing.T, replicas int, hang bool) *tronReplicas {
 	}
 	r.node.hang.Store(hang)
 
-	tasks.UseHeartbeats(r.db)
-	t.Cleanup(func() { tasks.UseHeartbeats(nil) })
 	// Quicker than production's 3 s, so the other replicas run many times while one holds the lease.
 	cadence := 150 * time.Millisecond
 	for replica, task := range live {
@@ -168,7 +166,7 @@ func startTronReplicas(t *testing.T, replicas int, hang bool) *tronReplicas {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := tasks.Schedule(scheduler, task); err != nil {
+		if err := tasks.Schedule(scheduler, r.db, task); err != nil {
 			t.Fatalf("schedule replica %d: %v", replica, err)
 		}
 		r.schedulers = append(r.schedulers, scheduler)

@@ -120,6 +120,55 @@ tests:
       - eval_time: 40m
         alertname: FiatlessScrapeFailing
 
+  # A drifted total pages once per table and network, however many replicas report it, and clears with the repair.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_kept_totals_drifted{kept="chain_address_balances", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '0x10 2x20 0x10'
+      - series: 'fiatless_kept_totals_drifted{kept="chain_address_balances", network_id="n1", job="fiatless", instance="api-2"}'
+        values: '0x10 2x20 0x10'
+      - series: 'fiatless_kept_totals_drifted{kept="wallet_movements", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: KeptTotalDrifted
+      - eval_time: 17m
+        alertname: KeptTotalDrifted
+        exp_alerts:
+          - exp_labels: {kept: chain_address_balances, network_id: n1, severity: page}
+            exp_annotations:
+              summary: "The kept chain_address_balances of network n1 differs from the history it sums."
+              runbook: docs/runbooks/lane-backlog-alerts.md#kepttotaldrifted
+      - eval_time: 38m
+        alertname: KeptTotalDrifted
+
+  # A replica that never finishes a pass, or whose last pass is over an hour old, is named after 30 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_kept_totals_checked_seconds{job="fiatless", instance="api-1"}'
+        values: '-1x40 0+60x100'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: KeptTotalsUnchecked
+      - eval_time: 31m
+        alertname: KeptTotalsUnchecked
+        exp_alerts:
+          - exp_labels: {job: fiatless, instance: api-1, severity: ticket}
+            exp_annotations:
+              summary: "No pass has compared every kept total with its history for over an hour."
+              runbook: docs/runbooks/lane-backlog-alerts.md#kepttotalsunchecked
+      - eval_time: 60m
+        alertname: KeptTotalsUnchecked
+      - eval_time: 131m
+        alertname: KeptTotalsUnchecked
+      - eval_time: 132m
+        alertname: KeptTotalsUnchecked
+        exp_alerts:
+          - exp_labels: {job: fiatless, instance: api-1, severity: ticket}
+            exp_annotations:
+              summary: "No pass has compared every kept total with its history for over an hour."
+              runbook: docs/runbooks/lane-backlog-alerts.md#kepttotalsunchecked
+
   # Always firing, so the receiver outside this stack notices when it stops.
   - interval: 1m
     alert_rule_test:

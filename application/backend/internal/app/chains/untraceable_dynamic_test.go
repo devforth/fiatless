@@ -266,13 +266,11 @@ func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *te
 			err, chain.blockTraces.Load(), traces)
 	}
 
-	previous := ops.ReanchorNodes
-	t.Cleanup(func() { ops.ReanchorNodes = previous })
 	var out strings.Builder
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		// As the binary opens them: the process's settings and its database role.
-		ops.ReanchorNodes = ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)
-		err = ops.Run(ctx, runtime, nil, &out, []string{"evm-untraceable-pass", "-chain", blockchainID.String(),
+		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-chain", blockchainID.String(),
 			"-tx", chain.untraceable.Hex(), "-archive", strings.Replace(chain.url, "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "a call loop no node traces"})
 	})
@@ -320,8 +318,6 @@ func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.
 		t.Fatalf("the first untraceable block: %v; want a wait at %d", err, untraceableDynamicPosition)
 	}
 
-	previous := ops.ReanchorNodes
-	t.Cleanup(func() { ops.ReanchorNodes = previous })
 	untraced := []string{chain.untraceable.Hex()}
 	for height := int64(untraceableDynamicPosition + 1); height <= chain.last; height++ {
 		untraced = append(untraced, chain.transactionsAt(height)[0].Hex())
@@ -329,8 +325,8 @@ func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		ops.ReanchorNodes = ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)
-		err = ops.Run(ctx, runtime, nil, &out, []string{"evm-untraceable-pass", "-chain", blockchainID.String(),
+		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-chain", blockchainID.String(),
 			"-blocks", "3", "-tx", strings.Join(untraced, ","),
 			"-archive", strings.Replace(chain.url, "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "a run of call loops no node traces"})
@@ -381,13 +377,11 @@ func TestADynamicNetworkWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAn
 		t.Fatalf("a pruned node's empty receipts: %v; want a wait named %s", err, chainevm.NodeHistoryUnavailable)
 	}
 
-	previous := ops.ReanchorNodes
-	t.Cleanup(func() { ops.ReanchorNodes = previous })
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		ops.ReanchorNodes = ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)
-		err = ops.Run(ctx, runtime, nil, &out, []string{"reanchor", "-chain", blockchainID.String(),
+		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"reanchor", "-chain", blockchainID.String(),
 			"-anchor", strconv.FormatUint(chain.Finalized(), 10),
 			"-archive", strings.Replace(chain.ArchiveURL(), "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "receipts pruned past the outage"})

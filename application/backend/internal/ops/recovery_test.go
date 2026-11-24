@@ -2055,7 +2055,7 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 	terminal := func(args ...string) string {
 		out, err := asRuntime(t, f.db, func(runtime *gorm.DB) (string, error) {
 			var out strings.Builder
-			err := Run(ctx, runtime, nil, &out, args)
+			err := Run(ctx, runtime, Dependencies{}, &out, args)
 			return out.String(), err
 		})
 		if err != nil {

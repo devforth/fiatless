@@ -42,6 +42,17 @@ func NewSPLDescriber(reader AccountReader) *SPLDescriber {
 	return &SPLDescriber{reader: reader}
 }
 
+// The node's own JSON-RPC, for the CLI's solana-unreadable-check, which opens the node through this reader.
+func (d *SPLDescriber) RPCCallForInto(ctx context.Context, out any, method string, params []any) error {
+	node, ok := d.reader.(interface {
+		RPCCallForInto(ctx context.Context, out any, method string, params []any) error
+	})
+	if !ok {
+		return errors.New("this reader of the node makes no JSON-RPC call")
+	}
+	return node.RPCCallForInto(ctx, out, method, params)
+}
+
 // A Token-2022 mint is described as such, so admission refuses it by name.
 func (d *SPLDescriber) Describe(ctx context.Context, mint string) (tokenmeta.Description, error) {
 	var none tokenmeta.Description

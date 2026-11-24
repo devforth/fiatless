@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/buildinfo"
 	"fiatless/internal/routes"
+	"fiatless/internal/testutil"
 )
 
 // FiatlessScrapeFailing's runbook reads the cause from the log ("collect <metric>: ..."): the 503 body names nothing.
@@ -26,6 +29,20 @@ func TestAFailedScrapeLogsWhy(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable || !strings.Contains(logs.String(), "the metrics scrape failed") ||
 		!strings.Contains(logs.String(), "metrics collector has no database") {
 		t.Fatalf("a failed scrape answered %d and logged %q, want 503 and its cause", response.Code, logs.String())
+	}
+}
+
+// Every scrape names the build, so an alert or a report says which release raised it.
+func TestTheScrapeNamesTheBuild(t *testing.T) {
+	cleanup, err := testutil.StartSharedPostgres()
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	defer cleanup()
+	release, revision := buildinfo.Get()
+	want := fmt.Sprintf("fiatless_build_info{commit=%q,version=%q} 1\n", revision, release)
+	if rendered := renderAsRuntime(t, testutil.NewPostgresDB(t), nil); !strings.Contains(rendered, want) {
+		t.Fatalf("the scrape does not hold %q:\n%s", want, rendered)
 	}
 }
 

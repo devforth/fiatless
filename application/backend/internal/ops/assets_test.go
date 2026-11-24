@@ -240,7 +240,7 @@ func TestThePayoutDoorRefusesAReasonTheAuditCannotKeep(t *testing.T) {
 		t.Fatalf("enable for deposits: %v", err)
 	}
 	door := func(reason string) error {
-		return Run(ctx, db, nil, &strings.Builder{}, []string{"enable-asset-withdraw",
+		return Run(ctx, db, Dependencies{}, &strings.Builder{}, []string{"enable-asset-withdraw",
 			"-asset", admitted.ChainAssetID.String(), "-operator", "ops", "-reason", reason})
 	}
 	for name, reason := range map[string]string{

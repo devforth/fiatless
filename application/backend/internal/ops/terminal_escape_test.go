@@ -38,11 +38,8 @@ func hostileTraceNode(t *testing.T, upstream string) string {
 func TestANodesErrorTextReachesTheOperatorsTerminalEscaped(t *testing.T) {
 	f := seedReanchor(t)
 	b := newUntraceableBlock(t, f)
-	previous := ReanchorNodes
-	ReanchorNodes = f.nodes(hostileTraceNode(t, b.configuredURL))
-	t.Cleanup(func() { ReanchorNodes = previous })
 	var out strings.Builder
-	if err := Run(context.Background(), f.db, nil, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
+	if err := Run(context.Background(), f.db, Dependencies{ReanchorNodes: f.nodes(hostileTraceNode(t, b.configuredURL))}, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
 		"-tx", b.untraceable.Hex(), "-archive", b.archiveURL,
 		"-operator", "oncall@example.com", "-reason", "a call loop no node traces"}); err != nil {
 		t.Fatalf("evm-untraceable-pass: %v\n%q", err, out.String())
@@ -56,12 +53,12 @@ func TestANodesErrorTextReachesTheOperatorsTerminalEscaped(t *testing.T) {
 // What a CLI command returns is printed by main: an unknown flag's name comes back raw from package flag.
 func TestACommandsErrorIsEscapedAndKeepsItsCause(t *testing.T) {
 	var out strings.Builder
-	err := Run(context.Background(), nil, nil, &out, []string{"clear-halt", "-\x1b]52;c;eA==\a"})
+	err := Run(context.Background(), nil, Dependencies{}, &out, []string{"clear-halt", "-\x1b]52;c;eA==\a"})
 	if err == nil || strings.ContainsAny(err.Error()+out.String(), "\x1b\a") {
 		t.Fatalf("returned %q, printed %q", err, out.String())
 	}
 	// main exits 0 on it.
-	if err := Run(context.Background(), nil, nil, &out, []string{"clear-halt", "-h"}); !errors.Is(err, flag.ErrHelp) {
+	if err := Run(context.Background(), nil, Dependencies{}, &out, []string{"clear-halt", "-h"}); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("a usage request returned %v", err)
 	}
 }

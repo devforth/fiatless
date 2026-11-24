@@ -41,11 +41,20 @@ func (f unrequestedFixture) decidePayment(
 	t *testing.T, seen ops.PaymentArrivals, outcome string, console uuid.UUID,
 ) (resolved ops.ResolvedPaymentArrivals, decided bool, err error) {
 	t.Helper()
+	return f.decidePaymentWithin(t, seen, outcome, console, 0)
+}
+
+// As decidePayment, with the console's accept bound lowered to limit.
+func (f unrequestedFixture) decidePaymentWithin(
+	t *testing.T, seen ops.PaymentArrivals, outcome string, console uuid.UUID, limit int,
+) (resolved ops.ResolvedPaymentArrivals, decided bool, err error) {
+	t.Helper()
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		resolved, decided, err = ops.ResolvePaymentArrivals(t.Context(), runtime, ops.ResolvePaymentArrivalsRequest{
 			TransactionID: seen.TransactionID, ChainAssetID: seen.ChainAssetID, Outcome: outcome,
 			ExpectedIncidents: seen.Incidents, ExpectedAmount: seen.Amount, Review: seen.Review,
 			Operator: "operator:alice", Reason: paymentReason, ConsoleAuditEventID: console,
+			ConsoleAcceptLimit: limit,
 		})
 	})
 	return resolved, decided, err
@@ -107,7 +116,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			if err := ops.Run(t.Context(), runtime, nil, &out, args); err != nil {
+			if err := ops.Run(t.Context(), runtime, ops.Dependencies{}, &out, args); err != nil {
 				t.Fatalf("%s: %v", args[0], err)
 			}
 		})
@@ -598,8 +607,8 @@ func TestTheConsoleDecidesAPaymentsArrivalsAsThePersonItAudited(t *testing.T) {
 	}
 }
 
-// The console's accept names at most ops.ConsoleAcceptArrivals arrivals: past it the door refuses, naming the CLI, and
-// changes nothing; at it, the console decides.
+// The console's accept names at most ops.ConsoleAcceptArrivals arrivals, lowered here so two cross it: past the bound
+// the door refuses, naming the CLI, and changes nothing; at it, the console decides.
 func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
 	f := seedUnrequested(t)
 	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
@@ -621,10 +630,7 @@ func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
 		})
 		return id
 	}
-	bound := ops.ConsoleAcceptArrivals
-	t.Cleanup(func() { ops.ConsoleAcceptArrivals = bound })
-	ops.ConsoleAcceptArrivals = 1
-	_, _, err := f.decidePayment(t, seen, ops.ArrivalAccept, audited())
+	_, _, err := f.decidePaymentWithin(t, seen, ops.ArrivalAccept, audited(), 1)
 	requireArrivalRefusal(t, err, ops.ArrivalsExceedConsole)
 	if !strings.Contains(err.Error(), "the 2 arrivals") || !strings.Contains(err.Error(), "resolve-payment-arrivals") {
 		t.Fatalf("the refusal = %v, want the arrivals counted and the CLI named", err)
@@ -632,8 +638,7 @@ func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
 	if trail := f.secondTrail(t); trail != "0 requested, 0 named, 0 dismissed, 0 audited" {
 		t.Fatalf("the refused accept wrote: %s", trail)
 	}
-	ops.ConsoleAcceptArrivals = 2
-	if accepted, decided, err := f.decidePayment(t, seen, ops.ArrivalAccept, audited()); err != nil || !decided ||
+	if accepted, decided, err := f.decidePaymentWithin(t, seen, ops.ArrivalAccept, audited(), 2); err != nil || !decided ||
 		accepted.Incidents != 2 {
 		t.Fatalf("an accept at the bound = %+v, decided %t, %v", accepted, decided, err)
 	}

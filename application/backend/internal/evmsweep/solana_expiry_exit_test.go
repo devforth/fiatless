@@ -183,7 +183,8 @@ func requireSweepRefusal(t *testing.T, err error, sqlState, word string) {
 	if !errors.As(err, &databaseError) {
 		t.Fatalf("error = %v, want a database refusal %s mentioning %q", err, sqlState, word)
 	}
-	if databaseError.Code != sqlState || !strings.Contains(databaseError.Message, word) {
+	if databaseError.Code != sqlState ||
+		!strings.Contains(databaseError.Message, word) && databaseError.ConstraintName != word {
 		t.Fatalf("refusal = %s %q, want %s mentioning %q", databaseError.Code, databaseError.Message, sqlState, word)
 	}
 }

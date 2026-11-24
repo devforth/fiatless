@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,8 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/config"
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
 )
 
@@ -121,9 +122,24 @@ func TestAProcessBootedBeforeDNSExitsForARestartOnceItsChainComposes(t *testing.
 	}
 }
 
-func TestTheTerminalSweepDoorChecksTheConsoleDoorsRules(t *testing.T) {
-	if ops.SweepPolicyRules == nil ||
-		reflect.ValueOf(ops.SweepPolicyRules).Pointer() != reflect.ValueOf(evmsweep.ValidateEnteredPolicy).Pointer() {
+// A reporter asked for the version gets it from the binary alone: no environment, no database.
+func TestTheVersionCommandNamesTheBuildBeforeAnyConfiguration(t *testing.T) {
+	child := exec.Command(os.Args[0], "version")
+	child.Env = []string{childEnv + "=1"}
+	output, err := child.CombinedOutput()
+	if err != nil || !regexp.MustCompile(`^fiatless \S+ \S+\n$`).Match(output) {
+		t.Fatalf("fiatless version = %q, %v; want its release and commit on one line", output, err)
+	}
+}
+
+// Every input a command needs is in its dependencies: a missing one would be a nil call at run time.
+func TestTheTerminalDoorsGetEveryDependency(t *testing.T) {
+	deps := operatorDependencies(&config.Config{Mode: config.ModeTestnet}, nil)
+	if deps.TokenReaders == nil || deps.Treasuries == nil || deps.ReanchorNodes == nil {
+		t.Fatalf("operator dependencies = %+v, want every one set", deps)
+	}
+	if deps.SweepPolicyRules == nil ||
+		reflect.ValueOf(deps.SweepPolicyRules).Pointer() != reflect.ValueOf(evmsweep.ValidateEnteredPolicy).Pointer() {
 		t.Fatal("set-sweep-policy does not check a policy with the rules the console's sweep door checks")
 	}
 }

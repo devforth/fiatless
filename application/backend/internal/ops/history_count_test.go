@@ -40,7 +40,7 @@ func seedUncertifiableTreasury(t *testing.T, db *gorm.DB, networkID uuid.UUID) (
 func historyOutput(t *testing.T, db *gorm.DB) string {
 	t.Helper()
 	var output bytes.Buffer
-	if err := Run(context.Background(), db, nil, &output, []string{"history"}); err != nil {
+	if err := Run(context.Background(), db, Dependencies{}, &output, []string{"history"}); err != nil {
 		t.Fatalf("history command: %v", err)
 	}
 	return output.String()

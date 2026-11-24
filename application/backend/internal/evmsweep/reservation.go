@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/quarantine"
 
 	"github.com/google/uuid"
@@ -476,8 +477,7 @@ func normalizeReservationError(err error) error {
 	}
 	var databaseError *pgconn.PgError
 	if errors.As(err, &databaseError) {
-		if databaseError.Code == "23514" &&
-			databaseError.Message == "insufficient confirmed project asset balance for reservation" {
+		if databaseError.Code == "23514" && databaseError.ConstraintName == outbound.PostedBalanceConstraint {
 			return evmoutbound.ErrInsufficientBalance
 		}
 		if databaseError.Code == "23505" {

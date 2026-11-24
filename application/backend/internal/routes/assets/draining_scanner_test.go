@@ -185,10 +185,11 @@ func listBesideADrainingScanner(
 	}
 
 	var output strings.Builder
-	if err := ops.Run(context.Background(), runtime, testutil.TokenContract{Decimals: 6}.Readers, &output, []string{"admit-asset",
-		"-chain", networkID.String(), "-standard", cliStandard, "-contract", cliContract,
-		"-decimals", "6", "-coin", coin, "-operator", "operator:cli", "-reason", "listing beside a catch-up",
-	}); err != nil {
+	if err := ops.Run(context.Background(), runtime, ops.Dependencies{TokenReaders: testutil.TokenContract{Decimals: 6}.Readers},
+		&output, []string{"admit-asset",
+			"-chain", networkID.String(), "-standard", cliStandard, "-contract", cliContract,
+			"-decimals", "6", "-coin", coin, "-operator", "operator:cli", "-reason", "listing beside a catch-up",
+		}); err != nil {
 		t.Fatalf("the CLI's admission beside a draining scanner: %v", err)
 	}
 	if !strings.Contains(output.String(), "at allowlist revision 3") {

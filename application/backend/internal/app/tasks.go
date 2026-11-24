@@ -42,7 +42,7 @@ func (a *App) StartTasks() error {
 		return err
 	}
 	for _, task := range planned {
-		if err := tasks.Schedule(a.Scheduler, task); err != nil {
+		if err := tasks.Schedule(a.Scheduler, a.Repositories.DB, task); err != nil {
 			return fmt.Errorf("schedule task %s: %w", task.Name, err)
 		}
 	}

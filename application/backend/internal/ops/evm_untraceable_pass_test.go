@@ -577,11 +577,9 @@ func TestThePassRefusesWhatChangedWhileTheProofRan(t *testing.T) {
 func TestTheUntraceablePassCommandNamesWhatItDid(t *testing.T) {
 	f := seedReanchor(t)
 	b := newUntraceableBlock(t, f)
-	previous := ReanchorNodes
-	ReanchorNodes = f.nodes(b.configuredURL)
-	t.Cleanup(func() { ReanchorNodes = previous })
+	deps := Dependencies{ReanchorNodes: f.nodes(b.configuredURL)}
 	var out strings.Builder
-	err := Run(context.Background(), f.db, nil, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
+	err := Run(context.Background(), f.db, deps, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
 		"-tx", " " + b.untraceable.Hex() + " ,", "-archive", b.archiveURL + "/v1/secret-provider-key",
 		"-operator", "oncall@example.com", "-reason", "a call loop no node traces"})
 	if err != nil {
@@ -610,7 +608,7 @@ func TestTheUntraceablePassCommandNamesWhatItDid(t *testing.T) {
 
 	b.set(func(b *untraceableBlock) { b.withNext() })
 	out.Reset()
-	if err := Run(context.Background(), f.db, nil, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
+	if err := Run(context.Background(), f.db, deps, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
 		"-blocks", "2", "-tx", b.untraceable.Hex() + "," + b.untraceableNext.Hex(), "-archive", b.archiveURL,
 		"-operator", "oncall@example.com", "-reason", "a run of call loops no node traces"}); err != nil {
 		t.Fatalf("evm-untraceable-pass -blocks 2: %v\n%s", err, out.String())
@@ -624,7 +622,7 @@ func TestTheUntraceablePassCommandNamesWhatItDid(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := Run(context.Background(), f.db, nil, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
+	if err := Run(context.Background(), f.db, deps, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
 		"-blocks", "0", "-archive", b.archiveURL, "-operator", "oncall@example.com", "-reason", "none"}); err == nil ||
 		!strings.Contains(err.Error(), "-blocks 0") {
 		t.Fatalf("-blocks 0: %v", err)

@@ -126,9 +126,19 @@ func (a *App) composeCopy(ctx context.Context, chain chains.Chain) (bool, []Chai
 }
 
 // Each chain has its own bound, so a node that never answers holds back no other chain.
-func (a *App) composeBounded(ctx context.Context, chain chains.Chain) ([]chains.Chain, []ChainFailure, error) {
+func (a *App) composeBounded(
+	ctx context.Context, chain chains.Chain,
+) (composed []chains.Chain, failures []ChainFailure, err error) {
 	ctx, cancel := context.WithTimeout(ctx, composeAttemptTimeout)
 	defer cancel()
+	// The retry runs beside the lanes, with no recover above it: a panic leaves the chain out, as an error does.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			closeChain(chain)
+			composed, err = nil, nil
+			failures = []ChainFailure{leaveOut(chain.Name(), fmt.Errorf("composing panicked: %v", recovered))}
+		}
+	}()
 	return composeChains(ctx, a.chainDeps(ctx), []chains.Chain{chain})
 }
 

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +12,236 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/sqlfrag"
 )
+
+// The kept totals the spend guards, Home and the treasury page read, each compared with the history it sums, as the
+// runbook's checks compare them, a network per statement: rows that differ mean something wrote past the triggers.
+const (
+	keptTotalsRefresh = 15 * time.Minute
+	// Per network and check; a check that runs out leaves the pass incomplete, and its age says so.
+	keptTotalsBudget = 2 * time.Minute
+)
+
+var keptTotalsChecks = []struct{ kept, sql string }{
+	{"project_asset_account_balances", `
+SELECT count(*) FROM project_asset_accounts AS account
+  LEFT JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
+ CROSS JOIN LATERAL (
+       SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END) AS total
+         FROM project_asset_postings AS posting WHERE posting.project_asset_account_id = account.id) AS posted
+ WHERE account.blockchain_id = @network AND COALESCE(balance.posted, 0) <> COALESCE(posted.total, 0)`},
+	{"chain_address_balances", `
+SELECT count(*)
+  FROM (SELECT effect.chain_asset_id, effect.address, sum(effect.amount) AS confirmed
+          FROM chain_effects AS effect
+          JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+         WHERE effect.blockchain_id = @network AND effect.kind IN ('balance_delta', 'fee')
+           AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+           AND event.block_position IS NOT NULL
+         GROUP BY 1, 2) AS summed
+  FULL JOIN (SELECT chain_asset_id, address, confirmed FROM chain_address_balances
+              WHERE blockchain_id = @network) AS kept USING (chain_asset_id, address)
+ WHERE COALESCE(kept.confirmed, 0) <> COALESCE(summed.confirmed, 0)`},
+	{"treasury_posted_balances", `
+SELECT count(*)
+  FROM treasury_posted_sums(@network) AS summed
+  FULL JOIN (SELECT chain_asset_id, posted FROM treasury_posted_balances
+              WHERE blockchain_id = @network) AS kept USING (chain_asset_id)
+ WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0)`},
+	{"unsettled_payout_landings", `
+WITH history AS (
+    SELECT intent.id, intent.withdrawal_id, landed.id AS chain_transaction_id
+      FROM signed_transaction_intents AS intent
+      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+     WHERE intent.blockchain_id = @network AND NOT EXISTS (
+           SELECT 1 FROM project_asset_postings AS settled
+            WHERE settled.withdrawal_id = intent.withdrawal_id AND settled.source_type = 'withdrawal_settlement')
+)
+SELECT count(*)
+  FROM history
+  FULL JOIN (SELECT * FROM unsettled_payout_landings WHERE blockchain_id = @network) AS kept
+    ON kept.signed_transaction_intent_id = history.id
+ WHERE (history.id, history.withdrawal_id, history.chain_transaction_id)
+       IS DISTINCT FROM (kept.signed_transaction_intent_id, kept.withdrawal_id, kept.chain_transaction_id)`},
+	{"unlinked_sweep_landings", `
+WITH history AS (
+    SELECT landed.id
+      FROM evm_sweep_signed_transaction_intents AS intent
+      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+     WHERE intent.blockchain_id = @network AND NOT EXISTS (
+           SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
+    UNION
+    SELECT landed.id
+      FROM bitcoin_sweep_intents AS intent
+      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
+     WHERE intent.blockchain_id = @network AND NOT EXISTS (
+           SELECT 1 FROM bitcoin_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
+)
+SELECT count(*)
+  FROM history
+  FULL JOIN (SELECT chain_transaction_id FROM unlinked_sweep_landings WHERE blockchain_id = @network) AS kept
+    ON kept.chain_transaction_id = history.id
+ WHERE history.id IS NULL OR kept.chain_transaction_id IS NULL`},
+	// Each effect's wallet of ours by address and its event by key, read as recount_wallet_movements reads them.
+	{"wallet_movements", `
+WITH summed AS (
+    SELECT ours.id AS wallet_id, effect.chain_asset_id, event.chain_transaction_id,
+           COALESCE(sum(effect.amount) FILTER (WHERE event.status <> 'orphaned'), 0) AS amount,
+           max(event.event_time) AS event_time, max(event.block_position) AS block_position
+      FROM chain_effects AS effect
+     CROSS JOIN LATERAL (
+           SELECT ours.id
+             FROM (SELECT ours.id, ours.address, ours.meta_id FROM wallets AS ours
+                    WHERE ours.address = effect.address OR lower(ours.address) = effect.address
+                   OFFSET 0) AS ours
+             JOIN wallet_meta AS meta ON meta.id = ours.meta_id
+             JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = meta.blockchain_id
+            WHERE meta.blockchain_id = effect.blockchain_id
+              AND effect_address_spelling(runtime.namespace, ours.address) = effect.address
+           OFFSET 0) AS ours
+     CROSS JOIN LATERAL (
+           SELECT event.chain_transaction_id, event.status, event.event_time, event.block_position
+             FROM chain_events AS event WHERE event.id = effect.event_id
+           OFFSET 0) AS event
+     WHERE effect.blockchain_id = @network AND effect.kind IN ('balance_delta', 'fee')
+       AND event.chain_transaction_id IS NOT NULL
+     GROUP BY 1, 2, 3
+)
+SELECT count(*)
+  FROM summed
+  FULL JOIN (SELECT * FROM wallet_movements WHERE blockchain_id = @network) AS kept
+    ON kept.wallet_id = summed.wallet_id AND kept.chain_asset_id = summed.chain_asset_id
+   AND kept.chain_transaction_id = summed.chain_transaction_id
+ WHERE (summed.wallet_id, summed.amount::text, summed.event_time, summed.block_position)
+       IS DISTINCT FROM (kept.wallet_id, kept.amount::text, kept.event_time, kept.block_position)`},
+	// Only the exact direction: a credit a sweep's planning could not see yet may stay kept after its verdict. Each
+	// credit's event and transaction by its id alone: on stale statistics a network's index rescanned it per credit.
+	{"unswept_deposit_credits", `
+SELECT count(*)
+  FROM chain_effects AS credit
+ CROSS JOIN LATERAL (
+       SELECT event.chain_transaction_id, event.blockchain_id, event.status, event.finality
+         FROM chain_events AS event WHERE event.id = credit.event_id
+       OFFSET 0) AS event
+ CROSS JOIN LATERAL (
+       SELECT chain_tx.confirmed_at, chain_tx.blockchain_id, chain_tx.state
+         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id
+       OFFSET 0) AS chain_tx
+  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
+ WHERE credit.blockchain_id = @network AND credit.created_at > now() - interval '` + unsweptCreditWindow + `'
+   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
+   AND event.blockchain_id = credit.blockchain_id AND event.status = 'canonical'
+   AND event.finality IN ('confirmed', 'finalized')
+   AND chain_tx.blockchain_id = credit.blockchain_id AND chain_tx.state = 'confirmed'
+   AND EXISTS (SELECT 1 FROM chain_sweep_policies AS policy WHERE policy.chain_asset_id = credit.chain_asset_id)
+   AND NOT EXISTS (
+       SELECT 1 FROM evm_sweep_items AS item
+        WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
+          AND item.created_at > chain_tx.confirmed_at
+          AND (item.status = 'settled' AND NOT EXISTS (
+                   SELECT 1 FROM evm_sweep_leg_executions AS failed
+                    WHERE failed.evm_sweep_item_id = item.id
+                      AND failed.attention_reason_code = 'protocol_execution_failed')
+               OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
+   AND NOT EXISTS (SELECT 1 FROM unswept_deposit_credits AS kept WHERE kept.chain_effect_id = credit.id)`},
+}
+
+type keptTotalsReads struct {
+	mu sync.Mutex
+	// The process's collector starts the passes from its scrapes; a test's collector runs one when the test asks, as
+	// one started in the background would outlive the connection the test lent it.
+	passes bool
+	// Rows whose kept value is not its history's, by check and network, from each one's last read.
+	drifted map[[2]string]int64
+	// When the last pass that read every check of every network finished; zero before the first.
+	checked time.Time
+	started time.Time
+	running bool
+}
+
+// The newest drift read, never waited for: the passes run beside the scrape, a slow interval apart.
+func (c *metricsCollector) keptTotalsDrift() []metricsSample {
+	reads := &c.kept
+	reads.mu.Lock()
+	defer reads.mu.Unlock()
+	if reads.passes && !reads.running && (reads.started.IsZero() || c.now().Sub(reads.started) >= keptTotalsRefresh) {
+		reads.running, reads.started = true, c.now()
+		go c.checkKeptTotals(context.Background())
+	}
+	age := -1.0
+	if !reads.checked.IsZero() {
+		age = c.now().Sub(reads.checked).Seconds()
+	}
+	samples := []metricsSample{{
+		name: "fiatless_kept_totals_checked_seconds", kind: "gauge", value: age,
+		help: "Seconds since a pass last compared every kept total of every network with its history; -1 before " +
+			"the first pass finishes.",
+	}}
+	series := make([][2]string, 0, len(reads.drifted))
+	for key := range reads.drifted {
+		series = append(series, key)
+	}
+	slices.SortFunc(series, func(a, b [2]string) int { return strings.Compare(a[0]+a[1], b[0]+b[1]) })
+	for _, key := range series {
+		samples = append(samples, metricsSample{
+			name: "fiatless_kept_totals_drifted", kind: "gauge", value: float64(reads.drifted[key]),
+			help: "Rows of a kept total that differ from the history they sum, by kept table and network; any is a " +
+				"write past the schema's triggers, and the payout gates and Home read the wrong figure.",
+			labels: map[string]string{"kept": key[0], "network_id": key[1]},
+		})
+	}
+	return samples
+}
+
+// One pass: every check of every network, each statement on its own budget; a failure keeps that series' last read.
+func (c *metricsCollector) checkKeptTotals(ctx context.Context) {
+	complete, drifted := false, map[[2]string]int64{}
+	defer func() {
+		c.kept.mu.Lock()
+		defer c.kept.mu.Unlock()
+		if len(drifted) > 0 || complete {
+			c.kept.drifted = drifted
+		}
+		if complete {
+			c.kept.checked = c.now()
+		}
+		c.kept.running = false
+	}()
+	bound := metricsMaxSeries / len(keptTotalsChecks)
+	var networks []string
+	if err := c.db.WithContext(ctx).Raw(`SELECT id::text FROM blockchains ORDER BY id LIMIT ?`,
+		bound+1).Scan(&networks).Error; err != nil {
+		applog.L().Error("the kept totals check could not list the networks", "error", err)
+		return
+	}
+	c.kept.mu.Lock()
+	previous := c.kept.drifted
+	c.kept.mu.Unlock()
+	// Past the series bound the rest go unread, so no pass is complete.
+	complete = len(networks) <= bound
+	if !complete {
+		applog.L().Error("the kept totals check reads only the first networks", "networks", bound)
+		networks = networks[:bound]
+	}
+	for _, network := range networks {
+		for _, check := range keptTotalsChecks {
+			key := [2]string{check.kept, network}
+			statement, cancel := context.WithTimeout(ctx, keptTotalsBudget)
+			var rows int64
+			err := c.db.WithContext(statement).Raw(check.sql, sql.Named("network", network)).Scan(&rows).Error
+			cancel()
+			if err != nil {
+				complete = false
+				applog.L().Error("a kept total could not be compared with its history",
+					"kept", check.kept, "network_id", network, "error", err)
+				if last, read := previous[key]; read {
+					drifted[key] = last
+				}
+				continue
+			}
+			drifted[key] = rows
+		}
+	}
+}
 
 // Money that should be moving and is not: one query per gauge, each over ranges an index bounds.
 

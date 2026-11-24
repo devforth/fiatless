@@ -121,8 +121,6 @@ func TestTheEVMLiveLaneStreakSeesAHungNodeWhateverTheReplicaCount(t *testing.T) 
 
 			node.hang.Store(true)
 			hungAt := time.Now()
-			tasks.UseHeartbeats(db)
-			t.Cleanup(func() { tasks.UseHeartbeats(nil) })
 			// Quicker than the drain timeout, so the other replicas run many times while one holds the lease.
 			cadence := 150 * time.Millisecond
 			var schedulers []gocron.Scheduler
@@ -138,7 +136,7 @@ func TestTheEVMLiveLaneStreakSeesAHungNodeWhateverTheReplicaCount(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := tasks.Schedule(scheduler, lane); err != nil {
+				if err := tasks.Schedule(scheduler, db, lane); err != nil {
 					t.Fatalf("schedule replica %d: %v", replica, err)
 				}
 				schedulers = append(schedulers, scheduler)

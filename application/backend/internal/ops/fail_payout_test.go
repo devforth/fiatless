@@ -332,7 +332,7 @@ func TestTheFailPayoutCommandFailsThePayoutAndSaysSo(t *testing.T) {
 	payout := seedQueuedPayout(t, db, network, asset, 2*PayoutOverdueAfter)
 	var out strings.Builder
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := Run(context.Background(), runtime, nil, &out, []string{"fail-payout", "-withdrawal", payout.String(),
+		if err := Run(context.Background(), runtime, Dependencies{}, &out, []string{"fail-payout", "-withdrawal", payout.String(),
 			"-operator", "alice@example.com", "-reason", failPayoutReason}); err != nil {
 			t.Fatalf("fail-payout: %v", err)
 		}

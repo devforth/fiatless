@@ -90,6 +90,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
+		"solana-unreadable-check",
 		"reverse-gap-credit",
 	} {
 		if !strings.Contains(Usage, command) {
@@ -97,7 +98,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		}
 		// The error text discriminates: an unknown command says "unknown command", a dispatched one fails on its flags.
 		var out strings.Builder
-		err := Run(context.Background(), nil, nil, &out, []string{command})
+		err := Run(context.Background(), nil, Dependencies{}, &out, []string{command})
 		if err != nil && strings.Contains(err.Error(), "unknown command") {
 			t.Errorf("%q has no dispatch arm: %v", command, err)
 		}
@@ -137,10 +138,11 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
+		"solana-unreadable-check",
 		"reverse-gap-credit",
 	} {
 		var out strings.Builder
-		_ = Run(context.Background(), nil, nil, &out, []string{command, "-h"})
+		_ = Run(context.Background(), nil, Dependencies{}, &out, []string{command, "-h"})
 
 		found := 0
 		for _, line := range strings.Split(out.String(), "\n") {

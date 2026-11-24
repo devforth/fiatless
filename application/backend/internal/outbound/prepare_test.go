@@ -6,7 +6,35 @@ import (
 	"fiatless/internal/ledger"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// The guards' names are the contract: a reworded message still classifies, the message alone does not.
+func TestTheReservationRefusalsAreReadByTheirNames(t *testing.T) {
+	for _, test := range []struct {
+		name                     string
+		refusal                  *pgconn.PgError
+		checkpoint, insufficient bool
+	}{
+		{"the checkpoint guard by name", &pgconn.PgError{
+			Code: "55000", Message: "reworded", ConstraintName: healthyCheckpointConstraint}, true, false},
+		{"the balance guard by name", &pgconn.PgError{
+			Code: "23514", Message: "reworded", ConstraintName: PostedBalanceConstraint}, false, true},
+		{"the checkpoint message without the name", &pgconn.PgError{
+			Code: "55000", Message: "canonical checkpoint is unavailable for withdrawal reservation"}, false, false},
+		{"the balance message without the name", &pgconn.PgError{
+			Code: "23514", Message: "insufficient confirmed project asset balance for reservation"}, false, false},
+		{"a name under another code", &pgconn.PgError{
+			Code: "23514", ConstraintName: healthyCheckpointConstraint}, false, false},
+	} {
+		if IsCheckpointUnavailable(test.refusal) != test.checkpoint ||
+			IsInsufficientBalance(test.refusal) != test.insufficient {
+			t.Errorf("%s: checkpoint unavailable %t, insufficient %t; want %t, %t", test.name,
+				IsCheckpointUnavailable(test.refusal), IsInsufficientBalance(test.refusal), test.checkpoint,
+				test.insufficient)
+		}
+	}
+}
 
 // No active account to hold the money is a precondition the lane fails by name, not a signing fault to retry.
 func TestAPayoutWithNoActiveAccountIsAnInsufficientBalance(t *testing.T) {

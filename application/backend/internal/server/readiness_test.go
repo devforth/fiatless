@@ -135,7 +135,7 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		router, scheduler := readinessFixture(t, runtimeDB)
 
 		cycle := time.Second
-		if err := tasks.Schedule(scheduler, tasks.Task{
+		if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 			Name:       failingLaneTaskName,
 			Timeout:    5 * time.Second,
 			CycleDelay: &cycle,
@@ -167,7 +167,7 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 
 		cycle := time.Minute
-		if err := tasks.Schedule(scheduler, tasks.Task{
+		if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 			Name:       wedgedLaneTaskName,
 			Timeout:    10 * time.Second,
 			CycleDelay: &cycle,
@@ -206,7 +206,7 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		var startOnce, releaseOnce sync.Once
 		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 
-		if err := tasks.Schedule(scheduler, tasks.Task{
+		if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 			Name:    backfillTaskName,
 			Timeout: 30 * time.Second,
 			Do: func(context.Context) error {
@@ -383,9 +383,6 @@ func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, 
 func readinessFixture(t *testing.T, runtimeDB *gorm.DB, composed ...uuid.UUID) (*routes.Router, gocron.Scheduler) {
 	t.Helper()
 
-	tasks.UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { tasks.UseHeartbeats(nil) })
-
 	scheduler, err := gocron.NewScheduler()
 	if err != nil {
 		t.Fatalf("create scheduler: %v", err)
@@ -394,7 +391,7 @@ func readinessFixture(t *testing.T, runtimeDB *gorm.DB, composed ...uuid.UUID) (
 
 	// A one-minute cycle runs once during the test, so the aged heartbeat cannot be refreshed underneath.
 	cycle := time.Minute
-	if err := tasks.Schedule(scheduler, tasks.Task{
+	if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 		Name:       moneyLaneTaskName,
 		Timeout:    10 * time.Second,
 		CycleDelay: &cycle,

@@ -54,8 +54,8 @@ type TronTransactionRecorder interface {
 	TronTransaction(ctx context.Context, txID string) (contract string, blockNumber int64, err error)
 }
 
-// An address the node's answers name, in Base58Check, and where it was first read.
-type TronAddressSeen struct {
+// An address the node's answers name, as its chain spells it (Tron in Base58Check), and where it was first read.
+type AddressSeen struct {
 	Address, Where string
 	Tracked        bool
 }
@@ -67,7 +67,7 @@ type TronUnreadableCheckResult struct {
 	Contract            string
 	BlockNumber         int64
 	Tracked, Operations int
-	Seen                []TronAddressSeen
+	Seen                []AddressSeen
 }
 
 // Whether a transaction the Tron scanner cannot read names an address this deployment tracks, read from java-tron's
@@ -180,16 +180,16 @@ func CheckTronUnreadable(
 			"the transaction in the block the scanner names", ErrTronPassUnproven, traceNumber, traceHash, number,
 			blockHash)
 	}
-	walk := tronAddressWalk{tracked: tracked, first: map[string]string{}, hits: map[string]string{}}
-	walk.walk("gettransactionbyid", transaction)
-	walk.walk("gettransactioninfobyid", info)
+	walk := addressWalk{tracked: tracked, first: map[string]string{}, hits: map[string]string{}, spell: tronSpelling}
+	walk.walk("gettransactionbyid", transaction, walk.tronText)
+	walk.walk("gettransactioninfobyid", info, walk.tronText)
 	traces, _ := balance["transaction_balance_trace"].([]any)
 	found := false
 	for index, entry := range traces {
 		if id, _ := jsonField(entry, "transaction_identifier").(string); strings.EqualFold(id, txID) {
 			operations, _ := jsonField(entry, "operation").([]any)
 			result.Operations += len(operations)
-			walk.walk(fmt.Sprintf("getblockbalance.transaction_balance_trace[%d]", index), entry)
+			walk.walk(fmt.Sprintf("getblockbalance.transaction_balance_trace[%d]", index), entry, walk.tronText)
 			found = true
 		}
 	}
@@ -321,13 +321,15 @@ func jsonInt(value any) (int64, error) {
 	return number.Int64()
 }
 
-type tronAddressWalk struct {
-	// Keyed by the 20 bytes behind 0x41, in hex; first and hits hold where each was read first.
+type addressWalk struct {
+	// Keyed as the chain's text reader keys them (Tron: the 20 bytes behind 0x41, in hex), which spell turns into the
+	// address; first and hits hold where each was read first.
 	tracked     map[string]bool
 	first, hits map[string]string
+	spell       func(key string) string
 }
 
-func (w *tronAddressWalk) walk(path string, value any) {
+func (w *addressWalk) walk(path string, value any, text func(path, value string)) {
 	switch value := value.(type) {
 	case map[string]any:
 		keys := make([]string, 0, len(value))
@@ -336,20 +338,25 @@ func (w *tronAddressWalk) walk(path string, value any) {
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			w.walk(path+"."+key, value[key])
+			w.walk(path+"."+key, value[key], text)
 		}
 	case []any:
 		for index, item := range value {
-			w.walk(fmt.Sprintf("%s[%d]", path, index), item)
+			w.walk(fmt.Sprintf("%s[%d]", path, index), item, text)
 		}
 	case string:
-		w.text(path, value)
+		text(path, value)
 	}
+}
+
+func tronSpelling(key string) string {
+	payload, _ := hex.DecodeString(key)
+	return base58.CheckEncode(payload, tronAddressVersion)
 }
 
 // A Base58Check value whole; hex at any offset, so a topic's or ABI word's last 20 bytes, a 41-prefixed value or an
 // address packed anywhere into data is found.
-func (w *tronAddressWalk) text(path, value string) {
+func (w *addressWalk) tronText(path, value string) {
 	// A Tron address is 34 Base58 characters; decoding long text is quadratic.
 	if len(value) <= 40 {
 		if payload, version, err := base58.CheckDecode(value); err == nil && version == tronAddressVersion &&
@@ -382,7 +389,7 @@ func (w *tronAddressWalk) text(path, value string) {
 	}
 }
 
-func (w *tronAddressWalk) note(path, address string) {
+func (w *addressWalk) note(path, address string) {
 	if _, ok := w.first[address]; !ok {
 		w.first[address] = path
 	}
@@ -391,18 +398,16 @@ func (w *tronAddressWalk) note(path, address string) {
 	}
 }
 
-func (w *tronAddressWalk) hit(path, address string) {
+func (w *addressWalk) hit(path, address string) {
 	if _, ok := w.hits[address]; !ok {
 		w.hits[address] = path
 	}
 }
 
-func (w *tronAddressWalk) list() []TronAddressSeen {
-	seen := make([]TronAddressSeen, 0, len(w.first)+len(w.hits))
+func (w *addressWalk) list() []AddressSeen {
+	seen := make([]AddressSeen, 0, len(w.first)+len(w.hits))
 	add := func(address, where string) {
-		payload, _ := hex.DecodeString(address)
-		seen = append(seen, TronAddressSeen{
-			Address: base58.CheckEncode(payload, tronAddressVersion), Where: where, Tracked: w.tracked[address]})
+		seen = append(seen, AddressSeen{Address: w.spell(address), Where: where, Tracked: w.tracked[address]})
 	}
 	for address, where := range w.first {
 		add(address, where)
@@ -453,16 +458,7 @@ func runTronUnreadableCheck(
 		TxID: *txID, BlockHash: *block, NodeURL: flagOrSetting(*node, TronTraceURLSetting),
 		Configured: configuredTronNode(readers),
 	})
-	if len(checked.Seen) > 0 {
-		fmt.Fprintf(output, "addresses in the node's answers (%d):\n", len(checked.Seen))
-		for _, seen := range checked.Seen {
-			mark := ""
-			if seen.Tracked {
-				mark = "  TRACKED"
-			}
-			fmt.Fprintf(output, "  %s  %s%s\n", seen.Address, seen.Where, mark)
-		}
-	}
+	printSeen(output, checked.Seen)
 	if err != nil {
 		return err
 	}
@@ -479,6 +475,20 @@ A restart keeps the old environment file, so the scanner would not see the entry
 `, checked.TxID, checked.Contract, checked.BlockNumber, checked.BlockHash, checked.NodeHost, checked.Reference,
 		checked.BlockchainID, checked.Tracked, checked.Operations, checked.TxID, checked.BlockHash)
 	return nil
+}
+
+func printSeen(output io.Writer, seen []AddressSeen) {
+	if len(seen) == 0 {
+		return
+	}
+	fmt.Fprintf(output, "addresses in the node's answers (%d):\n", len(seen))
+	for _, address := range seen {
+		mark := ""
+		if address.Tracked {
+			mark = "  TRACKED"
+		}
+		fmt.Fprintf(output, "  %s  %s%s\n", address.Address, address.Where, mark)
+	}
 }
 
 // The configured node, through the reader the CLI opens for a network's tokens.

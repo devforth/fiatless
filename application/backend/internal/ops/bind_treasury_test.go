@@ -43,13 +43,10 @@ func ethereumTreasury() provisioning.SignerBinding {
 // As the api runs it: the runtime role, through the terminal's flags.
 func bindAtTheCLI(t *testing.T, db *gorm.DB, derive TreasuryDeriver, network uuid.UUID, address string) (string, error) {
 	t.Helper()
-	previous := Treasuries
-	Treasuries = derive
-	defer func() { Treasuries = previous }()
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = Run(context.Background(), runtime, nil, &out, []string{"bind-treasury", "-chain", network.String(),
+		err = Run(context.Background(), runtime, Dependencies{Treasuries: derive}, &out, []string{"bind-treasury", "-chain", network.String(),
 			"-address", address, "-operator", "alice", "-reason", "mainnet pilot treasury"})
 	})
 	return out.String(), err
@@ -186,11 +183,10 @@ func TestBindTreasuryRefusesToReplaceAStoredBinding(t *testing.T) {
 func TestBindTreasuryRefusesAReasonTheRowCannotKeep(t *testing.T) {
 	db := catalogDB(t)
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-	previous := Treasuries
-	Treasuries = derivesFor(ethereum, ethereumTreasury(), "ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE")
-	t.Cleanup(func() { Treasuries = previous })
+	deps := Dependencies{
+		Treasuries: derivesFor(ethereum, ethereumTreasury(), "ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE")}
 	bind := func(reason string) error {
-		return Run(context.Background(), db, nil, &strings.Builder{}, []string{"bind-treasury", "-chain",
+		return Run(context.Background(), db, deps, &strings.Builder{}, []string{"bind-treasury", "-chain",
 			ethereum.String(), "-address", evmTreasury, "-operator", "alice", "-reason", reason})
 	}
 	for name, reason := range map[string]string{

@@ -495,11 +495,8 @@ func TestReanchorRefusesWhatChangedWhileTheProofRan(t *testing.T) {
 // The terminal door names everything it did, and the operator is recorded as the terminal's.
 func TestTheReanchorCommandNamesWhatItDid(t *testing.T) {
 	f := seedReanchor(t)
-	previous := ReanchorNodes
-	ReanchorNodes = f.nodes(f.chain.PrunedURL())
-	t.Cleanup(func() { ReanchorNodes = previous })
 	var out strings.Builder
-	err := Run(context.Background(), f.db, nil, &out, []string{"reanchor", "-chain", f.network.String(),
+	err := Run(context.Background(), f.db, Dependencies{ReanchorNodes: f.nodes(f.chain.PrunedURL())}, &out, []string{"reanchor", "-chain", f.network.String(),
 		"-anchor", strconv.Itoa(reanchorAnchor), "-archive", f.chain.ArchiveURL() + "/v1/secret-provider-key",
 		"-log-span", "40", "-operator", "oncall@example.com", "-reason", reanchorReason})
 	if err != nil {

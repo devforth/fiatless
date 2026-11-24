@@ -84,13 +84,11 @@ func recurring(name string, cycle time.Duration, do TaskFunc) Task {
 func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 	ownerDB := testutil.NewPostgresDB(t)
 	runtimeDB := runtimeHandle(t, ownerDB)
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	const lane = "HealthFixtureLane"
 	ctx := context.Background()
 
-	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error { return nil }))
+	runTask(ctx, runtimeDB, recurring(lane, time.Minute, func(context.Context) error { return nil }))
 	row, found := readHealth(t, runtimeDB, lane)
 	if !found {
 		t.Fatal("a successful cycle recorded no heartbeat at all")
@@ -103,7 +101,7 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 	}
 
 	for range 2 {
-		runTask(ctx, recurring(lane, time.Minute, func(context.Context) error {
+		runTask(ctx, runtimeDB, recurring(lane, time.Minute, func(context.Context) error {
 			return errors.New("node refused the request")
 		}))
 	}
@@ -118,7 +116,7 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 		t.Fatal("a failed cycle recorded no failure timestamp")
 	}
 
-	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error {
+	runTask(ctx, runtimeDB, recurring(lane, time.Minute, func(context.Context) error {
 		panic("provider client exploded")
 	}))
 	row, _ = readHealth(t, runtimeDB, lane)
@@ -129,12 +127,12 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 		t.Fatal("a panicking cycle recorded no message")
 	}
 
-	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error { return nil }))
+	runTask(ctx, runtimeDB, recurring(lane, time.Minute, func(context.Context) error { return nil }))
 	row, _ = readHealth(t, runtimeDB, lane)
 	if row.State != "succeeded" || row.ConsecutiveFailures != 3 {
 		t.Fatalf("one success after a streak should keep the count: %+v", row)
 	}
-	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error { return nil }))
+	runTask(ctx, runtimeDB, recurring(lane, time.Minute, func(context.Context) error { return nil }))
 	row, _ = readHealth(t, runtimeDB, lane)
 	if row.State != "succeeded" || row.ConsecutiveFailures != 0 {
 		t.Fatalf("two clean cycles did not clear the failure streak: %+v", row)
@@ -161,8 +159,6 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 // Postgres text refuses invalid UTF-8 and NUL; a refused write leaves the failing lane reading 'running'.
 func TestTaskHealthRecordsAFailureWhateverBytesItsMessageHolds(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	for _, test := range []struct{ lane, message, want string }{
 		{"HealthCutInsideARuneLane", "x" + strings.Repeat("é", 1500), "x" + strings.Repeat("é", 999) + "… (truncated)"},
@@ -171,7 +167,7 @@ func TestTaskHealthRecordsAFailureWhateverBytesItsMessageHolds(t *testing.T) {
 		{"HealthInvalidByteLane", "malformed v \"\xff\"", "malformed v \"\uFFFD\""},
 		{"HealthNULByteLane", "node said \x00 here", "node said \uFFFD here"},
 	} {
-		runTask(context.Background(), recurring(test.lane, time.Minute, func(context.Context) error {
+		runTask(context.Background(), runtimeDB, recurring(test.lane, time.Minute, func(context.Context) error {
 			return errors.New(test.message)
 		}))
 		row, found := readHealth(t, runtimeDB, test.lane)
@@ -186,13 +182,11 @@ func TestTaskHealthRecordsAFailureWhateverBytesItsMessageHolds(t *testing.T) {
 
 func TestTaskHealthOpensARowItsOwnConstraintsAccept(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	// Only a lane's first cycle INSERTs, so open many lanes once rather than cycle one.
 	for lane := range 40 {
 		name := fmt.Sprintf("HealthClockLane-%02d", lane)
-		runTask(context.Background(), recurring(name, time.Minute,
+		runTask(context.Background(), runtimeDB, recurring(name, time.Minute,
 			func(context.Context) error { return nil }))
 
 		row, found := readHealth(t, runtimeDB, name)
@@ -208,7 +202,7 @@ func TestTaskHealthOpensARowItsOwnConstraintsAccept(t *testing.T) {
 
 	const cycled = "HealthClockCycledLane"
 	for range 5 {
-		runTask(context.Background(), recurring(cycled, time.Minute,
+		runTask(context.Background(), runtimeDB, recurring(cycled, time.Minute,
 			func(context.Context) error { return nil }))
 	}
 	row, _ := readHealth(t, runtimeDB, cycled)
@@ -219,12 +213,10 @@ func TestTaskHealthOpensARowItsOwnConstraintsAccept(t *testing.T) {
 
 func TestOneShotTasksAreNotRecorded(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	const backfill = "WalletBackfill-11155111-0xabc"
 	var ran bool
-	runTask(context.Background(), Task{
+	runTask(context.Background(), runtimeDB, Task{
 		Name:    backfill,
 		Timeout: 10 * time.Second,
 		Do:      func(context.Context) error { ran = true; return nil },
@@ -239,8 +231,6 @@ func TestOneShotTasksAreNotRecorded(t *testing.T) {
 
 func TestALaneBehindItsWorkRunsAgainAtOnce(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
-	UseHeartbeats(runtimeDB)
-	t.Cleanup(func() { UseHeartbeats(nil) })
 
 	const lane = "HealthCatchUpLane"
 	var deadlines []time.Time
@@ -256,7 +246,7 @@ func TestALaneBehindItsWorkRunsAgainAtOnce(t *testing.T) {
 	})
 	task.Again = func() bool { return len(deadlines) < 4 }
 
-	runTask(context.Background(), task)
+	runTask(context.Background(), runtimeDB, task)
 	if len(deadlines) != 4 {
 		t.Fatalf("a lane that asked to run again ran %d times in one cycle, want 4", len(deadlines))
 	}
@@ -271,14 +261,14 @@ func TestALaneBehindItsWorkRunsAgainAtOnce(t *testing.T) {
 	}
 
 	deadlines, failOn = nil, 2
-	runTask(context.Background(), task)
+	runTask(context.Background(), runtimeDB, task)
 	if len(deadlines) != 2 {
 		t.Fatalf("a failed run was followed at once by another: %d runs, want 2", len(deadlines))
 	}
 
 	// A lane that sets its failed items aside asks again after a failed run, and the failure is still recorded.
 	deadlines, task.AgainAfterFailure = nil, true
-	runTask(context.Background(), task)
+	runTask(context.Background(), runtimeDB, task)
 	if row, _ := readHealth(t, runtimeDB, lane); len(deadlines) != 4 || row.ConsecutiveFailures != 0 ||
 		row.FailureCount != 2 || row.LastError == nil || *row.LastError != "node refused the request" {
 		t.Fatalf("a lane asking again after a failure ran %d times: %+v", len(deadlines), row)

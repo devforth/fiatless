@@ -27,9 +27,6 @@ type SweepPolicyValidator func(
 	namespace string, standard models.AssetStandard, decimals *int, minimum, retain string,
 ) (string, string, error)
 
-// The terminal's validator, set by main for the same reason.
-var SweepPolicyRules SweepPolicyValidator
-
 var (
 	ErrTokenSweepNeedsNative = errors.New(
 		"sweeping a token needs a sweep policy on the network's native asset first, " +

@@ -294,7 +294,7 @@ func runScanBurst(t *testing.T, ctx context.Context, cfg scanRateConfig, free *e
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tasks.Schedule(scheduler, live); err != nil {
+	if err := tasks.Schedule(scheduler, nil, live); err != nil {
 		t.Fatal(err)
 	}
 	startLag, startH, _ := lagNow()
