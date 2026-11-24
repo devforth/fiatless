@@ -633,7 +633,7 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 
 	if _, err := store.GetProjectBalances(
 		context.Background(), uuid.New(),
-	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
+	); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 		t.Fatalf("unknown network balance error = %v", err)
 	}
 }

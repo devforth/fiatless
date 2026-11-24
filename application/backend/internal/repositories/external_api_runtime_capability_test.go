@@ -290,7 +290,6 @@ func seedRuntimeCapabilityStandards(
 		models.AssetStandardSolanaSPL,
 		models.AssetStandardSolanaToken2022,
 		models.AssetStandardXRPLIssued,
-		models.AssetStandardLegacyContract,
 	} {
 		assetID := uuid.New()
 		decimals := durablePtr(6)

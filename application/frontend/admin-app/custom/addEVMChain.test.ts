@@ -106,21 +106,26 @@ test("202 pending_restart is staged-not-live, and every other answer quotes the 
   assert.equal(staged.ok, true);
   assert.equal(staged.message, "Base staged. Restart the backend to start it.");
 
-  // The exact text the backend test pins for a profile the catalog lacks.
+  // The exact text the backend test pins for a profile the catalog lacks, in the backend's envelope.
   const refused = describeStagingResult(
     400,
-    { error: 'Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet', request_id: "r1" },
+    { error: { code: "invalid_request", message: 'Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet' }, request_id: "r1" },
     "Base",
   );
   assert.deepEqual(refused, {
     ok: false,
-    message: 'Base was not staged: Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet',
+    message: 'Base was not staged: Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet (invalid_request)',
   });
-  assert.deepEqual(describeStagingResult(409, { error: "Dynamic EVM configuration conflicts with the existing chain" }, "Base"), {
+  assert.deepEqual(describeStagingResult(409, { error: { code: "resource_conflict", message: "Dynamic EVM configuration conflicts with the existing chain" }, request_id: "r1" }, "Base"), {
     ok: false,
-    message: "Base was not staged: Dynamic EVM configuration conflicts with the existing chain",
+    message: "Base was not staged: Dynamic EVM configuration conflicts with the existing chain (resource_conflict)",
+  });
+  // The console's own refusal is a sentence.
+  assert.deepEqual(describeStagingResult(403, { error: "Your role does not hold custom:blockchains.configure" }, "Base"), {
+    ok: false,
+    message: "Base was not staged: Your role does not hold custom:blockchains.configure",
   });
   assert.equal(describeStagingResult(200, { id: "x" }, "Base").ok, false);
-  assert.deepEqual(describeStagingResult(502, null, "Base"), { ok: false, message: "Base was not staged: HTTP 502" });
-  assert.deepEqual(describeStagingResult(503, { error: "" }, "Base"), { ok: false, message: "Base was not staged: HTTP 503" });
+  assert.deepEqual(describeStagingResult(502, null, "Base"), { ok: false, message: "Base was not staged: The request failed with status 502" });
+  assert.deepEqual(describeStagingResult(503, { error: "" }, "Base"), { ok: false, message: "Base was not staged: The request failed with status 503" });
 });

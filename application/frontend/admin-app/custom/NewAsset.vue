@@ -26,8 +26,9 @@ import { computed, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
 import { Dialog, Input } from "@/afcl";
 import { can } from "./can";
-import { buildCoinRequest, describeErrorText, serverListingNote } from "./addToken";
+import { buildCoinRequest, serverListingNote } from "./addToken";
 import { runtimeModeMeta } from "./deploymentMode";
+import { errorMessageOf } from "./withdrawalForm";
 
 const props = defineProps<{ adminUser?: unknown }>();
 const emit = defineEmits<{ (e: "done"): void }>();
@@ -76,7 +77,7 @@ async function create() {
       created.value = `${request.body.symbol} created`;
       emit("done");
     } else {
-      error.value = response.status === 409 ? "This asset already exists" : describeErrorText(response.status, body);
+      error.value = response.status === 409 ? "This asset already exists" : errorMessageOf(body, response.status);
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);

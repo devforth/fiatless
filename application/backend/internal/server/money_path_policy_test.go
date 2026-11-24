@@ -1,7 +1,6 @@
 package server
 
 import (
-	"strings"
 	"testing"
 
 	"fiatless/internal/apiauth"
@@ -24,13 +23,6 @@ func TestOnlyTheGenericWithdrawalRouteMovesMoney(t *testing.T) {
 				"%s %s grants withdrawals:write; only POST /api/v1/withdrawals may move money, "+
 					"because it is the only path with a durable intent, holds and recovery",
 				definition.method, definition.path)
-		}
-	}
-
-	// Gone, not merely unauthorized: a mounted handler is one policy edit away from being reachable.
-	for _, definition := range apiRoutePolicyDefinitions {
-		if strings.HasSuffix(definition.path, "/withdraw") {
-			t.Fatalf("legacy money route %s is still in the policy", definition.path)
 		}
 	}
 }

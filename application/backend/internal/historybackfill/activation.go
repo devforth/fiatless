@@ -109,7 +109,7 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 				standards: make(map[models.AssetStandard]struct{}, len(configuredStream.AssetStandards)),
 			}
 			for _, standard := range configuredStream.AssetStandards {
-				if !standard.Valid() || standard == models.AssetStandardLegacyContract {
+				if !standard.Valid() {
 					return nil, fmt.Errorf("history activation stream %s has unsupported asset standard %q", key.Stream, standard)
 				}
 				stream.standards[standard] = struct{}{}

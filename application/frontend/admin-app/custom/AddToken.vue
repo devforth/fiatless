@@ -70,7 +70,6 @@ import {
   buildAdmitRequest,
   buildCoinRequest,
   describeAdmitResult,
-  describeErrorText,
   prefillFor,
   reasonError,
   serverListingNote,
@@ -79,6 +78,7 @@ import {
   type TokenDescription,
 } from "./addToken";
 import { runtimeModeMeta } from "./deploymentMode";
+import { errorMessageOf } from "./withdrawalForm";
 
 const props = withDefaults(defineProps<{ adminUser?: unknown; trigger?: "item" | "button" }>(), { adminUser: undefined, trigger: "item" });
 // An admitted token: the page that holds this dialog re-reads what it lists.
@@ -145,7 +145,7 @@ const dialogButtons = computed(() =>
 
 async function readJson<T>(response: Response): Promise<T> {
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(describeErrorText(response.status, body));
+  if (!response.ok) throw new Error(errorMessageOf(body, response.status));
   return body as T;
 }
 
@@ -171,10 +171,10 @@ async function openDialog() {
   try {
     const [catalog, coinList] = await Promise.all([
       fetch("/admin/api/catalog", { cache: "no-store" }).then((r) => readJson<{ networks?: NetworkRow[] }>(r)),
-      fetch("/admin/api/coins", { cache: "no-store" }).then((r) => readJson<{ coins?: CoinRow[] }>(r)),
+      fetch("/admin/api/coins", { cache: "no-store" }).then((r) => readJson<{ data?: CoinRow[] }>(r)),
     ]);
     networks.value = catalog.networks ?? [];
-    coins.value = coinList.coins ?? [];
+    coins.value = coinList.data ?? [];
   } catch (err) {
     loadError.value = `Could not load networks and assets: ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -191,7 +191,7 @@ async function lookUp() {
     );
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      lookupError.value = describeErrorText(response.status, body);
+      lookupError.value = errorMessageOf(body, response.status);
       return;
     }
     const token = body as TokenDescription;
@@ -238,7 +238,7 @@ async function confirm() {
       if (created.status === 409) {
         note.value = `${coin.body.code} already exists; using it.`;
       } else if (created.status !== 201) {
-        result.value = { ok: false, message: `Asset not created: ${describeErrorText(created.status, body)}` };
+        result.value = { ok: false, message: `Asset not created: ${errorMessageOf(body, created.status)}` };
         return;
       }
     }

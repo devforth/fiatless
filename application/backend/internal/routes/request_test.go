@@ -60,15 +60,3 @@ func TestABodyNamingAFieldTwiceOrInAnotherCaseIsRefused(t *testing.T) {
 		t.Fatalf("null = %+v, %v; want a nil payload", payload, err)
 	}
 }
-
-func TestAMalformedQueryIsRefusedNotReadAsFalse(t *testing.T) {
-	request := httptest.NewRequest(http.MethodGet, "/?includeInactive=tru%e", nil)
-	if value, err := QueryBool(request, "includeInactive", "IncludeInactive"); err == nil ||
-		!strings.Contains(err.Error(), "invalid request field: IncludeInactive: invalid URL escape") {
-		t.Fatalf("includeInactive=tru%%e = %v, %v; want the field refused", value, err)
-	}
-	request = httptest.NewRequest(http.MethodGet, "/?includeInactive=true", nil)
-	if value, err := QueryBool(request, "includeInactive", "IncludeInactive"); err != nil || !value {
-		t.Fatalf("includeInactive=true = %v, %v", value, err)
-	}
-}

@@ -59,7 +59,7 @@ func TestAuthorizeAPIRejectsInvalidCredentialsIdentically(t *testing.T) {
 			if called.Load() != 0 {
 				t.Fatal("protected handler was called")
 			}
-			assertErrorResponse(t, res, "unauthorized", "request-test")
+			assertStructuredAuthError(t, res, http.StatusUnauthorized, "authentication_required", "request-test")
 		})
 	}
 }
@@ -187,10 +187,10 @@ func TestAuthorizeAPIFailsClosedForUnclassifiedRoute(t *testing.T) {
 
 	router.ServeHTTP(res, req)
 
-	if res.Code != http.StatusInternalServerError || called.Load() != 0 {
-		t.Fatalf("status=%d called=%d body=%s", res.Code, called.Load(), res.Body.String())
+	if called.Load() != 0 {
+		t.Fatalf("called=%d body=%s", called.Load(), res.Body.String())
 	}
-	assertErrorResponse(t, res, "internal error", "policy-test")
+	assertStructuredAuthError(t, res, http.StatusInternalServerError, "internal_error", "policy-test")
 }
 
 func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing.T) {
@@ -230,20 +230,6 @@ func testVerifier(t *testing.T, secret string, scopes ...apiauth.Scope) *apiauth
 		t.Fatalf("NewVerifier(): %v", err)
 	}
 	return verifier
-}
-
-func assertErrorResponse(t *testing.T, res *httptest.ResponseRecorder, wantError, wantRequestID string) {
-	t.Helper()
-	var body struct {
-		Error     string `json:"error"`
-		RequestID string `json:"request_id"`
-	}
-	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode response %q: %v", res.Body.String(), err)
-	}
-	if body.Error != wantError || body.RequestID != wantRequestID {
-		t.Fatalf("response = %#v, want error=%q request_id=%q", body, wantError, wantRequestID)
-	}
 }
 
 func assertStructuredAuthError(t *testing.T, response *httptest.ResponseRecorder, status int, code, requestID string) {

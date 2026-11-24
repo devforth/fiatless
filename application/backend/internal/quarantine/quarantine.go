@@ -109,11 +109,16 @@ func End(db *gorm.DB, lane string, ids ...uuid.UUID) error {
 	return nil
 }
 
-// Filter is ANDed into a claim: false while the item waits for an operator. Arguments are SQL; lanes are constants.
+// Filter is ANDed into a claim: false while the item waits for an operator. Arguments are SQL; lanes are constants,
+// each still written as an escaped literal.
 func Filter(item, asset string, lanes ...string) string {
+	literals := make([]string, len(lanes))
+	for i, lane := range lanes {
+		literals[i] = "'" + strings.ReplaceAll(lane, "'", "''") + "'"
+	}
 	clause := `NOT EXISTS (
 		SELECT 1 FROM lane_item_quarantine AS quarantined
-		 WHERE quarantined.lane IN ('` + strings.Join(lanes, `', '`) + `')
+		 WHERE quarantined.lane IN (` + strings.Join(literals, ", ") + `)
 		   AND quarantined.item_id = ` + item + `
 		   AND quarantined.status = 'operator_attention'`
 	if asset != "" {

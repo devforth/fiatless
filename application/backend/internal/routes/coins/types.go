@@ -1,40 +1,17 @@
 package coins
 
-import (
-	"time"
+import "github.com/google/uuid"
 
-	"fiatless/internal/models"
-
-	"github.com/google/uuid"
-)
-
-type GetCoinResponse struct {
-	ID       uuid.UUID `json:"id"`
-	Code     string    `json:"code"`
-	Name     string    `json:"name"`
-	Symbol   string    `json:"symbol"`
-	LogoURL  string    `json:"logoUrl"`
-	IsActive bool      `json:"isActive"`
+type CoinResponse struct {
+	ID      uuid.UUID `json:"id"`
+	Code    string    `json:"code"`
+	Name    string    `json:"name"`
+	Symbol  string    `json:"symbol"`
+	LogoURL *string   `json:"logo_url"`
 }
 
-type GetCoinsResponse struct {
-	Coins []GetCoinResponse `json:"coins"`
-}
-
-type GetTokenResponse struct {
-	ID              uuid.UUID        `json:"id"`
-	CoinID          uuid.UUID        `json:"coinId"`
-	ContractAddress *string          `json:"contractAddress,omitempty"`
-	Type            models.TokenType `json:"type"`
-	Name            string           `json:"name"`
-	Symbol          string           `json:"symbol"`
-	BlockchainID    uuid.UUID        `json:"blockchainId"`
-	LogoURL         string           `json:"logoUrl"`
-	CreatedAt       time.Time        `json:"createdAt"`
-}
-
-type GetTokensResponse struct {
-	Tokens []GetTokenResponse `json:"tokens"`
+type CoinsResponse struct {
+	Data []CoinResponse `json:"data"`
 }
 
 type CreateCoinRequestBody struct {
@@ -42,6 +19,5 @@ type CreateCoinRequestBody struct {
 	Name        string            `json:"name"`
 	Symbol      string            `json:"symbol"`
 	LogoURL     string            `json:"logo_url"`
-	IsActive    bool              `json:"is_active"`
 	RateSources map[string]string `json:"rate_sources"`
 }

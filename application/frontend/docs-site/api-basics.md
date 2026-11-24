@@ -35,7 +35,11 @@ After {{ facts.idempotency_ttl_h }} h a key is forgotten, and a retried `createW
 
 ## Lists
 
-A paged list returns `data` and a `page` object. While `has_more` is `true`, call again with `cursor` set to `next_cursor` and the same filters. Set `limit` to change the page size; `listBalances` returns every row at once.
+A paged list returns `data` and `next_cursor`. While `next_cursor` is not `null`, call again with `cursor` set to it and the same filters. Set `limit` to change the page size; `listBalances` returns every row at once.
+
+## Times
+
+Every time is RFC 3339 in UTC, ending in Z, such as `2026-11-23T12:15:38Z`, in answers and in events alike.
 
 ## Request IDs
 
@@ -43,13 +47,13 @@ Every response carries `X-Request-ID`, and an error body repeats it as `request_
 
 ## Errors
 
-A request body must be JSON sent with `Content-Type: application/json`, or the call gets `415` with `unsupported_media_type`. An unknown field or query parameter gets `400` with `invalid_request`.
+A request body must be JSON sent with `Content-Type: application/json`, or the call gets `415` with `unsupported_media_type`. An unknown field or query parameter gets `400` with `invalid_request`, and so does a filter that names nothing on the install, such as an unknown `wallet_id`; `404` is only for an id in the path, or a network a create call names.
 
-Every error has this body. Branch on `code`; `message` is for people.
+Every error has this body. Branch on `code`; `message` is for people. `field` names the request field the error is about, when there is one: a body member's path, such as `destination.address`, or a parameter's name.
 
 ```json
 {
-  "error": { "code": "invalid_request", "message": "invalid request field: amount" },
+  "error": { "code": "invalid_request", "message": "invalid request field: amount", "field": "amount" },
   "request_id": "9481da45-9ae5-4fce-a252-0190235a8f45"
 }
 ```

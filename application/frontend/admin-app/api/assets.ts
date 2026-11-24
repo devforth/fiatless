@@ -14,7 +14,7 @@ type Fields = Readonly<Record<string, Field>>;
 // The backend's request types (routes/coins, routes/assets); rate_sources maps a provider to its instrument.
 const isTextMap = (value: unknown) =>
   value !== null && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(isText);
-const COIN_FIELDS = { code: isText, name: isText, symbol: isText, logo_url: isText, is_active: isFlag, rate_sources: isTextMap };
+const COIN_FIELDS = { code: isText, name: isText, symbol: isText, logo_url: isText, rate_sources: isTextMap };
 const ADMIT_FIELDS = { contract: isText, coin: isText, decimals: orNull(isWhole), reason: isText };
 const ENABLE_FIELDS = { deposit: isFlag, withdraw: isFlag, verified_by: isText, reason: isText };
 

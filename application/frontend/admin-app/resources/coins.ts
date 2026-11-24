@@ -7,6 +7,7 @@ import type {
 import { callFiatless, onMainnet } from "../api/fiatless.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { MAINNET_LISTING } from "../custom/addToken.js";
+import { errorMessageOf } from "../custom/withdrawalForm.js";
 import { sessionCan } from "../permissions.js";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -21,7 +22,6 @@ function coinRequestFromRecord(record: Record<string, unknown>) {
     name: text("name"),
     symbol: text("symbol"),
     logo_url: text("logo_url"),
-    is_active: record.is_active === true,
     rate_sources: isRecord(meta) && isRecord(meta.rate_sources) ? meta.rate_sources : {},
   };
 }
@@ -70,8 +70,7 @@ async function createCoinThroughBackend({
   if (upstream.response.status === 201 && id !== "") {
     return { ok: false, error: null, redirectToRecordId: id };
   }
-  const stated = isRecord(answer) && typeof answer.error === "string" && answer.error !== "" ? answer.error : "";
-  return { ok: false, error: stated || `Backend answered ${upstream.response.status}` };
+  return { ok: false, error: errorMessageOf(answer, upstream.response.status) };
 }
 
 // Coins are logical assets (USDT, ETH); the Assets page lists each one's deployments from chain_assets.
@@ -145,8 +144,7 @@ export default {
       name: "is_active",
       label: "Quoted",
       type: AdminForthDataTypes.BOOLEAN,
-      required: true,
-      suggestOnCreate: true,
+      showIn: { create: false },
     },
     {
       name: "created_at",

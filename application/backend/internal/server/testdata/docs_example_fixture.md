@@ -29,10 +29,7 @@ curl -sS "$FIATLESS_URL/api/v1/networks" \
       "created_at": "2026-09-24T09:00:00Z"
     }
   ],
-  "page": {
-    "next_cursor": null,
-    "has_more": false
-  }
+  "next_cursor": null
 }
 ```
 
@@ -75,10 +72,7 @@ curl -sS "$FIATLESS_URL/api/v1/assets?network_id=$NETWORK_ID&state=active" \
       "created_at": "2026-09-24T09:00:00Z"
     }
   ],
-  "page": {
-    "next_cursor": null,
-    "has_more": false
-  }
+  "next_cursor": null
 }
 ```
 

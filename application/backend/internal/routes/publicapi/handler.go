@@ -434,7 +434,7 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 		Memo:            request.Destination.Memo,
 	})
 	if err != nil {
-		return invalidField("destination", err)
+		return invalidField(destinationField(err), err)
 	}
 	request.Destination.Address = validatedDestination.CanonicalAddress
 	request.Destination.Tag = validatedDestination.Tag
@@ -564,7 +564,7 @@ func paginate[T any](records []T, limit int, position func(T) (time.Time, uuid.U
 }
 
 func newPageEnvelope[T any](data []T, next *string) pageEnvelope[T] {
-	return pageEnvelope[T]{Data: data, Page: pageResponse{NextCursor: next, HasMore: next != nil}}
+	return pageEnvelope[T]{Data: data, NextCursor: next}
 }
 
 func getByID[R, P any](
@@ -641,7 +641,25 @@ func parseNonzeroUUID(raw string) (uuid.UUID, error) {
 }
 
 func invalidField(field string, cause error) error {
-	return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request field: "+field, cause)
+	return fieldError(field, "invalid request field: "+field, cause)
+}
+
+// The member of the request's destination a refusal is about.
+func destinationField(err error) string {
+	switch {
+	case errors.Is(err, withdrawaldestination.ErrTagNotAllowed), errors.Is(err, withdrawaldestination.ErrInvalidTag):
+		return "destination.tag"
+	case errors.Is(err, withdrawaldestination.ErrMemoNotAllowed):
+		return "destination.memo"
+	case errors.Is(err, withdrawaldestination.ErrDestinationType):
+		return "destination.type"
+	case errors.Is(err, withdrawaldestination.ErrInvalidAddress), errors.Is(err, withdrawaldestination.ErrWrongNetwork),
+		errors.Is(err, withdrawaldestination.ErrUnsupportedType), errors.Is(err, withdrawaldestination.ErrInvalidChecksum),
+		errors.Is(err, withdrawaldestination.ErrUnsafeDestination):
+		return "destination.address"
+	default:
+		return "destination"
+	}
 }
 
 // maxLength counts characters, as the spec's maxLength and a varchar column do.

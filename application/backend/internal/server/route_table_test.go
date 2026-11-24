@@ -29,16 +29,15 @@ func TestRouteTable(t *testing.T) {
 
 	const requestID = "route-table"
 	const id = "0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"
-	const (
-		legacy401 = `{"error":"unauthorized","request_id":"route-table"}`
-		public401 = `{"error":{"code":"authentication_required","message":"authentication required"},"request_id":"route-table"}`
-		legacy403 = `{"error":"forbidden","request_id":"route-table"}`
-		public403 = `{"error":{"code":"permission_denied","message":"permission denied"},"request_id":"route-table"}`
-		internal  = `{"error":"internal error","request_id":"route-table"}`
-	)
-	invalid := func(field string) string {
-		return `{"error":"invalid request field: ` + field + `","request_id":"route-table"}`
+	// One envelope on every route, the operator doors' included.
+	envelope := func(code, message string) string {
+		return `{"error":{"code":"` + code + `","message":"` + message + `"},"request_id":"route-table"}`
 	}
+	public401 := envelope("authentication_required", "authentication required")
+	public403 := envelope("permission_denied", "permission denied")
+	internal := envelope("internal_error", "internal error")
+	invalid := func(message string) string { return envelope("invalid_request", message) }
+	invalidID := `{"error":{"code":"invalid_request","message":"invalid request field: id","field":"id"},"request_id":"route-table"}`
 
 	type row struct {
 		method, path string
@@ -58,7 +57,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/balances", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/transactions", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/transactions/" + id, status: 401, want: public401},
-		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", status: 401, want: legacy401},
+		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/withdrawals", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/withdrawals/" + id, status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-endpoints", status: 401, want: public401},
@@ -76,23 +75,20 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/" + id + "/credit", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
-		{method: "GET", path: "/api/v1/blockchains/evm/available", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/blockchains", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets/" + id + "/enable", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/blockchains/" + id + "/confirmation-policy", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/coins", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/coins", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/coins/" + id, status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/coins/" + id + "/tokens", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/coins/" + id + "/resolve-token", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/sweeps/sessions", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/sweeps/sessions", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/sweeps/assets", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/sweeps/assets/" + id, status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/sweeps/networks/" + id, status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/sweeps/cases", status: 401, want: legacy401},
+		{method: "GET", path: "/api/v1/blockchains/evm/available", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/blockchains", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets/" + id + "/enable", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/blockchains/" + id + "/confirmation-policy", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/coins", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/coins", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/sweeps/sessions", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/sweeps/sessions", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/sweeps/assets", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/sweeps/assets/" + id, status: 401, want: public401},
+		{method: "POST", path: "/api/v1/sweeps/networks/" + id, status: 401, want: public401},
+		{method: "GET", path: "/api/v1/sweeps/cases", status: 401, want: public401},
 	}
 	if len(unauthenticated) != len(apiRoutePolicies) {
 		t.Fatalf("table has %d unauthenticated rows, policy table has %d routes", len(unauthenticated), len(apiRoutePolicies))
@@ -114,9 +110,9 @@ func TestRouteTable(t *testing.T) {
 		{method: "HEAD", path: "/livez", status: 405},
 		{method: "DELETE", path: "/livez", status: 405},
 
-		{method: "GET", path: "/api/v1/coins", secret: "not-a-key", status: 401, want: legacy401, echoesID: true},
+		{method: "GET", path: "/api/v1/coins", secret: "not-a-key", status: 401, want: public401, echoesID: true},
 		{method: "GET", path: "/api/v1/metrics", secret: readOnly, status: 403, want: public403, echoesID: true},
-		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", secret: readOnly, status: 403, want: legacy403, echoesID: true},
+		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/wallets", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "GET", path: "/api/v1/admin/treasury", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/treasury/counts", secret: readOnly, status: 403, want: public403, echoesID: true},
@@ -124,40 +120,42 @@ func TestRouteTable(t *testing.T) {
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/withdrawals/" + id + "/fail-consumed-nonce", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/withdrawals/not-a-uuid/fail-consumed-nonce", secret: allScopes, status: 400,
-			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
+			want: invalidID, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/withdrawals/" + id + "/fail", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/withdrawals/not-a-uuid/fail", secret: allScopes, status: 400,
-			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
+			want: invalidID, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/" + id + "/credit", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/not-a-uuid/credit", secret: allScopes, status: 400,
-			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
+			want: invalidID, echoesID: true},
 		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "GET", path: "/api/v1/admin/transactions/not-a-uuid/unrequested-arrivals", secret: allScopes, status: 400,
-			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
+			want: invalidID, echoesID: true},
 
 		// Fixture handlers have no repositories: a request that decodes panics, and the recovered 500 proves the order.
-		{method: "GET", path: "/api/v1/coins?includeInactive=maybe", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
-		{method: "GET", path: "/api/v1/coins?includeInactive=", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
-		{method: "GET", path: "/api/v1/coins/" + id + "/tokens?includeInactive=false", secret: allScopes, status: 500, want: internal, echoesID: true},
+		{method: "GET", path: "/api/v1/coins?includeInactive=true", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},
+		{method: "GET", path: "/api/v1/coins", secret: allScopes, status: 500, want: internal, echoesID: true},
+		{method: "GET", path: "/api/v1/coins/" + id, secret: allScopes, status: 404},
+		{method: "GET", path: "/api/v1/coins/" + id + "/tokens", secret: allScopes, status: 404},
+		{method: "GET", path: "/api/v1/coins/" + id + "/resolve-token", secret: allScopes, status: 404},
 		{method: "POST", path: "/api/v1/rates/sources", secret: allScopes, body: `{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"reviewed"}`, status: 415,
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/rates/sources", secret: readOnly, status: 403, want: public403, echoesID: true},
-		{method: "GET", path: "/api/v1/sweeps/cases", secret: readOnly, status: 403, want: legacy403, echoesID: true},
-		{method: "POST", path: "/api/v1/sweeps/networks/" + id, secret: readOnly, status: 403, want: legacy403, echoesID: true},
+		{method: "GET", path: "/api/v1/sweeps/cases", secret: readOnly, status: 403, want: public403, echoesID: true},
+		{method: "POST", path: "/api/v1/sweeps/networks/" + id, secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/sweeps/networks/not-a-uuid", secret: allScopes, body: `{"enabled":false,"reason":"x"}`,
-			status: 400, want: `{"error":"invalid network id","request_id":"route-table"}`, echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: readOnly, status: 403, want: legacy403, echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: ``, status: 400, want: invalid("Payload"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":`, status: 400, want: invalid("Payload"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `null`, status: 400, want: `{"error":"Invalid request body","request_id":"route-table"}`, echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"BTC USD","name":"x","symbol":"X"}`, status: 400, want: `{"error":"code must be 1-64 lowercase letters, digits, '-' or '_'","request_id":"route-table"}`, echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC","rate_sources":{"kraken":"btcusd"}}`, status: 400, want: `{"error":"rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD","request_id":"route-table"}`, echoesID: true},
+			status: 400, want: invalid("invalid network id"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: readOnly, status: 403, want: public403, echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: ``, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"BTC USD","name":"x","symbol":"X"}`, status: 400, want: invalid("code must be 1-64 lowercase letters, digits, '-' or '_'"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC","rate_sources":{"kraken":"btcusd"}}`, status: 400, want: invalid("rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 500, want: internal, echoesID: true},
-		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{"chain_id":1,"unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
-		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `null`, status: 400, want: `{"error":"Invalid request body","request_id":"route-table"}`, echoesID: true},
-		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{}`, status: 500, want: `{"error":"Dynamic EVM configuration store is unavailable","request_id":"route-table"}`, echoesID: true},
+		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{"chain_id":1,"unknown":true}`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{}`, status: 500, want: envelope("internal_error", "Dynamic EVM configuration store is unavailable"), echoesID: true},
 	}...)
 
 	for _, r := range rows {

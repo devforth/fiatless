@@ -50,6 +50,7 @@ import { formatConsoleDateTime } from "./consoleDate";
 import { consoleCatalog, type CatalogNetwork } from "./catalogData";
 import { networkLabel } from "./coinDeployments";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
+import { errorMessageOf } from "./withdrawalForm";
 
 onMounted(() => setPageTitle("Confirmation policy"));
 
@@ -102,7 +103,7 @@ async function submit(dialog: { hide: () => void }) {
       body: JSON.stringify({ required_confirmation_count: Number(nextCount.value), change_reason: reason.value.trim() }),
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `The change was refused (${response.status}).`);
+    if (!response.ok) throw new Error(errorMessageOf(body, response.status));
     dialog.hide();
     notice.value = `Version ${body.version} activated.`;
     await load();

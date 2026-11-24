@@ -62,7 +62,8 @@ import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
 import { sweepPolicyText } from "./chainStatus";
-import { buildEnableRequest, canEnable, describeErrorText, serverListingNote } from "./addToken";
+import { buildEnableRequest, canEnable, serverListingNote } from "./addToken";
+import { errorMessageOf } from "./withdrawalForm";
 import type { CatalogAsset as NetworkAsset } from "./catalogData";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
 import { runtimeModeMeta } from "./deploymentMode";
@@ -106,7 +107,7 @@ async function reload(quiet = false) {
   try {
     const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(props.networkId)}/assets`, { cache: "no-store" });
     const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(describeErrorText(response.status, body));
+    if (!response.ok) throw new Error(errorMessageOf(body, response.status));
     assets.value = ((body as { data?: NetworkAsset[] } | null)?.data ?? []).slice().sort((a, b) =>
       (a.standard === "native") !== (b.standard === "native") ? (a.standard === "native" ? -1 : 1) : a.symbol.localeCompare(b.symbol));
   } catch (cause) {
@@ -163,7 +164,7 @@ const submitEnable = (asset: NetworkAsset) =>
     const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(props.networkId)}/assets/${encodeURIComponent(asset.id)}/enable`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(built.body),
     });
-    if (!response.ok) throw new Error(describeErrorText(response.status, await response.json().catch(() => null)));
+    if (!response.ok) throw new Error(errorMessageOf(await response.json().catch(() => null), response.status));
     await reload();
   }, `${asset.symbol} enabled`);
 

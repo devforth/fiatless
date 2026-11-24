@@ -93,18 +93,18 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
     is_active: true,
     meta: { rate_sources: { kraken: "USDXUSD", gemini: "usdxusd" } },
   };
+  // is_active is not the API's: a coin is quoted when it has rate sources.
   // The code goes as typed; the backend normalises it.
   const body = {
     code: " USDx ",
     name: "USD X",
     symbol: "USDX",
     logo_url: "/static/usdx.svg",
-    is_active: true,
     rate_sources: { kraken: "USDXUSD", gemini: "usdxusd" },
   };
   const created = {
     id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11",
-    code: "usdx", name: "USD X", symbol: "USDX", logoUrl: "/static/usdx.svg", isActive: true,
+    code: "usdx", name: "USD X", symbol: "USDX", logo_url: "/static/usdx.svg",
   };
   let upstream: { status: number; body: unknown } = { status: 201, body: created };
   let { rows, order, adminforth } = fakeAdminforth({ ok: true });
@@ -144,31 +144,33 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
   const { meta: _meta, ...withoutMeta } = { ...record, is_active: false };
   void _meta;
   fetchMock.mock.mockImplementationOnce(async (...[, options]: Parameters<typeof fetch>) => {
-    assert.deepEqual(JSON.parse(String(options?.body)), { ...body, is_active: false, rate_sources: {} });
+    assert.deepEqual(JSON.parse(String(options?.body)), { ...body, rate_sources: {} });
     return new Response(JSON.stringify(created), { status: 201 });
   });
   assert.equal((await invoke(creator, withoutMeta)).redirectToRecordId, created.id);
   upstream = { status: 201, body: { code: "usdx" } };
-  assert.deepEqual(await invoke(creator), { ok: false, error: "Backend answered 201" });
+  assert.deepEqual(await invoke(creator), { ok: false, error: "The request failed with status 201" });
   upstream = { status: 200, body: created };
-  assert.deepEqual(await invoke(creator), { ok: false, error: "Backend answered 200" });
+  assert.deepEqual(await invoke(creator), { ok: false, error: "The request failed with status 200" });
   upstream = { status: 201, body: created };
-  fetchMock.mock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: "code must be 1-64 lowercase letters, digits, '-' or '_'" }), { status: 400 }));
-  assert.deepEqual(await invoke(creator, {}), { ok: false, error: "code must be 1-64 lowercase letters, digits, '-' or '_'" });
+  fetchMock.mock.mockImplementationOnce(async () => new Response(JSON.stringify({
+    error: { code: "invalid_request", message: "code must be 1-64 lowercase letters, digits, '-' or '_'" }, request_id: "r",
+  }), { status: 400 }));
+  assert.deepEqual(await invoke(creator, {}), { ok: false, error: "code must be 1-64 lowercase letters, digits, '-' or '_' (invalid_request)" });
   assert.equal(rows[rows.length - 1].target_id, "unspecified");
 
-  upstream = { status: 409, body: { error: 'coin "usdx" already exists', request_id: "r" } };
-  assert.deepEqual(await invoke(creator), { ok: false, error: 'coin "usdx" already exists' });
+  upstream = { status: 409, body: { error: { code: "resource_conflict", message: 'coin "usdx" already exists' }, request_id: "r" } };
+  assert.deepEqual(await invoke(creator), { ok: false, error: 'coin "usdx" already exists (resource_conflict)' });
   upstream = {
     status: 400,
-    body: { error: "rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD", request_id: "r" },
+    body: { error: { code: "invalid_request", message: "rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD" }, request_id: "r" },
   };
   assert.deepEqual(await invoke(creator), {
     ok: false,
-    error: "rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD",
+    error: "rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD (invalid_request)",
   });
   upstream = { status: 502, body: "bad gateway" };
-  assert.deepEqual(await invoke(creator), { ok: false, error: "Backend answered 502" });
+  assert.deepEqual(await invoke(creator), { ok: false, error: "The request failed with status 502" });
 
   // Round 30 F11's class: a value the backend refuses never reaches the append-only trail first.
   const kept = rows.length;

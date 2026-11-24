@@ -28,7 +28,7 @@ test("the registry follows its pagination envelope, the console catalog is one r
     assert.equal(urls.length, 1, "a role without the key never asks");
     answer = { status: 503, body: { error: "Networks and assets are unavailable" } };
     await assert.rejects(consoleCatalog(user), /Networks and assets are unavailable/);
-    answer = { status: 200, body: { data: [], page: { next_cursor: null } } };
+    answer = { status: 200, body: { data: [], next_cursor: null } };
     await assert.rejects(consoleCatalog(user), /Could not read the catalog/, "a merchant-API page is not the catalog");
   } finally { globalThis.fetch = original; }
 });

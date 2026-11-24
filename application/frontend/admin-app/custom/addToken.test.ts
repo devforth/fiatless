@@ -10,7 +10,6 @@ import {
   canEnable,
   deriveCoinCode,
   describeAdmitResult,
-  describeErrorText,
   identityOf,
   prefillFor,
   reasonError,
@@ -88,6 +87,17 @@ test("the Networks page's one Add menu holds both doors and shows only where a d
   assert.match(source("AddToken.vue"), /fetch\(`\/admin\/api\/blockchains\/\$\{encodeURIComponent\(networkId\.value\)\}\/assets`, postJSON\(admit\.body\)\)/);
 });
 
+// Each dialog reads a refusal through errorMessageOf: the backend's envelope, or the console's own sentence.
+test("the token, chain, asset and policy dialogs read every refusal through errorMessageOf", () => {
+  for (const file of ["AddToken.vue", "AddEVMChain.vue", "NewAsset.vue", "AssetsPanel.vue", "ConfirmationPolicies.vue"]) {
+    const text = source(file);
+    assert.match(text, /errorMessageOf\((body|data|await response\.json\(\)\.catch\(\(\) => null\)), (response|res|created)\.status\)/, file);
+    assert.doesNotMatch(text, /describeErrorText|\b(body|data)\??\.error\b/, file);
+  }
+  // The coins door answers {data}, as every list does.
+  assert.match(source("AddToken.vue"), /coins\.value = coinList\.data \?\? \[\];/);
+});
+
 const coins: CoinRow[] = [
   { id: "c-usdt", code: "usdt", name: "Tether USD", symbol: "USDT" },
   { id: "c-eth", code: "eth", name: "Ether", symbol: "ETH" },
@@ -156,7 +166,7 @@ test("an admission needs a looked-up contract, a chosen coin and a stated reason
 test("a new coin is the backend's CreateCoinRequestBody with the code normalised and checked by its rule", () => {
   assert.deepEqual(buildCoinRequest({ code: " USDx ", name: " USD X ", symbol: " USDX " }), {
     ok: true,
-    body: { code: "usdx", name: "USD X", symbol: "USDX", is_active: true, rate_sources: {} },
+    body: { code: "usdx", name: "USD X", symbol: "USDX", rate_sources: {} },
   });
   const rule = "code must be 1-64 lowercase letters, digits, '-' or '_'";
   for (const code of ["", "-usd", "usd.e", "us d", "a".repeat(65)]) {
@@ -183,22 +193,6 @@ test("enabling needs a capability, how it was verified, and a reason", () => {
   for (const state of ["active", "quarantined", "rejected", ""]) assert.equal(canEnable(state), false, state);
 });
 
-test("a refusal is the stable reason then the backend's words verbatim; anything else its error or status", () => {
-  assert.equal(
-    describeErrorText(409, { reason: "not_a_token", message: "No token contract answers at this address" }),
-    "not_a_token: No token contract answers at this address",
-  );
-  assert.equal(describeErrorText(409, { reason: "scanner_busy" }), "scanner_busy: The backend refused the request.");
-  assert.equal(describeErrorText(409, { message: "raced" }), "refused: raced");
-  // A 409 in the coins door's shape (a duplicate) has no reason code: its error is shown as is.
-  assert.equal(describeErrorText(409, { error: 'coin "usdx" already exists' }), 'coin "usdx" already exists');
-  assert.equal(describeErrorText(400, { error: "invalid contract address" }), "invalid contract address");
-  assert.equal(describeErrorText(404, { error: "network not found" }), "network not found");
-  assert.equal(describeErrorText(503, null), "HTTP 503");
-  assert.equal(describeErrorText(502, { error: "" }), "HTTP 502");
-  assert.equal(describeErrorText(500, "bad gateway"), "HTTP 500");
-});
-
 test("202 is an admission in the backend's own words, 200 an asset already there, and everything else a refusal", () => {
   assert.deepEqual(
     describeAdmitResult(202, { chain_asset_id: "a", revision: 7, asset_count: 3, already_admitted: false, status: "adopted", message: "DFCN is admitted on Tron (NILE) and the scanner already decodes it." }),
@@ -218,11 +212,16 @@ test("202 is an admission in the backend's own words, 200 an asset already there
     describeAdmitResult(200, { already_admitted: true, status: "admitted", message: "USDT was already admitted on Tron (NILE); nothing changed." }).message,
     "USDT was already admitted on Tron (NILE); nothing changed.",
   );
-  assert.deepEqual(describeAdmitResult(409, { reason: "decimals_mismatch", message: "the contract reports 18" }), {
+  // A refusal is the backend's envelope, its reason the code; the console's own routes refuse in a sentence.
+  assert.deepEqual(describeAdmitResult(409, { error: { code: "decimals_mismatch", message: "the contract reports 18" }, request_id: "r1" }), {
     ok: false,
-    message: "decimals_mismatch: the contract reports 18",
+    message: "the contract reports 18 (decimals_mismatch)",
   });
-  assert.deepEqual(describeAdmitResult(400, { error: "unknown coin" }), { ok: false, message: "unknown coin" });
+  assert.deepEqual(describeAdmitResult(400, { error: { code: "invalid_request", message: "unknown coin" }, request_id: "r1" }),
+    { ok: false, message: "unknown coin (invalid_request)" });
+  assert.deepEqual(describeAdmitResult(403, { error: "Your role does not hold custom:blockchains.configure" }),
+    { ok: false, message: "Your role does not hold custom:blockchains.configure" });
+  assert.deepEqual(describeAdmitResult(502, null), { ok: false, message: "The request failed with status 502" });
   assert.equal(describeAdmitResult(200, { chain_asset_id: "a" }).ok, false);
 });
 

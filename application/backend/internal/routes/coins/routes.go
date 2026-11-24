@@ -19,7 +19,6 @@ import (
 	"fiatless/internal/routes"
 	"fiatless/pkg/utils"
 
-	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -34,9 +33,6 @@ func NewHandler(repos *repositories.Repositories) *Handler {
 
 func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/coins", apperr.Wrap(h.GetCoins))
-	router.Handle("GET /api/v1/coins/{coin_id}", apperr.Wrap(h.GetCoin))
-	router.Handle("GET /api/v1/coins/{coin_id}/tokens", apperr.Wrap(h.GetCoinTokens))
-	router.Handle("GET /api/v1/coins/{coin_id}/resolve-token", apperr.Wrap(h.ResolveToken))
 	router.Handle("POST /api/v1/coins", apperr.Wrap(h.CreateCoin))
 }
 
@@ -76,7 +72,7 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 		}
 		return repositories.RecordOperatorAudit(tx, "operator:"+principal.KeyID(), "coin.create", "coin", coin.Code,
 			nil, map[string]any{"id": coin.ID, "code": coin.Code, "name": coin.Name, "symbol": coin.Symbol,
-				"logo_url": coin.LogoURL, "is_active": coin.IsActive, "meta": coin.Meta})
+				"logo_url": coin.LogoURL, "meta": coin.Meta})
 	}); err != nil {
 		var appErr *apperr.Error
 		if errors.As(err, &appErr) && appErr.Kind == apperr.Conflict {
@@ -85,8 +81,7 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 		return apperr.E(apperr.Internal, "could not create coin", err)
 	}
 	applog.L().Info("coin created",
-		"code", coin.Code, "coin_id", coin.ID.String(), "is_active", coin.IsActive,
-		"request_id", reqctx.RequestID(r.Context()))
+		"code", coin.Code, "coin_id", coin.ID.String(), "request_id", reqctx.RequestID(r.Context()))
 	return utils.RespondWithJSON(w, http.StatusCreated, toCoinResponse(coin))
 }
 
@@ -120,111 +115,33 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 		return models.Coin{}, err
 	}
 	meta := datatypes.JSON(metadata)
+	// is_active keeps the column's default: nothing reads it, and it goes with the column.
 	return models.Coin{
 		ID: constants.DeriveCoinID(code), Code: code, Name: name, Symbol: symbol,
-		LogoURL: req.LogoURL, IsActive: req.IsActive, Meta: &meta,
+		LogoURL: req.LogoURL, IsActive: true, Meta: &meta,
 	}, nil
 }
 
-func toCoinResponse(c models.Coin) GetCoinResponse {
-	return GetCoinResponse{
-		ID:       c.ID,
-		Code:     c.Code,
-		Name:     c.Name,
-		Symbol:   c.Symbol,
-		LogoURL:  c.LogoURL,
-		IsActive: c.IsActive,
+func toCoinResponse(c models.Coin) CoinResponse {
+	response := CoinResponse{ID: c.ID, Code: c.Code, Name: c.Name, Symbol: c.Symbol}
+	if c.LogoURL != "" {
+		response.LogoURL = &c.LogoURL
 	}
+	return response
 }
 
-func toTokenResponse(t models.Token) GetTokenResponse {
-	return GetTokenResponse{
-		ID:              t.ID,
-		CoinID:          t.CoinID,
-		ContractAddress: t.ContractAddress,
-		Type:            t.Type,
-		Name:            t.Name,
-		Symbol:          t.Symbol,
-		BlockchainID:    t.BlockchainID,
-		LogoURL:         t.LogoURL,
-		CreatedAt:       t.CreatedAt,
-	}
-}
-
-func toTokenResponses(tokens []models.Token) GetTokensResponse {
-	resp := GetTokensResponse{}
-	for _, t := range tokens {
-		resp.Tokens = append(resp.Tokens, toTokenResponse(t))
-	}
-	return resp
-}
-
+// Every coin: a coin is quoted when it has rate sources, not by a flag.
 func (h *Handler) GetCoins(w http.ResponseWriter, r *http.Request) error {
-	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
-	if err != nil {
-		return err
+	if r.URL.RawQuery != "" {
+		return apperr.E(apperr.Invalid, "this call takes no query parameters", nil)
 	}
-	filter := &models.Coin{}
-	if !includeInactive {
-		filter.IsActive = true
-	}
-	coins, err := h.repos.Coin.GetCoins(r.Context(), filter)
+	coins, err := h.repos.Coin.GetCoins(r.Context(), nil)
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not list coins", err)
 	}
-	resp := GetCoinsResponse{}
+	response := CoinsResponse{Data: make([]CoinResponse, 0, len(coins))}
 	for _, c := range coins {
-		resp.Coins = append(resp.Coins, toCoinResponse(c))
+		response.Data = append(response.Data, toCoinResponse(c))
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, resp)
-}
-
-func (h *Handler) GetCoin(w http.ResponseWriter, r *http.Request) error {
-	coinID, err := uuid.Parse(r.PathValue("coin_id"))
-	if err != nil {
-		return apperr.E(apperr.Invalid, "Invalid coin ID", err)
-	}
-	coin, err := h.repos.Coin.GetCoin(r.Context(), &models.Coin{ID: coinID})
-	if err != nil {
-		return apperr.E(apperr.NotFound, "Coin not found", err)
-	}
-	return utils.RespondWithJSON(w, http.StatusOK, toCoinResponse(*coin))
-}
-
-func (h *Handler) GetCoinTokens(w http.ResponseWriter, r *http.Request) error {
-	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
-	if err != nil {
-		return err
-	}
-	coinID, err := uuid.Parse(r.PathValue("coin_id"))
-	if err != nil {
-		return apperr.E(apperr.Invalid, "Invalid coin ID", err)
-	}
-	filter := &models.Token{CoinID: coinID}
-	var tokens []models.Token
-	if includeInactive {
-		tokens, err = h.repos.Token.GetTokens(r.Context(), filter)
-	} else {
-		tokens, err = h.repos.Token.GetActiveTokens(r.Context(), filter)
-	}
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not list coin tokens", err)
-	}
-	return utils.RespondWithJSON(w, http.StatusOK, toTokenResponses(tokens))
-}
-
-func (h *Handler) ResolveToken(w http.ResponseWriter, r *http.Request) error {
-	coinID, err := uuid.Parse(r.PathValue("coin_id"))
-	if err != nil {
-		return apperr.E(apperr.Invalid, "Invalid coin ID", err)
-	}
-	blockchainID, err := uuid.Parse(r.URL.Query().Get("blockchainId"))
-	if err != nil {
-		return apperr.E(apperr.Invalid, "Invalid blockchainId", err)
-	}
-	token, err := h.repos.Coin.GetTokenDeployment(r.Context(), coinID, blockchainID)
-	if err != nil {
-		return apperr.E(apperr.NotFound, "no token deployment for that coin on the requested blockchain", err)
-	}
-	return utils.RespondWithJSON(w, http.StatusOK, toTokenResponse(*token))
+	return utils.RespondWithJSON(w, http.StatusOK, response)
 }

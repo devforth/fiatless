@@ -268,7 +268,10 @@ func TestSetRateSourceRejectsUnknownCoinsUnmappedProvidersAndMalformedBodies(t *
 	}{
 		"unknown coin": {&fakeRateStore{setErr: fmt.Errorf("lookup: %w", rates.ErrUnknownCoin)},
 			`{"coin_code":"nope","provider":"gemini","enabled":false,"reason":"x"}`,
-			http.StatusNotFound, "resource_not_found", true},
+			http.StatusBadRequest, "invalid_request", true},
+		"a provider outside the five": {&fakeRateStore{},
+			`{"coin_code":"btc","provider":"binance","enabled":false,"reason":"x"}`,
+			http.StatusBadRequest, "invalid_request", false},
 		"unmapped provider": {&fakeRateStore{setErr: fmt.Errorf("lookup: %w", rates.ErrUnmappedProvider)},
 			`{"coin_code":"btc","provider":"bitfinex","enabled":false,"reason":"x"}`,
 			http.StatusNotFound, "resource_not_found", true},

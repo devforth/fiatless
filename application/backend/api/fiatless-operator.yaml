@@ -17,8 +17,9 @@ info:
     belong to the operator's keys, never to a merchant's. A call marked
     `x-testnet-only` is mounted only when the install runs on a testnet.
 
-    Some calls still refuse with a plain body, an `error` sentence and the
-    `request_id`, instead of the merchant API's error envelope.
+    Every error answers the merchant API's envelope: an `error` with its
+    `code` and `message`, and the `request_id`. Times are RFC 3339 in UTC,
+    ending in `Z`.
 servers:
   - url: /api/v1
     description: Relative to your install's API origin.
@@ -34,7 +35,7 @@ tags:
   - name: Networks
     description: Adding an EVM network, a network's confirmation count, and listing a token.
   - name: Coins
-    description: Coins and their tokens on each network.
+    description: The coins each network's assets settle as.
   - name: Transactions
     description: One Bitcoin transaction's inputs and outputs, read from the network's node.
   - name: Catalog
@@ -574,15 +575,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/SweepSessions'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: Nothing was opened; `reason` says why.
+          description: Nothing was opened; `error.code` says why.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -591,7 +592,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SweepRefusal'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
     get:
       operationId: listSweepSessions
       tags: [Sweeping]
@@ -615,15 +616,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/SweepSessions'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /sweeps/assets:
     get:
@@ -651,15 +652,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/SweepAssets'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /sweeps/assets/{chain_asset_id}:
     post:
@@ -704,15 +705,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/SweepPolicy'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: The policy was not changed; `reason` says why.
+          description: The policy was not changed; `error.code` says why.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -721,7 +722,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SweepRefusal'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /sweeps/networks/{network_id}:
     post:
@@ -762,15 +763,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/AutoSweep'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /sweeps/cases:
     get:
@@ -794,11 +795,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/SweepCases'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /blockchains/evm/available:
     get:
@@ -823,11 +824,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/KnownEVMChains'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /blockchains:
     post:
@@ -864,15 +865,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/StagedEVMNetwork'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '409':
-          $ref: '#/components/responses/PlainConflict'
+          $ref: '#/components/responses/StateConflict'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /blockchains/{id}/confirmation-policy:
     post:
@@ -910,17 +911,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConfirmationPolicyChange'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/PlainConflict'
+          $ref: '#/components/responses/StateConflict'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /blockchains/{blockchain_id}/tokens/describe:
     get:
@@ -959,15 +960,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenDescription'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: The token cannot be described; `reason` says why.
+          description: The token cannot be described; `error.code` says why.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -976,9 +977,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenRefusal'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
         '503':
-          $ref: '#/components/responses/PlainUnavailable'
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /blockchains/{blockchain_id}/assets:
     post:
@@ -1030,15 +1031,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenAdmission'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: The token was not admitted; `reason` says why.
+          description: The token was not admitted; `error.code` says why.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1047,9 +1048,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenRefusal'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
         '503':
-          $ref: '#/components/responses/PlainUnavailable'
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /blockchains/{blockchain_id}/assets/{chain_asset_id}/enable:
     post:
@@ -1095,15 +1096,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenEnabled'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: The token was not enabled; `reason` says why.
+          description: The token was not enabled; `error.code` says why.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1112,19 +1113,20 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenRefusal'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
 
   /coins:
     get:
       operationId: listCoins
       tags: [Coins]
       summary: List coins
-      description: The active coins, or every coin with `includeInactive=true`.
+      description: |
+        Every coin. A coin is quoted when it has rate sources; there is no
+        other switch. The call takes no query parameters.
       x-required-scopes: [ledger:read]
       x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/IncludeInactive'
       responses:
         '200':
           description: The coins.
@@ -1136,13 +1138,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/CoinList'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
     post:
       operationId: createCoin
       tags: [Coins]
@@ -1174,114 +1176,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Coin'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '409':
-          $ref: '#/components/responses/PlainConflict'
+          $ref: '#/components/responses/StateConflict'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
-
-  /coins/{coin_id}:
-    get:
-      operationId: getCoin
-      tags: [Coins]
-      summary: Get a coin
-      x-required-scopes: [ledger:read]
-      x-testnet-only: true
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/CoinIDPath'
-      responses:
-        '200':
-          description: The coin.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Coin'
-        '400':
-          $ref: '#/components/responses/PlainBadRequest'
-        '401':
-          $ref: '#/components/responses/PlainUnauthorized'
-        '403':
-          $ref: '#/components/responses/PlainForbidden'
-        '404':
-          $ref: '#/components/responses/PlainNotFound'
-
-  /coins/{coin_id}/tokens:
-    get:
-      operationId: listCoinTokens
-      tags: [Coins]
-      summary: List a coin's tokens
-      description: |
-        The coin's tokens on every network, from the tokens table: the active
-        ones, or all of them with `includeInactive=true`.
-      x-required-scopes: [ledger:read]
-      x-testnet-only: true
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/CoinIDPath'
-        - $ref: '#/components/parameters/IncludeInactive'
-      responses:
-        '200':
-          description: The coin's tokens.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CoinTokenList'
-        '400':
-          $ref: '#/components/responses/PlainBadRequest'
-        '401':
-          $ref: '#/components/responses/PlainUnauthorized'
-        '403':
-          $ref: '#/components/responses/PlainForbidden'
-        '500':
-          $ref: '#/components/responses/PlainInternalError'
-
-  /coins/{coin_id}/resolve-token:
-    get:
-      operationId: resolveCoinToken
-      tags: [Coins]
-      summary: Find a coin's token
-      description: The coin's token on one network.
-      x-required-scopes: [ledger:read]
-      x-testnet-only: true
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/CoinIDPath'
-        - name: blockchainId
-          in: query
-          required: true
-          description: The network's `id`.
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: The token.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CoinToken'
-        '400':
-          $ref: '#/components/responses/PlainBadRequest'
-        '401':
-          $ref: '#/components/responses/PlainUnauthorized'
-        '403':
-          $ref: '#/components/responses/PlainForbidden'
-        '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/InternalError'
 
   /transactions/{id}/bitcoin-flow:
     get:
@@ -1314,17 +1217,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/BitcoinFlow'
         '400':
-          $ref: '#/components/responses/PlainBadRequest'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/PlainUnauthorized'
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/PlainForbidden'
+          $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/PlainNotFound'
+          $ref: '#/components/responses/NotFound'
         '500':
-          $ref: '#/components/responses/PlainInternalError'
+          $ref: '#/components/responses/InternalError'
         '503':
-          $ref: '#/components/responses/PlainUnavailable'
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /rates/sources:
     post:
@@ -1347,8 +1250,9 @@ paths:
         `reason` is required in both directions and is stored as written. The
         change is attributed to the calling API key, never to `collector`.
 
-        An unknown `coin_code`, or a `provider` with no mapping for that coin,
-        answers `404`.
+        An unknown `coin_code`, or a `provider` that is not one of the five,
+        answers `400` with `error.field`; a `provider` with no mapping for that
+        coin answers `404`.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1489,22 +1393,6 @@ components:
       schema:
         type: string
         format: uuid
-    CoinIDPath:
-      name: coin_id
-      in: path
-      required: true
-      description: The coin's `id`.
-      schema:
-        type: string
-        format: uuid
-    IncludeInactive:
-      name: includeInactive
-      in: query
-      required: false
-      description: '`true` adds the inactive ones.'
-      schema:
-        type: boolean
-        default: false
 
   headers:
     XRequestID:
@@ -1591,75 +1479,26 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
-    PlainBadRequest:
-      description: A malformed path, query or body; `error` says what.
+    StateConflict:
+      description: The state refuses the call; `message` says why. The code is `resource_conflict`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/PlainError'
-    PlainUnauthorized:
-      description: No API key, or one the install does not know.
-      headers:
-        X-Request-ID:
-          $ref: '#/components/headers/XRequestID'
-        WWW-Authenticate:
-          description: Bearer authentication challenge.
-          required: true
-          schema:
-            type: string
-            const: 'Bearer realm="fiatless"'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/PlainError'
-    PlainForbidden:
-      description: The key lacks a scope this call needs.
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServiceUnavailable:
+      description: |
+        The network's node did not answer, or what the call reads is
+        unavailable; try again later. The code is `service_unavailable`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/PlainError'
-    PlainNotFound:
-      description: The network, asset, coin or transaction does not exist.
-      headers:
-        X-Request-ID:
-          $ref: '#/components/headers/XRequestID'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/PlainError'
-    PlainConflict:
-      description: The state refuses the call; `error` says why.
-      headers:
-        X-Request-ID:
-          $ref: '#/components/headers/XRequestID'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/PlainError'
-    PlainInternalError:
-      description: The install failed; the details stay in its logs.
-      headers:
-        X-Request-ID:
-          $ref: '#/components/headers/XRequestID'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/PlainError'
-    PlainUnavailable:
-      description: The network's node did not answer, or what the call reads is unavailable; try again later.
-      headers:
-        X-Request-ID:
-          $ref: '#/components/headers/XRequestID'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/PlainError'
+            $ref: '#/components/schemas/ErrorEnvelope'
 
   schemas:
     RateCoinCode:
@@ -1690,15 +1529,15 @@ components:
             False means this pair contributes to no status, quorum, price or
             peer median. Its observations are still collected and still listed.
         reason:
-          type: string
+          type: [string, 'null']
           maxLength: 200
           description: |
             `outlier` when the collector decided; free operator text when a
-            person did. Empty for a pair whose state has never been changed.
+            person did. Null for a pair whose state has never been changed.
         detail:
-          type: string
+          type: [string, 'null']
           maxLength: 500
-          description: Human-readable account of a collector suspension; empty otherwise.
+          description: Human-readable account of a collector suspension; null otherwise.
         observed_price:
           oneOf:
             - $ref: '#/components/schemas/ExactAmountString'
@@ -1718,11 +1557,11 @@ components:
           format: date-time
           description: Database time of the last state change; null for a pair never changed.
         changed_by:
-          type: string
+          type: [string, 'null']
           maxLength: 128
           description: |
             `collector` for an automatic suspension, `operator:<api-key-id>` for
-            a person's decision. Empty for a pair never changed.
+            a person's decision. Null for a pair never changed.
 
     SetRateSourceStateRequest:
       type: object
@@ -1787,6 +1626,7 @@ components:
         - permission_denied
         - rates_unavailable
         - webhooks_unavailable
+        - service_unavailable
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
         authentication_required: The key is missing or unknown; send a key the operator issued.
@@ -1802,6 +1642,7 @@ components:
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
         webhooks_unavailable: The install has no webhook signing key; ask the operator to set one.
+        service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
 
     ErrorBody:
       type: object
@@ -1814,6 +1655,12 @@ components:
           type: string
           minLength: 1
           description: For people. Branch on `code`, never on `message`.
+        field:
+          type: string
+          minLength: 1
+          description: |
+            The request field the error is about, when one is: a body member's
+            path, such as `destination.address`, or a parameter's name.
 
     TreasuryOverview:
       type: object
@@ -2593,43 +2440,32 @@ components:
           maxLength: 128
           pattern: '^[A-Za-z0-9._-]+$'
 
-    PlainError:
+    SweepRefusal:
       type: object
       additionalProperties: false
       required: [error, request_id]
       properties:
         error:
-          type: string
-          minLength: 1
-          description: For people; it names no code to branch on.
-        request_id:
-          type: string
-          minLength: 1
-          maxLength: 128
-          pattern: '^[A-Za-z0-9._-]+$'
-          description: The same ID as the `X-Request-ID` response header.
-
-    SweepRefusal:
-      type: object
-      additionalProperties: false
-      required: [reason, message, request_id]
-      properties:
-        reason:
-          type: string
-          enum:
-            - lane_disabled
-            - no_sweepable_assets
-            - no_deposit_wallets
-            - history_incomplete
-            - policy_not_ready
-            - asset_not_active
-            - native_policy_required
-            - token_policies_remain
-            - no_sweep_policy
-        message:
-          type: string
-          minLength: 1
-          description: For people. Branch on `reason`, never on `message`.
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - lane_disabled
+                - no_sweepable_assets
+                - no_deposit_wallets
+                - history_incomplete
+                - policy_not_ready
+                - asset_not_active
+                - native_policy_required
+                - token_policies_remain
+                - no_sweep_policy
+            message:
+              type: string
+              minLength: 1
+              description: For people. Branch on `code`, never on `message`.
         request_id:
           type: string
           minLength: 1
@@ -3114,25 +2950,30 @@ components:
     TokenRefusal:
       type: object
       additionalProperties: false
-      required: [reason, message, request_id]
+      required: [error, request_id]
       properties:
-        reason:
-          type: string
-          enum:
-            - no_describer
-            - not_a_token
-            - unsupported_standard
-            - decimals_mismatch
-            - scanner_busy
-            - checkpoint_halted
-            - allowlist_raced
-            - already_active
-            - asset_not_pending
-            - checkpoint_unusable
-        message:
-          type: string
-          minLength: 1
-          description: For people. Branch on `reason`, never on `message`.
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - no_describer
+                - not_a_token
+                - unsupported_standard
+                - decimals_mismatch
+                - scanner_busy
+                - checkpoint_halted
+                - allowlist_raced
+                - already_active
+                - asset_not_pending
+                - checkpoint_unusable
+            message:
+              type: string
+              minLength: 1
+              description: For people. Branch on `code`, never on `message`.
         request_id:
           type: string
           minLength: 1
@@ -3258,18 +3099,17 @@ components:
     CoinList:
       type: object
       additionalProperties: false
-      required: [coins]
+      required: [data]
       properties:
-        coins:
-          type: [array, 'null']
+        data:
+          type: array
           items:
             $ref: '#/components/schemas/Coin'
-          description: Null when there is none.
 
     Coin:
       type: object
       additionalProperties: false
-      required: [id, code, name, symbol, logoUrl, isActive]
+      required: [id, code, name, symbol, logo_url]
       properties:
         id:
           type: string
@@ -3280,10 +3120,9 @@ components:
           type: string
         symbol:
           type: string
-        logoUrl:
-          type: string
-        isActive:
-          type: boolean
+        logo_url:
+          type: [string, 'null']
+          description: A path on the install's own origin, such as `/static/btc.svg`; null when the coin has no logo.
 
     CreateCoinRequest:
       type: object
@@ -3304,54 +3143,11 @@ components:
         logo_url:
           type: string
           description: Empty, or `/static/<name>.svg` or `.png`.
-        is_active:
-          type: boolean
         rate_sources:
           type: object
           additionalProperties:
             type: string
           description: Each rate provider's instrument for the coin, by provider, such as `XXBTZUSD` for `kraken`.
-
-    CoinTokenList:
-      type: object
-      additionalProperties: false
-      required: [tokens]
-      properties:
-        tokens:
-          type: [array, 'null']
-          items:
-            $ref: '#/components/schemas/CoinToken'
-          description: Null when there is none.
-
-    CoinToken:
-      type: object
-      additionalProperties: false
-      required: [id, coinId, type, name, symbol, blockchainId, logoUrl, createdAt]
-      properties:
-        id:
-          type: string
-          format: uuid
-        coinId:
-          type: string
-          format: uuid
-        contractAddress:
-          type: string
-          description: Absent for a network's native coin.
-        type:
-          type: string
-          description: The token's standard as the tokens table records it, such as `ERC-20` or `NATIVE`.
-        name:
-          type: string
-        symbol:
-          type: string
-        blockchainId:
-          type: string
-          format: uuid
-        logoUrl:
-          type: string
-        createdAt:
-          type: string
-          format: date-time
 
     BitcoinFlow:
       type: object
@@ -3448,4 +3244,5 @@ components:
         - error:
             code: invalid_request
             message: 'invalid request field: amount'
+            field: amount
           request_id: 9481da45-9ae5-4fce-a252-0190235a8f45

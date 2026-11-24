@@ -300,10 +300,10 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	t.Run("no describer writes nothing", func(t *testing.T) {
 		h := newHarness(t, false)
 		status, body := h.do(t, http.MethodGet, h.describePath(usdtNile), "")
-		if status != http.StatusConflict || body["reason"] != reasonNoDescriber {
+		if status != http.StatusConflict || errorCode(body) != reasonNoDescriber {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
-		if message, _ := body["message"].(string); message == "" {
+		if message := errorMessage(body); message == "" {
 			t.Fatalf("a refusal without a sentence the operator can act on: %v", body)
 		}
 		if h.revisionCount(t) != 1 || h.assetCount(t) != 1 {
@@ -315,7 +315,7 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		h := newHarness(t, true)
 		h.describer.err = fmt.Errorf("%w: no contract at %s", tokenmeta.ErrNotAToken, usdtNile)
 		status, body := h.do(t, http.MethodGet, h.describePath(usdtNile), "")
-		if status != http.StatusConflict || body["reason"] != reasonNotAToken {
+		if status != http.StatusConflict || errorCode(body) != reasonNotAToken {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
 	})
@@ -323,7 +323,7 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		h := newHarness(t, true)
 		h.describer.err = fmt.Errorf("%w: checksum", tokenmeta.ErrInvalidContract)
 		status, body := h.do(t, http.MethodGet, h.describePath("nonsense"), "")
-		if status != http.StatusBadRequest || !strings.Contains(body["error"].(string), "invalid contract") {
+		if status != http.StatusBadRequest || !strings.Contains(errorMessage(body), "invalid contract") {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
 	})
@@ -452,10 +452,10 @@ func TestAdmitRefusesMismatchedDecimals(t *testing.T) {
 	h := newHarness(t, true)
 
 	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(18))
-	if status != http.StatusConflict || body["reason"] != reasonDecimalsMismatch {
+	if status != http.StatusConflict || errorCode(body) != reasonDecimalsMismatch {
 		t.Fatalf("status = %d, body=%v", status, body)
 	}
-	message, _ := body["message"].(string)
+	message := errorMessage(body)
 	if !strings.Contains(message, "6") || !strings.Contains(message, "18") {
 		t.Fatalf("the refusal does not name both values: %q", message)
 	}
@@ -471,7 +471,7 @@ func TestAdmitRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	t.Run("no describer admits nothing blind", func(t *testing.T) {
 		h := newHarness(t, false)
 		status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
-		if status != http.StatusConflict || body["reason"] != reasonNoDescriber {
+		if status != http.StatusConflict || errorCode(body) != reasonNoDescriber {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
 		if got := h.revisionCount(t); got != 1 {
@@ -482,7 +482,7 @@ func TestAdmitRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		h := newHarness(t, true)
 		h.describer.err = fmt.Errorf("%w: x", tokenmeta.ErrNotAToken)
 		status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
-		if status != http.StatusConflict || body["reason"] != reasonNotAToken {
+		if status != http.StatusConflict || errorCode(body) != reasonNotAToken {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
 	})
@@ -493,7 +493,7 @@ func TestAdmitRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 			   SET halted_at = clock_timestamp(), halt_reason = 'test halt'
 			 WHERE blockchain_id = ?`, h.networkID)
 		status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
-		if status != http.StatusConflict || body["reason"] != reasonCheckpointHalted {
+		if status != http.StatusConflict || errorCode(body) != reasonCheckpointHalted {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
 		if got := h.revisionCount(t); got != 1 {
@@ -505,7 +505,7 @@ func TestAdmitRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		for _, coin := range []string{"nope", uuid.New().String()} {
 			body := fmt.Sprintf(`{"contract":%q,"coin":%q,"decimals":6,"reason":"x"}`, usdtNile, coin)
 			status, decoded := h.do(t, http.MethodPost, h.admitPath(), body)
-			if status != http.StatusBadRequest || !strings.Contains(decoded["error"].(string), "no ledger coin matches") {
+			if status != http.StatusBadRequest || !strings.Contains(errorMessage(decoded), "no ledger coin matches") {
 				t.Fatalf("coin %q: status = %d, body=%v", coin, status, decoded)
 			}
 		}
@@ -595,7 +595,7 @@ func TestAdmitGivesUpOnAScannerThatNeverYields(t *testing.T) {
 	h.holdLease(t, 30*time.Second)
 
 	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
-	if status != http.StatusConflict || body["reason"] != reasonScannerBusy {
+	if status != http.StatusConflict || errorCode(body) != reasonScannerBusy {
 		t.Fatalf("status = %d, body=%v", status, body)
 	}
 	if got := h.revisionCount(t); got != 1 {
@@ -644,7 +644,7 @@ func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 			t.Fatalf("first enable status = %d, body=%v", status, body)
 		}
 		status, body := h.do(t, http.MethodPost, h.enablePath(id), enableBody)
-		if status != http.StatusConflict || body["reason"] != reasonAlreadyActive {
+		if status != http.StatusConflict || errorCode(body) != reasonAlreadyActive {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
 	})
@@ -655,11 +655,11 @@ func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 			UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'operator_hold'
 			 WHERE chain_asset_id = ?`, id)
 		status, body := h.do(t, http.MethodPost, h.enablePath(id), enableBody)
-		if status != http.StatusConflict || body["reason"] != reasonAssetNotPending {
+		if status != http.StatusConflict || errorCode(body) != reasonAssetNotPending {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
-		if !strings.Contains(body["message"].(string), "quarantined") {
-			t.Fatalf("the refusal does not name the state: %v", body["message"])
+		if !strings.Contains(errorMessage(body), "quarantined") {
+			t.Fatalf("the refusal does not name the state: %v", errorMessage(body))
 		}
 	})
 	t.Run("halted chain cannot verify", func(t *testing.T) {
@@ -670,11 +670,11 @@ func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 			   SET halted_at = clock_timestamp(), halt_reason = 'test halt'
 			 WHERE blockchain_id = ?`, h.networkID)
 		status, body := h.do(t, http.MethodPost, h.enablePath(id), enableBody)
-		if status != http.StatusConflict || body["reason"] != reasonCheckpointUnusable {
+		if status != http.StatusConflict || errorCode(body) != reasonCheckpointUnusable {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
-		if !strings.Contains(body["message"].(string), "restart") {
-			t.Fatalf("the refusal does not tell the operator to restart: %v", body["message"])
+		if !strings.Contains(errorMessage(body), "restart") {
+			t.Fatalf("the refusal does not tell the operator to restart: %v", errorMessage(body))
 		}
 		if asset := h.asset(t, id); asset.State != "pending_validation" {
 			t.Fatalf("a refused enable moved the asset to %s", asset.State)
@@ -714,4 +714,17 @@ func TestTheConsoleDoorsRefuseWhatTheAuditRuleRefuses(t *testing.T) {
 	if got, err := printable("  merchant requested USDT  ", "reason"); err != nil || got != "merchant requested USDT" {
 		t.Fatalf("printable = %q, %v", got, err)
 	}
+}
+
+// The error envelope's code and message; empty when the body is not one.
+func errorCode(body map[string]any) string {
+	detail, _ := body["error"].(map[string]any)
+	code, _ := detail["code"].(string)
+	return code
+}
+
+func errorMessage(body map[string]any) string {
+	detail, _ := body["error"].(map[string]any)
+	message, _ := detail["message"].(string)
+	return message
 }

@@ -179,8 +179,8 @@ test("the contract check fails on a renamed field, a removed operation and a req
     "a renamed answer field passes");
 
   const paged = loadSpec();
-  delete paged.components.schemas.AssetPage.properties.page;
-  assert.ok(contractProblems(paged).some((problem) => problem.startsWith("listAssets 200: reads body.page")), "a removed envelope passes");
+  delete paged.components.schemas.AssetPage.properties.next_cursor;
+  assert.ok(contractProblems(paged).some((problem) => problem.startsWith("listAssets 200: reads body.next_cursor")), "a removed cursor passes");
 
   const moved = loadSpec();
   delete moved.paths["/treasury/counts"];
@@ -193,6 +193,18 @@ test("the contract check fails on a renamed field, a removed operation and a req
   const handed = loadSpec();
   assert.ok(readsOutside(example(handed, handed.components.schemas.TreasuryOverview), (body) => body).length > 0,
     "a reader that hands the backend's object on unread passes");
+});
+
+test("a refusal is the backend's envelope on every route; anything else is its status, never [object Object]", () => {
+  assert.deepEqual(refusalOf("failPayout", 409, { error: { code: "payout_not_queued", message: "the payout is sent" }, request_id: "r1" }),
+    { error: { code: "payout_not_queued", message: "the payout is sent" } });
+  assert.deepEqual(refusalOf("countTreasury", 409, { error: { code: "not_settled", message: "wait", rule: "unconfirmed" }, request_id: "r1" }),
+    { error: { code: "not_settled", message: "wait", rule: "unconfirmed" } });
+  assert.deepEqual(refusalOf("listRates", 401, { error: { code: "authentication_required", message: "authentication required" }, request_id: "r1" }),
+    { error: { code: "authentication_required", message: "authentication required" } });
+  for (const body of [{ error: "unauthorized", request_id: "r1" }, null, "bad gateway", { error: null }]) {
+    assert.deepEqual(refusalOf("listRates", 502, body), { error: "The backend answered 502" }, JSON.stringify(body));
+  }
 });
 
 // ---- The inventory: no console file outside the adapter reads the published API ----

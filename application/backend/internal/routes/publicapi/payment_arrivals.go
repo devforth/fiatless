@@ -83,7 +83,7 @@ func (h *PaymentArrivalsHandler) Resolve(w http.ResponseWriter, r *http.Request)
 	}
 	// The console's door: the person is read from its audit row, never taken from the key.
 	if payload.ConsoleAuditEventID == uuid.Nil {
-		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "console_audit_event_id is required", nil)
+		return fieldError("console_audit_event_id", "console_audit_event_id is required", nil)
 	}
 	if h.db == nil {
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)

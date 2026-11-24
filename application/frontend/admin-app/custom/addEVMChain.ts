@@ -1,4 +1,5 @@
 // Pure logic of AddEVMChain.vue, kept out of the component so tsx --test can reach it.
+import { errorMessageOf } from "./withdrawalForm.js";
 
 export type RegistryChain = {
   name: string;
@@ -93,10 +94,9 @@ export function describeStagingResult(
   body: unknown,
   chainName: string,
 ): { ok: boolean; message: string } {
-  const record = (body ?? {}) as { id?: unknown; status?: unknown; error?: unknown };
+  const record = (body ?? {}) as { id?: unknown; status?: unknown };
   if (status === 202 && record.status === "pending_restart") {
     return { ok: true, message: `${chainName} staged. Restart the backend to start it.` };
   }
-  const reason = typeof record.error === "string" && record.error !== "" ? record.error : `HTTP ${status}`;
-  return { ok: false, message: `${chainName} was not staged: ${reason}` };
+  return { ok: false, message: `${chainName} was not staged: ${errorMessageOf(body, status)}` };
 }

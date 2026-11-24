@@ -123,7 +123,7 @@ const ENABLE = `POST ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chain
 
 const admitBody = { contract: CONTRACT, coin: "usdt", decimals: 6, reason: "USDT on Sepolia for the staging project" };
 const enableBody = { deposit: true, withdraw: false, verified_by: "etherscan verified source, matches tether.to", reason: "go live" };
-const coinBody = { code: "USDx", name: "USD X", symbol: "USDX", is_active: true, rate_sources: {} };
+const coinBody = { code: "USDx", name: "USD X", symbol: "USDX", rate_sources: {} };
 
 test("the token routes are exactly six, all under the console prefix", () => {
   const { routes } = harness();
@@ -150,13 +150,14 @@ test("describing a contract is a read of the chain: no audit row, the address fo
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, described);
 
-  h.answer(409, { reason: "not_a_token", message: "No token contract answers at this address" });
+  const notAToken = { error: { code: "not_a_token", message: "No token contract answers at this address" }, request_id: "r1" };
+  h.answer(409, notAToken);
   const refused = response();
   await withProxy(h.fetchStub as never, () =>
     h.routes.get(DESCRIBE)!({ adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }, refused.res),
   );
   assert.equal(refused.captured.status, 409);
-  assert.deepEqual(refused.captured.body, { reason: "not_a_token", message: "No token contract answers at this address" });
+  assert.deepEqual(refused.captured.body, notAToken);
 
   const calls = h.fetched.length;
   for (const req of [
@@ -208,7 +209,7 @@ test("the reads need only their read key; a network's assets come from the conso
   );
   assert.equal(refused.captured.status, 400);
 
-  h.answer(200, { coins: [{ id: "c1", code: "usdt", name: "Tether", symbol: "USDT", logoUrl: "", isActive: true }] });
+  h.answer(200, { data: [{ id: "c1", code: "usdt", name: "Tether", symbol: "USDT", logo_url: null }] });
   const coins = response();
   await withProxy(h.fetchStub as never, () => h.routes.get(COINS)!({ adminUser: observer, query: {} }, coins.res));
   assert.equal(coins.captured.status, 200);
@@ -223,7 +224,7 @@ test("the reads need only their read key; a network's assets come from the conso
 
 test("creating a coin through the door is audited as the native hook's action, then forwarded verbatim", async () => {
   const h = harness();
-  const created = { id: "c1", code: "usdx", name: "USD X", symbol: "USDX", logoUrl: "", isActive: true };
+  const created = { id: "c1", code: "usdx", name: "USD X", symbol: "USDX", logo_url: null };
   h.answer(201, created);
   const { captured, res } = response();
   await withProxy(h.fetchStub as never, () => h.routes.get(CREATE_COIN)!({ adminUser: operator, body: coinBody }, res));
@@ -268,8 +269,8 @@ test("admitting a token is audited against the network, then forwarded to it wit
 
   for (const [status, body] of [
     [200, { ...admitted, already_admitted: true, status: "admitted" }],
-    [409, { reason: "decimals_mismatch", message: "the contract reports 18 decimals, the request says 6" }],
-    [400, { error: "unknown coin" }],
+    [409, { error: { code: "decimals_mismatch", message: "the contract reports 18 decimals, the request says 6" }, request_id: "r1" }],
+    [400, { error: { code: "invalid_request", message: "unknown coin" }, request_id: "r1" }],
   ] as const) {
     h.answer(status, body);
     const again = response();
@@ -307,13 +308,14 @@ test("enabling an asset is audited against the asset, then forwarded under its n
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, enabled);
 
-  h.answer(409, { reason: "asset_not_pending", message: "the asset is active" });
+  const notPending = { error: { code: "asset_not_pending", message: "the asset is active" }, request_id: "r1" };
+  h.answer(409, notPending);
   const refused = response();
   await withProxy(h.fetchStub as never, () =>
     h.routes.get(ENABLE)!({ adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }, refused.res),
   );
   assert.equal(refused.captured.status, 409);
-  assert.deepEqual(refused.captured.body, { reason: "asset_not_pending", message: "the asset is active" });
+  assert.deepEqual(refused.captured.body, notPending);
 
   const rows = h.rows.length;
   for (const params of [

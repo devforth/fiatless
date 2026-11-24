@@ -53,7 +53,8 @@ func coinRows(t *testing.T, db *gorm.DB, code string) int64 {
 }
 
 func errorText(body map[string]any) string {
-	text, _ := body["error"].(string)
+	detail, _ := body["error"].(map[string]any)
+	text, _ := detail["message"].(string)
 	return text
 }
 
@@ -62,22 +63,17 @@ const validSources = `{"kraken":"USDXUSD","bitfinex":"tUSDXUSD","bitstamp":"usdx
 func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 	router, db := newCoinRouter(t)
 	status, created := call(t, router, "POST", "/api/v1/coins",
-		`{"code":" Usdx ","name":" USD X ","symbol":" USDX ","logo_url":"/static/usdx.svg","is_active":true,"rate_sources":`+validSources+`}`)
+		`{"code":" Usdx ","name":" USD X ","symbol":" USDX ","logo_url":"/static/usdx.svg","rate_sources":`+validSources+`}`)
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, body = %v", status, created)
 	}
 	wantID := constants.DeriveCoinID("usdx").String()
-	want := map[string]any{"id": wantID, "code": "usdx", "name": "USD X", "symbol": "USDX", "logoUrl": "/static/usdx.svg", "isActive": true}
+	want := map[string]any{"id": wantID, "code": "usdx", "name": "USD X", "symbol": "USDX", "logo_url": "/static/usdx.svg"}
 	if !reflect.DeepEqual(created, want) {
 		t.Fatalf("created = %v, want %v", created, want)
 	}
-
-	status, got := call(t, router, "GET", "/api/v1/coins/"+wantID, "")
-	if status != http.StatusOK || !reflect.DeepEqual(got, want) {
-		t.Fatalf("GET by derived id: status %d body %v, want %v", status, got, want)
-	}
 	status, list := call(t, router, "GET", "/api/v1/coins", "")
-	if status != http.StatusOK || !reflect.DeepEqual(list, map[string]any{"coins": []any{want}}) {
+	if status != http.StatusOK || !reflect.DeepEqual(list, map[string]any{"data": []any{want}}) {
 		t.Fatalf("GET list: status %d body %v", status, list)
 	}
 
@@ -96,9 +92,12 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 		t.Fatalf("meta = %v, want %v", stored, want)
 	}
 
-	status, _ = call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE","is_active":false}`)
-	if status != http.StatusCreated {
-		t.Fatalf("bare coin status = %d", status)
+	if status, refused := call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE","is_active":false}`); status != http.StatusBadRequest {
+		t.Fatalf("is_active is not the API's any more: status %d body %v", status, refused)
+	}
+	status, bare := call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE"}`)
+	if status != http.StatusCreated || bare["logo_url"] != nil {
+		t.Fatalf("bare coin = %d %v, want 201 with a null logo_url", status, bare)
 	}
 	if err := db.Raw("SELECT meta::text FROM coins WHERE code = 'bare'").Scan(&meta).Error; err != nil {
 		t.Fatal(err)
@@ -106,13 +105,18 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 	if meta != `{"rate_sources": {}}` {
 		t.Fatalf("bare meta = %s", meta)
 	}
-	status, list = call(t, router, "GET", "/api/v1/coins", "")
-	if coins, _ := list["coins"].([]any); status != http.StatusOK || len(coins) != 1 {
-		t.Fatalf("an inactive coin is listed by default: %v", list)
+	// Every coin, whatever is_active holds: quoting reads rate sources, never the flag.
+	if err := db.Exec("UPDATE coins SET is_active = false WHERE code = 'bare'").Error; err != nil {
+		t.Fatal(err)
 	}
-	status, list = call(t, router, "GET", "/api/v1/coins?includeInactive=true", "")
-	if coins, _ := list["coins"].([]any); status != http.StatusOK || len(coins) != 2 {
-		t.Fatalf("includeInactive omits the inactive coin: %v", list)
+	status, list = call(t, router, "GET", "/api/v1/coins", "")
+	if coins, _ := list["data"].([]any); status != http.StatusOK || len(coins) != 2 {
+		t.Fatalf("GET list = %d %v, want both coins", status, list)
+	}
+	for _, query := range []string{"?includeInactive=true", "?include_inactive=true"} {
+		if status, refused := call(t, router, "GET", "/api/v1/coins"+query, ""); status != http.StatusBadRequest {
+			t.Fatalf("GET list%s = %d %v, want 400", query, status, refused)
+		}
 	}
 }
 
@@ -213,8 +217,12 @@ func TestCreateCoinRefusesMalformedBodiesAndForeignLogos(t *testing.T) {
 	}
 	for i, logo := range []string{"", "/static/x.svg", "/static/x-1_2.png"} {
 		status, created := call(t, router, "POST", "/api/v1/coins", fmt.Sprintf(`{"code":"x%d","name":"n","symbol":"S","logo_url":%q}`, i, logo))
-		if status != http.StatusCreated || created["logoUrl"] != logo {
-			t.Errorf("logo %q: status %d body %v, want 201 echoing it", logo, status, created)
+		var want any = logo
+		if logo == "" {
+			want = nil
+		}
+		if status != http.StatusCreated || created["logo_url"] != want {
+			t.Errorf("logo %q: status %d body %v, want 201 echoing it, null for none", logo, status, created)
 		}
 	}
 }

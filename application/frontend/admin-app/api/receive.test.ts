@@ -98,8 +98,8 @@ function harness(options: { audit?: { ok: boolean; error?: string }; backend?: (
   initReceiveApi(app as never, admin as never);
   // Two pages, so a reader that stops at the first misses BSC's USDT.
   const backend = options.backend ?? ((url: string) => Response.json(url.includes("cursor=")
-    ? { data: RUNNING.slice(3), page: { next_cursor: null, has_more: false } }
-    : { data: RUNNING.slice(0, 3), page: { next_cursor: "page two", has_more: true } }));
+    ? { data: RUNNING.slice(3), next_cursor: null }
+    : { data: RUNNING.slice(0, 3), next_cursor: "page two" }));
   async function get(route: string, permissions: string[], query: Row = {}) {
     const captured = { status: 200, body: undefined as any, headers: {} as Record<string, string> };
     const res = {

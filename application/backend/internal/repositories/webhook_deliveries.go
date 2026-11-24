@@ -81,6 +81,10 @@ func (s *SQLExternalAPIStore) ListWebhookDeliveries(
 	if query.Status != "" && !validWebhookDeliveryStatus(query.Status) {
 		return nil, fmt.Errorf("%w: invalid delivery status", ErrExternalAPIInvalid)
 	}
+	if err := refuseUnknownFilters(ctx, s.db,
+		idFilter{"endpoint_id", "webhook_endpoints", "webhook endpoint", query.EndpointID}); err != nil {
+		return nil, err
+	}
 	statement := s.db.WithContext(ctx).
 		Table("webhook_deliveries AS delivery").
 		Select(webhookDeliveryColumns).

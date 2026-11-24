@@ -76,8 +76,8 @@ func TestAToken2022MintIsRefusedByNameOnBothRoutes(t *testing.T) {
 		{http.MethodPost, h.admitPath(), h.solanaAdmitBody()},
 	} {
 		status, body := h.do(t, request.method, request.path, request.body)
-		message, _ := body["message"].(string)
-		if status != http.StatusConflict || body["reason"] != "unsupported_standard" ||
+		message := errorMessage(body)
+		if status != http.StatusConflict || errorCode(body) != "unsupported_standard" ||
 			!strings.Contains(message, "solana_token_2022") {
 			t.Fatalf("%s %s = %d %v, want 409 unsupported_standard naming solana_token_2022",
 				request.method, request.path, status, body)

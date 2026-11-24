@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/apperr"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
@@ -40,7 +41,7 @@ const (
 	operatorSpecPath = "api/fiatless-operator.yaml"
 )
 
-// Request and 2xx response Go types per operation; every other JSON response is errors, errorEnvelope when nil.
+// Request and 2xx response Go types per operation; every other JSON response is errors, apperr.Envelope when nil.
 type openAPIBodies struct {
 	request   any
 	responses map[string]any
@@ -72,21 +73,18 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"replayWebhookDelivery":       {responses: map[string]any{"200": webhookDeliveryResponse{}}},
 }
 
-// The flat bodies the doors outside this package send: utils.RespondWithError's, and their refuse's 409.
-type plainError struct {
-	Error     string `json:"error"`
-	RequestID string `json:"request_id"`
-}
-
+// The 409 the doors outside this package send from their refuse: the envelope, its reason as the code, no field.
 type doorRefusal struct {
-	Reason    string `json:"reason"`
-	Message   string `json:"message"`
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
 	RequestID string `json:"request_id"`
 }
 
 // api/fiatless-operator.yaml's operations.
 var operatorOperationBodies = map[string]openAPIBodies{
-	"setRateSourceState": {request: setRateSourceRequest{}, responses: map[string]any{"200": rates.SourceState{}}},
+	"setRateSourceState": {request: setRateSourceRequest{}, responses: map[string]any{"200": sourceStateResponse{}}},
 	// Prometheus text: no JSON body, but its errors are the envelope.
 	"getMetrics":  {},
 	"getTreasury": {responses: map[string]any{"200": treasuryOverviewResponse{}}},
@@ -108,42 +106,37 @@ var operatorOperationBodies = map[string]openAPIBodies{
 		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": paymentArrivalsConflict{},
 	}},
 
-	"openSweepSessions": {request: sweeps.OpenSessionRequest{}, errors: plainError{}, responses: map[string]any{
+	"openSweepSessions": {request: sweeps.OpenSessionRequest{}, responses: map[string]any{
 		"200": sweeps.SessionsResponse{}, "409": doorRefusal{},
 	}},
-	"listSweepSessions": {errors: plainError{}, responses: map[string]any{"200": sweeps.SessionsResponse{}}},
-	"listSweepAssets":   {errors: plainError{}, responses: map[string]any{"200": sweeps.AssetsResponse{}}},
-	"setSweepPolicy": {request: sweeps.SetAssetPolicyRequest{}, errors: plainError{}, responses: map[string]any{
+	"listSweepSessions": {responses: map[string]any{"200": sweeps.SessionsResponse{}}},
+	"listSweepAssets":   {responses: map[string]any{"200": sweeps.AssetsResponse{}}},
+	"setSweepPolicy": {request: sweeps.SetAssetPolicyRequest{}, responses: map[string]any{
 		"200": sweeps.AssetPolicyResponse{}, "409": doorRefusal{},
 	}},
-	"setAutoSweep": {request: sweeps.SetNetworkSwitchRequest{}, errors: plainError{}, responses: map[string]any{
+	"setAutoSweep": {request: sweeps.SetNetworkSwitchRequest{}, responses: map[string]any{
 		"200": sweeps.NetworkSwitchResponse{},
 	}},
-	"listSweepCases": {errors: plainError{}, responses: map[string]any{"200": sweeps.CasesResponse{}}},
-	"listKnownEVMChains": {errors: plainError{}, nilSlices: true, responses: map[string]any{
+	"listSweepCases": {responses: map[string]any{"200": sweeps.CasesResponse{}}},
+	"listKnownEVMChains": {nilSlices: true, responses: map[string]any{
 		"200": blockchains.GetAvailableEVMChainsResponse{},
 	}},
-	"addEVMNetwork": {request: blockchains.CreateEVMChainRequestBody{}, errors: plainError{}, responses: map[string]any{
+	"addEVMNetwork": {request: blockchains.CreateEVMChainRequestBody{}, responses: map[string]any{
 		"202": blockchains.CreateEVMChainResponse{},
 	}},
-	"setConfirmationPolicy": {request: blockchains.SetConfirmationPolicyRequest{}, errors: plainError{}, responses: map[string]any{
+	"setConfirmationPolicy": {request: blockchains.SetConfirmationPolicyRequest{}, responses: map[string]any{
 		"200": blockchains.SetConfirmationPolicyResponse{},
 	}},
-	"describeToken": {errors: plainError{}, responses: map[string]any{"200": assets.DescribeResponse{}, "409": doorRefusal{}}},
-	"admitToken": {request: assets.AdmitRequest{}, errors: plainError{}, responses: map[string]any{
+	"describeToken": {responses: map[string]any{"200": assets.DescribeResponse{}, "409": doorRefusal{}}},
+	"admitToken": {request: assets.AdmitRequest{}, responses: map[string]any{
 		"200": assets.AdmitResponse{}, "202": assets.AdmitResponse{}, "409": doorRefusal{},
 	}},
-	"enableToken": {request: assets.EnableRequest{}, errors: plainError{}, responses: map[string]any{
+	"enableToken": {request: assets.EnableRequest{}, responses: map[string]any{
 		"200": assets.EnableResponse{}, "409": doorRefusal{},
 	}},
-	"listCoins":  {errors: plainError{}, nilSlices: true, responses: map[string]any{"200": coins.GetCoinsResponse{}}},
-	"createCoin": {request: coins.CreateCoinRequestBody{}, errors: plainError{}, responses: map[string]any{"201": coins.GetCoinResponse{}}},
-	"getCoin":    {errors: plainError{}, responses: map[string]any{"200": coins.GetCoinResponse{}}},
-	"listCoinTokens": {errors: plainError{}, nilSlices: true, responses: map[string]any{
-		"200": coins.GetTokensResponse{},
-	}},
-	"resolveCoinToken": {errors: plainError{}, responses: map[string]any{"200": coins.GetTokenResponse{}}},
-	"getBitcoinFlow":   {errors: plainError{}, responses: map[string]any{"200": transactions.FlowResponse{}}},
+	"listCoins":      {responses: map[string]any{"200": coins.CoinsResponse{}}},
+	"createCoin":     {request: coins.CreateCoinRequestBody{}, responses: map[string]any{"201": coins.CoinResponse{}}},
+	"getBitcoinFlow": {responses: map[string]any{"200": transactions.FlowResponse{}}},
 }
 
 func TestOpenAPISchemasMatchGoTypes(t *testing.T) {
@@ -189,6 +182,23 @@ func TestOpenAPISchemaCheckFailsOnAWrongTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Every code the API writes, this package's and apperr's kinds, is the specs' ErrorCode enum, and nothing else is.
+func TestTheErrorCodesWrittenAreTheSpecsEnum(t *testing.T) {
+	codes := typedStringConstants(".", "errorCode")
+	for kind := apperr.Internal; kind <= apperr.Unavailable; kind++ {
+		codes = append(codes, kind.Code())
+	}
+	slices.Sort(codes)
+	codes = slices.Compact(codes)
+	for _, path := range []string{openAPISpecPath, operatorSpecPath} {
+		checker := &openAPIChecker{doc: loadSpecFile(t, path)}
+		enum := checker.shape(map[string]any{"$ref": "#/components/schemas/ErrorCode"}).enum
+		if want := slices.Sorted(slices.Values(enum)); !slices.Equal(codes, want) {
+			t.Errorf("%s: Go writes the codes %v, its ErrorCode enum is %v", path, codes, want)
+		}
 	}
 }
 
@@ -378,7 +388,7 @@ func checkOpenAPIBodies(doc testutil.OpenAPIDocument, table map[string]openAPIBo
 			continue
 		}
 		checker.nilSlices = bodies.nilSlices
-		errorType := reflect.TypeFor[errorEnvelope]()
+		errorType := reflect.TypeFor[apperr.Envelope]()
 		if bodies.errors != nil {
 			errorType = reflect.TypeOf(bodies.errors)
 		}

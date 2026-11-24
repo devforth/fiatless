@@ -1,5 +1,6 @@
 // Every fetch spells its absolute path so consoleRoutes.test.ts can check it sits under the cookie's /admin path.
 import { minutesText } from "./homeBalances.js";
+import { errorMessageOf } from "./withdrawalForm.js";
 
 export type SweepSession = {
   id: string;
@@ -90,18 +91,13 @@ function getJSON(): RequestInit {
 export async function answerOf<T>(response: Response): Promise<T> {
   const body: unknown = await response.json().catch(() => null);
   if (response.status === 409) {
-    const refusal = (body ?? {}) as { reason?: unknown; message?: unknown };
+    const refusal = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
     throw new SweepRefusedError(
-      typeof refusal.reason === "string" ? refusal.reason : "refused",
-      typeof refusal.message === "string" ? refusal.message : "The backend refused the request.",
+      typeof refusal?.code === "string" ? refusal.code : "refused",
+      typeof refusal?.message === "string" ? refusal.message : "The backend refused the request.",
     );
   }
-  if (!response.ok) {
-    const stated = (body as { error?: unknown } | null)?.error;
-    throw new Error(
-      typeof stated === "string" && stated !== "" ? stated : `The request failed (${response.status}).`,
-    );
-  }
+  if (!response.ok) throw new Error(errorMessageOf(body, response.status));
   return body as T;
 }
 

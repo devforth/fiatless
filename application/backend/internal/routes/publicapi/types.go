@@ -26,7 +26,7 @@ type networkResponse struct {
 	Name               string                   `json:"name"`
 	Symbol             string                   `json:"symbol"`
 	Network            models.BlockchainNetwork `json:"network"`
-	ExplorerURL        string                   `json:"explorer_url"`
+	ExplorerURL        *string                  `json:"explorer_url"`
 	ConfirmationPolicy *networkPolicyResponse   `json:"confirmation_policy"`
 	CreatedAt          time.Time                `json:"created_at"`
 }
@@ -48,7 +48,7 @@ type assetResponse struct {
 	OnchainIdentity   json.RawMessage                 `json:"onchain_identity"`
 	Name              string                          `json:"name"`
 	Symbol            string                          `json:"symbol"`
-	LogoURL           string                          `json:"logo_url"`
+	LogoURL           *string                         `json:"logo_url"`
 	State             models.ChainAssetLifecycleState `json:"state"`
 	ReasonCode        *string                         `json:"reason_code"`
 	Capabilities      assetCapabilitiesResponse       `json:"capabilities"`

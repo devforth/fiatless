@@ -20,8 +20,6 @@ const (
 	AssetStandardSolanaSPL       AssetStandard = "solana_spl"
 	AssetStandardSolanaToken2022 AssetStandard = "solana_token_2022"
 	AssetStandardXRPLIssued      AssetStandard = "xrpl_issued"
-	// Migration-only; a scanner must never treat it as a known standard.
-	AssetStandardLegacyContract AssetStandard = "legacy_contract"
 )
 
 func (s AssetStandard) Valid() bool {
@@ -32,8 +30,7 @@ func (s AssetStandard) Valid() bool {
 		AssetStandardTronTRC20,
 		AssetStandardSolanaSPL,
 		AssetStandardSolanaToken2022,
-		AssetStandardXRPLIssued,
-		AssetStandardLegacyContract:
+		AssetStandardXRPLIssued:
 		return true
 	default:
 		return false

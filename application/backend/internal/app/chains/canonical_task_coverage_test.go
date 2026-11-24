@@ -48,11 +48,11 @@ func TestCoverageRejectsAMissingLoop(t *testing.T) {
 
 func TestCoverageRejectsAnExtraTask(t *testing.T) {
 	expected := canonicalScannerTasks("bitcoin", "net-1")
-	withLegacy := named(append(append([]string{}, expected...),
-		"bitcoin-blocks-legacy")...)
-	err := validateCanonicalTaskCoverage("Bitcoin", withLegacy, expected)
+	withExtra := named(append(append([]string{}, expected...),
+		"bitcoin-blocks-extra")...)
+	err := validateCanonicalTaskCoverage("Bitcoin", withExtra, expected)
 	if err == nil {
-		t.Fatal("a legacy task scheduled beside the canonical scanner was accepted")
+		t.Fatal("a task scheduled beside the canonical scanner was accepted")
 	}
 }
 

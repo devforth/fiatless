@@ -8,50 +8,29 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"fiatless/internal/apperr"
 )
 
-// The public error names the Go field, as httpin did, so client-visible bodies stay unchanged.
-
-func invalidField(field string, cause error) error {
-	return apperr.E(apperr.Invalid, "invalid request field: "+field, cause)
-}
-
-// Not r.URL.Query(): it drops a malformed pair, so a value the caller sent would read as absent.
-func QueryBool(r *http.Request, key, field string) (bool, error) {
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return false, invalidField(field, err)
-	}
-	values := query[key]
-	if len(values) == 0 {
-		return false, nil
-	}
-	value, err := strconv.ParseBool(values[0])
-	if err != nil {
-		return false, invalidField(field, err)
-	}
-	return value, nil
+func invalidBody(cause error) error {
+	return apperr.E(apperr.Invalid, "invalid request body", cause)
 }
 
 // dst is a pointer to a pointer so JSON null leaves it nil; unknown fields are refused, never dropped.
 func DecodeJSON(r *http.Request, dst any) error {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		return invalidField("Payload", err)
+		return invalidBody(err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
-		return invalidField("Payload", err)
+		return invalidBody(err)
 	}
 	if err := RefuseAmbiguousMembers(body, dst); err != nil {
-		return invalidField("Payload", err)
+		return invalidBody(err)
 	}
 	return nil
 }

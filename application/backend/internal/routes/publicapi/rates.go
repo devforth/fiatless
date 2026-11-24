@@ -7,10 +7,13 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"fiatless/internal/ops"
 	"fiatless/internal/rates"
 	"fiatless/internal/routes"
+
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -56,7 +59,7 @@ func (h *RatesHandler) ListRates(w http.ResponseWriter, r *http.Request) error {
 	data, err := h.store.List(r.Context(), codes, h.policy)
 	if err != nil {
 		if errors.Is(err, rates.ErrUnknownCoin) {
-			return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "unknown coin code", err)
+			return unknownCoin("coin_codes", err)
 		}
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
 	}
@@ -72,21 +75,65 @@ func (h *RatesHandler) ListRates(w http.ResponseWriter, r *http.Request) error {
 	if data == nil {
 		data = []rates.Rate{}
 	}
-	if providers == nil {
-		providers = []rates.ProviderStatus{}
+	response := ratesResponse{Data: data, Providers: make([]providerStatusResponse, 0, len(providers)),
+		Sources: make([]sourceStateResponse, 0, len(sources)), CollectionEnabled: h.enabled, QuoteCurrency: "USD"}
+	for _, provider := range providers {
+		response.Providers = append(response.Providers, providerStatusResponse{
+			Provider: provider.Provider, LastAttemptAt: provider.LastAttemptAt, LastSuccessAt: provider.LastSuccessAt,
+			NextPollAt: provider.NextPollAt, LastErrorCode: orNull(provider.LastErrorCode),
+			ConsecutiveFailures: provider.ConsecutiveFailures,
+		})
 	}
-	if sources == nil {
-		sources = []rates.SourceState{}
+	for _, source := range sources {
+		response.Sources = append(response.Sources, toSourceStateResponse(source))
 	}
-	return writeJSON(w, http.StatusOK, ratesResponse{data, providers, sources, h.enabled, "USD"})
+	return writeJSON(w, http.StatusOK, response)
 }
 
 type ratesResponse struct {
-	Data              []rates.Rate           `json:"data"`
-	Providers         []rates.ProviderStatus `json:"providers"`
-	Sources           []rates.SourceState    `json:"sources"`
-	CollectionEnabled bool                   `json:"collection_enabled"`
-	QuoteCurrency     string                 `json:"quote_currency"`
+	Data              []rates.Rate             `json:"data"`
+	Providers         []providerStatusResponse `json:"providers"`
+	Sources           []sourceStateResponse    `json:"sources"`
+	CollectionEnabled bool                     `json:"collection_enabled"`
+	QuoteCurrency     string                   `json:"quote_currency"`
+}
+
+type providerStatusResponse struct {
+	Provider            string     `json:"provider"`
+	LastAttemptAt       *time.Time `json:"last_attempt_at"`
+	LastSuccessAt       *time.Time `json:"last_success_at"`
+	NextPollAt          *time.Time `json:"next_poll_at"`
+	LastErrorCode       *string    `json:"last_error_code"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+}
+
+type sourceStateResponse struct {
+	CoinCode      string           `json:"coin_code"`
+	Provider      string           `json:"provider"`
+	Enabled       bool             `json:"enabled"`
+	Reason        *string          `json:"reason"`
+	Detail        *string          `json:"detail"`
+	ObservedPrice *decimal.Decimal `json:"observed_price"`
+	PeerMedian    *decimal.Decimal `json:"peer_median"`
+	DeviationBPS  *int             `json:"deviation_bps"`
+	ChangedAt     *time.Time       `json:"changed_at"`
+	ChangedBy     *string          `json:"changed_by"`
+}
+
+func toSourceStateResponse(state rates.SourceState) sourceStateResponse {
+	return sourceStateResponse{
+		CoinCode: state.CoinCode, Provider: state.Provider, Enabled: state.Enabled, Reason: orNull(state.Reason),
+		Detail: orNull(state.Detail), ObservedPrice: state.ObservedPrice, PeerMedian: state.PeerMedian,
+		DeviationBPS: state.DeviationBPS, ChangedAt: state.ChangedAt, ChangedBy: orNull(state.ChangedBy),
+	}
+}
+
+// No value is null, never an empty string.
+func orNull(text string) *string {
+	if text == "" {
+		return nil
+	}
+	return &text
 }
 
 type setRateSourceRequest struct {
@@ -108,15 +155,17 @@ func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	if payload.Enabled == nil {
-		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "enabled is required", nil)
+		return fieldError("enabled", "enabled is required", nil)
 	}
 	reason := strings.TrimSpace(payload.Reason)
 	if !ops.PrintableText(reason) {
-		return apiError(http.StatusBadRequest, errorCodeInvalidRequest,
-			"reason must be 1 to 200 printable characters", nil)
+		return fieldError("reason", "reason must be 1 to 200 printable characters", nil)
 	}
 	if !rates.ValidCoinCode(payload.CoinCode) {
-		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid coin code", nil)
+		return fieldError("coin_code", "invalid coin code", nil)
+	}
+	if !rates.SupportedProvider(payload.Provider) {
+		return fieldError("provider", "provider is not one of kraken, bitfinex, bitstamp, gemini and coinranking", nil)
 	}
 	if h.store == nil {
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", nil)
@@ -126,13 +175,20 @@ func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		switch {
 		case errors.Is(err, rates.ErrUnknownCoin):
-			return apiError(http.StatusNotFound, errorCodeNotFound, "unknown coin code", err)
+			return unknownCoin("coin_code", err)
 		case errors.Is(err, rates.ErrUnmappedProvider):
-			return apiError(http.StatusNotFound, errorCodeNotFound, "provider is not mapped for this coin", err)
+			refused := apiError(http.StatusNotFound, errorCodeNotFound, "provider is not mapped for this coin", err)
+			refused.field = "provider"
+			return refused
 		}
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
 	}
-	return writeJSON(w, http.StatusOK, state)
+	return writeJSON(w, http.StatusOK, toSourceStateResponse(state))
+}
+
+// One answer on both rates calls: a coin code is the caller's input, not a resource the path names.
+func unknownCoin(field string, cause error) error {
+	return fieldError(field, "unknown coin code", cause)
 }
 
 func rateCoinCodes(rawQuery string) ([]string, error) {
@@ -142,7 +198,7 @@ func rateCoinCodes(rawQuery string) ([]string, error) {
 	}
 	for key, entries := range values {
 		if key != "coin_codes" || len(entries) != 1 || entries[0] == "" {
-			return nil, apiError(http.StatusBadRequest, errorCodeInvalidRequest, "only one non-empty coin_codes parameter is supported", nil)
+			return nil, fieldError("coin_codes", "only one non-empty coin_codes parameter is supported", nil)
 		}
 	}
 	if len(values) == 0 {
@@ -150,11 +206,11 @@ func rateCoinCodes(rawQuery string) ([]string, error) {
 	}
 	codes := strings.Split(values.Get("coin_codes"), ",")
 	if len(codes) > maximumRateFilterCoins {
-		return nil, apiError(http.StatusBadRequest, errorCodeInvalidRequest, "too many coin codes", nil)
+		return nil, fieldError("coin_codes", "too many coin codes", nil)
 	}
 	for index, code := range codes {
 		if !rates.ValidCoinCode(code) || slices.Contains(codes[:index], code) {
-			return nil, apiError(http.StatusBadRequest, errorCodeInvalidRequest, "coin codes must be valid and unique", nil)
+			return nil, fieldError("coin_codes", "coin codes must be valid and unique", nil)
 		}
 	}
 	return codes, nil

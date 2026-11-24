@@ -13,7 +13,6 @@ import (
 	"fiatless/internal/apperr"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/ops"
-	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
 	"fiatless/internal/tokenmeta"
 	"fiatless/pkg/utils"
@@ -412,12 +411,10 @@ func (h *Handler) network(ctx context.Context, blockchainID uuid.UUID) (string, 
 	return found.Chain + " (" + found.Network + ")", nil
 }
 
+// A refusal's reason is its error.code.
 func refuse(w http.ResponseWriter, r *http.Request, reason, message string) error {
-	return utils.RespondWithJSON(w, http.StatusConflict, map[string]string{
-		"reason":     reason,
-		"message":    message,
-		"request_id": reqctx.RequestID(r.Context()),
-	})
+	apperr.WriteError(w, r, http.StatusConflict, apperr.Detail{Code: reason, Message: message})
+	return nil
 }
 
 func blockchainPath(r *http.Request) (uuid.UUID, error) {

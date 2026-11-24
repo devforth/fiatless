@@ -74,7 +74,7 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 	} {
 		var refusal *apperr.Error
 		if err := set(body); !errors.As(err, &refusal) || refusal.Kind != apperr.Invalid ||
-			refusal.Public != "invalid request field: Payload" {
+			refusal.Public != "invalid request body" {
 			t.Fatalf("%s = %v, want the body refused", body, err)
 		}
 	}

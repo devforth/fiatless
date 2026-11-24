@@ -18,7 +18,7 @@ const backend = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({
     data: [{ id: process.env.PROBE_ASSET_ID, coin_id: process.env.PROBE_COIN_ID, network_id: process.env.PROBE_NETWORK_ID, symbol: "BTC", standard: "native" }],
-    page: { next_cursor: null, has_more: false },
+    next_cursor: null,
   }));
 });
 await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", resolve));

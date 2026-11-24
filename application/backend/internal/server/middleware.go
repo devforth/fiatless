@@ -60,7 +60,7 @@ func recoverPanic(next http.Handler) http.Handler {
 					slog.Any("panic", rec),
 					slog.String("stack", string(debug.Stack())),
 				)
-				respondInternal(w, r, usesPublicErrorContract(r.Method, patternPath(r)))
+				respondInternal(w, r)
 			}
 		}()
 		next.ServeHTTP(w, r)

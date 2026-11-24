@@ -99,18 +99,28 @@ func TestWrapNeverLeaksTheInternalCause(t *testing.T) {
 		t.Fatalf("response body leaked the internal cause: %s", body)
 	}
 
-	var decoded struct {
-		Error     string `json:"error"`
-		RequestID string `json:"request_id"`
+	if body != `{"error":{"code":"internal_error","message":"could not complete the request"},"request_id":"req-abc-123"}` {
+		t.Fatalf("body = %s, want the envelope with the Public message and the request id", body)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
-		t.Fatalf("decode response body: %v (body=%s)", err, body)
-	}
-	if decoded.Error != "could not complete the request" {
-		t.Fatalf("error field = %q, want the Public message", decoded.Error)
-	}
-	if decoded.RequestID != "req-abc-123" {
-		t.Fatalf("request_id field = %q, want %q", decoded.RequestID, "req-abc-123")
+}
+
+// Each kind answers the envelope with the code the specs' ErrorCode names for it.
+func TestWrapAnswersEachKindWithItsCode(t *testing.T) {
+	for kind, code := range map[Kind]string{
+		Internal: "internal_error", NotFound: "resource_not_found", Invalid: "invalid_request",
+		Conflict: "resource_conflict", Unauthorized: "authentication_required", Unavailable: "service_unavailable",
+	} {
+		rec := httptest.NewRecorder()
+		Wrap(func(http.ResponseWriter, *http.Request) error { return E(kind, "said", nil) })(rec,
+			httptest.NewRequest(http.MethodGet, "/", nil))
+		var decoded Envelope
+		if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil || decoded.Error.Code != code ||
+			decoded.Error.Message != "said" || rec.Header().Get("Content-Type") != "application/json" {
+			t.Errorf("kind %d answered %s, want code %s", kind, rec.Body.String(), code)
+		}
+		if challenge := rec.Header().Get("WWW-Authenticate"); (kind == Unauthorized) != (challenge != "") {
+			t.Errorf("kind %d: WWW-Authenticate %q", kind, challenge)
+		}
 	}
 }
 

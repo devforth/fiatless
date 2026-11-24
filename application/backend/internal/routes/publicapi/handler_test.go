@@ -848,9 +848,8 @@ func TestPublicAPITransactionFiltersAndBoundReachTheStore(t *testing.T) {
 	if len(data) != 2 {
 		t.Fatalf("page data length = %d, want 2", len(data))
 	}
-	page := document["page"].(map[string]any)
-	if page["has_more"] != true {
-		t.Fatalf("page.has_more = %#v, want true", page["has_more"])
+	if cursor, _ := document["next_cursor"].(string); cursor == "" {
+		t.Fatalf("next_cursor = %#v, want one", document["next_cursor"])
 	}
 }
 

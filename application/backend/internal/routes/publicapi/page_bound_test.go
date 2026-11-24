@@ -106,13 +106,12 @@ func TestEveryListFlowBoundsItsPageAndPointsAtTheLastKeptRow(t *testing.T) {
 			if data, ok := document["data"].([]any); !ok || len(data) != 1 {
 				t.Fatalf("data = %#v, want exactly the 1 requested record", document["data"])
 			}
-			page := document["page"].(map[string]any)
-			if page["has_more"] != true {
-				t.Fatalf("page = %#v, want has_more true", page)
+			if _, nested := document["page"]; nested {
+				t.Fatalf("a page envelope is back: %#v", document)
 			}
-			cursor, ok := page["next_cursor"].(string)
+			cursor, ok := document["next_cursor"].(string)
 			if !ok || cursor == "" {
-				t.Fatalf("next_cursor = %#v", page["next_cursor"])
+				t.Fatalf("next_cursor = %#v", document["next_cursor"])
 			}
 
 			decoded, err := decodePageCursor(cursor)
@@ -208,8 +207,8 @@ func TestAListShorterThanItsLimitOffersNoNextPage(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	page := decodeJSONDocument(t, response)["page"].(map[string]any)
-	if page["has_more"] != false || page["next_cursor"] != nil {
-		t.Fatalf("page = %#v, want has_more false and a null next_cursor", page)
+	document := decodeJSONDocument(t, response)
+	if cursor, present := document["next_cursor"]; !present || cursor != nil || len(document) != 2 {
+		t.Fatalf("last page = %#v, want data and a null next_cursor only", document)
 	}
 }

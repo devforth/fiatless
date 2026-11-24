@@ -4,7 +4,6 @@ import (
 	"context"
 	"fiatless/internal/models"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -35,17 +34,6 @@ func (r *SQLCoinRepository) GetCoins(ctx context.Context, filter *models.Coin) (
 		return nil, wrap("list coins", err)
 	}
 	return coins, nil
-}
-
-func (r *SQLCoinRepository) GetTokenDeployment(ctx context.Context, coinID, blockchainID uuid.UUID) (*models.Token, error) {
-	var token models.Token
-	result := r.db.WithContext(ctx).
-		Where(&models.Token{CoinID: coinID, BlockchainID: blockchainID}).
-		First(&token)
-	if result.Error != nil {
-		return nil, wrap("get token deployment", result.Error)
-	}
-	return &token, nil
 }
 
 func (r *SQLCoinRepository) AddCoin(ctx context.Context, coin *models.Coin) error {

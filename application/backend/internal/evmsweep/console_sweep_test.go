@@ -349,10 +349,10 @@ func TestConsoleRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 			if status != http.StatusConflict {
 				t.Fatalf("status = %d, want 409; body=%v", status, body)
 			}
-			if body["reason"] != tc.reason {
-				t.Fatalf("reason = %v, want %s (%v)", body["reason"], tc.reason, body["message"])
+			if errorCode(body) != tc.reason {
+				t.Fatalf("reason = %v, want %s (%v)", errorCode(body), tc.reason, errorMessage(body))
 			}
-			if message, _ := body["message"].(string); message == "" {
+			if message := errorMessage(body); message == "" {
 				t.Fatalf("a refusal without a sentence the operator can act on: %v", body)
 			}
 			if got := h.sessionCount(t); got != 0 {
@@ -462,12 +462,12 @@ func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 		t.Fatalf("audit evidence = %+v", audited)
 	}
 	status, body := h.do(t, http.MethodPost, assetPath, `{"sweep_enabled":false,"reason":"again"}`)
-	if status != http.StatusConflict || body["reason"] != "no_sweep_policy" {
+	if status != http.StatusConflict || errorCode(body) != "no_sweep_policy" {
 		t.Fatalf("second removal: status=%d body=%v", status, body)
 	}
 
 	status, body = h.openNow(t)
-	if status != http.StatusConflict || body["reason"] != "no_sweepable_assets" {
+	if status != http.StatusConflict || errorCode(body) != "no_sweepable_assets" {
 		t.Fatalf("open with no policy: status=%d body=%v", status, body)
 	}
 	if status, policy = h.do(t, http.MethodPost, assetPath, setBody); status != http.StatusOK {
@@ -503,7 +503,7 @@ func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 		}
 		status, body := h.do(t, http.MethodPost, assetPath,
 			`{"sweep_enabled":true,"minimum_sweep_amount":"0.0000001","reason":"dust"}`)
-		if message, _ := body["error"].(string); status != http.StatusBadRequest ||
+		if message := errorMessage(body); status != http.StatusBadRequest ||
 			!strings.Contains(message, "precision") {
 			t.Fatalf("an over-precise threshold: status=%d body=%v, want the precision refusal", status, body)
 		}
@@ -521,10 +521,10 @@ func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 			       deposit_enabled = false, withdraw_enabled = false, sweep_enabled = false
 			 WHERE chain_asset_id = ?`, h.NativeAsset)
 		status, body := h.do(t, http.MethodPost, assetPath, setBody)
-		if status != http.StatusConflict || body["reason"] != "asset_not_active" {
+		if status != http.StatusConflict || errorCode(body) != "asset_not_active" {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
-		if !strings.Contains(body["message"].(string), "quarantined") {
+		if !strings.Contains(errorMessage(body), "quarantined") {
 			t.Fatalf("the refusal does not name the state: %v", body["message"])
 		}
 
@@ -537,4 +537,17 @@ func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 			t.Fatalf("direct gate on a quarantined asset: err=%v, want 23514 ck_chain_asset_states_capabilities", err)
 		}
 	})
+}
+
+// The error envelope's code and message; empty when the body is not one.
+func errorCode(body map[string]any) string {
+	detail, _ := body["error"].(map[string]any)
+	code, _ := detail["code"].(string)
+	return code
+}
+
+func errorMessage(body map[string]any) string {
+	detail, _ := body["error"].(map[string]any)
+	message, _ := detail["message"].(string)
+	return message
 }

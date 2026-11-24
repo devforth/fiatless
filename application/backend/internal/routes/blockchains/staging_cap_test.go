@@ -65,7 +65,7 @@ func TestCreateEVMChainRouteRefusesANetworkPastTheCap(t *testing.T) {
 	}
 
 	status, body := postBlockchain(t, runtimeStagingHandler(t, db, 137, "0x89"), validDynamicEVMRequest(137))
-	if status != http.StatusConflict || body["error"] != capRefusal {
+	if status != http.StatusConflict || errorMessage(body) != capRefusal {
 		t.Fatalf("a network past the cap = %d %v, want 409 %q", status, body, capRefusal)
 	}
 	for table, count := range aggregateRowCounts(t, db, 137) {
@@ -134,7 +134,7 @@ func TestConcurrentStagingsCannotBothTakeTheLastPlace(t *testing.T) {
 	recorder := <-done
 	var body map[string]any
 	_ = json.Unmarshal(recorder.Body.Bytes(), &body)
-	if recorder.Code != http.StatusConflict || body["error"] != capRefusal {
+	if recorder.Code != http.StatusConflict || errorMessage(body) != capRefusal {
 		t.Fatalf("the second staging = %d %v, want 409 %q", recorder.Code, body, capRefusal)
 	}
 }

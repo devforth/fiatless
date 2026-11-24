@@ -47,6 +47,40 @@ var (
 		ErrExternalAPIConflict)
 )
 
+// A request field naming something the call cannot use: the public API answers Message with the field named.
+type FieldError struct {
+	Field, Message string
+	// ErrExternalAPINotFound, ErrExternalAPIInvalid or ErrAssetUnavailable: what the answer's status is.
+	Err error
+}
+
+func (e *FieldError) Error() string { return e.Field + ": " + e.Message + ": " + e.Err.Error() }
+func (e *FieldError) Unwrap() error { return e.Err }
+
+// A list's id filter: its request field, the table its id names a row of, and what that row is called.
+type idFilter struct {
+	field, table, names string
+	id                  *uuid.UUID
+}
+
+// A filter naming nothing on the install is refused, never read as an empty page.
+func refuseUnknownFilters(ctx context.Context, db *gorm.DB, filters ...idFilter) error {
+	for _, filter := range filters {
+		if filter.id == nil {
+			continue
+		}
+		var known int64
+		if err := db.WithContext(ctx).Table(filter.table).Where("id = ?", *filter.id).Count(&known).Error; err != nil {
+			return fmt.Errorf("validate the %s filter: %w", filter.field, err)
+		}
+		if known == 0 {
+			return &FieldError{Field: filter.field, Message: filter.field + " names no " + filter.names + " on this install",
+				Err: ErrExternalAPIInvalid}
+		}
+	}
+	return nil
+}
+
 const maxExternalAPIPageSize = 1000
 
 // Stamped and reaped with the database clock (clock_timestamp()), never the app clock.
@@ -134,8 +168,7 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 		if capability.ClaimsAtNewestRevision && !slices.Contains(newestRevisionClaims, capability.NetworkID.String()) {
 			newestRevisionClaims = append(newestRevisionClaims, capability.NetworkID.String())
 		}
-		if capability.NetworkID == uuid.Nil || !capability.Standard.Valid() ||
-			capability.Standard == models.AssetStandardLegacyContract {
+		if capability.NetworkID == uuid.Nil || !capability.Standard.Valid() {
 			return nil, errors.New("runtime asset capability is invalid")
 		}
 		if _, ok := enabledSet[capability.NetworkID]; !ok {
@@ -206,7 +239,7 @@ type ExternalNetworkRecord struct {
 	Name                      string
 	Symbol                    string
 	Network                   models.BlockchainNetwork
-	ExplorerURL               string
+	ExplorerURL               *string
 	PolicyID                  *uuid.UUID
 	PolicyVersion             *int64
 	ConfirmationMode          *models.ConfirmationPolicyMode
@@ -226,7 +259,7 @@ type ExternalAssetRecord struct {
 	Identity          json.RawMessage
 	Name              string
 	Symbol            string
-	LogoURL           string
+	LogoURL           *string
 	State             models.ChainAssetLifecycleState
 	ReasonCode        *string
 	DepositEnabled    bool
@@ -416,7 +449,7 @@ func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, query NetworkLis
 			blockchain.name,
 			blockchain.symbol,
 			blockchain.network,
-			COALESCE(blockchain.explorer_url, '') AS explorer_url,
+			NULLIF(blockchain.explorer_url, '') AS explorer_url,
 			head.policy_id,
 			head.policy_version,
 			policy.mode AS confirmation_mode,
@@ -452,6 +485,9 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 	if query.State != nil && !query.State.Valid() {
 		return nil, fmt.Errorf("%w: invalid asset state", ErrExternalAPIInvalid)
 	}
+	if err := refuseUnknownFilters(ctx, s.db, idFilter{"network_id", "blockchains", "network", query.NetworkID}); err != nil {
+		return nil, err
+	}
 
 	dbQuery := s.db.WithContext(ctx).Table("chain_assets AS asset").
 		Select(`
@@ -465,7 +501,7 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 			asset.identity,
 			coin.name,
 			coin.symbol,
-			COALESCE(coin.logo_url, '') AS logo_url,
+			NULLIF(coin.logo_url, '') AS logo_url,
 			state.state,
 			state.reason_code,
 			state.deposit_enabled,
@@ -527,6 +563,9 @@ func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, query Depo
 	}
 	if query.Status != nil && !query.Status.Valid() {
 		return nil, fmt.Errorf("%w: invalid deposit wallet status", ErrExternalAPIInvalid)
+	}
+	if err := refuseUnknownFilters(ctx, s.db, idFilter{"network_id", "blockchains", "network", query.NetworkID}); err != nil {
+		return nil, err
 	}
 
 	dbQuery := s.db.WithContext(ctx).Table("deposit_wallets AS wallet").
@@ -609,7 +648,7 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 		return nil, fmt.Errorf("get balance network identity: %w", err)
 	}
 	if !known {
-		return nil, fmt.Errorf("%w: network", ErrExternalAPINotFound)
+		return nil, &FieldError{Field: "network_id", Message: "network_id names no network on this install", Err: ErrExternalAPIInvalid}
 	}
 
 	var records []ExternalProjectBalanceRecord
@@ -769,18 +808,12 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	if query.CreatedFrom != nil && query.CreatedTo != nil && query.CreatedFrom.After(*query.CreatedTo) {
 		return nil, fmt.Errorf("%w: created_from is after created_to", ErrExternalAPIInvalid)
 	}
-	if query.WalletID != nil {
-		var owned bool
-		if err := s.db.WithContext(ctx).Raw(`
-			SELECT EXISTS (
-				SELECT 1 FROM deposit_wallets
-				WHERE id = ?
-			)`, *query.WalletID).Scan(&owned).Error; err != nil {
-			return nil, fmt.Errorf("validate transaction wallet filter: %w", err)
-		}
-		if !owned {
-			return nil, fmt.Errorf("%w: deposit wallet", ErrExternalAPINotFound)
-		}
+	if err := refuseUnknownFilters(ctx, s.db,
+		idFilter{"wallet_id", "deposit_wallets", "customer address", query.WalletID},
+		idFilter{"network_id", "blockchains", "network", query.NetworkID},
+		idFilter{"asset_id", "chain_assets", "asset", query.AssetID},
+	); err != nil {
+		return nil, err
 	}
 
 	dbQuery := externalTransactionQuery(s.db.WithContext(ctx)).
@@ -1125,7 +1158,12 @@ var networkBackPressureCodes = []string{
 	"fee_below_node_floor", outbound.SigningInterruptedCode, "validated_ledger_unchanged", outbound.FeeAboveLimitCode,
 }
 
-func sqlStrings(values ...string) string { return "'" + strings.Join(values, "', '") + "'" }
+// The last_error codes the waiting reason reads, bound as text[] in the order its placeholders take them.
+var (
+	heldBackCodes = sqlfrag.TextArray([]string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt,
+		models.WithdrawalHeldBackFunds})
+	backPressureCodes = sqlfrag.TextArray(networkBackPressureCodes)
+)
 
 // Why a queued payout waits, first match: the claims' own gates read live, then what its lane last recorded on it.
 var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
@@ -1152,8 +1190,7 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'network_unavailable'
 	WHEN EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift WHERE drift.blockchain_id = withdrawal.blockchain_id)
 	THEN 'treasury_nonce_drift'
-	WHEN withdrawal.last_error IN (` + sqlStrings(models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt,
-	models.WithdrawalHeldBackFunds) + `)
+	WHEN withdrawal.last_error = ANY(?::text[])
 	THEN 'treasury_underfunded'
 	-- An EVM treasury sends one transaction at a time: another payout's, or a sweep's top-up.
 	WHEN EXISTS (
@@ -1164,7 +1201,7 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	        ON runtime.blockchain_id = lane.blockchain_id AND runtime.namespace = 'eip155'
 	     WHERE lane.blockchain_id = withdrawal.blockchain_id)
 	THEN 'treasury_busy'
-	WHEN withdrawal.last_error IN (` + sqlStrings(networkBackPressureCodes...) + `) OR EXISTS (
+	WHEN withdrawal.last_error = ANY(?::text[]) OR EXISTS (
 	    SELECT 1 FROM outbound_fee_limit_holds AS held
 	     WHERE held.blockchain_id = withdrawal.blockchain_id AND held.chain_asset_id = withdrawal.chain_asset_id
 	       AND ` + sqlfrag.FeeLimitHoldActive + `)
@@ -1230,7 +1267,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.completed_at,
 			withdrawal.created_at,
 			withdrawal.updated_at
-		`, s.newestRevisionClaims).Where("withdrawal.id = ?", id).
+		`, s.newestRevisionClaims, heldBackCodes, backPressureCodes).Where("withdrawal.id = ?", id).
 		Limit(1).Scan(&record)
 	if result.Error != nil {
 		return nil, fmt.Errorf("get withdrawal: %w", result.Error)
@@ -1274,7 +1311,7 @@ func withdrawalDestinationDescriptor(db *gorm.DB, assetID uuid.UUID) (Withdrawal
 		return WithdrawalDestinationDescriptor{}, fmt.Errorf("get withdrawal destination descriptor: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return WithdrawalDestinationDescriptor{}, fmt.Errorf("%w: withdrawal asset", ErrExternalAPINotFound)
+		return WithdrawalDestinationDescriptor{}, unknownPayoutAsset
 	}
 	return descriptor, nil
 }
@@ -1641,7 +1678,8 @@ func loadActiveNetworkCode(tx *gorm.DB, networkID uuid.UUID, enabledNetworkIDs [
 		return "", result.Error
 	}
 	if result.RowsAffected == 0 {
-		return "", fmt.Errorf("%w: active network", ErrExternalAPINotFound)
+		return "", &FieldError{Field: "network_id", Message: "network is unknown or not enabled on this install",
+			Err: ErrExternalAPINotFound}
 	}
 	return chainCode, nil
 }
@@ -1727,7 +1765,8 @@ func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid
 		return nil, err
 	}
 	if len(rows) != len(assetIDs) {
-		return nil, fmt.Errorf("%w: one or more deposit assets", ErrAssetUnavailable)
+		return nil, &FieldError{Field: "asset_ids", Message: "an asset in asset_ids is not on this network or takes no deposits",
+			Err: ErrAssetUnavailable}
 	}
 	for _, row := range rows {
 		capability := runtimeCapabilities[runtimeAssetCapabilityKey{
@@ -1747,6 +1786,10 @@ func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid
 	}
 	return revisions, nil
 }
+
+// An asset_id naming no asset, or one that is not active on a network this install runs: one answer for both.
+var unknownPayoutAsset = &FieldError{Field: "asset_id", Message: "asset_id names no active asset on this install",
+	Err: ErrAssetUnavailable}
 
 type withdrawalAsset struct {
 	NetworkID         uuid.UUID
@@ -1777,7 +1820,7 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 		return withdrawalAsset{}, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset", ErrAssetUnavailable)
+		return withdrawalAsset{}, unknownPayoutAsset
 	}
 	capability := runtimeCapabilities[runtimeAssetCapabilityKey{
 		networkID: asset.NetworkID,

@@ -37,14 +37,10 @@ type pageRequest struct {
 	Limit  int
 }
 
+// A null next_cursor is the last page.
 type pageEnvelope[T any] struct {
-	Data []T          `json:"data"`
-	Page pageResponse `json:"page"`
-}
-
-type pageResponse struct {
+	Data       []T     `json:"data"`
 	NextCursor *string `json:"next_cursor"`
-	HasMore    bool    `json:"has_more"`
 }
 
 var errInvalidCursor = errors.New("invalid cursor")
@@ -109,6 +105,11 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, destination any) e
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {
+		// A member of the wrong JSON type is named, such as an amount sent as a number.
+		var mistyped *json.UnmarshalTypeError
+		if errors.As(err, &mistyped) && mistyped.Field != "" {
+			return invalidField(mistyped.Field, err)
+		}
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request body", err)
 	}
 	var trailing any
@@ -129,20 +130,14 @@ func parsePage(values map[string][]string) (pageRequest, error) {
 	if raw, ok := singleQueryValue(values, "limit"); ok {
 		limit, err := strconv.Atoi(raw)
 		if err != nil || limit < 1 || limit > maximumPageLimit {
-			return pageRequest{}, apiError(
-				http.StatusBadRequest,
-				errorCodeInvalidRequest,
-				fmt.Sprintf("limit must be between 1 and %d", maximumPageLimit),
-				err,
-			)
+			return pageRequest{}, fieldError("limit", fmt.Sprintf("limit must be between 1 and %d", maximumPageLimit), err)
 		}
 		page.Limit = limit
 	}
 	if raw, ok := singleQueryValue(values, "cursor"); ok {
 		cursor, err := decodePageCursor(raw)
 		if err != nil {
-			return pageRequest{}, apiError(
-				http.StatusBadRequest, errorCodeInvalidRequest, "invalid cursor", err)
+			return pageRequest{}, fieldError("cursor", "invalid cursor", err)
 		}
 		page.Cursor = &cursor
 	}
@@ -167,10 +162,10 @@ func validateQuery(values map[string][]string, allowed ...string) error {
 	}
 	for key, entries := range values {
 		if _, ok := allowedSet[key]; !ok {
-			return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "unsupported query parameter: "+key, nil)
+			return fieldError(key, "unsupported query parameter: "+key, nil)
 		}
 		if len(entries) != 1 || entries[0] == "" {
-			return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "query parameter must have one non-empty value: "+key, nil)
+			return fieldError(key, "query parameter must have one non-empty value: "+key, nil)
 		}
 	}
 	return nil
@@ -217,21 +212,11 @@ func idempotencyKey(r *http.Request) (string, error) {
 	}
 	key := values[0]
 	if key != strings.TrimSpace(key) || len(key) > 255 || !utf8.ValidString(key) {
-		return "", apiError(
-			http.StatusBadRequest,
-			errorCodeInvalidRequest,
-			"Idempotency-Key must be a valid non-empty value of at most 255 bytes",
-			nil,
-		)
+		return "", fieldError("Idempotency-Key", "Idempotency-Key must be a valid non-empty value of at most 255 bytes", nil)
 	}
 	for _, character := range key {
 		if character < 0x21 || character > 0x7e {
-			return "", apiError(
-				http.StatusBadRequest,
-				errorCodeInvalidRequest,
-				"Idempotency-Key contains unsupported characters",
-				nil,
-			)
+			return "", fieldError("Idempotency-Key", "Idempotency-Key contains unsupported characters", nil)
 		}
 	}
 	return key, nil

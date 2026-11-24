@@ -304,7 +304,7 @@ Bitcoin has no tokens.
    paid of it while it was pending is raised as `UnrequestedArrivalsOpen`
    within a minute.
 
-Every refusal carries a stable `reason` and a sentence saying what to do.
+Every refusal answers the API's error envelope: a stable `error.code` and a sentence, `error.message`, saying what to do.
 
 ## Sweeping
 

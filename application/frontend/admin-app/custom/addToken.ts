@@ -1,5 +1,6 @@
 // Pure logic of AddToken.vue and AssetsPanel.vue, kept out of the components so tsx --test can reach it.
 import { resolveDeploymentMode } from "./deploymentMode.js";
+import { errorMessageOf } from "./withdrawalForm.js";
 
 // Mainnet's backend mounts none of the listing routes (server/router.go).
 export const MAINNET_LISTING = "On mainnet, networks and assets come from the server: list a token there with " +
@@ -27,7 +28,7 @@ export type TokenDescription = {
 };
 
 export type AdmitRequest = { contract: string; coin: string; decimals: number; reason: string };
-export type CoinRequest = { code: string; name: string; symbol: string; is_active: true; rate_sources: Record<string, never> };
+export type CoinRequest = { code: string; name: string; symbol: string; rate_sources: Record<string, never> };
 export type EnableRequest = { deposit: boolean; withdraw: boolean; verified_by: string; reason: string };
 
 type Built<T> = { ok: true; body: T } | { ok: false; error: string };
@@ -91,7 +92,7 @@ export function buildCoinRequest(input: { code: string; name: string; symbol: st
   if (!COIN_CODE.test(code)) return { ok: false, error: COIN_CODE_RULE };
   if (name === "") return { ok: false, error: "Name the new asset." };
   if (symbol === "") return { ok: false, error: "Give the new asset a symbol." };
-  return { ok: true, body: { code, name, symbol, is_active: true, rate_sources: {} } };
+  return { ok: true, body: { code, name, symbol, rate_sources: {} } };
 }
 
 export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
@@ -108,18 +109,6 @@ export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
   };
 }
 
-export function describeErrorText(status: number, body: unknown): string {
-  const record = (body ?? {}) as { reason?: unknown; message?: unknown; error?: unknown };
-  if (status === 409 && (typeof record.reason === "string" || typeof record.message === "string")) {
-    const reason = typeof record.reason === "string" && record.reason !== "" ? record.reason : "refused";
-    const message =
-      typeof record.message === "string" && record.message !== "" ? record.message : "The backend refused the request.";
-    return `${reason}: ${message}`;
-  }
-  if (typeof record.error === "string" && record.error !== "") return record.error;
-  return `HTTP ${status}`;
-}
-
 // 202 is an admission ("adopted": already decoded; "pending_restart": needs a backend restart); 200 was already admitted.
 export function describeAdmitResult(status: number, body: unknown): { ok: boolean; message: string } {
   const record = (body ?? {}) as { already_admitted?: unknown; status?: unknown; message?: unknown };
@@ -133,7 +122,7 @@ export function describeAdmitResult(status: number, body: unknown): { ok: boolea
   if (status === 200 && record.already_admitted === true) {
     return { ok: true, message: said ?? "Already admitted; nothing changed." };
   }
-  return { ok: false, message: describeErrorText(status, body) };
+  return { ok: false, message: errorMessageOf(body, status) };
 }
 
 export function identityOf(identity: unknown): string {

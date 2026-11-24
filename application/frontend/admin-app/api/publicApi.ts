@@ -43,7 +43,7 @@ export function assetPageOf(body: Json): { assets: RunningAsset[]; next: string 
   const assets = body.data.map((asset: Json) => ({
     id: String(asset.id), deposit: asset.capabilities?.deposit === true, withdraw: asset.capabilities?.withdraw === true,
   }));
-  const next = body.page?.next_cursor;
+  const next = body.next_cursor;
   return { assets, next: typeof next === "string" && next !== "" ? next : null };
 }
 
@@ -160,8 +160,6 @@ export const READERS = {
 /** The console's refusal: the backend's code and words (and the rule a Count failed), else its status. */
 export function refusalOf(operation: Operation, status: number, body: Json): Body {
   const error = body?.error;
-  // A flat refusal (the auth layer's) keeps its words.
-  if (typeof error === "string" && error !== "") return { error };
   if (error === null || typeof error !== "object") return { error: `The backend answered ${status}` };
   const message = typeof error.message === "string" && error.message !== "" ? error.message : `The backend answered ${status}`;
   const refusal: Body = { code: typeof error.code === "string" ? error.code : null, message };

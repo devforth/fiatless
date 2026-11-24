@@ -9,7 +9,6 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/repositories"
 	"fiatless/internal/reqctx"
-	"fiatless/pkg/utils"
 )
 
 type errorCode string
@@ -35,7 +34,9 @@ type codedError struct {
 	status  int
 	code    errorCode
 	message string
-	cause   error
+	// The request field the error names, as error.field: a body member's JSON path or a parameter's name.
+	field string
+	cause error
 }
 
 func (e *codedError) Error() string {
@@ -51,14 +52,11 @@ func apiError(status int, code errorCode, message string, cause error) *codedErr
 	return &codedError{status: status, code: code, message: message, cause: cause}
 }
 
-type errorDetail struct {
-	Code    errorCode `json:"code"`
-	Message string    `json:"message"`
-}
-
-type errorEnvelope struct {
-	Error     errorDetail `json:"error"`
-	RequestID string      `json:"request_id"`
+// An invalid_request about one request field, which error.field names.
+func fieldError(field, message string, cause error) *codedError {
+	refused := apiError(http.StatusBadRequest, errorCodeInvalidRequest, message, cause)
+	refused.field = field
+	return refused
 }
 
 type apiHandler func(http.ResponseWriter, *http.Request) error
@@ -88,13 +86,7 @@ func adaptError(handler apiHandler) http.HandlerFunc {
 		if mapped.status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="fiatless"`)
 		}
-		_ = utils.RespondWithJSON(w, mapped.status, errorEnvelope{
-			Error: errorDetail{
-				Code:    mapped.code,
-				Message: mapped.message,
-			},
-			RequestID: requestID,
-		})
+		apperr.WriteError(w, r, mapped.status, apperr.Detail{Code: string(mapped.code), Message: mapped.message, Field: mapped.field})
 	}
 }
 
@@ -103,7 +95,15 @@ func mapError(err error) *codedError {
 	if errors.As(err, &coded) {
 		return coded
 	}
+	mapped := mapStoreError(err)
+	var named *repositories.FieldError
+	if errors.As(err, &named) {
+		mapped.field, mapped.message = named.Field, named.Message
+	}
+	return mapped
+}
 
+func mapStoreError(err error) *codedError {
 	switch {
 	case errors.Is(err, repositories.ErrExternalAPINotFound):
 		return apiError(http.StatusNotFound, errorCodeNotFound, "resource not found", err)

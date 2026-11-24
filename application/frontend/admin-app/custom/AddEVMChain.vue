@@ -49,6 +49,7 @@ import { Select, Input, Dialog } from '@/afcl';
 import { can } from './can';
 import { serverListingNote } from './addToken';
 import { runtimeModeMeta } from './deploymentMode';
+import { errorMessageOf } from './withdrawalForm';
 import {
   DEFAULT_EVM_SLIP44,
   REQUIRED_NATIVE_DECIMALS,
@@ -116,8 +117,8 @@ async function openDialog() {
   result.value = null;
   try {
     const res = await fetch('/admin/api/blockchains/evm/available');
-    const data = (await res.json().catch(() => null)) as { chains?: RegistryChain[]; error?: unknown } | null;
-    if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${res.status}`);
+    const data = (await res.json().catch(() => null)) as { chains?: RegistryChain[] } | null;
+    if (!res.ok) throw new Error(errorMessageOf(data, res.status));
     availableChains.value = data?.chains ?? [];
   } catch (err) {
     registryError.value = `Could not load the chain registry (chainid.network): ${err instanceof Error ? err.message : String(err)}`;

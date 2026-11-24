@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"fiatless/internal/apiauth"
+	"fiatless/internal/apperr"
 	"fiatless/internal/applog"
 	"fiatless/internal/reqctx"
-	"fiatless/pkg/utils"
 )
 
 const bearerChallenge = `Bearer realm="fiatless"`
@@ -24,7 +24,6 @@ func authorizeAPI(verifier *apiauth.Verifier) func(http.Handler) http.Handler {
 			}
 
 			scopes, protected := requiredScopes(r.Method, pathTemplate)
-			publicErrors := usesPublicErrorContract(r.Method, pathTemplate)
 			if !protected {
 				if !strings.HasPrefix(r.URL.Path, "/api/v1") {
 					next.ServeHTTP(w, r)
@@ -35,27 +34,23 @@ func authorizeAPI(verifier *apiauth.Verifier) func(http.Handler) http.Handler {
 					slog.String("method", r.Method),
 					slog.String("path_template", pathTemplate),
 				)
-				utils.RespondWithError(w, http.StatusInternalServerError, "internal error", reqctx.RequestID(r.Context()))
+				respondInternal(w, r)
 				return
 			}
 
 			secret, ok := bearerCredential(r.Header)
 			if !ok {
-				respondUnauthorized(w, r, publicErrors)
+				respondUnauthorized(w, r)
 				return
 			}
 			principal, ok := verifier.Authenticate(secret)
 			if !ok {
-				respondUnauthorized(w, r, publicErrors)
+				respondUnauthorized(w, r)
 				return
 			}
 
 			if !principal.HasAll(scopes...) {
-				if publicErrors {
-					respondPublicError(w, r, http.StatusForbidden, "permission_denied", "permission denied")
-				} else {
-					utils.RespondWithError(w, http.StatusForbidden, "forbidden", reqctx.RequestID(r.Context()))
-				}
+				apperr.WriteError(w, r, http.StatusForbidden, apperr.Detail{Code: "permission_denied", Message: "permission denied"})
 				return
 			}
 
@@ -76,35 +71,11 @@ func bearerCredential(header http.Header) (string, bool) {
 	return parts[1], true
 }
 
-func respondUnauthorized(w http.ResponseWriter, r *http.Request, publicErrors bool) {
+func respondUnauthorized(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("WWW-Authenticate", bearerChallenge)
-	if publicErrors {
-		respondPublicError(w, r, http.StatusUnauthorized, "authentication_required", "authentication required")
-		return
-	}
-	utils.RespondWithError(w, http.StatusUnauthorized, "unauthorized", reqctx.RequestID(r.Context()))
+	apperr.WriteError(w, r, http.StatusUnauthorized, apperr.Detail{Code: "authentication_required", Message: "authentication required"})
 }
 
-func respondInternal(w http.ResponseWriter, r *http.Request, publicErrors bool) {
-	if publicErrors {
-		respondPublicError(w, r, http.StatusInternalServerError, "internal_error", "internal error")
-		return
-	}
-	utils.RespondWithError(w, http.StatusInternalServerError, "internal error", reqctx.RequestID(r.Context()))
-}
-
-func respondPublicError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
-	_ = utils.RespondWithJSON(w, status, struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-		RequestID string `json:"request_id"`
-	}{
-		Error: struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}{Code: code, Message: message},
-		RequestID: reqctx.RequestID(r.Context()),
-	})
+func respondInternal(w http.ResponseWriter, r *http.Request) {
+	apperr.WriteError(w, r, http.StatusInternalServerError, apperr.Detail{Code: "internal_error", Message: "internal error"})
 }

@@ -1,4 +1,7 @@
 // Package sqlfrag holds SQL fragments several queries embed verbatim; each names the alias it expects.
+//
+// Only constants, column or alias names and typed ids or numbers (a uuid.UUID, a *big.Int) are spliced into SQL text;
+// a text value is bound as a parameter, a list of them as one text[] (TextArray, with = ANY(?::text[])).
 package sqlfrag
 
 import "strings"

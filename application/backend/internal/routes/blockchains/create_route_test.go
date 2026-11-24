@@ -147,7 +147,7 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 	conflicting := validDynamicEVMRequest(137)
 	conflicting.NodeProfile = "polygon-node-b"
 	status, conflict := postBlockchain(t, h, conflicting)
-	if status != http.StatusConflict || conflict["error"] != "Dynamic EVM configuration conflicts with the existing chain" {
+	if status != http.StatusConflict || errorMessage(conflict) != "Dynamic EVM configuration conflicts with the existing chain" {
 		t.Fatalf("conflict status = %d, body = %v", status, conflict)
 	}
 	var persisted models.Blockchain
@@ -221,7 +221,7 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 				`"native_decimals":18,"slip44":60,"signer_profile":"evm-hot-a","node_profile":"polygon-node",` +
 				`"indexer_profile":"polygon-indexer","rpc_url":"https://rpc.example.com"}`,
 			wantStatus: http.StatusBadRequest,
-			wantError:  "invalid request field: Payload",
+			wantError:  "invalid request body",
 		},
 		{
 			name: "null body", nodeChain: "0x89", body: "null",
@@ -232,8 +232,8 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := stagingHandler(t, db, 137, tc.nodeChain)
 			status, body := postBlockchain(t, h, tc.body)
-			if status != tc.wantStatus || body["error"] != tc.wantError {
-				t.Fatalf("status = %d, error = %q; want %d %q", status, body["error"], tc.wantStatus, tc.wantError)
+			if status != tc.wantStatus || errorMessage(body) != tc.wantError {
+				t.Fatalf("status = %d, error = %q; want %d %q", status, errorMessage(body), tc.wantStatus, tc.wantError)
 			}
 			for _, secret := range []string{routeTestMnemonic, routeTestAPIKey, "ROUTE_TEST_", "127.0.0.1"} {
 				if strings.Contains(fmt.Sprint(body["error"]), secret) {
@@ -249,4 +249,17 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The error envelope's code and message; empty when the body is not one.
+func errorCode(body map[string]any) string {
+	detail, _ := body["error"].(map[string]any)
+	code, _ := detail["code"].(string)
+	return code
+}
+
+func errorMessage(body map[string]any) string {
+	detail, _ := body["error"].(map[string]any)
+	message, _ := detail["message"].(string)
+	return message
 }

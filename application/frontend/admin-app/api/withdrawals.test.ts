@@ -320,7 +320,7 @@ const RUNNING = [
 ];
 const catalogRows = (sql: string) => sql === CATALOG_NETWORKS_SQL ? CATALOG_NETWORKS : sql === CATALOG_ASSETS_SQL ? CATALOG_ASSETS : [];
 
-async function payoutChoices(pages: unknown[] = [{ data: RUNNING, page: { next_cursor: null } }]) {
+async function payoutChoices(pages: unknown[] = [{ data: RUNNING, next_cursor: null }]) {
   const answers = [...pages];
   const c = consoleWith({ ownRows: catalogRows, backend: () => Response.json(answers.shift()) });
   const answer = await call(c, c.routes.find((r) => r.path.endsWith("/withdrawals/options"))!, { adminUser: humanSession });
@@ -343,7 +343,7 @@ test("New payout lists what the backend pays out now, named and coded by the con
 
   // Every page, then nothing more.
   const paged = await payoutChoices([
-    { data: RUNNING.slice(0, 2), page: { next_cursor: "next/page" } }, { data: RUNNING.slice(2), page: { next_cursor: null } },
+    { data: RUNNING.slice(0, 2), next_cursor: "next/page" }, { data: RUNNING.slice(2), next_cursor: null },
   ]);
   assert.equal(paged.options.length, 4);
   assert.equal(new URL(paged.c.requests[1].url).searchParams.get("cursor"), "next/page");

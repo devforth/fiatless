@@ -58,6 +58,41 @@ func (k Kind) Status() int {
 	}
 }
 
+// The error code of the API specs' ErrorCode enum a kind answers with.
+func (k Kind) Code() string {
+	switch k {
+	case NotFound:
+		return "resource_not_found"
+	case Invalid:
+		return "invalid_request"
+	case Conflict:
+		return "resource_conflict"
+	case Unauthorized:
+		return "authentication_required"
+	case Unavailable:
+		return "service_unavailable"
+	default:
+		return "internal_error"
+	}
+}
+
+// Envelope is the one error body of every /api/v1 route.
+type Envelope struct {
+	Error     Detail `json:"error"`
+	RequestID string `json:"request_id"`
+}
+
+type Detail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// The request field the error is about: a body member's JSON path or a query or path parameter's name.
+	Field string `json:"field,omitempty"`
+}
+
+func WriteError(w http.ResponseWriter, r *http.Request, status int, detail Detail) {
+	_ = utils.RespondWithJSON(w, status, Envelope{Error: detail, RequestID: reqctx.RequestID(r.Context())})
+}
+
 type APIHandler func(http.ResponseWriter, *http.Request) error
 
 type StatusWriter struct {
@@ -83,19 +118,17 @@ func Wrap(h APIHandler) http.HandlerFunc {
 			return
 		}
 
-		reqID := reqctx.RequestID(r.Context())
-
-		status, public := http.StatusInternalServerError, "internal error"
+		kind, public := Internal, "internal error"
 		var appErr *Error
 		if errors.As(err, &appErr) {
-			status, public = appErr.Kind.Status(), appErr.Public
+			kind, public = appErr.Kind, appErr.Public
 		}
 
 		applog.L().Error("request failed",
-			slog.String("request_id", reqID),
+			slog.String("request_id", reqctx.RequestID(r.Context())),
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
-			slog.Int("status", status),
+			slog.Int("status", kind.Status()),
 			slog.Any("err", err),
 		)
 
@@ -103,6 +136,9 @@ func Wrap(h APIHandler) http.HandlerFunc {
 		if sw.Started {
 			return
 		}
-		utils.RespondWithError(w, status, public, reqID)
+		if kind == Unauthorized {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="fiatless"`)
+		}
+		WriteError(w, r, kind.Status(), Detail{Code: kind.Code(), Message: public})
 	}
 }
