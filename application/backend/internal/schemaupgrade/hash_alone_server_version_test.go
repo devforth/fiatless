@@ -35,6 +35,7 @@ func hashAloneGuard(t *testing.T) string {
 // R29-SCALE-PG-VERSION: the hash-alone probes (this migration's and 143's) read a (network, hash) index by PostgreSQL
 // 18's skip scan; 17 read the whole index once a transaction, 7.1 s for a block of 300 at 1,000,000 sweep intents.
 func TestTheHashAloneMigrationRefusesAServerOlderThanPostgreSQL18(t *testing.T) {
+	testutil.NeedsPostgres(t)
 	guard := hashAloneGuard(t)
 	ctx := context.Background()
 	container, err := tcpostgres.Run(ctx, postgres17Image,

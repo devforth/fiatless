@@ -2,6 +2,10 @@
 
 Run backend tests with `go test -p 4 -count=1` (the default `-p` starves this
 host); `docs/V1-DEFINITION-OF-DONE.md` section 6 is the release gate.
+`go test -short ./...` needs neither Docker nor PostgreSQL: every test that
+needs a database skips, the rest run. The repository-wide checks (family
+literal pins, refusal pins, the race manifest, grants) live in
+`application/backend/internal/guards`.
 
 Locally, suites can share one PostgreSQL instead of starting a container per
 test package (each container start or stop changes the host's network
@@ -37,7 +41,7 @@ balance's `spendable` or a payout's `waiting_reason`, calls the fence's own SQL,
 never a copy of it.
 
 The tests in
-`application/backend/internal/schemaupgrade/family_literal_ratchet_test.go` pin
+`application/backend/internal/guards/family_literal_ratchet_test.go` pin
 how many family, namespace, protocol, chain-code, asset-standard and stream
 literals each shared Go file and each shared SQL function holds, and the two
 keys only one family writes: a UTXO decoder's `'in:'` effect key and an XRPL

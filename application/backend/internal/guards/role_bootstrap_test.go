@@ -1,4 +1,4 @@
-package schemaupgrade
+package guards
 
 import (
 	"context"
@@ -21,6 +21,7 @@ import (
 // F12: the demo stack's role bootstrap runs again on a database that outlived it, where someone granted the
 // application roles CREATE or TEMPORARY themselves. Revoking PUBLIC's privileges alone left those grants.
 func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testing.T) {
+	testutil.NeedsPostgres(t)
 	const password = "role-bootstrap-test-password"
 	ctx := context.Background()
 	// Its own server: the bootstrap resets the cluster-wide roles every suite on a shared server logs in as.

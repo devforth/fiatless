@@ -1,9 +1,14 @@
-package schemaupgrade
+package guards
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
+
+	"fiatless/internal/testutil"
 )
 
 const moneyAlertIndexesSlug = "_the_money_not_moving_alerts_read_by_index"
@@ -26,4 +31,28 @@ func TestTheMoneyAlertIndexRollbackDropsExactlyWhatItsUpCreates(t *testing.T) {
 	if !slices.Equal(created, dropped) {
 		t.Errorf("the up creates %v, but the rollback drops %v", created, dropped)
 	}
+}
+
+func migrationBySlug(t *testing.T, slug, direction string) string {
+	t.Helper()
+	entries, err := os.ReadDir(testutil.MigrationsDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), slug+"."+direction+".sql") {
+			return entry.Name()
+		}
+	}
+	t.Fatalf("no %s migration named *%s", direction, slug)
+	return ""
+}
+
+func migrationText(t *testing.T, name string) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(body)
 }

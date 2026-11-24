@@ -1,4 +1,4 @@
-package schemaupgrade
+package guards
 
 import (
 	"os"
@@ -41,17 +41,17 @@ func TestTheConsoleAccessRunbookDoorsWorkAsTheConsoleRole(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	owner := uuid.New()
 	// Full access saved away, and the last security admin locked out with two live sessions.
-	mustExec(t, db, `UPDATE admin_roles SET permissions = '["admin_roles:list"]' WHERE name = 'security_admin'`)
-	mustExec(t, db, `INSERT INTO admin_users (id, email, password_hash, role, twofa_secret)
+	testutil.MustExec(t, db, `UPDATE admin_roles SET permissions = '["admin_roles:list"]' WHERE name = 'security_admin'`)
+	testutil.MustExec(t, db, `INSERT INTO admin_users (id, email, password_hash, role, twofa_secret)
 		VALUES (?, 'owner@example.com', 'old-hash', 'security_admin', 'LOSTSECRET')`, owner)
-	mustExec(t, db, `INSERT INTO admin_console_sessions (key, value, expires_at) VALUES
+	testutil.MustExec(t, db, `INSERT INTO admin_console_sessions (key, value, expires_at) VALUES
 		(?, '{}', now() + interval '1 hour'), (?, '{}', now() + interval '1 hour'), ('session:someone-else:s', '{}', now() + interval '1 hour')`,
 		"session:"+owner.String()+":a", "session:"+owner.String()+":b")
 
 	vars := map[string]string{"operator": "o'brien", "email": "owner@example.com", "hash": "0454c393:23e9f411"}
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
 		for _, marker := range []string{"-- restore full access", "-- reset a second factor", "-- set a password"} {
-			mustExec(t, console, consoleAccessSQL(t, marker, vars))
+			testutil.MustExec(t, console, consoleAccessSQL(t, marker, vars))
 		}
 	})
 

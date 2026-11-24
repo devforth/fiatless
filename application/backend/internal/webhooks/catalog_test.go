@@ -308,6 +308,7 @@ func encode(t *testing.T, value any) string {
 
 // Check 1 runs in every DB test's cleanup: a test that leaves an undocumented event fails, naming it.
 func TestADBTestThatEmitsAnUndocumentedEventFails(t *testing.T) {
+	testutil.NeedsPostgres(t)
 	const child = "FIATLESS_WEBHOOK_CHECK_CHILD"
 	if os.Getenv(child) == "1" {
 		db := testutil.NewPostgresDB(t)
@@ -423,6 +424,7 @@ func readObserved(t *testing.T, dir string) []string {
 
 // Check 2 counts what writers emitted; this package has no writer, so a run of it alone records nothing.
 func TestTheChecksOwnExamplesNeverCountAsEmitted(t *testing.T) {
+	testutil.NeedsPostgres(t)
 	dir := t.TempDir()
 	// Not this test, not the directory's reader, and not the test that records into its own directory.
 	command := exec.Command(os.Args[0], "-test.count=1", "-test.skip=^(TestTheChecksOwnExamplesNeverCountAsEmitted|"+

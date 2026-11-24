@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -268,6 +269,18 @@ test("XRPL's set-aside sequence case and Bitcoin's refused send each say what ho
   assert.equal(withdrawalView({ status: "failed", failure_code: "node_rejected", last_error: "node_rejected" }).reason,
     "Node refused the transaction");
   assert.ok(PAYOUT_WAITING_CODES.includes("xrpl_sequence_used_unseen") && PAYOUT_WAITING_CODES.includes("node_rejected"));
+});
+
+// The backend generates the list (TestDocsFactsMatchTheCode); a code missing here would show as an error.
+test("every code the backend says a queued payout waits on has a waiting line", () => {
+  const facts = JSON.parse(readFileSync(new URL("../../../backend/api/facts.json", import.meta.url), "utf8"));
+  const codes: unknown = facts.payout_waiting_codes;
+  assert.ok(Array.isArray(codes) && codes.length > 0, "facts.json lists no payout_waiting_codes");
+  for (const code of codes) {
+    assert.ok(PAYOUT_WAITING_CODES.includes(code), `no waiting line for ${code}`);
+    const view = withdrawalView({ status: "queued", last_error: code });
+    assert.ok(view.reason && view.why && !view.reason.includes(code), `${code} reads as ${view.reason}`);
+  }
 });
 
 test("a row with nothing wrong says nothing", () => {

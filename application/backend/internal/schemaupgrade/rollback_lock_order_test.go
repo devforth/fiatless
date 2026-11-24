@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,4 +112,29 @@ func TestTheHeadRollbackRefusesToDestroyEvidenceOnItsOwn(t *testing.T) {
 		!strings.Contains(databaseError.Message, "refusing to roll back the v1 baseline") {
 		t.Fatalf("migration %d rollback error = %v, want the 55000 evidence refusal", head, err)
 	}
+}
+
+func highestOnDiskMigrationVersion(t *testing.T, dir string) int {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read migrations dir %s: %v", dir, err)
+	}
+	highest := -1
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		prefix, _, ok := strings.Cut(entry.Name(), "_")
+		if !ok {
+			continue
+		}
+		if version, err := strconv.Atoi(prefix); err == nil && version > highest {
+			highest = version
+		}
+	}
+	if highest < 0 {
+		t.Fatalf("no numbered migration files found in %s", dir)
+	}
+	return highest
 }

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"fiatless/internal/config"
+	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/testutil"
 	"fiatless/internal/webhooks"
 
@@ -26,7 +28,7 @@ var updateDocsFacts = flag.Bool("update", false, "rewrite api/facts.json from th
 
 const docsFactsPath = "../../api/facts.json"
 
-// The numbers and lifecycles the docs site prints; the keys are the site's {{ facts.<key> }}.
+// The numbers and lifecycles the docs site prints, the keys its {{ facts.<key> }}, and the codes the console describes.
 type docsFacts struct {
 	WebhookTimeoutS         int         `json:"webhook_timeout_s"`
 	WebhookMaxAttempts      int         `json:"webhook_max_attempts"`
@@ -41,6 +43,8 @@ type docsFacts struct {
 	WalletFinal             []string    `json:"wallet_final"`
 	WithdrawalTransitions   [][2]string `json:"withdrawal_transitions"`
 	WithdrawalFinal         []string    `json:"withdrawal_final"`
+	// A queued payout's last_error while it waits, not fails: custom/withdrawalState.ts WAITING says why for each.
+	PayoutWaitingCodes []string `json:"payout_waiting_codes"`
 }
 
 func TestDocsFactsMatchTheCode(t *testing.T) {
@@ -63,6 +67,11 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// What withdrawalWaitingReason reads from last_error, and the EVM lane's nonce drift, stamped as its reason's word.
+	waiting := append([]string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt,
+		models.WithdrawalHeldBackFunds, outbound.AccountFrozenCode, string(models.WithdrawalWaitingTreasuryNonceDrift)},
+		networkBackPressureCodes...)
+	sort.Strings(waiting)
 
 	computed, err := json.MarshalIndent(docsFacts{
 		WebhookTimeoutS:         int(config.WebhookRequestTimeout / time.Second),
@@ -78,6 +87,7 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 		WalletFinal:             walletFinal,
 		WithdrawalTransitions:   withdrawalTransitions,
 		WithdrawalFinal:         withdrawalFinal,
+		PayoutWaitingCodes:      waiting,
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)

@@ -87,5 +87,24 @@
   "withdrawal_final": [
     "confirmed",
     "failed"
+  ],
+  "payout_waiting_codes": [
+    "blockhash_unavailable",
+    "canonical_checkpoint_unavailable",
+    "destination_token_account_unknown",
+    "fee_below_node_floor",
+    "network_fee_above_limit",
+    "node_not_ready",
+    "project_account_frozen",
+    "reference_block_unavailable",
+    "rpc_estimate_failed",
+    "send_outcome_unknown",
+    "signing_interrupted",
+    "treasury_funds_insufficient",
+    "treasury_nonce_drift",
+    "treasury_rent_exempt_minimum_insufficient",
+    "treasury_reserve_insufficient",
+    "trust_line_unavailable",
+    "validated_ledger_unchanged"
   ]
 }

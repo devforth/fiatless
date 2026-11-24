@@ -33,6 +33,8 @@ COPY application/frontend/admin-app/resources ./resources
 # *.test.ts at this level by explicit path, and a runner given a missing path
 # skips it silently, so an enumerated COPY would drop tests without failing.
 COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
+# The tests read the backend's api/ at ../../backend/api, which from /code resolves to /backend/api.
+COPY application/backend/api /backend/api
 # The SPA of each plugin set, without and with the assistant, so a start installs and builds nothing. Each keeps the
 # tree it was built from for CI's audit; the working copy ships empty, for the runtime's comparison.
 RUN --mount=type=cache,target=/root/.npm npm run build \

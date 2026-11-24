@@ -45,6 +45,33 @@ jobs:
       - name: The test shards hold every package once
         run: ../../.github/ci/test-shard.sh --check 4
 
+  # What a checkout without Docker runs: under -short every test that needs PostgreSQL skips. Docker is stopped first,
+  # so a test that still starts a container fails here instead of passing on the runner's daemon.
+  backend-short:
+    name: Backend tests without Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Stop Docker
+        run: sudo systemctl stop docker.socket docker.service
+
+      - name: Run the tests that need neither PostgreSQL nor Docker
+        run: go test -short -count=1 ./...
+
   # One job at -p=1 summed the packages' times: 180 minutes on 2026-11-19 at load 30 on a 16-core host, past the job's
   # old 150-minute timeout. Four shards balanced by .github/ci/test-weights.txt held about 29 minutes of package time
   # each on that host, the longest package 21, without the budget tests the budget job runs.
@@ -243,7 +270,7 @@ jobs:
       # money paths, which is why they were never listed -- but -race reports
       # what a test asserts nothing about, so an unlisted concurrent package is
       # simply unchecked. TestEveryConcurrentPackageIsRaceTested in
-      # internal/schemaupgrade fails when a new one appears and is not here.
+      # internal/guards fails when a new one appears and is not here.
       # Measured 2026-09-22: 93s for the eight here before ops joined, app/chains
       # being 56s of it.
       - name: Race-test the remaining concurrent packages
@@ -562,10 +589,10 @@ jobs:
         working-directory: application/deploy/production
         run: docker compose --env-file fixture.env --profile rollback -f compose.yml config >/dev/null
 
-      # Fresh-schema versus upgraded-schema equivalence, on testcontainers.
-      - name: Migration upgrade suite
+      # Fresh-schema versus upgraded-schema equivalence, on testcontainers, and the repository guards (checksums too).
+      - name: Migration upgrade suite and repository guards
         working-directory: application/backend
-        run: go test -count=1 -p=1 ./internal/schemaupgrade
+        run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/guards
 
   provenance:
     name: Artifact provenance and signing (operator hook)

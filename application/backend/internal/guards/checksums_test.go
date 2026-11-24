@@ -1,4 +1,4 @@
-package schemaupgrade
+package guards
 
 import (
 	"crypto/sha256"

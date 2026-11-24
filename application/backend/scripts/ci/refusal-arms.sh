@@ -31,7 +31,7 @@ FIATLESS_REFUSAL_LOG="$log" go test -p "${TEST_PARALLEL:-4}" -count=1 ./internal
 
 echo "pass 2/2: reconciling against the catalog"
 FIATLESS_REFUSAL_RECONCILE="$log" FIATLESS_REFUSAL_REPORT="$report" \
-    go test -count=1 -v -run TestRefusalArmCoverage ./internal/schemaupgrade/
+    go test -count=1 -v -run TestRefusalArmCoverage ./internal/guards/
 
 if [[ -n "${FIATLESS_REFUSAL_REPORT:-}" ]]; then
     echo "unreached arms and constraints written to $report"

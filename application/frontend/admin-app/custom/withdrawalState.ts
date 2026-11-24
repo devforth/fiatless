@@ -158,7 +158,8 @@ const SCANNED_BLOCK = "Waiting for the scanner's next block";
 const SCANNER_RUNBOOK = "ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md";
 
 // Codes the payout lanes stamp on a queued payout that waits rather than fails; the merchant API reads the refunded
-// ones as network_unavailable (repositories/external_api.go networkBackPressureCodes).
+// ones as network_unavailable (repositories/external_api.go networkBackPressureCodes). Each code the backend lists in
+// api/facts.json payout_waiting_codes needs a line here (withdrawalState.test.ts).
 const WAITING: Record<string, { reason: string; why: string }> = {
   treasury_reserve_insufficient: { reason: TREASURY_WAIT, why: "Sending now would dip into the XRPL account reserve. It goes out once the treasury has enough above it." },
   treasury_rent_exempt_minimum_insufficient: { reason: TREASURY_WAIT, why: "Sending now would take the Solana treasury below its rent-exempt minimum. It goes out once funds arrive." },

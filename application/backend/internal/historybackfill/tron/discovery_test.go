@@ -238,7 +238,6 @@ func TestEveryTronscanFailureIsBackPressureNamingTheHost(t *testing.T) {
 		t.Fatalf("a client timeout reads as %v; this case no longer tests the trap it names", timeout)
 	}
 	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
 	plain := status(http.StatusOK)
 
 	// An answer's status is named beside the host; a failure with no answer names the host alone.
@@ -256,6 +255,8 @@ func TestEveryTronscanFailureIsBackPressureNamingTheHost(t *testing.T) {
 			strings.Replace(plain.URL, "http://", "https://", 1), "key-secret", 0, nil), 0},
 		"client timeout": {failingTronscan{err: fmt.Errorf("tronscan /api/transaction: %w", timeout)}, 0},
 	}
+	// Closed once the others hold their ports: a server made after it may take its port and answer.
+	closed.Close()
 	for name, tc := range clients {
 		t.Run(name, func(t *testing.T) {
 			discovery, err := NewTronscanDiscovery(tc.client, tronscanUnavailable)

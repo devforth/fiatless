@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,8 +75,15 @@ var (
 	startSeq atomic.Uint64
 )
 
-// Call once from TestMain before any NewPostgresDB; run the returned cleanup after.
+// Call once from TestMain before any NewPostgresDB; run the returned cleanup after. Under -short it starts nothing.
 func StartSharedPostgres() (func(), error) {
+	// TestMain runs before go test parses its flags.
+	if !flag.Parsed() {
+		flag.Parse()
+	}
+	if testing.Short() {
+		return func() {}, nil
+	}
 	start := func() (*sharedState, func(), error) { return startPostgresContainer(true) }
 	if dsn := strings.TrimSpace(os.Getenv(postgresDSNEnv)); dsn != "" {
 		start = func() (*sharedState, func(), error) { return useRunningPostgres(dsn) }
@@ -97,10 +105,19 @@ func StartSharedPostgres() (func(), error) {
 	}, nil
 }
 
+// NeedsPostgres skips the test under go test -short, which runs every test that needs neither PostgreSQL nor Docker.
+func NeedsPostgres(t testing.TB) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("needs PostgreSQL; go test -short skips it")
+	}
+}
+
 // For a test that needs a server to itself: on a shared server it gets a container for its duration; otherwise
 // its package's own container serves it. Not from a parallel test: the switch is package-wide.
 func StartOwnPostgres(t *testing.T) {
 	t.Helper()
+	NeedsPostgres(t)
 	if strings.TrimSpace(os.Getenv(postgresDSNEnv)) == "" {
 		return
 	}
@@ -111,6 +128,7 @@ func StartOwnPostgres(t *testing.T) {
 // not in memory; Terminate removes both. Not from a parallel test.
 func StartOwnDiskPostgres(t *testing.T) {
 	t.Helper()
+	NeedsPostgres(t)
 	useOwnPostgres(t, false)
 }
 
@@ -281,6 +299,7 @@ func identifier(name string) string {
 
 func NewPostgresDB(t *testing.T) *gorm.DB {
 	t.Helper()
+	NeedsPostgres(t)
 
 	sharedMu.RLock()
 	s := shared
