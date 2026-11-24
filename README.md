@@ -114,9 +114,9 @@ move clients to the new key, then remove the old digest.
 
 ### Paging a list
 
-`limit` is 1–100 (default 50). When more rows remain, the response carries
-`page.has_more: true` and a `page.next_cursor` — pass it back as `?cursor=` with
-the same filters to continue:
+`limit` is 1–100 (default 50). When more rows remain, the response's
+`next_cursor` is not null — pass it back as `?cursor=` with the same filters to
+continue:
 
 ```sh
 curl -H "Authorization: Bearer $KEY" \
