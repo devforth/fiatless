@@ -11,23 +11,16 @@ import (
 
 var current atomic.Pointer[slog.Logger]
 
-func Init(dev bool, level slog.Level) {
-	out := io.Writer(os.Stdout)
-	if dev {
-		out = os.Stderr
-	}
-	logger := slog.New(handler(out, dev, level))
+// JSON lines on stdout on every network, the form log collection reads.
+func Init(level slog.Level) {
+	logger := slog.New(handler(os.Stdout, level))
 	current.Store(logger)
 	// pkg/ cannot import internal/, so it logs through the slog default.
 	slog.SetDefault(logger)
 }
 
-func handler(out io.Writer, text bool, level slog.Level) slog.Handler {
-	opts := &slog.HandlerOptions{Level: level, ReplaceAttr: escapeAttr}
-	if text {
-		return slog.NewTextHandler(out, opts)
-	}
-	return slog.NewJSONHandler(out, opts)
+func handler(out io.Writer, level slog.Level) slog.Handler {
+	return slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level, ReplaceAttr: escapeAttr})
 }
 
 // Merchant paths and node error text reach docker logs: slog's JSON writes C1 controls and bidi overrides raw.

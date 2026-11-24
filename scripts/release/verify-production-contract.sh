@@ -10,7 +10,7 @@
 #        read-only with every capability dropped and no new privileges
 #   PC3  no test or default credential, and no seed phrase, can reach a production-mode artifact
 #   PC4  every externally supplied secret is an interface, never a value, and none mainnet needs is missing
-#   PC5  mainnet transport admission is declared for ingress and every provider
+#   PC5  transport admission is declared for ingress and every provider
 #   PC6  migration is a job, rollback is a job, and images arrive as digest inputs
 #   PC7  retired with the backup tooling: Fiatless ships none (docs/runbooks/backup-restore-and-pitr.md)
 #   PC8  the rollback job renders an argv golang-migrate's down subcommand can parse
@@ -94,6 +94,7 @@ BANNED_LITERALS=(
     'fiatless-runtime-local'
     'fiatless-admin-local'
     'fiatless-schema-owner-local'
+    # The console secret the demo stack shipped before its local-secrets service generated one.
     'local-development-secret-change-me'
     'fiatless-local-admin-key'
     'fiatless-test-role'
@@ -456,6 +457,12 @@ $(printf '%s\n' "$seeds" | sed "s|^$ROOT/||" | sed 's/^/     /')"
      an unset password is what makes first boot mint a strong credential into a private file
      instead of shipping one"
         fi
+        # Its local-secrets service generates these per install; a value here would ship one to every install.
+        if grep -qE "^[[:space:]]*(-[[:space:]]*)?[\"']?(ADMINFORTH_SECRET|WEBHOOK_SIGNING_KEY)[\"']?[[:space:]]*[:=]" \
+            "$LOCAL_COMPOSE"; then
+            fail PC3 "the demo compose stack sets ADMINFORTH_SECRET or WEBHOOK_SIGNING_KEY itself; read each from
+     the file its local-secrets service generates on first start (the _FILE setting), so no stack ships one"
+        fi
     fi
 
     # An override is layered over the demo stack, so its MODE wins.
@@ -677,7 +684,7 @@ $(printf '%s\n' "$misspelled" | sed 's/^/     /')"
 }
 
 # ---------------------------------------------------------------------------
-# PC5 — mainnet transport admission
+# PC5 — transport admission
 # ---------------------------------------------------------------------------
 check_transport_admission() {
     local entered=$FAILURES
@@ -697,8 +704,7 @@ check_transport_admission() {
      deployment"
         fi
         if [[ $key == DATABASE_SSLMODE && $value != verify-full ]]; then
-            fail PC5 "DATABASE_SSLMODE is not verify-full; mainnet startup requires verify-full and will refuse
-     anything weaker"
+            fail PC5 "DATABASE_SSLMODE is not verify-full; the api refuses anything weaker on every network"
         fi
         if [[ $key =~ $URL_KEY_RE && -n $value ]]; then
             if [[ $value != https://* && $value != wss://* && $line != *"$PRIVATE_TRANSPORT_MARKER"* ]]; then
@@ -723,9 +729,9 @@ check_transport_admission() {
         value=${required_value#*=}
         if [[ ${seen[$key]+set} != set ]]; then
             fail PC5 "the production reference does not declare $key; $required_value is part of
-     mainnet transport admission"
+     transport admission"
         elif [[ ${seen[$key]} != "$value" ]]; then
-            fail PC5 "$key is not set as mainnet transport admission requires: $required_value"
+            fail PC5 "$key is not set as transport admission requires: $required_value"
         fi
     done
 
@@ -753,7 +759,7 @@ $(printf '%s\n' "$published" | sed 's/^/     /')
      services are unreachable without the operator's TLS terminator in front of them."
     fi
 
-    note PC5 "mainnet transport admission is declared for ingress, database, nodes and indexers" "$entered"
+    note PC5 "transport admission is declared for ingress, database, nodes and indexers" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -1278,6 +1284,9 @@ self_test() {
         "PC3|a demo secret is pasted into the production composition|sed -i 's|name: fiatless|name: local-development-secret-change-me-hunter2|' application/deploy/production/compose.yml"
         "PC3|the demo stack is switched to mainnet|sed -i 's/MODE: testnet/MODE: mainnet/' application/deploy/local/compose.yml"
         "PC3|the demo stack ships a first-boot admin password again|sed -i 's|ADMINFORTH_BOOTSTRAP_PASSWORD: \${ADMINFORTH_BOOTSTRAP_PASSWORD:-}|ADMINFORTH_BOOTSTRAP_PASSWORD: hunter2|' application/deploy/local/compose.yml"
+        "PC3|the demo stack ships a console session secret again|grep -q 'ADMINFORTH_SECRET_FILE: ' application/deploy/local/compose.yml && sed -i 's|ADMINFORTH_SECRET_FILE: .*|ADMINFORTH_SECRET: hunter2-shipped-to-every-install|' application/deploy/local/compose.yml"
+        "PC3|the demo stack ships a webhook signing key|grep -q 'WEBHOOK_SIGNING_KEY_FILE: ' application/deploy/local/compose.yml && sed -i 's|WEBHOOK_SIGNING_KEY_FILE: .*|WEBHOOK_SIGNING_KEY: \${WEBHOOK_SIGNING_KEY:-hunter2}|' application/deploy/local/compose.yml"
+        "PC3|the demo stack ships a session secret in list form|test -f application/deploy/local/compose.yml && printf '      - \"ADMINFORTH_SECRET=hunter2\"\n' >> application/deploy/local/compose.yml"
         "PC3|the local test API key reaches the production reference|grep -q '^API_AUTH_KEYS_JSON=\$' application/deploy/production/production.env.reference && sed -i 's|^API_AUTH_KEYS_JSON=\$|API_AUTH_KEYS_JSON=207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d|' application/deploy/production/production.env.reference"
         "PC3|an override promotes the demo stack to mainnet|grep -q '^    environment:\$' application/deploy/local/nile.override.yml && sed -i '0,/^    environment:\$/s//    environment:\n      MODE: mainnet/' application/deploy/local/nile.override.yml"
         "PC3|the image build context stops excluding the demo stack|grep -qx 'application/deploy/local' application/deploy/Dockerfile.dockerignore && sed -i '/^application\/deploy\/local\$/d' application/deploy/Dockerfile.dockerignore"

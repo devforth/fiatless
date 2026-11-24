@@ -278,8 +278,8 @@ func TestTheApiTrustsADatabaseCAOnlyWhenItIsNamed(t *testing.T) {
 
 	settings["DATABASE_SSLROOTCERT"] = pg.caFile
 	database = loadConfigFromMap(t, settings).Database
-	if err := database.Validate(ModeMainnet); err != nil {
-		t.Fatalf("mainnet refuses the CA setting: %v", err)
+	if err := database.Validate(); err != nil {
+		t.Fatalf("the api refuses the CA setting: %v", err)
 	}
 	if err := connectAsTheApi(t, database); err != nil {
 		t.Fatalf("trusting the database's CA: %v", err)
@@ -322,7 +322,7 @@ func TestAnUnusableDatabaseCAIsNamedWithoutThePassword(t *testing.T) {
 	} {
 		database := base
 		database.SSLRootCert, database.DSN = tc.rootCert, tc.dsn
-		err := database.Validate(ModeMainnet)
+		err := database.Validate()
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("%s: %v, want %q without the password", tc.name, err, tc.want)
 		}

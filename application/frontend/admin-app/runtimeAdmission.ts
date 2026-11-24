@@ -20,8 +20,8 @@ export interface AdminRuntimeConfig {
 const DATABASE_POLICY_ERROR =
   "DATABASE_URL does not satisfy the AdminForth database identity/TLS policy.";
 
-// AdminForth only checks that ADMINFORTH_SECRET is non-empty, yet it signs the session cookie; mainnet demands a real one.
-const SECRET_MINIMUM_LENGTH = { mainnet: 32, testnet: 16 } as const;
+// AdminForth only checks that ADMINFORTH_SECRET is non-empty, yet it signs the session cookie on every network.
+const SECRET_MINIMUM_LENGTH = 32;
 const SECRET_MINIMUM_DISTINCT_CHARACTERS = 12;
 const SECRET_PLACEHOLDER_MARKERS = [
   "change",
@@ -38,30 +38,23 @@ const SECRET_PLACEHOLDER_MARKERS = [
   "todo",
 ];
 
-function assertStrongSessionSecret(
-  secret: string | undefined,
-  mode: AdminRuntimeMode,
-  nodeEnv: string | undefined,
-): void {
+function assertStrongSessionSecret(secret: string | undefined, nodeEnv: string | undefined): void {
   if (secret === undefined || secret.trim() === "") {
     throw new Error("ADMINFORTH_SECRET is required.");
   }
   if (secret !== secret.trim()) {
     throw new Error("ADMINFORTH_SECRET must not have leading or trailing whitespace.");
   }
-  if (secret === EXAMPLE_SESSION_SECRET && (mode === "mainnet" || nodeEnv !== "development")) {
+  if (secret === EXAMPLE_SESSION_SECRET) {
+    if (nodeEnv === "development") return;
     throw new Error(
       "ADMINFORTH_SECRET is .env.local.example's placeholder, which only a development console may use: " +
         "set a generated one (openssl rand -hex 32).",
     );
   }
-  const minimum = SECRET_MINIMUM_LENGTH[mode];
-  if ([...secret].length < minimum) {
-    throw new Error(
-      `ADMINFORTH_SECRET must be at least ${minimum} characters in ${mode} mode.`,
-    );
+  if ([...secret].length < SECRET_MINIMUM_LENGTH) {
+    throw new Error(`ADMINFORTH_SECRET must be at least ${SECRET_MINIMUM_LENGTH} characters.`);
   }
-  if (mode !== "mainnet") return;
 
   const normalized = secret.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (SECRET_PLACEHOLDER_MARKERS.some((marker) => normalized.includes(marker))) {
@@ -84,7 +77,7 @@ export function readAdminRuntimeConfig(
     throw new Error("MODE must be exactly testnet or mainnet.");
   }
   // The secret is read here to be refused, not returned; AdminForth reads it itself.
-  assertStrongSessionSecret(environment.ADMINFORTH_SECRET, mode, environment.NODE_ENV);
+  assertStrongSessionSecret(environment.ADMINFORTH_SECRET, environment.NODE_ENV);
 
   const databaseUrl = environment.DATABASE_URL;
   if (!databaseUrl) {
@@ -98,7 +91,10 @@ export function readAdminRuntimeConfig(
     const userOverrides = query.filter(([key]) => key.toLowerCase() === "user");
     const sslModes = query.filter(([key]) => key.toLowerCase() === "sslmode");
     rootCerts = query.filter(([key]) => key.toLowerCase() === "sslrootcert");
+    const hosts = query.filter(([key]) => key.toLowerCase() === "host");
     const username = decodeURIComponent(url.username);
+    // node-postgres takes host=<directory> as a unix socket, which never leaves the host and needs no TLS.
+    const socket = hosts.length === 1 && hosts[0][0] === "host" && hosts[0][1].startsWith("/");
 
     if (
       (url.protocol !== "postgres:" && url.protocol !== "postgresql:") ||
@@ -108,7 +104,7 @@ export function readAdminRuntimeConfig(
       throw new Error(DATABASE_POLICY_ERROR);
     }
     if (
-      mode === "mainnet" &&
+      !socket &&
       (sslModes.length !== 1 ||
         sslModes[0][0] !== "sslmode" ||
         sslModes[0][1] !== "verify-full")

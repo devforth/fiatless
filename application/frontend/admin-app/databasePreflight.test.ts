@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createServer, type AddressInfo } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -58,7 +60,7 @@ test("the console checks its database before AdminForth discovers it", () => {
       TMPDIR: process.env.TMPDIR,
       NODE_ENV: "production",
       MODE: "testnet",
-      DATABASE_URL: "postgresql://fiatless_admin:do-not-print-this@127.0.0.1:1/fiatless",
+      DATABASE_URL: "postgresql://fiatless_admin:do-not-print-this@127.0.0.1:1/fiatless?sslmode=verify-full",
       ADMINFORTH_SECRET: randomBytes(32).toString("hex"),
     },
   });
@@ -72,6 +74,7 @@ test("the console checks its database before AdminForth discovers it", () => {
 });
 
 // As a pooler that knows no startup options answers: the console's first connection carries jit=off and is refused.
+// On a unix socket, which takes no TLS, so the startup message is the first thing the pooler reads.
 test("the console's sessions ask for JIT off at connection start, and a refusal of it is named", async (t) => {
   const startups: string[] = [];
   const pooler = createServer((socket) => {
@@ -83,7 +86,9 @@ test("the console's sessions ask for JIT off at connection start, and a refusal 
       socket.end(Buffer.concat([Buffer.from("E"), length, fields]));
     });
   });
-  await new Promise<void>((resolve) => pooler.listen(0, "127.0.0.1", resolve));
+  const socketDir = mkdtempSync(path.join(tmpdir(), "pooler-"));
+  t.after(() => rmSync(socketDir, { recursive: true, force: true }));
+  await new Promise<void>((resolve) => pooler.listen(path.join(socketDir, ".s.PGSQL.5432"), resolve));
   t.after(() => pooler.close());
   const consoleDir = path.dirname(fileURLToPath(import.meta.url));
   const child = spawn(path.join(consoleDir, "node_modules", ".bin", "tsx"), ["index.ts"], {
@@ -94,7 +99,7 @@ test("the console's sessions ask for JIT off at connection start, and a refusal 
       TMPDIR: process.env.TMPDIR,
       NODE_ENV: "production",
       MODE: "testnet",
-      DATABASE_URL: `postgresql://fiatless_admin:do-not-print-this@127.0.0.1:${(pooler.address() as AddressInfo).port}/fiatless`,
+      DATABASE_URL: `postgresql://fiatless_admin:do-not-print-this@localhost/fiatless?host=${encodeURIComponent(socketDir)}`,
       ADMINFORTH_SECRET: randomBytes(32).toString("hex"),
     },
   });

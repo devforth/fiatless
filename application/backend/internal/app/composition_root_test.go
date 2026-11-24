@@ -78,7 +78,7 @@ func bitcoinGenesisHandler(t *testing.T, genesisPrefix string) http.Handler {
 func composeEnvironment(t *testing.T, nodeURL string) *gorm.DB {
 	t.Helper()
 	admin := testutil.NewPostgresDB(t)
-	t.Setenv("DATABASE_DSN", testutil.PostgresRoleDSN(t, admin, testutil.PostgresRuntimeRole))
+	t.Setenv("DATABASE_DSN", testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole))
 	t.Setenv("MODE", string(config.ModeTestnet))
 	t.Setenv("API_AUTH_KEYS_JSON", compositionTestAPIKeys())
 	// The only configured chain: every other one reports enabled=false without a mnemonic.

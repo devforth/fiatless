@@ -50,6 +50,13 @@ Run the repository's testnet-only stack with:
 docker compose -f application/deploy/local/compose.yml up --build
 ```
 
+The stack starts under the same admission rules as a production deployment. On
+its first start a one-shot `local-secrets` service generates what an operator
+supplies there: a CA and the database's certificate, the webhook signing key
+and the console's session secret, kept in a volume for every later start. The
+api and the console take the database over `sslmode=verify-full`, as on every
+network, and the api logs JSON lines to stdout.
+
 The admin console listens on http://127.0.0.1:3500. On first boot — when
 `admin_users` is still empty — it mints a `security_admin` credential and
 writes it to a file in the `admin` container that only the console's user can
@@ -73,8 +80,9 @@ The API key bundled in that compose file carries `ledger:read`, `wallets:write`,
 to move money. Submitting withdrawals or
 managing webhooks needs a dedicated key configured with those scopes.
 
-The local Compose stack is deliberately testnet only; the former all-in-one
-`demo` image was removed. The role-bootstrap script refuses to run without its internal local/demo
+The local Compose stack is deliberately testnet only because it ships demo
+credentials (the role passwords and its API key); the code itself behaves the
+same on both networks. The former all-in-one `demo` image was removed. The role-bootstrap script refuses to run without its internal local/demo
 guard and is not a production ownership-cutover procedure. Provision production
 roles and transfer reviewed object ownership through an operator runbook before
 running migrations as `fiatless_schema_owner`.

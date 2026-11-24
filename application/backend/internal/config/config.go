@@ -117,7 +117,7 @@ type DatabaseConfig struct {
 
 const runtimeDatabaseRole = "fiatless_runtime"
 
-func (c DatabaseConfig) Validate(mode Mode) error {
+func (c DatabaseConfig) Validate() error {
 	if c.SSLRootCert != "" {
 		if c.DSN != "" {
 			return fmt.Errorf("DATABASE_SSLROOTCERT is not read while DATABASE_DSN is set: write sslrootcert=<path> " +
@@ -147,21 +147,22 @@ func (c DatabaseConfig) Validate(mode Mode) error {
 	if parsed.User != runtimeDatabaseRole {
 		return fmt.Errorf("DATABASE_USER/DSN user must be %q", runtimeDatabaseRole)
 	}
-	if mode != ModeMainnet {
-		return nil
-	}
-	if !verifiedDatabaseTLS(parsed.TLSConfig) {
-		return fmt.Errorf("mainnet database connection must use sslmode=verify-full")
+	if !verifiedDatabaseTLS(parsed.Host, parsed.Port, parsed.TLSConfig) {
+		return fmt.Errorf("the database connection must use sslmode=verify-full, or a unix socket")
 	}
 	for _, fallback := range parsed.Fallbacks {
-		if !verifiedDatabaseTLS(fallback.TLSConfig) {
-			return fmt.Errorf("mainnet database connection fallbacks must use sslmode=verify-full")
+		if !verifiedDatabaseTLS(fallback.Host, fallback.Port, fallback.TLSConfig) {
+			return fmt.Errorf("the database connection fallbacks must use sslmode=verify-full, or a unix socket")
 		}
 	}
 	return nil
 }
 
-func verifiedDatabaseTLS(config *tls.Config) bool {
+// A unix socket never leaves the host, so it needs no TLS.
+func verifiedDatabaseTLS(host string, port uint16, config *tls.Config) bool {
+	if network, _ := pgconn.NetworkAddress(host, port); network == "unix" {
+		return true
+	}
 	return config != nil && !config.InsecureSkipVerify && config.ServerName != ""
 }
 
@@ -327,10 +328,8 @@ func LoadConfig() (*Config, error) {
 	if err := ReadSettings(context.Background(), &c); err != nil {
 		return nil, err
 	}
-	if c.Mode == ModeMainnet {
-		if err := refuseReferencePlaceholders(os.Environ()); err != nil {
-			return nil, err
-		}
+	if err := refuseReferencePlaceholders(os.Environ()); err != nil {
+		return nil, err
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -354,7 +353,7 @@ func refuseReferencePlaceholders(environ []string) error {
 		return nil
 	}
 	slices.Sort(held)
-	return fmt.Errorf("mainnet refuses a setting that still holds production.env.reference's %s placeholder: %s; "+
+	return fmt.Errorf("no process starts while a setting still holds production.env.reference's %s placeholder: %s; "+
 		"set each to your own value, or empty the settings of a network you do not run, and recreate the api with "+
 		"the new environment "+
 		"(docs/runbooks/mainnet-launch-checklist.md, section 3)", referencePlaceholder, strings.Join(held, ", "))
@@ -372,7 +371,7 @@ func (c Config) Validate() error {
 		return errors.New("validate server config: PORT is not a port number from 0 to 65535: correct it and " +
 			"recreate the api with the new environment")
 	}
-	if err := c.Database.Validate(c.Mode); err != nil {
+	if err := c.Database.Validate(); err != nil {
 		return fmt.Errorf("validate database config: %w", err)
 	}
 	if err := c.APIAuth.Validate(); err != nil {

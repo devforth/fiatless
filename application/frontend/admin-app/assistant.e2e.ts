@@ -6,6 +6,9 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import AdminForth from "adminforth";
 
@@ -15,6 +18,9 @@ const secret = () => randomBytes(24).toString("hex");
 const BOOTSTRAP_PASSWORD = secret();
 const ROLE_PASSWORD = secret();
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+// The console takes its database over verify-full on every network: a CA of the run's own signs the database's name.
+const TLS = mkdtempSync(join(tmpdir(), `${RUN}-tls-`));
+const DATABASE_CA = "/run/secrets/fiatless_admin/database-ca.pem";
 
 const TREASURY_ADDRESS = "TSecretTreasuryAddressE2E0000000000";
 const DEPOSIT_ADDRESS = "TSecretDepositAddressE2E00000000000";
@@ -76,7 +82,7 @@ function startConsole(name: string, assistant: boolean): string {
   const env = {
     MODE: "testnet",
     NODE_ENV: "production",
-    DATABASE_URL: `postgres://fiatless_admin:${ROLE_PASSWORD}@${RUN}-pg:5432/fiatless?sslmode=disable`,
+    DATABASE_URL: `postgres://fiatless_admin:${ROLE_PASSWORD}@${RUN}-pg:5432/fiatless?sslmode=verify-full&sslrootcert=${DATABASE_CA}`,
     ADMINFORTH_SECRET: secret(),
     FIATLESS_BASE_URL: `http://${RUN}-model:8080`,
     FIATLESS_API_KEY: secret(),
@@ -84,10 +90,33 @@ function startConsole(name: string, assistant: boolean): string {
   };
   docker(
     "run", "-d", "--name", name, "--network", `${RUN}-net`, "-p", "127.0.0.1::3500",
+    "-v", `${join(TLS, "database-ca.pem")}:${DATABASE_CA}:ro`,
     ...Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
     IMAGE,
   );
   return published(name, 3500);
+}
+
+// The database's certificate names the address the consoles reach it at; ssl goes on by reload.
+function serveDatabaseTls() {
+  const openssl = (...args: string[]) => execFileSync("openssl", args, { stdio: ["ignore", "ignore", "pipe"] });
+  const file = (name: string) => join(TLS, name);
+  openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=assistant e2e CA",
+    "-keyout", file("ca.key"), "-out", file("database-ca.pem"));
+  openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", `/CN=${RUN}-pg`, "-keyout", file("server.key"),
+    "-out", file("server.csr"));
+  writeFileSync(file("server.ext"), `subjectAltName=DNS:${RUN}-pg\n`);
+  openssl("x509", "-req", "-in", file("server.csr"), "-CA", file("database-ca.pem"), "-CAkey", file("ca.key"),
+    "-CAcreateserial", "-days", "1", "-extfile", file("server.ext"), "-out", file("server.crt"));
+  for (const name of ["server.crt", "server.key"]) docker("cp", file(name), `${RUN}-pg:/var/lib/postgresql/${name}`);
+  docker("exec", `${RUN}-pg`, "sh", "-c",
+    "chown postgres:postgres /var/lib/postgresql/server.* && chmod 0600 /var/lib/postgresql/server.key");
+  for (const statement of [
+    "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt'",
+    "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key'",
+    "ALTER SYSTEM SET ssl = on",
+    "SELECT pg_reload_conf()",
+  ]) psql(statement);
 }
 
 function cleanup() {
@@ -95,6 +124,7 @@ function cleanup() {
     try { docker("rm", "-fv", `${RUN}-${name}`); } catch { /* never started */ }
   }
   try { docker("network", "rm", `${RUN}-net`); } catch { /* never created */ }
+  rmSync(TLS, { recursive: true, force: true });
 }
 
 before(async () => {
@@ -125,6 +155,7 @@ before(async () => {
     "migrate/migrate:v4.19.1", "-path=/migrations",
     `-database=postgres://fiatless_schema_owner:${ROLE_PASSWORD}@${RUN}-pg:5432/fiatless?sslmode=disable`, "up",
   );
+  serveDatabaseTls();
 
   const hash = literal(await AdminForth.Utils.generatePasswordHash(PASSWORD));
   const network = "11111111-0000-4000-8000-0000000b10c0";

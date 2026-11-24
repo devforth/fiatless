@@ -240,7 +240,7 @@ func TestTheProcessStillStopsOnItsOwnFailures(t *testing.T) {
 		{
 			name: "its database does not answer",
 			breakIt: func(_ *testing.T, _ *gorm.DB, cfg *config.Config) {
-				cfg.Database.DSN = "postgres://fiatless_runtime:unused@127.0.0.1:1/fiatless?sslmode=disable"
+				cfg.Database.DSN = "postgres://fiatless_runtime:unused@127.0.0.1:1/fiatless?sslmode=verify-full"
 			},
 			want: "connect to postgres",
 		},

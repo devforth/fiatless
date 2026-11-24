@@ -3,25 +3,20 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	bip39 "github.com/tyler-smith/go-bip39"
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
@@ -87,17 +82,20 @@ func TestATestnetSeedAWalletWouldNotRestoreIsWarnedAboutOnce(t *testing.T) {
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 
 	composedChain(t, application, "Bitcoin")
-	var warned []string
+	type warning struct{ Level, Network, Setting, Reason string }
+	var warned []warning
+	// JSON lines, as on mainnet: a text line parses as nothing.
 	for _, line := range strings.Split(output.read(), "\n") {
-		if strings.Contains(line, "level=WARN") && strings.Contains(line, " setting=") {
-			warned = append(warned, line)
+		var entry warning
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Level == "WARN" && entry.Setting != "" {
+			warned = append(warned, entry)
 		}
 	}
-	const want = `network=Bitcoin setting=BITCOIN_WALLET_MNEMONIC reason="BITCOIN_WALLET_MNEMONIC must be ` +
-		`its words separated by single spaces; check the value in your secret manager and recreate the api with the ` +
-		`new environment"`
-	if len(warned) != 1 || !strings.HasSuffix(warned[0], want) {
-		t.Fatalf("testnet seed warnings = %q, want one ending %s", warned, want)
+	want := warning{Level: "WARN", Network: "Bitcoin", Setting: "BITCOIN_WALLET_MNEMONIC",
+		Reason: "BITCOIN_WALLET_MNEMONIC must be its words separated by single spaces; check the value in your " +
+			"secret manager and recreate the api with the new environment"}
+	if len(warned) != 1 || warned[0] != want {
+		t.Fatalf("testnet seed warnings = %+v, want one %+v", warned, want)
 	}
 }
 
@@ -133,7 +131,7 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 
 	digest := sha256.Sum256([]byte(LeakCheckAPIKey))
 	t.Setenv("MODE", string(config.ModeMainnet))
-	t.Setenv("DATABASE_DSN", verifiedDatabaseDSN(t, admin))
+	t.Setenv("DATABASE_DSN", testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole))
 	t.Setenv("API_AUTH_KEYS_JSON", fmt.Sprintf(`[{"id":"leak-check","sha256":%q,"scopes":[`+
 		`"ledger:read","wallets:write","withdrawals:write","webhooks:manage",`+
 		`"admin:metrics","admin:chains","admin:sweep"]}]`, hex.EncodeToString(digest[:])))
@@ -247,59 +245,6 @@ func auditMainnetCustody(t *testing.T, admin *gorm.DB) {
 		main.GetAddress().String(), manager.MainDerivationPath())
 }
 
-// Terminates TLS in front of the test database, so mainnet's sslmode=verify-full connects.
-func verifiedDatabaseDSN(t *testing.T, admin *gorm.DB) string {
-	t.Helper()
-	plain, err := pgconn.ParseConfig(testutil.PostgresRoleDSN(t, admin, testutil.PostgresRuntimeRole))
-	if err != nil {
-		t.Fatalf("parse the test database DSN: %v", err)
-	}
-	upstream := net.JoinHostPort(plain.Host, strconv.Itoa(int(plain.Port)))
-	// httptest's certificate names 127.0.0.1, and TestMain made the system roots trust it.
-	server := httptest.NewTLSServer(http.NotFoundHandler())
-	certificate := server.TLS.Certificates[0]
-	server.Close()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen for the database TLS proxy: %v", err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			client, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go relayVerifiedDatabase(client, upstream, certificate)
-		}
-	}()
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	return fmt.Sprintf("host=127.0.0.1 port=%s user=%s password=%s dbname=%s sslmode=verify-full TimeZone=UTC",
-		port, plain.User, plain.Password, plain.Database)
-}
-
-// Answers the client's SSLRequest, then relays the decrypted stream to the plaintext database.
-func relayVerifiedDatabase(client net.Conn, upstream string, certificate tls.Certificate) {
-	defer client.Close()
-	if _, err := io.ReadFull(client, make([]byte, 8)); err != nil {
-		return
-	}
-	if _, err := client.Write([]byte{'S'}); err != nil {
-		return
-	}
-	secure := tls.Server(client, &tls.Config{Certificates: []tls.Certificate{certificate}})
-	database, err := net.Dial("tcp", upstream)
-	if err != nil {
-		return
-	}
-	defer database.Close()
-	go func() {
-		_, _ = io.Copy(database, secure)
-		_ = database.Close()
-	}()
-	_, _ = io.Copy(secure, database)
-}
-
 // A gRPC node on Tron mainnet: its genesis id ends in the CAIP-2 reference.
 type mainnetTronWallet struct {
 	api.UnimplementedWalletServer
@@ -375,7 +320,7 @@ func captureProcessOutput(t *testing.T) *capturedOutput {
 	os.Stdout, os.Stderr = file, file
 	t.Cleanup(func() {
 		captured.restoreStreams()
-		applog.Init(true, slog.LevelInfo)
+		applog.Init(slog.LevelInfo)
 		_ = file.Close()
 	})
 	return captured

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -41,11 +42,13 @@ func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	relay, caFile := testutil.PostgresTLSRelay(t, net.JoinHostPort(host, port.Port()))
+	relayHost, relayPort, _ := net.SplitHostPort(relay)
 	cfg := loadConfigFromMap(t, map[string]string{
-		"DATABASE_HOST": host, "DATABASE_PORT": port.Port(), "DATABASE_PASSWORD": password,
-		"DATABASE_SSLMODE": "disable", "DATABASE_TIMEZONE": "Europe/Kyiv",
+		"DATABASE_HOST": relayHost, "DATABASE_PORT": relayPort, "DATABASE_PASSWORD": password,
+		"DATABASE_SSLROOTCERT": caFile, "DATABASE_TIMEZONE": "Europe/Kyiv",
 	})
-	if err := cfg.Database.Validate(ModeTestnet); err != nil {
+	if err := cfg.Database.Validate(); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
 	connect, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -84,7 +87,7 @@ func TestADatabasePasswordReachesPostgresAsWritten(t *testing.T) {
 		cfg := loadConfigFromMap(t, map[string]string{
 			"DATABASE_HOST": "db.example.internal", "DATABASE_PASSWORD": password,
 		})
-		if err := cfg.Database.Validate(ModeMainnet); err != nil {
+		if err := cfg.Database.Validate(); err != nil {
 			t.Fatalf("password %q is refused: %v", password, err)
 		}
 		parsed, err := pgconn.ParseConfig(cfg.Database.ConnectionString())
@@ -108,7 +111,7 @@ func TestAnUnparsableDatabaseSettingIsNamedWithoutItsValue(t *testing.T) {
 		"DATABASE_SSLMODE": {Host: "db", User: runtimeDatabaseRole, Password: "hunter2", Name: "fiatless",
 			Port: "5432", SSLMode: "verify-fll", TimeZone: "UTC"},
 	} {
-		err := database.Validate(ModeMainnet)
+		err := database.Validate()
 		if err == nil || !strings.Contains(err.Error(), setting) || strings.Contains(err.Error(), "hunter2") {
 			t.Fatalf("%s: %v, want a refusal naming %s without the password", setting, err, setting)
 		}
@@ -116,30 +119,27 @@ func TestAnUnparsableDatabaseSettingIsNamedWithoutItsValue(t *testing.T) {
 }
 
 // The reference's placeholders are no endpoint: rendered literally, Tron history fails on every attempt.
-func TestMainnetRefusesASettingThatStillHoldsTheReferencePlaceholder(t *testing.T) {
+func TestASettingThatStillHoldsTheReferencePlaceholderIsRefused(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-secret"))
 	t.Setenv("API_AUTH_KEYS_JSON", `[{"id":"test","sha256":"`+hex.EncodeToString(digest[:])+`","scopes":["ledger:read"]}]`)
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
 	t.Setenv("DATABASE_DSN", "")
 	t.Setenv("DATABASE_HOST", "db.example.internal")
-	t.Setenv("TRONSCAN_BASE_URL", "https://REPLACE-WITH-OPERATOR-TRONSCAN-COMPATIBLE-ENDPOINT")
-	t.Setenv("BSC_NODE_URL", "https://replace-with-operator-bsc-rpc/v3/path-secret")
-
-	t.Setenv("MODE", string(ModeTestnet))
-	if _, err := LoadConfig(); err != nil {
-		t.Fatalf("testnet with a placeholder: %v, want it untouched", err)
-	}
-	t.Setenv("MODE", string(ModeMainnet))
-	_, err := LoadConfig()
-	if err == nil || !strings.Contains(err.Error(), "BSC_NODE_URL, TRONSCAN_BASE_URL") ||
-		!strings.Contains(err.Error(), "REPLACE-WITH-OPERATOR") || strings.Contains(err.Error(), "path-secret") ||
-		!strings.Contains(err.Error(), "recreate the api with the new environment") {
-		t.Fatalf("mainnet with two placeholders: %v, want both settings named, no value and the recreate step", err)
-	}
-	t.Setenv("TRONSCAN_BASE_URL", "https://apilist.tronscanapi.com")
-	t.Setenv("BSC_NODE_URL", "")
-	if _, err := LoadConfig(); err != nil {
-		t.Fatalf("mainnet with the placeholders replaced or emptied: %v", err)
+	for _, mode := range []Mode{ModeTestnet, ModeMainnet} {
+		t.Setenv("MODE", string(mode))
+		t.Setenv("TRONSCAN_BASE_URL", "https://REPLACE-WITH-OPERATOR-TRONSCAN-COMPATIBLE-ENDPOINT")
+		t.Setenv("BSC_NODE_URL", "https://replace-with-operator-bsc-rpc/v3/path-secret")
+		_, err := LoadConfig()
+		if err == nil || !strings.Contains(err.Error(), "BSC_NODE_URL, TRONSCAN_BASE_URL") ||
+			!strings.Contains(err.Error(), "REPLACE-WITH-OPERATOR") || strings.Contains(err.Error(), "path-secret") ||
+			!strings.Contains(err.Error(), "recreate the api with the new environment") {
+			t.Fatalf("%s with two placeholders: %v, want both settings named, no value and the recreate step", mode, err)
+		}
+		t.Setenv("TRONSCAN_BASE_URL", "https://apilist.tronscanapi.com")
+		t.Setenv("BSC_NODE_URL", "")
+		if _, err := LoadConfig(); err != nil {
+			t.Fatalf("%s with the placeholders replaced or emptied: %v", mode, err)
+		}
 	}
 }
 
@@ -204,10 +204,7 @@ func TestConfigValidateMode(t *testing.T) {
 
 	for _, mode := range []Mode{ModeTestnet, ModeMainnet} {
 		database := DatabaseConfig{
-			DSN: "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=disable",
-		}
-		if mode == ModeMainnet {
-			database.DSN = "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=verify-full"
+			DSN: "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=verify-full",
 		}
 		if err := (Config{
 			Mode: mode, Database: database, APIAuth: auth,
@@ -215,6 +212,12 @@ func TestConfigValidateMode(t *testing.T) {
 			DynamicEVM: validDynamicEVMConfig(),
 		}).Validate(); err != nil {
 			t.Fatalf("Validate(%q): %v", mode, err)
+		}
+		// One TLS rule on every network.
+		database.DSN = "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=disable"
+		err := (Config{Mode: mode, Database: database, APIAuth: auth, Webhooks: validWebhookConfig()}).Validate()
+		if err == nil || !strings.Contains(err.Error(), "must use sslmode=verify-full") {
+			t.Fatalf("Validate(%q) with a plaintext database = %v, want verify-full required", mode, err)
 		}
 	}
 	err := (Config{
@@ -236,7 +239,7 @@ func TestAPortThatIsNoPortIsRefusedByName(t *testing.T) {
 	} {
 		err := (Config{
 			Port: port, Mode: ModeTestnet, APIAuth: auth, Webhooks: validWebhookConfig(),
-			Database: DatabaseConfig{DSN: "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=disable"},
+			Database: DatabaseConfig{DSN: "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=verify-full"},
 		}).Validate()
 		if (err != nil) != refused || err != nil &&
 			(!strings.Contains(err.Error(), "PORT is not a port number") || strings.Contains(err.Error(), port)) {
@@ -248,41 +251,44 @@ func TestAPortThatIsNoPortIsRefusedByName(t *testing.T) {
 func TestDatabaseConfigValidation(t *testing.T) {
 	tests := []struct {
 		name    string
-		mode    Mode
 		dsn     string
 		wantErr string
 	}{
 		{
-			name: "testnet runtime with local TLS exception",
-			mode: ModeTestnet,
-			dsn:  "postgres://fiatless_runtime:secret@localhost/fiatless?sslmode=disable",
-		},
-		{
 			name:    "legacy shared role",
-			mode:    ModeTestnet,
-			dsn:     "postgres://fiatless:fiatless@localhost/fiatless?sslmode=disable",
+			dsn:     "postgres://fiatless:fiatless@localhost/fiatless?sslmode=verify-full",
 			wantErr: "fiatless_runtime",
 		},
 		{
-			name:    "mainnet plaintext",
-			mode:    ModeMainnet,
-			dsn:     "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=disable",
-			wantErr: "verify-full",
+			name:    "plaintext, a local host's too",
+			dsn:     "postgres://fiatless_runtime:secret@localhost/fiatless?sslmode=disable",
+			wantErr: "must use sslmode=verify-full",
 		},
 		{
-			name:    "mainnet unverified TLS",
-			mode:    ModeMainnet,
+			name:    "unverified TLS",
 			dsn:     "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=require",
-			wantErr: "verify-full",
+			wantErr: "must use sslmode=verify-full",
 		},
 		{
-			name: "mainnet verified TLS",
-			mode: ModeMainnet,
+			name:    "a CA without the host name",
+			dsn:     "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=verify-ca",
+			wantErr: "must use sslmode=verify-full",
+		},
+		{
+			name: "verified TLS",
 			dsn:  "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=verify-full",
 		},
 		{
+			name: "a unix socket, which never leaves the host",
+			dsn:  "host=/var/run/postgresql user=fiatless_runtime dbname=fiatless sslmode=disable",
+		},
+		{
+			name:    "a plaintext fallback behind a unix socket",
+			dsn:     "host=/var/run/postgresql,db.example.com user=fiatless_runtime dbname=fiatless sslmode=disable",
+			wantErr: "fallbacks must use sslmode=verify-full",
+		},
+		{
 			name:    "malformed DSN",
-			mode:    ModeTestnet,
 			dsn:     "postgres://%zz",
 			wantErr: "DATABASE_DSN is not a PostgreSQL connection string",
 		},
@@ -290,7 +296,7 @@ func TestDatabaseConfigValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := (DatabaseConfig{DSN: tt.dsn}).Validate(tt.mode)
+			err := (DatabaseConfig{DSN: tt.dsn}).Validate()
 			if tt.wantErr == "" && err != nil {
 				t.Fatalf("Validate() error = %v", err)
 			}

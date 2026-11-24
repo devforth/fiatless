@@ -6,9 +6,9 @@ import test from "node:test";
 
 import { EXAMPLE_SESSION_SECRET, readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 
-const VALID_TESTNET_URL =
-  "postgresql://fiatless_admin:secret@database.example/fiatless";
-const VALID_MAINNET_URL = `${VALID_TESTNET_URL}?sslmode=verify-full`;
+const PLAIN_URL = "postgresql://fiatless_admin:secret@database.example/fiatless";
+const VALID_URL = `${PLAIN_URL}?sslmode=verify-full`;
+const MODES = ["testnet", "mainnet"] as const;
 const STRONG_SECRET = "Zq7Bn2Vk9Wr4Xd6Hy1Pu3Ls8Ct5Mj0Ge7Af2Nb4Kv6R";
 const environment = (extra: Record<string, string | undefined>) => ({
   ADMINFORTH_SECRET: STRONG_SECRET,
@@ -16,20 +16,18 @@ const environment = (extra: Record<string, string | undefined>) => ({
 });
 
 test("accepts exact testnet and mainnet runtime configurations", () => {
-  assert.deepEqual(
-    readAdminRuntimeConfig(environment({ MODE: "testnet", DATABASE_URL: VALID_TESTNET_URL })),
-    { mode: "testnet", databaseUrl: VALID_TESTNET_URL },
-  );
-  assert.deepEqual(
-    readAdminRuntimeConfig(environment({ MODE: "mainnet", DATABASE_URL: VALID_MAINNET_URL })),
-    { mode: "mainnet", databaseUrl: VALID_MAINNET_URL },
-  );
+  for (const mode of MODES) {
+    assert.deepEqual(
+      readAdminRuntimeConfig(environment({ MODE: mode, DATABASE_URL: VALID_URL })),
+      { mode, databaseUrl: VALID_URL },
+    );
+  }
 });
 
 test("rejects missing or non-exact MODE values", () => {
   for (const mode of [undefined, "", "staging", "MAINNET", " mainnet"] as const) {
     assert.throws(
-      () => readAdminRuntimeConfig(environment({ MODE: mode, DATABASE_URL: VALID_MAINNET_URL })),
+      () => readAdminRuntimeConfig(environment({ MODE: mode, DATABASE_URL: VALID_URL })),
       /^Error: MODE must be exactly testnet or mainnet\.$/,
     );
   }
@@ -40,10 +38,10 @@ test("requires a PostgreSQL URL for the exact admin runtime role", () => {
     undefined,
     "",
     "not-a-url",
-    "https://fiatless_admin:secret@database.example/fiatless",
-    "postgresql://fiatless_runtime:secret@database.example/fiatless",
-    "postgresql://fiatless_admin:secret@database.example/fiatless?user=fiatless_admin",
-    "postgresql://fiatless_admin:secret@database.example/fiatless?UsEr=fiatless_admin",
+    "https://fiatless_admin:secret@database.example/fiatless?sslmode=verify-full",
+    "postgresql://fiatless_runtime:secret@database.example/fiatless?sslmode=verify-full",
+    "postgresql://fiatless_admin:secret@database.example/fiatless?sslmode=verify-full&user=fiatless_admin",
+    "postgresql://fiatless_admin:secret@database.example/fiatless?sslmode=verify-full&UsEr=fiatless_admin",
   ] as const) {
     assert.throws(
       () => readAdminRuntimeConfig(environment({ MODE: "testnet", DATABASE_URL: databaseUrl })),
@@ -52,21 +50,36 @@ test("requires a PostgreSQL URL for the exact admin runtime role", () => {
   }
 });
 
-test("mainnet requires exactly one lowercase sslmode=verify-full parameter", () => {
-  for (const suffix of [
-    "",
-    "?sslmode=require",
-    "?SSLMODE=verify-full",
-    "?sslmode=verify-full&sslmode=verify-full",
-  ]) {
-    assert.throws(
-      () =>
-        readAdminRuntimeConfig(environment({
-          MODE: "mainnet",
-          DATABASE_URL: `${VALID_TESTNET_URL}${suffix}`,
-        })),
-      /^Error: DATABASE_URL does not satisfy the AdminForth database identity\/TLS policy\.$/,
-    );
+test("every mode requires exactly one lowercase sslmode=verify-full parameter", () => {
+  for (const mode of MODES) {
+    for (const suffix of [
+      "",
+      "?sslmode=disable",
+      "?sslmode=require",
+      "?sslmode=verify-ca",
+      "?SSLMODE=verify-full",
+      "?sslmode=verify-full&sslmode=verify-full",
+      // node-postgres takes the last host, and an upper-case one never.
+      "?host=/run/postgresql&host=database.example",
+      "?HOST=/run/postgresql",
+      "?host=database.example",
+    ]) {
+      assert.throws(
+        () => readAdminRuntimeConfig(environment({ MODE: mode, DATABASE_URL: `${PLAIN_URL}${suffix}` })),
+        /^Error: DATABASE_URL does not satisfy the AdminForth database identity\/TLS policy\.$/,
+      );
+    }
+  }
+});
+
+// The image's own database: node-postgres reaches it through host=<socket directory>, never over the network.
+test("a unix socket needs no TLS in either mode", () => {
+  for (const mode of MODES) {
+    const databaseUrl = `${PLAIN_URL}?host=%2Frun%2Fpostgresql`;
+    assert.deepEqual(readAdminRuntimeConfig(environment({ MODE: mode, DATABASE_URL: databaseUrl })), {
+      mode,
+      databaseUrl,
+    });
   }
 });
 
@@ -86,51 +99,29 @@ test("database policy errors never contain the supplied URL or password", () => 
   );
 });
 
+// One rule on every network: the secret signs the session cookie wherever the console runs.
 test("a weak or placeholder session secret is refused before the console starts", () => {
-  const check = (mode: "testnet" | "mainnet", secret: string | undefined) =>
-    readAdminRuntimeConfig({
-      MODE: mode,
-      DATABASE_URL: mode === "mainnet" ? VALID_MAINNET_URL : VALID_TESTNET_URL,
-      ADMINFORTH_SECRET: secret,
-    });
+  for (const mode of MODES) {
+    const check = (secret: string | undefined) =>
+      readAdminRuntimeConfig({ MODE: mode, DATABASE_URL: VALID_URL, ADMINFORTH_SECRET: secret });
 
-  for (const secret of [undefined, "", "   ", "short", " " + STRONG_SECRET]) {
-    assert.throws(() => check("mainnet", secret), /ADMINFORTH_SECRET/);
-    assert.throws(() => check("testnet", secret), /ADMINFORTH_SECRET/);
+    for (const secret of [undefined, "", "   ", "short", " " + STRONG_SECRET]) {
+      assert.throws(() => check(secret), /ADMINFORTH_SECRET/);
+    }
+    // Every placeholder the repository ships; AdminForth itself accepts them all.
+    for (const secret of [
+      "local-development-secret-change-me",
+      "local-development-session-secret-not-for-production",
+      "change-me-change-me-change-me-change-me",
+      "example-secret-example-secret-example",
+      "fiatless-admin-session-secret-value-0",
+    ]) {
+      assert.throws(() => check(secret), /ADMINFORTH_SECRET looks like a placeholder/);
+    }
+    assert.throws(() => check("abababababababababababababababababababab"), /too little variety/);
+    assert.throws(() => check("Zq7Bn2Vk9Wr4Xd6Hy1Pu"), /^Error: ADMINFORTH_SECRET must be at least 32 characters\.$/);
+    assert.deepEqual(check(STRONG_SECRET), { mode, databaseUrl: VALID_URL });
   }
-
-  // Every placeholder the repository ships; AdminForth itself accepts them all.
-  for (const secret of [
-    "local-development-secret-change-me",
-    "local-development-session-secret-not-for-production",
-    "change-me-change-me-change-me-change-me",
-    "example-secret-example-secret-example",
-    "fiatless-admin-session-secret-value-0",
-  ]) {
-    assert.throws(() => check("mainnet", secret), /ADMINFORTH_SECRET looks like a placeholder/);
-    // Testnet keeps booting: a local stack that refuses to start helps nobody.
-    assert.deepEqual(check("testnet", secret), {
-      mode: "testnet",
-      databaseUrl: VALID_TESTNET_URL,
-    });
-  }
-
-  assert.throws(
-    () => check("mainnet", "abababababababababababababababababababab"),
-    /too little variety/,
-  );
-
-  const mediumSecret = "Zq7Bn2Vk9Wr4Xd6Hy1Pu";
-  assert.deepEqual(check("testnet", mediumSecret), {
-    mode: "testnet",
-    databaseUrl: VALID_TESTNET_URL,
-  });
-  assert.throws(() => check("mainnet", mediumSecret), /at least 32 characters/);
-
-  assert.deepEqual(check("mainnet", STRONG_SECRET), {
-    mode: "mainnet",
-    databaseUrl: VALID_MAINNET_URL,
-  });
 });
 
 test("the session secret is never echoed into an error", () => {
@@ -151,19 +142,21 @@ test("the session secret is never echoed into an error", () => {
 });
 
 // .env.local.example is copied by hand; a deployed console must never sign its cookies with the copy.
+// NODE_ENV is how the console was started, not a network: the rule is the same in both modes.
 test("the example file's session secret runs only a development console", () => {
-  const check = (mode: "testnet" | "mainnet", nodeEnv: string | undefined) =>
-    readAdminRuntimeConfig({
-      MODE: mode,
-      NODE_ENV: nodeEnv,
-      DATABASE_URL: mode === "mainnet" ? VALID_MAINNET_URL : VALID_TESTNET_URL,
-      ADMINFORTH_SECRET: EXAMPLE_SESSION_SECRET,
-    });
-  assert.deepEqual(check("testnet", "development"), { mode: "testnet", databaseUrl: VALID_TESTNET_URL });
-  for (const nodeEnv of ["production", undefined, "test"]) {
-    assert.throws(() => check("testnet", nodeEnv), /^Error: ADMINFORTH_SECRET is \.env\.local\.example's placeholder/);
+  for (const mode of MODES) {
+    const check = (nodeEnv: string | undefined) =>
+      readAdminRuntimeConfig({
+        MODE: mode,
+        NODE_ENV: nodeEnv,
+        DATABASE_URL: VALID_URL,
+        ADMINFORTH_SECRET: EXAMPLE_SESSION_SECRET,
+      });
+    assert.deepEqual(check("development"), { mode, databaseUrl: VALID_URL });
+    for (const nodeEnv of ["production", undefined, "test"]) {
+      assert.throws(() => check(nodeEnv), /^Error: ADMINFORTH_SECRET is \.env\.local\.example's placeholder/);
+    }
   }
-  assert.throws(() => check("mainnet", "development"), /^Error: ADMINFORTH_SECRET is \.env\.local\.example's placeholder/);
 });
 
 test("a database CA bundle named by sslrootcert must be one readable PEM file", (t) => {
@@ -208,7 +201,7 @@ test("a database CA bundle named by sslrootcert must be one readable PEM file", 
 test("every console session asks the server to run without JIT, keeping the URL's own settings", async () => {
   const { admin } = await import("./index.js");
   assert.equal(new URL(admin.config.dataSources[0].url).searchParams.get("options"), "-c jit=off");
-  const given = `${VALID_MAINNET_URL}&sslrootcert=%2Frun%2Fca.pem&options=-c%20statement_timeout%3D5s`;
+  const given = `${VALID_URL}&sslrootcert=%2Frun%2Fca.pem&options=-c%20statement_timeout%3D5s`;
   const sent = new URL(withoutJit(given));
   assert.equal(sent.searchParams.get("options"), "-c statement_timeout=5s -c jit=off");
   assert.deepEqual(

@@ -74,7 +74,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		cfg.DynamicEVM.IndexerProfilesJSON,
 		cfg.DynamicEVM.AllowPrivateRPC,
 	)
-	applog.Init(cfg.Mode != config.ModeMainnet, slog.LevelInfo)
+	applog.Init(slog.LevelInfo)
 	// Mainnet refuses to start without the key (config.WebhookConfig.Validate).
 	if !cfg.Webhooks.Enabled() {
 		applog.L().Warn("webhook delivery is off: WEBHOOK_SIGNING_KEY is empty, so no webhook is sent and " +

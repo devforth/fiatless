@@ -69,8 +69,7 @@ func TestAProcessBootedBeforeDNSExitsForARestartOnceItsChainComposes(t *testing.
 		childEnv + "=1",
 		"FIATLESS_TEST_DNS=" + dns,
 		"PATH=" + os.Getenv("PATH"),
-		"DATABASE_DSN=" + strings.Replace(
-			testutil.PostgresRoleDSN(t, admin, testutil.PostgresRuntimeRole), "host=localhost ", "host=127.0.0.1 ", 1),
+		"DATABASE_DSN=" + testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole),
 		"MODE=testnet",
 		"PORT=0",
 		"API_AUTH_KEYS_JSON=" + apiKeys(),

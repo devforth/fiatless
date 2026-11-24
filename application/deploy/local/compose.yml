@@ -1,6 +1,24 @@
 services:
+  # What an operator supplies in production, generated once into its volume: the database's CA and certificate, the
+  # webhook signing key and the console's session secret. The stack starts under the production admission rules.
+  local-secrets:
+    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    entrypoint: ["/bin/sh", "/local-secrets.sh"]
+    volumes:
+      - ./local-secrets.sh:/local-secrets.sh:ro
+      - fiatless_local_secrets:/secrets
+    restart: "no"
+
   db:
     image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/fiatless-local/db.crt
+      - -c
+      - ssl_key_file=/run/secrets/fiatless-local/db.key
     environment:
       # Cluster-bootstrap credential only. API, AdminForth and migrations use
       # separate least-privilege roles provisioned by db-role-bootstrap.
@@ -10,6 +28,10 @@ services:
     volumes:
       # PostgreSQL 18 stores versioned data below this parent directory.
       - fiatless_db_data:/var/lib/postgresql
+      - fiatless_local_secrets:/run/secrets/fiatless-local:ro
+    depends_on:
+      local-secrets:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
@@ -45,10 +67,11 @@ services:
     image: migrate/migrate:v4.19.1
     command:
       - -path=/migrations
-      - -database=postgres://fiatless_schema_owner:${FIATLESS_SCHEMA_OWNER_PASSWORD:-fiatless-schema-owner-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=disable
+      - -database=postgres://fiatless_schema_owner:${FIATLESS_SCHEMA_OWNER_PASSWORD:-fiatless-schema-owner-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=verify-full&sslrootcert=/run/secrets/fiatless-local/ca.pem
       - up
     volumes:
       - ../../backend/migrations:/migrations:ro
+      - fiatless_local_secrets:/run/secrets/fiatless-local:ro
     depends_on:
       db-role-bootstrap:
         condition: service_completed_successfully
@@ -69,13 +92,16 @@ services:
       DATABASE_PASSWORD: ${FIATLESS_RUNTIME_PASSWORD:-fiatless-runtime-local}
       DATABASE_NAME: ${POSTGRES_DB:-fiatless}
       DATABASE_PORT: "5432"
-      DATABASE_SSLMODE: disable
+      DATABASE_SSLROOTCERT: /run/secrets/fiatless-local/ca.pem
       DATABASE_TIMEZONE: UTC
+      WEBHOOK_SIGNING_KEY_FILE: /run/secrets/fiatless-local/webhook-signing-key
       RATES_ENABLED: ${RATES_ENABLED:-false}
       RATES_COINRANKING_API_KEY: ${RATES_COINRANKING_API_KEY:-}
       RATES_MAX_AGE: ${RATES_MAX_AGE:-2m}
       RATES_MAX_DEVIATION_BPS: ${RATES_MAX_DEVIATION_BPS:-200}
       API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains"]}]'
+    volumes:
+      - fiatless_local_secrets:/run/secrets/fiatless-local:ro
     ports:
       - "127.0.0.1:${FIATLESS_PORT:-8080}:8080"
     depends_on:
@@ -98,8 +124,8 @@ services:
     environment:
       MODE: testnet
       NODE_ENV: production
-      DATABASE_URL: postgres://fiatless_admin:${FIATLESS_ADMIN_PASSWORD:-fiatless-admin-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=disable
-      ADMINFORTH_SECRET: ${ADMINFORTH_SECRET:-local-development-secret-change-me}
+      DATABASE_URL: postgres://fiatless_admin:${FIATLESS_ADMIN_PASSWORD:-fiatless-admin-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=verify-full&sslrootcert=/run/secrets/fiatless-local/ca.pem
+      ADMINFORTH_SECRET_FILE: /run/secrets/fiatless-local/adminforth-secret
       # Left empty: an unset password makes first boot mint a strong credential
       # into a file only the console's user reads (bootstrapAdmin.ts). Production injects both values
       # from a secret store and removes them once the first administrator exists.
@@ -117,6 +143,8 @@ services:
       CONSOLE_CSP_REPORT_ONLY: ${CONSOLE_CSP_REPORT_ONLY:-}
       # The client-address header a proxy in front overwrites; empty reads X-Forwarded-For's last entry, which a direct client forges.
       ADMINFORTH_CLIENT_IP_HEADER: ${ADMINFORTH_CLIENT_IP_HEADER:-}
+    volumes:
+      - fiatless_local_secrets:/run/secrets/fiatless-local:ro
     ports:
       - "127.0.0.1:${ADMIN_PORT:-3500}:3500"
     depends_on:
@@ -126,3 +154,4 @@ services:
 
 volumes:
   fiatless_db_data:
+  fiatless_local_secrets:

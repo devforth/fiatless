@@ -51,8 +51,7 @@ func runFiatless(t *testing.T, env []string, until string, args ...string) (stri
 
 func runtimeDSN(t *testing.T, admin *gorm.DB) string {
 	t.Helper()
-	return "DATABASE_DSN=" + strings.Replace(
-		testutil.PostgresRoleDSN(t, admin, testutil.PostgresRuntimeRole), "host=localhost ", "host=127.0.0.1 ", 1)
+	return "DATABASE_DSN=" + testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole)
 }
 
 // A BSC node whose every address holds a token answering decimals() with 18, as BSC USDT does.

@@ -2,8 +2,9 @@
 #
 # admin-offline-start.sh <admin-runtime image> [docker run options...] — SS-01: the console starts with no network but
 # its database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on
-# testnet, on mainnet and with the assistant, and must turn healthy. Its SPA ships built, so a start that would run
-# npm refuses instead. The options go to every console run, as for a checkout mounted into the Node image.
+# testnet, on mainnet and with the assistant, each under the one admission rule, and must turn healthy. Its SPA ships
+# built, so a start that would run npm refuses instead. The options go to every console run, as for a checkout mounted
+# into the Node image.
 set -euo pipefail
 
 image=${1:?usage: admin-offline-start.sh <admin-runtime image> [docker run options...]}
@@ -37,7 +38,7 @@ for _ in $(seq 60); do
 done
 psql() { docker exec -e PGPASSWORD="$password" "$run-pg" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U bootstrap "$@"; }
 
-# TLS under a CA of the run's own, for mainnet's sslmode=verify-full.
+# TLS under a CA of the run's own: both modes take the database over sslmode=verify-full only.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=offline start CA" \
     -keyout "$work/ca.key" -out "$work/ca.pem" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
@@ -62,13 +63,9 @@ docker run --rm --network "container:$run-pg" -v "$root/application/backend/migr
     -database="postgres://fiatless_schema_owner:$password@127.0.0.1:5432/fiatless?sslmode=disable" up >/dev/null 2>&1
 
 start() {
-    local name=$1 mode=$2 url status logs
+    local name=$1 mode=$2 status logs
+    local url="postgres://fiatless_admin:$password@localhost:5432/fiatless?sslmode=verify-full&sslrootcert=/run/secrets/fiatless_admin/database-ca.pem"
     shift 2
-    if [[ $mode == mainnet ]]; then
-        url="postgres://fiatless_admin:$password@localhost:5432/fiatless?sslmode=verify-full&sslrootcert=/run/secrets/fiatless_admin/database-ca.pem"
-    else
-        url="postgres://fiatless_admin:$password@127.0.0.1:5432/fiatless?sslmode=disable"
-    fi
     docker run -d --name "$run-admin" --network "container:$run-pg" "${flags[@]}" \
         -v "$work/secrets:/run/secrets/fiatless_admin:ro" -e MODE="$mode" -e DATABASE_URL="$url" \
         -e ADMINFORTH_SECRET="$(openssl rand -hex 32)" -e ADMINFORTH_BOOTSTRAP_EMAIL=owner@offline-start.invalid \

@@ -309,9 +309,9 @@ waiting wallets under `RETRYING`.
 Payouts draw on each treasury alone: until sweeps have moved deposits there
 (section 6), fund it yourself, including the native coin that pays the fees.
 
-A mainnet process refuses to start while any setting still holds
-`production.env.reference`'s `REPLACE-WITH-OPERATOR` placeholder, and names
-each one. Replace every placeholder the pilot uses (`DATABASE_HOST`,
+No process starts, on any network, while any setting still holds
+`production.env.reference`'s `REPLACE-WITH-OPERATOR` placeholder; the refusal
+names each one. Replace every placeholder the pilot uses (`DATABASE_HOST`,
 `ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`)
 and empty the rest: `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`,
 `SOLANA_NODE_URL` and `XRPL_NODE_URL`, whose networks the pilot leaves unset,

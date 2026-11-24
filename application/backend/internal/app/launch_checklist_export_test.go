@@ -10,14 +10,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"gorm.io/gorm"
 )
 
 // For the launch checklist test in app_test: the server imports app, so only an external package serves /readyz.
 func MainnetTronNode(t *testing.T) string { return mainnetTronNode(t) }
-
-func VerifiedDatabaseDSN(t *testing.T, admin *gorm.DB) string { return verifiedDatabaseDSN(t, admin) }
 
 // A mainnet EVM node with the trace method the checklist requires, and decimals() for each token contract.
 func PilotEVMNode(t *testing.T, chainID int64, decimals map[string]int) string {

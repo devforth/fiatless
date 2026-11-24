@@ -113,7 +113,7 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 
 	// Stubbed infrastructure only; faking configuration would defeat the test.
 	fakedInfrastructure := map[string]string{
-		"DATABASE_DSN": testutil.PostgresRoleDSN(
+		"DATABASE_DSN": testutil.PostgresVerifiedRoleDSN(
 			t, testutil.NewPostgresDB(t), testutil.PostgresRuntimeRole),
 		"ETHERSCAN_BASE_URL": envExampleEVMIndexer(t),
 	}

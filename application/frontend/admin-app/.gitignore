@@ -4,6 +4,8 @@ node_modules/
 # dotenv environment variable files
 .env
 .env.local
+# The local stack's database CA, copied out for npm run dev (.env.local.example)
+database-ca.pem
 
 # AdminForth SPA build folder (spaBuildDir in index.ts)
 .adminforth/

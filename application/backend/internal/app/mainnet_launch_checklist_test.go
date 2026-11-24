@@ -67,7 +67,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	tronNode := app.MainnetTronNode(t)
 	for name, value := range map[string]string{
 		"MODE":         string(config.ModeMainnet),
-		"DATABASE_DSN": app.VerifiedDatabaseDSN(t, admin),
+		"DATABASE_DSN": testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole),
 		"API_AUTH_KEYS_JSON": fmt.Sprintf(`[{"id":"launch-checklist","sha256":%q,"scopes":["ledger:read"]}]`,
 			hex.EncodeToString(digest[:])),
 		"WEBHOOK_SIGNING_KEY":             strings.Repeat("A", 43),
