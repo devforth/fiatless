@@ -9,13 +9,14 @@
 239 fiatless/internal/config
 218 fiatless/internal/bitcoinoutbound
 208 fiatless/internal/app/chains
-194 fiatless/internal/schemaupgrade
+179 fiatless/internal/schemaupgrade
 150 fiatless/internal/tronoutbound
 129 fiatless/internal/xrploutbound
 127 fiatless/internal/ops
 116 fiatless/internal/solanaoutbound
 112 fiatless/internal/depositrecon
 109 fiatless/internal/chainsync/canonical
+81 fiatless/internal/guards
 78 fiatless/pkg/blockchains/tron/client/grpc
 77 fiatless/internal/treasuryreaders
 76 fiatless/internal/chainsync/scan
