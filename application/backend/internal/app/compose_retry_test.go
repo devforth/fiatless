@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -504,19 +505,31 @@ func awaitRecompose(t *testing.T, recomposed context.Context, chain string) {
 	}
 }
 
-// Closed until up: dialling it is refused, as a node that has not started yet.
+// Closed until up: dialling it is refused, as a node that has not started yet. The port stays bound and not listening
+// until then, so no other server on the host takes it; a reservation closed at once was handed out again and answered.
 func refusedUntilUp(t *testing.T, handler http.Handler) (string, func()) {
 	t.Helper()
-	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 	if err != nil {
+		t.Fatalf("open a socket: %v", err)
+	}
+	reserved := os.NewFile(uintptr(fd), "the node's reserved port")
+	t.Cleanup(func() { _ = reserved.Close() })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
 		t.Fatalf("reserve a port: %v", err)
 	}
-	address := reserved.Addr().String()
-	_ = reserved.Close()
+	bound, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatalf("read the reserved port: %v", err)
+	}
+	address := fmt.Sprintf("127.0.0.1:%d", bound.(*syscall.SockaddrInet4).Port)
 	return "http://" + address, func() {
-		listener, err := net.Listen("tcp", address)
-		if err != nil {
+		if err := syscall.Listen(fd, syscall.SOMAXCONN); err != nil {
 			t.Fatalf("listen on the reserved %s: %v", address, err)
+		}
+		listener, err := net.FileListener(reserved)
+		if err != nil {
+			t.Fatalf("serve on the reserved %s: %v", address, err)
 		}
 		node := httptest.NewUnstartedServer(handler)
 		_ = node.Listener.Close()
