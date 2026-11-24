@@ -22,7 +22,8 @@ export const CANVAS = {
   // Interactive only (links, focus, the primary button), never data.
   interactive: "#6BA6FF",
   interactiveLoud: "#7FB3FF",
-  selected: "#2C3742",
+  // The S row line, one step under the secondary edge, so a field edge on a picked row keeps 3:1.
+  selected: "#212B35",
 
   // State: always inside a labelled pill, never hue alone.
   settled: "#5DD6A0",
