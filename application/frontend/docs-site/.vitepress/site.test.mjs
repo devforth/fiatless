@@ -262,11 +262,12 @@ test('the tokens are the console values, and one below its contrast floor fails'
   assert.throws(() => palette({ ...CANVAS, primaryText: undefined }), /token dark\.text1 is undefined: admin-app\/theme\.ts changed/)
 })
 
-test('the code themes use three tones of text and nothing else', () => {
+test('the code themes use the console text tones and nothing else', () => {
   const { light, dark } = shikiThemes()
   const tones = (theme) => [...new Set(theme.settings.map((s) => s.settings.foreground))]
   assert.deepEqual(tones(light), [CANVAS_LIGHT.primaryText, CANVAS_LIGHT.tertiaryText, CANVAS_LIGHT.secondaryText])
-  assert.deepEqual(tones(dark), [CANVAS.primaryText, CANVAS.tertiaryText, CANVAS.secondaryText])
+  // The S palette folds the dark faint text onto the dim one, so dark mode has two tones.
+  assert.deepEqual(tones(dark), [...new Set([CANVAS.primaryText, CANVAS.tertiaryText, CANVAS.secondaryText])])
   assert.equal(light.settings[1].settings.fontStyle, 'italic')
 })
 
