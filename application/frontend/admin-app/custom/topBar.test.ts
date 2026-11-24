@@ -109,6 +109,30 @@ test("AdminForth's account and phone menu buttons take the S names, through the 
   assert.match(header, /onBeforeUnmount\(\(\) => \{[^}]*nameVendorButtons\(undefined\);/);
 });
 
+test("on a phone the assistant's opener keeps its 44 px target, and a long title gives way", () => {
+  const css = readFileSync(new URL("./console.css", import.meta.url), "utf8");
+  assert.match(css, /html\.dark #af-header-nav button\.afcl-button\[aria-expanded\]:has\(> svg\) \{ width: 44px; flex: none;/);
+});
+
+test("a record page lies flat: no vendor shadow, the S edge on a secondary button but Edit and Delete, 44 px breadcrumb links", () => {
+  const css = readFileSync(new URL("./console.css", import.meta.url), "utf8");
+  const parent = String.raw`html\.dark :where\(\.af-resource-parent\) `;
+  assert.match(css, new RegExp(String.raw`${parent}:is\(\.afcl-button, \.afcl-link-button, \.afcl-input, \[class~="dark:shadow-darkResourseFormShadow"\]\)\[class\] \{ box-shadow: none; \}`));
+  assert.match(css, new RegExp(String.raw`${parent}:is\(\.afcl-button, \.afcl-link-button\)\[class~="dark:border-darkSecondaryContrast/\[0\.17\]"\]:where\(:not\(\.af-edit-button, \.af-delete-button\)\) \{ border-color: #2C3742; \}`));
+  assert.match(css, new RegExp(String.raw`${parent}nav\[aria-label="Breadcrumb"\] a \{[^}]*min-inline-size: 44px; min-block-size: 44px; \}`));
+  // The vendor markup those rules name; an upgrade that renames any of it fails here instead of on the page.
+  const spa = (file: string) => readFileSync(new URL(`../node_modules/adminforth/dist/spa/src/${file}`, import.meta.url), "utf8");
+  for (const [file, token] of [
+    ["views/ResourceParent.vue", 'class="af-resource-parent'],
+    ["afcl/Button.vue", "'afcl-button'"],
+    ["afcl/LinkButton.vue", "'afcl-link-button'"],
+    ["afcl/buttonStyles.ts", "dark:bg-darkSecondary dark:border-darkSecondaryContrast/[0.17]"],
+    ["afcl/Input.vue", 'class="afcl-input '],
+    ["components/GroupsTable.vue", "dark:shadow-darkResourseFormShadow"],
+    ["components/Breadcrumbs.vue", 'aria-label="Breadcrumb"'],
+  ]) assert.ok(spa(file).includes(token), `${file} lost ${token}`);
+});
+
 test("menu badges refresh at most once per 30 s, and a change inside the gap waits for its end", () => {
   assert.equal(badgeRefreshDelay(0, 100_000), 0);
   assert.equal(badgeRefreshDelay(100_000, 110_000), 20_000);
