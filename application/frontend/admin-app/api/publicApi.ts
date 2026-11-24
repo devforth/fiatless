@@ -1,6 +1,6 @@
-// The console's one reader of the backend's published operations (api/fiatless-v1.yaml). Every answer is copied field
-// by field into the console's own shape, so a public field renamed or removed changes this file and nothing past it;
-// publicApi.test.ts checks each field read and each request field against the spec.
+// The console's one reader of the backend's published operations (api/fiatless-v1.yaml and api/fiatless-operator.yaml).
+// Every answer is copied field by field into the console's own shape, so a public field renamed or removed changes this
+// file and nothing past it; publicApi.test.ts checks each field read and each request field against the specs.
 import express from "express";
 import { callFiatless } from "./fiatless.js";
 import type { Rate, RateStatus } from "../custom/rates.js";

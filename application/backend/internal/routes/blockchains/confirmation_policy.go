@@ -29,12 +29,12 @@ const (
 	MaxRequiredConfirmations = 1000
 )
 
-type setConfirmationPolicyRequest struct {
+type SetConfirmationPolicyRequest struct {
 	RequiredConfirmationCount int64  `json:"required_confirmation_count"`
 	ChangeReason              string `json:"change_reason"`
 }
 
-type setConfirmationPolicyResponse struct {
+type SetConfirmationPolicyResponse struct {
 	BlockchainID              uuid.UUID `json:"blockchain_id"`
 	PolicyID                  uuid.UUID `json:"policy_id"`
 	Version                   int64     `json:"version"`
@@ -58,7 +58,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 	}
 	operator := "operator:" + principal.KeyID()
 
-	var request setConfirmationPolicyRequest
+	var request SetConfirmationPolicyRequest
 	if err := routes.DecodeJSON(r, &request); err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			MinRequiredConfirmations, MaxRequiredConfirmations), nil)
 	}
 
-	var response setConfirmationPolicyResponse
+	var response SetConfirmationPolicyResponse
 	err = h.repos.DB.Transaction(func(tx *gorm.DB) error {
 		var head models.ConfirmationPolicyHead
 		if err := tx.Where("blockchain_id = ?", blockchainID).
@@ -145,7 +145,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			return apperr.E(apperr.Internal, "could not record the confirmation policy change", err)
 		}
 
-		response = setConfirmationPolicyResponse{
+		response = SetConfirmationPolicyResponse{
 			BlockchainID: blockchainID, PolicyID: policyID,
 			Version: version, PreviousVersion: current.Version,
 			Mode:                      string(models.ConfirmationPolicyModeCount),

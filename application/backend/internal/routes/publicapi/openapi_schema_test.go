@@ -24,34 +24,44 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/rates"
+	"fiatless/internal/routes/assets"
+	"fiatless/internal/routes/blockchains"
+	"fiatless/internal/routes/coins"
+	"fiatless/internal/routes/sweeps"
+	"fiatless/internal/routes/transactions"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
-const openAPISpecPath = "api/fiatless-v1.yaml"
+const (
+	openAPISpecPath  = "api/fiatless-v1.yaml"
+	operatorSpecPath = "api/fiatless-operator.yaml"
+)
 
-// Request and 2xx response Go types per operation; every other JSON response is errorEnvelope.
+// Request and 2xx response Go types per operation; every other JSON response is errors, errorEnvelope when nil.
 type openAPIBodies struct {
 	request   any
 	responses map[string]any
+	errors    any
+	// Its handler can send a nil slice, which encodes as null.
+	nilSlices bool
 }
 
 // The store builds the 202 bodies; TestStoreBuiltBodiesMatchTheSpec validates what it sends.
 var openAPIOperationBodies = map[string]openAPIBodies{
-	"listNetworks":       {responses: map[string]any{"200": pageEnvelope[networkResponse]{}}},
-	"listAssets":         {responses: map[string]any{"200": pageEnvelope[assetResponse]{}}},
-	"listRates":          {responses: map[string]any{"200": ratesResponse{}}},
-	"setRateSourceState": {request: setRateSourceRequest{}, responses: map[string]any{"200": rates.SourceState{}}},
-	"createWallet":       {request: createWalletRequest{}, responses: map[string]any{"202": walletResponse{}}},
-	"listWallets":        {responses: map[string]any{"200": pageEnvelope[walletResponse]{}}},
-	"getWallet":          {responses: map[string]any{"200": walletResponse{}}},
-	"listBalances":       {responses: map[string]any{"200": projectBalancesResponse{}}},
-	"listTransactions":   {responses: map[string]any{"200": pageEnvelope[transactionResponse]{}}},
-	"getTransaction":     {responses: map[string]any{"200": transactionResponse{}}},
-	"createWithdrawal":   {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
-	"getWithdrawal":      {responses: map[string]any{"200": withdrawalResponse{}}},
+	"listNetworks":     {responses: map[string]any{"200": pageEnvelope[networkResponse]{}}},
+	"listAssets":       {responses: map[string]any{"200": pageEnvelope[assetResponse]{}}},
+	"listRates":        {responses: map[string]any{"200": ratesResponse{}}},
+	"createWallet":     {request: createWalletRequest{}, responses: map[string]any{"202": walletResponse{}}},
+	"listWallets":      {responses: map[string]any{"200": pageEnvelope[walletResponse]{}}},
+	"getWallet":        {responses: map[string]any{"200": walletResponse{}}},
+	"listBalances":     {responses: map[string]any{"200": projectBalancesResponse{}}},
+	"listTransactions": {responses: map[string]any{"200": pageEnvelope[transactionResponse]{}}},
+	"getTransaction":   {responses: map[string]any{"200": transactionResponse{}}},
+	"createWithdrawal": {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
+	"getWithdrawal":    {responses: map[string]any{"200": withdrawalResponse{}}},
 	"registerWebhookEndpoint": {request: registerWebhookEndpointRequest{}, responses: map[string]any{
 		"200": webhookEndpointResponse{}, "201": webhookEndpointWithSecretResponse{},
 	}},
@@ -60,6 +70,23 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"rotateWebhookEndpointSecret": {responses: map[string]any{"200": webhookEndpointWithSecretResponse{}}},
 	"listWebhookDeliveries":       {responses: map[string]any{"200": pageEnvelope[webhookDeliveryResponse]{}}},
 	"replayWebhookDelivery":       {responses: map[string]any{"200": webhookDeliveryResponse{}}},
+}
+
+// The flat bodies the doors outside this package send: utils.RespondWithError's, and their refuse's 409.
+type plainError struct {
+	Error     string `json:"error"`
+	RequestID string `json:"request_id"`
+}
+
+type doorRefusal struct {
+	Reason    string `json:"reason"`
+	Message   string `json:"message"`
+	RequestID string `json:"request_id"`
+}
+
+// api/fiatless-operator.yaml's operations.
+var operatorOperationBodies = map[string]openAPIBodies{
+	"setRateSourceState": {request: setRateSourceRequest{}, responses: map[string]any{"200": rates.SourceState{}}},
 	// Prometheus text: no JSON body, but its errors are the envelope.
 	"getMetrics":  {},
 	"getTreasury": {responses: map[string]any{"200": treasuryOverviewResponse{}}},
@@ -80,11 +107,52 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"resolvePaymentArrivals": {request: resolvePaymentArrivalsRequest{}, responses: map[string]any{
 		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": paymentArrivalsConflict{},
 	}},
+
+	"openSweepSessions": {request: sweeps.OpenSessionRequest{}, errors: plainError{}, responses: map[string]any{
+		"200": sweeps.SessionsResponse{}, "409": doorRefusal{},
+	}},
+	"listSweepSessions": {errors: plainError{}, responses: map[string]any{"200": sweeps.SessionsResponse{}}},
+	"listSweepAssets":   {errors: plainError{}, responses: map[string]any{"200": sweeps.AssetsResponse{}}},
+	"setSweepPolicy": {request: sweeps.SetAssetPolicyRequest{}, errors: plainError{}, responses: map[string]any{
+		"200": sweeps.AssetPolicyResponse{}, "409": doorRefusal{},
+	}},
+	"setAutoSweep": {request: sweeps.SetNetworkSwitchRequest{}, errors: plainError{}, responses: map[string]any{
+		"200": sweeps.NetworkSwitchResponse{},
+	}},
+	"listSweepCases": {errors: plainError{}, responses: map[string]any{"200": sweeps.CasesResponse{}}},
+	"listKnownEVMChains": {errors: plainError{}, nilSlices: true, responses: map[string]any{
+		"200": blockchains.GetAvailableEVMChainsResponse{},
+	}},
+	"addEVMNetwork": {request: blockchains.CreateEVMChainRequestBody{}, errors: plainError{}, responses: map[string]any{
+		"202": blockchains.CreateEVMChainResponse{},
+	}},
+	"setConfirmationPolicy": {request: blockchains.SetConfirmationPolicyRequest{}, errors: plainError{}, responses: map[string]any{
+		"200": blockchains.SetConfirmationPolicyResponse{},
+	}},
+	"describeToken": {errors: plainError{}, responses: map[string]any{"200": assets.DescribeResponse{}, "409": doorRefusal{}}},
+	"admitToken": {request: assets.AdmitRequest{}, errors: plainError{}, responses: map[string]any{
+		"200": assets.AdmitResponse{}, "202": assets.AdmitResponse{}, "409": doorRefusal{},
+	}},
+	"enableToken": {request: assets.EnableRequest{}, errors: plainError{}, responses: map[string]any{
+		"200": assets.EnableResponse{}, "409": doorRefusal{},
+	}},
+	"listCoins":  {errors: plainError{}, nilSlices: true, responses: map[string]any{"200": coins.GetCoinsResponse{}}},
+	"createCoin": {request: coins.CreateCoinRequestBody{}, errors: plainError{}, responses: map[string]any{"201": coins.GetCoinResponse{}}},
+	"getCoin":    {errors: plainError{}, responses: map[string]any{"200": coins.GetCoinResponse{}}},
+	"listCoinTokens": {errors: plainError{}, nilSlices: true, responses: map[string]any{
+		"200": coins.GetTokensResponse{},
+	}},
+	"resolveCoinToken": {errors: plainError{}, responses: map[string]any{"200": coins.GetTokenResponse{}}},
+	"getBitcoinFlow":   {errors: plainError{}, responses: map[string]any{"200": transactions.FlowResponse{}}},
 }
 
 func TestOpenAPISchemasMatchGoTypes(t *testing.T) {
-	if problems := checkOpenAPIBodies(loadOpenAPISpec(t), openAPIOperationBodies); len(problems) > 0 {
-		t.Fatalf("%s and the Go types disagree:\n%s", openAPISpecPath, strings.Join(problems, "\n"))
+	for path, table := range map[string]map[string]openAPIBodies{
+		openAPISpecPath: openAPIOperationBodies, operatorSpecPath: operatorOperationBodies,
+	} {
+		if problems := checkOpenAPIBodies(loadSpecFile(t, path), table); len(problems) > 0 {
+			t.Errorf("%s and the Go types disagree:\n%s", path, strings.Join(problems, "\n"))
+		}
 	}
 }
 
@@ -140,10 +208,12 @@ func TestOpenAPIEnumRuleComparesConstants(t *testing.T) {
 
 // Summaries head the site's reference sections.
 func TestOperationSummariesAreShort(t *testing.T) {
-	for _, operation := range openAPIOperations(loadOpenAPISpec(t)) {
-		summary, _ := operation.node["summary"].(string)
-		if words := strings.Fields(summary); len(words) == 0 || len(words) > 4 || strings.HasSuffix(summary, ".") {
-			t.Errorf("%s: summary %q, want one to four words and no full stop", operation.where, summary)
+	for _, path := range []string{openAPISpecPath, operatorSpecPath} {
+		for _, operation := range openAPIOperations(loadSpecFile(t, path)) {
+			summary, _ := operation.node["summary"].(string)
+			if words := strings.Fields(summary); len(words) == 0 || len(words) > 4 || strings.HasSuffix(summary, ".") {
+				t.Errorf("%s: %s: summary %q, want one to four words and no full stop", path, operation.where, summary)
+			}
 		}
 	}
 }
@@ -214,28 +284,41 @@ func TestARateFromEveryProviderMatchesTheSpec(t *testing.T) {
 	assertMatchesSpec(t, "listRates", response.Code, response.Body.Bytes())
 }
 
-var openAPISpec = sync.OnceValues(func() (testutil.OpenAPIDocument, error) {
-	return testutil.LoadOpenAPIDocument(openAPISpecPath)
-})
+var openAPISpecs = map[string]func() (testutil.OpenAPIDocument, error){
+	openAPISpecPath: sync.OnceValues(func() (testutil.OpenAPIDocument, error) {
+		return testutil.LoadOpenAPIDocument(openAPISpecPath)
+	}),
+	operatorSpecPath: sync.OnceValues(func() (testutil.OpenAPIDocument, error) {
+		return testutil.LoadOpenAPIDocument(operatorSpecPath)
+	}),
+}
 
-func loadOpenAPISpec(t *testing.T) testutil.OpenAPIDocument {
+func loadSpecFile(t *testing.T, path string) testutil.OpenAPIDocument {
 	t.Helper()
-	doc, err := openAPISpec()
+	doc, err := openAPISpecs[path]()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return doc
 }
 
-// Validates one response body against the schema the spec documents for it.
+func loadOpenAPISpec(t *testing.T) testutil.OpenAPIDocument {
+	t.Helper()
+	return loadSpecFile(t, openAPISpecPath)
+}
+
+// Validates one response body against the schema the spec that documents the operation gives it.
 func assertMatchesSpec(t *testing.T, operationID string, status int, body []byte) {
 	t.Helper()
-	doc := loadOpenAPISpec(t)
+	var doc testutil.OpenAPIDocument
 	var schema map[string]any
-	for _, operation := range openAPIOperations(doc) {
-		if operation.id == operationID {
-			response, _ := operation.node["responses"].(map[string]any)[strconv.Itoa(status)].(map[string]any)
-			schema = jsonMediaSchema(doc, response)
+	for _, path := range []string{openAPISpecPath, operatorSpecPath} {
+		for _, operation := range openAPIOperations(loadSpecFile(t, path)) {
+			if operation.id == operationID {
+				doc = loadSpecFile(t, path)
+				response, _ := operation.node["responses"].(map[string]any)[strconv.Itoa(status)].(map[string]any)
+				schema = jsonMediaSchema(doc, response)
+			}
 		}
 	}
 	if schema == nil {
@@ -294,6 +377,11 @@ func checkOpenAPIBodies(doc testutil.OpenAPIDocument, table map[string]openAPIBo
 			checker.fail("%s: documented, but no Go types are mapped", operation.id)
 			continue
 		}
+		checker.nilSlices = bodies.nilSlices
+		errorType := reflect.TypeFor[errorEnvelope]()
+		if bodies.errors != nil {
+			errorType = reflect.TypeOf(bodies.errors)
+		}
 		request, _ := operation.node["requestBody"].(map[string]any)
 		switch schema := jsonMediaSchema(doc, request); {
 		case schema != nil && bodies.request == nil:
@@ -316,7 +404,7 @@ func checkOpenAPIBodies(doc testutil.OpenAPIDocument, table map[string]openAPIBo
 				if !named {
 					label = operation.where + " " + status
 				}
-				checker.compare(reflect.TypeFor[errorEnvelope](), schema, label, true)
+				checker.compare(errorType, schema, label, true)
 			case !mapped:
 				checker.fail("%s %s: documented, Go maps no type for it", operation.where, status)
 			default:
@@ -343,6 +431,7 @@ type openAPIChecker struct {
 	doc       testutil.OpenAPIDocument
 	constants map[string][]string
 	problems  []string
+	nilSlices bool
 }
 
 func (c *openAPIChecker) fail(format string, args ...any) {
@@ -356,6 +445,9 @@ func (c *openAPIChecker) compare(goType reflect.Type, schema map[string]any, pat
 	if problem != "" {
 		c.fail("%s: %s", path, problem)
 		return
+	}
+	if c.nilSlices && base.Kind() == reflect.Slice && kind == "array" {
+		nullable = true
 	}
 	if response && nullable && !shape.nullable && kind != "any" {
 		c.fail("%s: Go can send null (%s), the spec does not allow it", path, goType)
@@ -399,7 +491,12 @@ func (c *openAPIChecker) compare(goType reflect.Type, schema map[string]any, pat
 				if response && field.omitempty && shape.required[field.name] {
 					c.fail("%s.%s: the spec requires it, Go omits it when empty", path, field.name)
 				}
-				c.compare(field.goType, property, path+"."+field.name, response)
+				goType := field.goType
+				if field.omitempty && goType.Kind() == reflect.Pointer {
+					// encoding/json omits a nil pointer: it never sends null.
+					goType = goType.Elem()
+				}
+				c.compare(goType, property, path+"."+field.name, response)
 			}
 		}
 		for name := range shape.properties {
@@ -624,10 +721,13 @@ type openAPIExample struct {
 func TestOpenAPIExamplesValidate(t *testing.T) {
 	doc := loadOpenAPISpec(t)
 	kinds := map[string]int{}
-	for _, example := range openAPIExamples(doc.Root, "$") {
-		kinds[example.kind]++
-		if problems := doc.Validate(example.value, example.schema, example.where); len(problems) > 0 {
-			t.Errorf("an example breaks its schema:\n%s", strings.Join(problems, "\n"))
+	for _, path := range []string{openAPISpecPath, operatorSpecPath} {
+		spec := loadSpecFile(t, path)
+		for _, example := range openAPIExamples(spec.Root, "$") {
+			kinds[example.kind]++
+			if problems := spec.Validate(example.value, example.schema, path+" "+example.where); len(problems) > 0 {
+				t.Errorf("an example breaks its schema:\n%s", strings.Join(problems, "\n"))
+			}
 		}
 	}
 	for _, kind := range []string{"schema examples", "schema example", "named examples", "parameter example"} {

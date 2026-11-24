@@ -688,7 +688,7 @@ func getTreasury(t *testing.T, handler *publicapi.TreasuryHandler) []byte {
 // The body the handler sent, against the schema the spec documents for it.
 func requireTheSpec(t *testing.T, path, method, status string, body []byte) {
 	t.Helper()
-	doc, err := testutil.LoadOpenAPIDocument("api/fiatless-v1.yaml")
+	doc, err := testutil.LoadOpenAPIDocument("api/fiatless-operator.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

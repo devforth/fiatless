@@ -1,0 +1,3451 @@
+openapi: 3.1.0
+info:
+  title: Fiatless Operator API
+  version: 1.0.0
+  summary: The calls behind the operator console and the metrics scrape.
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    The calls the people who run an install make, through the operator
+    console or, for metrics, a Prometheus scrape: custody and the Count,
+    payouts and deposits that need a person, sweeping, networks, coins and
+    tokens, rate sources and metrics. None of them is part of the merchant
+    API in `fiatless-v1.yaml`.
+
+    Each call needs a key holding the scopes it names. The `admin:*` scopes
+    belong to the operator's keys, never to a merchant's. A call marked
+    `x-testnet-only` is mounted only when the install runs on a testnet.
+
+    Some calls still refuse with a plain body, an `error` sentence and the
+    `request_id`, instead of the merchant API's error envelope.
+servers:
+  - url: /api/v1
+    description: Relative to your install's API origin.
+security:
+  - BearerAuth: []
+tags:
+  - name: Treasury
+    description: Custody against the ledger, the Count, deposit gaps and a payment's unrequested arrivals.
+  - name: Withdrawals
+    description: Payouts only a person can end.
+  - name: Sweeping
+    description: Sweep policies, each network's Auto sweep, Sweep now and the cases a sweep left for a person.
+  - name: Networks
+    description: Adding an EVM network, a network's confirmation count, and listing a token.
+  - name: Coins
+    description: Coins and their tokens on each network.
+  - name: Transactions
+    description: One Bitcoin transaction's inputs and outputs, read from the network's node.
+  - name: Catalog
+    description: The sources behind USD rates.
+  - name: Operations
+    description: Monitoring for the operator.
+
+paths:
+  /admin/treasury:
+    get:
+      operationId: getTreasury
+      tags: [Treasury]
+      summary: Get treasury custody
+      description: |
+        For the operator console. Every network's treasury, per asset: what is
+        on chain at the install's addresses (`custody`), what the ledger counts
+        for the treasury at the same position (`counted`), and the difference
+        (`gap`) a Count can credit.
+
+        `custody` is the latest reading of the treasury at one block, plus what
+        the install's other addresses hold by their recorded movements at that
+        block; it is `null` until something has read the treasury. An XRPL
+        issued currency is read from the treasury's own trust line, so one the
+        treasury issues itself stays `null`. `counted` and
+        `gap` are `null` until the reading's block is settled: covered by the
+        scanner, with nothing of the install's at or below it still unconfirmed,
+        unsettled, unlinked or unposted. `gap_state` says what the Count can do:
+        `countable` for a positive gap, `negative` when the ledger counts more
+        than the chain holds, which is an alarm, `none`, `not_settled` with
+        `not_settled_reason`, or `not_read`.
+
+        `payable` is the most a new payout of the asset can take now: never more
+        than the ledger's balance net of every hold and of the most the payout's
+        own fee can hold there, or what the network's payout gate admits from the
+        treasury net of the configured fee ceiling and the balance the treasury
+        must keep. The gate's treasury is the reading less
+        what the ledger took from the treasury above it. It is `0` where no
+        payout lane runs, and for a Solana token: its gate pays from the
+        associated token account alone, which no reading records. It is also
+        `0` for an XRPL issued currency whose treasury line refuses to send for
+        more than its balance, such as while its issuer has frozen it, and
+        while `transfer_refusal` says why since when.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Every treasury, networks by name and native assets first.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOverview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /treasury/counts:
+    post:
+      operationId: countTreasury
+      tags: [Treasury]
+      summary: Count treasury money
+      description: |
+        For the operator console. Credits the treasury gap of one asset, at the
+        position the treasury was read at, as one operator adjustment with an
+        audit event. From then on the ledger's automatic counting posts only
+        what lies above that position, so nothing is counted twice. The first
+        Count on a network whose outside movements are counted automatically
+        opens that counting.
+
+        Send back the `position` and the `gap` the overview showed as
+        `expected_gap`, a `reason`, and the id of the audit event the console
+        recorded for the person, a few minutes ago at most, for this network,
+        asset, position and gap. An `expected_gap` of `0` starts the automatic
+        counting of an asset with no gap whose `funding.reason` is
+        `needs_count`: it credits nothing and records no audit event of its
+        own. The call is refused with `409` when the reading
+        has moved (`reading_moved`), the position is not settled
+        (`not_settled`, with the failing `rule`), the gap changed or was already
+        counted (`count_stale`), there is nothing to count
+        (`nothing_to_count`), or the ledger counts more than the chain holds
+        (`negative_gap`).
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CountTreasuryRequest'
+      responses:
+        '201':
+          description: The count and the adjustment that credited it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryCount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The Count was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryCountConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/deposit-gaps/{id}/credit:
+    post:
+      operationId: creditDepositGap
+      tags: [Treasury]
+      summary: Credit a deposit gap
+      description: |
+        For the operator console. Credits one open deposit gap, money a
+        customer address holds on chain that no decoded deposit accounts for,
+        to that address's customer: one operator adjustment with an audit
+        event, and a `wallet.deposit_credited` event to every webhook
+        endpoint. Nothing is credited automatically. On every network but
+        Bitcoin a sweep then moves the credited money with the rest of the
+        address's balance.
+
+        Send back the `delta` the gap showed as `expected_delta`, a `reason`,
+        optionally the `tx_hash` of the transaction the deposit came in, and
+        the id of the audit event the console recorded for the person, a few
+        minutes ago at most, for this gap, delta, reason and hash. A second
+        call for a gap already credited returns the first credit with `200`
+        and writes nothing. The call is refused with `409` when the chain and
+        the ledger agree again (`gap_not_open`), the delta or the ledger at
+        its block changed or is still changing, as while the wallet's history
+        is walked or a movement at or below the block confirms (`gap_changed`),
+        the ledger counts more than the chain holds
+        (`ledger_above_chain`), a spend at the address names no wallet, so
+        the credit would count money the address no longer holds
+        (`unnamed_spend_at_address`), the block the gap was read at left the
+        chain (`reading_orphaned`), or a reorg froze the asset's ledger
+        account (`account_frozen`).
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditDepositGapRequest'
+      responses:
+        '200':
+          description: The gap was already credited; this is that credit.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepositGapCredit'
+        '201':
+          description: The credit and the adjustment that made it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepositGapCredit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The credit was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepositGapConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/transactions/{id}/unrequested-arrivals:
+    get:
+      operationId: reviewPaymentArrivals
+      tags: [Treasury]
+      summary: Review a payment's arrivals
+      description: |
+        For the operator console. What one payment left undecided at customer
+        addresses, per asset those addresses did not request: the open
+        incidents holding an undecided arrival of it, what is undecided at
+        those addresses, any payment's, and the `review` of exactly those
+        arrivals. `shared` counts the incidents that also hold another
+        payment's undecided arrivals and `shared_amount` sums them: deciding
+        this payment decides those too. An asset with nothing open is left out.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: The payment's open arrivals, per asset.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentArrivalsReview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: resolvePaymentArrivals
+      tags: [Treasury]
+      summary: Decide a payment's arrivals
+      description: |
+        For the operator console. Decides every open incident the review lists
+        for one asset, in one call and all of them or none, as `fiatless
+        resolve-arrival` decides each: `accept` credits what is undecided at
+        each address to its customer as a payment, `dismiss` credits nothing.
+
+        Send back the asset's `incidents`, `amount` and `review` as the review
+        showed them, the `decision`, a `reason`, and the id of the audit event
+        the console recorded for the person, a few minutes ago at most, for
+        this transaction, asset, decision, incidents, amount, review and
+        reason. Once the payment's arrivals are decided, the same decision
+        returns the first one with `200` and writes nothing. The call is
+        refused with `409`, deciding nothing: `arrival_changed` when what is
+        undecided there is not what was reviewed, or when a payment reached one
+        of the addresses while an accept waited and is still being written or
+        confirmed (run it again), `arrival_not_open` when
+        nothing of the payment is open, `asset_not_depositable`,
+        `arrival_not_in_custody` and `arrival_history_incomplete` as
+        `resolve-arrival` refuses at one address, naming the first customer
+        refused, `arrivals_exceed_lock_table` when the database's lock
+        table, which every session shares, is full, and
+        `arrivals_exceed_console` when an accept would name more than 100,000
+        arrivals, which the console cannot wait for: accept those with
+        `resolve-payment-arrivals`.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolvePaymentArrivalsRequest'
+      responses:
+        '200':
+          description: The arrivals were already decided; this is that decision.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolvedPaymentArrivals'
+        '201':
+          description: The decision.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolvedPaymentArrivals'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The decision was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentArrivalsConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/withdrawals/{id}/fail:
+    post:
+      operationId: failPayout
+      tags: [Withdrawals]
+      summary: Fail an unpayable payout
+      description: |
+        For the operator console. Ends a queued payout that can never be paid:
+        one its lane set aside after the same failure five times in a row, such
+        as one of a token no longer enabled for withdrawals, or one queued for
+        more than an hour, such as an XRPL payout whose issuer cannot be read.
+        The payout fails with `failed_by_operator`, its amount and fee are
+        available again, and `withdrawal.failed` is sent. Nothing is sent to
+        the chain.
+
+        The call is refused with `409` unless the payout is queued
+        (`payout_not_queued`), its lane set it aside or it was queued more than
+        an hour ago (`payout_still_in_its_lane`), and nothing it signed can
+        still land (`signed_send_may_land`): a Tron, Solana or XRPL transaction
+        it signed must be proven absent on the chain, past its expiry, and one
+        that signed a Bitcoin or EVM transaction is never failed here. While a
+        point-in-time recovery is open it is also refused until the recovery
+        shows the old database did not pay the payout: `recovery_not_settled`
+        while the payout's network has not been read past the recovery's first
+        minutes (and on Solana 151 blocks, on XRPL 21 ledgers, made after
+        them) or holds an
+        undecided transfer, on an EVM or Bitcoin network until its payout lane
+        has read that no send of the old database is still pending, on EVM also
+        while that lane sees a treasury transaction pending since the recovery
+        opened that has not landed, or while the database
+        changed and no recovery is open yet, and `transfer_pays_this_payout`
+        when such a transfer pays it exactly, which `recovery-match-payout`
+        settles instead.
+
+        Send a `reason` and the id of the audit event the console recorded for
+        the person, a few minutes ago at most, for this payout and reason.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FailPayoutRequest'
+      responses:
+        '200':
+          description: The failed payout.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedPayout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailPayoutConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/withdrawals/{id}/fail-consumed-nonce:
+    post:
+      operationId: failConsumedNoncePayout
+      tags: [Withdrawals]
+      summary: Fail consumed-nonce payout
+      description: |
+        For the operator console. Ends an EVM payout that can never be paid
+        because another transaction from the treasury took its nonce. The payout
+        fails with `nonce_consumed_elsewhere`, its amount and fee are available
+        again, and its reconciliation cases are closed. Nothing is sent.
+
+        The call is refused with `409` unless the payout still waits on its
+        signed transaction (`payout_not_awaiting_its_nonce`), no reconciliation
+        of it is running (`reconciliation_in_flight`), and the reconciliation
+        task has proven, at a block the chain has confirmed, that the treasury's
+        nonce is past the payout's while the payout's own transaction is not on
+        chain (`nonce_not_proven_consumed`).
+
+        Send `consumer_is_not_this_payout: true` only once a person has checked
+        that the transaction that took the nonce did not pay this payout in its
+        place, with a `reason` and the id of the audit event the console
+        recorded for that person, a few minutes ago at most, for this payout,
+        reason and attestation.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FailConsumedNoncePayoutRequest'
+      responses:
+        '200':
+          description: The failed payout and the proof it was failed on.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedConsumedNoncePayout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsumedNoncePayoutConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /sweeps/sessions:
+    post:
+      operationId: openSweepSessions
+      tags: [Sweeping]
+      summary: Sweep now
+      description: |
+        Runs the network's sweep lane now instead of at its next tick, past the
+        network's Auto sweep switch, under every other gate the tick keeps.
+        Answers the sessions still open on the network. A call while a session
+        of an asset is open opens no second one for it.
+
+        Refused with `409`, opening nothing, when no sweep lane runs for the
+        network in this process (`lane_disabled`), no active asset of it has a
+        sweep policy (`no_sweepable_assets`), no customer address on it is
+        active (`no_deposit_wallets`), none has completed its history
+        (`history_incomplete`), or the lane opened nothing for another reason,
+        such as no address holding coins to gather (`policy_not_ready`).
+      x-required-scopes: [admin:sweep]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenSweepSessionsRequest'
+      responses:
+        '200':
+          description: The network's open sessions.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepSessions'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '409':
+          description: Nothing was opened; `reason` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepRefusal'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+    get:
+      operationId: listSweepSessions
+      tags: [Sweeping]
+      summary: List sweep sessions
+      description: |
+        The network's 50 newest sweep sessions, newest first, each with how
+        many of its items are queued, reserved, settled or skipped. A Bitcoin
+        consolidation run is listed as a session of one item.
+      x-required-scopes: [admin:sweep]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/NetworkIDQuery'
+      responses:
+        '200':
+          description: The network's newest sessions.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepSessions'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /sweeps/assets:
+    get:
+      operationId: listSweepAssets
+      tags: [Sweeping]
+      summary: List sweep policies
+      description: |
+        Every asset of the network with its sweep policy, natives first, and
+        the network's sweeping: whether a sweep lane runs for it here, its Auto
+        sweep switch, and when a sweep last settled on it. A lane that keeps
+        its native minimum in its own setting shows that minimum where a
+        policy would be.
+      x-required-scopes: [admin:sweep]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/NetworkIDQuery'
+      responses:
+        '200':
+          description: The network's assets and sweeping.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepAssets'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /sweeps/assets/{chain_asset_id}:
+    post:
+      operationId: setSweepPolicy
+      tags: [Sweeping]
+      summary: Set a sweep policy
+      description: |
+        Sets, changes or removes one asset's sweep policy, with an audit event.
+        It applies at the lane's next tick. `sweep_enabled: true` needs a
+        `minimum_sweep_amount`; `retain_amount` defaults to `0`. `false`
+        removes the policy and takes no amounts.
+
+        Refused with `409` when the asset is not active (`asset_not_active`),
+        a token's network has no native policy yet (`native_policy_required`),
+        a native policy is removed while its tokens keep theirs
+        (`token_policies_remain`), or there is no policy to remove
+        (`no_sweep_policy`).
+      x-required-scopes: [admin:sweep]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - name: chain_asset_id
+          in: path
+          required: true
+          description: The asset's `id`.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetSweepPolicyRequest'
+      responses:
+        '200':
+          description: The asset's policy now, with its audit event.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepPolicy'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '409':
+          description: The policy was not changed; `reason` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepRefusal'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /sweeps/networks/{network_id}:
+    post:
+      operationId: setAutoSweep
+      tags: [Sweeping]
+      summary: Switch Auto sweep
+      description: |
+        Turns the network's Auto sweep on or off, with an audit event; the
+        lane reads it at its next tick. Off keeps every policy and stops only
+        new sessions. On restores them and writes the network's default policy
+        for each active asset that has none and that no person declined;
+        `needs_minimum` lists the assets that still sweep nothing until a
+        person sets their minimum.
+      x-required-scopes: [admin:sweep]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - name: network_id
+          in: path
+          required: true
+          description: The network's `id`.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAutoSweepRequest'
+      responses:
+        '200':
+          description: The network's Auto sweep now.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutoSweep'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /sweeps/cases:
+    get:
+      operationId: listSweepCases
+      tags: [Sweeping]
+      summary: List sweep cases
+      description: |
+        The EVM sweep cases waiting for a person, oldest first, at most 100,
+        and how many there are. A case names no address or transaction hash.
+      x-required-scopes: [admin:sweep]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: The open cases.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepCases'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /blockchains/evm/available:
+    get:
+      operationId: listKnownEVMChains
+      tags: [Networks]
+      summary: List known EVM chains
+      description: |
+        The public EVM chain list from chainid.network, read at most once an
+        hour, to fill in the Add EVM network form.
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: The known chains.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnownEVMChains'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /blockchains:
+    post:
+      operationId: addEVMNetwork
+      tags: [Networks]
+      summary: Add an EVM network
+      description: |
+        Stages an EVM network, its native coin and its native token, with an
+        audit event, after the chosen node profile reports the chain id.
+        Nothing runs until the next restart, which admits every staged network
+        or refuses to start. The request names signer, node and indexer
+        profiles from the install's settings, never a secret.
+
+        Refused with `409` when the network conflicts with one already staged
+        or the most networks a restart admits are staged.
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddEVMNetworkRequest'
+      responses:
+        '202':
+          description: Staged; it runs after the next restart.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StagedEVMNetwork'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '409':
+          $ref: '#/components/responses/PlainConflict'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /blockchains/{id}/confirmation-policy:
+    post:
+      operationId: setConfirmationPolicy
+      tags: [Networks]
+      summary: Set confirmation count
+      description: |
+        Sets how many confirmations the network needs, with an audit event, as
+        a new version of its confirmation policy. Transactions already seen
+        keep the version they captured. Only a network that confirms by count
+        can be changed here, to a count from 1 to 1,000; a Bitcoin network
+        needs more than its configured reorg depth.
+
+        Refused with `409` when the network confirms by another mode or
+        already needs that count.
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetConfirmationPolicyRequest'
+      responses:
+        '200':
+          description: The new policy version.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmationPolicyChange'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '409':
+          $ref: '#/components/responses/PlainConflict'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /blockchains/{blockchain_id}/tokens/describe:
+    get:
+      operationId: describeToken
+      tags: [Networks]
+      summary: Describe a token
+      description: |
+        Reads a token contract through the network's node: its standard,
+        name, symbol and decimals, the asset `id` it would be listed under,
+        and its state when it is listed already.
+
+        Refused with `409` when no runtime in this process can read the
+        network's contracts (`no_describer`), the contract is not a token
+        (`not_a_token`), or its standard cannot be listed
+        (`unsupported_standard`).
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/BlockchainIDPath'
+        - name: contract
+          in: query
+          required: true
+          description: The token's contract address, or its mint on Solana.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: The token as the node reports it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenDescription'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '409':
+          description: The token cannot be described; `reason` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenRefusal'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+        '503':
+          $ref: '#/components/responses/PlainUnavailable'
+
+  /blockchains/{blockchain_id}/assets:
+    post:
+      operationId: admitToken
+      tags: [Networks]
+      summary: Admit a token
+      description: |
+        Lists a token on the network as an inert asset, with an audit event:
+        the scanner starts decoding it, and nothing is credited or paid in it
+        until it is enabled. The contract is read again, and `decimals` must
+        be what the chain reports. The call waits a few seconds for the
+        scanner to adopt the token; `status` says whether it did (`adopted`),
+        whether it takes a restart (`pending_restart`), or that the token was
+        admitted already (`admitted`, answered with `200`).
+
+        Refused with `409` for the reasons `describeToken` gives, when
+        `decimals` differs from the chain's (`decimals_mismatch`), a scanner
+        tick held the network for the whole wait (`scanner_busy`), the
+        network's checkpoint is halted (`checkpoint_halted`), or other
+        admissions on the network won every attempt (`allowlist_raced`).
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/BlockchainIDPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdmitTokenRequest'
+      responses:
+        '200':
+          description: The token was admitted already; nothing changed.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenAdmission'
+        '202':
+          description: Admitted, inert until it is enabled.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenAdmission'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '409':
+          description: The token was not admitted; `reason` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenRefusal'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+        '503':
+          $ref: '#/components/responses/PlainUnavailable'
+
+  /blockchains/{blockchain_id}/assets/{chain_asset_id}/enable:
+    post:
+      operationId: enableToken
+      tags: [Networks]
+      summary: Enable a token
+      description: |
+        Turns on deposits, payouts or both for an admitted token, with an
+        audit event naming where a person checked the contract
+        (`verified_by`). The scanner's current block is recorded as the point
+        the check was made at.
+
+        Refused with `409` when the token is enabled already
+        (`already_active`), is not waiting to be enabled
+        (`asset_not_pending`), or the network has no usable checkpoint yet
+        (`checkpoint_unusable`).
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/BlockchainIDPath'
+        - name: chain_asset_id
+          in: path
+          required: true
+          description: The asset's `id`.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnableTokenRequest'
+      responses:
+        '200':
+          description: The token is enabled.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenEnabled'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '409':
+          description: The token was not enabled; `reason` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenRefusal'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /coins:
+    get:
+      operationId: listCoins
+      tags: [Coins]
+      summary: List coins
+      description: The active coins, or every coin with `includeInactive=true`.
+      x-required-scopes: [ledger:read]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/IncludeInactive'
+      responses:
+        '200':
+          description: The coins.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoinList'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+    post:
+      operationId: createCoin
+      tags: [Coins]
+      summary: Create a coin
+      description: |
+        Creates a coin, with an audit event, exactly as a seed would: its `id`
+        comes from its `code`. Each `rate_sources` entry maps a rate provider
+        to that provider's instrument for the coin.
+
+        Refused with `409` when a coin with that `code` exists.
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCoinRequest'
+      responses:
+        '201':
+          description: The new coin.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coin'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '409':
+          $ref: '#/components/responses/PlainConflict'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /coins/{coin_id}:
+    get:
+      operationId: getCoin
+      tags: [Coins]
+      summary: Get a coin
+      x-required-scopes: [ledger:read]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/CoinIDPath'
+      responses:
+        '200':
+          description: The coin.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coin'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+
+  /coins/{coin_id}/tokens:
+    get:
+      operationId: listCoinTokens
+      tags: [Coins]
+      summary: List a coin's tokens
+      description: |
+        The coin's tokens on every network, from the tokens table: the active
+        ones, or all of them with `includeInactive=true`.
+      x-required-scopes: [ledger:read]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/CoinIDPath'
+        - $ref: '#/components/parameters/IncludeInactive'
+      responses:
+        '200':
+          description: The coin's tokens.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoinTokenList'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+
+  /coins/{coin_id}/resolve-token:
+    get:
+      operationId: resolveCoinToken
+      tags: [Coins]
+      summary: Find a coin's token
+      description: The coin's token on one network.
+      x-required-scopes: [ledger:read]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/CoinIDPath'
+        - name: blockchainId
+          in: query
+          required: true
+          description: The network's `id`.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The token.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoinToken'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+
+  /transactions/{id}/bitcoin-flow:
+    get:
+      operationId: getBitcoinFlow
+      tags: [Transactions]
+      summary: Get a Bitcoin flow
+      description: |
+        A Bitcoin transaction's inputs and outputs, read from the network's
+        node at the block the install recorded it in. The request picks no
+        node, block or hash; they come from the stored transaction. When they
+        cannot be read, `status` is `unavailable` and `reason` says why in
+        words, still with `200`.
+      x-required-scopes: [admin:chains]
+      x-testnet-only: true
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: The transaction's inputs and outputs, or why there are none.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BitcoinFlow'
+        '400':
+          $ref: '#/components/responses/PlainBadRequest'
+        '401':
+          $ref: '#/components/responses/PlainUnauthorized'
+        '403':
+          $ref: '#/components/responses/PlainForbidden'
+        '404':
+          $ref: '#/components/responses/PlainNotFound'
+        '500':
+          $ref: '#/components/responses/PlainInternalError'
+        '503':
+          $ref: '#/components/responses/PlainUnavailable'
+
+  /rates/sources:
+    post:
+      operationId: setRateSourceState
+      tags: [Catalog]
+      summary: Set rate source state
+      description: |
+        Sets the enabled state of one mapped (coin, provider) pair. A suspended
+        source is still collected and still appears in a rate's observations,
+        but contributes to no status, quorum, price or peer median.
+
+        The collector suspends a source on its own when its price deviates from
+        the median of at least three fresh, timestamped peers, and records the
+        observed price, that median and the deviation as evidence. It never
+        restores one: this endpoint is the only way back, so a source that
+        mispriced an asset stays out until a person has judged what it reports
+        now. Restoring clears the evidence, and a manual suspension records the
+        operator's `reason` instead of numbers nobody observed.
+
+        `reason` is required in both directions and is stored as written. The
+        change is attributed to the calling API key, never to `collector`.
+
+        An unknown `coin_code`, or a `provider` with no mapping for that coin,
+        answers `404`.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetRateSourceStateRequest'
+      responses:
+        '200':
+          description: The pair's new state, with any collector evidence cleared.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateSourceState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/RatesUnavailable'
+
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: [Operations]
+      summary: Get metrics
+      description: |
+        Text exposition (`text/plain; version=0.0.4`) of the install's
+        backlogs and parked state machines: wallet and withdrawal counts by
+        status, webhook delivery counts, unresolved reconciliation and reorg
+        cases, unpublished outbox depth and age, per-network scanner
+        checkpoint freshness and lag behind the node's head, and how long
+        money has waited: deposits no sweep has handled, payouts in no block,
+        and lanes that owe work and finish none.
+
+        The series describe the whole install, except `fiatless_ready`, the
+        answering replica's readiness. The route needs a key because those
+        counts reveal business volume; scrape it with a key holding only
+        `admin:metrics`.
+
+        Responses are cached briefly, so a fast scrape interval does not turn
+        into database load. A scrape that cannot read state returns `503` with
+        no series rather than a successful all-zero body.
+      x-required-scopes: [admin:metrics]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Prometheus text exposition.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # HELP fiatless_withdrawals Withdrawals by durable status.
+                # TYPE fiatless_withdrawals gauge
+                fiatless_withdrawals{status="queued"} 3
+                fiatless_withdrawals{status="confirmed"} 128
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: Operational state could not be read; no series are emitted.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            text/plain:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Fiatless API key
+      description: |
+        Your secret API key. Its scopes decide which calls it can make.
+
+  parameters:
+    XRequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: |
+        Your ID for this call, echoed in the response. One longer than 128
+        characters, or with characters other than letters, digits, `.`, `_` and
+        `-`, is replaced with a generated one.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._-]+$'
+    ResourceID:
+      name: id
+      in: path
+      required: true
+      description: The resource's `id`.
+      schema:
+        type: string
+        format: uuid
+
+    NetworkIDQuery:
+      name: network_id
+      in: query
+      required: true
+      description: The network's `id`.
+      schema:
+        type: string
+        format: uuid
+    BlockchainIDPath:
+      name: blockchain_id
+      in: path
+      required: true
+      description: The network's `id`.
+      schema:
+        type: string
+        format: uuid
+    CoinIDPath:
+      name: coin_id
+      in: path
+      required: true
+      description: The coin's `id`.
+      schema:
+        type: string
+        format: uuid
+    IncludeInactive:
+      name: includeInactive
+      in: query
+      required: false
+      description: '`true` adds the inactive ones.'
+      schema:
+        type: boolean
+        default: false
+
+  headers:
+    XRequestID:
+      description: This call's ID, yours when valid, for logs and support.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._-]+$'
+  responses:
+    BadRequest:
+      description: |
+        A malformed value or query string, an unknown field or query
+        parameter, a body member sent twice or matching a field only in
+        another case, a bad cursor, or no `Idempotency-Key`. The codes are
+        `invalid_request` and `idempotency_key_required`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: No API key, or one the install does not know. The code is `authentication_required`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          required: true
+          schema:
+            type: string
+            const: 'Bearer realm="fiatless"'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: The key lacks the scope this call needs. The code is `permission_denied`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: The resource does not exist. The code is `resource_not_found`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnsupportedMediaType:
+      description: The body was not sent as `application/json`. The code is `unsupported_media_type`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RatesUnavailable:
+      description: |
+        Stored rates could not be read. The code is `rates_unavailable`. A coin
+        with no fresh rate is not this error: it comes back in a `200`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InternalError:
+      description: The install failed; the details stay in its logs. The code is `internal_error`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PlainBadRequest:
+      description: A malformed path, query or body; `error` says what.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlainError'
+    PlainUnauthorized:
+      description: No API key, or one the install does not know.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          required: true
+          schema:
+            type: string
+            const: 'Bearer realm="fiatless"'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlainError'
+    PlainForbidden:
+      description: The key lacks a scope this call needs.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlainError'
+    PlainNotFound:
+      description: The network, asset, coin or transaction does not exist.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlainError'
+    PlainConflict:
+      description: The state refuses the call; `error` says why.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlainError'
+    PlainInternalError:
+      description: The install failed; the details stay in its logs.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlainError'
+    PlainUnavailable:
+      description: The network's node did not answer, or what the call reads is unavailable; try again later.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlainError'
+
+  schemas:
+    RateCoinCode:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: |
+        A configured coin code, kept exactly as written, case included. At most
+        128 UTF-8 bytes, with no whitespace, control characters or commas.
+      examples: [btc, trx, ltc]
+
+    RateProvider:
+      type: string
+      enum: [kraken, bitfinex, bitstamp, gemini, coinranking]
+
+    RateSourceState:
+      type: object
+      additionalProperties: false
+      required: [coin_code, provider, enabled, reason, detail, observed_price, peer_median, deviation_bps, changed_at, changed_by]
+      properties:
+        coin_code:
+          $ref: '#/components/schemas/RateCoinCode'
+        provider:
+          $ref: '#/components/schemas/RateProvider'
+        enabled:
+          type: boolean
+          description: |
+            False means this pair contributes to no status, quorum, price or
+            peer median. Its observations are still collected and still listed.
+        reason:
+          type: string
+          maxLength: 200
+          description: |
+            `outlier` when the collector decided; free operator text when a
+            person did. Empty for a pair whose state has never been changed.
+        detail:
+          type: string
+          maxLength: 500
+          description: Human-readable account of a collector suspension; empty otherwise.
+        observed_price:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: The price this source reported when it was suspended. Null unless a collector suspension stands.
+        peer_median:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: The median its peers agreed on at that moment. Null unless a collector suspension stands.
+        deviation_bps:
+          type: [integer, 'null']
+          minimum: 0
+          description: Distance from that median in basis points. Null unless a collector suspension stands.
+        changed_at:
+          type: [string, 'null']
+          format: date-time
+          description: Database time of the last state change; null for a pair never changed.
+        changed_by:
+          type: string
+          maxLength: 128
+          description: |
+            `collector` for an automatic suspension, `operator:<api-key-id>` for
+            a person's decision. Empty for a pair never changed.
+
+    SetRateSourceStateRequest:
+      type: object
+      additionalProperties: false
+      required: [coin_code, provider, enabled, reason]
+      properties:
+        coin_code:
+          $ref: '#/components/schemas/RateCoinCode'
+        provider:
+          $ref: '#/components/schemas/RateProvider'
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Why the state is being changed. Required in both directions; stored as written.
+
+    ExactAmountString:
+      type: string
+      pattern: '^(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$'
+      description: |
+        Canonical non-negative plain decimal output with no exponent, sign,
+        leading zeroes, or insignificant trailing fractional zeroes. Thus an
+        accepted input `125.500000` is returned and idempotently stored as
+        `125.5`.
+      examples: ['0', '19', '0.000001', '125.5']
+
+    SignedExactAmountString:
+      type: string
+      pattern: '^(?:0|-?(?:(?:[1-9][0-9]*)(?:\.[0-9]*[1-9])?|0\.[0-9]*[1-9]))$'
+      description: |
+        Canonical signed plain decimal output. Zero has no sign; non-zero
+        values have no exponent, leading zeroes, or insignificant trailing
+        fractional zeroes. Balance deficits are represented exactly instead
+        of being clamped to zero.
+      examples: ['0', '19', '-2.5', '0.000001', '-0.000001']
+
+    PositiveExactAmountString:
+      type: string
+      pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
+      description: |
+        A decimal string greater than zero. Trailing zeroes are accepted, as in
+        `125.500000`, and dropped: the payout stores and returns `125.5`. JSON
+        numbers and exponent notation are refused.
+      examples: ['1', '0.000001', '125.500000']
+
+    ErrorCode:
+      type: string
+      enum:
+        - internal_error
+        - authentication_required
+        - invalid_request
+        - unsupported_media_type
+        - resource_not_found
+        - resource_conflict
+        - idempotency_key_required
+        - idempotency_key_conflict
+        - asset_unavailable
+        - invalid_amount_precision
+        - amount_below_dust_limit
+        - permission_denied
+        - rates_unavailable
+        - webhooks_unavailable
+      x-enum-descriptions:
+        internal_error: The install failed; retry later, and give the operator the `request_id`.
+        authentication_required: The key is missing or unknown; send a key the operator issued.
+        invalid_request: A field, query parameter or cursor is malformed or unknown; fix the request.
+        unsupported_media_type: The body was not sent as JSON; send it with `Content-Type` set to `application/json`.
+        resource_not_found: Nothing has this id; check it.
+        resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`, or a payout `external_id` used with another body.
+        idempotency_key_required: The call has no `Idempotency-Key`; send one.
+        idempotency_key_conflict: The key was used with another body of this call; use a new key.
+        asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
+        invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
+        amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2TR.
+        permission_denied: The key lacks the scope this call needs; ask the operator for one.
+        rates_unavailable: Stored rates could not be read; retry later.
+        webhooks_unavailable: The install has no webhook signing key; ask the operator to set one.
+
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          minLength: 1
+          description: For people. Branch on `code`, never on `message`.
+
+    TreasuryOverview:
+      type: object
+      additionalProperties: false
+      required: [networks]
+      properties:
+        networks:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryNetwork'
+
+    TreasuryNetwork:
+      type: object
+      additionalProperties: false
+      required: [network_id, name, namespace, assets]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        namespace:
+          type: string
+          description: The network's family, such as `eip155` or `tron`; empty before its runtime identity exists.
+        assets:
+          type: array
+          description: Every asset that is active, read or on the ledger, the native asset first.
+          items:
+            $ref: '#/components/schemas/TreasuryAsset'
+
+    TreasuryAsset:
+      type: object
+      additionalProperties: false
+      required:
+        - asset_id
+        - symbol
+        - decimals
+        - custody
+        - counted
+        - gap
+        - gap_state
+        - not_settled_reason
+        - ledger
+        - payable
+        - transfer_refusal
+        - funding
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+        symbol:
+          type: string
+        decimals:
+          type: [integer, 'null']
+          description: Null for an XRPL issued currency, which has no fixed scale.
+        custody:
+          oneOf:
+            - $ref: '#/components/schemas/TreasuryCustody'
+            - type: 'null'
+        counted:
+          oneOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+            - type: 'null'
+          description: What the ledger counts for the treasury at the reading's position; null until it is settled.
+        gap:
+          oneOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+            - type: 'null'
+          description: The treasury on chain minus `counted`; null until the position is settled.
+        gap_state:
+          type: string
+          enum: [not_read, not_settled, none, countable, negative]
+        not_settled_reason:
+          type: [string, 'null']
+          description: |
+            Why the position is not settled: `evaluating`, `awaiting_new_reading`,
+            `not_covered`, `reading_orphaned`, `payout_landed_after_failure`,
+            `sweep_in_reconciliation`, `account_frozen`, `movement_unconfirmed`,
+            `payout_unsettled`, `sweep_unlinked` or `movement_unposted`.
+        ledger:
+          $ref: '#/components/schemas/TreasuryLedger'
+        payable:
+          $ref: '#/components/schemas/ExactAmountString'
+        transfer_refusal:
+          oneOf:
+            - $ref: '#/components/schemas/TreasuryTransferRefusal'
+            - type: 'null'
+          description: |
+            Why `payable` reads `0`, and since when; null while nothing refuses
+            the asset. `token_refuses_the_treasury`: the token refuses the
+            treasury's own transfer, as under its issuer's freeze of the treasury
+            or a pause of the token, so its sweeps wait and its payouts fail; it
+            lifts by itself once the token accepts that transfer again.
+            `node_refuses_the_transfer`: the network's node refused the asset's
+            last payout in a dry run; it lifts once a payout's dry run passes.
+        funding:
+          $ref: '#/components/schemas/TreasuryFunding'
+
+    TreasuryTransferRefusal:
+      type: object
+      additionalProperties: false
+      required: [code, since]
+      properties:
+        code:
+          type: string
+          enum: [token_refuses_the_treasury, node_refuses_the_transfer]
+        since:
+          type: string
+          format: date-time
+
+    TreasuryCustody:
+      type: object
+      additionalProperties: false
+      required: [amount, treasury, deposits, staked, deposits_complete, position, block_hash, read_at, source]
+      properties:
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+          description: '`treasury` plus `deposits`: what is on chain at the install''s addresses.'
+        treasury:
+          $ref: '#/components/schemas/ExactAmountString'
+        deposits:
+          allOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+          description: The install's other addresses, by their recorded movements at `position`.
+        staked:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: |
+            What the treasury holds staked at `position`, such as TRX frozen or
+            still unfreezing. Shown apart: never in `amount` or the gap. Null
+            when the reading has none.
+        deposits_complete:
+          type: boolean
+          description: False while a customer address's history is still being read.
+        position:
+          type: integer
+          minimum: 0
+        block_hash:
+          type: [string, 'null']
+        read_at:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum: [node, recorded]
+
+    TreasuryLedger:
+      type: object
+      additionalProperties: false
+      required: [confirmed, held, available]
+      properties:
+        confirmed:
+          $ref: '#/components/schemas/SignedExactAmountString'
+        held:
+          $ref: '#/components/schemas/ExactAmountString'
+        available:
+          $ref: '#/components/schemas/ExactAmountString'
+
+    TreasuryFunding:
+      type: object
+      additionalProperties: false
+      required: [counted, reason, counted_since, last_count]
+      properties:
+        counted:
+          type: boolean
+          description: True while the ledger counts the treasury's outside movements by itself.
+        reason:
+          type: [string, 'null']
+          description: Why not, such as `needs_count`, `history_incomplete` or `family_off`.
+        counted_since:
+          type: [string, 'null']
+          format: date-time
+        last_count:
+          oneOf:
+            - $ref: '#/components/schemas/TreasuryLastCount'
+            - type: 'null'
+
+    TreasuryLastCount:
+      type: object
+      additionalProperties: false
+      required: [position, at, by, amount]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+        at:
+          type: string
+          format: date-time
+        by:
+          type: string
+        amount:
+          $ref: '#/components/schemas/ExactAmountString'
+
+    CountTreasuryRequest:
+      type: object
+      additionalProperties: false
+      required: [network_id, chain_asset_id, position, expected_gap, reason, console_audit_event_id]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        chain_asset_id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 0
+          description: The reading's position, as the overview showed it.
+        expected_gap:
+          anyOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+            - type: string
+              const: '0'
+          description: |
+            The gap the overview showed; a different gap refuses the Count. `0`
+            starts counting an asset with no gap that waits for its first Count.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    TreasuryCount:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - chain_asset_id
+        - position
+        - block_hash
+        - treasury_custody
+        - counted
+        - gap
+        - posting_id
+        - audit_event_id
+        - console_audit_event_id
+        - reason
+        - created_by
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        chain_asset_id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 0
+        block_hash:
+          type: [string, 'null']
+        treasury_custody:
+          $ref: '#/components/schemas/ExactAmountString'
+        counted:
+          $ref: '#/components/schemas/SignedExactAmountString'
+        gap:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What the adjustment credited; `0` for a Count that started counting.
+        posting_id:
+          type: [string, 'null']
+          format: uuid
+          description: The adjustment that credited `gap`; null when `gap` is `0`.
+        audit_event_id:
+          type: [string, 'null']
+          format: uuid
+          description: The Count's own audit event; null when `gap` is `0`.
+        console_audit_event_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        created_by:
+          type: string
+          description: The person the console's audit event names.
+        created_at:
+          type: string
+          format: date-time
+
+    TreasuryCountConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [not_settled, reading_moved, count_stale, nothing_to_count, negative_gap]
+            message:
+              type: string
+              minLength: 1
+            rule:
+              type: string
+              description: For `not_settled`, the rule the position fails, as in `not_settled_reason`.
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    FailConsumedNoncePayoutRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, consumer_is_not_this_payout, console_audit_event_id]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        consumer_is_not_this_payout:
+          type: boolean
+          const: true
+          description: A person checked that the transaction that took the nonce is not this payout.
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    FailedConsumedNoncePayout:
+      type: object
+      additionalProperties: false
+      required:
+        - withdrawal_id
+        - network_id
+        - status
+        - failure_code
+        - tx_hash
+        - nonce
+        - proof_block_position
+        - proof_block_hash
+        - account_nonce
+        - released_holds
+        - audit_event_id
+        - console_audit_event_id
+        - failed_by
+      properties:
+        withdrawal_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: failed
+        failure_code:
+          type: string
+          const: nonce_consumed_elsewhere
+        tx_hash:
+          type: string
+          description: The payout's own transaction, which never reached the chain.
+        nonce:
+          type: string
+          description: The payout's nonce.
+        proof_block_position:
+          type: integer
+          minimum: 0
+          description: The confirmed block the treasury's nonce was read at.
+        proof_block_hash:
+          type: string
+        account_nonce:
+          type: string
+          description: The treasury's nonce at that block, past the payout's.
+        released_holds:
+          type: integer
+          description: The holds given back, the amount's and the fee's.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        failed_by:
+          type: string
+          description: The person the console's audit event names.
+
+    ConsumedNoncePayoutConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [nonce_not_proven_consumed, payout_not_awaiting_its_nonce, reconciliation_in_flight]
+            message:
+              type: string
+              minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    FailPayoutRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, console_audit_event_id]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    FailedPayout:
+      type: object
+      additionalProperties: false
+      required:
+        - withdrawal_id
+        - network_id
+        - status
+        - failure_code
+        - set_aside
+        - queued_since
+        - released_holds
+        - audit_event_id
+        - console_audit_event_id
+        - failed_by
+      properties:
+        withdrawal_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: failed
+        failure_code:
+          type: string
+          const: failed_by_operator
+        set_aside:
+          type: boolean
+          description: Its lane had set it aside; otherwise it was requested more than an hour ago.
+        queued_since:
+          type: string
+          format: date-time
+          description: When the payout was requested.
+        released_holds:
+          type: integer
+          minimum: 0
+          description: The holds given back. A payout that never signed holds none.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        failed_by:
+          type: string
+          description: The person the console's audit event names.
+
+    FailPayoutConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [payout_not_queued, payout_still_in_its_lane, signed_send_may_land, recovery_not_settled,
+                     transfer_pays_this_payout]
+            message:
+              type: string
+              minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    CreditDepositGapRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_delta, reason, console_audit_event_id]
+      properties:
+        expected_delta:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The gap's delta as the console showed it; a different delta refuses the credit.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tx_hash:
+          type: string
+          pattern: '^(0x)?[0-9A-Za-z]{32,128}$'
+          description: The transaction the deposit came in, when the operator found it. Evidence only.
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    DepositGapCredit:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - deposit_wallet_id
+        - chain_asset_id
+        - position
+        - block_hash
+        - chain_balance
+        - ledger_balance
+        - delta
+        - posting_id
+        - audit_event_id
+        - console_audit_event_id
+        - credited_by
+        - reason
+        - tx_hash
+        - credited_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The gap, and the `credit_id` of its `wallet.deposit_credited` event.
+        network_id:
+          type: string
+          format: uuid
+        deposit_wallet_id:
+          type: string
+          format: uuid
+          description: The customer address credited, as getWallet reads it.
+        chain_asset_id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 0
+          description: The block position the address was read at.
+        block_hash:
+          type: [string, 'null']
+        chain_balance:
+          $ref: '#/components/schemas/ExactAmountString'
+        ledger_balance:
+          $ref: '#/components/schemas/SignedExactAmountString'
+        delta:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What the adjustment credited, the chain's balance less the ledger's.
+        posting_id:
+          type: string
+          format: uuid
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        credited_by:
+          type: string
+          description: The person the console's audit event names.
+        reason:
+          type: string
+        tx_hash:
+          type: [string, 'null']
+        credited_at:
+          type: string
+          format: date-time
+
+    DepositGapConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [gap_not_open, gap_changed, ledger_above_chain, unnamed_spend_at_address, reading_orphaned, account_frozen]
+            message:
+              type: string
+              minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    PaymentArrivalsReview:
+      type: object
+      additionalProperties: false
+      required: [arrivals]
+      properties:
+        arrivals:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentArrivals'
+
+    PaymentArrivals:
+      type: object
+      additionalProperties: false
+      required:
+        - transaction_id
+        - network_id
+        - tx_hash
+        - chain_asset_id
+        - symbol
+        - incidents
+        - amount
+        - review
+        - shared
+        - shared_amount
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        tx_hash:
+          type: string
+        chain_asset_id:
+          type: string
+          format: uuid
+        symbol:
+          type: string
+        incidents:
+          type: integer
+          minimum: 1
+          description: The open incidents holding an undecided arrival of the payment in the asset.
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What is undecided at those addresses, any payment's.
+        review:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+          description: A digest of exactly the arrivals undecided there; a decision must still find them.
+        shared:
+          type: integer
+          minimum: 0
+          description: The incidents that also hold another payment's undecided arrivals.
+        shared_amount:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What those other payments left there, decided with this one.
+
+    ResolvePaymentArrivalsRequest:
+      type: object
+      additionalProperties: false
+      required: [chain_asset_id, decision, incidents, amount, review, reason, console_audit_event_id]
+      properties:
+        chain_asset_id:
+          type: string
+          format: uuid
+        decision:
+          type: string
+          enum: [accept, dismiss]
+        incidents:
+          type: integer
+          minimum: 1
+          description: The asset's incidents as the review showed them.
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The asset's amount as the review showed it.
+        review:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    ResolvedPaymentArrivals:
+      type: object
+      additionalProperties: false
+      required:
+        - transaction_id
+        - network_id
+        - chain_asset_id
+        - status
+        - incidents
+        - amount
+        - decided_by
+        - reason
+        - audit_event_id
+        - console_audit_event_id
+        - transactions
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        chain_asset_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [accepted, dismissed]
+        incidents:
+          type: integer
+          minimum: 1
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What the decisions credited or covered, together.
+        decided_by:
+          type: string
+          description: The person the console's audit event names.
+        reason:
+          type: string
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        transactions:
+          type: integer
+          minimum: 0
+          description: The transactions whose effects now name a customer's wallet; 0 for a dismissal.
+
+    PaymentArrivalsConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - arrival_not_open
+                - asset_not_depositable
+                - arrival_changed
+                - arrival_not_in_custody
+                - arrival_history_incomplete
+                - arrivals_exceed_lock_table
+                - arrivals_exceed_console
+            message:
+              type: string
+              minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    PlainError:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: string
+          minLength: 1
+          description: For people; it names no code to branch on.
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+          description: The same ID as the `X-Request-ID` response header.
+
+    SweepRefusal:
+      type: object
+      additionalProperties: false
+      required: [reason, message, request_id]
+      properties:
+        reason:
+          type: string
+          enum:
+            - lane_disabled
+            - no_sweepable_assets
+            - no_deposit_wallets
+            - history_incomplete
+            - policy_not_ready
+            - asset_not_active
+            - native_policy_required
+            - token_policies_remain
+            - no_sweep_policy
+        message:
+          type: string
+          minLength: 1
+          description: For people. Branch on `reason`, never on `message`.
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    OpenSweepSessionsRequest:
+      type: object
+      additionalProperties: false
+      required: [network_id]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+
+    SweepSessions:
+      type: object
+      additionalProperties: false
+      required: [network_id, sessions]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepSession'
+
+    SweepSession:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - chain_asset_id
+        - asset_key
+        - standard
+        - state
+        - failure_code
+        - created_by
+        - opened_at
+        - completed_at
+        - items_total
+        - items_queued
+        - items_reserved
+        - items_settled
+        - items_skipped
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        chain_asset_id:
+          type: string
+          format: uuid
+        asset_key:
+          type: string
+        standard:
+          type: string
+        state:
+          type: string
+          description: |
+            A sweep session is `queued`, `planning`, `planned`, `failed` or
+            `cancelled`; a Bitcoin consolidation run is `queued`, `signing`,
+            `broadcast`, `confirmed` or `failed`.
+        failure_code:
+          type: [string, 'null']
+        created_by:
+          type: string
+        opened_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+        items_total:
+          type: integer
+          minimum: 0
+        items_queued:
+          type: integer
+          minimum: 0
+        items_reserved:
+          type: integer
+          minimum: 0
+        items_settled:
+          type: integer
+          minimum: 0
+        items_skipped:
+          type: integer
+          minimum: 0
+
+    SweepAssets:
+      type: object
+      additionalProperties: false
+      required: [network_id, lane_enabled, auto_sweep, opens_now, last_sweep_at, assets]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        lane_enabled:
+          type: boolean
+          description: A sweep lane runs for this network in this process.
+        auto_sweep:
+          type: boolean
+          description: The network's Auto sweep switch.
+        opens_now:
+          type: boolean
+          description: Sweep now can open a session here.
+        last_sweep_at:
+          type: [string, 'null']
+          format: date-time
+          description: When a sweep last settled on this network.
+        assets:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepAsset'
+
+    SweepAsset:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - asset_key
+        - standard
+        - symbol
+        - name
+        - state
+        - sweep_enabled
+        - minimum_sweep_amount
+        - retain_amount
+        - source
+        - declined
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The asset's `id`.
+        asset_key:
+          type: string
+        standard:
+          type: string
+        symbol:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+          description: The asset's state on the network.
+        sweep_enabled:
+          type: boolean
+        minimum_sweep_amount:
+          type: [string, 'null']
+          description: The least balance an address must hold to be swept, in asset units; null with no policy.
+        retain_amount:
+          type: [string, 'null']
+          description: What a sweep leaves at the address, in asset units; null with no policy.
+        source:
+          type: [string, 'null']
+          enum: [set, default, null]
+          description: '`set` by a person, `default` by the network; null with no minimum.'
+        declined:
+          type: boolean
+          description: A person stopped its sweeping, so the network's default leaves it alone.
+        updated_at:
+          type: string
+          format: date-time
+
+    SetSweepPolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [sweep_enabled, reason]
+      properties:
+        sweep_enabled:
+          type: boolean
+          description: '`true` sets or changes the policy; `false` removes it.'
+        minimum_sweep_amount:
+          type: string
+          description: Required with `sweep_enabled` `true`, refused with `false`; in asset units.
+        retain_amount:
+          type: string
+          description: Refused with `sweep_enabled` `false`; in asset units. Default `0`.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Why; stored with the audit event.
+
+    SweepPolicy:
+      type: object
+      additionalProperties: false
+      required: [chain_asset_id, sweep_enabled, minimum_sweep_amount, retain_amount, audit_event_id]
+      properties:
+        chain_asset_id:
+          type: string
+          format: uuid
+        sweep_enabled:
+          type: boolean
+        minimum_sweep_amount:
+          type: [string, 'null']
+          description: Null once the policy is removed.
+        retain_amount:
+          type: [string, 'null']
+          description: Null once the policy is removed.
+        audit_event_id:
+          type: string
+          format: uuid
+
+    SetAutoSweepRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled, reason]
+      properties:
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Why; stored with the audit event.
+
+    AutoSweep:
+      type: object
+      additionalProperties: false
+      required: [network_id, auto_sweep, needs_minimum, audit_event_id]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        auto_sweep:
+          type: boolean
+        needs_minimum:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: The active assets that sweep nothing until a person sets their minimum.
+        audit_event_id:
+          type: string
+          format: uuid
+
+    SweepCases:
+      type: object
+      additionalProperties: false
+      required: [cases, total]
+      properties:
+        cases:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepCase'
+        total:
+          type: integer
+          minimum: 0
+          description: Every open case, also those past the first 100.
+
+    SweepCase:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - chain_name
+        - network
+        - leg_id
+        - leg_kind
+        - symbol
+        - reason
+        - last_code
+        - attention_requested_at
+        - age_seconds
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        chain_name:
+          type: string
+        network:
+          type: [string, 'null']
+        leg_id:
+          type: string
+          format: uuid
+        leg_kind:
+          type: string
+        symbol:
+          type: string
+        reason:
+          type: string
+          description: Why the case waits for a person.
+        last_code:
+          type: [string, 'null']
+          description: The last error the lane recorded, as a code.
+        attention_requested_at:
+          type: string
+          format: date-time
+        age_seconds:
+          type: integer
+          minimum: 0
+          description: How long it has waited, by the database's clock.
+
+    KnownEVMChains:
+      type: object
+      additionalProperties: false
+      required: [chains]
+      properties:
+        chains:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/KnownEVMChain'
+
+    KnownEVMChain:
+      type: object
+      additionalProperties: false
+      required: [name, chain, chain_id, native_currency, slip44, rpcs, explorers]
+      properties:
+        name:
+          type: string
+        chain:
+          type: string
+        chain_id:
+          type: integer
+        native_currency:
+          type: object
+          additionalProperties: false
+          required: [name, symbol, decimals]
+          properties:
+            name:
+              type: string
+            symbol:
+              type: string
+            decimals:
+              type: integer
+        slip44:
+          type: integer
+          minimum: 0
+        rpcs:
+          type: [array, 'null']
+          items:
+            type: object
+            additionalProperties: false
+            required: [url, variables]
+            properties:
+              url:
+                type: string
+              variables:
+                type: [array, 'null']
+                items:
+                  type: string
+                description: The `${NAME}` placeholders in `url`.
+        explorers:
+          type: [array, 'null']
+          items:
+            type: string
+
+    AddEVMNetworkRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - symbol
+        - chain_id
+        - native_name
+        - native_symbol
+        - native_decimals
+        - slip44
+        - signer_profile
+        - node_profile
+        - indexer_profile
+      properties:
+        name:
+          type: string
+          minLength: 1
+        symbol:
+          type: string
+          minLength: 1
+        chain_id:
+          type: integer
+          minimum: 1
+          description: Not a built-in Ethereum or BSC chain id.
+        explorer_url:
+          type: string
+          description: |
+            Empty, or a credential-free `https` URL; one without `{{tx_id}}`
+            gets `/tx/{{tx_id}}` appended.
+        native_name:
+          type: string
+          minLength: 1
+        native_symbol:
+          type: string
+          minLength: 1
+        native_decimals:
+          type: integer
+          const: 18
+        slip44:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+          description: The coin type the network's keys derive under.
+        signer_profile:
+          type: string
+          description: A signer profile the install's settings name.
+        node_profile:
+          type: string
+          description: A node profile the install's settings name; it must report `chain_id`.
+        indexer_profile:
+          type: string
+          description: An indexer profile the install's settings name.
+
+    StagedEVMNetwork:
+      type: object
+      additionalProperties: false
+      required: [id, status, config_digest]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The network's `id`.
+        status:
+          type: string
+          const: pending_restart
+        config_digest:
+          type: string
+          description: The SHA-256 of the network's staged settings, in hex.
+
+    SetConfirmationPolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [required_confirmation_count, change_reason]
+      properties:
+        required_confirmation_count:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        change_reason:
+          type: string
+          minLength: 1
+          description: Why; stored with the policy and its audit event.
+
+    ConfirmationPolicyChange:
+      type: object
+      additionalProperties: false
+      required:
+        - blockchain_id
+        - policy_id
+        - version
+        - previous_version
+        - mode
+        - required_confirmation_count
+        - previous_required_confirmation_count
+        - activated_at
+      properties:
+        blockchain_id:
+          type: string
+          format: uuid
+        policy_id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        previous_version:
+          type: integer
+          minimum: 1
+        mode:
+          type: string
+          const: count
+        required_confirmation_count:
+          type: integer
+          minimum: 1
+        previous_required_confirmation_count:
+          type: integer
+          minimum: 1
+        activated_at:
+          type: string
+          format: date-time
+          description: Database time; transactions seen from then on need the new count.
+
+    TokenRefusal:
+      type: object
+      additionalProperties: false
+      required: [reason, message, request_id]
+      properties:
+        reason:
+          type: string
+          enum:
+            - no_describer
+            - not_a_token
+            - unsupported_standard
+            - decimals_mismatch
+            - scanner_busy
+            - checkpoint_halted
+            - allowlist_raced
+            - already_active
+            - asset_not_pending
+            - checkpoint_unusable
+        message:
+          type: string
+          minLength: 1
+          description: For people. Branch on `reason`, never on `message`.
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    TokenDescription:
+      type: object
+      additionalProperties: false
+      required: [blockchain_id, standard, contract, name, symbol, decimals, chain_asset_id, already_admitted, state]
+      properties:
+        blockchain_id:
+          type: string
+          format: uuid
+        standard:
+          type: string
+        contract:
+          type: string
+          description: The contract as the network writes it.
+        name:
+          type: string
+        symbol:
+          type: string
+        decimals:
+          type: integer
+          minimum: 0
+        chain_asset_id:
+          type: string
+          format: uuid
+          description: The asset `id` the token is or would be listed under.
+        already_admitted:
+          type: boolean
+        state:
+          type: [string, 'null']
+          description: The listed asset's state; null when the token is not listed.
+
+    AdmitTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [contract, coin, decimals, reason]
+      properties:
+        contract:
+          type: string
+          minLength: 1
+        coin:
+          type: string
+          minLength: 1
+          description: The `code` of the coin the token is.
+        decimals:
+          type: integer
+          minimum: 0
+          description: The decimals the person expects; the chain's must match.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Why; stored with the audit event.
+
+    TokenAdmission:
+      type: object
+      additionalProperties: false
+      required: [chain_asset_id, revision, asset_count, already_admitted, status, message]
+      properties:
+        chain_asset_id:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          description: The network's token list revision that holds the token.
+        asset_count:
+          type: integer
+          minimum: 0
+          description: How many assets that revision lists.
+        already_admitted:
+          type: boolean
+        status:
+          type: string
+          enum: [adopted, pending_restart, admitted]
+        message:
+          type: string
+          description: What happened and what to do next, for people.
+
+    EnableTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [verified_by, reason]
+      properties:
+        deposit:
+          type: boolean
+          description: Turn on deposits. At least one of `deposit` and `withdraw` must be `true`.
+        withdraw:
+          type: boolean
+          description: Turn on payouts.
+        verified_by:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Where a person checked the contract, such as the issuer's page.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Why; stored with the audit event.
+
+    TokenEnabled:
+      type: object
+      additionalProperties: false
+      required: [chain_asset_id, verified_position, verified_block_hash, audit_event_id]
+      properties:
+        chain_asset_id:
+          type: string
+          format: uuid
+        verified_position:
+          type: integer
+          minimum: 0
+          description: The block the check was recorded at.
+        verified_block_hash:
+          type: string
+        audit_event_id:
+          type: string
+          format: uuid
+
+    CoinList:
+      type: object
+      additionalProperties: false
+      required: [coins]
+      properties:
+        coins:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/Coin'
+          description: Null when there is none.
+
+    Coin:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, symbol, logoUrl, isActive]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        symbol:
+          type: string
+        logoUrl:
+          type: string
+        isActive:
+          type: boolean
+
+    CreateCoinRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name, symbol]
+      properties:
+        code:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
+          description: Lower-cased and trimmed before it is checked.
+        name:
+          type: string
+          minLength: 1
+        symbol:
+          type: string
+          minLength: 1
+          maxLength: 100
+        logo_url:
+          type: string
+          description: Empty, or `/static/<name>.svg` or `.png`.
+        is_active:
+          type: boolean
+        rate_sources:
+          type: object
+          additionalProperties:
+            type: string
+          description: Each rate provider's instrument for the coin, by provider, such as `XXBTZUSD` for `kraken`.
+
+    CoinTokenList:
+      type: object
+      additionalProperties: false
+      required: [tokens]
+      properties:
+        tokens:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/CoinToken'
+          description: Null when there is none.
+
+    CoinToken:
+      type: object
+      additionalProperties: false
+      required: [id, coinId, type, name, symbol, blockchainId, logoUrl, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        coinId:
+          type: string
+          format: uuid
+        contractAddress:
+          type: string
+          description: Absent for a network's native coin.
+        type:
+          type: string
+          description: The token's standard as the tokens table records it, such as `ERC-20` or `NATIVE`.
+        name:
+          type: string
+        symbol:
+          type: string
+        blockchainId:
+          type: string
+          format: uuid
+        logoUrl:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    BitcoinFlow:
+      type: object
+      additionalProperties: false
+      required: [supported, status, tx_hash, blockchain_id, source, observed_at, inputs, outputs]
+      properties:
+        supported:
+          type: boolean
+          description: Whether the transaction is on a Bitcoin network.
+        status:
+          type: string
+          enum: [available, unavailable]
+        reason:
+          type: string
+          description: Why the inputs and outputs are unavailable, in words.
+        tx_hash:
+          type: string
+        blockchain_id:
+          type: string
+          format: uuid
+        source:
+          type: string
+          const: bitcoin-core
+        observed_at:
+          type: string
+          format: date-time
+        inputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/BitcoinFlowInput'
+        outputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/BitcoinFlowOutput'
+
+    BitcoinFlowInput:
+      type: object
+      additionalProperties: false
+      required: [index, value_sats]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        txid:
+          type: string
+          description: The transaction whose output this input spends; absent for a coinbase.
+        vout:
+          type: integer
+          minimum: 0
+        address:
+          type: string
+        value_sats:
+          type: [string, 'null']
+          description: The spent output's value in satoshis; null when the node did not give it.
+        coinbase:
+          type: boolean
+        script_type:
+          type: string
+        script_hex:
+          type: string
+
+    BitcoinFlowOutput:
+      type: object
+      additionalProperties: false
+      required: [index, value_sats]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        address:
+          type: string
+        value_sats:
+          type: string
+          description: In satoshis.
+        script_type:
+          type: string
+        script_hex:
+          type: string
+
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+          description: The same ID as the `X-Request-ID` response header.
+      examples:
+        - error:
+            code: invalid_request
+            message: 'invalid request field: amount'
+          request_id: 9481da45-9ae5-4fce-a252-0190235a8f45

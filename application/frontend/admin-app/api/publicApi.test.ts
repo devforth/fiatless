@@ -9,13 +9,23 @@ import { toDepositGapCreditRequest } from "../custom/depositGapCredit.js";
 import { toFailPayoutRequest } from "../custom/failPayout.js";
 import { toPaymentArrivalsRequest } from "../custom/paymentArrivals.js";
 
-// The adapter's contract: every field it reads of an answer, and every field it sends, is in the published spec.
-const SPEC_FILE = new URL("../../../backend/api/fiatless-v1.yaml", import.meta.url);
+// The adapter's contract: every field it reads of an answer, and every field it sends, is in the published specs.
+const SPEC_FILES = ["fiatless-v1.yaml", "fiatless-operator.yaml"].map((name) => new URL(`../../../backend/api/${name}`, import.meta.url));
 
 type Schema = Record<string, any>;
 type Spec = Schema;
 
-const loadSpec = (): Spec => parse(readFileSync(SPEC_FILE, "utf8"));
+const loadSpecs = (): Spec[] => SPEC_FILES.map((file) => parse(readFileSync(file, "utf8")));
+
+// The merchant and the operator spec as one; the backend's parity test keeps the components they share identical.
+function loadSpec(): Spec {
+  const [merchant, operator] = loadSpecs();
+  const components: Schema = {};
+  for (const kind of new Set([...Object.keys(merchant.components), ...Object.keys(operator.components)])) {
+    components[kind] = { ...merchant.components[kind], ...operator.components[kind] };
+  }
+  return { ...merchant, paths: { ...merchant.paths, ...operator.paths }, components };
+}
 
 function resolved(spec: Spec, schema: Schema | undefined): Schema {
   let current = schema ?? {};
@@ -156,7 +166,7 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   }, AUDIT),
 };
 
-test("every field the adapter reads or sends is in fiatless-v1.yaml", () => {
+test("every field the adapter reads or sends is in fiatless-v1.yaml or fiatless-operator.yaml", () => {
   assert.deepEqual(contractProblems(loadSpec()), []);
 });
 
@@ -206,8 +216,16 @@ const HOLE = String.raw`(?:\$\{[^}]+\}|[^/?$]+)`;
 const pathPattern = (path: string) =>
   new RegExp("^" + path.split(/\{[^}]+\}/).map((part) => part.replace(/[.*+?^$()|[\]\\]/g, "\\$&")).join(HOLE) + "(?:\\?|$)");
 
+// The adapter owns every merchant operation and each operator operation it lists; the operator's other doors the
+// console still proxies itself.
+function adapterPaths(): string[] {
+  const [merchant, operator] = loadSpecs();
+  const listed = new Set<string>(Object.values(OPERATIONS).map(({ path }) => path));
+  return [...Object.keys(merchant.paths), ...Object.keys(operator.paths).filter((path) => listed.has(path))];
+}
+
 test("only the adapter calls an operation of the published API", () => {
-  const published = Object.keys(loadSpec().paths).map(pathPattern);
+  const published = adapterPaths().map(pathPattern);
   const calls: string[] = [];
   const outside: string[] = [];
   for (const { path, text } of consoleSources()) {
@@ -216,7 +234,7 @@ test("only the adapter calls an operation of the published API", () => {
       if (path !== ADAPTER && published.some((pattern) => pattern.test(called))) outside.push(`${path}: ${called}`);
     }
   }
-  // Anti-vacuity: the sweep and listing doors outside the spec are found too, and stay where they are.
+  // Anti-vacuity: the sweep and listing doors the adapter does not list are found too, and stay where they are.
   assert.ok(calls.some((call) => call.startsWith("api/sweeps.ts: /sweeps/")), `the scan found ${calls.length} calls`);
   assert.ok(published.some((pattern) => pattern.test("/admin/withdrawals/${id}/fail")), "the pattern misses a hole");
   assert.ok(!published.some((pattern) => pattern.test("/transactions/${id}/bitcoin-flow")), "the pattern runs past a segment");

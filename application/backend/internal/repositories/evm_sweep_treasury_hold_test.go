@@ -129,7 +129,7 @@ func (f *drainFixture) tokenOverview(t *testing.T, payouts *evmoutbound.Worker) 
 
 func requireTreasurySpec(t *testing.T, networks []treasurycustody.NetworkOverview) {
 	t.Helper()
-	doc, err := testutil.LoadOpenAPIDocument("api/fiatless-v1.yaml")
+	doc, err := testutil.LoadOpenAPIDocument("api/fiatless-operator.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

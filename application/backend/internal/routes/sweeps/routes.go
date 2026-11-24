@@ -63,7 +63,7 @@ type AttentionCase struct {
 	Total       int64     `gorm:"column:total" json:"-"`
 }
 
-type casesResponse struct {
+type CasesResponse struct {
 	Cases []AttentionCase `json:"cases"`
 	Total int64           `json:"total"`
 }
@@ -99,7 +99,7 @@ func (h *Handler) ListCases(w http.ResponseWriter, r *http.Request) error {
 	if len(cases) > 0 {
 		total = cases[0].Total
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, casesResponse{Cases: cases, Total: total})
+	return utils.RespondWithJSON(w, http.StatusOK, CasesResponse{Cases: cases, Total: total})
 }
 
 type Session struct {
@@ -120,7 +120,7 @@ type Session struct {
 	ItemsSkipped  int64      `gorm:"column:items_skipped" json:"items_skipped"`
 }
 
-type sessionsResponse struct {
+type SessionsResponse struct {
 	NetworkID uuid.UUID `json:"network_id"`
 	Sessions  []Session `json:"sessions"`
 }
@@ -142,7 +142,7 @@ type Asset struct {
 	UpdatedAt time.Time `gorm:"column:updated_at" json:"updated_at"`
 }
 
-type assetsResponse struct {
+type AssetsResponse struct {
 	NetworkID   uuid.UUID  `json:"network_id"`
 	LaneEnabled bool       `json:"lane_enabled"`
 	AutoSweep   bool       `json:"auto_sweep"`
@@ -151,18 +151,18 @@ type assetsResponse struct {
 	Assets      []Asset    `json:"assets"`
 }
 
-type openSessionRequest struct {
+type OpenSessionRequest struct {
 	NetworkID uuid.UUID `json:"network_id"`
 }
 
-type setAssetPolicyRequest struct {
+type SetAssetPolicyRequest struct {
 	SweepEnabled       *bool  `json:"sweep_enabled"`
 	MinimumSweepAmount string `json:"minimum_sweep_amount"`
 	RetainAmount       string `json:"retain_amount"`
 	Reason             string `json:"reason"`
 }
 
-type assetPolicyResponse struct {
+type AssetPolicyResponse struct {
 	ChainAssetID       uuid.UUID `json:"chain_asset_id"`
 	SweepEnabled       bool      `json:"sweep_enabled"`
 	MinimumSweepAmount *string   `json:"minimum_sweep_amount"`
@@ -182,12 +182,12 @@ const (
 	reasonNoSweepPolicy     = "no_sweep_policy"
 )
 
-type setNetworkSwitchRequest struct {
+type SetNetworkSwitchRequest struct {
 	Enabled *bool  `json:"enabled"`
 	Reason  string `json:"reason"`
 }
 
-type networkSwitchResponse struct {
+type NetworkSwitchResponse struct {
 	NetworkID    uuid.UUID   `json:"network_id"`
 	AutoSweep    bool        `json:"auto_sweep"`
 	NeedsMinimum []uuid.UUID `json:"needs_minimum"`
@@ -195,7 +195,7 @@ type networkSwitchResponse struct {
 }
 
 func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
-	var payload *openSessionRequest
+	var payload *OpenSessionRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
@@ -219,7 +219,7 @@ func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if len(open) > 0 {
-		return utils.RespondWithJSON(w, http.StatusOK, sessionsResponse{
+		return utils.RespondWithJSON(w, http.StatusOK, SessionsResponse{
 			NetworkID: payload.NetworkID, Sessions: open,
 		})
 	}
@@ -242,7 +242,7 @@ func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, sessionsResponse{
+	return utils.RespondWithJSON(w, http.StatusOK, SessionsResponse{
 		NetworkID: networkID, Sessions: sessions,
 	})
 }
@@ -306,7 +306,7 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 		return apperr.E(apperr.Internal, "could not read the network's sweeping", err)
 	}
 	_, laneEnabled := h.openers[networkID]
-	return utils.RespondWithJSON(w, http.StatusOK, assetsResponse{
+	return utils.RespondWithJSON(w, http.StatusOK, AssetsResponse{
 		NetworkID: networkID, LaneEnabled: laneEnabled, AutoSweep: state.AutoSweep, OpensNow: laneEnabled,
 		LastSweepAt: state.LastSweepAt, Assets: assets,
 	})
@@ -318,7 +318,7 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 	if err != nil || networkID == uuid.Nil {
 		return apperr.E(apperr.Invalid, "invalid network id", err)
 	}
-	var payload *setNetworkSwitchRequest
+	var payload *SetNetworkSwitchRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
@@ -348,7 +348,7 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 	if needs == nil {
 		needs = []uuid.UUID{}
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, networkSwitchResponse{
+	return utils.RespondWithJSON(w, http.StatusOK, NetworkSwitchResponse{
 		NetworkID: networkID, AutoSweep: switched.Enabled, NeedsMinimum: needs,
 		AuditEventID: switched.AuditEventID,
 	})
@@ -360,7 +360,7 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apperr.E(apperr.Invalid, "invalid chain asset id", err)
 	}
-	var payload *setAssetPolicyRequest
+	var payload *SetAssetPolicyRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
@@ -402,7 +402,7 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 		case err != nil:
 			return apperr.E(apperr.Internal, "could not remove the sweep policy", err)
 		}
-		return utils.RespondWithJSON(w, http.StatusOK, assetPolicyResponse{
+		return utils.RespondWithJSON(w, http.StatusOK, AssetPolicyResponse{
 			ChainAssetID: chainAssetID, AuditEventID: auditID,
 		})
 	}
@@ -423,7 +423,7 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return apperr.E(apperr.Internal, "could not set the sweep policy", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, assetPolicyResponse{
+	return utils.RespondWithJSON(w, http.StatusOK, AssetPolicyResponse{
 		ChainAssetID: chainAssetID, SweepEnabled: true,
 		MinimumSweepAmount: &policy.MinimumSweepAmount, RetainAmount: &policy.RetainAmount,
 		AuditEventID: policy.AuditEventID,

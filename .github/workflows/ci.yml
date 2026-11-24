@@ -363,6 +363,12 @@ jobs:
           REDOCLY_TELEMETRY: "off"
         run: npm exec --no -- redocly lint ../../backend/api/fiatless-v1.yaml --extends=minimal
 
+      - name: Validate the operator contract
+        env:
+          REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
+          REDOCLY_TELEMETRY: "off"
+        run: npm exec --no -- redocly lint ../../backend/api/fiatless-operator.yaml --extends=minimal
+
       - name: Validate the webhook catalog
         env:
           REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"

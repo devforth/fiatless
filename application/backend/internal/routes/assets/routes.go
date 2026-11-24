@@ -74,7 +74,7 @@ const (
 	statusAdmitted       = "admitted"
 )
 
-type describeResponse struct {
+type DescribeResponse struct {
 	BlockchainID    uuid.UUID `json:"blockchain_id"`
 	Standard        string    `json:"standard"`
 	Contract        string    `json:"contract"`
@@ -86,14 +86,14 @@ type describeResponse struct {
 	State           *string   `json:"state"`
 }
 
-type admitRequest struct {
+type AdmitRequest struct {
 	Contract string `json:"contract"`
 	Coin     string `json:"coin"`
 	Decimals *int   `json:"decimals"`
 	Reason   string `json:"reason"`
 }
 
-type admitResponse struct {
+type AdmitResponse struct {
 	ChainAssetID    uuid.UUID `json:"chain_asset_id"`
 	Revision        int64     `json:"revision"`
 	AssetCount      int       `json:"asset_count"`
@@ -102,14 +102,14 @@ type admitResponse struct {
 	Message         string    `json:"message"`
 }
 
-type enableRequest struct {
+type EnableRequest struct {
 	Deposit    bool   `json:"deposit"`
 	Withdraw   bool   `json:"withdraw"`
 	VerifiedBy string `json:"verified_by"`
 	Reason     string `json:"reason"`
 }
 
-type enableResponse struct {
+type EnableResponse struct {
 	ChainAssetID      uuid.UUID `json:"chain_asset_id"`
 	VerifiedPosition  int64     `json:"verified_position"`
 	VerifiedBlockHash string    `json:"verified_block_hash"`
@@ -140,7 +140,7 @@ func (h *Handler) Describe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, describeResponse{
+	return utils.RespondWithJSON(w, http.StatusOK, DescribeResponse{
 		BlockchainID: blockchainID, Standard: string(description.Standard),
 		Contract: description.Contract, Name: description.Name, Symbol: description.Symbol,
 		Decimals: description.Decimals, ChainAssetID: chainAssetID,
@@ -154,7 +154,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var payload *admitRequest
+	var payload *AdmitRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		token = description.Contract
 	}
 	if result.AlreadyAdmitted {
-		return utils.RespondWithJSON(w, http.StatusOK, admitResponse{
+		return utils.RespondWithJSON(w, http.StatusOK, AdmitResponse{
 			ChainAssetID: result.ChainAssetID, Revision: result.Revision,
 			AssetCount: result.AssetCount, AlreadyAdmitted: true, Status: statusAdmitted,
 			Message: fmt.Sprintf(
@@ -235,7 +235,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		})
 	}
 	if h.waitForAdoption(r.Context(), blockchainID, result.Revision) {
-		return utils.RespondWithJSON(w, http.StatusAccepted, admitResponse{
+		return utils.RespondWithJSON(w, http.StatusAccepted, AdmitResponse{
 			ChainAssetID: result.ChainAssetID, Revision: result.Revision,
 			AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusAdopted,
 			Message: fmt.Sprintf(
@@ -243,7 +243,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 				token, chainName),
 		})
 	}
-	return utils.RespondWithJSON(w, http.StatusAccepted, admitResponse{
+	return utils.RespondWithJSON(w, http.StatusAccepted, AdmitResponse{
 		ChainAssetID: result.ChainAssetID, Revision: result.Revision,
 		AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusPendingRestart,
 		Message: fmt.Sprintf(
@@ -282,7 +282,7 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || chainAssetID == uuid.Nil {
 		return apperr.E(apperr.Invalid, "invalid chain asset id", err)
 	}
-	var payload *enableRequest
+	var payload *EnableRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return apperr.E(apperr.Internal, "could not enable the asset", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, enableResponse{
+	return utils.RespondWithJSON(w, http.StatusOK, EnableResponse{
 		ChainAssetID: result.ChainAssetID, VerifiedPosition: result.VerifiedPosition,
 		VerifiedBlockHash: result.VerifiedHash, AuditEventID: result.AuditEventID,
 	})

@@ -28,7 +28,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/transactions/{id}/bitcoin-flow", apperr.Wrap(h.BitcoinFlow))
 }
 
-type flowResponse struct {
+type FlowResponse struct {
 	Supported    bool      `json:"supported"`
 	Status       string    `json:"status"`
 	Reason       string    `json:"reason,omitempty"`
@@ -64,7 +64,7 @@ func (h *Handler) BitcoinFlow(w http.ResponseWriter, r *http.Request) error {
 	if result.RowsAffected == 0 {
 		return apperr.E(apperr.NotFound, "transaction not found", nil)
 	}
-	response := flowResponse{
+	response := FlowResponse{
 		Supported: record.Namespace == "bip122", Status: "unavailable",
 		TxHash: record.TxHash, BlockchainID: record.BlockchainID,
 		Source: "bitcoin-core", ObservedAt: time.Now().UTC(),
