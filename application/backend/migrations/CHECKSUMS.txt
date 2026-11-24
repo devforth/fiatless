@@ -10,7 +10,7 @@
 # finding P0.11, and in the pre-v1 stream it had happened three times.
 #
 # "Frozen" as a code comment is not enforceable. This is: TestMigrationChecksumsAreFrozen
-# in internal/schemaupgrade fails when a listed file's content changes, and fails
+# in internal/guards fails when a listed file's content changes, and fails
 # when a migration file exists with no entry here. A reviewer sees the change as
 # a moved line in this diff, in the same commit as the edit.
 #
