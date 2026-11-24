@@ -37,9 +37,7 @@ const (
 )
 
 type Config struct {
-	// The composition root refuses false.
-	Enabled bool `env:"SOLANA_CANONICAL_ENABLED, default=true"`
-	Owner   string
+	Owner string
 	// Eight, about 3 s: the spend gate admits a payout while the scanner is fewer behind, and at one it had to sit
 	// at the head. Seeded once, so an installed network keeps its policy until the console's policy door moves it.
 	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=8"`
@@ -48,8 +46,6 @@ type Config struct {
 	// docs/runbooks/halted-chain-recovery.md: "<signature>@<block hash>" entries an operator proved harmless.
 	PassUnreadable string `env:"SOLANA_CANONICAL_PASS_UNREADABLE"`
 
-	// Past it the wallet is marked failed and never becomes sweepable.
-	HistoryMaximumAttempts int `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	// 0 demands a full archive: a pruning RPC's short page looks exactly like no history left.
 	HistoryFloorSlot int64 `env:"SOLANA_HISTORY_FLOOR_SLOT, default=0"`
 	// The operator attests the RPC's address index covers imported wallets; false refuses them.
@@ -95,15 +91,10 @@ type Network struct {
 type Bundle = chainruntime.Bundle[solana.Observation]
 
 var (
-	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("Solana node serves a different cluster")
 )
 
-// New returns (nil, nil) when the runtime is disabled.
 func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, error) {
-	if !config.Enabled {
-		return nil, nil
-	}
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Solana runtime requires a database and a node RPC")
 	}
@@ -197,7 +188,7 @@ func composeHistory(
 		Adapter: adapter,
 		Plan: historysolana.ActivationPlan(
 			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
-			config.HistoryMaximumAttempts, config.HistoryAddressIndexRetentionAttested),
+			historybackfill.MaxAttempts, config.HistoryAddressIndexRetentionAttested),
 		Config: config.History,
 	})
 }

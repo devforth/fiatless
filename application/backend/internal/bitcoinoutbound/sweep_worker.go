@@ -1,6 +1,7 @@
 package bitcoinoutbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +21,8 @@ type SweepSettings struct {
 
 	MinimumSweepSat int64 `env:"BITCOIN_SWEEP_MINIMUM_SAT, default=100000"`
 
-	PollInterval time.Duration `env:"BITCOIN_SWEEP_POLL_INTERVAL, default=30s"`
+	// Tests only: zero polls every sweepPollInterval.
+	PollInterval time.Duration
 }
 
 const (
@@ -28,6 +30,7 @@ const (
 	sweepLeaseDuration     = 120 * time.Second
 	sweepCoinLeaseDuration = 600 * time.Second
 	sweepRetryDelay        = 60 * time.Second
+	sweepPollInterval      = 30 * time.Second
 	// Slow on purpose: sweeping more often than deposits arrive wastes fees.
 	sweepOpenInterval     = 15 * time.Minute
 	sweepBroadcastTimeout = 45 * time.Second
@@ -47,7 +50,7 @@ func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []task
 		return nil
 	}
 	open := sweepOpenInterval
-	poll := settings.PollInterval
+	poll := cmp.Or(settings.PollInterval, sweepPollInterval)
 	return []tasks.Task{
 		{
 			Name: "canonical-bitcoin-sweep-open", Timeout: time.Minute, CycleDelay: &open,

@@ -34,7 +34,6 @@ type Deps struct {
 	DynamicEVMProfiles         *runtimeconfig.DynamicProfileCatalog
 	DynamicEVMAdmissionTimeout time.Duration
 	DynamicEVMMaxNetworks      int
-	DynamicEVMAllowPrivateRPC  bool
 }
 
 const (

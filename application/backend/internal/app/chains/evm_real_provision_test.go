@@ -200,7 +200,6 @@ func loadEVMChain(
 		"ETHEREUM_WALLET_MNEMONIC":        dynamicTestMnemonic,
 		"ETHEREUM_NODE_URL":               nodeURL,
 		"ETHEREUM_RPS":                    "50",
-		"EVM_CANONICAL_ENABLED":           "true",
 		"ETHERSCAN_API_KEY":               "composition-test-key",
 		"ETHERSCAN_BASE_URL":              evmCompositionIndexer(t),
 		"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",

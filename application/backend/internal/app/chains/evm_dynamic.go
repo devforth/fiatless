@@ -66,9 +66,6 @@ func (c *evmChain) addDynamic(d Deps) error {
 	if len(blockchains) == 0 {
 		return nil
 	}
-	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, true); err != nil {
-		return err
-	}
 	maxNetworks := d.DynamicEVMMaxNetworks
 	if maxNetworks <= 0 {
 		maxNetworks = 32

@@ -190,7 +190,6 @@ func TestALeftOutChainHoldsNoConnectionBetweenAttempts(t *testing.T) {
 	t.Cleanup(server.Stop)
 	t.Setenv("TRON_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("TRON_NODE_ADDRESS", listener.Addr().String())
-	t.Setenv("TRON_CANONICAL_ENABLED", "true")
 
 	application := composeApp(t)
 	requireComposed(t, application, "Bitcoin")
@@ -228,7 +227,6 @@ func TestANodeThatNeverAnswersHoldsBackNothingElse(t *testing.T) {
 	_ = reserved.Close()
 	t.Setenv("TRON_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("TRON_NODE_ADDRESS", address)
-	t.Setenv("TRON_CANONICAL_ENABLED", "true")
 
 	application := composeApp(t)
 	requireComposed(t, application)
@@ -316,7 +314,6 @@ func TestANodeThatNeverAnswersAtBootLeavesOutOnlyItsChain(t *testing.T) {
 	t.Cleanup(server.Stop)
 	t.Setenv("TRON_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("TRON_NODE_ADDRESS", listener.Addr().String())
-	t.Setenv("TRON_CANONICAL_ENABLED", "true")
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		t.Fatalf("load the configuration: %v", err)

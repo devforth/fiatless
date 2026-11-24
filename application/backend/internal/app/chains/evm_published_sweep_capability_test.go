@@ -256,9 +256,8 @@ func evmCapabilityChain(
 	}
 	return &evmChain{
 		cfg: evmConfig{
-			Mode:             config.ModeTestnet,
-			CanonicalEnabled: true,
-			Sweep:            validEVMSweepConfig(),
+			Mode:  config.ModeTestnet,
+			Sweep: validEVMSweepConfig(),
 		},
 		deps:           Deps{DB: db},
 		registry:       chainRegistry,

@@ -40,7 +40,7 @@ func (n admissionNetwork) taskCycles(t *testing.T, cycles int) []string {
 			t.Fatal(err)
 		}
 		worker, err := historybackfill.NewWorker(store, registry,
-			historybackfill.Config{Enabled: true, WorkerID: "scanner-wait-test"})
+			historybackfill.Config{WorkerID: "scanner-wait-test"})
 		if err != nil {
 			t.Fatal(err)
 		}

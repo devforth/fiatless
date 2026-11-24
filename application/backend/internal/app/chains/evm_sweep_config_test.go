@@ -3,14 +3,11 @@ package chains
 import (
 	"context"
 	"os"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/sethvargo/go-envconfig"
 
 	"fiatless/internal/config"
-	"fiatless/internal/tasks"
 )
 
 func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
@@ -30,7 +27,7 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	if err := envconfig.Process(context.Background(), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if defaults.Enabled || defaults.PollInterval != 30*time.Second {
+	if defaults.Enabled || defaults.PollInterval != 0 {
 		t.Fatalf("unexpected EVM sweep defaults: %#v", defaults)
 	}
 	var read evmSweepConfig
@@ -44,20 +41,8 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	if err := envconfig.Process(context.Background(), &configured); err != nil {
 		t.Fatal(err)
 	}
-	if !configured.Enabled || configured.PollInterval != 45*time.Second {
+	if !configured.Enabled || configured.PollInterval != 0 {
 		t.Fatalf("unexpected EVM sweep overrides: %#v", configured)
-	}
-}
-
-func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
-	chain := &evmChain{cfg: evmConfig{
-		Sweep: validEVMSweepConfig(),
-	}}
-
-	if _, err := chain.Init(Deps{Mode: config.ModeTestnet}); err == nil {
-		t.Fatal("expected EVM sweeping without canonical ingestion to fail closed")
-	} else if !strings.Contains(err.Error(), "requires EVM_CANONICAL_ENABLED=true") {
-		t.Fatalf("unexpected enabled EVM sweeping error: %v", err)
 	}
 }
 
@@ -79,22 +64,6 @@ func TestPoliciesWithThisReplicasSwitchOffAreNotAMistake(t *testing.T) {
 	}
 }
 
-func TestEVMSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
-	for name, interval := range map[string]time.Duration{
-		"zero": 0,
-		"long": tasks.MaximumPollInterval + time.Second,
-	} {
-		t.Run(name, func(t *testing.T) {
-			config := validEVMSweepConfig()
-			config.PollInterval = interval
-			_, err := config.resolve()
-			if err == nil || !strings.Contains(err.Error(), "EVM_SWEEP_POLL_INTERVAL") {
-				t.Fatalf("an unusable poll interval returned %v, want a refusal naming the variable", err)
-			}
-		})
-	}
-}
-
 func validEVMSweepConfig() evmSweepConfig {
-	return evmSweepConfig{Enabled: true, PollInterval: 30 * time.Second}
+	return evmSweepConfig{Enabled: true}
 }

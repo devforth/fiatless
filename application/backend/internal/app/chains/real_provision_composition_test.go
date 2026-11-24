@@ -87,9 +87,8 @@ func loadSolanaChain(
 ) *solanaChain {
 	t.Helper()
 	environment := map[string]string{
-		"SOLANA_WALLET_MNEMONIC":   solanaCompositionMnemonic,
-		"SOLANA_NODE_URL":          nodeURL,
-		"SOLANA_CANONICAL_ENABLED": "true",
+		"SOLANA_WALLET_MNEMONIC": solanaCompositionMnemonic,
+		"SOLANA_NODE_URL":        nodeURL,
 	}
 	if mode == config.ModeMainnet {
 		environment["SOLANA_WALLET_MNEMONIC"] = mainnetTestMnemonic

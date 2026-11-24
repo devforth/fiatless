@@ -32,9 +32,7 @@ const (
 )
 
 type Config struct {
-	// The composition root refuses false.
-	Enabled bool `env:"TRON_CANONICAL_ENABLED, default=true"`
-	Owner   string
+	Owner string
 	// Tron's SR consensus solidifies a block after roughly 19 confirmations. No env tag: the chain reads it as decimal.
 	RequiredConfirmations int64
 	// A fork deeper than this is an incident, not a reorg.
@@ -42,8 +40,7 @@ type Config struct {
 	// docs/runbooks/halted-chain-recovery.md: "<transaction id>@<block hash>" entries an operator proved harmless.
 	PassUnreadable string `env:"TRON_CANONICAL_PASS_UNREADABLE"`
 
-	HistoryMaximumAttempts int `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	History                historybackfill.Config
+	History historybackfill.Config
 }
 
 func (c Config) shared() chainruntime.Config {
@@ -75,15 +72,10 @@ type Network struct {
 type Bundle = chainruntime.Bundle[tron.Observation]
 
 var (
-	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("Tron node serves a different network")
 )
 
-// New returns (nil, nil) when the runtime is disabled.
 func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, error) {
-	if !config.Enabled {
-		return nil, nil
-	}
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Tron runtime requires a database and a node RPC")
 	}
@@ -163,7 +155,7 @@ func composeHistory(
 	return chainruntime.ComposeHistory(db, "Tron", network.BlockchainID, chainruntime.HistoryLane{
 		Adapter: adapter,
 		Plan: historytron.ActivationPlan(
-			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, config.HistoryMaximumAttempts),
+			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, historybackfill.MaxAttempts),
 		Config: config.History,
 	})
 }

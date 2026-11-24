@@ -113,7 +113,7 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	underHeld := workerConfig()
 	underHeld.FeeLimitSun++
 	if _, err := NewWorker(store, node, signer, underHeld); !errors.Is(err, ErrInvalidWorker) ||
-		!strings.Contains(err.Error(), "TRON_OUTBOUND_MAX_FEE_SUN is below what a payout can burn") ||
+		!strings.Contains(err.Error(), "the held fee is below what a payout can burn") ||
 		strings.Contains(err.Error(), "1100001") {
 		t.Fatalf("a held fee one sun below a TRC-20 call's fee limit and bandwidth: err = %v, want the named refusal", err)
 	}
@@ -125,7 +125,7 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	}
 	trxOnly.MaximumFeeSun = big.NewInt(1_099_999)
 	if _, err := NewWorker(store, node, signer, trxOnly); !errors.Is(err, ErrInvalidWorker) ||
-		!strings.Contains(err.Error(), "TRON_OUTBOUND_MAX_FEE_SUN is below what a payout can burn") ||
+		!strings.Contains(err.Error(), "the held fee is below what a payout can burn") ||
 		strings.Contains(err.Error(), "1099999") {
 		t.Fatalf("a held fee one sun below an activating TRX payout: err = %v, want the named refusal", err)
 	}
@@ -137,6 +137,23 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	}
 	if _, err := NewWorker(store, node, nil, workerConfig()); !errors.Is(err, ErrInvalidWorker) {
 		t.Fatalf("missing signer error = %v", err)
+	}
+}
+
+// No hold setting: a send holds its fee limit plus a TRC-20 call's bandwidth, and at least an activating TRX payout.
+func TestTheHoldFollowsTheFeeLimit(t *testing.T) {
+	networkID := uuid.New()
+	for feeLimit, want := range map[int64]int64{
+		15_000_000: 15_400_000, 1_000_000: 1_400_000, 700_000: 1_100_000, 0: 1_100_000,
+	} {
+		config := TaskConfig{FeeLimitSun: feeLimit}.WorkerConfig(networkID)
+		if config.MaximumFeeSun.Cmp(big.NewInt(want)) != 0 || config.FeeLimitSun != feeLimit {
+			t.Fatalf("a fee limit of %d sun holds %s sun, want %d", feeLimit, config.MaximumFeeSun, want)
+		}
+		config.Absence = agreeingTronscan{}
+		if _, err := NewWorker(&Store{}, stubNode{}, stubSigner{}, config); err != nil {
+			t.Fatalf("the hold composed from a fee limit of %d sun is refused: %v", feeLimit, err)
+		}
 	}
 }
 

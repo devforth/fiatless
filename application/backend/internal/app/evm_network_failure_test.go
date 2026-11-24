@@ -29,7 +29,7 @@ func TestADeadDynamicEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
 		"abandon abandon abandon abandon abandon abandon "+
 			"abandon abandon abandon abandon abandon about")
 	t.Setenv("APP_DYNAMIC_INDEXER_KEY", "app-dynamic-indexer-key")
-	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_RPC", "true")
+	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
 	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON",
 		`[{"id":"app-signer","environment":"testnet","mnemonic_env":"APP_DYNAMIC_MNEMONIC"}]`)
 	t.Setenv("EVM_DYNAMIC_NODE_PROFILES_JSON", fmt.Sprintf(

@@ -20,33 +20,6 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-func TestADisabledCanonicalRuntimeComposesNothing(t *testing.T) {
-	bitcoin := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeTestnet}}
-	solana := &solanaChain{cfg: solanaConfig{Mode: config.ModeTestnet}}
-	xrpl := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
-
-	for name, provision := range map[string]func() error{
-		"bitcoin": func() error { return bitcoin.Provision(context.Background()) },
-		"solana":  func() error { return solana.Provision(context.Background()) },
-		"xrpl":    func() error { return xrpl.Provision(context.Background()) },
-	} {
-		err := provision()
-		if err == nil {
-			t.Fatalf("a %s chain started with no ingestion path at all", name)
-		}
-		if !strings.Contains(err.Error(), "CANONICAL_ENABLED") {
-			t.Fatalf("%s refused with %q, which does not name the setting to change",
-				name, err)
-		}
-	}
-	if bitcoin.bundle != nil || solana.bundle != nil || xrpl.bundle != nil {
-		t.Fatal("a disabled runtime composed a bundle")
-	}
-	if len(bitcoin.Tasks()) != 0 || len(xrpl.Tasks()) != 0 {
-		t.Fatal("a disabled runtime contributed tasks")
-	}
-}
-
 func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {
 	canonical := &solanaChain{
 		cfg:    solanaConfig{Mode: config.ModeTestnet},
@@ -72,8 +45,7 @@ func TestBitcoinUTXOIngestionIsBoundToTheCanonicalRuntime(t *testing.T) {
 
 func TestXRPLCanonicalRefusesWithoutANode(t *testing.T) {
 	chain := &xrplChain{cfg: xrplConfig{
-		Mode:      config.ModeTestnet,
-		Canonical: xrplruntime.Config{Enabled: true},
+		Mode: config.ModeTestnet,
 	}}
 	err := chain.Provision(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "XRPL_NODE_URL") {
@@ -194,35 +166,6 @@ func TestMainnetBitcoinRefusesWithdrawalsWithoutASweep(t *testing.T) {
 	depositOnly := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeMainnet}}
 	if _, _, err := depositOnly.buildSweepWorker(networkID, nil); err != nil {
 		t.Fatalf("a mainnet deposit-only deployment was refused: %v", err)
-	}
-}
-
-// Wiring proof: requireCanonical is unit-tested elsewhere; this proves each Provision calls it.
-func TestProvisionRefusesEveryChainWithoutCanonicalIngestion(t *testing.T) {
-	for name, provision := range map[string]func(config.Mode) error{
-		"bitcoin": func(mode config.Mode) error {
-			return (&bitcoinChain{cfg: bitcoinConfig{Mode: mode}}).Provision(context.Background())
-		},
-		"solana": func(mode config.Mode) error {
-			return (&solanaChain{cfg: solanaConfig{Mode: mode}}).Provision(context.Background())
-		},
-		"xrpl": func(mode config.Mode) error {
-			return (&xrplChain{cfg: xrplConfig{Mode: mode}}).Provision(context.Background())
-		},
-		"tron": func(mode config.Mode) error {
-			return (&tronChain{cfg: tronConfig{Mode: mode}}).Provision(context.Background())
-		},
-	} {
-		for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
-			err := provision(mode)
-			if err == nil {
-				t.Fatalf("%s %s started with canonical ingestion disabled", mode, name)
-			}
-			if !strings.Contains(err.Error(), "CANONICAL_ENABLED") {
-				t.Fatalf("%s %s refused with %q, which does not name the setting to change",
-					mode, name, err)
-			}
-		}
 	}
 }
 

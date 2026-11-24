@@ -3,8 +3,11 @@ package chains
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/bitcoinoutbound"
+	"fiatless/internal/evmoutbound"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tronoutbound"
@@ -142,6 +145,41 @@ func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
 		"canonical-tron-withdrawal-broadcast",
 		"canonical-tron-withdrawal-recovery",
 		"canonical-tron-withdrawal-settlement")
+}
+
+// No lane reads a poll setting: each paces itself from its own constant.
+func TestEveryLanePollsWithoutASetting(t *testing.T) {
+	bitcoin := &bitcoinoutbound.Worker{}
+	evm := &evmChain{withdrawalWorker: &evmoutbound.Worker{}}
+	for name, scheduled := range map[string][]tasks.Task{
+		"evm withdrawal":     evm.withdrawalTasks(),
+		"evm sweep":          (&evmsweep.SweepWorker{}).Tasks(evm.sweepTaskConfig()),
+		"bitcoin withdrawal": bitcoin.Tasks(bitcoinoutbound.TaskConfig{}),
+		"bitcoin sweep": bitcoin.SweepTasks(bitcoinoutbound.SweepNetwork{},
+			bitcoinoutbound.SweepSettings{Enabled: true}),
+		"tron withdrawal":   (&tronoutbound.Worker{}).Tasks(tronoutbound.TaskConfig{}),
+		"tron sweep":        (&evmsweep.TronSweepWorker{}).Tasks(evmsweep.TronSweepTaskConfig{}),
+		"solana withdrawal": (&solanaoutbound.Worker{}).Tasks(solanaoutbound.TaskConfig{}),
+		"solana sweep":      (&evmsweep.SolanaSweepWorker{}).Tasks(evmsweep.SolanaSweepTaskConfig{}),
+		"xrpl withdrawal":   (&xrploutbound.Worker{}).Tasks(xrploutbound.TaskConfig{}),
+		"xrpl sweep":        (&evmsweep.XRPLSweepWorker{}).Tasks(evmsweep.XRPLSweepTaskConfig{}),
+	} {
+		if len(scheduled) == 0 {
+			t.Fatalf("%s scheduled nothing", name)
+		}
+		for _, task := range scheduled {
+			if task.CycleDelay == nil || *task.CycleDelay <= 0 {
+				t.Fatalf("%s: %q never waits between runs", name, task.Name)
+			}
+			// A signed Solana or XRPL transaction lands within about a minute, so its send ticks well inside it.
+			sends := strings.HasSuffix(task.Name, "-broadcast") || strings.HasSuffix(task.Name, "-reserve")
+			if sends && (strings.HasPrefix(name, "solana") || strings.HasPrefix(name, "xrpl")) &&
+				*task.CycleDelay > 20*time.Second {
+				t.Fatalf("%s: %q ticks every %s, past a third of its transaction's minute", name, task.Name,
+					*task.CycleDelay)
+			}
+		}
+	}
 }
 
 func expectLoops(t *testing.T, lane string, got []string, want ...string) {

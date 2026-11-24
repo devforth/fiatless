@@ -39,7 +39,6 @@ type fakeStore struct {
 	claimedKeys []AdapterKey
 	heartbeats  int
 
-	finalizeFn  func(context.Context, []AdapterKey) (bool, error)
 	claimFn     func(context.Context, string, []AdapterKey, time.Duration) (*Job, error)
 	heartbeatFn func(context.Context, Job, time.Duration) error
 	commitFn    func(context.Context, Job, Page) error
@@ -60,14 +59,6 @@ func (s *fakeStore) snapshotCalls() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.calls...)
-}
-
-func (s *fakeStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bool, error) {
-	s.record("finalize")
-	if s.finalizeFn != nil {
-		return s.finalizeFn(ctx, append([]AdapterKey(nil), keys...))
-	}
-	return false, nil
 }
 
 func (s *fakeStore) Claim(ctx context.Context, owner string, keys []AdapterKey, lease time.Duration) (*Job, error) {
@@ -286,22 +277,8 @@ func TestRunOnceUsesExactKeysAndLeavesUnsupportedRowsUnclaimed(t *testing.T) {
 	if len(claimed) != 1 || claimed[0] != key {
 		t.Fatalf("claim keys = %#v, want only exact key %#v", claimed, key)
 	}
-	if calls := store.snapshotCalls(); fmt.Sprint(calls) != "[finalize claim]" {
+	if calls := store.snapshotCalls(); fmt.Sprint(calls) != "[claim]" {
 		t.Fatalf("empty queue calls = %v", calls)
-	}
-}
-
-func TestRunOnceFinalizesExhaustedBeforeClaim(t *testing.T) {
-	t.Parallel()
-	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
-	store := &fakeStore{finalizeFn: func(context.Context, []AdapterKey) (bool, error) { return true, nil }}
-	worker := newTestWorker(t, store, testConfig(), &fakeAdapter{key: key})
-	handled, err := worker.RunOnce(context.Background())
-	if err != nil || !handled {
-		t.Fatalf("finalize RunOnce = (%v, %v), want (true, nil)", handled, err)
-	}
-	if calls := store.snapshotCalls(); fmt.Sprint(calls) != "[finalize]" {
-		t.Fatalf("finalize calls = %v, claim must not run", calls)
 	}
 }
 
@@ -365,7 +342,7 @@ func TestRunOnceUsesFrozenBoundaryCommitsPageAndYields(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("RunOnce = (%v, %v), want (true, nil)", handled, err)
 	}
-	want := "[finalize claim commit yield]"
+	want := "[claim commit yield]"
 	if calls := fmt.Sprint(store.snapshotCalls()); calls != want {
 		t.Fatalf("calls = %s, want %s", calls, want)
 	}
@@ -392,7 +369,7 @@ func TestFinalPageCommitsBeforeCompletion(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("RunOnce = (%v, %v)", handled, err)
 	}
-	want := "[finalize claim commit complete]"
+	want := "[claim commit complete]"
 	if calls := fmt.Sprint(store.snapshotCalls()); calls != want {
 		t.Fatalf("calls = %s, want %s", calls, want)
 	}
@@ -1241,39 +1218,6 @@ func TestTheAttemptDeadlineDoesNotDiscardAPageTheAdapterAlreadyImported(t *testi
 		case "retry", "fail", "exhaust":
 			t.Fatalf("an imported page took the %q transition", call)
 		}
-	}
-}
-
-func TestDisabledWorkerIsRefusedBeforeItExists(t *testing.T) {
-	t.Parallel()
-	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
-	registry, err := NewRegistry(&fakeAdapter{key: key})
-	if err != nil {
-		t.Fatalf("new registry: %v", err)
-	}
-	config := testConfig()
-	config.Enabled = false
-
-	worker, err := NewWorker(&fakeStore{}, registry, config)
-	if worker != nil {
-		t.Fatal("a disabled history worker was composed")
-	}
-	for _, phrase := range []string{
-		"HISTORY_BACKFILL_WORKER_ENABLED=false is refused",
-		"ActivationHook",
-		"history_sync_status='pending'",
-		"HISTORY_BACKFILL_WORKER_ENABLED=true",
-		"docs/V1-DEFINITION-OF-DONE.md",
-	} {
-		if err == nil || !strings.Contains(err.Error(), phrase) {
-			t.Fatalf("refusal must name %q, got %v", phrase, err)
-		}
-	}
-
-	config.Enabled = true
-	worker = newTestWorker(t, &fakeStore{}, config, &fakeAdapter{key: key})
-	if err := worker.ProcessNext(context.Background()); err != nil {
-		t.Fatalf("enabled ProcessNext: %v", err)
 	}
 }
 

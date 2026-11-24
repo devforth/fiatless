@@ -12,7 +12,6 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/tasks"
 )
 
 // Constants, not knobs: both timeouts must fit inside the lease together.
@@ -21,12 +20,14 @@ const (
 	evmOutboundObservationTimeout = 30 * time.Second
 	evmOutboundBroadcastTimeout   = 30 * time.Second
 	evmOutboundRetryDelay         = 15 * time.Second
+	evmOutboundPollInterval       = 30 * time.Second
 )
 
 type evmOutboundConfig struct {
-	Enabled      bool          `env:"EVM_OUTBOUND_ENABLED, default=false"`
-	PoliciesJSON string        `env:"EVM_OUTBOUND_POLICIES_JSON"`
-	PollInterval time.Duration `env:"EVM_OUTBOUND_POLL_INTERVAL, default=30s"`
+	Enabled      bool   `env:"EVM_OUTBOUND_ENABLED, default=false"`
+	PoliciesJSON string `env:"EVM_OUTBOUND_POLICIES_JSON"`
+	// Tests only: zero polls every evmOutboundPollInterval.
+	PollInterval time.Duration
 }
 
 type evmOutboundPolicyConfig struct {
@@ -58,9 +59,6 @@ func (config evmOutboundConfig) resolve(
 			return nil, false, nil, errors.New("EVM outbound policies require EVM_OUTBOUND_ENABLED=true")
 		}
 		return nil, false, nil, nil
-	}
-	if err := tasks.ValidatePollInterval("EVM_OUTBOUND_POLL_INTERVAL", config.PollInterval); err != nil {
-		return nil, false, nil, err
 	}
 	if len(runtimeChainIDs) == 0 {
 		return nil, false, nil, errors.New("enabled EVM outbound requires at least one runtime chain")

@@ -111,18 +111,6 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 		}
 	})
 
-	// Only a failure the runtime pins on one network leaves that network out.
-	t.Run("a chain-wide refusal stays the chain's", func(t *testing.T) {
-		networks := newIsolatedEVMNetworks(t)
-		chain := networks.boot(t, map[string]string{"EVM_HISTORY_MAXIMUM_ATTEMPTS": "5000"})
-		err := chain.Provision(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "EVM_HISTORY_MAXIMUM_ATTEMPTS, the history maximum attempts") {
-			t.Fatalf("an invalid runtime configuration provisioned = %v, want its refusal", err)
-		}
-		if failures := chain.NetworkFailures(); len(failures) != 0 {
-			t.Fatalf("a chain-wide refusal was blamed on a network: %v", failures)
-		}
-	})
 }
 
 // A chain-wide setting fails every network, and each is reported with it: no one network is blamed alone.
@@ -205,12 +193,12 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 // Over the cap no row is admitted, since which to keep would be arbitrary; nothing fails the chain.
 func TestTooManyDynamicNetworksAreLeftOutTogether(t *testing.T) {
 	networks := newIsolatedEVMNetworks(t)
-	chain := &evmChain{cfg: evmConfig{CanonicalEnabled: true}}
+	chain := &evmChain{cfg: evmConfig{}}
 	enabled, err := chain.Init(Deps{
 		Context: context.Background(), Mode: config.ModeTestnet,
 		DB: networks.db, Repos: repositories.NewRepositories(networks.db),
 		DynamicEVMProfiles: networks.catalog, DynamicEVMAdmissionTimeout: 5 * time.Second,
-		DynamicEVMMaxNetworks: 1, DynamicEVMAllowPrivateRPC: true,
+		DynamicEVMMaxNetworks: 1,
 	})
 	if err != nil || enabled {
 		t.Fatalf("Init over the cap: enabled=%v err=%v, want every dynamic network left out", enabled, err)
@@ -229,7 +217,7 @@ func TestTooManyDynamicNetworksAreLeftOutTogether(t *testing.T) {
 // A dynamic row claiming a built-in's chain id is refused without taking the built-in out.
 func TestARefusedDynamicRowNeverRemovesTheNetworkItClaims(t *testing.T) {
 	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeMainnet, CanonicalEnabled: true},
+		cfg:      evmConfig{Mode: config.ModeMainnet},
 		deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentMainnet, 137)},
 		registry: registry.NewRegistry(),
 	}
@@ -285,7 +273,6 @@ func newIsolatedEVMNetworks(t *testing.T) *isolatedEVMNetworks {
 func (n *isolatedEVMNetworks) boot(t *testing.T, overrides map[string]string) *evmChain {
 	t.Helper()
 	environment := map[string]string{
-		"EVM_CANONICAL_ENABLED":           "true",
 		"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 		// Payouts on: the operator's policy for a network left out must not refuse the rest.
 		"EVM_OUTBOUND_ENABLED": "true",
@@ -307,7 +294,6 @@ func (n *isolatedEVMNetworks) boot(t *testing.T, overrides map[string]string) *e
 		DynamicEVMProfiles:         n.catalog,
 		DynamicEVMAdmissionTimeout: 5 * time.Second,
 		DynamicEVMMaxNetworks:      8,
-		DynamicEVMAllowPrivateRPC:  true,
 	})
 	if err != nil || !enabled {
 		t.Fatalf("one network's node took the whole EVM chain down at Init: enabled=%v err=%v",

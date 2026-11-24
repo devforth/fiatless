@@ -2,7 +2,7 @@
 
 This runbook covers the repository-owned half of a production-mode deployment:
 what the composition guarantees, what an operator must supply, how a schema
-change is applied and how it is reversed.
+change is applied and how a release is rolled back.
 
 It does not describe a deployed system. No cloud, registry, identity provider,
 secret manager or ingress controller has been selected for Fiatless,
@@ -19,7 +19,7 @@ the owner's open decisions) is in
 
 | File | Role |
 | --- | --- |
-| `application/deploy/production/compose.yml` | Reference composition: topology, migration/rollback jobs, ordering |
+| `application/deploy/production/compose.yml` | Reference composition: topology, the migration job, ordering |
 | `application/deploy/production/production.env.reference` | The operator interface: every value you must supply, and its accepted shape |
 | `application/deploy/production/fixture.env` | Fixture inputs that let the composition render offline in CI. Never deploy it |
 | `scripts/release/verify-production-contract.sh` | Checks all of the above, offline, and fails when the contract is violated |
@@ -62,9 +62,9 @@ set are all acceptable; what must survive translation is the contract below.
    `${VAR:?message}` input; a service sets only `image`, `env_file`,
    `environment`, `ports`, `depends_on`, `restart`, `profiles`, `networks`,
    `secrets` and `stop_grace_period`, so none builds an image or sets an entrypoint, a health check
-   or a start or stop hook; only `migrate` and `migrate-down` also take
-   `volumes` and a command, made of `-path=/migrations`,
-   `-database=${VAR:?message}`, `up` or `down` and `${VAR:?message}`; no
+   or a start or stop hook; only `migrate` also takes `volumes` and a
+   command, made of `-path=/migrations`, `-database=${VAR:?message}` and
+   `up`; no
    config or secret carries inline content; and no URL in it carries a
    password. `application/deploy/production` holds only `compose.yml`,
    `fixture.env` and `production.env.reference`, and the last two hold only
@@ -247,7 +247,7 @@ and holds new ones until it commits: a scanner or a decision may wait a few
 seconds. Should the job lose such a wait as a deadlock's victim (`deadlock
 detected`, SQLSTATE 40P01), nothing of it applied: it runs in one transaction.
 Only the stream is wrong, `112` and dirty: set it back to `111` as
-[A refused rollback](#a-refused-rollback) shows (`force 111`) and run the job
+[Forcing the recorded version](#forcing-the-recorded-version) shows (`force 111`) and run the job
 again.
 
 Upgrading from a release before migration 116
@@ -290,7 +290,7 @@ hint), and applied nothing: it runs in one transaction. Only the stream is
 wrong, `123` and dirty:
 stop the `api` (`docker compose --env-file /path/to/operator.env -f
 compose.yml stop api`), set the stream back to `122` as
-[A refused rollback](#a-refused-rollback) shows (`force 122`), run step 4
+[Forcing the recorded version](#forcing-the-recorded-version) shows (`force 122`), run step 4
 again, then step 5.
 
 Migration 125 (`125_the_own_spend_verdict_is_stored_at_confirmation`) stores,
@@ -320,7 +320,7 @@ of each on a test host. Replicas of the release before it and of this one may
 overlap. Should the job lose such a wait as a deadlock's victim (`deadlock
 detected`, SQLSTATE 40P01), nothing of it applied: it runs in one transaction.
 Only the stream is wrong, `126` and dirty: set it back to `125` as
-[A refused rollback](#a-refused-rollback) shows (`force 125`) and run the job
+[Forcing the recorded version](#forcing-the-recorded-version) shows (`force 125`) and run the job
 again.
 
 Migration 132 (`132_each_webhook_endpoint_claims_its_own_due_deliveries`)
@@ -332,7 +332,7 @@ release before it and of this one may overlap. A replay request (`POST
 make the job a deadlock's victim (`deadlock detected`, SQLSTATE 40P01); then
 nothing of it applied: it runs in one transaction. Only the stream is wrong,
 `132` and dirty: set it back to `131` as
-[A refused rollback](#a-refused-rollback) shows (`force 131`) and run the job
+[Forcing the recorded version](#forcing-the-recorded-version) shows (`force 131`) and run the job
 again.
 
 Migrations 134 (`134_a_payout_keeps_its_last_attempt_while_a_recovery_is_open`)
@@ -404,7 +404,7 @@ then run steps 4 and 5, so nothing queues behind it. A write in flight
 can make the job a deadlock's victim (`deadlock detected`, SQLSTATE 40P01).
 Then nothing of it applied: it runs in one transaction. Only the stream is
 wrong, `138` and dirty: set it back to `137` as
-[A refused rollback](#a-refused-rollback) shows (`force 137`) and run the job
+[Forcing the recorded version](#forcing-the-recorded-version) shows (`force 137`) and run the job
 again. After it, `docs/runbooks/lane-backlog-alerts.md` (**A custody evaluation
 run cut by its deadline**, **DepositsNotSwept**) lists the checks that compare
 the totals with the history, and their repairs.
@@ -466,7 +466,7 @@ bound. Stop the `api` before step 4 (`docker compose --env-file
 /path/to/operator.env -f compose.yml stop api`), then run steps 4 and 5. A write
 in flight can make the job a deadlock's victim (`deadlock detected`, SQLSTATE
 40P01); then nothing of it applied: only the stream is wrong, `143` and dirty:
-set it back to `142` as [A refused rollback](#a-refused-rollback) shows
+set it back to `142` as [Forcing the recorded version](#forcing-the-recorded-version) shows
 (`force 142`) and run the job again. Old binaries keep working on the new
 schema, because they read the history. After it,
 `docs/runbooks/lane-backlog-alerts.md` (**A custody evaluation run cut by its
@@ -526,7 +526,7 @@ disk) and 0.3 s at 400,000 (in memory); `SELECT count(*) FROM
 idempotency_keys;` gives the count. It sets no `lock_timeout`, so it first
 waits out every open transaction on the keys. A job stopped before it commits
 applies nothing: only the stream is wrong, `148` and dirty: set it back to
-`147` as [A refused rollback](#a-refused-rollback) shows (`force 147`) and run
+`147` as [Forcing the recorded version](#forcing-the-recorded-version) shows (`force 147`) and run
 the job again. Replicas of the release before it and of this one may overlap,
 and an older image does the same after an image rollback: it can answer `409`
 `idempotency_key_conflict`, or fail the call, when the other call holds the
@@ -557,7 +557,7 @@ PostgreSQL 17 each probe read the whole index, 7.1 s for a block of 300
 transactions at 1,000,000 sweep transactions (2026-11-17). Only the stream is
 wrong, `149` and dirty, and every replica's `/readyz` answers 503 until it is
 set back: set it back to `148` as
-[A refused rollback](#a-refused-rollback) shows (`force 148`), and the release
+[Forcing the recorded version](#forcing-the-recorded-version) shows (`force 148`), and the release
 before this one runs on as it did. Upgrade the database server to PostgreSQL
 18, then run the job again.
 
@@ -731,7 +731,7 @@ schema owner may signal only its own):
 3. As the schema owner, drop the index whether or not it ended valid:
    `DROP INDEX CONCURRENTLY IF EXISTS public.<index>;`.
 4. Set the stream back to the version before (`force 138` for 139, `force 141`
-   for 142) as [A refused rollback](#a-refused-rollback) shows, and run the
+   for 142) as [Forcing the recorded version](#forcing-the-recorded-version) shows, and run the
    deploy's step 4, the `migrate` job, again. Unlike
    [a migration that failed halfway](#if-a-migration-failed-halfway), forcing
    it back is safe here: the job's file holds that one statement, so with its
@@ -739,8 +739,8 @@ schema owner may signal only its own):
 
 ## Rollback
 
-Rollback has two independent halves, and they are reversed in the opposite
-order from the deploy.
+A release rolls back by its images. The schema only moves forward: a defect in
+it is repaired with a new migration, never reversed in production.
 
 ### Application rollback — always available
 
@@ -852,76 +852,23 @@ their queue. A console from before migration 150 does not read the held
 tokens' hold rows: it shows no waiting line for a held Tron token's other
 queued payouts.
 
+An `api` image from before this release reads settings this one dropped, each
+with its old default. Before rolling back past it, set `TRON_OUTBOUND_MAX_FEE_SUN`
+to at least `TRON_OUTBOUND_FEE_LIMIT_SUN` plus 400000 if you raised the fee
+limit (its Tron payouts refuse to start otherwise), `XRPL_SWEEP_FEE_DROPS` to
+`XRPL_OUTBOUND_FEE_DROPS` if you raised that, and
+`EVM_DYNAMIC_ALLOW_PRIVATE_RPC=true` where
+`EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS=true`.
+
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its
 start log reports as created in the Roles editor (see Deploy).
 
-### Schema rollback — a decision, never a reflex
+### Forcing the recorded version
 
-```sh
-FIATLESS_ROLLBACK_STEPS=1 \
-  docker compose --env-file /path/to/operator.env --profile rollback \
-  -f compose.yml run --rm migrate-down
-```
-
-Before running it:
-
-- **Never run it on a database that holds data.** Every down migration from
-  version 19 on opens with an evidence guard that refuses while any table but
-  `schema_migrations` holds a row (in `admin_roles`, any row but the seeded
-  `security_admin`), and a production database holds rows from its first
-  start. The refusal, `error: migration failed: refusing to roll back the v1
-  baseline: public.<table> still holds rows`, rolls the down's transaction
-  back whole, so the schema stays exactly at version `<N>`, but golang-migrate
-  has already recorded the stream as `<N-1>`, dirty. From then on `/readyz` answers 503
-  `migration stream is dirty; an upgrade stopped part-way`, `ReplicaNotReady`
-  pages, and every `migrate` job fails with `Dirty database version <N-1>.
-  Fix and force version.`, so no deploy starts `api` or `admin`. Recover as
-  [A refused rollback](#a-refused-rollback) says.
-- **Ask the guard first, read-only.** Run the evidence block of the exact
-  `.down.sql` you would reverse, as `fiatless_schema_owner` in a read-only
-  transaction, with the libpq variables (`PGHOST`, `PGDATABASE` and the rest)
-  naming the database:
-
-  ```sh
-  awk '/^DO \$evidence\$/,/^\$evidence\$;/' \
-    /path/to/migrations/<N>_<name>.down.sql > guard.sql
-  PGUSER=fiatless_schema_owner psql -X -q -v ON_ERROR_STOP=1 \
-    -c 'BEGIN READ ONLY' -f guard.sql -c 'ROLLBACK'
-  ```
-
-  It prints nothing where the down may run. An `ERROR` is the refusal the
-  down would raise: do not run it. An empty `guard.sql` means that down has
-  no guard: read it in full first.
-- **A down migration is not an undo.** A migration that repairs state forward
-  cannot be reversed into the state it repaired: reversing it restores the shape
-  of the old schema, not the data a defect destroyed.
-- **Prefer an application rollback.** An older binary against a newer schema is
-  usually safe; a newer binary against an older schema is not. If the previous
-  image works against the current schema, stop there and do not reverse
-  anything. Meanwhile it answers `/readyz` 503 with the schema ahead of it:
-  start it without `--wait`
-  ([Application rollback](#application-rollback--always-available)).
-- **Never reverse a migration that has already admitted money state under its
-  new constraints** without reading that migration's `.down.sql` in full and
-  deciding what happens to the rows it drops.
-- `FIATLESS_ROLLBACK_STEPS` has no default on purpose. Count the migrations you
-  intend to reverse and pass that number.
-
-After any schema rollback, compare the money state with the recovery point
-step 3 noted, starting with `GET /api/v1/balances` for every ledger account. A
-difference you cannot explain is a reason to recover to that point
-([backup-restore-and-pitr.md](backup-restore-and-pitr.md#restoring-fiatless)).
-
-### A refused rollback
-
-A `migrate-down` its evidence guard refused changed nothing: the down runs in
-one transaction, and the refusal rolled it back whole. Only the stream is
-wrong, recorded as `<N-1>`, dirty, before the down ran, and this is the one
-dirty flag to clear. Check that the job failed on the guard's `refusing to
-roll back the v1 baseline: public.<table> still holds rows` (the `current
-transaction is aborted` line after it is the same failure), then set the
-stream back to `<N>`, the version it was at, as `fiatless_schema_owner`:
+A migration job that applied nothing yet left the stream one version on and
+dirty, in the cases this runbook names, is set back with `force`, as
+`fiatless_schema_owner`; `<N>` is the version the stream was at before the job:
 
 ```sh
 DSN=$(sed -n 's/^FIATLESS_MIGRATION_DATABASE_URL=//p' /path/to/operator.env)
@@ -929,8 +876,8 @@ docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate 
   -path=/migrations "-database=$DSN" force <N>
 ```
 
-`/readyz`'s `schema` check is ok again, and the next `migrate` job reports `no
-change`.
+`/readyz`'s `schema` check is ok again, and the next `migrate` job runs the
+migration again.
 
 ### If a migration failed halfway
 
@@ -938,11 +885,11 @@ change`.
 the dirty flag to "unblock" the deploy: it exists because the database is in a
 state no version describes. Read the job output, decide whether the partial
 change is safe, repair forward with a new migration, and keep the applications
-on their previous digests until it is resolved. A down its guard refused is
-the exception ([A refused rollback](#a-refused-rollback)), and so are migration
-123 refusing because its tables stayed in use (`stayed in use for 30 s`, see
+on their previous digests until it is resolved. Migration 123 refusing
+because its tables stayed in use (`stayed in use for 30 s`, see
 [Deploy](#deploy)) and migration 149 refusing a server older than PostgreSQL
-18 (`needs PostgreSQL 18 or newer`): all three applied nothing.
+18 (`needs PostgreSQL 18 or newer`) are the exceptions: both applied nothing,
+so [forcing the recorded version](#forcing-the-recorded-version) back is safe.
 
 ## Verifying the contract
 

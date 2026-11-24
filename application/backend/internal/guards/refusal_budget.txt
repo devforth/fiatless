@@ -12,10 +12,8 @@
 #
 # Keyed on file and function, not line, so an edit above does not churn it.
 # Seeded at the measured count, 2026-09-22.
-app/chains/canonical_config_test.go:TestCanonicalEVMConfiguration
 app/chains/canonical_config_test.go:TestEVMInitRejectsUnvalidatedInjectedMode
 app/chains/canonical_task_coverage_test.go:TestCoverageRejectsAnExtraTask
-app/chains/evm_sweep_config_test.go:TestEVMInitRejectsSweepWithoutCanonicalIngestion
 app/chains/process_mode_test.go:TestApplyProcessModeRejectsUnknownModeWithoutMutation
 app/chains/tron_mainnet_transport_test.go:TestTronTransportGateRequiresTLSForPublicMainnetGRPC
 app/chains/tron_sweep_source_signer_test.go:TestResolvedTronSignerRefusesBadEvidence

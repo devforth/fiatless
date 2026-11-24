@@ -208,20 +208,20 @@ func composeDynamicNetwork(
 	t.Helper()
 	ctx := context.Background()
 	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(profiles.SignerProfilesJSON, profiles.NodeProfilesJSON,
-		profiles.IndexerProfilesJSON, profiles.AllowPrivateRPC)
+		profiles.IndexerProfilesJSON, profiles.AllowPrivateEndpoints)
 	if err != nil {
 		t.Fatal(err)
 	}
 	composed := &evmChain{}
 	if err := envconfig.ProcessWith(ctx, &envconfig.Config{Target: composed.Config(),
 		Lookuper: envconfig.MapLookuper(map[string]string{
-			"EVM_CANONICAL_ENABLED": "true", "EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
+			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 		})}); err != nil {
 		t.Fatal(err)
 	}
 	if enabled, err := composed.Init(Deps{Context: ctx, Mode: config.ModeTestnet, DB: db,
 		Repos: repositories.NewRepositories(db), DynamicEVMProfiles: catalog,
-		DynamicEVMAdmissionTimeout: 10 * time.Second, DynamicEVMMaxNetworks: 8, DynamicEVMAllowPrivateRPC: true,
+		DynamicEVMAdmissionTimeout: 10 * time.Second, DynamicEVMMaxNetworks: 8,
 	}); err != nil || !enabled {
 		t.Fatalf("compose the dynamic network: %v %v", enabled, err)
 	}

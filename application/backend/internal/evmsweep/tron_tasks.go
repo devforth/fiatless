@@ -8,8 +8,9 @@ import (
 
 type TronSweepTaskConfig struct {
 	// On when unset: config.ReadSettings.
-	Enabled      bool          `env:"TRON_SWEEP_ENABLED, default=false"`
-	PollInterval time.Duration `env:"TRON_SWEEP_POLL_INTERVAL, default=30s"`
+	Enabled bool `env:"TRON_SWEEP_ENABLED, default=false"`
+	// Tests only.
+	PollInterval time.Duration
 }
 
 func (config TronSweepTaskConfig) WorkerConfig() TronSweepWorkerConfig {

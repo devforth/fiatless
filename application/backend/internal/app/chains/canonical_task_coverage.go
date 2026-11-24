@@ -53,13 +53,3 @@ var (
 	_ TaskSetValidator = (*tronChain)(nil)
 	_ TaskSetValidator = (*evmChain)(nil)
 )
-
-func requireCanonical(chain string, enabled bool, setting string) error {
-	if enabled {
-		return nil
-	}
-	return fmt.Errorf(
-		"%s requires %s=true: canonical ingestion is the only ingestion path, "+
-			"so without it this chain records nothing while appearing healthy",
-		chain, setting)
-}

@@ -3,8 +3,8 @@
 # WHAT THIS FILE IS
 #
 # The repository-owned half of a production deployment: the topology, the
-# ordering between schema migration and application start, the rollback entry
-# point, and the shape of every value an operator must supply. It is
+# ordering between schema migration and application start, and the shape of
+# every value an operator must supply. It is
 # provider-neutral on purpose — it names no cloud, registry, secret manager or
 # ingress controller, because none of those has been selected or deployed.
 #
@@ -39,24 +39,6 @@ services:
     volumes:
       - ${FIATLESS_MIGRATIONS_DIR:?supply the migrations directory shipped with the pinned images}:/migrations:ro
     # The DSN's passfile and a private-CA database's CA bundle, at /run/secrets/fiatless_migrate/<file>.
-    secrets:
-      - fiatless_migrate
-    restart: "no"
-
-  # Rollback is an explicit, separately invoked job:
-  #   docker compose --profile rollback run --rm migrate-down
-  # It is never part of a normal deploy. See the runbook for which migrations
-  # are reversible and what to do when one is not.
-  migrate-down:
-    image: ${FIATLESS_MIGRATE_IMAGE:?supply the pinned migrate image digest}
-    profiles: ["rollback"]
-    command:
-      - -path=/migrations
-      - -database=${FIATLESS_MIGRATION_DATABASE_URL:?supply the schema-owner DSN with sslmode=verify-full}
-      - down
-      - ${FIATLESS_ROLLBACK_STEPS:?supply the exact number of migrations to reverse}
-    volumes:
-      - ${FIATLESS_MIGRATIONS_DIR:?supply the migrations directory shipped with the pinned images}:/migrations:ro
     secrets:
       - fiatless_migrate
     restart: "no"

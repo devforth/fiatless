@@ -219,10 +219,6 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 }
 
 func (c *bitcoinChain) Provision(ctx context.Context) error {
-	if !c.cfg.Canonical.Enabled {
-		return requireCanonical(
-			"Bitcoin", c.cfg.Canonical.Enabled, "BITCOIN_CANONICAL_ENABLED")
-	}
 	if err := refuseMainnetBitcoinOutbound(c.cfg); err != nil {
 		return err
 	}
@@ -275,9 +271,6 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Bitcoin runtime: %w", err)
-	}
-	if bundle == nil {
-		return nil
 	}
 	if err := bundle.Provision(ctx); err != nil {
 		return fmt.Errorf("provision canonical Bitcoin runtime: %w", err)
@@ -348,10 +341,6 @@ func (c *bitcoinChain) buildSweepWorker(
 	if c.manager == nil {
 		return nil, network, errors.New(
 			"Bitcoin consolidation requires an initialized wallet manager")
-	}
-	if err := tasks.ValidatePollInterval(
-		"BITCOIN_SWEEP_POLL_INTERVAL", c.cfg.Sweep.PollInterval); err != nil {
-		return nil, network, err
 	}
 	store, err := bitcoinoutbound.NewStore(c.deps.DB)
 	if err != nil {
@@ -442,10 +431,6 @@ func (c *bitcoinChain) buildWithdrawalWorker(
 	if c.manager == nil {
 		return nil, errors.New("Bitcoin withdrawals require an initialized wallet manager")
 	}
-	if err := tasks.ValidatePollInterval(
-		"BITCOIN_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
-		return nil, err
-	}
 	store, err := bitcoinoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, err
@@ -515,9 +500,6 @@ func (c *bitcoinChain) Tasks() []tasks.Task {
 }
 
 func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
-	if !c.cfg.Canonical.Enabled {
-		return nil
-	}
 	if c.bundle == nil {
 		return errors.New("canonical Bitcoin runtime is not provisioned")
 	}

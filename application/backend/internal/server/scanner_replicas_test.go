@@ -133,7 +133,7 @@ func startTronReplicas(t *testing.T, replicas int, hang bool) *tronReplicas {
 	var live []tasks.Task
 	for replica := range replicas {
 		bundle, err := tronruntime.New(r.db, r.node, network, tronruntime.Config{
-			Enabled: true, Owner: fmt.Sprintf("replica-%d", replica), RequiredConfirmations: 2, MaxReorgDepth: 16,
+			Owner: fmt.Sprintf("replica-%d", replica), RequiredConfirmations: 2, MaxReorgDepth: 16,
 		})
 		if err != nil {
 			t.Fatalf("compose replica %d: %v", replica, err)

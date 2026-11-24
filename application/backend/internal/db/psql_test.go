@@ -62,7 +62,7 @@ func TestAFailedConnectNamesTheSettingButNeverItsValue(t *testing.T) {
 			"did not accept a connection (dial tcp"},
 		{"a database the server lacks", dsn("UTC", parsed.Host, parsed.Port, pasted), "correct DATABASE_NAME"},
 		{"a time zone the server refuses", dsn(pasted, parsed.Host, parsed.Port, parsed.Database),
-			"correct DATABASE_TIMEZONE"},
+			"correct DATABASE_DSN's"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			logs.Reset()

@@ -182,7 +182,7 @@ func newDynamicEVMFixture(t *testing.T, admin *gorm.DB, chainIDs ...int64) *dyna
 			chainID, fixture.indexer, chainID))
 	}
 	t.Setenv("APP_DYNAMIC_MNEMONIC", compositionMnemonic)
-	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_RPC", "true")
+	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
 	t.Setenv("EVM_CANONICAL_TERMINAL_VERIFIER", "provider_boundary_block")
 	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON",
 		`[{"id":"app-signer","environment":"testnet","mnemonic_env":"APP_DYNAMIC_MNEMONIC"}]`)

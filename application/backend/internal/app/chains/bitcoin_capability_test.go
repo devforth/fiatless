@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
@@ -52,25 +51,5 @@ func TestBitcoinProvisionPublishesOnlyTheComposedLanes(t *testing.T) {
 	}
 	if native.AllowlistRevision != seeded {
 		t.Fatalf("published revision %d, database has %d", native.AllowlistRevision, seeded)
-	}
-}
-
-func TestBitcoinWithoutACanonicalRuntimeIsRefusedAndPublishesNothing(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
-	chain := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, map[string]string{
-		"BITCOIN_CANONICAL_ENABLED": "false",
-	})
-
-	err := chain.Provision(context.Background())
-	if err == nil {
-		t.Fatal("a testnet Bitcoin chain started with no ingestion path at all")
-	}
-	if !strings.Contains(err.Error(), "BITCOIN_CANONICAL_ENABLED") {
-		t.Fatalf("refused with %q, which does not name the setting to change", err)
-	}
-	if capabilities := chain.PublicAssetCapabilities(); len(capabilities) != 0 {
-		t.Fatalf("a chain with no canonical runtime advertised %#v", capabilities)
 	}
 }

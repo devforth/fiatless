@@ -9,11 +9,8 @@ import (
 type SolanaSweepTaskConfig struct {
 	// On when unset on testnet: config.ReadSettings; mainnet refuses the lane.
 	Enabled bool `env:"SOLANA_SWEEP_ENABLED, default=false"`
-
-	LamportsPerSignature int64 `env:"SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE, default=5000"`
-
-	// Reservation and broadcast run at a third of this: a signed tx expires after ~150 blocks (~1 min).
-	PollInterval time.Duration `env:"SOLANA_SWEEP_POLL_INTERVAL, default=30s"`
+	// Tests only.
+	PollInterval time.Duration
 }
 
 func (config SolanaSweepTaskConfig) WorkerConfig() SolanaSweepWorkerConfig {

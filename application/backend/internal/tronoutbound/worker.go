@@ -65,6 +65,15 @@ const (
 	accountActivatingPayoutSun = 1_100_000
 )
 
+// The most either kind of payout burns at today's prices; a charge past it settles beside an incident.
+func feeHoldSun(feeLimitSun int64) *big.Int {
+	hold := new(big.Int).Add(big.NewInt(feeLimitSun), big.NewInt(trc20BandwidthCeilingSun))
+	if hold.Cmp(big.NewInt(accountActivatingPayoutSun)) < 0 {
+		hold.SetInt64(accountActivatingPayoutSun)
+	}
+	return hold
+}
+
 func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Worker, error) {
 	if store == nil || node == nil || signer == nil {
 		return nil, ErrInvalidWorker
@@ -88,16 +97,10 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 			"%w: expiration window must be shorter than the lease duration",
 			ErrInvalidWorker)
 	}
-	// The hold is the most either kind of payout burns at today's prices; a charge past it settles beside an incident.
-	bound := new(big.Int).Add(big.NewInt(config.FeeLimitSun), big.NewInt(trc20BandwidthCeilingSun))
-	if bound.Cmp(big.NewInt(accountActivatingPayoutSun)) < 0 {
-		bound.SetInt64(accountActivatingPayoutSun)
-	}
-	if config.MaximumFeeSun.Cmp(bound) < 0 {
+	if config.MaximumFeeSun.Cmp(feeHoldSun(config.FeeLimitSun)) < 0 {
 		return nil, fmt.Errorf(
-			"%w: TRON_OUTBOUND_MAX_FEE_SUN is below what a payout can burn: TRON_OUTBOUND_FEE_LIMIT_SUN plus %d sun "+
-				"of bandwidth for a TRC-20 call, %d sun for a TRX payout that activates its recipient: raise it, or "+
-				"lower TRON_OUTBOUND_FEE_LIMIT_SUN, and recreate the api with the new environment",
+			"%w: the held fee is below what a payout can burn: the fee limit plus %d sun of bandwidth for a "+
+				"TRC-20 call, %d sun for a TRX payout that activates its recipient",
 			ErrInvalidWorker, trc20BandwidthCeilingSun, accountActivatingPayoutSun)
 	}
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
@@ -228,9 +231,8 @@ func (w *Worker) tokenFeeLimit(ctx context.Context, execution Execution) (int64,
 				"energy price: its payouts wait, unsigned and uncharged", "network_id", execution.Lease.BlockchainID,
 				"asset_id", asset, "fee_limit_sun", feeLimit, "limit_sun", limit,
 				"energy_price_sun", prices.EnergyPerUnit, "next_step", "they go out once the price falls; to send "+
-					"meanwhile, raise TRON_OUTBOUND_FEE_LIMIT_SUN to at least fee_limit_sun and TRON_OUTBOUND_MAX_FEE_SUN "+
-					"to at least that plus 400000, then recreate the api with the new environment "+
-					"(PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
+					"meanwhile, raise TRON_OUTBOUND_FEE_LIMIT_SUN to at least fee_limit_sun, then recreate the api "+
+					"with the new environment (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
 		}
 		err := w.deferClaim(ctx, execution.Lease, outbound.FeeAboveLimitCode)
 		// The token's other due payouts need as much: they wait, so the payouts behind them go first.

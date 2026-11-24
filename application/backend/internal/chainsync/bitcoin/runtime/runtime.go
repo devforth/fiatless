@@ -42,16 +42,12 @@ type NodeRPC interface {
 }
 
 type Config struct {
-	// The composition root refuses false.
-	Enabled               bool `env:"BITCOIN_CANONICAL_ENABLED, default=true"`
 	Owner                 string
 	RequiredConfirmations int64 `env:"BITCOIN_CANONICAL_CONFIRMATIONS, default=6"`
 	// Below RequiredConfirmations: a confirmed coin may already be spent, which no rewind undoes.
 	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=5"`
 
-	// Past it the wallet is failed and never swept; an unswept Bitcoin coin never funds a withdrawal.
-	HistoryMaximumAttempts int `env:"BITCOIN_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	History                historybackfill.Config
+	History historybackfill.Config
 }
 
 func (c Config) shared() chainruntime.Config {
@@ -94,15 +90,10 @@ var networkParams = map[string]*chaincfg.Params{
 type Bundle = chainruntime.Bundle[bitcoin.Observation]
 
 var (
-	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("Bitcoin node serves a different network")
 )
 
-// New returns (nil, nil) when the runtime is disabled.
 func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, error) {
-	if !config.Enabled {
-		return nil, nil
-	}
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Bitcoin runtime requires a database and a node RPC")
 	}
@@ -243,7 +234,7 @@ func composeHistory(
 		Adapter: adapter,
 		Plan: historybitcoin.ActivationPlan(
 			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
-			config.HistoryMaximumAttempts),
+			historybackfill.MaxAttempts),
 		Config:     config.History,
 		PageWriter: func(w *canonical.Writer) (historybackfill.PageWriter, error) { return historybitcoin.NewPageWriter(w) },
 	})

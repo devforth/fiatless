@@ -48,7 +48,6 @@ func TestTheHistoryTaskEnrollsAPreCutoverWallet(t *testing.T) {
 		infos:  map[int64][]*core.TransactionInfo{0: {}, 1: {}},
 	}
 	config := testConfig("tron-history-enrollment-test")
-	config.HistoryMaximumAttempts = 5
 	config.History = historybackfill.DefaultConfig()
 	bundle, err := tronruntime.New(db, node, tronruntime.Network{
 		BlockchainID: blockchainID, Reference: tronruntime.NileReference,
@@ -97,7 +96,6 @@ func TestEnrollmentIsIdempotentAcrossRestarts(t *testing.T) {
 		infos: map[int64][]*core.TransactionInfo{0: {}, 1: {}},
 	}
 	config := testConfig("tron-history-restart-test")
-	config.HistoryMaximumAttempts = 5
 	config.History = historybackfill.DefaultConfig()
 	bundle, err := tronruntime.New(db, node, tronruntime.Network{
 		BlockchainID: blockchainID, Reference: tronruntime.NileReference,

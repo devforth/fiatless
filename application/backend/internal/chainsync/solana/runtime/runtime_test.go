@@ -212,7 +212,7 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 
 func testConfig(owner string) solanaruntime.Config {
 	return solanaruntime.Config{
-		Enabled: true, Owner: owner,
+		Owner:                 owner,
 		RequiredConfirmations: 1, MaxReorgDepth: 16,
 	}
 }
@@ -376,16 +376,14 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 	}
 }
 
-func TestRuntimeIsDisabledByDefault(t *testing.T) {
+// No switch: the runtime composes whenever it has a database and a node.
+func TestRuntimeRefusesToComposeWithoutItsDatabase(t *testing.T) {
 	bundle, err := solanaruntime.New(nil, nil, solanaruntime.Network{}, solanaruntime.Config{})
-	if err != nil || bundle != nil {
-		t.Fatalf("disabled Solana runtime = %v, %v", bundle, err)
+	if err == nil || !strings.Contains(err.Error(), "requires a database") || bundle != nil {
+		t.Fatalf("Solana runtime without a database = %v, %v", bundle, err)
 	}
 	if bundle.Ready() || len(bundle.Tasks()) != 0 {
 		t.Fatal("a nil Solana bundle reported readiness or tasks")
-	}
-	if err := bundle.Provision(context.Background()); !errors.Is(err, solanaruntime.ErrDisabled) {
-		t.Fatalf("provisioning a disabled runtime = %v", err)
 	}
 }
 

@@ -197,7 +197,6 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 			chain := &evmChain{}
 			test.configure(chain)
 			// Past the canonical gate, or Init refuses before the preflight under test.
-			chain.cfg.CanonicalEnabled = true
 			enabled, err := chain.Init(Deps{
 				Context: context.Background(), Mode: config.ModeTestnet,
 				DB: db, Repos: repositories.NewRepositories(db),
@@ -239,8 +238,8 @@ func TestABuiltinCustodyRefusalLeavesOutOnlyItsNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain := &evmChain{cfg: evmConfig{
-		CanonicalEnabled: true, EthereumMnemonic: mainnetTestMnemonic,
-		EthereumNodeUrl: newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
+		EthereumMnemonic: mainnetTestMnemonic,
+		EthereumNodeUrl:  newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
 		BSCMnemonic: mainnetTestMnemonic, BSCNodeUrl: newBuiltinChainIDRPCServer(t, 56).URL, BSCRPS: 1,
 	}}
 	// BSC's binding is provisioned, as mainnet requires; Ethereum's is not.
@@ -442,7 +441,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 	start := func(mnemonic, passphrase string) error {
 		t.Helper()
 		chain := &evmChain{cfg: evmConfig{
-			CanonicalEnabled: true, EthereumMnemonic: mnemonic, EthereumPassphrase: passphrase,
+			EthereumMnemonic: mnemonic, EthereumPassphrase: passphrase,
 			EthereumNodeUrl: newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
 		}}
 		t.Cleanup(func() { _ = chain.Close() })

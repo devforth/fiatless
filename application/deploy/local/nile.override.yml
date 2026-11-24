@@ -3,32 +3,18 @@
 #   docker compose -p nile2 -f compose.yml -f nile.override.yml up -d --wait
 # --wait waits for /readyz, so it fails while any check is degraded, e.g. a
 # network the database scanned that this environment no longer configures.
+# Sweep policies are set per asset in the console.
 services:
   fiatless:
     environment:
       TRON_WALLET_MNEMONIC: ${TRON_WALLET_MNEMONIC:?put TRON_WALLET_MNEMONIC in application/deploy/local/.env}
-      TRON_CANONICAL_ENABLED: "true"
       TRON_NODE_TLS: "false"
       TRON_OUTBOUND_ENABLED: "true"
-      # Sweeping is ON here as of 2026-09-13. It was "false" because the lane
-      # could not run at all: the chain-neutral sweep tables carried no write
-      # grants for fiatless_runtime, so with the switch on it raised
-      # `permission denied` every ten seconds while /readyz reported the money
-      # lane healthy. Migration 23 fixed the grants; this stack is where the
-      # lane gets exercised, so it is enabled.
       TRON_SWEEP_ENABLED: "true"
-      # At least one asset policy is required when the switch is on, and the
-      # lane refuses to compose without it. asset_key must equal
-      # chain_assets.asset_key EXACTLY ('native'); a key that matches nothing
-      # yields a lane that composes, schedules, and never claims a session.
       # withdrawals:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
-      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]' 
-      # Ethereum Sepolia acceptance (2026-09-15): same mnemonic as Tron, the
-      # public Sepolia RPC, Etherscan V2 for the history lane (the EVM runtime
-      # refuses to compose without a key: history must never silently no-op),
-      # and the two 6-decimal test tokens (USDT 0xaA8E…, USDC 0x94a9…) swept
-      # from 1 unit. Asset keys are lower-case, as EIP155Profile folds them.
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]'
+      # Ethereum Sepolia: the same mnemonic as Tron, a public RPC and Etherscan V2.
       ETHEREUM_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
       ETHEREUM_NODE_URL: "https://rpc.sepolia.ethpandaops.io"
       ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY}
@@ -36,19 +22,14 @@ services:
       EVM_OUTBOUND_ENABLED: "true"
       EVM_OUTBOUND_POLICIES_JSON: '[{"chain_id":11155111,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"},{"chain_id":97,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"},{"chain_id":84532,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"},{"chain_id":11155420,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"}]'
       EVM_SWEEP_ENABLED: "true"
-      # Testnet re-acceptance (2026-09-30). BSC testnet and two dynamic
-      # networks, all on the Ethereum mnemonic by reference, so index 0 is the
-      # same treasury address on every EVM chain. Each node was picked because
-      # it traces: without a trace method, native value sent from contracts is
-      # never credited. PublicNode answers trace_block on BSC testnet, Base
-      # Sepolia and OP Sepolia. Polygon Amoy has no free tracing node. The
+      # BSC testnet and two dynamic networks on the Ethereum mnemonic, so index 0
+      # is the same treasury address on every EVM chain. Each node traces: without
+      # a trace method, native value sent from contracts is never credited. The
       # dynamic networks are staged from the console's Add EVM Chain dialog with
       # slip44 60, then admitted at the next restart.
       BSC_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
-      # PublicNode keeps BSC state for 1-3 h (measured 2026-10-09); the data
-      # seed keeps ~56 s, so any outage longer than that wedged the scanner.
-      # bsc-testnet-rpc.publicnode.com is the same service, but some resolvers
-      # sinkhole that name (seen 2026-10-13), so use this one.
+      # PublicNode keeps BSC state for hours; some resolvers sinkhole its
+      # bsc-testnet-rpc name, so use this one.
       BSC_NODE_URL: "https://bsc-testnet.publicnode.com"
       # 25 RPS reads ~8 BSC blocks/s (3.6x the 0.45 s block rate).
       BSC_RPS: "25"
@@ -57,117 +38,36 @@ services:
       EVM_DYNAMIC_INDEXER_PROFILES_JSON: '[{"id":"etherscan-v2-testnet","environment":"testnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"ETHERSCAN_API_KEY","rps":2}]'
       BASE_SEPOLIA_RPC_URL: "https://base-sepolia-rpc.publicnode.com"
       OP_SEPOLIA_RPC_URL: "https://optimism-sepolia-rpc.publicnode.com"
-      # XRPL testnet acceptance (2026-09-15): same mnemonic as Tron by reference
-      # (no secret here; set XRPL_WALLET_MNEMONIC in .env for a different one),
-      # the public testnet JSON-RPC node (network_id 1), XRP swept from 5 on
-      # top of the reserve the planner reads from the ledger. The faucet at
+      # XRPL testnet: the same mnemonic as Tron unless .env sets XRPL_WALLET_MNEMONIC,
+      # on the public testnet node (network_id 1). The faucet at
       # https://faucet.altnet.rippletest.net/accounts funds any address.
-      # XRPL_HISTORY_FLOOR_LEDGER is the range the node must prove it searched;
-      # s.altnet's complete_ledgers started at 13,073,099 on 2026-09-15 and a
-      # wallet allocated here has its boundary above this floor.
+      # XRPL_HISTORY_FLOOR_LEDGER is the range the node must prove it searched.
       XRPL_WALLET_MNEMONIC: ${XRPL_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
       XRPL_NODE_URL: "https://s.altnet.rippletest.net:51234/"
       XRPL_OUTBOUND_ENABLED: "true"
       XRPL_SWEEP_ENABLED: "true"
       XRPL_HISTORY_FLOOR_LEDGER: "20780000"
-      # Solana devnet acceptance (resumed 2026-09-17): same mnemonic as Tron by
-      # reference. The devnet blockchain row and its treasury already exist from
-      # the 2026-09-15 run — treasury (index 0)
-      # DkLnxtzx2PFM5Jw6h1L76N8ZxMgtgNNojMFxctRRM7NC, which still held
-      # 0.498995 SOL on 09-17 — and its checkpoint has never advanced: the chain
-      # froze at its first slot on the transaction-version defect, since fixed.
-      #
-      # OFF BY DEFAULT, and the switch is deliberately separate from the URL.
-      # An EMPTY SOLANA_NODE_URL does not disable anything: chains/solana.go:457
-      # falls back to a hardcoded public endpoint, so the lane composes on the
-      # mnemonic alone and then fails forever against a node that cannot serve
-      # it. Measured on 09-17 with the URL unset: every head read answered 429
-      # ("Too many requests for a specific RPC call") about once a second, and
-      # the live task never advanced past its first slot. Gating the three
-      # enable flags on one explicit switch is what keeps that from being the
-      # default state of the stack.
-      #
-      # To run it, put SOLANA_NODE_URL in application/deploy/local/.env.
-      #
-      # CHECK THE NODE FIRST — the requirements are executable; the third
-      # argument is SOLANA_HISTORY_FLOOR_SLOT as set below:
+      # Solana devnet, the same mnemonic as Tron. The endpoint is the switch: set
+      # SOLANA_NODE_URL in .env and Solana runs; leave it out and Solana is absent
+      # (compose's ${VAR:+...} tests set-and-non-empty, so the mnemonic follows the
+      # URL). Check a node first; the third argument is SOLANA_HISTORY_FLOOR_SLOT:
       #   scripts/nodes/verify-solana-node.sh <url> devnet 116113408
-      # It names which requirement a node fails instead of letting the backend
-      # discover it as a restart loop, and it tells a node that LACKS a
-      # capability apart from one that was merely busy.
-      #
-      # WHY A KEY ON DEVNET. Measured 2026-09-17: devnet produces 6.1 blocks/s
-      # while the public api.devnet.solana.com allows 40 calls per 10 s PER
-      # METHOD per IP, so the scanner cannot keep up with the head on it at all
-      # and the lag grows without bound. No keyless devnet alternative exists —
-      # drpc, ankr and onfinality all require a key for devnet and publicnode
-      # has no devnet. Mainnet produces ~2.5 slots/s, so this is a devnet
-      # problem specifically; devnet is the faster network.
-      #
-      # NOTHING HERE IS TUNED TO A PROVIDER. SOLANA_RPS is the client's own
-      # ceiling, not a provider's quota, and no requirement in
-      # scripts/nodes/verify-solana-node.sh is expressed in one vendor's
-      # credits, compute units or plan names.
-      #
-      # A keyed URL carries its key in the query or the path, and that is safe
-      # here: pkg/blockchains/solana/client redacts every URL in every error down
-      # to scheme+host before it reaches a log or task_health.last_error, tested
-      # against a path key, an api-key query and a basic-auth password. That
-      # redaction did not exist on 2026-09-15 and was the reason a key could not
-      # be accepted then.
-      # THE ENDPOINT IS THE SWITCH. Set SOLANA_NODE_URL and Solana runs; leave
-      # it out of .env and Solana is absent. One variable, and the coupling is
-      # the true one — a chain with no endpoint has nothing to scan.
-      #
-      # Two failed attempts are worth recording, because both took the WHOLE
-      # backend down rather than just Solana:
-      #
-      #   - gating SOLANA_CANONICAL_ENABLED: a chain composes on its mnemonic,
-      #     and a composed Solana with canonical ingestion off is refused
-      #     outright ("canonical ingestion is the only ingestion path, so
-      #     without it this chain records nothing while appearing healthy").
-      #     The "off" switch was itself fatal.
-      #   - a separate SOLANA_ENABLED=false: compose's `${VAR:+…}` tests
-      #     SET-AND-NON-EMPTY, not truthiness, so the string "false" turned the
-      #     chain ON.
+      # The public devnet endpoint cannot keep pace with devnet's ~6 blocks/s, so
+      # use a keyed provider; every error shows its URL as scheme and host only.
       SOLANA_WALLET_MNEMONIC: ${SOLANA_NODE_URL:+${SOLANA_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}}
       SOLANA_NODE_URL: ${SOLANA_NODE_URL:-}
-      SOLANA_CANONICAL_ENABLED: "true"
       SOLANA_OUTBOUND_ENABLED: "true"
       SOLANA_SWEEP_ENABLED: "true"
-      # Measured, not guessed. 8 was chosen for a stingy free tier and was too
-      # LOW: the limiter has burst 1, so every call waits 1/RPS, and a scan
-      # cycle makes many (head read, the getBlocks proof, then a getBlock per
-      # slot). At 8/s the cycle ran out of its own deadline before it ran out of
-      # allowance — "rate: Wait(n=1) would exceed context deadline", which is
-      # our limiter refusing, not the provider.
-      #
-      # devnet produces 6.1 blocks/s, so anything at or under ~10 cannot even
-      # keep up with the head, let alone catch up after a gap.
+      # The client's own ceiling: at 10 or less the scanner cannot keep up with devnet.
       SOLANA_RPS: ${SOLANA_RPS:-40}
-      # The range the node must prove it searched. getFirstAvailableBlock read
-      # 116,113,408 on both 2026-09-15 and 2026-09-17; the finalized head was
-      # 499,864,327 on the second. The walk is by address signatures, not by
-      # block, so the width of that span costs nothing.
+      # The range the node must prove it searched (its getFirstAvailableBlock).
       SOLANA_HISTORY_FLOOR_SLOT: "116113408"
-      # Bitcoin signet acceptance (2026-09-15): the bitcoind service below for
-      # blocks, and a public Esplora for the address index Core does not keep.
-      # Same mnemonic as Tron by reference.
-      #
-      # CONFIRMATIONS 2 (and the reorg depth that must sit under it) because a
-      # signet block is ~10 minutes: the default 6 would put every step an hour
-      # apart. It exercises the same code, only sooner.
-      #
-      # The address type belongs to the DEPLOYMENT, not to a wallet: this value
-      # decides the treasury AND every deposit address, and two custody guards
-      # refuse a start that changes it (wallet_meta.main_wallet, then the
-      # immutable chain_signer_bindings row). So the acceptance runs all four
-      # the signer supports as four separate cycles, purging the chain and both
-      # guards between them -- not one consolidation over mixed inputs. Proven
-      # 2026-09-16: p2pkh, p2sh-p2wpkh, p2wpkh and p2tr each swept and
-      # reconciled to the satoshi, and their transaction sizes differ exactly as
-      # the script types require. Note p2wpkh is the config spelling; `bech32`
-      # is only the public API's outward name for it and fails at startup here.
+      # Bitcoin signet: the bitcoind service below for blocks, a public Esplora
+      # for the address index Core does not keep, the same mnemonic as Tron.
+      # Two confirmations, and a reorg depth under them: a signet block takes
+      # about ten minutes. The address type belongs to the deployment, the
+      # treasury's and every deposit address's: a start that changes it is
+      # refused.
       BITCOIN_WALLET_MNEMONIC: ${BITCOIN_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
       BITCOIN_WALLET_ADDRESS_TYPE: "p2tr"
       BITCOIN_NODE_URL: "http://bitcoind:38332"
@@ -183,7 +83,6 @@ services:
       BITCOIN_SWEEP_ENABLED: "true"
       BITCOIN_SWEEP_MINIMUM_SAT: "20000"
       DEPOSIT_WALLET_WORKER_ENABLED: "true"
-      HISTORY_BACKFILL_WORKER_ENABLED: "true"
 
   # Bitcoin signet node for the acceptance loop. Signet is the right network
   # here: a few hundred megabytes, a free faucet, and the same consensus rules

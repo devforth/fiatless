@@ -151,8 +151,7 @@ func (s statusRow) status(tx *gorm.DB) (string, error) {
 	return current, nil
 }
 
-func jobCandidateCTE(attempts string) string {
-	return `
+var jobCandidateCTE = `
 		WITH candidate AS (
 			SELECT job.id, job.wallet_id, job.deposit_wallet_id, job.blockchain_id
 			FROM history_backfill_jobs AS job
@@ -162,7 +161,7 @@ func jobCandidateCTE(attempts string) string {
 			WHERE job.job_protocol = 1
 			  AND COALESCE(deposit.history_sync_status, meta.history_sync_status)
 			      IN ('pending', 'running')
-			  AND job.attempt_count ` + attempts + ` job.max_attempts
+			  AND job.attempt_count < job.max_attempts
 			  AND (%s)
 			  AND ` + quarantine.Filter("job.id", "", quarantine.History) + `
 			  AND (
@@ -173,16 +172,15 @@ func jobCandidateCTE(attempts string) string {
 			FOR UPDATE OF job SKIP LOCKED
 			LIMIT 1
 		)`
-}
 
 // The head job, locked before it is written, so a write the database refuses still names its job.
-func lockHeadJob(tx *gorm.DB, attempts, predicate string, predicateArgs []any, now time.Time) (Job, error) {
+func lockHeadJob(tx *gorm.DB, predicate string, predicateArgs []any, now time.Time) (Job, error) {
 	var head struct {
 		ID           uuid.UUID `gorm:"column:id"`
 		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	}
 	args := append(append([]any{}, predicateArgs...), now, now)
-	if err := tx.Raw(fmt.Sprintf(jobCandidateCTE(attempts), predicate)+` SELECT id, blockchain_id FROM candidate`,
+	if err := tx.Raw(fmt.Sprintf(jobCandidateCTE, predicate)+` SELECT id, blockchain_id FROM candidate`,
 		args...).Scan(&head).Error; err != nil {
 		return Job{}, fmt.Errorf("select the head history backfill job: %w", err)
 	}
@@ -220,7 +218,7 @@ func (s *SQLStore) Claim(
 		if err != nil {
 			return err
 		}
-		if head, err = lockHeadJob(tx, "<", predicate, predicateArgs, now); err != nil {
+		if head, err = lockHeadJob(tx, predicate, predicateArgs, now); err != nil {
 			return err
 		}
 		expiresAt := historyTime(now.Add(leaseDuration))
@@ -580,70 +578,6 @@ func (s *SQLStore) terminalFailure(
 		return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
 			"failed", now, map[string]any{"code": failure.Code})
 	})
-}
-
-func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bool, error) {
-	predicate, predicateArgs, err := exactKeyPredicate(keys)
-	if err != nil {
-		return false, err
-	}
-	if predicate == "" {
-		return false, nil
-	}
-	var exhausted claimedJobRow
-	var head Job
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now, err := historyDatabaseTime(tx)
-		if err != nil {
-			return err
-		}
-		if head, err = lockHeadJob(tx, ">=", predicate, predicateArgs, now); err != nil {
-			return err
-		}
-		result := tx.Raw(headJobCTE+`
-			UPDATE history_backfill_jobs AS job
-			SET status = 'dead', next_attempt_at = NULL,
-				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-				last_error = 'history backfill failed with code history_backfill_attempts_exhausted',
-				last_error_at = ?, completed_at = ?, updated_at = ?
-			FROM candidate
-			JOIN wallets AS wallet ON wallet.id = candidate.wallet_id
-			LEFT JOIN deposit_wallets AS deposit ON deposit.id = candidate.deposit_wallet_id
-			WHERE job.id = candidate.id
-			RETURNING job.id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
-				COALESCE(deposit.address, wallet.address) AS address,
-				deposit.routing_tag, deposit.history_floor_position,
-				job.provider, job.stream,
-				job.generation, job.frozen_upper_boundary, job.opaque_cursor,
-				job.allowlist_revision, job.attempt_count, job.delivery_count,
-				job.max_attempts, ''::text AS lease_owner,
-				?::timestamptz AS lease_acquired_at, ?::timestamptz AS lease_expires_at,
-				job.created_at
-		`, head.ID, now, now, now, now, now).Scan(&exhausted)
-		if result.Error != nil {
-			return fmt.Errorf("finalize exhausted history backfill job: %w", result.Error)
-		}
-		if result.RowsAffected == 0 || exhausted.ID == uuid.Nil {
-			return ErrNoJob
-		}
-		failure := SafeError{
-			Code:          "history_backfill_attempts_exhausted",
-			PublicMessage: "Wallet history synchronization could not be completed.",
-		}
-		job := exhausted.job()
-		if err := markHistoryFailed(tx, job, failure, now); err != nil {
-			return err
-		}
-		return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
-			"failed", now, map[string]any{"code": failure.Code})
-	})
-	if errors.Is(err, ErrNoJob) {
-		return false, nil
-	}
-	if head.ID != uuid.Nil {
-		err = s.setAside(ctx, head, "history_finalization_refused", err)
-	}
-	return exhausted.ID != uuid.Nil, err
 }
 
 func exactKeyPredicate(keys []AdapterKey) (string, []any, error) {

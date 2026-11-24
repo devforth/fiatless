@@ -32,7 +32,6 @@ func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) 
 			t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
 			t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
 			environment := map[string]string{
-				"EVM_CANONICAL_ENABLED":           "true",
 				"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 				"EVM_SWEEP_ENABLED":               "true",
 				"EVM_OUTBOUND_ENABLED":            "true",
@@ -53,7 +52,6 @@ func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) 
 				DynamicEVMProfiles:         dynamicProvisionCatalog(t, evmCompositionIndexer(t)),
 				DynamicEVMAdmissionTimeout: 10 * time.Second,
 				DynamicEVMMaxNetworks:      8,
-				DynamicEVMAllowPrivateRPC:  true,
 			}); err != nil || !enabled {
 				t.Fatalf("initialize the EVM chain: enabled=%v err=%v", enabled, err)
 			}

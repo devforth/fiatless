@@ -48,8 +48,8 @@ These checks need no second source:
   signature carries its chain id, so it is valid on one network only.
 - **Fee ceilings.** A payout never pays more fee than its ceiling allows,
   whatever the node quotes: `EVM_OUTBOUND_POLICIES_JSON`,
-  `TRON_OUTBOUND_MAX_FEE_SUN`, `BITCOIN_OUTBOUND_MAX_FEE_RATE`, and XRPL's
-  fixed `XRPL_OUTBOUND_FEE_DROPS`.
+  `TRON_OUTBOUND_FEE_LIMIT_SUN`, `BITCOIN_OUTBOUND_MAX_FEE_RATE`, XRPL's fixed
+  `XRPL_OUTBOUND_FEE_DROPS`, and Solana's 5000-lamport base fee.
 - **Transport.** On mainnet every node, index and explorer URL must be
   reached over TLS unless it sits at a literal loopback or private IP address
   (a host name, a compose service name included, is not one); a URL with a

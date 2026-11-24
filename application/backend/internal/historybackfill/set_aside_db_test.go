@@ -219,49 +219,6 @@ func TestAHistoryJobWhoseOutcomeKeepsFailingIsSetAside(t *testing.T) {
 	}
 }
 
-// Finalization runs before every claim, so one exhausted job it could not finalize stopped the whole history lane.
-func TestAnExhaustedHistoryJobWhoseFinalizationKeepsFailingIsSetAside(t *testing.T) {
-	for _, timing := range []string{atCommit, inTheWrite} {
-		t.Run(timing, func(t *testing.T) {
-			fixture := newEnrollmentFixture(t)
-			ctx := context.Background()
-			exhausted := fixture.seedWallet(t, "exhausted", time.Now().UTC().Add(-time.Hour), 1)
-			healthy := fixture.seedWallet(t, "healthy", time.Now().UTC().Add(-time.Minute), 1)
-			if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
-				ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5); err != nil {
-				t.Fatalf("enroll the wallets: %v", err)
-			}
-			jobID := jobOf(t, fixture.db, exhausted)
-			testutil.WithTriggersDisabled(t, fixture.db, "history_backfill_jobs", func(tx *gorm.DB) {
-				testutil.MustExec(t, tx, `UPDATE history_backfill_jobs SET attempt_count = max_attempts WHERE id = ?`, jobID)
-			})
-			refuseHistoryWrite(t, fixture.db, timing, "history_backfill_jobs", jobID, "NEW.status = 'dead'")
-			native, _ := evmStreamKeys(fixture.blockchainID)
-			keys := []historybackfill.AdapterKey{native}
-			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				store := historyStore(t, runtime)
-				for round := 1; round <= quarantine.Threshold; round++ {
-					if _, err := store.FinalizeExhausted(ctx, keys); err == nil ||
-						!strings.Contains(err.Error(), injectedHistoryRefusal) {
-						t.Fatalf("round %d finalization = %v, want refused", round, err)
-					}
-				}
-				if finalized, err := store.FinalizeExhausted(ctx, keys); finalized || err != nil {
-					t.Fatalf("finalization after the job was set aside = %t, %v; want nothing to finalize", finalized, err)
-				}
-				job, err := store.Claim(ctx, "history", keys, time.Minute)
-				if err != nil || job.DepositWalletID != healthy {
-					t.Fatalf("the lane's next claim = %+v, %v; want the healthy wallet's job", job, err)
-				}
-			})
-			want := fmt.Sprintf("operator_attention/%d/history_finalization_refused SQLSTATE 23514", quarantine.Threshold)
-			if got := testutil.SetAsideState(t, fixture.db, quarantine.History, jobID); got != want {
-				t.Fatalf("the exhausted job is %s, want %s", got, want)
-			}
-		})
-	}
-}
-
 // Only refusals in a row count: a yield that commits ends the run, and a lost lease is never the job's fault.
 func TestASuccessEndsAHistoryJobsRunAndALostLeaseNeverCounts(t *testing.T) {
 	fixture := newEnrollmentFixture(t)

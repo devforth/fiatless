@@ -30,7 +30,6 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(),
 		Lookuper: envconfig.MapLookuper(map[string]string{
-			"EVM_CANONICAL_ENABLED":           "true",
 			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 			// No built-in mnemonic, so the sweepKeyMaterial fallback cannot stand in for a lost resolver.
 			"EVM_SWEEP_ENABLED": "true",
@@ -49,7 +48,6 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 		DynamicEVMProfiles:         dynamicProvisionCatalog(t, indexerURL),
 		DynamicEVMAdmissionTimeout: 10 * time.Second,
 		DynamicEVMMaxNetworks:      8,
-		DynamicEVMAllowPrivateRPC:  true,
 	})
 	if err != nil || !enabled {
 		t.Fatalf("initialize a sweep-enabled dynamic-only EVM chain: enabled=%v err=%v",
@@ -116,7 +114,6 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 			if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 				Target: chain.Config(),
 				Lookuper: envconfig.MapLookuper(map[string]string{
-					"EVM_CANONICAL_ENABLED":           "true",
 					"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 					"EVM_SWEEP_ENABLED":               "true",
 					"EVM_OUTBOUND_ENABLED":            "true",
@@ -131,7 +128,6 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 				DynamicEVMProfiles:         dynamicProvisionCatalog(t, evmCompositionIndexer(t)),
 				DynamicEVMAdmissionTimeout: 10 * time.Second,
 				DynamicEVMMaxNetworks:      8,
-				DynamicEVMAllowPrivateRPC:  true,
 			}); err != nil || !enabled {
 				t.Fatalf("initialize the EVM chain: enabled=%v err=%v", enabled, err)
 			}

@@ -38,15 +38,6 @@ type Task struct {
 	AgainAfterFailure bool
 }
 
-const MaximumPollInterval = 24 * time.Hour
-
-func ValidatePollInterval(name string, poll time.Duration) error {
-	if poll <= 0 || poll > MaximumPollInterval {
-		return fmt.Errorf("%s must be positive and no greater than %s", name, MaximumPollInterval)
-	}
-	return nil
-}
-
 // fast is for the loop holding a signed transaction or fee reservation against a freshness window.
 func Pace(poll time.Duration) (slow, fast time.Duration) {
 	fast = poll / 3

@@ -11,9 +11,9 @@
 #   PC3  no test or default credential, and no seed phrase, can reach a production-mode artifact
 #   PC4  every externally supplied secret is an interface, never a value, and none mainnet needs is missing
 #   PC5  transport admission is declared for ingress and every provider
-#   PC6  migration is a job, rollback is a job, and images arrive as digest inputs
+#   PC6  migration is a job, and images arrive as digest inputs
 #   PC7  retired with the backup tooling: Fiatless ships none (docs/runbooks/backup-restore-and-pitr.md)
-#   PC8  the rollback job renders an argv golang-migrate's down subcommand can parse
+#   PC8  retired with the rollback job: a release rolls back by its images, and the schema only moves forward
 #   PC9  the rendered composition passes every value through a required input, and sets no other field
 #   PC10 no documented command prints the whole compose render, or starts a "clean" shell that reads the profile
 #   PC11 the images build from base images pinned by digest, and CI's scanner images are pinned by digest
@@ -201,8 +201,7 @@ compose_version() {
     echo $(((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]}) * 1000 + 10#${BASH_REMATCH[3]}))
 }
 
-# PC8 and PC9 read docker compose's rendering through jq: a missing or old tool is named, never read as a broken
-# composition.
+# PC9 reads docker compose's rendering through jq: a missing or old tool is named, never read as a broken composition.
 require_tools() {
     local version found
     if ! docker compose version >/dev/null 2>&1; then
@@ -508,9 +507,10 @@ $(printf '%s\n' "$defaulted" | cut -d: -f1 | sed 's/^/     line /')"
     local literal_secret
     # No prefix is required before the secret-shaped name: a bare `DATABASE_URL:`
     # is exactly the key this must catch; `- KEY=value` and a quoted key also assign. Names match in any case.
-    literal_secret=$(grep -niE "^[[:space:]]*(-[[:space:]]+)?[\"']?[A-Za-z0-9_]*$SECRET_KEY_NAME_RE[\"']?[[:space:]]*[:=][[:space:]]*[^\$[:space:]]" <<<"$body")
+    # A required input counts too: compose prints its message when the input is missing, so it must never hold one.
+    literal_secret=$(grep -niE "^[[:space:]]*(-[[:space:]]+)?[\"']?[A-Za-z0-9_]*$SECRET_KEY_NAME_RE[\"']?[[:space:]]*[:=][[:space:]]*[^[:space:]]" <<<"$body")
     if [[ -n $literal_secret ]]; then
-        fail PC4 "the production composition assigns a secret-shaped key a literal value. Supply it
+        fail PC4 "the production composition assigns a secret-shaped key a value or a required input. Supply it
      through the operator-rendered env_file instead:
 $(printf '%s\n' "$literal_secret" | cut -d: -f1 | sed 's/^/     line /')"
     fi
@@ -723,7 +723,7 @@ check_transport_admission() {
         'MODE=mainnet' \
         'DATABASE_SSLMODE=verify-full' \
         'TRON_NODE_TLS=true' \
-        'EVM_DYNAMIC_ALLOW_PRIVATE_RPC=false' \
+        'EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS=false' \
         'WEBHOOK_ALLOW_PRIVATE_ENDPOINTS=false'; do
         key=${required_value%%=*}
         value=${required_value#*=}
@@ -763,7 +763,7 @@ $(printf '%s\n' "$published" | sed 's/^/     /')
 }
 
 # ---------------------------------------------------------------------------
-# PC6 — deployment, migration and rollback contract
+# PC6 — deployment and migration contract
 # ---------------------------------------------------------------------------
 check_deploy_contract() {
     local entered=$FAILURES
@@ -778,13 +778,10 @@ check_deploy_contract() {
      that was built, scanned and verified, supplied as a digest-pinned input."
     fi
 
-    local service
-    for service in migrate migrate-down; do
-        if ! grep -qE "^[[:space:]]{2}$service:" <<<"$body"; then
-            fail PC6 "the production composition has no '$service' service; schema change and
-     rollback are jobs, not side effects of application start"
-        fi
-    done
+    if ! grep -qE "^[[:space:]]{2}migrate:" <<<"$body"; then
+        fail PC6 "the production composition has no 'migrate' service; a schema change is a job, not a
+     side effect of application start"
+    fi
 
     local app
     for app in api admin; do
@@ -822,68 +819,7 @@ $(printf '%s\n' "$unrequired" | cut -c3- | grep -oE '^[A-Za-z_][A-Za-z0-9_]*' | 
         fi
     done <<<"$used"
 
-    note PC6 "migration and rollback are jobs, and every deployment input is a declared, required digest/value" "$entered"
-}
-
-# ---------------------------------------------------------------------------
-# PC8 — the rollback job renders an argv golang-migrate can parse
-# ---------------------------------------------------------------------------
-# The property that matters is the argv golang-migrate's CLI receives, and that
-# argv only exists after ${...} interpolation runs. Reading the YAML text is
-# not enough to see this: 'down', '-limit', '1' is a perfectly well-formed
-# three-item list, and golang-migrate v4.19.1's down subcommand only rejects
-# -limit once it tries to parse that argv. So this check shells out, to the
-# same `docker compose ... config` an operator's own rollback command resolves
-# through.
-check_rollback_argv() {
-    local entered=$FAILURES
-    require_file PC8 "$PROD_COMPOSE" || return
-    require_file PC8 "$FIXTURE_ENV" || return
-    require_tools PC8 || return
-
-    local rendered missing
-    local -a render=(docker compose --env-file "$FIXTURE_ENV" --profile rollback -f "$PROD_COMPOSE" config --format json)
-    # A warning on stderr is not part of the JSON.
-    if ! rendered=$("${render[@]}" 2>/dev/null); then
-        # Compose's error can quote a value, a required input's message included: only names are printed.
-        missing=$("${render[@]}" 2>&1 >/dev/null | grep -oE 'required variable [A-Za-z_][A-Za-z0-9_]* is missing' |
-            cut -d' ' -f3 | sort -u | paste -sd' ' -)
-        fail PC8 "rendering the rollback profile failed, so the operator's 'docker compose --profile
-     rollback run --rm migrate-down' would fail before golang-migrate ever runs. Missing inputs: ${missing:-none}
-     See why: docker compose --env-file fixture.env --profile rollback -f compose.yml config"
-        return
-    fi
-
-    local command_json jq_status
-    command_json=$(printf '%s' "$rendered" | jq -ce '.services["migrate-down"].command // empty' 2>&1)
-    jq_status=$?
-    if [[ $jq_status -ne 0 || -z $command_json ]]; then
-        fail PC8 "the rendered composition has no migrate-down command array to check"
-        return
-    fi
-
-    local count path_arg db_arg down_arg step_arg
-    count=$(printf '%s' "$command_json" | jq 'length')
-    path_arg=$(printf '%s' "$command_json" | jq -r '.[0] // empty')
-    db_arg=$(printf '%s' "$command_json" | jq -r '.[1] // empty')
-    down_arg=$(printf '%s' "$command_json" | jq -r '.[2] // empty')
-    step_arg=$(printf '%s' "$command_json" | jq -r '.[3] // empty')
-
-    if [[ $count -ne 4 ]]; then
-        fail PC8 "migrate-down's rendered command has $count element(s). golang-migrate
-     v4.19.1's down subcommand takes exactly [-path=..., -database=..., down, <count>] -- a
-     positional count or -all, never a -limit flag"
-    elif [[ $path_arg != -path=/migrations ]]; then
-        fail PC8 "migrate-down's first argument is not -path=/migrations"
-    elif [[ $db_arg != -database=* ]]; then
-        fail PC8 "migrate-down's second argument is not a -database=<dsn>"
-    elif [[ $down_arg != down ]]; then
-        fail PC8 "migrate-down's third argument is not the literal down subcommand"
-    elif ! [[ $step_arg =~ ^[1-9][0-9]*$ ]]; then
-        fail PC8 "migrate-down's fourth argument is not a positive integer step count"
-    fi
-
-    note PC8 "the rendered rollback argv is exactly [-path=..., -database=..., down, <positive integer>]" "$entered"
+    note PC6 "migration is a job, and every deployment input is a declared, required digest/value" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -922,7 +858,7 @@ check_rendered_secrets() {
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
                     "profiles", "restart", "secrets", "stop_grace_period", "read_only", "tmpfs", "cap_drop",
                     "security_opt") or
-                (($service == "migrate" or $service == "migrate-down") and IN("command", "volumes")) | not) |
+                ($service == "migrate" and IN("command", "volumes")) | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
             # The isolation fields only tighten: a read-only root, tmpfs paths, and no new privileges.
             (select($spec | has("read_only") and .read_only != true) | "services.\($service).read_only"),
@@ -934,9 +870,9 @@ check_rendered_secrets() {
                 select(type == "string" or (type == "object" and ((keys - ["source", "target"]) | length) == 0 and
                     (.source | type) == "string" and (.target == null or .target == "/run/secrets/\(.source)")) | not) |
                 "services.\($service).secrets"),
-            (select($service == "migrate" or $service == "migrate-down") | ($spec.command // []) |
+            (select($service == "migrate") | ($spec.command // []) |
                 if type == "array" then .[] else . end |
-                select(. == "-path=/migrations" or . == "up" or . == "down" or required or
+                select(. == "-path=/migrations" or . == "up" or
                     (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
                 "services.\($service).command")),
         ((.configs // {}) | to_entries[] | select(.value.content != null) | "configs.\(.key)"),
@@ -958,8 +894,8 @@ check_rendered_secrets() {
      profiles, networks, secrets, stop_grace_period, read_only: true, tmpfs, cap_drop and no-new-privileges:true,
      so none builds an image, sets an entrypoint, a user, a health check or a
      hook, shares the host's network, process or IPC namespace, or gains a privilege or capability; only
-     migrate and migrate-down also take volumes and a command, of -path=/migrations, -database=\${VAR:?message},
-     up or down, and \${VAR:?message}; a service's secret mounts at /run/secrets/<name>, and each secret is a
+     migrate also takes volumes and a command, of -path=/migrations, -database=\${VAR:?message} and up; a
+     service's secret mounts at /run/secrets/<name>, and each secret is a
      file: \${VAR:?message} with no content, environment or external source; no config carries inline content;
      and nothing holds a URL with a password. Remove the field, or supply the value through the
      operator-rendered env_file:
@@ -1159,7 +1095,6 @@ run_checks() {
     check_secret_interfaces
     check_transport_admission
     check_deploy_contract
-    check_rollback_argv
     check_rendered_secrets
     check_runbook_commands
     check_pinned_images
@@ -1378,16 +1313,7 @@ self_test() {
         "PC5|every transport setting it refuses holds a value|grep -q '^ETHEREUM_NODE_URL=https://' application/deploy/production/production.env.reference && sed -i -e 's/^MODE=mainnet/MODE=hunter2/' -e 's/^DATABASE_SSLMODE=verify-full/DATABASE_SSLMODE=hunter2/' -e 's/^TRON_NODE_TLS=true/TRON_NODE_TLS=hunter2/' -e 's|^ETHEREUM_NODE_URL=https://|ETHEREUM_NODE_URL=http://hunter2.|' application/deploy/production/production.env.reference"
         "PC6|the api stops waiting for the migration job|sed -i '0,/service_completed_successfully/s//service_started/' application/deploy/production/compose.yml"
         "PC6|the composition requires an undocumented input|sed -i 's|restart: unless-stopped|user: \${FIATLESS_UNDOCUMENTED:?nope}|' application/deploy/production/compose.yml"
-        "PC8|the rollback command keeps -limit|sed -i '/^      - down\$/a\      - -limit' application/deploy/production/compose.yml"
-        "PC8|the rollback step count is missing|sed -i '/\${FIATLESS_ROLLBACK_STEPS:?[^}]*}/d' application/deploy/production/compose.yml"
-        "PC8|the rollback step count is zero|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=0|' application/deploy/production/fixture.env"
-        "PC8|the rollback step count is negative|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=-3|' application/deploy/production/fixture.env"
-        "PC8|the rollback step count is not an integer|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=hunter2|' application/deploy/production/fixture.env"
-        "PC8|a required input's message holds a value|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      ETHEREUM_WALLET_MNEMONIC: \${ETHEREUM_WALLET_MNEMONIC:?hunter2 words}\n&|' application/deploy/production/compose.yml"
-        "PC8|the rollback command gains a value|grep -q '^      - down\$' application/deploy/production/compose.yml && sed -i '/^      - down\$/a\      - hunter2' application/deploy/production/compose.yml"
-        "PC8|the rollback's first argument is changed|grep -q '^  migrate-down:\$' application/deploy/production/compose.yml && sed -i '/^  migrate-down:\$/,/^  api:\$/s|- -path=/migrations\$|- -path=/hunter2|' application/deploy/production/compose.yml && grep -q -- '- -path=/hunter2' application/deploy/production/compose.yml"
-        "PC8|the rollback's second argument is not a database flag|grep -q '^  migrate-down:\$' application/deploy/production/compose.yml && sed -i '/^  migrate-down:\$/,/^  api:\$/s|- -database=.*|- hunter2|' application/deploy/production/compose.yml && grep -q -- '- hunter2\$' application/deploy/production/compose.yml"
-        "PC8|the rollback's subcommand is changed|grep -q '^      - down\$' application/deploy/production/compose.yml && sed -i 's|^      - down\$|      - hunter2|' application/deploy/production/compose.yml"
+        "PC4|a secret takes a required input, whose message prints where its value belongs|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      ETHEREUM_WALLET_MNEMONIC: \${ETHEREUM_WALLET_MNEMONIC:?hunter2 words}\n&|' application/deploy/production/compose.yml"
         "PC9|a secret's value sits on the line after its key|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      ETHEREUM_WALLET_MNEMONIC:\n        hunter2 words\n&|' application/deploy/production/compose.yml"
         "PC9|a secret is a flow mapping|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    environment: { BSC_WALLET_MNEMONIC: hunter2 }\n&|' application/deploy/production/compose.yml"
         "PC9|a secret is a flow sequence|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    environment: [ \"ETHEREUM_WALLET_MNEMONIC=hunter2\" ]\n&|' application/deploy/production/compose.yml"
@@ -1410,7 +1336,6 @@ self_test() {
         "PC9|an anchored build bakes a seed inline|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-b: \&b { build: { context: ., dockerfile_inline: \"FROM busybox\\\\nENV ETHEREUM_WALLET_MNEMONIC=hunter2\" } }|' -e 's|^  api:\$|&\n    <<: *b|' application/deploy/production/compose.yml"
         "PC9|an added service runs a command|grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i 's|^  api:\$|  seedsvc:\n    image: busybox\n    command: [\"/bin/sh\", \"-c\", \"echo hunter2\"]\n&|' application/deploy/production/compose.yml"
         "PC9|migrate's command carries a literal DSN|grep -q '^  migrate:\$' application/deploy/production/compose.yml && sed -i '0,/- -database=\${FIATLESS_MIGRATION_DATABASE_URL:?[^}]*}/s||- -database=postgres://fiatless_schema_owner:hunter2@db.internal/fiatless|' application/deploy/production/compose.yml && grep -q 'hunter2@db.internal' application/deploy/production/compose.yml"
-        "PC9|the rollback's database flag carries a value|grep -q '^  migrate-down:\$' application/deploy/production/compose.yml && sed -i '/^  migrate-down:\$/,/^  api:\$/s|- -database=.*|- -database=hunter2|' application/deploy/production/compose.yml && grep -q -- '- -database=hunter2\$' application/deploy/production/compose.yml"
         "PC9|a required input's message holds a URL with a password|grep -q 'FIATLESS_API_PORT:?' application/deploy/production/compose.yml && sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:?postgres://u:hunter2@db.internal/x}|' application/deploy/production/compose.yml"
         "PC9|a top-level key holds a URL with a password|test -f application/deploy/production/compose.yml && printf '\"x-postgres://u:hunter2@db.internal/x\": 1\n' >> application/deploy/production/compose.yml"
         "PC9|compose cannot render the composition|test -f application/deploy/production/compose.yml && printf 'services: [\n' >> application/deploy/production/compose.yml"
@@ -1514,7 +1439,7 @@ self_test() {
         fi
     done
 
-    # A missing tool is named by PC8 and PC9, never read as a broken composition.
+    # A missing tool is named by PC9, never read as a broken composition.
     local tool bin
     for tool in 'jq|jq is not on PATH' 'docker|docker compose is not available'; do
         cases=$((cases + 1))
@@ -1525,16 +1450,16 @@ self_test() {
         output=$(PATH=$bin FIATLESS_CONTRACT_ROOT=$sandbox "$SELF" 2>&1)
         status=$?
         rm -rf "$sandbox" "$bin"
-        if [[ $status -ne 0 && $output == *"FAIL PC8  ${tool#*|}"* && $output == *"FAIL PC9  ${tool#*|}"* ]]; then
-            printf 'ok   PC8  fails naming the tool when %s\n' "${tool#*|}"
+        if [[ $status -ne 0 && $output == *"FAIL PC9  ${tool#*|}"* ]]; then
+            printf 'ok   PC9  fails naming the tool when %s\n' "${tool#*|}"
         else
-            printf 'SELF-TEST FAIL: with %s missing the verifier did not name it in PC8 and PC9:\n%s\n' "${tool%%|*}" \
+            printf 'SELF-TEST FAIL: with %s missing the verifier did not name it in PC9:\n%s\n' "${tool%%|*}" \
                 "$output" >&2
             bad=$((bad + 1))
         fi
     done
 
-    # A compose older than 2.40.3 is named by PC8 and PC9 too; the version is compared as numbers, not text.
+    # A compose older than 2.40.3 is named by PC9 too; the version is compared as numbers, not text.
     local reported real_docker
     real_docker=$(command -v docker)
     for reported in 2.40.2 2.9.99 '' 2.40.3; do
@@ -1555,11 +1480,11 @@ self_test() {
                 printf 'SELF-TEST FAIL: docker compose reporting %s failed the verifier:\n%s\n' "$reported" "$output" >&2
                 bad=$((bad + 1))
             fi
-        elif [[ $status -ne 0 && $output == *"FAIL PC8  docker compose reports version ${reported:-none}, and this check needs $MINIMUM_COMPOSE"* &&
+        elif [[ $status -ne 0 &&
             $output == *"FAIL PC9  docker compose reports version ${reported:-none}, and this check needs $MINIMUM_COMPOSE"* ]]; then
-            printf 'ok   PC8  fails naming the version when docker compose reports %s\n' "${reported:-none}"
+            printf 'ok   PC9  fails naming the version when docker compose reports %s\n' "${reported:-none}"
         else
-            printf 'SELF-TEST FAIL: docker compose reporting %s was not named in PC8 and PC9:\n%s\n' "${reported:-none}" \
+            printf 'SELF-TEST FAIL: docker compose reporting %s was not named in PC9:\n%s\n' "${reported:-none}" \
                 "$output" >&2
             bad=$((bad + 1))
         fi

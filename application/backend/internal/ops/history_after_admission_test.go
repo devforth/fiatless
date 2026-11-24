@@ -250,7 +250,7 @@ func (n admissionNetwork) walk(t *testing.T, available bool) {
 			t.Fatal(err)
 		}
 		worker, err := historybackfill.NewWorker(store, registry,
-			historybackfill.Config{Enabled: true, WorkerID: "admission-history-test"})
+			historybackfill.Config{WorkerID: "admission-history-test"})
 		if err != nil {
 			t.Fatal(err)
 		}

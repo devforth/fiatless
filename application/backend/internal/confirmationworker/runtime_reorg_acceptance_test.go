@@ -42,7 +42,7 @@ const tronRequiredConfirmations = 20
 
 func tronReorgConfig(owner string) tronruntime.Config {
 	return tronruntime.Config{
-		Enabled: true, Owner: owner,
+		Owner:                 owner,
 		RequiredConfirmations: tronRequiredConfirmations, MaxReorgDepth: 16,
 	}
 }
@@ -341,7 +341,7 @@ const solanaRequiredConfirmations = 1
 
 func solanaReorgConfig(owner string) solanaruntime.Config {
 	return solanaruntime.Config{
-		Enabled: true, Owner: owner,
+		Owner:                 owner,
 		RequiredConfirmations: solanaRequiredConfirmations, MaxReorgDepth: 16,
 	}
 }
@@ -539,7 +539,7 @@ func solanaHash(t *testing.T, hash string) solanago.Hash {
 
 func xrplReorgConfig(owner string) xrplruntime.Config {
 	return xrplruntime.Config{
-		Enabled: true, Owner: owner,
+		Owner: owner,
 	}
 }
 

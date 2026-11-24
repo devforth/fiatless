@@ -98,7 +98,6 @@ func TestChangingTheBitcoinAddressTypeIsRefusedOnceWalletsExist(t *testing.T) {
 		Lookuper: envconfig.MapLookuper(map[string]string{
 			"BITCOIN_WALLET_MNEMONIC":     mainnetTestMnemonic,
 			"BITCOIN_NODE_URL":            node.URL,
-			"BITCOIN_CANONICAL_ENABLED":   "true",
 			"BITCOIN_WALLET_ADDRESS_TYPE": "p2tr",
 		}),
 	}); err != nil {

@@ -426,8 +426,7 @@ func composedSolanaHistoryOnNode(
 	t.Cleanup(node.Close)
 
 	runtimeConfig := solanaruntime.Config{
-		HistoryMaximumAttempts: 5,
-		History:                historybackfill.DefaultConfig(),
+		History: historybackfill.DefaultConfig(),
 		// Imported wallets carry no activation floor; the operator's retention attestation is the way through.
 		HistoryAddressIndexRetentionAttested: attestRetention,
 	}
@@ -502,8 +501,7 @@ func composedXRPLHistoryNarrowing(
 	t.Cleanup(node.Close)
 
 	runtimeConfig := xrplruntime.Config{
-		HistoryMaximumAttempts: 5,
-		History:                historybackfill.DefaultConfig(),
+		History: historybackfill.DefaultConfig(),
 	}
 	chain := &xrplChain{
 		cfg: xrplConfig{
@@ -931,7 +929,7 @@ func TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet(t *testing.T) {
 			solanaruntime.Network{
 				BlockchainID: uuid.New(), Reference: solanaruntime.MainnetReference,
 			}, solanaruntime.Config{
-				Enabled: true, Owner: "solana-mainnet-attestation-test",
+				Owner:                 "solana-mainnet-attestation-test",
 				RequiredConfirmations: 1, MaxReorgDepth: 32,
 				HistoryAddressIndexRetentionAttested: attested,
 			})

@@ -35,11 +35,11 @@ const (
 	DefaultRetryMaximumDelay = 5 * time.Minute
 	DefaultAttemptTimeout    = 10 * time.Minute
 	DefaultShutdownBudget    = 5 * time.Second
+	// Every history job's attempt budget.
+	MaxAttempts = 10
 )
 
 type Config struct {
-	// Enabled must be true; the field exists so that false is refused with an explanation.
-	Enabled           bool `env:"HISTORY_BACKFILL_WORKER_ENABLED, default=true"`
 	WorkerID          string
 	LeaseDuration     time.Duration
 	HeartbeatPeriod   time.Duration
@@ -79,7 +79,6 @@ func (c Config) withDefaults() Config {
 
 func DefaultConfig() Config {
 	return Config{
-		Enabled:           true,
 		LeaseDuration:     DefaultLeaseDuration,
 		HeartbeatPeriod:   DefaultHeartbeatPeriod,
 		PollPeriod:        DefaultPollPeriod,
@@ -91,17 +90,6 @@ func DefaultConfig() Config {
 }
 
 func (c Config) Validate() error {
-	if !c.Enabled {
-		return errors.New(
-			"HISTORY_BACKFILL_WORKER_ENABLED=false is refused: wallet activation still " +
-				"enqueues durable history jobs through the ActivationHook composed beside " +
-				"this worker, and with the worker off nothing drains them — every deposit " +
-				"wallet stays at deposit_wallets.history_sync_status='pending', which every " +
-				"consolidation query requires to be 'completed', so the deployment looks " +
-				"healthy and sweeps nothing. Set HISTORY_BACKFILL_WORKER_ENABLED=true, or " +
-				"switch this chain's canonical runtime off so no history is enqueued either " +
-				"(G1 in docs/V1-DEFINITION-OF-DONE.md)")
-	}
 	c = c.withDefaults()
 	if c.LeaseDuration <= 0 {
 		return errors.New("history backfill lease duration must be positive")
@@ -309,7 +297,6 @@ type Adapter interface {
 // Store: every mutator fences on job ID, LeaseOwner, LeaseAcquiredAt and a live lease. Exhaust
 // writes 'dead' when a retryable failure spends the budget; Fail writes 'failed'.
 type Store interface {
-	FinalizeExhausted(context.Context, []AdapterKey) (bool, error)
 	Claim(context.Context, string, []AdapterKey, time.Duration) (*Job, error)
 	Heartbeat(context.Context, Job, time.Duration) error
 	CommitPage(context.Context, Job, Page) error

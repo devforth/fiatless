@@ -168,10 +168,6 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 }
 
 func (c *tronChain) Provision(ctx context.Context) error {
-	if !c.cfg.Canonical.Enabled {
-		return requireCanonical(
-			"Tron", c.cfg.Canonical.Enabled, "TRON_CANONICAL_ENABLED")
-	}
 	if c.node == nil {
 		return fmt.Errorf("canonical Tron runtime requires an initialized node client")
 	}
@@ -213,9 +209,6 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron runtime: %w", err)
-	}
-	if bundle == nil {
-		return nil
 	}
 	if err := bundle.Provision(ctx); err != nil {
 		if errors.Is(err, provisioning.ErrSignerBindingMismatch) {
@@ -368,10 +361,6 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron withdrawals require an initialized node client")
 	}
-	if err := tasks.ValidatePollInterval(
-		"TRON_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
-		return nil, err
-	}
 	store, err := tronoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, err
@@ -412,9 +401,6 @@ type tronOutboundNode struct {
 }
 
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
-	if !c.cfg.Canonical.Enabled {
-		return nil
-	}
 	if c.bundle == nil || !c.bundle.Ready() {
 		return errors.New("canonical Tron runtime is not provisioned")
 	}
@@ -784,7 +770,7 @@ func requireApprovedTronConfirmations(mode config.Mode, required int64, approval
 	}
 	if approval == "" {
 		return fmt.Errorf(
-			"mainnet TRON_CANONICAL_ENABLED requires an explicit "+
+			"mainnet TRON_CANONICAL_CONFIRMATIONS requires an explicit "+
 				"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%d restating "+
 				"TRON_CANONICAL_CONFIRMATIONS; refusing to seed an immutable "+
 				"confirmation policy no operator approved", required)

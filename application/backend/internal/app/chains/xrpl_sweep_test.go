@@ -19,6 +19,7 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	"fiatless/internal/walletallocation"
+	"fiatless/internal/xrploutbound"
 
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
@@ -30,7 +31,18 @@ import (
 
 // Every field explicit: env defaults come from the loader, not the zero value.
 func xrplSweepTestConfig() evmsweep.XRPLSweepTaskConfig {
-	return evmsweep.XRPLSweepTaskConfig{Enabled: true, FeeDrops: 20, PollInterval: 30 * time.Second}
+	return evmsweep.XRPLSweepTaskConfig{Enabled: true}
+}
+
+// One XRPL fee: the sweep lane reads the payout lane's XRPL_OUTBOUND_FEE_DROPS and refuses a zero one by that name.
+func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
+	chain := &xrplChain{cfg: xrplConfig{
+		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", Sweep: xrplSweepTestConfig(),
+	}, deps: Deps{DB: testutil.NewPostgresDB(t)}}
+	if _, err := chain.buildSweepWorker(uuid.New(), nil); err == nil ||
+		!strings.Contains(err.Error(), "XRPL_OUTBOUND_FEE_DROPS must be positive") {
+		t.Fatalf("a sweep lane with no payout fee: %v, want the refusal naming XRPL_OUTBOUND_FEE_DROPS", err)
+	}
 }
 
 // Switched off (on when unset, config.ReadSettings), the lane composes nothing.
@@ -48,7 +60,8 @@ func TestXRPLConsolidationSwitchedOffComposesNothing(t *testing.T) {
 func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 	mainnet := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeMainnet, NodeUrl: "http://127.0.0.1:1",
-		Sweep: xrplSweepTestConfig(),
+		Sweep:    xrplSweepTestConfig(),
+		Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 	}}
 	worker, err := mainnet.buildSweepWorker(uuid.New(), nil)
 	if worker != nil {
@@ -69,7 +82,8 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 
 	testnet := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1",
-		Sweep: xrplSweepTestConfig(),
+		Sweep:    xrplSweepTestConfig(),
+		Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 	}}
 	_, err = testnet.buildSweepWorker(uuid.New(), nil)
 	if err == nil {
@@ -93,10 +107,10 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		cfg: xrplConfig{
 			Mode: config.ModeTestnet, NodeUrl: xrplSweepTestNode(t), RPS: 50,
 			Canonical: xrplruntime.Config{
-				HistoryMaximumAttempts: 5,
-				History:                historybackfill.DefaultConfig(),
+				History: historybackfill.DefaultConfig(),
 			},
-			Sweep: xrplSweepTestConfig(),
+			Sweep:    xrplSweepTestConfig(),
+			Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 		},
 		deps: Deps{DB: db},
 	}
@@ -157,6 +171,13 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 				index, name, index, scheduled[index].Name)
 		}
 	}
+
+	// The planner prices with the payout lane's fee: past the planner's 1 XRP ceiling, the lane is refused.
+	chain.cfg.Outbound.FeeDrops = 1_000_001
+	if _, err := chain.buildSweepWorker(networkID, history); err == nil || !strings.Contains(err.Error(), "1000001 drops") {
+		t.Fatalf("a lane priced past the planner's ceiling: %v, want the ceiling's refusal", err)
+	}
+	chain.cfg.Outbound.FeeDrops = 20
 
 	// Quarantine removes the policy, so the lane composes with nothing to plan.
 	if err := db.Exec(`
@@ -266,10 +287,9 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	chain := &xrplChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
-			"XRPL_WALLET_MNEMONIC":   xrplSweepProvisionMnemonic,
-			"XRPL_NODE_URL":          xrplSweepTestNode(t),
-			"XRPL_CANONICAL_ENABLED": "true",
-			"XRPL_SWEEP_ENABLED":     "true",
+			"XRPL_WALLET_MNEMONIC": xrplSweepProvisionMnemonic,
+			"XRPL_NODE_URL":        xrplSweepTestNode(t),
+			"XRPL_SWEEP_ENABLED":   "true",
 		}),
 	}); err != nil {
 		t.Fatalf("process XRPL configuration: %v", err)
@@ -346,10 +366,10 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 		cfg: xrplConfig{
 			Mode: config.ModeTestnet, NodeUrl: xrplSweepTestNode(t), RPS: 50,
 			Canonical: xrplruntime.Config{
-				HistoryMaximumAttempts: 5,
-				History:                historybackfill.DefaultConfig(),
+				History: historybackfill.DefaultConfig(),
 			},
-			Sweep: xrplSweepTestConfig(),
+			Sweep:    xrplSweepTestConfig(),
+			Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 		},
 		deps: Deps{DB: db},
 	}

@@ -60,9 +60,8 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 
 	chain := &evmChain{
 		cfg: evmConfig{
-			Mode:             mode,
-			CanonicalEnabled: true,
-			Sweep:            validEVMSweepConfig(),
+			Mode:  mode,
+			Sweep: validEVMSweepConfig(),
 		},
 		deps:     Deps{DB: db},
 		registry: chainRegistry,

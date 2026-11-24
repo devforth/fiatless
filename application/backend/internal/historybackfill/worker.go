@@ -67,11 +67,6 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	}
 	defer cancel()
 
-	finalized, err := w.store.FinalizeExhausted(ctx, keys)
-	if err != nil || finalized {
-		return finalized, err
-	}
-
 	job, err := w.store.Claim(ctx, w.owner, keys, w.config.LeaseDuration)
 	if errors.Is(err, ErrNoJob) {
 		return false, nil

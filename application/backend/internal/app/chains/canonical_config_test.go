@@ -3,7 +3,6 @@ package chains
 import (
 	"context"
 	"os"
-	"strings"
 	"testing"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
@@ -14,51 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 )
-
-func TestCanonicalEVMConfiguration(t *testing.T) {
-	t.Run("a configured network is refused without canonical ingestion", func(t *testing.T) {
-		if err := requireCanonicalEVM(false, true); err == nil {
-			t.Fatal("a configured EVM network was admitted without canonical ingestion")
-		}
-	})
-
-	t.Run("optional networks and canonical mode are still admitted", func(t *testing.T) {
-		for _, test := range []struct {
-			canonical  bool
-			hasNetwork bool
-		}{
-			{canonical: false, hasNetwork: false},
-			{canonical: true, hasNetwork: true},
-		} {
-			if err := requireCanonicalEVM(test.canonical, test.hasNetwork); err != nil {
-				t.Fatalf("requireCanonicalEVM(%t, %t): %v", test.canonical, test.hasNetwork, err)
-			}
-		}
-	})
-}
-
-func TestEveryChainRefusesToStartWithoutCanonicalIngestion(t *testing.T) {
-	for _, mode := range []config.Mode{config.ModeTestnet, config.ModeMainnet} {
-		for _, chain := range []string{"Bitcoin", "EVM", "Solana", "Tron", "XRPL"} {
-			t.Run(string(mode)+"/"+chain, func(t *testing.T) {
-				err := requireCanonical(chain, false, chain+"_CANONICAL_ENABLED")
-				if err == nil {
-					t.Fatalf("%s in %s mode accepted canonical=false; legacy "+
-						"ingestion no longer exists, so this would schedule nothing", chain, mode)
-				}
-				if !strings.Contains(err.Error(), chain+"_CANONICAL_ENABLED") {
-					t.Fatalf("refusal does not name the setting an operator must fix: %v", err)
-				}
-			})
-		}
-	}
-}
-
-func TestCanonicalEnabledIsAccepted(t *testing.T) {
-	if err := requireCanonical("EVM", true, "EVM_CANONICAL_ENABLED"); err != nil {
-		t.Fatalf("canonical=true must be accepted: %v", err)
-	}
-}
 
 func TestEVMInitUsesInjectedProcessMode(t *testing.T) {
 	tests := []struct {
@@ -77,12 +31,9 @@ func TestEVMInitUsesInjectedProcessMode(t *testing.T) {
 			if err := envconfig.Process(context.Background(), chain.Config()); err != nil {
 				t.Fatalf("process EVM config: %v", err)
 			}
-			// Explicit: the flag defaults to true, which would carry Init past the gate into a node dial.
-			chain.cfg.EthereumMnemonic = "configured"
-			chain.cfg.CanonicalEnabled = false
-			_, err := chain.Init(Deps{Mode: config.ModeMainnet})
-			if err == nil || !strings.Contains(err.Error(), "EVM_CANONICAL_ENABLED") {
-				t.Fatalf("Init error = %v; want the canonical admission error", err)
+			// Init's first step, which every later one resolves its networks through.
+			if err := chain.ApplyProcessMode(config.ModeMainnet); err != nil {
+				t.Fatalf("apply the injected mode: %v", err)
 			}
 			if chain.cfg.Mode != config.ModeMainnet || chain.ethNetwork() != models.EthereumMainnet || chain.bscNetwork() != models.BSCMainnet {
 				t.Fatalf("EVM composition mode = %q/%q/%q; want injected mainnet", chain.cfg.Mode, chain.ethNetwork(), chain.bscNetwork())
@@ -122,7 +73,7 @@ func setOptionalEnv(t *testing.T, key string, value *string) {
 }
 
 func TestCanonicalEVMTasksNeverFallBackBeforeProvision(t *testing.T) {
-	chain := &evmChain{cfg: evmConfig{CanonicalEnabled: true}}
+	chain := &evmChain{}
 	if tasks := chain.Tasks(); tasks != nil {
 		t.Fatalf("canonical tasks before provisioning = %#v; want nil", tasks)
 	}
@@ -157,19 +108,15 @@ func TestValidateCanonicalEVMTasksIncludesOutboundWorkers(t *testing.T) {
 
 func TestEVMConfigLoadsCanonicalRuntimeSettings(t *testing.T) {
 	t.Setenv("EVM_MAX_REORG_DEPTH", "256")
-	t.Setenv("EVM_HISTORY_MAXIMUM_ATTEMPTS", "7")
 
 	var cfg evmConfig
 	if err := envconfig.Process(context.Background(), &cfg); err != nil {
 		t.Fatalf("process EVM config: %v", err)
 	}
-	if cfg.CanonicalRuntime.MaxReorgDepth != 256 || cfg.CanonicalRuntime.HistoryMaximumAttempts != 7 {
+	if cfg.CanonicalRuntime.MaxReorgDepth != 256 {
 		t.Fatalf("canonical runtime bounds = %#v", cfg.CanonicalRuntime)
 	}
 	if cfg.CanonicalRuntime.Owner != "" || cfg.CanonicalRuntime.Schedule != (runtimeconfig.ScheduleConfig{}) {
 		t.Fatalf("canonical runtime loaded a schedule or owner from the environment: %#v", cfg.CanonicalRuntime)
-	}
-	if !cfg.CanonicalRuntime.History.Enabled {
-		t.Fatalf("canonical history defaults = %#v", cfg.CanonicalRuntime.History)
 	}
 }

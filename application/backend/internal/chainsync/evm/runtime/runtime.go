@@ -33,11 +33,10 @@ const (
 	// Bounds a node that hangs tracing an empty head block; no answer leaves it to the first traced block.
 	traceProbeTimeout = 10 * time.Second
 
-	defaultMaxReorgDepth      = 128
-	defaultHistoryMaxAttempts = 10
-	defaultEnrollmentLimit    = 100
-	maximumEnrollmentLimit    = 10_000
-	maximumCanonicalNetworks  = 128
+	defaultMaxReorgDepth     = 128
+	defaultEnrollmentLimit   = 100
+	maximumEnrollmentLimit   = 10_000
+	maximumCanonicalNetworks = 128
 )
 
 var ErrInvalidConfiguration = errors.New("invalid canonical EVM runtime configuration")
@@ -69,7 +68,6 @@ type Config struct {
 	Owner                         string
 	MaxReorgDepth                 uint64 `env:"EVM_MAX_REORG_DEPTH"`
 	CheckpointMaximumAge          time.Duration
-	HistoryMaximumAttempts        int `env:"EVM_HISTORY_MAXIMUM_ATTEMPTS"`
 	ExistingWalletEnrollmentLimit int
 	HistoryTaskTimeout            time.Duration
 	History                       historybackfill.Config
@@ -291,7 +289,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		}
 		allAdapters = append(allAdapters, adapters...)
 		plans = append(plans, historybackfill.EVMActivationPlan(
-			network.configured.BlockchainID, resolved.CheckpointMaximumAge, resolved.HistoryMaximumAttempts,
+			network.configured.BlockchainID, resolved.CheckpointMaximumAge, historybackfill.MaxAttempts,
 		))
 		poll := network.configured.ScannerPollInterval
 		if poll == 0 {
@@ -688,13 +686,6 @@ func resolveConfig(config Config) (Config, error) {
 	if config.CheckpointMaximumAge < time.Second {
 		return Config{}, fmt.Errorf("%w: checkpoint maximum age must be at least one second", ErrInvalidConfiguration)
 	}
-	if config.HistoryMaximumAttempts == 0 {
-		config.HistoryMaximumAttempts = defaultHistoryMaxAttempts
-	}
-	if config.HistoryMaximumAttempts < 1 || config.HistoryMaximumAttempts > 1000 {
-		return Config{}, fmt.Errorf("%w: EVM_HISTORY_MAXIMUM_ATTEMPTS, the history maximum attempts, must be from 1 "+
-			"to 1000: correct it and recreate the api with the new environment", ErrInvalidConfiguration)
-	}
 	if config.ExistingWalletEnrollmentLimit == 0 {
 		config.ExistingWalletEnrollmentLimit = defaultEnrollmentLimit
 	}
@@ -703,9 +694,6 @@ func resolveConfig(config Config) (Config, error) {
 			"%w: existing-wallet enrollment limit must be between 1 and %d",
 			ErrInvalidConfiguration, maximumEnrollmentLimit,
 		)
-	}
-	if !config.History.Enabled {
-		return Config{}, fmt.Errorf("%w: canonical history worker cannot be disabled", ErrInvalidConfiguration)
 	}
 	if err := config.History.Validate(); err != nil {
 		return Config{}, fmt.Errorf("%w: history worker: %v", ErrInvalidConfiguration, err)

@@ -40,7 +40,7 @@ func (f *outboundFixture) composeFiveDeepRuntime(t *testing.T) error {
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		_, err = bitcoinruntime.New(runtime, unreadNode{}, bitcoinruntime.Network{
 			BlockchainID: f.blockchainID, Reference: bitcoinruntime.SignetReference,
-		}, bitcoinruntime.Config{Enabled: true, Owner: "bitcoin-scanner", RequiredConfirmations: 6, MaxReorgDepth: 5})
+		}, bitcoinruntime.Config{Owner: "bitcoin-scanner", RequiredConfirmations: 6, MaxReorgDepth: 5})
 	})
 	return err
 }

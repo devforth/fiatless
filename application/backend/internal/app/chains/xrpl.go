@@ -63,10 +63,6 @@ type xrplChain struct {
 }
 
 func (c *xrplChain) Provision(ctx context.Context) error {
-	if !c.cfg.Canonical.Enabled {
-		return requireCanonical(
-			"XRPL", c.cfg.Canonical.Enabled, "XRPL_CANONICAL_ENABLED")
-	}
 	if c.cfg.NodeUrl == "" {
 		return fmt.Errorf("canonical XRPL runtime requires XRPL_NODE_URL")
 	}
@@ -100,9 +96,6 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical XRPL runtime: %w", err)
-	}
-	if bundle == nil {
-		return nil
 	}
 	if err := bundle.Provision(ctx); err != nil {
 		return fmt.Errorf("provision canonical XRPL runtime: %w", err)
@@ -180,10 +173,6 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 	if c.manager == nil {
 		return nil, errors.New("XRPL withdrawals require an initialized wallet manager")
 	}
-	if err := tasks.ValidatePollInterval(
-		"XRPL_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
-		return nil, err
-	}
 	store, err := xrploutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, err
@@ -241,7 +230,7 @@ func (c *xrplChain) buildSweepWorker(
 		return nil, errors.New(
 			"XRPL consolidation requires an initialized chain: set XRPL_WALLET_MNEMONIC")
 	}
-	if _, err := resolveXRPLSweepPolicies(c.cfg.Sweep); err != nil {
+	if _, err := resolveXRPLSweepPolicies(c.cfg.Sweep, c.cfg.Outbound.FeeDrops); err != nil {
 		return nil, fmt.Errorf("resolve XRPL consolidation configuration: %w", err)
 	}
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "XRPL"); err != nil {
@@ -291,7 +280,7 @@ func (c *xrplChain) buildSweepWorker(
 		return nil, err
 	}
 	planning, err := evmsweep.NewXRPLPlanningNetwork(
-		networkID, reference, xrplSweepProviderID, node, sweepConfig.FeeDrops,
+		networkID, reference, xrplSweepProviderID, node, c.cfg.Outbound.FeeDrops,
 	)
 	if err != nil {
 		return nil, err
@@ -414,9 +403,6 @@ func (c *xrplChain) DepositWalletAllocators() ([]*walletallocation.ManagerAlloca
 }
 
 func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
-	if !c.cfg.Canonical.Enabled {
-		return nil
-	}
 	if c.bundle == nil {
 		return errors.New("canonical XRPL runtime is not provisioned")
 	}
@@ -527,14 +513,14 @@ const (
 )
 
 // RetainAmount is kept on top of the ledger reserve, which is read per account (it moves with owner_count).
-func resolveXRPLSweepPolicies(config evmsweep.XRPLSweepTaskConfig) (bool, error) {
+func resolveXRPLSweepPolicies(config evmsweep.XRPLSweepTaskConfig, feeDrops int64) (bool, error) {
 	return resolveSweepPolicies(
-		xrplSweepPolicyChain, config.Enabled, config.PollInterval,
+		config.Enabled,
 		func() error {
 			// Validated here as well as in NewXRPLPlanningNetwork so the failure names the setting.
-			if config.FeeDrops <= 0 {
+			if feeDrops <= 0 {
 				return errors.New(
-					"XRPL_SWEEP_FEE_DROPS must be positive: a zero fee would quote a " +
+					"XRPL_OUTBOUND_FEE_DROPS must be positive: a zero fee would quote a " +
 						"consolidation as costing nothing and offer the ledger less than the " +
 						"reference cost, so it would never be included",
 				)

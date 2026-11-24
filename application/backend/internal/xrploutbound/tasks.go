@@ -1,6 +1,7 @@
 package xrploutbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -13,9 +14,10 @@ import (
 
 type TaskConfig struct {
 	Enabled bool `env:"XRPL_OUTBOUND_ENABLED, default=false"`
-	// The base fee is 10 drops; the default leaves headroom for load-based escalation.
-	FeeDrops     int64         `env:"XRPL_OUTBOUND_FEE_DROPS, default=20"`
-	PollInterval time.Duration `env:"XRPL_OUTBOUND_POLL_INTERVAL, default=15s"`
+	// Payouts and sweeps both pay it. The base fee is 10 drops; the default leaves headroom for load-based escalation.
+	FeeDrops int64 `env:"XRPL_OUTBOUND_FEE_DROPS, default=20"`
+	// Tests only: zero polls every pollInterval.
+	PollInterval time.Duration
 }
 
 const (
@@ -23,6 +25,7 @@ const (
 	// LeaseDuration must outlive one sign-and-send cycle.
 	LeaseDuration = 120 * time.Second
 	RetryDelay    = 15 * time.Second
+	pollInterval  = 15 * time.Second
 	// Includable for this many ledgers (~4 s each); ck_xrpl_transaction_intents_window caps it at 256.
 	LedgerWindow uint32 = 20
 	// broadcastTimeout is the submit itself, on top of the lease acquisition.
@@ -46,7 +49,7 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	return outbound.Tasks(outbound.Loops{
 		Chain:            "xrpl",
 		BroadcastTimeout: LeaseDuration + broadcastTimeout,
-		PollInterval:     config.PollInterval,
+		PollInterval:     cmp.Or(config.PollInterval, pollInterval),
 		ProcessNext:      w.ProcessNext, Recover: w.Recover, Settle: w.SettleNext,
 	})
 }

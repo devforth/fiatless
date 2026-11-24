@@ -118,7 +118,7 @@ func TestEachProductionServiceMountsItsSecretsDirectory(t *testing.T) {
 	}
 	compose, reference := read("compose.yml"), read("production.env.reference")
 	for service, secret := range map[string]string{
-		"api": "fiatless_api", "admin": "fiatless_admin", "migrate": "fiatless_migrate", "migrate-down": "fiatless_migrate",
+		"api": "fiatless_api", "admin": "fiatless_admin", "migrate": "fiatless_migrate",
 	} {
 		block := regexp.MustCompile(`(?ms)^  ` + regexp.QuoteMeta(service) + `:\n(.*?)(?:^\S|^  [a-z][a-z0-9-]*:\n|\z)`).
 			FindStringSubmatch(compose)

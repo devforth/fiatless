@@ -86,7 +86,6 @@ func composeEnvironment(t *testing.T, nodeURL string) *gorm.DB {
 		"abandon abandon abandon abandon abandon abandon "+
 			"abandon abandon abandon abandon abandon about")
 	t.Setenv("BITCOIN_NODE_URL", nodeURL)
-	t.Setenv("BITCOIN_CANONICAL_ENABLED", "true")
 	return admin
 }
 
@@ -230,7 +229,6 @@ func TestOneChainsProviderDoesNotStopTheOthers(t *testing.T) {
 		"abandon abandon abandon abandon abandon abandon "+
 			"abandon abandon abandon abandon abandon about")
 	t.Setenv("SOLANA_NODE_URL", refusingSolanaNode(t))
-	t.Setenv("SOLANA_CANONICAL_ENABLED", "true")
 
 	cfg, err := config.LoadConfig()
 	if err != nil {

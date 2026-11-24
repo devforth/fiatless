@@ -1,6 +1,7 @@
 package evmsweep
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"sync/atomic"
@@ -93,12 +94,15 @@ const (
 	accountSweepPlanningPageSize = 250
 	accountSweepNodeTimeout      = 20 * time.Second
 	accountSweepBroadcastTimeout = 15 * time.Second
+	// Reservation and broadcast run at a third of it, inside a signed Solana or XRPL transaction's ~1 minute.
+	accountSweepPollInterval = 30 * time.Second
 )
 
+// Zero, outside tests, polls every accountSweepPollInterval.
 func accountLaneTasks(poll time.Duration) LaneTaskConfig {
 	return LaneTaskConfig{
 		LeaseDuration: accountSweepLeaseDuration, NodeTimeout: accountSweepNodeTimeout,
-		BroadcastTimeout: accountSweepBroadcastTimeout, PollInterval: poll,
+		BroadcastTimeout: accountSweepBroadcastTimeout, PollInterval: cmp.Or(poll, accountSweepPollInterval),
 	}
 }
 

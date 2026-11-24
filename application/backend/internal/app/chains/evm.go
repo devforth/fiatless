@@ -1,6 +1,7 @@
 package chains
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -71,7 +72,6 @@ type evmConfig struct {
 	EtherscanBaseURL string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
 	EtherscanRPS     float64 `env:"ETHERSCAN_RPS, default=2"`
 
-	CanonicalEnabled          bool   `env:"EVM_CANONICAL_ENABLED, default=true"`
 	CanonicalTerminalVerifier string `env:"EVM_CANONICAL_TERMINAL_VERIFIER"`
 	CanonicalRuntime          evmruntime.Config
 	// Seeds testnet auto-provisioning only; mainnet ignores it. Text, read by decimalSetting.
@@ -245,12 +245,6 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	if err := c.ApplyProcessMode(d.Mode); err != nil {
 		return false, err
 	}
-	if c.cfg.Sweep.Enabled && !c.cfg.CanonicalEnabled {
-		return false, errors.New(
-			"EVM_SWEEP_ENABLED=true requires EVM_CANONICAL_ENABLED=true: the sweep lane " +
-				"observes confirmed balances and settles against canonical ingestion",
-		)
-	}
 	c.deps = d
 	c.registry = registry.NewRegistry()
 	c.builtinChainIDs = make(map[int64]bool)
@@ -258,12 +252,6 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	c.dynamicSweepResolver = make(map[int64]*registryEVMSweepSourceSignerResolver)
 	c.dynamicRuntime = make(map[int64]dynamicEVMRuntime)
 	c.canonicalRPC = make(map[int64]*eth_client.EthereumClient)
-
-	// Before any manager writes custody rows; re-checked once the dynamic networks load.
-	hasConfiguredBuiltins := c.cfg.EthereumMnemonic != "" || c.cfg.BSCMnemonic != ""
-	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, hasConfiguredBuiltins); err != nil {
-		return false, err
-	}
 
 	// Every step of a built-in network is its own (node, key, custody), so a failure leaves out only it.
 	if c.cfg.EthereumMnemonic != "" {
@@ -279,10 +267,6 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	if err := c.addDynamic(d); err != nil {
 		return false, err
 	}
-	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, c.registry.HasEVMManagers()); err != nil {
-		return false, err
-	}
-
 	return c.registry.HasEVMManagers(), nil
 }
 
@@ -310,13 +294,6 @@ func (c *evmChain) networkID(chainID int64) uuid.UUID {
 	return constants.DeriveBlockchainID(fmt.Sprintf("evm-%d", chainID))
 }
 
-func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
-	if !hasNetworks {
-		return nil
-	}
-	return requireCanonical("EVM", canonicalEnabled, "EVM_CANONICAL_ENABLED")
-}
-
 func (c *evmChain) Tasks() []tasks.Task {
 	// Nil until Provision succeeds, so a mis-sequenced startup schedules nothing rather than half its ingestion.
 	if c.bundle == nil {
@@ -340,9 +317,6 @@ func (c *evmChain) Tasks() []tasks.Task {
 }
 
 func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
-	if !c.cfg.CanonicalEnabled {
-		return nil
-	}
 	if c.bundle == nil || !c.bundle.Ready() {
 		return errors.New("canonical EVM runtime is not provisioned")
 	}
@@ -394,10 +368,6 @@ func validateCanonicalEVMTasks(
 }
 
 func (c *evmChain) Provision(ctx context.Context) error {
-	if !c.cfg.CanonicalEnabled {
-		// Init's requireCanonicalEVM is the gate; refusing here would also refuse an EVM chain with no networks.
-		return nil
-	}
 	// Before any checkpoint, so a network without a valid payout policy is left out alone.
 	chainIDs := slices.Sorted(maps.Keys(c.registry.GetEVMManagers()))
 	policies, outboundEnabled, refused, err := c.cfg.Outbound.resolve(chainIDs)
@@ -673,7 +643,7 @@ func (c *evmChain) sweepTaskConfig() evmsweep.SweepTaskConfig {
 		Owner:            owner,
 		LeaseDuration:    evmSweepLeaseDuration,
 		PlanningPageSize: evmSweepPageSize,
-		PollInterval:     c.cfg.Sweep.PollInterval,
+		PollInterval:     cmp.Or(c.cfg.Sweep.PollInterval, evmSweepPollInterval),
 	}
 }
 
@@ -776,7 +746,7 @@ func (c *evmChain) buildWithdrawalWorker(
 }
 
 func (c *evmChain) withdrawalTasks() []tasks.Task {
-	slow, fast := tasks.Pace(c.cfg.Outbound.PollInterval)
+	slow, fast := tasks.Pace(cmp.Or(c.cfg.Outbound.PollInterval, evmOutboundPollInterval))
 	broadcast, reconciliation := fast, fast
 	settlement, recovery := slow, slow
 	broadcastTimeout := evmOutboundLeaseDuration + evmOutboundBroadcastTimeout + 10*time.Second

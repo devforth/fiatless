@@ -258,9 +258,8 @@ func requireNoTask(t *testing.T, names []string, fragment string) {
 func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string) *bitcoinChain {
 	t.Helper()
 	env := map[string]string{
-		"BITCOIN_WALLET_MNEMONIC":   mainnetTestMnemonic,
-		"BITCOIN_NODE_URL":          nodeURL,
-		"BITCOIN_CANONICAL_ENABLED": "true",
+		"BITCOIN_WALLET_MNEMONIC": mainnetTestMnemonic,
+		"BITCOIN_NODE_URL":        nodeURL,
 		// Mainnet refuses an empty one; a closed local port, never a public index.
 		"BITCOIN_HISTORY_INDEX_URL": "http://127.0.0.1:1",
 	}

@@ -217,8 +217,8 @@ out pages someone.
   every secret from `[A-Za-z0-9._-]` alone. The deployment inputs file you
   pass with `--env-file` is read the same way, but keep its
   `FIATLESS_MIGRATION_DATABASE_URL` unquoted, with a password from
-  `[A-Za-z0-9._-]`: the rollback runbook reads that line with `sed`, which
-  would keep the quotes.
+  `[A-Za-z0-9._-]`: the deploy runbook's force step reads that line with
+  `sed`, which would keep the quotes.
 
 ## 3. Confirmation depths and money lanes
 
@@ -292,7 +292,7 @@ apart and is swept once Tronscan answers, with no other step. A Tronscan that
 answers 404 or 400 is the exception, since `TRONSCAN_BASE_URL` then names no
 Tronscan API and no wait mends it: each such read is
 `history_tron_tronscan_misconfigured`, spends an attempt and fails its cycle as
-an `ERROR` line, and after `TRON_HISTORY_MAXIMUM_ATTEMPTS` (10) reads, about 20
+an `ERROR` line, and after its ten attempts, about 20
 minutes, the wallet's history fails, naming the setting, the status and the
 path. A restart or deploy during a read spends no attempt either. At startup
 the `api` asks the Tronscan at `TRONSCAN_BASE_URL` for its genesis block: one
@@ -524,10 +524,8 @@ a network's scanner with `reorg_projection_failed`; once one release runs,
 clear it as [halted-chain-recovery.md](halted-chain-recovery.md) describes. The
 deploy runbook has the details.
 
-Roll back with the previous image, never with `migrate-down`: the database
-holds rows from its first start, so the down's guard refuses and leaves the
-migration stream dirty until it is forced back
-([production-deploy-and-rollback.md](production-deploy-and-rollback.md#a-refused-rollback)).
+Roll back with the previous image; the schema only moves forward
+([production-deploy-and-rollback.md](production-deploy-and-rollback.md#rollback)).
 An image older than the schema keeps running but answers `/readyz` 503.
 
 ## 9. The database: point-in-time recovery, statistics, locks

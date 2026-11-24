@@ -194,7 +194,7 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 
 func testConfig(owner string) bitcoinruntime.Config {
 	return bitcoinruntime.Config{
-		Enabled: true, Owner: owner,
+		Owner:                 owner,
 		RequiredConfirmations: 2, MaxReorgDepth: 1,
 	}
 }
@@ -677,16 +677,14 @@ func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	}
 }
 
-func TestRuntimeIsDisabledByDefault(t *testing.T) {
+// No switch: the runtime composes whenever it has a database and a node.
+func TestRuntimeRefusesToComposeWithoutItsDatabase(t *testing.T) {
 	bundle, err := bitcoinruntime.New(nil, nil, bitcoinruntime.Network{}, bitcoinruntime.Config{})
-	if err != nil || bundle != nil {
-		t.Fatalf("disabled Bitcoin runtime = %v, %v", bundle, err)
+	if err == nil || !strings.Contains(err.Error(), "requires a database") || bundle != nil {
+		t.Fatalf("Bitcoin runtime without a database = %v, %v", bundle, err)
 	}
 	if bundle.Ready() || len(bundle.Tasks()) != 0 {
 		t.Fatal("a nil Bitcoin bundle reported readiness or tasks")
-	}
-	if err := bundle.Provision(context.Background()); !errors.Is(err, bitcoinruntime.ErrDisabled) {
-		t.Fatalf("provisioning a disabled runtime = %v", err)
 	}
 }
 
@@ -730,10 +728,8 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 
 	defaults := bitcoinruntime.Config{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target: &defaults,
-		Lookuper: envconfig.MapLookuper(map[string]string{
-			"BITCOIN_CANONICAL_ENABLED": "true",
-		}),
+		Target:   &defaults,
+		Lookuper: envconfig.MapLookuper(map[string]string{}),
 	}); err != nil {
 		t.Fatalf("load the shipped Bitcoin defaults: %v", err)
 	}

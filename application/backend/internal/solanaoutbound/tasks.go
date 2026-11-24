@@ -1,6 +1,7 @@
 package solanaoutbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -13,10 +14,8 @@ import (
 
 type TaskConfig struct {
 	Enabled bool `env:"SOLANA_OUTBOUND_ENABLED, default=false"`
-	// Solana's base fee is 5000 lamports per signature.
-	FeeLamports int64 `env:"SOLANA_OUTBOUND_FEE_LAMPORTS, default=5000"`
-	// Must stay well under the ~1 minute blockhash lifetime; sign-and-send runs at a third of it.
-	PollInterval time.Duration `env:"SOLANA_OUTBOUND_POLL_INTERVAL, default=15s"`
+	// Tests only: zero polls every pollInterval.
+	PollInterval time.Duration
 }
 
 const (
@@ -25,12 +24,16 @@ const (
 	LeaseDuration = 90 * time.Second
 	RetryDelay    = 5 * time.Second
 	providerID    = "solana-jsonrpc"
+	// Must stay well under the ~1 minute blockhash lifetime; sign-and-send runs at a third of it.
+	pollInterval = 15 * time.Second
+	// Solana's base fee; no priority fee is ever set, so it is every signature's whole cost.
+	LamportsPerSignature = 5000
 )
 
 func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
 	return WorkerConfig{
 		Owner: Owner, NetworkIDs: []uuid.UUID{networkID},
-		LeaseDuration: LeaseDuration, FeeLamports: config.FeeLamports,
+		LeaseDuration: LeaseDuration, FeeLamports: LamportsPerSignature,
 		RetryDelay: RetryDelay, ProviderID: providerID,
 	}
 }
@@ -43,7 +46,7 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	return outbound.Tasks(outbound.Loops{
 		Chain:            "solana",
 		BroadcastTimeout: LeaseDuration,
-		PollInterval:     config.PollInterval,
+		PollInterval:     cmp.Or(config.PollInterval, pollInterval),
 		ProcessNext:      w.ProcessNext, Recover: w.RecoverExpired, Settle: w.SettleNext,
 	})
 }

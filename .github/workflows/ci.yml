@@ -560,7 +560,7 @@ jobs:
           go-version-file: application/backend/go.mod
           cache-dependency-path: application/backend/go.sum
 
-      # The runner's Compose is older than the 2.40.3 PC8 and PC9 need; the checksum is the release's published one.
+      # The runner's Compose is older than the 2.40.3 PC9 needs; the checksum is the release's published one.
       - name: Install Docker Compose 2.40.3
         env:
           COMPOSE_VERSION: 2.40.3
@@ -586,14 +586,9 @@ jobs:
       - name: Render the demo composition
         run: docker compose -f application/deploy/local/compose.yml config >/dev/null
 
-      # --profile rollback is required: profile-gated services (migrate-down)
-      # are entirely absent from `config` output when the profile is
-      # inactive, so omitting this flag renders green while never checking
-      # the rollback service's compose definition parses at all. Matches the
-      # spec's own command in docs/V1-DEFINITION-OF-DONE.md section 6.
       - name: Render the production composition from fixture inputs
         working-directory: application/deploy/production
-        run: docker compose --env-file fixture.env --profile rollback -f compose.yml config >/dev/null
+        run: docker compose --env-file fixture.env -f compose.yml config >/dev/null
 
       # Fresh-schema versus upgraded-schema equivalence, on testcontainers, and the repository guards (checksums too).
       - name: Migration upgrade suite and repository guards

@@ -35,7 +35,7 @@ import (
 
 const admissionRevision = int64(1)
 
-// All arms come from real Provision; bare (canonical off) is a state no live replica presents: defence in depth.
+// All arms come from real Provision; bare (never provisioned) is a state no live replica presents: defence in depth.
 type admissionChain struct {
 	name        string
 	chainCode   string
@@ -83,9 +83,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				if err != nil {
 					t.Fatalf("provision deposit-only Tron: %v", err)
 				}
-				bareChain, err := provisionTronChain(t, db, node, map[string]string{"TRON_CANONICAL_ENABLED": "false"})
-				requireCanonicalDisabledRefusal(t, err, "TRON_CANONICAL_ENABLED")
-				return composedChain, depositOnlyChain, bareChain
+				return composedChain, depositOnlyChain, loadTronChain(t, db, node, nil, testnet)
 			},
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
 				t.Helper()
@@ -127,9 +125,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				if err != nil {
 					t.Fatalf("provision deposit-only Solana: %v", err)
 				}
-				bareChain, err := provisionSolanaChain(t, db, node, map[string]string{"SOLANA_CANONICAL_ENABLED": "false"})
-				requireCanonicalDisabledRefusal(t, err, "SOLANA_CANONICAL_ENABLED")
-				return composedChain, depositOnlyChain, bareChain
+				return composedChain, depositOnlyChain, loadSolanaChain(t, db, node, nil, testnet)
 			},
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
 				t.Helper()
@@ -158,9 +154,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				composedChain := provisionedXRPLChain(t, db, node, nil)
 				depositOnlyChain := provisionedXRPLChain(t, db, node, map[string]string{"XRPL_OUTBOUND_ENABLED": "false"})
 				bareChain := &xrplChain{}
-				loadXRPLChain(t, bareChain, db, node,
-					map[string]string{"XRPL_CANONICAL_ENABLED": "false"}, config.ModeTestnet)
-				requireCanonicalDisabledRefusal(t, bareChain.Provision(context.Background()), "XRPL_CANONICAL_ENABLED")
+				loadXRPLChain(t, bareChain, db, node, nil, config.ModeTestnet)
 				return composedChain, depositOnlyChain, bareChain
 			},
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
@@ -196,9 +190,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				if err := depositOnlyChain.Provision(context.Background()); err != nil {
 					t.Fatalf("provision deposit-only Bitcoin: %v", err)
 				}
-				bareChain := newBitcoinContainmentChain(t, db, testnet, node.URL, map[string]string{"BITCOIN_CANONICAL_ENABLED": "false"})
-				requireCanonicalDisabledRefusal(t, bareChain.Provision(context.Background()), "BITCOIN_CANONICAL_ENABLED")
-				return composedChain, depositOnlyChain, bareChain
+				return composedChain, depositOnlyChain, newBitcoinContainmentChain(t, db, testnet, node.URL, nil)
 			},
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
 				t.Helper()
@@ -256,20 +248,9 @@ func adversarialAdmissionMatrix() []admissionChain {
 				if err != nil {
 					t.Fatalf("provision deposit-only EVM: %v", err)
 				}
-				// No bare arm: EVM refuses in Init, so no bare chain object can ever reach the store.
 				return composedChain, depositOnlyChain, nil
 			},
 		},
-	}
-}
-
-func requireCanonicalDisabledRefusal(t *testing.T, err error, setting string) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("provisioned successfully with %s=false", setting)
-	}
-	if !strings.Contains(err.Error(), setting) {
-		t.Fatalf("refused with %q, which does not name %s", err, setting)
 	}
 }
 

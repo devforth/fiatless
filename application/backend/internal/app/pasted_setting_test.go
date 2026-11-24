@@ -48,7 +48,7 @@ func TestATypedSettingIsRefusedByItsNameNeverItsValue(t *testing.T) {
 			}
 		})
 	}
-	if typed < 50 {
+	if typed < 30 {
 		t.Fatalf("the walk found %d typed settings; it no longer reads the chains' configuration", typed)
 	}
 }
@@ -118,7 +118,7 @@ type chainSetting struct {
 	kind reflect.Kind
 	// Digits pass its parse: a number, or a string its default or the launched world writes in decimal.
 	decimal bool
-	// The chains whose configuration holds it: HISTORY_BACKFILL_WORKER_ENABLED is everyone's.
+	// The chains whose configuration holds it.
 	readBy map[string]bool
 }
 

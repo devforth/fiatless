@@ -79,7 +79,7 @@ const (
 
 func bitcoinLaneConfig(owner string) bitcoinruntime.Config {
 	return bitcoinruntime.Config{
-		Enabled: true, Owner: owner,
+		Owner:                 owner,
 		RequiredConfirmations: bitcoinLaneConfirmations, MaxReorgDepth: bitcoinLaneReorgDepth,
 	}
 }

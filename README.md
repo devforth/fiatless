@@ -192,8 +192,8 @@ or whose signer binding, wallet namespace or native decimals disagree, leaves
 only its own network out, and `/readyz` names it. Above 32 active dynamic rows
 none is admitted, because which to keep would be arbitrary: each is named, and
 the built-in networks still start.
-`EVM_DYNAMIC_ALLOW_PRIVATE_RPC` defaults to `false`; despite its historical
-name, the exception applies to both dynamic node and indexer transports.
+`EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS` defaults to `false`; the exception
+applies to both dynamic node and indexer transports.
 
 Mainnet node and indexer URLs must use HTTPS. Dynamic HTTP clients resolve and
 validate every DNS answer at connection time, reject mixed public/private or

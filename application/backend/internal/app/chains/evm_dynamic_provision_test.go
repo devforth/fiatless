@@ -43,7 +43,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(),
 		Lookuper: envconfig.MapLookuper(map[string]string{
-			"EVM_CANONICAL_ENABLED":           "true",
 			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 			// No ETHEREUM_* or BSC_* mnemonic: a dynamic-only deployment.
 		}),
@@ -57,7 +56,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 		DynamicEVMProfiles:         catalog,
 		DynamicEVMAdmissionTimeout: 10 * time.Second,
 		DynamicEVMMaxNetworks:      8,
-		DynamicEVMAllowPrivateRPC:  true,
 	})
 	if err != nil || !enabled {
 		t.Fatalf("initialize the EVM chain with only a dynamic network: "+
@@ -192,7 +190,7 @@ func dynamicProvisionCatalog(
 	t.Helper()
 	profiles := dynamicProvisionProfiles(t, indexerURL)
 	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(profiles.SignerProfilesJSON, profiles.NodeProfilesJSON,
-		profiles.IndexerProfilesJSON, profiles.AllowPrivateRPC)
+		profiles.IndexerProfilesJSON, profiles.AllowPrivateEndpoints)
 	if err != nil {
 		t.Fatalf("parse the dynamic profile catalog: %v", err)
 	}
@@ -226,5 +224,5 @@ func dynamicProvisionProfiles(t *testing.T, indexerURL string) config.DynamicEVM
 		t.Fatal(err)
 	}
 	return config.DynamicEVMConfig{SignerProfilesJSON: string(signers), NodeProfilesJSON: string(nodes),
-		IndexerProfilesJSON: string(indexers), AllowPrivateRPC: true}
+		IndexerProfilesJSON: string(indexers), AllowPrivateEndpoints: true}
 }

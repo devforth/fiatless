@@ -26,7 +26,6 @@ func TestAHistoryJobFrozenAtAListingWaitsForTheScannerToAdoptIt(t *testing.T) {
 	blockchainID := seedNetwork(t, db)
 	node := &fakeNode{head: 1, blocks: nileChain(t), infos: map[int64][]*core.TransactionInfo{0: {}, 1: {}}}
 	config := testConfig("tron-history-revision-test")
-	config.HistoryMaximumAttempts = 5
 	config.History = historybackfill.DefaultConfig()
 	config.History.RetryBaseDelay, config.History.RetryMaximumDelay = time.Millisecond, time.Millisecond
 	bundle, err := tronruntime.New(db, node, tronruntime.Network{

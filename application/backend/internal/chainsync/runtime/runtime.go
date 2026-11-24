@@ -22,8 +22,6 @@ import (
 	"gorm.io/gorm"
 )
 
-var ErrDisabled = errors.New("canonical ingestion runtime is disabled")
-
 type Config struct {
 	Owner                 string
 	RequiredConfirmations int64
@@ -177,9 +175,6 @@ func New[O any](db *gorm.DB, spec Spec[O], network Network, config Config) (*Bun
 }
 
 func (b *Bundle[O]) Provision(ctx context.Context) error {
-	if b == nil {
-		return ErrDisabled
-	}
 	readCtx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
 	err := b.spec.VerifyIdentity(readCtx)
 	cancel()

@@ -72,7 +72,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		cfg.DynamicEVM.SignerProfilesJSON,
 		cfg.DynamicEVM.NodeProfilesJSON,
 		cfg.DynamicEVM.IndexerProfilesJSON,
-		cfg.DynamicEVM.AllowPrivateRPC,
+		cfg.DynamicEVM.AllowPrivateEndpoints,
 	)
 	applog.Init(slog.LevelInfo)
 	// Mainnet refuses to start without the key (config.WebhookConfig.Validate).
@@ -185,7 +185,6 @@ func (a *App) chainDeps(ctx context.Context) chains.Deps {
 		DynamicEVMProfiles:         a.DynamicEVMProfiles,
 		DynamicEVMAdmissionTimeout: config.DynamicEVMAdmissionTimeout,
 		DynamicEVMMaxNetworks:      config.DynamicEVMMaxNetworks,
-		DynamicEVMAllowPrivateRPC:  a.Config.DynamicEVM.AllowPrivateRPC,
 	}
 }
 

@@ -76,7 +76,6 @@ func TestAProcessBootedBeforeDNSExitsForARestartOnceItsChainComposes(t *testing.
 		"BITCOIN_WALLET_MNEMONIC=abandon abandon abandon abandon abandon abandon " +
 			"abandon abandon abandon abandon abandon about",
 		"BITCOIN_NODE_URL=http://bitcoind.fiatless.test:" + port,
-		"BITCOIN_CANONICAL_ENABLED=true",
 	}
 	output := &lockedBuffer{}
 	child.Stdout, child.Stderr = output, output

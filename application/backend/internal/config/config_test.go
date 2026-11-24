@@ -47,7 +47,7 @@ func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
 	relayHost, relayPort, _ := net.SplitHostPort(relay)
 	cfg := loadConfigFromMap(t, map[string]string{
 		"DATABASE_HOST": relayHost, "DATABASE_PORT": relayPort, "DATABASE_PASSWORD": password,
-		"DATABASE_SSLROOTCERT": caFile, "DATABASE_TIMEZONE": "Europe/Kyiv",
+		"DATABASE_SSLROOTCERT": caFile,
 	})
 	if err := cfg.Database.Validate(); err != nil {
 		t.Fatalf("validate: %v", err)
@@ -65,8 +65,8 @@ func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
 	})
 	var session struct{ User, Zone string }
 	if err := handle.Raw("SELECT current_user AS user, current_setting('TimeZone') AS zone").
-		Scan(&session).Error; err != nil || session.User != runtimeDatabaseRole || session.Zone != "Europe/Kyiv" {
-		t.Fatalf("session %+v (%v), want %s in Europe/Kyiv", session, err, runtimeDatabaseRole)
+		Scan(&session).Error; err != nil || session.User != runtimeDatabaseRole || session.Zone != "UTC" {
+		t.Fatalf("session %+v (%v), want %s in UTC", session, err, runtimeDatabaseRole)
 	}
 }
 
@@ -108,9 +108,9 @@ func TestAnUnparsableDatabaseSettingIsNamedWithoutItsValue(t *testing.T) {
 	for setting, database := range map[string]DatabaseConfig{
 		"DATABASE_DSN": {DSN: "host=db password=hunter2 user"},
 		"DATABASE_PORT": {Host: "db", User: runtimeDatabaseRole, Password: "hunter2", Name: "fiatless",
-			Port: "54x32", SSLMode: "verify-full", TimeZone: "UTC"},
+			Port: "54x32", SSLMode: "verify-full"},
 		"DATABASE_SSLMODE": {Host: "db", User: runtimeDatabaseRole, Password: "hunter2", Name: "fiatless",
-			Port: "5432", SSLMode: "verify-fll", TimeZone: "UTC"},
+			Port: "5432", SSLMode: "verify-fll"},
 	} {
 		err := database.Validate()
 		if err == nil || !strings.Contains(err.Error(), setting) || strings.Contains(err.Error(), "hunter2") {
@@ -193,7 +193,8 @@ func TestDatabaseConfigConnectionStringUsesGranularEnv(t *testing.T) {
 		"DATABASE_TIMEZONE": "Europe/Kyiv",
 	})
 
-	want := "TimeZone=Europe/Kyiv host='db' user='app' password='secret' dbname='payments' port='5433' sslmode='require'"
+	// No time zone setting: a leftover DATABASE_TIMEZONE is ignored, and every session runs in UTC.
+	want := "TimeZone=UTC host='db' user='app' password='secret' dbname='payments' port='5433' sslmode='require'"
 	if got := cfg.Database.ConnectionString(); got != want {
 		t.Fatalf("ConnectionString() = %q, want %q", got, want)
 	}
@@ -310,22 +311,26 @@ func TestDatabaseConfigValidation(t *testing.T) {
 
 func TestDynamicEVMConfigEnvironmentAndDefaults(t *testing.T) {
 	defaults := loadConfigFromMap(t, nil).DynamicEVM
-	if defaults.AllowPrivateRPC {
-		t.Fatal("private RPC must default to disabled")
+	if defaults.AllowPrivateEndpoints {
+		t.Fatal("private endpoints must default to disabled")
+	}
+	// No alias: the old name is ignored, so private endpoints stay refused.
+	if loadConfigFromMap(t, map[string]string{"EVM_DYNAMIC_ALLOW_PRIVATE_RPC": "true"}).DynamicEVM.AllowPrivateEndpoints {
+		t.Fatal("EVM_DYNAMIC_ALLOW_PRIVATE_RPC still opens private endpoints")
 	}
 
 	cfg := loadConfigFromMap(t, map[string]string{
-		"EVM_DYNAMIC_SIGNER_PROFILES_JSON":  `[{"id":"signer"}]`,
-		"EVM_DYNAMIC_NODE_PROFILES_JSON":    `[{"id":"node"}]`,
-		"EVM_DYNAMIC_INDEXER_PROFILES_JSON": `[{"id":"indexer"}]`,
-		"EVM_DYNAMIC_ALLOW_PRIVATE_RPC":     "true",
+		"EVM_DYNAMIC_SIGNER_PROFILES_JSON":    `[{"id":"signer"}]`,
+		"EVM_DYNAMIC_NODE_PROFILES_JSON":      `[{"id":"node"}]`,
+		"EVM_DYNAMIC_INDEXER_PROFILES_JSON":   `[{"id":"indexer"}]`,
+		"EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS": "true",
 	}).DynamicEVM
 	if cfg.SignerProfilesJSON != `[{"id":"signer"}]` ||
 		cfg.NodeProfilesJSON != `[{"id":"node"}]` ||
 		cfg.IndexerProfilesJSON != `[{"id":"indexer"}]` {
 		t.Fatalf("catalog environment mapping = %#v", cfg)
 	}
-	if !cfg.AllowPrivateRPC {
+	if !cfg.AllowPrivateEndpoints {
 		t.Fatalf("dynamic EVM environment mapping = %#v", cfg)
 	}
 }

@@ -20,7 +20,7 @@ const dynamicTestMnemonic = "abandon abandon abandon abandon abandon abandon aba
 func TestDynamicEVMMetadataV1(t *testing.T) {
 	catalog := dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentMainnet, 137)
 	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeMainnet, CanonicalEnabled: true},
+		cfg:      evmConfig{Mode: config.ModeMainnet},
 		deps:     Deps{DynamicEVMProfiles: catalog},
 		registry: registry.NewRegistry(),
 	}
@@ -51,7 +51,7 @@ func TestDynamicEVMMetadataV1(t *testing.T) {
 // The refusal names the variable the profile's mnemonic_env names, not the catalog that names it.
 func TestADynamicNetworkOnAPublicSeedIsLeftOutOnMainnet(t *testing.T) {
 	chain := &evmChain{
-		cfg: evmConfig{Mode: config.ModeMainnet, CanonicalEnabled: true},
+		cfg: evmConfig{Mode: config.ModeMainnet},
 		deps: Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(
 			t, runtimeconfig.DynamicEnvironmentMainnet, 137)},
 		registry: registry.NewRegistry(),
@@ -119,7 +119,7 @@ func TestDynamicEVMMetadataV1RejectsUnsafeInputs(t *testing.T) {
 				catalogChainID = 137
 			}
 			chain := &evmChain{
-				cfg:      evmConfig{Mode: config.ModeMainnet, CanonicalEnabled: true},
+				cfg:      evmConfig{Mode: config.ModeMainnet},
 				deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentMainnet, catalogChainID)},
 				registry: registry.NewRegistry(),
 			}
@@ -131,7 +131,7 @@ func TestDynamicEVMMetadataV1RejectsUnsafeInputs(t *testing.T) {
 
 func TestCanonicalDynamicEVMRejectsLegacyMetadata(t *testing.T) {
 	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeTestnet, CanonicalEnabled: true},
+		cfg:      evmConfig{Mode: config.ModeTestnet},
 		registry: registry.NewRegistry(),
 	}
 	blockchain := dynamicTestBlockchain(t, 137, map[string]any{
@@ -143,7 +143,7 @@ func TestCanonicalDynamicEVMRejectsLegacyMetadata(t *testing.T) {
 // A row whose code names no chain id is still reported.
 func TestARefusedDynamicRowWithoutAChainIDIsStillReported(t *testing.T) {
 	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeTestnet, CanonicalEnabled: true},
+		cfg:      evmConfig{Mode: config.ModeTestnet},
 		deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentTestnet, 137)},
 		registry: registry.NewRegistry(),
 	}
@@ -174,7 +174,7 @@ func refusedDynamicSpec(t *testing.T, chain *evmChain, blockchain *models.Blockc
 
 func TestTestnetDynamicEVMAdmitsMetadataV1FromStagingRoute(t *testing.T) {
 	chain := &evmChain{
-		cfg: evmConfig{Mode: config.ModeTestnet, CanonicalEnabled: true},
+		cfg: evmConfig{Mode: config.ModeTestnet},
 		deps: Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(
 			t, runtimeconfig.DynamicEnvironmentTestnet, 137,
 		)},
@@ -190,7 +190,7 @@ func TestDynamicEVMRefusesPreV1MetadataThatSelectsAnIndexerSecret(t *testing.T) 
 	for _, mode := range []config.Mode{config.ModeTestnet, config.ModeMainnet} {
 		t.Run(string(mode), func(t *testing.T) {
 			chain := &evmChain{
-				cfg:      evmConfig{Mode: mode, EthereumMnemonic: dynamicTestMnemonic, CanonicalEnabled: true},
+				cfg:      evmConfig{Mode: mode, EthereumMnemonic: dynamicTestMnemonic},
 				deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, string(mode), 137)},
 				registry: registry.NewRegistry(),
 			}

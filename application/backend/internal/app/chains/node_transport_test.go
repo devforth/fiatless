@@ -26,12 +26,10 @@ func TestMainnetHoldsEveryNodeURLToOneTransportRule(t *testing.T) {
 		"BITCOIN_NODE_URL": func(mode config.Mode, url string) error {
 			chain := &bitcoinChain{cfg: bitcoinConfig{Mode: mode, NodeUrl: url,
 				HistoryIndexURL: "https://esplora.example.com/api"}}
-			chain.cfg.Canonical.Enabled = true
 			return chain.Provision(context.Background())
 		},
 		"BITCOIN_HISTORY_INDEX_URL": func(mode config.Mode, url string) error {
 			chain := &bitcoinChain{cfg: bitcoinConfig{Mode: mode, HistoryIndexURL: url}}
-			chain.cfg.Canonical.Enabled = true
 			return chain.Provision(context.Background())
 		},
 		"XRPL_NODE_URL": func(mode config.Mode, url string) (err error) {
@@ -47,7 +45,6 @@ func TestMainnetHoldsEveryNodeURLToOneTransportRule(t *testing.T) {
 		},
 		"SOLANA_NODE_URL": func(mode config.Mode, url string) error {
 			chain := &solanaChain{cfg: solanaConfig{Mode: mode, NodeUrl: url}}
-			chain.cfg.Canonical.Enabled = true
 			return chain.Provision(context.Background())
 		},
 		// The CLI's token reader dials the same node.

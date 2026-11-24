@@ -65,13 +65,6 @@ func TestXRPLProvisionWithoutAnOutboundLaneAdvertisesNoWithdrawal(t *testing.T) 
 	}
 
 	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
-	err := bare.Provision(context.Background())
-	if err == nil {
-		t.Fatal("an XRPL chain started with no ingestion path at all")
-	}
-	if !strings.Contains(err.Error(), "XRPL_CANONICAL_ENABLED") {
-		t.Fatalf("refused with %q, which does not name the setting to change", err)
-	}
 	if capabilities := bare.PublicAssetCapabilities(); len(capabilities) != 0 {
 		t.Fatalf("an unprovisioned XRPL chain advertised %#v", capabilities)
 	}

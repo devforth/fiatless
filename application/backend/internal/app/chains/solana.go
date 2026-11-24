@@ -68,10 +68,6 @@ type solanaChain struct {
 }
 
 func (c *solanaChain) Provision(ctx context.Context) error {
-	if !c.cfg.Canonical.Enabled {
-		return requireCanonical(
-			"Solana", c.cfg.Canonical.Enabled, "SOLANA_CANONICAL_ENABLED")
-	}
 	if err := nodeURLGate(c.cfg.Mode, "SOLANA_NODE_URL", c.nodeURL()); err != nil {
 		return err
 	}
@@ -103,9 +99,6 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Solana runtime: %w", err)
-	}
-	if bundle == nil {
-		return nil
 	}
 	if err := bundle.Provision(ctx); err != nil {
 		return fmt.Errorf("provision canonical Solana runtime: %w", err)
@@ -192,7 +185,7 @@ func (c *solanaChain) buildSweepWorker(
 	}
 	planning, err := evmsweep.NewSolanaPlanningNetwork(
 		networkID, reference, solanaSweepProviderID, node,
-		sweepConfig.LamportsPerSignature,
+		solanaoutbound.LamportsPerSignature,
 	)
 	if err != nil {
 		return nil, err
@@ -254,10 +247,6 @@ func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutboun
 	}
 	if c.manager == nil {
 		return nil, errors.New("Solana withdrawals require an initialized wallet manager")
-	}
-	if err := tasks.ValidatePollInterval(
-		"SOLANA_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
-		return nil, err
 	}
 	store, err := solanaoutbound.NewStore(c.deps.DB)
 	if err != nil {
@@ -365,9 +354,6 @@ func (c *solanaChain) Tasks() []tasks.Task {
 }
 
 func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
-	if !c.cfg.Canonical.Enabled {
-		return nil
-	}
 	if c.bundle == nil {
 		return errors.New("canonical Solana runtime is not provisioned")
 	}
@@ -508,19 +494,7 @@ const (
 )
 
 func resolveSolanaSweepPolicies(config evmsweep.SolanaSweepTaskConfig) (bool, error) {
-	return resolveSweepPolicies(
-		solanaSweepPolicyChain, config.Enabled, config.PollInterval,
-		func() error {
-			// Validated here as well as in NewSolanaPlanningNetwork so the failure names the setting.
-			if config.LamportsPerSignature <= 0 {
-				return errors.New(
-					"SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE must be positive: a zero base fee " +
-						"would quote a consolidation as costing nothing",
-				)
-			}
-			return nil
-		},
-	)
+	return resolveSweepPolicies(config.Enabled, nil)
 }
 
 type registrySolanaSweepSourceSignerResolver struct {

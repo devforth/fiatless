@@ -38,12 +38,8 @@ const (
 )
 
 type Config struct {
-	// The composition root refuses false.
-	Enabled bool `env:"XRPL_CANONICAL_ENABLED, default=true"`
-	Owner   string
+	Owner string
 
-	// Past it the wallet is marked failed and never becomes sweepable.
-	HistoryMaximumAttempts int `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	// A wallet is synchronized only if account_tx searched down to this; zero takes the network default.
 	HistoryFloorLedger int64 `env:"XRPL_HISTORY_FLOOR_LEDGER"`
 	History            historybackfill.Config
@@ -78,17 +74,12 @@ type Network struct {
 type Bundle = chainruntime.Bundle[chainxrpl.Observation]
 
 var (
-	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("XRPL node serves a different network")
 )
 
-// New returns (nil, nil) when the runtime is disabled.
 func New(
 	db *gorm.DB, node chainxrpl.SourceConfig, network Network, config Config,
 ) (*Bundle, error) {
-	if !config.Enabled {
-		return nil, nil
-	}
 	if db == nil {
 		return nil, errors.New("canonical XRPL runtime requires a database")
 	}
@@ -151,7 +142,7 @@ func composeHistory(
 		Adapter: adapter,
 		Plan: historyxrpl.ActivationPlan(
 			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
-			config.HistoryMaximumAttempts),
+			historybackfill.MaxAttempts),
 		Config: config.History,
 	})
 }

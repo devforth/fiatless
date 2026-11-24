@@ -597,10 +597,7 @@ func TestADepositTheWalletIsNotCreditedWithDoesNotCount(t *testing.T) {
 // A rewind can leave the scanner below the boundary; the ledger then holds less than the node.
 func TestTheProofWaitsForTheScannerToReachTheBoundary(t *testing.T) {
 	ctx := context.Background()
-	config := testRuntimeConfig()
-	// The wait below must not spend the job's attempts.
-	config.HistoryMaximumAttempts = 100
-	f := newNodeStateFixture(t, config)
+	f := newNodeStateFixture(t, testRuntimeConfig())
 	tip := f.advance(t)
 	wallet := f.allocate(t, nil)
 	testutil.MustExec(t, f.db, `
@@ -608,7 +605,7 @@ func TestTheProofWaitsForTheScannerToReachTheBoundary(t *testing.T) {
 	`, wallet.boundary.Position, strings.ToLower(f.headerHash(t, uint64(wallet.boundary.Position)-1).Hex()), f.blockchainID)
 
 	history := f.task(t, "canonical-evm-history-backfill")
-	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(200 * time.Millisecond); time.Now().Before(deadline); {
 		_ = history.Do(ctx)
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -634,9 +631,7 @@ func TestTheProofWaitsForTheScannerToReachTheBoundary(t *testing.T) {
 
 // Every walk proves the account untouched: a first walk that never read the nonce proved nothing.
 func TestAResumedWalkStillRequiresAnUntouchedAccount(t *testing.T) {
-	config := testRuntimeConfig()
-	config.HistoryMaximumAttempts = 2
-	f := newNodeStateFixture(t, config)
+	f := newNodeStateFixture(t, testRuntimeConfig())
 	wallet := f.allocate(t, nil)
 	f.state.mu.Lock()
 	f.state.failing = errors.New("missing trie node")
@@ -780,9 +775,7 @@ func TestAReorgThatReplacesTheBoundaryIsNotCertified(t *testing.T) {
 }
 
 func TestAStateTheNodeCannotServeRetriesThenFailsByName(t *testing.T) {
-	config := testRuntimeConfig()
-	config.HistoryMaximumAttempts = 3
-	f := newNodeStateFixture(t, config)
+	f := newNodeStateFixture(t, testRuntimeConfig())
 	wallet := f.allocate(t, nil)
 	f.state.mu.Lock()
 	f.state.failing = errors.New("missing trie node")
@@ -796,8 +789,9 @@ func TestAStateTheNodeCannotServeRetriesThenFailsByName(t *testing.T) {
 		wallet.id).Scan(&deliveries).Error; err != nil {
 		t.Fatal(err)
 	}
-	if deliveries != 3 {
-		t.Fatalf("the unservable state was asked %d times, want every one of the 3 attempts", deliveries)
+	// Ten, the one attempt budget every history job gets.
+	if deliveries != 10 {
+		t.Fatalf("the unservable state was asked %d times, want every one of the 10 attempts", deliveries)
 	}
 }
 

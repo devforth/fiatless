@@ -93,7 +93,6 @@ services:
       DATABASE_NAME: ${POSTGRES_DB:-fiatless}
       DATABASE_PORT: "5432"
       DATABASE_SSLROOTCERT: /run/secrets/fiatless-local/ca.pem
-      DATABASE_TIMEZONE: UTC
       WEBHOOK_SIGNING_KEY_FILE: /run/secrets/fiatless-local/webhook-signing-key
       RATES_ENABLED: ${RATES_ENABLED:-false}
       RATES_COINRANKING_API_KEY: ${RATES_COINRANKING_API_KEY:-}

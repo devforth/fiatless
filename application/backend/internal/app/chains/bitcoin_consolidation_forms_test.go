@@ -426,7 +426,7 @@ func (n *bitcoinSweepNode) Call(
 
 func bitcoinSweepRuntimeConfig() bitcoinruntime.Config {
 	return bitcoinruntime.Config{
-		Enabled: true, Owner: "bitcoin-forms-runtime",
+		Owner:                 "bitcoin-forms-runtime",
 		RequiredConfirmations: 2, MaxReorgDepth: 1,
 	}
 }

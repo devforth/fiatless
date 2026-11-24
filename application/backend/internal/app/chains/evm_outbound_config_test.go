@@ -8,11 +8,8 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sethvargo/go-envconfig"
-
-	"fiatless/internal/tasks"
 )
 
 func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
@@ -23,7 +20,7 @@ func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	if err := envconfig.Process(context.Background(), &defaults); err != nil {
 		t.Fatalf("load EVM outbound defaults: %v", err)
 	}
-	if defaults.Enabled || defaults.PoliciesJSON != "" || defaults.PollInterval != 30*time.Second {
+	if defaults.Enabled || defaults.PoliciesJSON != "" || defaults.PollInterval != 0 {
 		t.Fatalf("unexpected EVM outbound defaults: %#v", defaults)
 	}
 
@@ -39,7 +36,7 @@ func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	if err := envconfig.Process(context.Background(), &configured); err != nil {
 		t.Fatalf("load EVM outbound overrides: %v", err)
 	}
-	if !configured.Enabled || configured.PoliciesJSON != "[]" || configured.PollInterval != 11*time.Second {
+	if !configured.Enabled || configured.PoliciesJSON != "[]" || configured.PollInterval != 0 {
 		t.Fatalf("unexpected EVM outbound overrides: %#v", configured)
 	}
 }
@@ -226,23 +223,8 @@ func TestAnEVMOutboundPolicyWithoutAValidChainIDIsSkipped(t *testing.T) {
 	}
 }
 
-func TestEVMOutboundConfigRejectsAPollIntervalThatCannotWork(t *testing.T) {
-	for name, poll := range map[string]time.Duration{
-		"zero": 0, "past a day": tasks.MaximumPollInterval + time.Microsecond,
-	} {
-		t.Run(name, func(t *testing.T) {
-			config := validEVMOutboundConfig("[" + validEVMOutboundPolicyJSON(1) + "]")
-			config.PollInterval = poll
-			if _, _, _, err := config.resolve([]int64{1}); err == nil ||
-				!strings.Contains(err.Error(), "EVM_OUTBOUND_POLL_INTERVAL") {
-				t.Fatalf("poll interval %s: err = %v, want a refusal naming the setting", poll, err)
-			}
-		})
-	}
-}
-
 func validEVMOutboundConfig(policies string) evmOutboundConfig {
-	return evmOutboundConfig{Enabled: true, PoliciesJSON: policies, PollInterval: 30 * time.Second}
+	return evmOutboundConfig{Enabled: true, PoliciesJSON: policies}
 }
 
 func validEVMOutboundPolicyJSON(chainID int64) string {

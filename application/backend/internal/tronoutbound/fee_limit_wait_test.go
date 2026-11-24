@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/big"
 	"os"
 	"strconv"
 	"strings"
@@ -198,14 +199,14 @@ func TestATronTokenPayoutLeavesItsHoldTodaysBandwidth(t *testing.T) {
 			prices := pricedAt(test.energyPrice)
 			prices.BandwidthPerByte = test.bandwidth
 			token, node := f.usdtPayout(t, &prices)
-			config := shippedTaskConfig(t)
-			config.MaximumFeeSun = test.hold
+			config := witnessed(shippedTaskConfig(t).WorkerConfig(f.blockchainID))
+			config.MaximumFeeSun = big.NewInt(test.hold)
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 				store, err := NewStore(runtime)
 				if err != nil {
 					t.Fatal(err)
 				}
-				worker, err := NewWorker(store, node, f.signer, witnessed(config.WorkerConfig(f.blockchainID)))
+				worker, err := NewWorker(store, node, f.signer, config)
 				if err != nil {
 					t.Fatal(err)
 				}

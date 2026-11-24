@@ -207,9 +207,8 @@ func loadTronChain(
 ) *tronChain {
 	t.Helper()
 	environment := map[string]string{
-		"TRON_WALLET_MNEMONIC":   tronCompositionMnemonic,
-		"TRON_NODE_ADDRESS":      nodeAddress,
-		"TRON_CANONICAL_ENABLED": "true",
+		"TRON_WALLET_MNEMONIC": tronCompositionMnemonic,
+		"TRON_NODE_ADDRESS":    nodeAddress,
 	}
 	if mode == config.ModeMainnet {
 		environment["TRON_WALLET_MNEMONIC"] = mainnetTestMnemonic
@@ -303,7 +302,7 @@ func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
 				if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 					Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
 						"TRON_WALLET_MNEMONIC": seed, "TRON_WALLET_PASSPHRASE": passphrase,
-						"TRON_NODE_ADDRESS": node, "TRON_CANONICAL_ENABLED": "true",
+						"TRON_NODE_ADDRESS":                     node,
 						"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25",
 					}),
 				}); err != nil {

@@ -308,7 +308,7 @@ func TestAnUnusableDatabaseCAIsNamedWithoutThePassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := DatabaseConfig{Host: "db.example.internal", User: runtimeDatabaseRole, Password: "hunter2",
-		Name: "fiatless", Port: "5432", SSLMode: "verify-full", TimeZone: "UTC"}
+		Name: "fiatless", Port: "5432", SSLMode: "verify-full"}
 	for _, tc := range []struct {
 		name, rootCert, dsn, want string
 	}{

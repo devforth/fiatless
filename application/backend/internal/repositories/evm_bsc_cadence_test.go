@@ -33,8 +33,8 @@ const (
 	bscFirstCommit = 300 * time.Millisecond  // heads, then the first block's reads, before the first commit
 	bscCommit      = 125 * time.Millisecond  // about 8 blocks/s, as measured at BSC_RPS=25
 	bscNodeCall    = 120 * time.Millisecond  // one public-node round trip
-	bscSweepPoll   = 30 * time.Second        // EVM_SWEEP_POLL_INTERVAL default: the reserve lane ticks every 10 s
-	bscPayoutPoll  = 30 * time.Second        // EVM_OUTBOUND_POLL_INTERVAL default: the broadcast lane ticks every 10 s
+	bscSweepPoll   = 30 * time.Second        // the EVM sweep lane's poll: the reserve lane ticks every 10 s
+	bscPayoutPoll  = 30 * time.Second        // the EVM payout lane's poll: the broadcast lane ticks every 10 s
 	bscPayoutRetry = 15 * time.Second        // evmOutboundRetryDelay
 )
 

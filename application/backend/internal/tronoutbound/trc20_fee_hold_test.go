@@ -118,7 +118,7 @@ func TestATronPayoutChargedPastItsHoldSettlesAndNamesTheOverrun(t *testing.T) {
 			f := newAdoptionFixture(t)
 			treasury := f.seedTreasuryWallet(t)
 			withdrawalID, txHash := f.sendTRC20WithShippedDefaults(t)
-			chargedSun := shippedTaskConfig(t).MaximumFeeSun + test.pastSun
+			chargedSun := shippedTaskConfig(t).WorkerConfig(f.blockchainID).MaximumFeeSun.Int64() + test.pastSun
 			f.observeOutcome(t, txHash, chargedSun, true)
 			f.settleWithShippedDefaults(t)
 

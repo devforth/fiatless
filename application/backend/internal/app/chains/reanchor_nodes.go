@@ -123,7 +123,7 @@ func (c *evmChain) dynamicNode(
 			"network added from the console (its node profile)", blockchainID, c.cfg.Mode)
 	}
 	profiles, err := runtimeconfig.ParseDynamicProfileCatalog(catalog.SignerProfilesJSON, catalog.NodeProfilesJSON,
-		catalog.IndexerProfilesJSON, catalog.AllowPrivateRPC)
+		catalog.IndexerProfilesJSON, catalog.AllowPrivateEndpoints)
 	var spec dynamicEVMRuntime
 	if err == nil {
 		spec, err = c.decodeDynamicEVMSpec(rows[0], profiles)

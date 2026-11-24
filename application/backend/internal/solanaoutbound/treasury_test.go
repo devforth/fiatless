@@ -391,6 +391,14 @@ func TestThePayoutCeilingIsTheConfiguredFeeAndTheRentFloor(t *testing.T) {
 	}
 }
 
+// No fee setting: the shipped payout lane holds Solana's base fee, the constant the sweep lane prices with too.
+func TestBothLanesPayTheSolanaBaseFee(t *testing.T) {
+	if fee := (TaskConfig{}).WorkerConfig(uuid.New()).FeeLamports; fee != 5000 || LamportsPerSignature != 5000 {
+		t.Fatalf("the payout lane holds %d lamports a signature and the shared constant is %d, want Solana's 5000",
+			fee, LamportsPerSignature)
+	}
+}
+
 // D-SOL-3 (SOL-24): devnet's minimums fell to 650,240 and 1,488,440; the payable figure takes the node's answer.
 func TestThePayoutCeilingTakesTheRentMinimumsTheNodeLastAnswered(t *testing.T) {
 	f := newFixture(t)

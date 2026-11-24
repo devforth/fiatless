@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
@@ -32,26 +31,4 @@ func TestBitcoinProvisionComposesTheHistoryLane(t *testing.T) {
 	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
 		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
 	}
-}
-
-func TestBitcoinWithoutACanonicalRuntimeIsRefusedAndHasNoHistoryLane(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
-	chain := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, map[string]string{
-		"BITCOIN_CANONICAL_ENABLED": "false",
-	})
-
-	err := chain.Provision(context.Background())
-	if err == nil {
-		t.Fatal("a testnet Bitcoin chain started with no ingestion path at all")
-	}
-	if !strings.Contains(err.Error(), "BITCOIN_CANONICAL_ENABLED") {
-		t.Fatalf("refused with %q, which does not name the setting to change", err)
-	}
-	if chain.bundle != nil || chain.ActivationHook() != nil {
-		t.Fatal("a chain with no canonical runtime composed a history lane; its jobs " +
-			"would freeze a boundary no scanner owns")
-	}
-	requireNoTask(t, taskNames(chain), "canonical-bitcoin-history-")
 }

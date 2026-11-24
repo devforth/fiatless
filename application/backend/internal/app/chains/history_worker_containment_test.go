@@ -2,11 +2,9 @@ package chains
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -65,14 +63,14 @@ func historyContainmentNetwork(
 	return db, blockchainID
 }
 
-func historyContainmentConfig(enabled bool) historybackfill.Config {
+func historyContainmentConfig() historybackfill.Config {
 	config := historybackfill.DefaultConfig()
-	config.Enabled = enabled
 	config.WorkerID = "history-containment-test"
 	return config
 }
 
-func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
+// No switch: every chain that composes a runtime composes its history lane.
+func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 	cases := []struct {
 		name      string
 		namespace string
@@ -92,8 +90,7 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 					cfg: solanaConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
 						Canonical: solanaruntime.Config{
-							HistoryMaximumAttempts: 10,
-							History:                history,
+							History: history,
 						},
 					},
 					deps: Deps{DB: db},
@@ -123,8 +120,7 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 					cfg: xrplConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
 						Canonical: xrplruntime.Config{
-							HistoryMaximumAttempts: 10,
-							History:                history,
+							History: history,
 						},
 					},
 					deps: Deps{DB: db},
@@ -158,7 +154,7 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 					t.Fatalf("compose the Bitcoin node client: %v", err)
 				}
 				runtimeConfig := bitcoinruntime.Config{
-					HistoryMaximumAttempts: 10, History: history,
+					History: history,
 				}
 				chain := &bitcoinChain{
 					cfg: bitcoinConfig{
@@ -191,26 +187,7 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 			db, networkID := historyContainmentNetwork(
 				t, tc.name, tc.namespace, tc.reference, tc.decimals)
 
-			err, worker, hook := tc.compose(t, db, networkID, historyContainmentConfig(false))
-			if err == nil {
-				t.Fatal("a disabled history worker composed a chain history lane")
-			}
-			for _, phrase := range []string{
-				"HISTORY_BACKFILL_WORKER_ENABLED=false is refused",
-				"ActivationHook",
-				"history_sync_status='pending'",
-				"HISTORY_BACKFILL_WORKER_ENABLED=true",
-				"docs/V1-DEFINITION-OF-DONE.md",
-			} {
-				if !strings.Contains(err.Error(), phrase) {
-					t.Fatalf("refusal must name %q, got %v", phrase, err)
-				}
-			}
-			if worker != nil || hook != nil {
-				t.Fatalf("refused composition left worker=%v hook=%v", worker != nil, hook != nil)
-			}
-
-			err, worker, hook = tc.compose(t, db, networkID, historyContainmentConfig(true))
+			err, worker, hook := tc.compose(t, db, networkID, historyContainmentConfig())
 			if err != nil {
 				t.Fatalf("a complete history configuration did not compose: %v", err)
 			}
@@ -218,40 +195,5 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				t.Fatalf("composed lane has worker=%v hook=%v", worker != nil, hook != nil)
 			}
 		})
-	}
-}
-
-func TestHistoryWorkerSwitchReachesEveryChainConfig(t *testing.T) {
-	t.Setenv("HISTORY_BACKFILL_WORKER_ENABLED", "false")
-	var (
-		solana  solanaConfig
-		xrpl    xrplConfig
-		tron    tronConfig
-		evm     evmConfig
-		bitcoin bitcoinConfig
-	)
-	loaded := map[string]*bool{}
-	for name, target := range map[string]any{
-		"solana": &solana, "xrpl": &xrpl, "tron": &tron, "evm": &evm,
-		"bitcoin": &bitcoin,
-	} {
-		if err := envconfig.Process(context.Background(), target); err != nil {
-			t.Fatalf("process %s config: %v", name, err)
-		}
-	}
-	loaded["solana"] = &solana.Canonical.History.Enabled
-	loaded["xrpl"] = &xrpl.Canonical.History.Enabled
-	loaded["tron"] = &tron.Canonical.History.Enabled
-	loaded["evm"] = &evm.CanonicalRuntime.History.Enabled
-	loaded["bitcoin"] = &bitcoin.Canonical.History.Enabled
-	for name, enabled := range loaded {
-		if *enabled {
-			t.Fatalf("%s ignored HISTORY_BACKFILL_WORKER_ENABLED=false", name)
-		}
-		loadedConfig := historybackfill.Config{Enabled: *enabled}
-		if err := loadedConfig.Validate(); err == nil ||
-			!strings.Contains(err.Error(), "HISTORY_BACKFILL_WORKER_ENABLED=false is refused") {
-			t.Fatalf("%s: loaded switch is not the refused one: %v", name, err)
-		}
 	}
 }

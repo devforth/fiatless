@@ -49,7 +49,8 @@ type DynamicEVMConfig struct {
 	SignerProfilesJSON  string `env:"SIGNER_PROFILES_JSON"`
 	NodeProfilesJSON    string `env:"NODE_PROFILES_JSON"`
 	IndexerProfilesJSON string `env:"INDEXER_PROFILES_JSON"`
-	AllowPrivateRPC     bool   `env:"ALLOW_PRIVATE_RPC, default=false"`
+	// Lets a dynamic network's node and indexer sit on a private address.
+	AllowPrivateEndpoints bool `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
 }
 
 // Hashed keys only; there is no disabled mode and no built-in credential.
@@ -112,7 +113,6 @@ type DatabaseConfig struct {
 	SSLMode  string `env:"SSLMODE, default=verify-full"`
 	// A PEM CA bundle's path; empty trusts the image's public CAs, which a private-CA database fails.
 	SSLRootCert string `env:"SSLROOTCERT"`
-	TimeZone    string `env:"TIMEZONE, default=UTC"`
 }
 
 const runtimeDatabaseRole = "fiatless_runtime"
@@ -184,7 +184,7 @@ func checkDatabaseCA(path string) error {
 	return nil
 }
 
-// Quoted for libpq, so any password arrives as written; TimeZone bare and first, as gorm takes the first timezone=.
+// Quoted for libpq, so any password arrives as written; TimeZone UTC and first, as gorm takes the first timezone=.
 func (c DatabaseConfig) ConnectionString() string {
 	if c.DSN != "" {
 		return c.DSN
@@ -194,8 +194,7 @@ func (c DatabaseConfig) ConnectionString() string {
 	if c.SSLRootCert != "" {
 		rootCert = " sslrootcert='" + quote.Replace(c.SSLRootCert) + "'"
 	}
-	return fmt.Sprintf("TimeZone=%s host='%s' user='%s' password='%s' dbname='%s' port='%s' sslmode='%s'%s",
-		c.TimeZone,
+	return fmt.Sprintf("TimeZone=UTC host='%s' user='%s' password='%s' dbname='%s' port='%s' sslmode='%s'%s",
 		quote.Replace(c.Host),
 		quote.Replace(c.User),
 		quote.Replace(c.Password),

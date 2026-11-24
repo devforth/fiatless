@@ -89,8 +89,7 @@ func connectFailure(err error) (reason string, final bool) {
 	case errors.As(err, &refused) && refused.Code == "3D000":
 		return "the server holds no database of that name: correct DATABASE_NAME (or DATABASE_DSN's dbname)", false
 	case errors.As(err, &refused) && refused.Code == "22023":
-		return "the database refused a connection parameter (SQLSTATE 22023): correct DATABASE_TIMEZONE " +
-			"(or DATABASE_DSN's)", false
+		return "the database refused a connection parameter (SQLSTATE 22023): correct DATABASE_DSN's", false
 	case errors.As(err, &refused):
 		return "the database refused the connection with SQLSTATE " + refused.Code + ": its log names why", false
 	case errors.As(err, &lookup):

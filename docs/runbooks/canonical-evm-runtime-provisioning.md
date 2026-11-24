@@ -35,8 +35,7 @@ enable a mainnet network.
 - `MODE` must be exactly `testnet` or `mainnet`. It is the one root authority
   for every chain; no chain-specific setting may override it. Configuration is
   validated before opening the database and is revalidated by `App.New`.
-- A configured EVM network needs `EVM_CANONICAL_ENABLED=true`, the default, in
-  every mode. `EVM_OUTBOUND_ENABLED` and `EVM_SWEEP_ENABLED` compose on mainnet
+- `EVM_OUTBOUND_ENABLED` and `EVM_SWEEP_ENABLED` compose on mainnet
   as on testnet; payouts without a sweep lane draw on a treasury you fund
   yourself. Mainnet mounts no sweep route, so its sweep policies are set with
   `fiatless set-sweep-policy` (`listing-a-token.md`, Sweeping). Canonical provisioning occurs before
@@ -117,7 +116,7 @@ mode requires SQL `NULL`:
 Record a redacted environment manifest and resolve every shared setting listed
 below in your own sign-off record. At minimum:
 
-- set `MODE=mainnet` and `EVM_CANONICAL_ENABLED=true` for a mainnet activation;
+- set `MODE=mainnet` for a mainnet activation;
 - record `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`; sweeping prices its
   transfers with the payout policies, so it needs outbound on: without it every
   network skips its sweep lane, deposits still run, nothing is swept, and
@@ -128,10 +127,6 @@ below in your own sign-off record. At minimum:
   An entry that does not decode is skipped with a warning, so its network is
   left out as missing a policy; a value that is not a JSON array keeps every
   network's deposits with payouts and sweeping off, and `/readyz` says so;
-- record `EVM_OUTBOUND_POLL_INTERVAL` even when it equals its default; a
-  default is not mainnet approval. The four outbound tasks' cadences derive
-  from it, and the lease, observation, broadcast and retry timings are fixed in
-  code;
 - select an explicit `EVM_CANONICAL_TERMINAL_VERIFIER`: `node_state` (the
   one accepted on mainnet, see section 5) or the weaker
   `provider_boundary_block` proxy; unset or unknown, every EVM network is left
@@ -142,13 +137,14 @@ below in your own sign-off record. At minimum:
 - configure the three dynamic profile catalogs and keep the selected profiles in
   the same environment as root `MODE` (admission is bounded by a fixed 15s
   timeout and 32 networks; above that, no dynamic network is admitted);
-- record `EVM_MAX_REORG_DEPTH` and `EVM_HISTORY_MAXIMUM_ATTEMPTS` even when the
-  approved value equals a code default (the depth also bounds a payout's nonce
+- record `EVM_MAX_REORG_DEPTH` even when the approved value equals the code
+  default (the depth also bounds a payout's nonce
   evidence, and a proof taken before the depth was raised still stands under the
   depth it names: see **FailedPayoutLanded** in `lane-backlog-alerts.md`); the
   scanner/watchdog/confirmation
-  schedule (the live scanner polls every 10 s, BSC's every 3 s), the checkpoint
-  age and the history worker timings are fixed in code and need no recording;
+  schedule (the live scanner polls every 10 s, BSC's every 3 s), the payout and
+  sweep lanes' cadences, the checkpoint age, the history worker timings and its
+  ten attempts per job are fixed in code and need no recording;
 - record each network's node rate (`ETHEREUM_RPS`, `BSC_RPS`, a node profile's
   `rps`) and, where set, its scanner prefetch depth
   (`ETHEREUM_SCANNER_PREFETCH_DEPTH`, `BSC_SCANNER_PREFETCH_DEPTH`, a node
@@ -157,8 +153,6 @@ below in your own sign-off record. At minimum:
   network; a bad profile value fails the profile catalog, which leaves out
   every dynamic network; a malformed `ETHEREUM_RPS` or `BSC_RPS` still leaves
   out every EVM network. Size both with section 5A;
-- keep `HISTORY_BACKFILL_WORKER_ENABLED=true`; canonical configuration rejects
-  a disabled worker;
 - treat `EVM_CANONICAL_CONFIRMATIONS` only as a non-mainnet seeding input. It
   never overrides an immutable database policy and has no mainnet effect;
 - on mainnet, record `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` and
@@ -1542,7 +1536,7 @@ approved.
 During the controlled window:
 
 1. deploy the reviewed manifest with exact `MODE=mainnet`,
-   `EVM_CANONICAL_ENABLED=true`, `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`,
+   `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`,
    the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, each built-in
    network's approved depth (section 4), all shared canonical values, and the
    complete intended built-in/dynamic network set, including the three

@@ -6,5 +6,5 @@ import "fiatless/internal/evmsweep"
 const tronSweepProviderID = "tron-sweep-grpc"
 
 func resolveTronSweepPolicies(config evmsweep.TronSweepTaskConfig) (bool, error) {
-	return resolveSweepPolicies(tronSweepPolicyChain, config.Enabled, config.PollInterval, nil)
+	return resolveSweepPolicies(config.Enabled, nil)
 }

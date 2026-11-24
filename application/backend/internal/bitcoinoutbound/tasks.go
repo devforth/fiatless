@@ -1,6 +1,7 @@
 package bitcoinoutbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -18,7 +19,8 @@ type TaskConfig struct {
 	MinimumSatPerVByte int64 `env:"BITCOIN_OUTBOUND_MIN_FEE_RATE, default=2"`
 	MaximumSatPerVByte int64 `env:"BITCOIN_OUTBOUND_MAX_FEE_RATE, default=500"`
 
-	PollInterval time.Duration `env:"BITCOIN_OUTBOUND_POLL_INTERVAL, default=30s"`
+	// Tests only: zero polls every pollInterval.
+	PollInterval time.Duration
 }
 
 const (
@@ -28,6 +30,7 @@ const (
 	// The UTXO hold, not an expiry; must be at least LeaseDuration.
 	CoinLeaseDuration = 600 * time.Second
 	RetryDelay        = 30 * time.Second
+	pollInterval      = 30 * time.Second
 	providerID        = "bitcoin-core-rpc"
 )
 
@@ -47,7 +50,7 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	return outbound.Tasks(outbound.Loops{
 		Chain:            "bitcoin",
 		BroadcastTimeout: LeaseDuration,
-		PollInterval:     config.PollInterval,
+		PollInterval:     cmp.Or(config.PollInterval, pollInterval),
 		ProcessNext:      w.ProcessNext, Settle: w.SettleNext,
 	})
 }
