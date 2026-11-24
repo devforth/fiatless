@@ -145,7 +145,6 @@ export async function seedConsoleRoles(
   roles: readonly SeedRole[],
 ): Promise<{
   created: string[];
-  filled: string[];
   failed: { name: string; error: string }[];
 }> {
   const created: string[] = [];
@@ -165,8 +164,7 @@ export async function seedConsoleRoles(
     else created.push(role.name);
   }
 
-  // filled is always empty; it goes once index.ts stops logging it.
-  return { created, filled: [], failed };
+  return { created, failed };
 }
 
 // The store index.ts seeds through, over the console's own data API and audit trail.

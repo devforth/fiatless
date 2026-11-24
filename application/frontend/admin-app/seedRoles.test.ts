@@ -83,7 +83,7 @@ test("a seeded role saved empty through the roles edit hook stays empty after se
   const fake = fakeConsole(config, [{ name: "security_admin", label: "Security Admin", permissions: [WILDCARD] }]);
 
   const firstBoot = await seedConsoleRoles(fake.store, seeds);
-  assert.deepEqual(firstBoot, { created: ["merchant", "observer", "operator"], filled: [], failed: [] });
+  assert.deepEqual(firstBoot, { created: ["merchant", "observer", "operator"], failed: [] });
   assert.ok(grantsOf(fake.roles.get("operator")).includes("custom:withdrawals.create"));
 
   for (const role of ["operator", "merchant"]) await saveThroughTheEditHook(fake, config, role, []);
@@ -92,7 +92,7 @@ test("a seeded role saved empty through the roles edit hook stays empty after se
   const callsBefore = fake.calls.length;
 
   const restart = await seedConsoleRoles(fake.store, seeds);
-  assert.deepEqual(restart, { created: [], filled: [], failed: [] });
+  assert.deepEqual(restart, { created: [], failed: [] });
   for (const role of ["operator", "merchant"]) {
     assert.deepEqual(grantsOf(fake.roles.get(role)), [], `the emptied ${role} role was refilled on restart`);
   }
@@ -110,7 +110,7 @@ test("a start never writes a seeded role that exists, whatever its label and gra
   ]);
 
   const boot = await seedConsoleRoles(fake.store, seeds);
-  assert.deepEqual(boot, { created: ["merchant"], filled: [], failed: [] });
+  assert.deepEqual(boot, { created: ["merchant"], failed: [] });
   assert.deepEqual(fake.calls, ["audit merchant", "create merchant"]);
   assert.deepEqual(grantsOf(fake.roles.get("operator")), []);
   assert.deepEqual(grantsOf(fake.roles.get("observer")), ["wallets:list"]);

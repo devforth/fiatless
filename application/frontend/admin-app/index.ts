@@ -124,6 +124,7 @@ const CONSOLE_PAGES: {
     ["deposit_wallets", "DepositWallets", "Customers"],
     ["audit_events", "AuditEvents", "Audit log"],
     ["admin_users", "Users", "Users"],
+    ["admin_roles", "Roles", "Roles"],
   ].map(([resource, component, title]) => ({
     path: `/resource/${resource}`,
     component: { file: `@@/${component}.vue`, meta: {} },
@@ -275,7 +276,9 @@ export const CONSOLE_CATALOG_INPUT = catalogInputFromConfig({
 });
 const permissionCatalog = catalogOf(CONSOLE_CATALOG_INPUT);
 setPermissionCatalog(permissionCatalog);
-CONSOLE_PAGES.find((page) => page.path === "/resource/admin_users")!.component.meta.catalog = permissionCatalog;
+for (const path of ["/resource/admin_users", "/resource/admin_roles"]) {
+  CONSOLE_PAGES.find((page) => page.path === path)!.component.meta.catalog = permissionCatalog;
+}
 
 // Read on every request and every live subscription, never cached: a revoked grant stops at once.
 function adminRoles(): RoleStore {
@@ -401,14 +404,10 @@ async function startAdminApp(): Promise<void> {
   await checkDatabase(withoutJit(runtimeConfig.databaseUrl));
   await admin.discoverDatabases();
 
-  // Roles first: the bootstrap account's role is a foreign key. Seeded roles are created only if absent, never
-  // reconciled; the one fill is migration 19's untouched placeholder.
+  // Roles first: the bootstrap account's role is a foreign key. Seeded roles are created only if absent, never reconciled.
   const seeded = await seedConsoleRoles(consoleRoleStore(admin), seedRoleGrants(CONSOLE_CATALOG_INPUT));
   if (seeded.created.length > 0) {
     console.log(`Created console roles: ${seeded.created.join(", ")}`);
-  }
-  if (seeded.filled.length > 0) {
-    console.log(`Filled the permissions of seeded console roles: ${seeded.filled.join(", ")}`);
   }
   for (const failure of seeded.failed) {
     console.error(`Could not seed the ${failure.name} role: ${failure.error}`);
