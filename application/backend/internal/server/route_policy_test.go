@@ -23,7 +23,7 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	a := &app.App{
 		Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
 	}
-	router := newRouter(a, publicapi.NewHandler(nil, config.WebhookConfig{}))
+	router := newRouter(a, publicapi.NewHandler(nil, testWebhookConfig))
 	seen := make(map[routePolicyKey]int)
 
 	for _, pattern := range router.Patterns {
@@ -38,8 +38,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 41 {
-		t.Fatalf("policy count = %d, want 41", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 43 {
+		t.Fatalf("policy count = %d, want 43", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {

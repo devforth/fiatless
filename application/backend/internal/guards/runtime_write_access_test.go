@@ -169,6 +169,8 @@ func deleteWithheld() map[string]string {
 	withheld["own_spend_verdicts"] = "the worker restates a verdict, never erases one"
 	// Migration 160: a person's switch is turned off or on, never erased; no row reads as on.
 	withheld["chain_sweep_switches"] = "a person's auto sweep switch; the door turns it, nothing erases it"
+	// Migration 166: no row reads as blocked, so an erased setting would open nothing, and the door never erases it.
+	withheld["webhook_private_addresses"] = "a person's private-address setting; the door replaces it"
 	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window, and its trigger refuses
 	// any other delete.
 	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"

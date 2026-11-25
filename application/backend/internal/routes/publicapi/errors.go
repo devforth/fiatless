@@ -25,7 +25,6 @@ const (
 	errorCodeAssetUnavailable       errorCode = "asset_unavailable"
 	errorCodeInvalidAmountPrecision errorCode = "invalid_amount_precision"
 	errorCodeAmountBelowDustLimit   errorCode = "amount_below_dust_limit"
-	errorCodeWebhooksUnavailable    errorCode = "webhooks_unavailable"
 	// Written by the server's authorization middleware, before any handler runs.
 	errorCodePermissionDenied errorCode = "permission_denied"
 )

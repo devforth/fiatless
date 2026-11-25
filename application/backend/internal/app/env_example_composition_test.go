@@ -93,9 +93,10 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 
 	// Uncommented and empty in the file: its convention for "no default, supply your own".
 	operatorSupplied := map[string]string{
-		"API_AUTH_KEYS_JSON": compositionTestAPIKeys(),
-		"ETHERSCAN_API_KEY":  "env-example-composition-key",
-		"ETHEREUM_NODE_URL":  envExampleEVMNode(t),
+		"API_AUTH_KEYS_JSON":  compositionTestAPIKeys(),
+		"ETHERSCAN_API_KEY":   "env-example-composition-key",
+		"ETHEREUM_NODE_URL":   envExampleEVMNode(t),
+		"WEBHOOK_SIGNING_KEY": strings.Repeat("A", 43),
 	}
 	for _, name := range sortedNames(operatorSupplied) {
 		line, present := shipped[name]

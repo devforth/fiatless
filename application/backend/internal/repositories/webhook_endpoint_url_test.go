@@ -6,10 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/config"
 	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -78,6 +75,7 @@ func TestRegistrationRefusesUnusableAndPrivateURLs(t *testing.T) {
 		"https://127.1/hook", "https://2130706433/hook", "https://0x7f.0.0.1/hook", "https://0x7f000001/hook",
 		"https://merchant..example/hook", "https://./hook", "https://merchant.example/a/../hook",
 		"https://merchant.example/./hook", "https://merchant.example/%2e%2e/hook", "https://merchant.example/q?a=%zz",
+		"ftp://merchant.example/hook", "http://10.0.0.1/hook",
 	} {
 		if status, body := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
 			`{"url":"`+target+`"}`); status != http.StatusBadRequest {
@@ -87,17 +85,42 @@ func TestRegistrationRefusesUnusableAndPrivateURLs(t *testing.T) {
 	if endpoints := countRows(t, db, `SELECT count(*) FROM webhook_endpoints`); endpoints != 0 {
 		t.Fatalf("%d endpoints registered, want none", endpoints)
 	}
-	// Positive controls: a public literal, and a private one where delivery may dial it (local development).
+	// Positive controls: a public literal, and with the operator's block off exactly what the allowlist lists.
 	if status, body := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
 		`{"url":"https://8.8.8.8/hook"}`); status != http.StatusCreated {
 		t.Fatalf("a public address = %d %v", status, body)
 	}
-	local := routes.NewRouter()
-	publicapi.NewHandler(newExternalStore(t, db),
-		config.WebhookConfig{SigningKey: webhookAPISigningKey, AllowPrivateEndpoints: true}).Register(local)
-	if status, body := webhookCallAs(t, local, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
-		`{"url":"https://10.0.0.1:8443/hook"}`); status != http.StatusCreated {
-		t.Fatalf("a private address with private endpoints allowed = %d %v", status, body)
+	testutil.AllowWebhookAddresses(t, db, "10.0.0.0/8")
+	for target, want := range map[string]int{
+		"https://10.0.0.1:8443/hook": http.StatusCreated, "https://169.254.169.254/latest/meta-data/": http.StatusBadRequest,
+		"https://[::1]/hook": http.StatusBadRequest,
+	} {
+		if status, body := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
+			`{"url":"`+target+`"}`); status != want {
+			t.Errorf("with 10.0.0.0/8 allowed, register %s = %d %v, want %d", target, status, body, want)
+		}
+	}
+}
+
+// The integrator's choice: http is one more scheme, its default port spelled away as https's is.
+func TestAnEndpointMayTakePlainHTTP(t *testing.T) {
+	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)
+	status, created := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
+		`{"url":"http://hooks.example.com:80/fiatless"}`)
+	if status != http.StatusCreated || created["url"] != "http://hooks.example.com/fiatless" || created["secret"] == nil {
+		t.Fatalf("register over http = %d %v, want it stored without its default port and its secret shown", status,
+			created)
+	}
+	for url, same := range map[string]bool{
+		"HTTP://hooks.example.com/fiatless": true, "https://hooks.example.com/fiatless": false,
+		"http://hooks.example.com:443/fiatless": false,
+	} {
+		_, again := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
+			`{"url":"`+url+`"}`)
+		if (again["id"] == created["id"]) != same {
+			t.Errorf("%s registered %v; the http endpoint is %v, want the same endpoint %t", url, again["id"],
+				created["id"], same)
+		}
 	}
 }
 

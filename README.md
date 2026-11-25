@@ -155,7 +155,7 @@ out of the process rather than stopping it. Every other chain keeps running,
 and `/readyz` answers `degraded` (`503`) with a `chains` check that names each
 one left out and why. Nothing restarts the process for it: fix the cause and
 restart. Only process-wide settings such as `MODE`, the database,
-`API_AUTH_KEYS_JSON` and, on mainnet, `WEBHOOK_SIGNING_KEY` still stop startup.
+`API_AUTH_KEYS_JSON` and `WEBHOOK_SIGNING_KEY` still stop startup.
 
 ## Dynamic EVM schema v1
 

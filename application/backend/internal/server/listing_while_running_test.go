@@ -472,7 +472,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	api := listingAPI{t: t, router: newRouter(&app.App{
 		Config:       &config.Config{Mode: config.ModeMainnet, APIAuth: config.APIAuthConfig{KeysJSON: keys}},
 		Repositories: repositories.NewRepositories(db),
-	}, publicapi.NewHandler(store, config.WebhookConfig{}))}
+	}, publicapi.NewHandler(store, testWebhookConfig))}
 
 	outboundStore, err := evmoutbound.NewStore(db)
 	if err != nil {

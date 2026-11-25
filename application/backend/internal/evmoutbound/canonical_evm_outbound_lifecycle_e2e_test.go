@@ -100,7 +100,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		t.Fatalf("construct outbound lifecycle API store: %v", err)
 	}
 	router := routes.NewRouter()
-	publicapi.NewHandler(externalStore, config.WebhookConfig{}).Register(router)
+	publicapi.NewHandler(externalStore, config.WebhookConfig{SigningKey: strings.Repeat("A", 43)}).Register(router)
 	principal := outboundLifecyclePrincipal(t)
 	body := fmt.Sprintf(
 		`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},"fee_policy":"normal"}`,

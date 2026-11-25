@@ -1,10 +1,12 @@
 # Receive events
 
-Register an https URL with `registerWebhookEndpoint`, and the install POSTs a signed JSON event to it for each change. If your server is down, each event is retried for about {{ facts.webhook_last_attempt_after }}, then kept {{ facts.webhook_replay_days }} days for replay.
+Register a URL with `registerWebhookEndpoint`, and the install POSTs a signed JSON event to it for each change. If your server is down, each event is retried for about {{ facts.webhook_last_attempt_after }}, then kept {{ facts.webhook_replay_days }} days for replay.
 
 ## What arrives
 
-Each active endpoint gets every event published after it was registered. That includes `transaction.detected`, sent for a payment of any amount, dust included, unless the endpoint was registered with `transaction_detected: false`. The URL must resolve to a public address. Answer `2xx` to an event type you do not handle: a later release can add one.
+Each active endpoint gets every event published after it was registered. That includes `transaction.detected`, sent for a payment of any amount, dust included, unless the endpoint was registered with `transaction_detected: false`. Answer `2xx` to an event type you do not handle: a later release can add one.
+
+The URL may be https or plain http. Over http each event crosses the network in clear text: anyone on the path reads your customers' payments, though the [signature](/webhooks/signatures) still shows whether a body was changed. The URL must resolve to a public address, unless the install's operator allows the private one it names; each delivery checks the address it connects to.
 
 | Field | Meaning |
 |---|---|
@@ -52,7 +54,7 @@ Order the events of one customer address, payment or payout by `occurred_at`, ne
 
 - Parse `occurred_at` and compare times, not text. It is UTC to the microsecond with trailing zeros dropped, so `10:00:01.8093Z` is earlier than `10:00:01.809308Z` though its text sorts after.
 - Milliseconds are enough. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to. So changes made together, such as `withdrawal.confirming` and `withdrawal.confirmed`, read in the order they were made.
-- Two kinds of events can be closer than a millisecond, or share a time: changes saved at the same moment by separate processes, such as two history reads of one customer address finishing together, and events an install wrote before it was upgraded to this rule. When two events tie at your precision, read the customer address, payment or payout for its current state.
+- Changes saved at the same moment by separate processes, such as two history reads of one customer address finishing together, can be closer than a millisecond or share a time. When two events tie at your precision, read the customer address, payment or payout for its current state.
 
 ## Retries
 

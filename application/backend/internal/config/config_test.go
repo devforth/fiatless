@@ -339,17 +339,24 @@ func validWebhookConfig() WebhookConfig {
 	return WebhookConfig{SigningKey: strings.Repeat("A", 43)}
 }
 
-// No key means no delivery task: mainnet merchants would hear of nothing, as nile2 ran for 17 days.
-func TestOnlyTestnetMayRunWithoutAWebhookSigningKey(t *testing.T) {
-	if err := (WebhookConfig{}).Validate(ModeTestnet); err != nil {
-		t.Fatalf("testnet without a key: %v, want it allowed", err)
+// No key means no delivery: merchants would hear of nothing, as nile2 did for 17 days. One rule on every network.
+func TestEveryNetworkNeedsAWebhookSigningKey(t *testing.T) {
+	digest := sha256.Sum256([]byte("test-secret"))
+	auth := APIAuthConfig{KeysJSON: `[{"id":"test","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`}
+	for _, mode := range []Mode{ModeTestnet, ModeMainnet} {
+		err := (Config{Mode: mode, APIAuth: auth,
+			Database: DatabaseConfig{DSN: "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=verify-full"},
+		}).Validate()
+		if err == nil || !strings.Contains(err.Error(), "WEBHOOK_SIGNING_KEY is required") {
+			t.Fatalf("%s without a key: %v, want the named refusal", mode, err)
+		}
 	}
-	err := (WebhookConfig{}).Validate(ModeMainnet)
-	if err == nil || !strings.Contains(err.Error(), "WEBHOOK_SIGNING_KEY is required on mainnet") {
-		t.Fatalf("mainnet without a key: %v, want the named refusal", err)
+	short := WebhookConfig{SigningKey: strings.Repeat("A", 42)}
+	if err := short.Validate(); err == nil || !strings.Contains(err.Error(), "at least 32 bytes") {
+		t.Fatalf("a 31-byte key: %v, want the length refusal", err)
 	}
-	if err := validWebhookConfig().Validate(ModeMainnet); err != nil {
-		t.Fatalf("mainnet with a key: %v", err)
+	if err := validWebhookConfig().Validate(); err != nil {
+		t.Fatalf("a 32-byte key: %v", err)
 	}
 }
 

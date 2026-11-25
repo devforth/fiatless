@@ -16,7 +16,8 @@ import (
 	"unicode/utf8"
 
 	"fiatless/internal/models"
-	"fiatless/pkg/httpclient"
+	"fiatless/internal/sqlfrag"
+	"fiatless/internal/webhooks/destination"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -53,8 +54,6 @@ type RegisterWebhookEndpointParams struct {
 	RegisteredBy string
 	// Nil keeps a registered endpoint's choice, and gives a new one transaction.detected.
 	TransactionDetected *bool
-	// Only where delivery may dial one too (WEBHOOK_ALLOW_PRIVATE_ENDPOINTS): admits a non-public address literal.
-	AllowPrivateAddress bool
 }
 
 type WebhookEndpointListQuery struct {
@@ -70,7 +69,12 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	if s == nil || s.db == nil {
 		return WebhookEndpointRecord{}, false, errors.New("external API store is not initialized")
 	}
-	endpointURL, storedSpelling, err := normalizeWebhookURL(params.URL, params.AllowPrivateAddress)
+	// A literal address is judged here, a name at each delivery dial by the address it resolves to then.
+	private, err := destination.Load(ctx, s.db)
+	if err != nil {
+		return WebhookEndpointRecord{}, false, err
+	}
+	endpointURL, storedSpelling, err := normalizeWebhookURL(params.URL, private.Admits)
 	if err != nil {
 		return WebhookEndpointRecord{}, false, err
 	}
@@ -287,6 +291,33 @@ func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 	return record, nil
 }
 
+// Writers take turns, so each audit row's before is what its write replaced; readers never wait.
+func SetWebhookPrivateAddresses(
+	ctx context.Context, db *gorm.DB, setting destination.PrivateAddresses, operator string,
+) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`LOCK TABLE webhook_private_addresses IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+			return fmt.Errorf("lock the webhook private-address setting: %w", err)
+		}
+		before, err := destination.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			INSERT INTO webhook_private_addresses (block_private_addresses, allowlist) VALUES (?, ?::cidr[])
+			ON CONFLICT (singleton) DO UPDATE
+			   SET block_private_addresses = EXCLUDED.block_private_addresses, allowlist = EXCLUDED.allowlist
+		`, setting.Block, sqlfrag.TextArray(setting.AllowlistText())).Error; err != nil {
+			return fmt.Errorf("write the webhook private-address setting: %w", err)
+		}
+		state := func(setting destination.PrivateAddresses) map[string]any {
+			return map[string]any{"block_private_addresses": setting.Block, "allowlist": setting.AllowlistText()}
+		}
+		return RecordOperatorAudit(tx, operator, "webhook_private_addresses.configure", "webhook_private_addresses",
+			"every endpoint", state(before), state(setting))
+	})
+}
+
 // Named as the API's other doors name a key, so a leaked key's changes to endpoints are found by it.
 func auditWebhookEndpoint(
 	tx *gorm.DB, keyID, action string, endpointID uuid.UUID, before, after map[string]any,
@@ -355,7 +386,7 @@ var numericHostLabel = regexp.MustCompile(`^(?:[0-9]+|0x[0-9a-f]*)$`)
 
 // Spellings RFC 3986 calls equal register one endpoint, so canonical is what is stored and looked up. storedSpelling
 // is what earlier releases stored for raw, so an endpoint registered then is found again.
-func normalizeWebhookURL(raw string, allowPrivate bool) (canonical, storedSpelling string, err error) {
+func normalizeWebhookURL(raw string, admits func(netip.Addr) bool) (canonical, storedSpelling string, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 2048 {
 		return "", "", fmt.Errorf("%w: url is required and must be at most 2048 characters",
@@ -365,8 +396,10 @@ func normalizeWebhookURL(raw string, allowPrivate bool) (canonical, storedSpelli
 	if err != nil {
 		return "", "", fmt.Errorf("%w: url is not parseable", ErrExternalAPIInvalid)
 	}
-	if parsed.Scheme != "https" {
-		return "", "", fmt.Errorf("%w: url must use https", ErrExternalAPIInvalid)
+	// Plain http is the integrator's choice: the signature still proves the body, which crosses in clear text.
+	defaultPort, known := map[string]int{"https": 443, "http": 80}[parsed.Scheme]
+	if !known {
+		return "", "", fmt.Errorf("%w: url must use http or https", ErrExternalAPIInvalid)
 	}
 	if parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return "", "", fmt.Errorf("%w: url must have a host and carry no credentials or fragment",
@@ -374,9 +407,10 @@ func normalizeWebhookURL(raw string, allowPrivate bool) (canonical, storedSpelli
 	}
 	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
 	if address, err := netip.ParseAddr(host); err == nil {
-		// The dialer refuses a non-public address; refused here, it takes no endpoint slot.
-		if address.Zone() != "" || !allowPrivate && !httpclient.IsPublicEndpointIP(address.AsSlice()) {
-			return "", "", fmt.Errorf("%w: url must name a public address", ErrExternalAPIInvalid)
+		// The dialer refuses what the private-address setting does not admit; refused here, it takes no endpoint slot.
+		if address.Zone() != "" || !admits(address) {
+			return "", "", fmt.Errorf("%w: url must name a public address, or a private one the operator allows",
+				ErrExternalAPIInvalid)
 		}
 		if host = address.String(); address.Is6() {
 			host = "[" + host + "]"
@@ -390,7 +424,7 @@ func normalizeWebhookURL(raw string, allowPrivate bool) (canonical, storedSpelli
 		if err != nil || number < 1 || number > 65535 {
 			return "", "", fmt.Errorf("%w: url port must be 1 to 65535", ErrExternalAPIInvalid)
 		}
-		if number != 443 {
+		if number != defaultPort {
 			host += ":" + strconv.Itoa(number)
 		}
 	}
@@ -408,7 +442,7 @@ func normalizeWebhookURL(raw string, allowPrivate bool) (canonical, storedSpelli
 	}) {
 		return "", "", fmt.Errorf("%w: url path must hold no . or .. segment", ErrExternalAPIInvalid)
 	}
-	canonical = "https://" + host + path
+	canonical = parsed.Scheme + "://" + host + path
 	if query != "" {
 		canonical += "?" + query
 	}

@@ -847,9 +847,8 @@ components:
             compare parsed times, never the text. The install writes each event at least a millisecond after every
             event of the same aggregate it had already saved, moving the event's time forward when it has to, so
             changes made together read in the order they were made even to a reader that keeps milliseconds. Changes
-            saved at the same moment by separate processes, and events written before an install was upgraded to
-            this rule, can be closer than a millisecond or share a time; read the aggregate's current state when two
-            tie.
+            saved at the same moment by separate processes can be closer than a millisecond or share a time; read
+            the aggregate's current state when two tie.
         data:
           type: object
 

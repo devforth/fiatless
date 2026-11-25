@@ -55,34 +55,28 @@ type Store interface {
 var _ Store = (*repositories.SQLExternalAPIStore)(nil)
 
 type Handler struct {
-	store Store
-	now   func() time.Time
-	// nil without a signing key; the webhook routes then refuse rather than register unsignable destinations.
+	store         Store
+	now           func() time.Time
 	webhookSigner *webhooks.Signer
-	// Delivery dials private addresses too, so registration admits their literals.
-	allowPrivateEndpoints bool
 }
 
 func (Handler) String() string   { return "publicapi.Handler{redacted}" }
 func (Handler) GoString() string { return "publicapi.Handler{redacted}" }
 
+// Without a valid signing key no handler is built: an endpoint registered then would never get its secret.
 func NewHandler(
 	store Store,
 	webhookConfiguration config.WebhookConfig,
 ) *Handler {
-	handler := &Handler{store: store, now: time.Now, allowPrivateEndpoints: webhookConfiguration.AllowPrivateEndpoints}
-	if webhookConfiguration.Enabled() {
-		key, err := webhookConfiguration.DecodedSigningKey()
-		if err != nil {
-			panic(fmt.Errorf("decode webhook signing key: %w", err))
-		}
-		signer, err := webhooks.NewSigner(key)
-		if err != nil {
-			panic(fmt.Errorf("initialize webhook signer: %w", err))
-		}
-		handler.webhookSigner = signer
+	key, err := webhookConfiguration.DecodedSigningKey()
+	if err != nil {
+		panic(fmt.Errorf("decode webhook signing key: %w", err))
 	}
-	return handler
+	signer, err := webhooks.NewSigner(key)
+	if err != nil {
+		panic(fmt.Errorf("initialize webhook signer: %w", err))
+	}
+	return &Handler{store: store, now: time.Now, webhookSigner: signer}
 }
 
 // Authorization and scopes are the server middleware's job, not this router's.

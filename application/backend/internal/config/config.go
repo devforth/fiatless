@@ -69,34 +69,22 @@ const (
 	WebhookLeaseDuration  = 2 * time.Minute
 )
 
-// An empty SigningKey disables delivery, which only testnet allows; AllowPrivateEndpoints is for local development only.
+// Every network needs the key; which webhook endpoints may be private is the operator's setting in the database.
 type WebhookConfig struct {
-	SigningKey            string `env:"SIGNING_KEY"`
-	AllowPrivateEndpoints bool   `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
+	SigningKey string `env:"SIGNING_KEY"`
 }
-
-func (c WebhookConfig) Enabled() bool { return c.SigningKey != "" }
 
 // Valid only after Validate has passed.
 func (c WebhookConfig) DecodedSigningKey() ([]byte, error) {
-	if !c.Enabled() {
-		return nil, fmt.Errorf("webhook delivery is not configured")
-	}
 	return base64.RawURLEncoding.Strict().DecodeString(c.SigningKey)
 }
 
-func (c WebhookConfig) Validate(mode Mode) error {
-	if mode == ModeMainnet && c.AllowPrivateEndpoints {
-		return fmt.Errorf("WEBHOOK_ALLOW_PRIVATE_ENDPOINTS must be false on mainnet")
-	}
-	if !c.Enabled() && mode == ModeMainnet {
-		return fmt.Errorf("WEBHOOK_SIGNING_KEY is required on mainnet: without it no webhook is delivered, " +
+func (c WebhookConfig) Validate() error {
+	if c.SigningKey == "" {
+		return fmt.Errorf("WEBHOOK_SIGNING_KEY is required: without it no webhook is delivered, " +
 			"so merchants hear of no payment or payout; set it to an unpadded base64url secret of at least 32 bytes")
 	}
-	if !c.Enabled() {
-		return nil
-	}
-	key, err := base64.RawURLEncoding.Strict().DecodeString(c.SigningKey)
+	key, err := c.DecodedSigningKey()
 	if err != nil || len(key) < 32 {
 		return fmt.Errorf("WEBHOOK_SIGNING_KEY must be an unpadded base64url-encoded secret of at least 32 bytes")
 	}
@@ -376,7 +364,7 @@ func (c Config) Validate() error {
 	if err := c.APIAuth.Validate(); err != nil {
 		return fmt.Errorf("validate API auth config: %w", err)
 	}
-	if err := c.Webhooks.Validate(c.Mode); err != nil {
+	if err := c.Webhooks.Validate(); err != nil {
 		return fmt.Errorf("validate webhook config: %w", err)
 	}
 	if err := c.Rates.Validate(); err != nil {

@@ -8,7 +8,7 @@ Give a customer an address, take a payment on it, and send a payout. Each step e
 |---|---|
 | `$FIATLESS_URL` | The install's API origin, from its operator |
 | `$FIATLESS_KEY` | An API key with `ledger:read`, `wallets:write`, `withdrawals:write` and `webhooks:manage` |
-| `$WEBHOOK_URL` | An https URL on your server that answers `2xx` |
+| `$WEBHOOK_URL` | An https URL on your server that answers `2xx`; plain http works too, with events sent in clear text |
 
 ## 1. Pick a network and an asset
 
@@ -116,7 +116,7 @@ JSON
 }
 ```
 
-The same URL again answers `200` with the same endpoint and no `secret`: if you lose the secret, [rotate it](/webhooks/signatures#rotate-the-secret). Until the operator sets a signing key, the call answers `503` with `webhooks_unavailable`.
+The same URL again answers `200` with the same endpoint and no `secret`: if you lose the secret, [rotate it](/webhooks/signatures#rotate-the-secret).
 
 ::: danger
 Anyone who holds the `secret` can sign events your server will trust. Keep it out of logs and source code.

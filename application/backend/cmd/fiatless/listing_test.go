@@ -27,7 +27,9 @@ func runFiatless(t *testing.T, env []string, until string, args ...string) (stri
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, os.Args[0], args...)
-	child.Env = append([]string{childEnv + "=1", "PATH=" + os.Getenv("PATH")}, env...)
+	// Every network needs a webhook key; a test without one sends it empty, as exec keeps a name's last value.
+	child.Env = append([]string{childEnv + "=1", "PATH=" + os.Getenv("PATH"),
+		"WEBHOOK_SIGNING_KEY=" + strings.Repeat("A", 43)}, env...)
 	output := &lockedBuffer{}
 	child.Stdout, child.Stderr = output, output
 	if err := child.Start(); err != nil {

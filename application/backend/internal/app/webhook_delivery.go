@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/tasks"
 	"fiatless/internal/webhooks"
+	"fiatless/internal/webhooks/destination"
 	"fiatless/pkg/httpclient"
 
 	"gorm.io/gorm"
@@ -16,15 +18,11 @@ import (
 // A run delivers everything due; one its windows cut runs again at once instead of waiting this.
 const webhookDeliveryPollPeriod = time.Second
 
-// nil without a signing key: a replica that cannot sign must not claim and burn delivery attempts.
 func buildWebhookDeliveryTask(
 	db *gorm.DB,
 	configuration config.WebhookConfig,
 	workerID string,
 ) (*tasks.Task, error) {
-	if !configuration.Enabled() {
-		return nil, nil
-	}
 	key, err := configuration.DecodedSigningKey()
 	if err != nil {
 		return nil, fmt.Errorf("decode webhook signing key: %w", err)
@@ -37,8 +35,11 @@ func buildWebhookDeliveryTask(
 	if err != nil {
 		return nil, fmt.Errorf("build webhook store: %w", err)
 	}
-	// Endpoints are attacker input: the restricted transport and refused redirects keep them off internal hosts.
-	transport := httpclient.NewRestrictedTransport(configuration.AllowPrivateEndpoints)
+	// Endpoints are attacker input: every resolved address goes to the dialer, which applies the private-address setting.
+	dialer := destination.NewDialer()
+	transport := httpclient.NewRestrictedTransportWithOptions(httpclient.RestrictedTransportOptions{
+		AllowPrivate: true, DialContext: dialer.DialContext,
+	})
 	// An HTTP/1.1 endpoint keeps a connection for each delivery in flight to it, and the pool is per host: every one of
 	// the schema's 20 active endpoints may sit on the same host.
 	transport.MaxIdleConnsPerHost = webhooks.EndpointConcurrency * 20
@@ -62,7 +63,13 @@ func buildWebhookDeliveryTask(
 	}
 	cycle := webhookDeliveryPollPeriod
 	return &tasks.Task{
-		Name: "webhook-delivery", Timeout: config.WebhookLeaseDuration,
-		CycleDelay: &cycle, Do: worker.ProcessNext, Again: worker.Behind,
+		Name: "webhook-delivery", Timeout: config.WebhookLeaseDuration, CycleDelay: &cycle, Again: worker.Behind,
+		// Each pass dials and writes under the setting as it reads at the pass's start.
+		Do: func(ctx context.Context) error {
+			if err := dialer.Refresh(ctx, db); err != nil {
+				return err
+			}
+			return worker.ProcessNext(ctx)
+		},
 	}, nil
 }

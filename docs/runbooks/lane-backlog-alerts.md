@@ -3621,11 +3621,9 @@ SELECT count(*), min(occurred_at)
   FROM outbox_events WHERE published_at IS NULL;
 ```
 
-If the webhook delivery lane is not scheduled at all — it is off when no
-signing key is configured, rather than sending unsigned callbacks — this alert
-will never clear on its own. Only testnet runs that way, and its start log says
-`webhook delivery is off`; mainnet refuses to start without
-`WEBHOOK_SIGNING_KEY`.
+Every api replica runs the webhook delivery lane, since none starts without
+`WEBHOOK_SIGNING_KEY`: an outbox that keeps ageing means the lane's runs fail
+(see **LaneFailingEveryCycle**).
 
 ### WebhookDeliveriesNotDraining
 
@@ -3655,8 +3653,7 @@ SELECT endpoint.id, endpoint.url, count(*) AS due,
 
 - **Every endpoint is behind:** the lane is not running. Read
   `SELECT state, consecutive_failures, left(last_error, 400) FROM task_health
-  WHERE task_name = 'webhook-delivery'` (and see **LaneFailingEveryCycle**);
-  a replica without `WEBHOOK_SIGNING_KEY` (testnet only) does not run it.
+  WHERE task_name = 'webhook-delivery'` (and see **LaneFailingEveryCycle**).
 - **One endpoint is behind:** it answers slowly. 4 answers at a time per
   replica is all it gets (80 a second at 50 ms an answer), so one that takes
   seconds falls behind while the others keep up. Make it answer `2xx` at once and do its work after; if it

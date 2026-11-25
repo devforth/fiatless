@@ -42,6 +42,8 @@ tags:
     description: The sources behind USD rates.
   - name: Operations
     description: Monitoring for the operator.
+  - name: Webhooks
+    description: Which private addresses merchants' webhook endpoints may reach.
 
 paths:
   /admin/treasury:
@@ -533,6 +535,84 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConsumedNoncePayoutConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/webhooks/private-addresses:
+    get:
+      operationId: getWebhookPrivateAddresses
+      tags: [Webhooks]
+      summary: Read the private-address setting
+      description: |
+        Which private addresses webhook endpoints may reach. With
+        `block_private_addresses` on, the default, an endpoint must reach a
+        public address; off, it may also reach exactly the `allowlist`'s
+        addresses and ranges. Until an operator first sets it, the `allowlist`
+        holds the seven private ranges turning the block off offers.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: The setting.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookPrivateAddresses'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: setWebhookPrivateAddresses
+      tags: [Webhooks]
+      summary: Set the private-address setting
+      description: |
+        Replaces the setting, with an audit event. Registering an endpoint
+        named by an address literal checks it at once; every delivery checks
+        the address it connects to, whatever a DNS answer said before, from
+        the delivery worker's next pass on. So an endpoint registered while its
+        range was allowed is refused once the block is back on.
+
+        The allowlist is the only authority: no address is refused or allowed
+        beyond it. With the block off, any key holding `webhooks:manage` can
+        make the install POST to a listed address and read from each delivery's
+        status code what answered there. A cloud metadata service answers the
+        host itself: 169.254.169.254, and fd00:ec2::254 and 100.100.100.200,
+        which the starting ranges fc00::/7 and 100.64.0.0/10 hold. List only
+        the hosts your receivers run on.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetWebhookPrivateAddressesRequest'
+      responses:
+        '200':
+          description: The setting now.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookPrivateAddresses'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
@@ -1625,7 +1705,6 @@ components:
         - amount_below_dust_limit
         - permission_denied
         - rates_unavailable
-        - webhooks_unavailable
         - service_unavailable
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
@@ -1641,7 +1720,6 @@ components:
         amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2TR.
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
-        webhooks_unavailable: The install has no webhook signing key; ask the operator to set one.
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
 
     ErrorBody:
@@ -1770,6 +1848,41 @@ components:
         since:
           type: string
           format: date-time
+
+    WebhookPrivateAddresses:
+      type: object
+      additionalProperties: false
+      required: [block_private_addresses, allowlist]
+      properties:
+        block_private_addresses:
+          type: boolean
+          description: On, an endpoint must reach a public address.
+        allowlist:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+          description: >-
+            What an endpoint may also reach while the block is off, each as a
+            CIDR range: one address reads `/32` or `/128`.
+
+    SetWebhookPrivateAddressesRequest:
+      type: object
+      additionalProperties: false
+      required: [block_private_addresses, allowlist]
+      properties:
+        block_private_addresses:
+          type: boolean
+        allowlist:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+          description: >-
+            Addresses such as `10.0.0.5` and CIDR ranges such as `10.0.0.0/8`,
+            with no bits set past the mask; `[]` for none. Kept while the block
+            is on.
 
     TreasuryCustody:
       type: object

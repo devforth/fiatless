@@ -694,16 +694,17 @@ paths:
         The same URL again answers `200` with the same endpoint and no secret,
         whichever key sends it, and sets `transaction_detected` when the body
         sends it. Another spelling of it is the same URL too: another case of
-        the host, a trailing dot on it, `:443`, an escaped letter or an empty
-        `?`; `url` returns the one spelling the install stores. To replace a
-        lost secret, call `rotateWebhookEndpointSecret`.
+        the host, a trailing dot on it, `:443` (`:80` over `http`), an escaped
+        letter or an empty `?`; `url` returns the one spelling the install
+        stores. To replace a lost secret, call `rotateWebhookEndpointSecret`.
         The call takes no `Idempotency-Key`, because a stored response would
         keep the secret. The install records which key registered an endpoint
         and which changed it.
 
-        The URL must be `https`, with no credentials and no fragment. An install
-        with no signing key answers `503`. At most 20 endpoints can be active;
-        one more answers `409`, even when two calls race.
+        The URL must be `http` or `https`, with no credentials and no fragment.
+        Over `http` the event bodies cross the network in clear text; the
+        signature still proves them. At most 20 endpoints can be active; one
+        more answers `409`, even when two calls race.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -744,8 +745,6 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
-        '503':
-          $ref: '#/components/responses/WebhooksUnavailable'
     get:
       operationId: listWebhookEndpoints
       tags: [Webhooks]
@@ -857,8 +856,6 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
-        '503':
-          $ref: '#/components/responses/WebhooksUnavailable'
 
   /webhook-deliveries:
     get:
@@ -959,8 +956,6 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
-        '503':
-          $ref: '#/components/responses/WebhooksUnavailable'
 
 components:
   securitySchemes:
@@ -1135,17 +1130,6 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     UnsupportedMediaType:
       description: The body was not sent as `application/json`. The code is `unsupported_media_type`.
-      headers:
-        X-Request-ID:
-          $ref: '#/components/headers/XRequestID'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
-    WebhooksUnavailable:
-      description: |
-        The install has no webhook signing key, so no event could be signed.
-        The code is `webhooks_unavailable`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -2444,7 +2428,6 @@ components:
         - amount_below_dust_limit
         - permission_denied
         - rates_unavailable
-        - webhooks_unavailable
         - service_unavailable
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
@@ -2460,7 +2443,6 @@ components:
         amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2TR.
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
-        webhooks_unavailable: The install has no webhook signing key; ask the operator to set one.
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
 
     ErrorBody:
@@ -2505,7 +2487,7 @@ components:
         url:
           type: string
           format: uri
-          description: Always `https`.
+          description: The scheme it was registered with, `http` or `https`.
         description:
           oneOf:
             - type: string
@@ -2556,7 +2538,7 @@ components:
         url:
           type: string
           format: uri
-          description: Always `https`.
+          description: The scheme it was registered with, `http` or `https`.
         description:
           oneOf:
             - type: string
@@ -2740,13 +2722,15 @@ components:
           type: string
           format: uri
           maxLength: 2048
-          pattern: '^https://'
+          pattern: '^https?://'
           description: |
-            Must be `https`, with no credentials and no fragment. It must reach
-            a public address: delivery refuses private address space, except on
-            a test install set up for local development. A private address
-            literal, a port outside 1 to 65535, a `.` or `..` path segment or
-            a malformed escape answers `400`.
+            Must be `http` or `https`, with no credentials and no fragment;
+            over `http` the event bodies cross the network in clear text. It
+            must reach a public address, or a private one the install's
+            operator allows: each delivery checks the address it connects to.
+            A private address literal the operator does not allow, a port
+            outside 1 to 65535, a `.` or `..` path segment or a malformed
+            escape answers `400`.
         description:
           type: string
           maxLength: 255

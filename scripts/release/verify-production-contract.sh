@@ -624,12 +624,12 @@ $(printf '%s\n' "$baked_secret" | sed "s|^$ROOT/||" | sed 's/^/     /')"
 $(printf '%s\n' "$start_expansion" | sed 's/^/     line /')"
     fi
 
-    # Mainnet startup refuses to run without these, so the interface must ask for them.
+    # No process starts without these on any network, so the interface must ask for them.
     local required
     for required in API_AUTH_KEYS_JSON WEBHOOK_SIGNING_KEY; do
         if ! grep -qE "^$required=" "$PROD_ENV"; then
-            fail PC4 "the operator interface (${PROD_ENV#"$ROOT"/}) does not declare $required, which a
-     mainnet process refuses to start without"
+            fail PC4 "the operator interface (${PROD_ENV#"$ROOT"/}) does not declare $required, which the
+     api and every command refuse to start without"
         fi
     done
 
@@ -723,8 +723,7 @@ check_transport_admission() {
         'MODE=mainnet' \
         'DATABASE_SSLMODE=verify-full' \
         'TRON_NODE_TLS=true' \
-        'EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS=false' \
-        'WEBHOOK_ALLOW_PRIVATE_ENDPOINTS=false'; do
+        'EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS=false'; do
         key=${required_value%%=*}
         value=${required_value#*=}
         if [[ ${seen[$key]+set} != set ]]; then

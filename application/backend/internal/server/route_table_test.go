@@ -13,18 +13,23 @@ import (
 	"fiatless/internal/routes/publicapi"
 )
 
+// A key that signs: no network runs without one.
+var testWebhookConfig = config.WebhookConfig{SigningKey: strings.Repeat("A", 43)}
+
 func TestRouteTable(t *testing.T) {
-	const allScopes, readOnly = "all-scopes-secret", "read-only-secret"
+	const allScopes, readOnly, hooksOnly = "all-scopes-secret", "read-only-secret", "webhooks-manage-secret"
 	allDigest := sha256.Sum256([]byte(allScopes))
 	readDigest := sha256.Sum256([]byte(readOnly))
+	hooksDigest := sha256.Sum256([]byte(hooksOnly))
 	keysJSON := fmt.Sprintf(`[
 		{"id":"all","sha256":%q,"scopes":["ledger:read","wallets:write","withdrawals:write","webhooks:manage","admin:metrics","admin:chains","admin:sweep"]},
-		{"id":"ro","sha256":%q,"scopes":["ledger:read"]}]`,
-		hex.EncodeToString(allDigest[:]), hex.EncodeToString(readDigest[:]))
+		{"id":"ro","sha256":%q,"scopes":["ledger:read"]},
+		{"id":"hooks","sha256":%q,"scopes":["webhooks:manage"]}]`,
+		hex.EncodeToString(allDigest[:]), hex.EncodeToString(readDigest[:]), hex.EncodeToString(hooksDigest[:]))
 	a := &app.App{
 		Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
 	}
-	router := newRouter(a, publicapi.NewHandler(nil, config.WebhookConfig{}))
+	router := newRouter(a, publicapi.NewHandler(nil, testWebhookConfig))
 	registerHealthRoutes(router, nil)
 
 	const requestID = "route-table"
@@ -75,6 +80,8 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/" + id + "/credit", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/admin/webhooks/private-addresses", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/admin/webhooks/private-addresses", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/blockchains/evm/available", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/blockchains", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: public401},
@@ -131,6 +138,14 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "GET", path: "/api/v1/admin/transactions/not-a-uuid/unrequested-arrivals", secret: allScopes, status: 400,
 			want: invalidID, echoesID: true},
+		// Opening private ranges is the operator's: a merchant's webhooks:manage key may not read or set it.
+		{method: "GET", path: "/api/v1/admin/webhooks/private-addresses", secret: hooksOnly, status: 403, want: public403, echoesID: true},
+		{method: "POST", path: "/api/v1/admin/webhooks/private-addresses", secret: hooksOnly,
+			body: `{"block_private_addresses":false,"allowlist":["10.0.0.0/8"]}`, status: 403, want: public403, echoesID: true},
+		{method: "POST", path: "/api/v1/admin/webhooks/private-addresses", secret: allScopes,
+			body: `{"block_private_addresses":false,"allowlist":["10.0.0.0/8"]}`, status: 415,
+			want: envelope("unsupported_media_type", "Content-Type must be application/json"), echoesID: true},
+		{method: "GET", path: "/api/v1/admin/webhooks/private-addresses", secret: allScopes, status: 500, want: internal, echoesID: true},
 
 		// Fixture handlers have no repositories: a request that decodes panics, and the recovered 500 proves the order.
 		{method: "GET", path: "/api/v1/coins?includeInactive=true", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},

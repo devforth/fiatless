@@ -156,7 +156,7 @@ func TestWebhookEndpointAPIRejectsUnusableDestinations(t *testing.T) {
 		name string
 		body string
 	}{
-		{"plaintext", `{"url":"http://merchant.example.com/hooks"}`},
+		{"neither http nor https", `{"url":"ftp://merchant.example.com/hooks"}`},
 		{"missing url", `{"url":""}`},
 		{"credentials in url", `{"url":"https://user:pass@merchant.example.com/hooks"}`},
 		{"unknown field", `{"url":"https://merchant.example.com/hooks","callback":"x"}`},
@@ -184,19 +184,5 @@ func TestAWebhookDescriptionIsCountedInCharacters(t *testing.T) {
 			t.Errorf("a description of %d characters answered %d, want %d: %#v", len([]rune(c.description)), status,
 				c.want, body)
 		}
-	}
-}
-
-func TestWebhookEndpointAPIRefusesWhenUnconfigured(t *testing.T) {
-	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), "")
-
-	status, body := webhookAPICall(t, router, http.MethodPost, "/api/v1/webhook-endpoints",
-		`{"url":"https://merchant.example.com/hooks"}`)
-	if status != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d body = %#v", status, body)
-	}
-	errorDetail, _ := body["error"].(map[string]any)
-	if errorDetail["code"] != "webhooks_unavailable" {
-		t.Fatalf("error body = %#v", body)
 	}
 }

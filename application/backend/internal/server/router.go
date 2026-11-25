@@ -78,6 +78,8 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewDepositGapHandler(appDatabase(a)).Register(router)
 	// And deciding what one payment left at many customer addresses.
 	publicapi.NewPaymentArrivalsHandler(appDatabase(a)).Register(router)
+	// And which private addresses webhooks may reach.
+	publicapi.NewWebhookPrivateAddressesHandler(appDatabase(a)).Register(router)
 
 	// So is controlling sweeping: its policies, a network's auto sweep, Sweep now.
 	openers := make(map[uuid.UUID]sweep_routes.SessionOpener)

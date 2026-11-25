@@ -45,7 +45,7 @@ func TestTheTreasuryRouteAsksTheLanesForTheirCeilingsAtEveryRequest(t *testing.T
 			`[{"id":"treasury","sha256":%q,"scopes":["admin:chains"]}]`, hex.EncodeToString(digest[:]))}},
 		Repositories: repositories.NewRepositories(testutil.NewPostgresDB(t)),
 		Chains:       []chains.Chain{learningChain{asked: &asked}},
-	}, publicapi.NewHandler(nil, config.WebhookConfig{}))
+	}, publicapi.NewHandler(nil, testWebhookConfig))
 	for request := 1; request <= 2; request++ {
 		get := httptest.NewRequest(http.MethodGet, "/api/v1/admin/treasury", nil)
 		get.Header.Set("Authorization", "Bearer treasury-secret")

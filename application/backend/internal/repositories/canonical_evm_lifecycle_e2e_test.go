@@ -681,7 +681,7 @@ func assertLifecyclePublicReadModel(
 	t.Helper()
 	store := newExternalStore(t, db, network.blockchainID)
 	router := routes.NewRouter()
-	publicapi.NewHandler(store, config.WebhookConfig{}).Register(router)
+	publicapi.NewHandler(store, config.WebhookConfig{SigningKey: webhookAPISigningKey}).Register(router)
 
 	walletResponse := httptest.NewRecorder()
 	walletRequest := lifecyclePublicAPIRequest(

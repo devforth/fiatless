@@ -25,6 +25,7 @@ import (
 // The request reached the merchant and its answer was lost: the worker is freed, the delivery retried, the link redialled.
 func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
+	testutil.AllowWebhookAddresses(t, db, "127.0.0.0/8")
 	var (
 		proxy   *testutil.Blackhole
 		silence atomic.Bool
@@ -67,7 +68,7 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		task, err := buildWebhookDeliveryTask(runtime,
-			config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true}, "dead-connection-test")
+			config.WebhookConfig{SigningKey: key}, "dead-connection-test")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,11 +123,66 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 	}
 }
 
+// The task dials through the operator's private-address setting: unset, a loopback endpoint is never reached.
+func TestTheDeliveryTaskReachesAPrivateEndpointOnlyOnceAllowed(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	var reached atomic.Int64
+	merchant := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		writer.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(merchant.Close)
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+		merchant.URL+"/hook")
+	emit := func() {
+		event := uuid.New()
+		testutil.MustExec(t, db, `
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
+			                           payload, occurred_at, available_at, created_at)
+			VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			event, "test:"+event.String(), event.String())
+	}
+	emit()
+	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		task, err := buildWebhookDeliveryTask(runtime, config.WebhookConfig{SigningKey: key}, "private-address-test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func() {
+			t.Helper()
+			ctx, cancel := context.WithTimeout(context.Background(), task.Timeout)
+			defer cancel()
+			if err := task.Do(ctx); err != nil {
+				t.Fatalf("a delivery pass: %v", err)
+			}
+		}
+		run()
+		if reached.Load() != 0 {
+			t.Fatal("with no setting, the task reached an endpoint on a loopback address")
+		}
+		testutil.AllowWebhookAddresses(t, db, "127.0.0.0/8")
+		testutil.MustExec(t, db, `UPDATE webhook_deliveries SET next_attempt_at = clock_timestamp() WHERE status = 'pending'`)
+		run()
+		if reached.Load() != 1 {
+			t.Fatalf("with loopback allowed, the task reached the endpoint %d times, want once", reached.Load())
+		}
+		// Blocked again: the connection that delivery left in the pool carries nothing more.
+		testutil.MustExec(t, db, `UPDATE webhook_private_addresses SET block_private_addresses = true`)
+		emit()
+		run()
+		if reached.Load() != 1 {
+			t.Fatalf("blocked again, the task reached the endpoint %d times, want the one allowed delivery", reached.Load())
+		}
+	})
+}
+
 // R26-SCALE-CONN: the idle pool is per host, so twenty endpoints on one merchant host keep a connection for each
 // delivery in flight to them instead of redialling, and the per-host cap does not throttle them to one endpoint's share.
 func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 	const endpoints, events = 20, 30
 	db := testutil.NewPostgresDB(t)
+	testutil.AllowWebhookAddresses(t, db, "127.0.0.0/8")
 	var dialled, inFlight, peak atomic.Int64
 	merchant := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		now := inFlight.Add(1)
@@ -155,7 +211,7 @@ func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 		  FROM generate_series(1, ?)`, events)
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	// A pool, not one role connection: twenty endpoints' statements run at once.
-	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true},
+	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key},
 		"one-host-test")
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +245,7 @@ func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 	const dust = 150
 	db := testutil.NewPostgresDB(t)
+	testutil.AllowWebhookAddresses(t, db, "127.0.0.0/8")
 	var (
 		mu      sync.Mutex
 		arrived = map[string]int{}
@@ -218,7 +275,7 @@ func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		task, err := buildWebhookDeliveryTask(runtime,
-			config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true}, "dust-test")
+			config.WebhookConfig{SigningKey: key}, "dust-test")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,6 +299,7 @@ func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 // Round 29 R29-SECIN-04 (DES-195): every delivery held its endpoint's response header whole, up to 10 MiB.
 func TestADeliveryRefusesAResponseHeaderPastItsCap(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
+	testutil.AllowWebhookAddresses(t, db, "127.0.0.0/8")
 	// A host each: an HTTP/2 header past the cap drops its whole connection.
 	for _, http2 := range []bool{false, true} {
 		// HTTP/2 allows ten fields' overhead past the cap.
@@ -264,7 +322,7 @@ func TestADeliveryRefusesAResponseHeaderPastItsCap(t *testing.T) {
 		VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
 		event, "test:"+event.String(), event.String())
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
-	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true},
+	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key},
 		"header-cap-test")
 	if err != nil {
 		t.Fatal(err)

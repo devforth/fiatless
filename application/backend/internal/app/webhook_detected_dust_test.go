@@ -20,6 +20,7 @@ import (
 func TestAnHonestWebhookIsNotHeldBehindDetectedDust(t *testing.T) {
 	const dust = 150
 	db := testutil.NewPostgresDB(t)
+	testutil.AllowWebhookAddresses(t, db, "127.0.0.0/8")
 	var (
 		mu      sync.Mutex
 		arrived = map[string]int{}
@@ -51,7 +52,7 @@ func TestAnHonestWebhookIsNotHeldBehindDetectedDust(t *testing.T) {
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		task, err := buildWebhookDeliveryTask(runtime,
-			config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true}, "detected-dust-test")
+			config.WebhookConfig{SigningKey: key}, "detected-dust-test")
 		if err != nil {
 			t.Fatal(err)
 		}

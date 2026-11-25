@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/sqlfrag"
 	"fiatless/internal/webhooks"
 )
 
@@ -32,6 +33,14 @@ var (
 	webhookObservedMu   sync.Mutex
 	webhookObservedSeen = map[string]bool{}
 )
+
+// An operator's "Block private addresses" turned off with these ranges, so deliveries may reach a local receiver.
+func AllowWebhookAddresses(t *testing.T, db *gorm.DB, ranges ...string) {
+	t.Helper()
+	MustExec(t, db, `INSERT INTO webhook_private_addresses (block_private_addresses, allowlist) VALUES (false, ?::cidr[])
+		ON CONFLICT (singleton) DO UPDATE SET block_private_addresses = false, allowlist = EXCLUDED.allowlist`,
+		sqlfrag.TextArray(ranges))
+}
 
 func WebhookCatalog() (OpenAPIDocument, error) {
 	webhookCatalogOnce.Do(func() {

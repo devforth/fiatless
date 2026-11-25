@@ -318,7 +318,7 @@ removed while a token policy on the network remains. Quarantine removes an
 asset's policy.
 
 Mainnet mounts no sweep route, so set and remove policies there from the CLI,
-in the `api` container as for `admit-asset` (a mainnet command reads the
+in the `api` container as for `admit-asset` (a command reads the
 server's environment and does not run without `WEBHOOK_SIGNING_KEY`).
 It runs the console door's checks, a reason of 1 to 200 printable characters
 included, and records the same `audit_events` row, naming you as `cli:<you>`

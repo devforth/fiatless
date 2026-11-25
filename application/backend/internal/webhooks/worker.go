@@ -73,7 +73,7 @@ type WorkerConfig struct {
 	RequestTimeout time.Duration
 }
 
-// The client must refuse private address space, or an endpoint could reach internal services.
+// The client must dial through destination.Dialer, or an endpoint could reach internal services.
 func NewWorker(
 	store *Store,
 	signer *Signer,

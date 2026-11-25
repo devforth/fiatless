@@ -137,6 +137,11 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"listCoins":      {responses: map[string]any{"200": coins.CoinsResponse{}}},
 	"createCoin":     {request: coins.CreateCoinRequestBody{}, responses: map[string]any{"201": coins.CoinResponse{}}},
 	"getBitcoinFlow": {responses: map[string]any{"200": transactions.FlowResponse{}}},
+
+	"getWebhookPrivateAddresses": {responses: map[string]any{"200": webhookPrivateAddresses{}}},
+	"setWebhookPrivateAddresses": {request: setWebhookPrivateAddressesRequest{}, responses: map[string]any{
+		"200": webhookPrivateAddresses{},
+	}},
 }
 
 func TestOpenAPISchemasMatchGoTypes(t *testing.T) {

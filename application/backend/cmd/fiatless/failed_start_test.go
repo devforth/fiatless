@@ -31,6 +31,7 @@ func TestAStartThatFailsIsLoggedAtError(t *testing.T) {
 		"MODE=testnet",
 		"PORT=0",
 		"API_AUTH_KEYS_JSON=" + apiKeys(),
+		"WEBHOOK_SIGNING_KEY=" + strings.Repeat("A", 43),
 	}
 	var stdout, stderr bytes.Buffer
 	child.Stdout, child.Stderr = &stdout, &stderr

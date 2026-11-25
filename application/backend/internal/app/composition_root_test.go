@@ -82,6 +82,7 @@ func composeEnvironment(t *testing.T, nodeURL string) *gorm.DB {
 	t.Setenv("DATABASE_DSN", testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole))
 	t.Setenv("MODE", string(config.ModeTestnet))
 	t.Setenv("API_AUTH_KEYS_JSON", compositionTestAPIKeys())
+	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
 	// The only configured chain: every other one reports enabled=false without a mnemonic.
 	t.Setenv("BITCOIN_WALLET_MNEMONIC",
 		"abandon abandon abandon abandon abandon abandon "+

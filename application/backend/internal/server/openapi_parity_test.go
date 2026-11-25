@@ -182,7 +182,7 @@ func runtimeOperations(t *testing.T, mode config.Mode) map[string]string {
 	keysJSON := fmt.Sprintf(`[{"id":"parity","sha256":"%s","scopes":["ledger:read"]}]`, hex.EncodeToString(digest[:]))
 	router := newRouter(&app.App{
 		Config: &config.Config{Mode: mode, APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
-	}, publicapi.NewHandler(nil, config.WebhookConfig{}))
+	}, publicapi.NewHandler(nil, testWebhookConfig))
 	operations := make(map[string]string)
 	for _, pattern := range router.Patterns {
 		method, path, _ := strings.Cut(pattern, " ")
@@ -203,7 +203,7 @@ func runtimeOperations(t *testing.T, mode config.Mode) map[string]string {
 
 // Every documented 401 and 403, in both files, is the body the spec names, on the router the call is mounted on.
 func TestDocumentedAuthErrorsMatchTheSpec(t *testing.T) {
-	handler := publicapi.NewHandler(nil, config.WebhookConfig{})
+	handler := publicapi.NewHandler(nil, testWebhookConfig)
 	routers := map[bool]http.Handler{false: parityRouter(handler, config.ModeMainnet), true: parityRouter(handler, config.ModeTestnet)}
 	checked := 0
 	for _, file := range paritySpecFiles {
@@ -284,7 +284,7 @@ func TestComponentsBothFilesDefineAreIdentical(t *testing.T) {
 // A handler with no store panics on its first read; the recovered 500 must still be the documented envelope.
 func TestAPanicOnADocumentedRouteMatchesTheSpec(t *testing.T) {
 	doc := loadParitySpec(t, paritySpecFiles[0])
-	router := parityRouter(publicapi.NewHandler(nil, config.WebhookConfig{}), config.ModeMainnet)
+	router := parityRouter(publicapi.NewHandler(nil, testWebhookConfig), config.ModeMainnet)
 	for _, operation := range parityOperations(t, doc) {
 		if operation.id != "listNetworks" {
 			continue

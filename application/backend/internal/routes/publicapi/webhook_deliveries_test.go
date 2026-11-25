@@ -102,19 +102,16 @@ func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
 	}
 }
 
-func TestPublicAPIWebhookReplayRefusesWithoutASigner(t *testing.T) {
-	deliveryID := uuid.New()
-	store := &fakePublicAPIStore{}
-	handler := NewHandler(store, config.WebhookConfig{})
-
-	request := pathRequest(http.MethodPost,
-		"/api/v1/webhook-deliveries/"+deliveryID.String()+"/replay", deliveryID)
-	response := execute(t, handler.ReplayWebhookDelivery,
-		withPublicAPIPrincipal(t, request))
-	if response.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status=%d, want 503; body=%s", response.Code, response.Body.String())
-	}
-	if len(store.calls) != 0 {
-		t.Fatalf("an unsignable deployment still reached the store: %+v", store.calls)
+// No mode delivers nothing: without a key that signs, no handler is built to register an endpoint.
+func TestNoHandlerIsBuiltWithoutASigningKey(t *testing.T) {
+	for _, key := range []string{"", "c2hvcnQ"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("a handler was built with the signing key %q", key)
+				}
+			}()
+			NewHandler(&fakePublicAPIStore{}, config.WebhookConfig{SigningKey: key})
+		}()
 	}
 }

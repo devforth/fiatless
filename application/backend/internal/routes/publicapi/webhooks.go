@@ -6,8 +6,11 @@ import (
 	"time"
 
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
+	"fiatless/internal/webhooks/destination"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type registerWebhookEndpointRequest struct {
@@ -58,9 +61,6 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	if err := h.requireWebhookSigner(); err != nil {
-		return err
-	}
 	var request registerWebhookEndpointRequest
 	if err := decodeStrictJSON(w, r, &request); err != nil {
 		return err
@@ -71,7 +71,6 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 			Description:         request.Description,
 			RegisteredBy:        principal.KeyID(),
 			TransactionDetected: request.TransactionDetected,
-			AllowPrivateAddress: h.allowPrivateEndpoints,
 		})
 	if err != nil {
 		return err
@@ -125,9 +124,6 @@ func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request)
 func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {
-		return err
-	}
-	if err := h.requireWebhookSigner(); err != nil {
 		return err
 	}
 	endpointID, err := parseNonzeroUUID(r.PathValue("id"))
@@ -254,9 +250,6 @@ func (h *Handler) ReplayWebhookDelivery(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
-	if err := h.requireWebhookSigner(); err != nil {
-		return err
-	}
 	deliveryID, err := parseNonzeroUUID(r.PathValue("id"))
 	if err != nil {
 		return invalidField("id", err)
@@ -269,14 +262,6 @@ func (h *Handler) ReplayWebhookDelivery(w http.ResponseWriter, r *http.Request) 
 	return writeJSON(w, http.StatusOK, toWebhookDeliveryResponse(record))
 }
 
-func (h *Handler) requireWebhookSigner() error {
-	if h.webhookSigner == nil {
-		return apiError(http.StatusServiceUnavailable, errorCodeWebhooksUnavailable,
-			"webhook delivery is not configured for this deployment", nil)
-	}
-	return nil
-}
-
 func (h *Handler) withDerivedSecret(
 	record repositories.WebhookEndpointRecord,
 ) (webhookEndpointWithSecretResponse, error) {
@@ -285,4 +270,69 @@ func (h *Handler) withDerivedSecret(
 		return webhookEndpointWithSecretResponse{}, err
 	}
 	return webhookEndpointWithSecretResponse{toWebhookEndpointResponse(record), secret}, nil
+}
+
+type WebhookPrivateAddressesHandler struct {
+	db *gorm.DB
+}
+
+func NewWebhookPrivateAddressesHandler(db *gorm.DB) *WebhookPrivateAddressesHandler {
+	return &WebhookPrivateAddressesHandler{db: db}
+}
+
+func (h *WebhookPrivateAddressesHandler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/admin/webhooks/private-addresses", adaptError(h.Get))
+	router.Handle("POST /api/v1/admin/webhooks/private-addresses", adaptError(h.Set))
+}
+
+type webhookPrivateAddresses struct {
+	BlockPrivateAddresses bool     `json:"block_private_addresses"`
+	Allowlist             []string `json:"allowlist"`
+}
+
+type setWebhookPrivateAddressesRequest struct {
+	BlockPrivateAddresses *bool    `json:"block_private_addresses"`
+	Allowlist             []string `json:"allowlist"`
+}
+
+func (h *WebhookPrivateAddressesHandler) Get(w http.ResponseWriter, r *http.Request) error {
+	if h.db == nil {
+		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
+	}
+	setting, err := destination.Load(r.Context(), h.db)
+	if err != nil {
+		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
+	}
+	return writeJSON(w, http.StatusOK, webhookPrivateAddresses{setting.Block, setting.AllowlistText()})
+}
+
+// Replaces the whole setting; the console sends the list it shows with the switch.
+func (h *WebhookPrivateAddressesHandler) Set(w http.ResponseWriter, r *http.Request) error {
+	principal, err := principalFromRequest(r)
+	if err != nil {
+		return err
+	}
+	var request setWebhookPrivateAddressesRequest
+	if err := decodeStrictJSON(w, r, &request); err != nil {
+		return err
+	}
+	if request.BlockPrivateAddresses == nil {
+		return fieldError("block_private_addresses", "block_private_addresses is required", nil)
+	}
+	if request.Allowlist == nil {
+		return fieldError("allowlist", "allowlist is required; send [] for none", nil)
+	}
+	allowlist, err := destination.ParseAllowlist(request.Allowlist)
+	if err != nil {
+		return fieldError("allowlist", "allowlist: "+err.Error(), err)
+	}
+	if h.db == nil {
+		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
+	}
+	setting := destination.PrivateAddresses{Block: *request.BlockPrivateAddresses, Allowlist: allowlist}
+	if err := repositories.SetWebhookPrivateAddresses(r.Context(), h.db, setting,
+		"operator:"+principal.KeyID()); err != nil {
+		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
+	}
+	return writeJSON(w, http.StatusOK, webhookPrivateAddresses{setting.Block, setting.AllowlistText()})
 }

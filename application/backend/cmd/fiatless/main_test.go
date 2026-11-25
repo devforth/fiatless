@@ -74,6 +74,7 @@ func TestAProcessBootedBeforeDNSExitsForARestartOnceItsChainComposes(t *testing.
 		"MODE=testnet",
 		"PORT=0",
 		"API_AUTH_KEYS_JSON=" + apiKeys(),
+		"WEBHOOK_SIGNING_KEY=" + strings.Repeat("A", 43),
 		"BITCOIN_WALLET_MNEMONIC=abandon abandon abandon abandon abandon abandon " +
 			"abandon abandon abandon abandon abandon about",
 		"BITCOIN_NODE_URL=http://bitcoind.fiatless.test:" + port,

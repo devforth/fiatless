@@ -307,7 +307,7 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 			`[{"id":"metrics","sha256":%q,"scopes":["admin:metrics"]}]`, hex.EncodeToString(digest[:]))}},
 		Repositories: repositories.NewRepositories(runtimeDB),
 		Scheduler:    scheduler,
-	}, publicapi.NewHandler(nil, config.WebhookConfig{}))
+	}, publicapi.NewHandler(nil, testWebhookConfig))
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil)
 	request.Header.Set("Authorization", "Bearer metrics-secret")
 	response := httptest.NewRecorder()
