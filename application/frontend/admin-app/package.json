@@ -32,20 +32,20 @@
     "@adminforth/two-factors-auth": "7.4.3",
     "@adminforth/user-sessions": "2.6.3",
     "@dotenvx/dotenvx": "2.38.2",
-    "adminforth": "4.26.0",
+    "adminforth": "4.27.1",
     "express": "5.3.0"
   },
   "devDependencies": {
-    "@redocly/cli": "2.40.0",
+    "@redocly/cli": "2.83.0",
     "@types/express": "5.0.6",
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "yaml": "2.9.1"
   },
   "allowScripts": {
     "esbuild@0.28.2": false,
-    "adminforth@4.26.0": false
+    "adminforth@4.27.1": false
   },
   "overrides": {
     "@faker-js/faker": "10.6.0"

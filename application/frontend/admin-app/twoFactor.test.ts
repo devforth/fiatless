@@ -720,7 +720,9 @@ test("a reset needs its key, writes the audit row first, and makes the account s
   const action = (config.resources.find((resource) => resource.resourceId === "admin_users")!.options as unknown as {
     actions: { id: string; name: string }[];
   }).actions.find((candidate) => candidate.name === "Reset two-factor")!;
-  role("resetter", ["admin_users:show", TWO_FACTOR_RESET]);
+  // AdminForth runs a custom action only on a record its user can list.
+  role("resetter", ["admin_users:list", "admin_users:show", TWO_FACTOR_RESET]);
+  role("unlisted_resetter", ["admin_users:show", TWO_FACTOR_RESET]);
   role("helpdesk_only", ["admin_users:list", "admin_users:show", "admin_users:edit"]);
   const reset = async (actor: { id: string; email: string }, target: { id: string }) =>
     call("/start_custom_action", {
@@ -740,6 +742,12 @@ test("a reset needs its key, writes the audit row first, and makes the account s
   const colleague = await account("helpdesk_only");
   assert.match((await reset(helpdesk, colleague)).body.error ?? "", /not allowed/);
   unchanged("reset without the key", colleague);
+
+  // A peer it does not outrank, so only the missing list grant can refuse it.
+  const unlisted = await account("unlisted_resetter");
+  const unlistedPeer = await account("unlisted_resetter");
+  assert.match((await reset(unlisted, unlistedPeer)).body.error ?? "", /not allowed/);
+  unchanged("reset of an account its actor cannot list", unlistedPeer);
 
   const resetter = await account("resetter");
   const refused = await reset(resetter, target);

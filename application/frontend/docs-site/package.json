@@ -15,13 +15,13 @@
   },
   "packageManager": "npm@11.19.0",
   "dependencies": {
-    "vitepress": "2.0.0-alpha.20",
+    "vitepress": "2.0.0-alpha.21",
     "yaml": "2.9.1"
   },
   "overrides": {
-    "vite": "8.3.5",
-    "rolldown": "1.2.15",
-    "postcss": "8.5.31",
-    "source-map-js": "1.2.2"
+    "vite": "8.3.8",
+    "rolldown": "1.2.19",
+    "postcss": "8.5.33",
+    "source-map-js": "1.2.4"
   }
 }
