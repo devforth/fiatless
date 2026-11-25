@@ -400,8 +400,8 @@ func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	if err != nil || worker != nil {
 		t.Fatalf("a sweep lane with no fee policy = %v, %v; want none, and no refusal", worker != nil, err)
 	}
-	if skipped := chain.SkippedSweeps(); len(skipped) != 1 || !strings.Contains(skipped[0], "EVM_OUTBOUND_POLICIES_JSON") {
-		t.Fatalf("skipped %q, which does not name the setting to change", skipped)
+	if skipped := chain.SkippedSweeps(); len(skipped) != 1 || !strings.Contains(skipped[0], "no fee policy") {
+		t.Fatalf("skipped %q, which does not say why", skipped)
 	}
 }
 
@@ -480,46 +480,57 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 	}
 }
 
-// Sweeping prices its transfers with the payout policies: with payouts off every network skips its lane, and the
-// chain still takes deposits, naming each skip where readiness shows them.
-func TestAnEVMChainWhoseEveryNetworkSkipsSweepingStillTakesDeposits(t *testing.T) {
+// A broken newest fee policy prices nothing: never an older revision nor the compiled default. With every network's
+// policy broken, every network skips its payouts and sweeps, and the chain still takes deposits, naming each skip.
+func TestAnEVMChainWhoseEveryFeePolicyIsBrokenStillTakesDeposits(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
+	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	bsc := constants.GetBSCBlockchainID(models.BSCTestnet)
+	valid, _ := evmoutbound.DefaultPolicy(evmSepoliaChainID)
+	if _, err := evmoutbound.WritePolicyRevision(db, sepolia, 0, valid, "test", "the first revision"); err != nil {
+		t.Fatalf("write Sepolia's first revision: %v", err)
+	}
+	plantBrokenFeePolicy(t, db, sepolia, 2)
+	plantBrokenFeePolicy(t, db, bsc, 1)
 	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
-		"BSC_WALLET_MNEMONIC": dynamicTestMnemonic,
-		"BSC_NODE_URL":        evmCompositionNodeFor(t, evmBSCTestnetChainID),
-		"BSC_RPS":             "50",
-		"EVM_SWEEP_ENABLED":   "true",
+		"BSC_WALLET_MNEMONIC":  dynamicTestMnemonic,
+		"BSC_NODE_URL":         evmCompositionNodeFor(t, evmBSCTestnetChainID),
+		"BSC_RPS":              "50",
+		"EVM_SWEEP_ENABLED":    "true",
+		"EVM_OUTBOUND_ENABLED": "true",
 	})
 	if err != nil {
-		t.Fatalf("every network skipping its sweep lane left the EVM chain out: %v", err)
+		t.Fatalf("every network's broken fee policy left the EVM chain out: %v", err)
 	}
 	if chain.sweepWorker != nil || len(chain.sweepNetworkIDs) != 0 {
-		t.Fatal("a sweep lane composed with no network to sweep")
+		t.Fatal("a sweep lane composed with no network priced")
+	}
+	if chain.withdrawalWorker != nil {
+		t.Fatalf("a payout lane composed with no network priced: %v", chain.withdrawalWorker.PayoutCeilings())
 	}
 	names := taskNames(chain)
 	requireNoTask(t, names, "sweep")
-	for _, networkID := range []uuid.UUID{
-		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia), constants.GetBSCBlockchainID(models.BSCTestnet),
-	} {
+	requireNoTask(t, names, "withdrawal")
+	for _, networkID := range []uuid.UUID{sepolia, bsc} {
 		requireTask(t, names, "canonical-evm-live-"+networkID.String())
 	}
 	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the schedule without a sweep lane failed its own coverage check: %v", err)
+		t.Fatalf("the schedule without money lanes failed its own coverage check: %v", err)
 	}
 	skipped := chain.SkippedSweeps()
 	if len(skipped) != 2 {
 		t.Fatalf("skipped sweeps = %q, want both networks", skipped)
 	}
 	for _, skip := range skipped {
-		if !strings.Contains(skip, "EVM_OUTBOUND_POLICIES_JSON") {
-			t.Fatalf("the skip %q does not name the setting to change", skip)
+		if !strings.Contains(skip, "is invalid") || !strings.Contains(skip, "network page") {
+			t.Fatalf("the skip %q does not say why and what to do", skip)
 		}
 	}
 	for _, capability := range chain.PublicAssetCapabilities() {
-		if !capability.DepositEnabled || capability.SweepEnabled {
-			t.Fatalf("capability %+v, want deposits on and no consolidation advertised", capability)
+		if !capability.DepositEnabled || capability.SweepEnabled || capability.WithdrawalEnabled {
+			t.Fatalf("capability %+v, want deposits on and no payout or consolidation advertised", capability)
 		}
 	}
 }

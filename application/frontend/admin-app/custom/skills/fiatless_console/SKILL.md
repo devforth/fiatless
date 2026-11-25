@@ -40,7 +40,7 @@ Payouts from the treasury: search by reference, filter by status (Queued, Signin
 One row per customer id and deposit address, with its network and status: Ready, Syncing, Not ready, or Failed with its reason. A customer's page shows the address and the newest payments. Nothing to press.
 
 ## Networks (/admin/resource/blockchains)
-This deployment's networks, each scanner's state and the confirmations each needs. Add lists a new EVM network or a token where the page offers it. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, Receive, Sweep now with the last sweep, the Auto sweep switch, and Count… (or Start counting…) for money that reached the treasury outside Fiatless. Its Details list the assets (on chain, deposits and payouts on or off, sweep minimum), one status row (scanner, last block, confirmations with Change, sweeping, last sweep, open cases), and under Technical the sync and the identifiers, the treasury among them.
+This deployment's networks, each scanner's state and the confirmations each needs. Add lists a new EVM network or a token where the page offers it. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, Receive, Sweep now with the last sweep, the Auto sweep switch, and Count… (or Start counting…) for money that reached the treasury outside Fiatless. Its Details list the assets (on chain, deposits and payouts on or off, sweep minimum), one status row (scanner, last block, confirmations with Change, an EVM network's fee limits with Change, sweeping, last sweep, open cases), and under Technical the sync and the identifiers, the treasury among them.
 
 ## Transactions (/admin/resource/wallet_transactions)
 Every movement on this deployment's addresses, the treasury's included: search by hash or id, filter by status (Reverted included), network, asset and time. A row opens its transaction's page. Nothing to press.
@@ -72,6 +72,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:withdrawals.create`: New payout; merchant and operator.
 - `custom:treasury.receive`: Receive and Top up; merchant and operator.
 - `custom:blockchains.configure`: Add on Networks and Add token on Assets; operator.
+- `custom:fee_policy.configure`: Change an EVM network's fee limits on its page; operator.
 - `custom:rate_sources.configure`: switch a source on Prices; operator.
 - `custom:sweeps.run`: Sweep now and Auto sweep on a network's page; operator.
 - `custom:treasury_incidents.acknowledge`: Acknowledge money spent outside Fiatless; operator.
@@ -95,6 +96,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - A customer's payment is missing: Payments, searched by the customer; a confirming one shows its count. Check the network's scanner on Networks.
 - Something needs a person: Cases, or Needs attention on Home.
 - Sweeping: on a network's page, Auto sweep turns automatic sweeping on or off, and Sweep now starts one.
+- An EVM payout waiting as `rpc_estimate_failed` may be priced above its network's fee limits: it goes out once fees fall, or raise the limits with Change on the network's page; that applies when the api restarts.
 - A new teammate: Users, Invite, with a role; Roles sets what each role may do.
 
 # Payouts

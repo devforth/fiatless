@@ -105,6 +105,8 @@ var databaseRoleAdminReads = append(
 	"market_rate_source_states",
 	// Migration 163: the catalog reads each network's active confirmation rule beside its head, never the merchant API.
 	"confirmation_policies",
+	// Migration 169: a network's page reads its newest fee limits; the change goes through the api's door.
+	"evm_fee_policies",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

@@ -154,7 +154,6 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 	t.Setenv("BSC_NODE_URL", evmTestNode(t, 56, head))
 	t.Setenv("EVM_CANONICAL_TERMINAL_VERIFIER", "node_state")
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
-	t.Setenv("EVM_OUTBOUND_POLICIES_JSON", "["+mainnetPayoutPolicy(1)+","+mainnetPayoutPolicy(56)+"]")
 	t.Setenv("EVM_SWEEP_ENABLED", "true")
 	t.Setenv("ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED", "64")
 	t.Setenv("BSC_CANONICAL_CONFIRMATIONS_APPROVED", "12")
@@ -189,13 +188,6 @@ func RestartMainnet(t *testing.T) (*App, func() string) {
 	}
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 	return application, output.read
-}
-
-func mainnetPayoutPolicy(chainID int64) string {
-	return fmt.Sprintf(`{"chain_id":%d,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,`+
-		`"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,`+
-		`"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000",`+
-		`"maximum_total_fee_atomic":"1000000000000000"}`, chainID)
 }
 
 // The audited mainnet step: bindings for the seed's own treasury addresses, and EVM's canonical rows.

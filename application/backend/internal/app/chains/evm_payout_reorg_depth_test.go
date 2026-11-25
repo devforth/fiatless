@@ -27,7 +27,7 @@ func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) 
 			head := &atomic.Int64{}
 			head.Store(100)
 			nodeURL := evmCompositionNodeWithOracle(t, dynamicProvisionChainID, head, "0x")
-			seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
+			stageEVMFeePolicy(t, db, seedDynamicMetaNetwork(t, db, dynamicProvisionChainID))
 			t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 			t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
 			t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
@@ -35,7 +35,6 @@ func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) 
 				"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 				"EVM_SWEEP_ENABLED":               "true",
 				"EVM_OUTBOUND_ENABLED":            "true",
-				"EVM_OUTBOUND_POLICIES_JSON":      "[" + validEVMOutboundPolicyJSON(dynamicProvisionChainID) + "]",
 			}
 			if tc.configured != "" {
 				environment["EVM_MAX_REORG_DEPTH"] = tc.configured

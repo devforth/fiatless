@@ -32,6 +32,7 @@ const profiles = {
   node_profile: "base-node",
   indexer_profile: "base-indexer",
   slip44: DEFAULT_EVM_SLIP44,
+  fees: { gas: "200000", gwei: "1", total: "0.0002" },
 };
 
 test("the payload is the backend's CreateEVMChainRequestBody, coin type 60 whatever the registry says", () => {
@@ -49,6 +50,9 @@ test("the payload is the backend's CreateEVMChainRequestBody, coin type 60 whate
     signer_profile: "evm-hot-a",
     node_profile: "base-node",
     indexer_profile: "base-indexer",
+    maximum_gas_limit: 200000,
+    maximum_fee_per_gas_atomic: "1000000000",
+    maximum_total_fee_atomic: "200000000000000",
   });
   assert.equal(DEFAULT_EVM_SLIP44, 60);
   const forPolygon = buildCreateEVMChainPayload(polygon, profiles);
@@ -93,6 +97,10 @@ test("what the dialog can see is wrong is refused before a round trip, and nothi
       error: "Coin type must be a whole number from 0 to 2147483647.",
     });
   }
+  // No default fits every chain's wei: the dialog names the coin a fee ceiling is in.
+  assert.deepEqual(buildCreateEVMChainPayload(polygon, { ...profiles, fees: { ...profiles.fees, total: "" } }), {
+    error: "Max fee must be an amount of POL above 0, with at most 18 decimals.",
+  });
   // The backend's own rules (reserved chain ids and so on) are not restated here.
   assert.ok("payload" in buildCreateEVMChainPayload({ ...base, chain_id: 1 }, profiles));
 });

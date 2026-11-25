@@ -21,6 +21,8 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 	nodeURL := evmCompositionNodeFor(t, dynamicProvisionChainID)
 	indexerURL := evmCompositionIndexer(t)
 	blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
+	// Sweeping prices with the network's fee policy; unpriced, the network is skipped for an unrelated reason.
+	stageEVMFeePolicy(t, db, blockchainID)
 
 	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 	t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
@@ -32,11 +34,8 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 		Lookuper: envconfig.MapLookuper(map[string]string{
 			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 			// No built-in mnemonic, so the sweepKeyMaterial fallback cannot stand in for a lost resolver.
-			"EVM_SWEEP_ENABLED": "true",
-			// Sweeping prices with the outbound fee model; unpriced, the network is skipped for an unrelated reason.
+			"EVM_SWEEP_ENABLED":    "true",
 			"EVM_OUTBOUND_ENABLED": "true",
-			"EVM_OUTBOUND_POLICIES_JSON": "[" +
-				validEVMOutboundPolicyJSON(dynamicProvisionChainID) + "]",
 		}),
 	}); err != nil {
 		t.Fatalf("process EVM configuration: %v", err)
@@ -106,6 +105,7 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 			head.Store(100)
 			nodeURL := evmCompositionNodeWithOracle(t, dynamicProvisionChainID, head, test.oracleCode)
 			blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
+			stageEVMFeePolicy(t, db, blockchainID)
 			t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 			t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
 			t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
@@ -117,7 +117,6 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 					"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 					"EVM_SWEEP_ENABLED":               "true",
 					"EVM_OUTBOUND_ENABLED":            "true",
-					"EVM_OUTBOUND_POLICIES_JSON":      "[" + validEVMOutboundPolicyJSON(dynamicProvisionChainID) + "]",
 				}),
 			}); err != nil {
 				t.Fatalf("process EVM configuration: %v", err)

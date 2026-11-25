@@ -80,8 +80,9 @@ Prepare these non-secret values in the approved change ticket:
   network on mainnet, the approved count of section 4);
 - actor and reason strings;
 - every runtime/schedule value this runbook sets;
-- every `EVM_OUTBOUND_*` value, the exact policy JSON and
-  digest, and one reviewed gas/fee ceiling row for every admitted chain ID;
+- every `EVM_OUTBOUND_*` value, and the newest fee policy revision of every
+  admitted network (`evm_fee_policies`): its gas and fee ceilings and its
+  estimation basis points, as its console page shows them;
 - native and ERC-20 estimation fixtures, legacy/EIP-1559 fee-mode evidence,
   ambiguous-send recovery evidence, and the exact outbound task plan;
 - rollback owner and incident channel.
@@ -113,16 +114,18 @@ Record a redacted environment manifest and resolve every shared setting listed
 below in your own sign-off record. At minimum:
 
 - set `MODE=mainnet` for a mainnet activation;
-- record `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`; sweeping prices its
-  transfers with the payout policies, so it needs outbound on: without it every
-  network skips its sweep lane, deposits still run, nothing is swept, and
-  `/readyz`'s `money_lanes` names each network with the setting. Where outbound
-  runs, provide strict `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
-  configured EVM chain ID. A network without a valid entry is left out alone,
-  and an entry for a chain that is not configured is ignored with a warning.
-  An entry that does not decode is skipped with a warning, so its network is
-  left out as missing a policy; a value that is not a JSON array keeps every
-  network's deposits with payouts and sweeping off, and `/readyz` says so;
+- record `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`. Payouts and sweeps
+  price their transfers within each network's fee policy, immutable revisions
+  in `evm_fee_policies`, the newest read at each start. A built-in network's
+  first revision is its compiled default, written at its first start (Ethereum
+  200000 gas, 50 gwei and 0.005 ETH; BSC 200000 gas, 5 gwei and 0.001 BNB); a
+  dynamic network's is the one Add EVM chain staged with it. Change one on the
+  network's console page (Fee limits) or with
+  `POST /api/v1/blockchains/{id}/fee-policy`, which also takes the five
+  estimation basis points; the change applies at the next start. A network
+  without a valid revision keeps its deposits and pays and sweeps nothing:
+  `/readyz`'s `money_lanes` names its sweep skip, and a newest revision that
+  does not validate is refused, never replaced by an older one or a default;
 - select an explicit `EVM_CANONICAL_TERMINAL_VERIFIER`: `node_state` (the
   one accepted on mainnet, see section 5) or the weaker
   `provider_boundary_block` proxy; unset or unknown, every EVM network is left
@@ -1670,7 +1673,8 @@ case records the fee beside the leg's settlement and raises the same incident
 for a re-included fee past the hold, unless the first inclusion's incident
 already names that transaction's overrun. It shows on Home with the
 other incidents; acknowledge it once reviewed. Overruns that recur mean the
-headroom is too thin: raise the network's `base_fee_headroom_bps`. The excess
+headroom is too thin: raise the network's `base_fee_headroom_bps` with
+`POST /api/v1/blockchains/{id}/fee-policy`; it applies at the next start. The excess
 comes off the project's native balance, so a payout in reconciliation whose
 bytes no node was ever given can find it short of its holds: it waits on
 `project_insolvent` and parks after 30 minutes (see

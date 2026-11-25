@@ -38,6 +38,9 @@ const payload = {
   signer_profile: "evm-hot-a",
   node_profile: "base-node",
   indexer_profile: "base-indexer",
+  maximum_gas_limit: 200000,
+  maximum_fee_per_gas_atomic: "1000000000",
+  maximum_total_fee_atomic: "200000000000000",
 };
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";

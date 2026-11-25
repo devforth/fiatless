@@ -27,10 +27,13 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter(
 
 // confirmation_policy.configure is deliberately absent: it decides when deposits are final, so it stays with security_admin.
 // So is treasury.count: it credits the ledger, and an operator gets it only by an explicit grant.
+// fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
+// to the seeded operator of an existing install that nobody saved.
 const OPERATOR_DOORS = [
   "reference.read",
   "balances.read",
   "blockchains.configure",
+  "fee_policy.configure",
   "rate_sources.configure",
   "withdrawals.create",
   "sweeps.run",

@@ -18,6 +18,7 @@ import (
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
@@ -26,6 +27,7 @@ import (
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 
+	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -121,6 +123,7 @@ type dynamicEVMCreate struct {
 	chain      models.Chain
 	blockchain models.Blockchain
 	token      models.Token
+	fees       evmoutbound.NetworkPolicy
 	digest     string
 	node       runtimeconfig.ResolvedDynamicNodeProfile
 }
@@ -158,6 +161,10 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 		return dynamicEVMCreate{}, fmt.Errorf("derive selected dynamic EVM signer profile: %w", err)
 	}
 	explorerURL, err := canonicalExplorerURL(req.ExplorerURL)
+	if err != nil {
+		return dynamicEVMCreate{}, err
+	}
+	fees, err := ceilingsPolicy(req.MaximumGasLimit, req.MaximumFeePerGasAtomic, req.MaximumTotalFeeAtomic)
 	if err != nil {
 		return dynamicEVMCreate{}, err
 	}
@@ -200,7 +207,7 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 		Decimals: *req.NativeDecimals, BlockchainID: blockchainID,
 	}
 	return dynamicEVMCreate{
-		coin: coin, chain: chain, blockchain: blockchain, token: token,
+		coin: coin, chain: chain, blockchain: blockchain, token: token, fees: fees,
 		digest: digest, node: resolved.Node,
 	}, nil
 }
@@ -287,10 +294,13 @@ func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCr
 		if err := ensureExactToken(ctx, repos, prepared.token); err != nil {
 			return err
 		}
+		if err := ensureFirstFeePolicy(tx, prepared.blockchain.ID, prepared.fees, operator); err != nil {
+			return err
+		}
 		return repositories.RecordOperatorAudit(tx, operator, "blockchain.stage", "blockchain",
 			prepared.blockchain.ID.String(), nil, map[string]any{
 				"code": prepared.chain.Code, "name": prepared.blockchain.Name, "symbol": prepared.blockchain.Symbol,
-				"config_digest": prepared.digest,
+				"config_digest": prepared.digest, "fee_policy": feePolicyAudit(1, prepared.fees),
 			})
 	})
 }
@@ -346,6 +356,24 @@ func equalJSON(left, right []byte) bool {
 		return false
 	}
 	return reflect.DeepEqual(leftValue, rightValue)
+}
+
+// Staging again keeps the network's newest limits only when they are these: its page changes them.
+func ensureFirstFeePolicy(tx *gorm.DB, networkID uuid.UUID, policy evmoutbound.NetworkPolicy, operator string) error {
+	newest, invalid, err := evmoutbound.NewestPolicies(tx.Statement.Context, tx, []uuid.UUID{networkID})
+	if err != nil {
+		return err
+	}
+	if current, ok := newest[networkID]; ok && samePolicy(current.Policy, policy) {
+		return nil
+	} else if ok || invalid[networkID] != nil {
+		return fmt.Errorf("%w: fee policy", dynamicEVMConfigConflict)
+	}
+	_, err = evmoutbound.WritePolicyRevision(tx, networkID, 0, policy, operator, "staged with the network")
+	if errors.Is(err, evmoutbound.ErrPolicyRevisionTaken) {
+		return fmt.Errorf("%w: fee policy", dynamicEVMConfigConflict)
+	}
+	return err
 }
 
 func ensureExactToken(ctx context.Context, repos *repositories.Repositories, want models.Token) error {

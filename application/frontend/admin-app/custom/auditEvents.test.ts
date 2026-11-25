@@ -78,7 +78,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "admin_console.admin_users.revoke_session", "admin_console.admin_users.revoke_other_sessions", "admin_console.admin_roles.create",
     "admin_console.admin_roles.edit", "admin_console.admin_roles.delete", "admin_console.admin_roles.seed",
     "admin_console.treasury_incidents.acknowledge", "admin_console.treasury.count", "admin_console.treasury.receive",
-    "admin_console.deposit_gaps.credit", "admin_console.unrequested_arrivals.decide",
+    "admin_console.deposit_gaps.credit", "admin_console.unrequested_arrivals.decide", "admin_console.fee_policy.configure",
     // The backend's writers.
     "withdrawal.canonical_reorg_detected", "withdrawal.failed_by_operator", "withdrawal.settlement_ruled", "withdrawal.attempts_exhausted",
     "outbound_reconciliation_case.confirmed", "outbound_reconciliation_case.adopted_landed_transaction", "payout_sends.held",
@@ -88,7 +88,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "ledger.chain_effects.reversed", "ledger.adjustment", "history.resume", "confirmation_policy.configure",
     "rate_source.configure", "treasury.count", "treasury.recovery_outflow_recorded", "recovery.opened",
     "deposit_gap.credit", "deposit_gap.credit_reversed", "deposit_gap.superseded",
-    "unrequested_arrival.dismissed", "unrequested_arrival.payment_accepted",
+    "unrequested_arrival.dismissed", "unrequested_arrival.payment_accepted", "fee_policy.configure", "api.recompose_restart",
   ];
   for (const action of written) {
     const groups = Object.entries(ACTION_GROUPS).filter(([, group]) => group.patterns.some(pattern => like(pattern, action)));

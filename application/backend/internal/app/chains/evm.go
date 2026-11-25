@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,6 +118,9 @@ type evmChain struct {
 	sweepWorker      *evmsweep.SweepWorker
 	// The bundle's reorg depth, set before buildSweepWorker: a top-up adopts a treasury nonce only below it.
 	sweepReorgDepth uint64
+	// The networks with a fee policy: one without pays nothing. Those without, by chain id, with why.
+	pricedNetworkIDs map[uuid.UUID]struct{}
+	unpriced         map[int64]error
 	// The networks the sweep worker took, not the bundle's: a skipped network must not advertise consolidation.
 	sweepNetworkIDs map[uuid.UUID]struct{}
 	// The networks it skipped, by chain id, with why.
@@ -373,21 +375,6 @@ func validateCanonicalEVMTasks(
 }
 
 func (c *evmChain) Provision(ctx context.Context) error {
-	// Before any checkpoint, so a network without a valid payout policy is left out alone.
-	chainIDs := slices.Sorted(maps.Keys(c.registry.GetEVMManagers()))
-	policies, outboundEnabled, refused, err := c.cfg.Outbound.resolve(chainIDs)
-	policiesUnreadable := errors.Is(err, errEVMOutboundPoliciesUnreadable)
-	if policiesUnreadable {
-		c.networkFailures = append(c.networkFailures, err)
-		applog.L().Error("EVM deposits compose without payouts or sweeping", "error", err)
-	} else if err != nil {
-		return fmt.Errorf("resolve canonical EVM outbound policy: %w", err)
-	}
-	for _, chainID := range chainIDs {
-		if reason := refused[chainID]; reason != nil {
-			c.dropNetwork(chainID, reason)
-		}
-	}
 	networks, err := c.canonicalNetworks()
 	if err != nil {
 		return err
@@ -416,17 +403,18 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	}
 	c.opStackNetworks = bundle.OPStackNetworks()
 	c.sweepReorgDepth = bundle.MaxReorgDepth()
-	var sweepWorker *evmsweep.SweepWorker
-	var sweepNetworkIDs map[uuid.UUID]struct{}
-	// Sweeping prices its transfers with these policies, so it stays off with payouts.
-	if !policiesUnreadable {
-		sweepWorker, sweepNetworkIDs, err = resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
-		if err != nil {
-			return err
-		}
+	// A network without a fee policy keeps its deposits: only its payouts and sweeps, priced by it, stay off.
+	policies, unpriced, err := c.feePolicies(ctx)
+	if err != nil {
+		return err
+	}
+	c.unpriced = unpriced
+	sweepWorker, sweepNetworkIDs, err := resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
+	if err != nil {
+		return err
 	}
 	var withdrawalWorker *evmoutbound.Worker
-	if outboundEnabled {
+	if c.cfg.Outbound.Enabled {
 		worker, workerErr := c.buildWithdrawalWorker(policies, bundle.MaxReorgDepth())
 		if workerErr != nil {
 			return fmt.Errorf("compose canonical EVM withdrawal worker: %w", workerErr)
@@ -449,6 +437,12 @@ func (c *evmChain) Provision(ctx context.Context) error {
 
 	c.bundle = bundle
 	c.withdrawalWorker = withdrawalWorker
+	c.pricedNetworkIDs = make(map[uuid.UUID]struct{}, len(policies))
+	for chainID, manager := range c.registry.GetEVMManagers() {
+		if _, ok := policies[chainID]; ok {
+			c.pricedNetworkIDs[manager.GetBlockchainID()] = struct{}{}
+		}
+	}
 	c.sweepWorker = sweepWorker
 	c.sweepNetworkIDs = sweepNetworkIDs
 	c.assetRevisions = pinned
@@ -574,9 +568,7 @@ func (c *evmChain) buildSweepWorker(
 		}
 		feePolicy, ok := feePolicies[chainID]
 		if !ok {
-			skip(chainID, errors.New(
-				"no fee policy: sweeping prices its transfers with the outbound fee "+
-					"model, so EVM_OUTBOUND_POLICIES_JSON must cover this chain"))
+			skip(chainID, cmp.Or(c.unpriced[chainID], errNoFeePolicy))
 			continue
 		}
 		if err := refuseUnpolicedSweepAssets(c.deps.DB, blockchainID, "EVM"); err != nil {
@@ -727,6 +719,10 @@ func (c *evmChain) buildWithdrawalWorker(
 		if _, halted := c.halts[manager.GetBlockchainID()]; halted {
 			continue
 		}
+		policy, priced := policies[chainID]
+		if !priced {
+			continue
+		}
 		node, ok := c.canonicalRPC[chainID]
 		if !ok || node == nil {
 			return nil, fmt.Errorf("canonical EVM chain %d has no raw node client", chainID)
@@ -739,7 +735,7 @@ func (c *evmChain) buildWithdrawalWorker(
 			Provider: c.canonicalProviderName(chainID),
 			Node:     node,
 			Signer:   mainWallet,
-			Policy:   policies[chainID],
+			Policy:   policy,
 			OPStack:  c.opStackNetworks[manager.GetBlockchainID()],
 		}
 	}
@@ -789,6 +785,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 	for _, networkID := range networkIDs {
 		_, sweeping := c.sweepNetworkIDs[networkID]
 		_, halted := c.halts[networkID]
+		_, priced := c.pricedNetworkIDs[networkID]
 		for _, standard := range []models.AssetStandard{
 			models.AssetStandardNative,
 			models.AssetStandardEVMERC20,
@@ -800,7 +797,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 				// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
 				LiveRevision:      live[networkID],
 				DepositEnabled:    !halted,
-				WithdrawalEnabled: c.withdrawalWorker != nil && !halted,
+				WithdrawalEnabled: c.withdrawalWorker != nil && !halted && priced,
 				SweepEnabled:      c.sweepWorker != nil && sweeping,
 				SweepAssetKeys:    c.sweepAssetKeys[networkID],
 				// The EVM claim pins its checkpoint at the newest activated revision.

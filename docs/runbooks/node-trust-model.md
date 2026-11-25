@@ -47,7 +47,7 @@ These checks need no second source:
   cannot change a signed transaction's destination or amount, and an EVM
   signature carries its chain id, so it is valid on one network only.
 - **Fee ceilings.** A payout never pays more fee than its ceiling allows,
-  whatever the node quotes: `EVM_OUTBOUND_POLICIES_JSON`,
+  whatever the node quotes: each EVM network's fee limits (its console page),
   `TRON_OUTBOUND_FEE_LIMIT_SUN`, `BITCOIN_OUTBOUND_MAX_FEE_RATE`, XRPL's fixed
   `XRPL_OUTBOUND_FEE_DROPS`, and Solana's 5000-lamport base fee.
 - **Transport.** On mainnet every node, index and explorer URL must be

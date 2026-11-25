@@ -19,6 +19,11 @@ type CreateEVMChainRequestBody struct {
 	SignerProfile  string `json:"signer_profile"`
 	NodeProfile    string `json:"node_profile"`
 	IndexerProfile string `json:"indexer_profile"`
+
+	// Its fee policy's first revision, with the default estimation: no default fits every chain's wei.
+	MaximumGasLimit        uint64 `json:"maximum_gas_limit"`
+	MaximumFeePerGasAtomic string `json:"maximum_fee_per_gas_atomic"`
+	MaximumTotalFeeAtomic  string `json:"maximum_total_fee_atomic"`
 }
 
 type CreateEVMChainResponse struct {

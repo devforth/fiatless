@@ -108,7 +108,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 
 	for _, chain := range chains.All() {
-		composed, failures, err := a.composeBounded(ctx, chain)
+		chain, composed, failures, err := a.composeAtStart(ctx, chain)
 		if err != nil {
 			return nil, err
 		}

@@ -93,6 +93,7 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
     one("Add networks and tokens", "custom:blockchains.configure", "Adds a network or lists a token"),
     many("Confirmations", view("confirmation_policy_heads")),
     one("Set confirmations", "custom:confirmation_policy.configure", "Decides when a deposit is final"),
+    one("Set fee limits", "custom:fee_policy.configure", "Caps what a payout may spend in fees"),
     one("Count treasury money", "custom:treasury.count", "Makes money found on chain payable"),
     one("Acknowledge incidents", "custom:treasury_incidents.acknowledge", "Closes a treasury alert"),
     one("Run a sweep", "custom:sweeps.run", "Moves customer deposits to the treasury"),

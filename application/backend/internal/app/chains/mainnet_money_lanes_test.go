@@ -50,9 +50,7 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
 			"ETHERSCAN_API_KEY":               "",
 			"EVM_OUTBOUND_ENABLED":            "true",
-			"EVM_OUTBOUND_POLICIES_JSON": "[" + validEVMOutboundPolicyJSON(1) + "," +
-				validEVMOutboundPolicyJSON(56) + "]",
-			"EVM_SWEEP_ENABLED": "true",
+			"EVM_SWEEP_ENABLED":               "true",
 
 			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
 			"BSC_CANONICAL_CONFIRMATIONS_APPROVED":      "12",
@@ -81,7 +79,6 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
 			"ETHERSCAN_API_KEY":               "",
 			"EVM_OUTBOUND_ENABLED":            "true",
-			"EVM_OUTBOUND_POLICIES_JSON":      "[" + validEVMOutboundPolicyJSON(1) + "]",
 			// On when unset (config.ReadSettings): turned off by hand.
 			"EVM_SWEEP_ENABLED": "false",
 

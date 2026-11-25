@@ -88,6 +88,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets/" + id + "/enable", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/blockchains/" + id + "/confirmation-policy", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/blockchains/" + id + "/fee-policy", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/coins", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/coins", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/sweeps/sessions", status: 401, want: public401},
@@ -146,6 +147,13 @@ func TestRouteTable(t *testing.T) {
 			body: `{"block_private_addresses":false,"allowlist":["10.0.0.0/8"]}`, status: 415,
 			want: envelope("unsupported_media_type", "Content-Type must be application/json"), echoesID: true},
 		{method: "GET", path: "/api/v1/admin/webhooks/private-addresses", secret: allScopes, status: 500, want: internal, echoesID: true},
+		// Both modes: a merchant's key may not set what an operator's payouts may spend.
+		{method: "POST", path: "/api/v1/blockchains/" + id + "/fee-policy", secret: readOnly, status: 403, want: public403, echoesID: true},
+		{method: "POST", path: "/api/v1/blockchains/not-a-uuid/fee-policy", secret: allScopes, status: 400,
+			want: invalid("blockchain id must be a uuid"), echoesID: true},
+		{method: "POST", path: "/api/v1/blockchains/" + id + "/fee-policy", secret: allScopes,
+			body:   `{"maximum_gas_limit":200000,"maximum_fee_per_gas_atomic":"1","maximum_total_fee_atomic":"1","change_reason":"x"}`,
+			status: 500, want: envelope("internal_error", "the fee policy store is unavailable"), echoesID: true},
 
 		// Fixture handlers have no repositories: a request that decodes panics, and the recovered 500 proves the order.
 		{method: "GET", path: "/api/v1/coins?includeInactive=true", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},

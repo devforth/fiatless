@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -223,6 +224,28 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err := provisionDynamicEVM(context.Background(), db, conflicting, "operator:test"); !errors.Is(err, dynamicEVMConfigConflict) {
 		t.Fatalf("conflicting immutable replay = %v, want conflict", err)
 	}
+	// Its fee limits are the first revision; a replay with others is refused, as the network page changes them.
+	otherFees := validDynamicEVMRequest(137)
+	otherFees.MaximumTotalFeeAtomic = "1"
+	otherFeePrepared, err := prepareDynamicEVMCreate(otherFees, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provisionDynamicEVM(context.Background(), db, otherFeePrepared, "operator:test"); !errors.Is(err, dynamicEVMConfigConflict) ||
+		!strings.Contains(err.Error(), "fee policy") {
+		t.Fatalf("a replay with other fee limits = %v, want the fee policy conflict", err)
+	}
+	newest, _, err := evmoutbound.NewestPolicies(context.Background(), db, []uuid.UUID{prepared.blockchain.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, ok := newest[prepared.blockchain.ID]
+	if !ok || staged.Revision != 1 || staged.Policy.MaximumGasLimit != 200_000 ||
+		staged.Policy.MaximumFeePerGasAtomic.String() != "300000000000" ||
+		staged.Policy.MaximumTotalFeeAtomic.String() != "60000000000000000" ||
+		staged.Policy.BaseFeeHeadroomBPS != evmoutbound.DefaultBaseFeeHeadroomBPS {
+		t.Fatalf("the staged fee policy = %+v (%v), want revision 1 at the request's limits", staged, ok)
+	}
 
 	for table, id := range map[string]uuid.UUID{
 		"coins": prepared.coin.ID, "chains": prepared.chain.ID,
@@ -315,7 +338,8 @@ func validDynamicEVMRequest(chainID int64) CreateEVMChainRequestBody {
 		ExplorerURL: "https://explorer.example.com", NativeName: "Polygon",
 		NativeSymbol: "POL", NativeDecimals: &decimals, Slip44: &slip44,
 		SignerProfile: "evm-hot-a", NodeProfile: "polygon-node",
-		IndexerProfile: "polygon-indexer",
+		IndexerProfile:  "polygon-indexer",
+		MaximumGasLimit: 200_000, MaximumFeePerGasAtomic: "300000000000", MaximumTotalFeeAtomic: "60000000000000000",
 	}
 }
 

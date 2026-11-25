@@ -64,16 +64,12 @@ refusal; it cannot supply any of it.
    operator-only; observers and security admins get 403.
 8. The chain is not 1, 56, 97 or 11155111 (built-in Ethereum/BSC), and its
    native asset has 18 decimals.
-9. **With `EVM_OUTBOUND_ENABLED=true`, a policy for the chain.** Add its entry
-   to `EVM_OUTBOUND_POLICIES_JSON` before the restart, in either order with
-   Save: an entry for a chain that is not staged is ignored with a warning.
-   Without one the restart leaves this network out (`missing EVM outbound
-   policy`) and runs every other network. An entry that does not decode (a
-   misspelled field, a missing or quoted `chain_id`) counts as missing, and the
-   log names it: `EVM outbound policy skipped`. A value that is not a JSON
-   array at all, such as one with a trailing comma, keeps every EVM network's
-   deposits and turns EVM payouts and sweeping off (`EVM payouts and sweeping
-   are off` in `/readyz`) until it is fixed and the `api` recreated.
+9. **The chain's fee limits.** The dialog asks for the most gas one payout
+   may sign, the most a gas unit may cost (gwei) and the most one payout may
+   spend (the chain's coin); Save stages them as the network's first fee
+   policy revision. There is no default: a ceiling in one chain's wei blocks or
+   overspends on another, so take them from the chain's own fees. Its page
+   changes them later (Fee limits, Change), from the next restart.
 10. Fewer than 32 staged EVM networks. A restart admits none past 32, so Save
     refuses a 33rd with `Dynamic EVM network limit reached`.
 
@@ -119,18 +115,19 @@ says how to check it before funding the treasury, or bind it first), seeds the
 asset, and schedules the live, confirmation and watchdog tasks. A row that
 fails any of these steps only leaves its own network out: metadata or
 profiles that do not resolve (for example a missing indexer key), a node that
-is unreachable or answers for another chain, no valid outbound policy while
-payouts are on, or a runtime that cannot be provisioned. The backend starts
+is unreachable or answers for another chain, or a runtime that cannot be
+provisioned. A network without valid fee limits is not left out: it credits
+deposits and pays and sweeps nothing until its page sets them. The backend starts
 with every other network and chain, `/readyz` answers `degraded` naming the
 network and why, and the next restart tries it again. A signer binding its
 seed does not derive halts the network instead: it keeps scanning and
 crediting the addresses it handed out, issues no new one, pays nothing and
 sweeps nothing, and `/readyz` stays `ready`, naming it on `money_lanes`.
 
-Restart every replica. Where you changed a setting, such as an
-`EVM_OUTBOUND_POLICIES_JSON` entry, recreate it instead with `docker compose
---env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`: a
-`restart` keeps the old environment file. Once one replica has provisioned the network, a replica
+Restart every replica. Where you changed a setting, such as a profile catalog,
+recreate it instead with `docker compose --env-file /path/to/operator.env -f
+compose.yml up -d --force-recreate api`: a `restart` keeps the old environment
+file. Once one replica has provisioned the network, a replica
 still running from before names it on `/readyz` as `scanned before but not run
 here` until it restarts too.
 
@@ -157,7 +154,7 @@ here` until it restarts too.
 
 - Deposits: `POST /api/v1/wallets` with the new network id allocates an
   address the scanner credits. Withdrawals follow `EVM_OUTBOUND_ENABLED`: while
-  it is on, the network pays out under its own policy (item 9). Sweeping needs
+  it is on, the network pays out within its own fee limits (item 9). Sweeping needs
   `EVM_SWEEP_ENABLED` and the asset's sweep policy.
 
 ## Undo

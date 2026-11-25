@@ -44,6 +44,7 @@ import { initPaymentArrivalsApi } from "./api/paymentArrivals.js";
 import { initQuarantineApi } from "./api/quarantine.js";
 import { initReceiveApi } from "./api/receive.js";
 import { initHoldingsApi } from "./api/holdings.js";
+import { initEvmFeesApi } from "./api/evmFees.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
@@ -392,6 +393,7 @@ async function startAdminApp(): Promise<void> {
   initQuarantineApi(app, admin);
   initReceiveApi(app, admin);
   initHoldingsApi(app, admin);
+  initEvmFeesApi(app, admin);
 
   const port = 3500;
 

@@ -74,6 +74,7 @@
               <div><dt>Scanner</dt><dd>{{ scanner }}</dd></div>
               <div><dt>Last block</dt><dd>{{ lastBlock(checkpoint) }}</dd></div>
               <div><dt>Confirmations</dt><dd>{{ confirmationsText(rule) }}<a v-if="mayChangeRule" :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`" class="s-link ml-2">Change</a></dd></div>
+              <div v-if="fees.read && (fees.policy || network.network === 'EVM')"><dt>Fee limits</dt><dd class="network-wrap">{{ feeLimitsText(fees.policy, symbol) }}<span class="inline-flex"><FeeLimits :network-id="id" :symbol="symbol" :policy="fees.policy" :admin-user="user" @changed="refresh('fees')" /></span></dd></div>
               <div v-if="sweep"><dt>Sweeping</dt><dd>{{ sweepingText(sweep) }}</dd></div>
               <div v-if="sweep"><dt>Last sweep</dt><dd>{{ sweep.last_sweep_at ? agoText(sweep.last_sweep_at, now) : 'Never' }}</dd></div>
               <div v-if="waiting"><dt>Waiting</dt><dd>{{ waiting }}</dd></div>
@@ -141,6 +142,8 @@ import AutoSweep from "./AutoSweep.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
 import TreasuryCount from "./TreasuryCount.vue";
+import FeeLimits from "./FeeLimits.vue";
+import { feeLimitsText, type FeePolicy } from "./feeLimits";
 import AttentionLine from "./AttentionLine.vue";
 import StatusMark from "./StatusMark.vue";
 import StepChart from "./StepChart.vue";
@@ -190,6 +193,9 @@ const offTopBar = onTopBar(() => { ready.value = topBarReady(); });
 const release = claimTitle();
 
 const status = ref<Status | null>(null);
+// An EVM network's newest fee policy revision; a network the console added may have none yet.
+const fees = ref<{ read: boolean; policy: FeePolicy | null }>({ read: false, policy: null });
+const symbol = computed(() => String(network.value?.symbol ?? ""));
 const rule = ref<ConfirmationRule | null>(null);
 const sweep = ref<SweepState | null>(null);
 const treasury = ref<Treasury | null>(null);
@@ -321,6 +327,8 @@ const parts: Record<string, () => unknown> = {
   rule: () => can(user.value, "custom:reference.read") && consoleCatalog(user.value)
     .then((found) => { rule.value = found.networks.find((row) => row.id === id.value)?.confirmation ?? null; }),
   sweep: () => can(user.value, "blockchains:show") && loadSweepAssets(id.value).then((answer) => { sweep.value = answer; }),
+  fees: () => can(user.value, "blockchains:show") && json(`/admin/api/networks/${encodeURIComponent(id.value)}/fee-policy`)
+    .then((answer) => { fees.value = { read: true, policy: answer.policy ?? null }; }),
   treasury: () => can(user.value, "wallets:show") && json(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`).then((answer) => { treasury.value = answer; }),
   custody: () => canBalances.value && json("/admin/api/treasury").then((answer) => { custody.value = (answer.networks ?? []).find((row: TreasuryNetwork) => row.network_id === id.value) ?? null; }),
   prices: () => can(user.value, "custom:reference.read") && Promise.all([
@@ -344,6 +352,7 @@ const parts: Record<string, () => unknown> = {
 
 const WORDS: Record<string, string> = {
   status: "Could not read the scanner.", rule: "Could not read the confirmations.", sweep: "Could not read sweeping.",
+  fees: "Could not read the fee limits.",
   treasury: "Could not read the treasury.", custody: "Could not read balances.", prices: "Could not read prices.",
   incidents: "Could not read treasury incidents.", attention: "Could not read payouts.", cases: "Could not read cases.",
 };
@@ -409,6 +418,8 @@ onBeforeUnmount(() => {
 .network-status > div { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .network-status dt { color: #9AA7B4; white-space: nowrap; }
 .network-status dd { margin: 0; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The fee limits run longer than a phone's row: they wrap rather than push the page wide. */
+.network-status dd.network-wrap { white-space: normal; }
 .network-links { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 12px; }
 .network-technical[class] { min-height: 52px; border-top: 1px solid #212B35; border-radius: 0; }
 @media (max-width: 819px) {

@@ -127,6 +127,9 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"setConfirmationPolicy": {request: blockchains.SetConfirmationPolicyRequest{}, responses: map[string]any{
 		"200": blockchains.SetConfirmationPolicyResponse{},
 	}},
+	"setFeePolicy": {request: blockchains.SetFeePolicyRequest{}, responses: map[string]any{
+		"200": blockchains.FeePolicyChange{},
+	}},
 	"describeToken": {responses: map[string]any{"200": assets.DescribeResponse{}, "409": doorRefusal{}}},
 	"admitToken": {request: assets.AdmitRequest{}, responses: map[string]any{
 		"200": assets.AdmitResponse{}, "202": assets.AdmitResponse{}, "409": doorRefusal{},

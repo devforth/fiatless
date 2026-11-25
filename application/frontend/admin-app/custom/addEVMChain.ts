@@ -1,5 +1,6 @@
 // Pure logic of AddEVMChain.vue, kept out of the component so tsx --test can reach it.
 import { errorMessageOf } from "./withdrawalForm.js";
+import { feeLimitsPayload, type FeeLimitsInput, type FeeLimitsPayload } from "./feeLimits.js";
 
 export type RegistryChain = {
   name: string;
@@ -16,6 +17,8 @@ export type EVMChainSelection = {
   node_profile: string;
   indexer_profile: string;
   slip44: number;
+  // Its fee policy's first revision: no default fits every chain's wei.
+  fees: FeeLimitsInput;
 };
 
 export type CreateEVMChainPayload = {
@@ -30,7 +33,7 @@ export type CreateEVMChainPayload = {
   signer_profile: string;
   node_profile: string;
   indexer_profile: string;
-};
+} & FeeLimitsPayload;
 
 // 60 like every EVM wallet: the treasury derived at this coin type is bound immutably on the first restart.
 export const DEFAULT_EVM_SLIP44 = 60;
@@ -72,6 +75,8 @@ export function buildCreateEVMChainPayload(
   }
   const native = chain.native_currency ?? {};
   const nativeSymbol = native.symbol || chain.chain;
+  const fees = feeLimitsPayload(selection.fees, nativeSymbol);
+  if ("error" in fees) return fees;
   return {
     payload: {
       name: chain.name,
@@ -84,6 +89,7 @@ export function buildCreateEVMChainPayload(
       native_decimals: REQUIRED_NATIVE_DECIMALS,
       slip44: selection.slip44,
       ...profiles,
+      ...fees.payload,
     },
   };
 }

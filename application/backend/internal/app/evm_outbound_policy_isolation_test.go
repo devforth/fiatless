@@ -1,175 +1,125 @@
 package app
 
 import (
-	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"fiatless/internal/app/chains"
+	"fiatless/internal/evmoutbound"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
-func outboundPolicies(chainIDs ...int64) string {
-	policies := make([]string, 0, len(chainIDs))
+// A console-added network's fee policy, as Add EVM chain stages it with the network.
+func stageFeePolicies(t *testing.T, admin *gorm.DB, chainIDs ...int64) {
+	t.Helper()
 	for _, chainID := range chainIDs {
-		policies = append(policies, fmt.Sprintf(`{"chain_id":%d,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,`+
-			`"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,`+
-			`"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000",`+
-			`"maximum_total_fee_atomic":"1000000000000000"}`, chainID))
+		policy := evmoutbound.WithEstimationDefaults(
+			1_000_000, big.NewInt(100_000_000_000), big.NewInt(1_000_000_000_000_000))
+		if _, err := evmoutbound.WritePolicyRevision(admin, evmNetworkID(chainID), 0, policy,
+			"test", "staged with the network"); err != nil {
+			t.Fatalf("stage the fee policy of eip155:%d: %v", chainID, err)
+		}
 	}
-	return "[" + strings.Join(policies, ",") + "]"
 }
 
-// A broken entry leaves out only its network; an unreadable document turns off payouts and sweeping, never deposits.
-func TestABrokenOutboundPolicyLeavesTheOtherEVMNetworkPayingOut(t *testing.T) {
-	entry := func(chainID int64) string {
-		return strings.TrimSuffix(strings.TrimPrefix(outboundPolicies(chainID), "["), "]")
-	}
-	good, staged := entry(healthyEVMChainID), entry(misconfiguredEVMChainID)
-	stagedID := fmt.Sprintf(`"chain_id":%d`, misconfiguredEVMChainID)
-	missing := fmt.Sprintf("missing EVM outbound policy for chain ID %d", misconfiguredEVMChainID)
-	for _, test := range []struct{ name, entry, reason string }{
-		{"a fee the parser refuses", strings.Replace(staged, `"maximum_fee_per_gas_atomic":"100000000000"`,
-			`"maximum_fee_per_gas_atomic":"abc"`, 1), "invalid maximum fee per gas"},
-		{"a zero gas limit", strings.Replace(staged, `"maximum_gas_limit":1000000`, `"maximum_gas_limit":0`, 1),
-			"invalid EVM outbound fee ceiling"},
-		{"its chain_id left out", strings.Replace(staged, stagedID+",", "", 1), missing},
-		{"its chain_id misspelled", strings.Replace(staged, `"chain_id"`, `"chainId"`, 1), missing},
-		{"a field misspelled", strings.Replace(staged, `"gas_headroom_bps"`, `"gas_headroom"`, 1), missing},
-		{"its chain_id a string", strings.Replace(staged, stagedID,
-			fmt.Sprintf(`"chain_id":"%d"`, misconfiguredEVMChainID), 1), missing},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if test.entry == staged {
-				t.Fatal("the case did not change the staged policy")
-			}
-			admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-			fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
-			t.Setenv("EVM_OUTBOUND_ENABLED", "true")
-			t.Setenv("EVM_OUTBOUND_POLICIES_JSON", "["+good+","+test.entry+"]")
-			application := composeApp(t)
-			requireComposed(t, application, "Bitcoin", evmChainName)
-			requireOnlyFailure(t, application, evmChainName,
-				fmt.Sprintf("network eip155:%d", misconfiguredEVMChainID), test.reason)
-			chainTask(t, application, evmChainName, "canonical-evm-withdrawal-broadcast")
-			requireScans(t, application, admin, fixture.heads[healthyEVMChainID], evmNetworkID(healthyEVMChainID))
-		})
-	}
+// A network without a fee policy keeps its deposits: it scans and issues addresses, and only its payouts and sweeps,
+// which the policy prices, stay off while the other network pays out. Nothing is left out, so nothing retries.
+func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
+	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
+	stageFeePolicies(t, admin, healthyEVMChainID)
+	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
+	t.Setenv("EVM_SWEEP_ENABLED", "true")
+	priced, unpriced := evmNetworkID(healthyEVMChainID), evmNetworkID(misconfiguredEVMChainID)
 
-	t.Run("a trailing comma makes the document unreadable", func(t *testing.T) {
-		admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-		fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
-		t.Setenv("EVM_OUTBOUND_ENABLED", "true")
-		t.Setenv("EVM_SWEEP_ENABLED", "true")
-		t.Setenv("EVM_OUTBOUND_POLICIES_JSON", "["+good+","+staged+",]")
+	// The first boot, then a restart that provisions both networks' existing checkpoints.
+	for range 2 {
 		application := composeApp(t)
 		requireComposed(t, application, "Bitcoin", evmChainName)
-		requireOnlyFailure(t, application, evmChainName, "EVM payouts and sweeping are off", "EVM_OUTBOUND_POLICIES_JSON")
-		if _, err := application.PublicAPIStore(); err != nil {
-			t.Fatalf("the public API store refused a deposit-only EVM chain: %v", err)
+		if len(application.ChainFailures) != 0 {
+			t.Fatalf("ChainFailures = %v, want none: a network without a fee policy is not left out",
+				application.ChainFailures)
 		}
-		live := make([]string, 0, 2)
+		evm := composedChain(t, application, evmChainName)
+		want := []uuid.UUID{priced, unpriced}
+		slices.SortFunc(want, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+		if got := chains.EnabledBlockchainIDs([]chains.Chain{evm}); !slices.Equal(got, want) {
+			t.Fatalf("EVM runs %v, want both networks %v", got, want)
+		}
+		for _, network := range want {
+			if _, issuing := application.DepositWalletAddressTypes[network]; !issuing {
+				t.Fatalf("%s composed but issues no deposit address", network)
+			}
+		}
+		ceilings := chains.CollectPayoutCeilings(application.Chains)
+		if _, paying := ceilings[priced]; !paying {
+			t.Fatalf("the priced network has no payout lane: %v", ceilings)
+		}
+		if _, paying := ceilings[unpriced]; paying {
+			t.Fatal("a network without a fee policy has a payout ceiling")
+		}
+		capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, capability := range capabilities {
+			if !capability.DepositEnabled {
+				t.Fatalf("deposits off: %+v", capability)
+			}
+			if capability.WithdrawalEnabled != (capability.NetworkID == priced) {
+				t.Fatalf("payouts advertised %+v, want only on the priced network", capability)
+			}
+		}
+		chainTask(t, application, evmChainName, "canonical-evm-withdrawal-broadcast")
+		skipped := evm.(chains.SweepSkipReporter).SkippedSweeps()
+		if len(skipped) != 1 || !strings.Contains(skipped[0], "eip155:80003") ||
+			!strings.Contains(skipped[0], "no fee policy") {
+			t.Fatalf("skipped sweeps = %q, want eip155:80003 named without its fee policy", skipped)
+		}
 		for _, chainID := range []int64{healthyEVMChainID, misconfiguredEVMChainID} {
 			requireScans(t, application, admin, fixture.heads[chainID], evmNetworkID(chainID))
-			live = append(live, "canonical-evm-live-"+evmNetworkID(chainID).String())
 		}
-		requireScheduled(t, application, live, "-withdrawal-")
-		// Bitcoin's lane, on by default on testnet, needs no EVM fee policy.
-		for _, job := range application.Scheduler.Jobs() {
-			if strings.HasPrefix(job.Name(), "canonical-evm-sweep-") {
-				t.Fatalf("job %s sweeps without a fee policy", job.Name())
-			}
-		}
-	})
+	}
 }
 
-// A network's policy problem leaves out that network alone; a policy for a network not running is ignored.
-func TestAnOutboundPolicyProblemLeavesOnlyItsOwnEVMNetworkOut(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		sepolia  bool
-		staged   []int64
-		undone   int64
-		policies []int64
-		composed []int64
-		leftOut  int64
-	}{
-		{
-			name:   "a staged network has no policy yet",
-			staged: []int64{healthyEVMChainID, misconfiguredEVMChainID}, policies: []int64{healthyEVMChainID},
-			composed: []int64{healthyEVMChainID}, leftOut: misconfiguredEVMChainID,
-		},
-		{
-			name: "built-in Sepolia pays out and a network is staged without its policy", sepolia: true,
-			staged: []int64{healthyEVMChainID}, policies: []int64{sepoliaChainID},
-			composed: []int64{sepoliaChainID}, leftOut: healthyEVMChainID,
-		},
-		{
-			name:   "a policy is added before its network is staged",
-			staged: []int64{healthyEVMChainID}, policies: []int64{healthyEVMChainID, misconfiguredEVMChainID},
-			composed: []int64{healthyEVMChainID},
-		},
-		{
-			name:   "the runbook's undo keeps the network's policy",
-			staged: []int64{healthyEVMChainID, misconfiguredEVMChainID}, undone: misconfiguredEVMChainID,
-			policies: []int64{healthyEVMChainID, misconfiguredEVMChainID}, composed: []int64{healthyEVMChainID},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-			fixture := newDynamicEVMFixture(t, admin, test.staged...)
-			if test.sepolia {
-				head := &atomic.Int64{}
-				head.Store(100)
-				fixture.heads[sepoliaChainID] = head
-				t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
-				t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head))
-				t.Setenv("ETHERSCAN_API_KEY", "app-indexer-key")
-				t.Setenv("ETHERSCAN_BASE_URL", fixture.indexer)
-			}
-			if test.undone != 0 {
-				execAdmin(t, admin, `UPDATE chains SET is_active = false WHERE code = ?`, fmt.Sprintf("evm-%d", test.undone))
-			}
-			t.Setenv("EVM_OUTBOUND_ENABLED", "true")
-			t.Setenv("EVM_OUTBOUND_POLICIES_JSON", outboundPolicies(test.policies...))
-
-			want := make([]uuid.UUID, 0, len(test.composed))
-			for _, chainID := range test.composed {
-				want = append(want, evmNetworkID(chainID))
-			}
-			slices.SortFunc(want, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-			survivor := test.composed[0]
-			// The first boot, then a restart that provisions the survivor's existing checkpoint.
-			for range 2 {
-				application := composeApp(t)
-				requireComposed(t, application, "Bitcoin", evmChainName)
-				if got := chains.EnabledBlockchainIDs([]chains.Chain{composedChain(t, application, evmChainName)}); !slices.Equal(got, want) {
-					t.Fatalf("EVM runs %v, want %v", got, want)
-				}
-				chainTask(t, application, evmChainName, "canonical-evm-withdrawal-broadcast")
-				if test.leftOut == 0 {
-					if len(application.ChainFailures) != 0 {
-						t.Fatalf("ChainFailures = %v, want none", application.ChainFailures)
-					}
-				} else {
-					leftOut := evmNetworkID(test.leftOut)
-					requireOnlyFailure(t, application, evmChainName, fmt.Sprintf("network eip155:%d", test.leftOut),
-						fmt.Sprintf("missing EVM outbound policy for chain ID %d", test.leftOut))
-					if checkpoints := countWhere(t, admin, "chain_sync_checkpoints", leftOut); checkpoints != 0 {
-						t.Fatalf("the network left out has %d scanner checkpoints", checkpoints)
-					}
-					if _, issuing := application.DepositWalletAddressTypes[leftOut]; issuing {
-						t.Fatal("the network left out still hands out deposit addresses nothing watches")
-					}
-				}
-				if _, issuing := application.DepositWalletAddressTypes[evmNetworkID(survivor)]; !issuing {
-					t.Fatalf("eip155:%d composed but issues no deposit address", survivor)
-				}
-				requireScans(t, application, admin, fixture.heads[survivor], evmNetworkID(survivor))
-			}
-		})
+// A built-in network needs no configuration to pay out: its first start writes the compiled default as revision 1, and
+// a restart writes nothing more.
+func TestABuiltInEVMNetworkPaysOutUnderItsCompiledDefault(t *testing.T) {
+	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	fixture := newDynamicEVMFixture(t, admin)
+	head := &atomic.Int64{}
+	head.Store(100)
+	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
+	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head))
+	t.Setenv("ETHERSCAN_API_KEY", "app-indexer-key")
+	t.Setenv("ETHERSCAN_BASE_URL", fixture.indexer)
+	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
+	sepolia := evmNetworkID(sepoliaChainID)
+	for range 2 {
+		application := composeApp(t)
+		requireComposed(t, application, "Bitcoin", evmChainName)
+		ceiling, paying := chains.CollectPayoutCeilings(application.Chains)[sepolia]
+		if !paying || ceiling.Fee.String() != "5000000000000000" {
+			t.Fatalf("Sepolia's payout ceiling = %+v (%v), want the compiled 0.005 ETH", ceiling, paying)
+		}
+		var revisions []struct {
+			Revision  int64
+			CreatedBy string
+			Gas       int64 `gorm:"column:maximum_gas_limit"`
+		}
+		if err := admin.Raw(`SELECT revision, created_by, maximum_gas_limit FROM evm_fee_policies
+		                      WHERE blockchain_id = ?`, sepolia).Scan(&revisions).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(revisions) != 1 || revisions[0].Revision != 1 || revisions[0].CreatedBy != "fiatless" ||
+			revisions[0].Gas != 200_000 {
+			t.Fatalf("Sepolia's revisions = %+v, want the compiled default alone", revisions)
+		}
+		requireScans(t, application, admin, head, sepolia)
 	}
 }

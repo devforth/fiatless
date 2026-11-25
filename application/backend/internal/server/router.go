@@ -80,6 +80,8 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewPaymentArrivalsHandler(appDatabase(a)).Register(router)
 	// And which private addresses webhooks may reach.
 	publicapi.NewWebhookPrivateAddressesHandler(appDatabase(a)).Register(router)
+	// And the most an EVM network's payouts and sweeps may spend in fees.
+	blockchain_routes.NewFeePolicyHandler(appDatabase(a)).Register(router)
 
 	// So is controlling sweeping: its policies, a network's auto sweep, Sweep now.
 	openers := make(map[uuid.UUID]sweep_routes.SessionOpener)

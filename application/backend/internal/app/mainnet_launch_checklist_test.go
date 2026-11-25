@@ -80,7 +80,6 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		"TRON_SOLIDITY_NODE_ADDRESS":      tronNode,
 		"TRONSCAN_BASE_URL":               "http://127.0.0.1:1",
 		"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
-		"EVM_OUTBOUND_POLICIES_JSON":      "[" + pilotPayoutPolicy(1) + "," + pilotPayoutPolicy(56) + "]",
 	} {
 		t.Setenv(name, value)
 	}
@@ -445,11 +444,4 @@ func runtimeConnection(t *testing.T, admin *gorm.DB) *gorm.DB {
 		}
 	})
 	return db
-}
-
-func pilotPayoutPolicy(chainID int64) string {
-	return fmt.Sprintf(`{"chain_id":%d,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,`+
-		`"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,`+
-		`"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000",`+
-		`"maximum_total_fee_atomic":"1000000000000000"}`, chainID)
 }

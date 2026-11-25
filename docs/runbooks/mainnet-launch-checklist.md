@@ -269,10 +269,11 @@ section 4, "Rotate an existing policy head" (on Tron a `count` policy), then
 restate the approval at the new count and start it again.
 
 The four switches run payouts and sweeping on mainnet as on testnet. EVM
-payouts also need `EVM_OUTBOUND_POLICIES_JSON`: one object for `chain_id` 1
-and one for 56, with the fee ceilings you approve (fields in
-canonical-evm-runtime-provisioning.md, Runtime admission configuration); a
-network without its object is left out. Tron sweeping needs Tron's wallet
+payouts and sweeps spend within each network's fee limits: Ethereum starts at
+200,000 gas, 50 gwei and 0.005 ETH a payout, BSC at 200,000 gas, 5 gwei and
+0.001 BNB, written at its first start. Review them on each network's page
+(Fee limits) and change them there; a change applies at the next start. Tron
+sweeping needs Tron's wallet
 history, which the process reads from Tronscan: set `TRONSCAN_BASE_URL` to
 `https://apilist.tronscanapi.com`, Tronscan's own API, written with no trailing
 slash and no `/api` (the process trims either), or to your own

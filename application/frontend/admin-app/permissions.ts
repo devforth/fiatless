@@ -56,6 +56,12 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "fee_policy.configure",
+    label: "Set payout fee limits",
+    description: "The most an EVM network's payouts and sweeps may spend in network fees. Higher limits pay more when fees spike.",
+    risk: "high",
+  },
+  {
     door: "withdrawals.create",
     label: "Queue a withdrawal",
     description: "Moves money out of the treasury.",

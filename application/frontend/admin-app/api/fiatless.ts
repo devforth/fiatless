@@ -39,13 +39,16 @@ export const AUDITED_BLOCKCHAIN_FIELDS = [
   "signer_profile",
   "node_profile",
   "indexer_profile",
+  "maximum_gas_limit",
+  "maximum_fee_per_gas_atomic",
+  "maximum_total_fee_atomic",
 ] as const;
 
 const RATE_SOURCE_FIELDS = { coin_code: isText, provider: isText, enabled: orNull(isFlag), reason: isText };
 const BLOCKCHAIN_FIELDS = {
   name: isText, symbol: isText, chain_id: isWhole, explorer_url: isText, native_name: isText, native_symbol: isText,
   native_decimals: orNull(isWhole), slip44: orNull(isWhole), signer_profile: isText, node_profile: isText,
-  indexer_profile: isText,
+  indexer_profile: isText, maximum_gas_limit: isWhole, maximum_fee_per_gas_atomic: isText, maximum_total_fee_atomic: isText,
 };
 const CONFIRMATION_POLICY_FIELDS = { required_confirmation_count: isWhole, change_reason: isText };
 

@@ -75,6 +75,11 @@ func aggregateRowCounts(t *testing.T, db *gorm.DB, chainID int64) map[string]int
 		}
 		counts[table] = count
 	}
+	var policies int64
+	if err := db.Table("evm_fee_policies").Where("blockchain_id = ?", blockchainID).Count(&policies).Error; err != nil {
+		t.Fatalf("count evm_fee_policies: %v", err)
+	}
+	counts["evm_fee_policies"] = policies
 	return counts
 }
 
@@ -208,6 +213,21 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 			body:       withField(func(r *CreateEVMChainRequestBody) { six := 6; r.NativeDecimals = &six }),
 			wantStatus: http.StatusBadRequest,
 			wantError:  "Invalid dynamic EVM configuration: v1 requires explicit native_decimals=18 and an explicit slip44 below 2^31",
+		},
+		{
+			// No default fits every chain's wei, so the operator names them with the network.
+			name: "no fee limits", nodeChain: "0x89",
+			body: withField(func(r *CreateEVMChainRequestBody) {
+				r.MaximumGasLimit, r.MaximumFeePerGasAtomic, r.MaximumTotalFeeAtomic = 0, "", ""
+			}),
+			wantStatus: http.StatusBadRequest,
+			wantError:  "Invalid dynamic EVM configuration: maximum_gas_limit must be a whole number of gas above 0",
+		},
+		{
+			name: "a fee ceiling with a leading zero", nodeChain: "0x89",
+			body:       withField(func(r *CreateEVMChainRequestBody) { r.MaximumTotalFeeAtomic = "0100" }),
+			wantStatus: http.StatusBadRequest,
+			wantError:  "Invalid dynamic EVM configuration: maximum_total_fee_atomic must be a whole number of wei above 0",
 		},
 		{
 			name: "node serving a different chain", nodeChain: "0x1",

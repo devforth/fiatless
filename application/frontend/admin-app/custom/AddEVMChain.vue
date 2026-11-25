@@ -30,6 +30,19 @@
           <label class="s-muted mb-1 block">Coin type</label>
           <Input type="number" fullWidth v-model="slip44" />
         </div>
+        <!-- Its fee policy's first revision; the network's page changes it later. -->
+        <div>
+          <label class="s-muted mb-1 block">Max gas</label>
+          <Input type="text" inputmode="numeric" fullWidth v-model="fees.gas" />
+        </div>
+        <div>
+          <label class="s-muted mb-1 block">Max gas price, gwei</label>
+          <Input type="text" inputmode="decimal" fullWidth v-model="fees.gwei" />
+        </div>
+        <div>
+          <label class="s-muted mb-1 block">Max fee per payout, {{ nativeSymbol }}</label>
+          <Input type="text" inputmode="decimal" fullWidth v-model="fees.total" />
+        </div>
         <p v-if="!isV1NativeAssetSupported" class="s-bad m-0">
           Native asset must have {{ REQUIRED_NATIVE_DECIMALS }} decimals (registry: {{ selectedNativeDecimals }}).
         </p>
@@ -50,6 +63,7 @@ import { can } from './can';
 import { serverListingNote } from './addToken';
 import { runtimeModeMeta } from './deploymentMode';
 import { errorMessageOf } from './withdrawalForm';
+import { feeLimitsInput } from './feeLimits';
 import {
   DEFAULT_EVM_SLIP44,
   REQUIRED_NATIVE_DECIMALS,
@@ -71,6 +85,7 @@ const signerProfile = ref('');
 const nodeProfile = ref('');
 const indexerProfile = ref('');
 const slip44 = ref<number>(DEFAULT_EVM_SLIP44);
+const fees = ref(feeLimitsInput(null));
 const registryError = ref('');
 const result = ref<{ ok: boolean; message: string } | null>(null);
 const saving = ref(false);
@@ -82,6 +97,7 @@ const chainOptions = computed(() =>
 );
 
 const selectedNativeDecimals = computed(() => nativeDecimalsOf(selectedChain.value));
+const nativeSymbol = computed(() => selectedChain.value?.native_currency?.symbol || selectedChain.value?.chain || '');
 
 const isV1NativeAssetSupported = computed(
   () => selectedNativeDecimals.value === null || selectedNativeDecimals.value === REQUIRED_NATIVE_DECIMALS,
@@ -109,6 +125,7 @@ function onChainSelected() {
   nodeProfile.value = '';
   indexerProfile.value = '';
   slip44.value = DEFAULT_EVM_SLIP44;
+  fees.value = feeLimitsInput(null);
   result.value = null;
 }
 
@@ -131,6 +148,7 @@ async function saveBlockchain() {
     node_profile: nodeProfile.value,
     indexer_profile: indexerProfile.value,
     slip44: slip44.value,
+    fees: fees.value,
   });
   if ('error' in built) {
     result.value = { ok: false, message: built.error };

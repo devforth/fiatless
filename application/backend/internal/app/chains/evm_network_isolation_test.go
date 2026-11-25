@@ -60,7 +60,7 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 		networks := newIsolatedEVMNetworks(t)
 		// Payouts off, so nothing but the network set itself can notice a network that stayed in.
 		chain := networks.boot(t, map[string]string{
-			"EVM_OUTBOUND_ENABLED": "false", "EVM_OUTBOUND_POLICIES_JSON": "",
+			"EVM_OUTBOUND_ENABLED": "false",
 		})
 		networks.failingDown.Store(true)
 		networks.requireOnlyTheHealthyOneComposes(t, chain)
@@ -257,6 +257,9 @@ func newIsolatedEVMNetworks(t *testing.T) *isolatedEVMNetworks {
 		isolatedNodeProfile(isolatedHealthyChainID))
 	networks.failing = seedDynamicMetaNetworkOn(t, networks.db, isolatedFailingChainID,
 		isolatedNodeProfile(isolatedFailingChainID))
+	// The operator's policy for a network left out must not refuse the rest.
+	stageEVMFeePolicy(t, networks.db, networks.healthy)
+	stageEVMFeePolicy(t, networks.db, networks.failing)
 
 	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 	t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "isolation-test-key")
@@ -275,10 +278,7 @@ func (n *isolatedEVMNetworks) boot(t *testing.T, overrides map[string]string) *e
 	t.Helper()
 	environment := map[string]string{
 		"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-		// Payouts on: the operator's policy for a network left out must not refuse the rest.
-		"EVM_OUTBOUND_ENABLED": "true",
-		"EVM_OUTBOUND_POLICIES_JSON": "[" + validEVMOutboundPolicyJSON(isolatedHealthyChainID) +
-			"," + validEVMOutboundPolicyJSON(isolatedFailingChainID) + "]",
+		"EVM_OUTBOUND_ENABLED":            "true",
 	}
 	for name, value := range overrides {
 		environment[name] = value

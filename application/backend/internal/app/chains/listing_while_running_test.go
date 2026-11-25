@@ -100,8 +100,6 @@ func TestAListingWhileRunningReopensItsNetworkOnceItsScannerAdopts(t *testing.T)
 		"BSC_WALLET_MNEMONIC":  dynamicTestMnemonic,
 		"BSC_NODE_URL":         evmCompositionNodeAt(t, evmBSCTestnetChainID, bscTip),
 		"EVM_OUTBOUND_ENABLED": "true",
-		"EVM_OUTBOUND_POLICIES_JSON": "[" + validEVMOutboundPolicyJSON(evmSepoliaChainID) + "," +
-			validEVMOutboundPolicyJSON(evmBSCTestnetChainID) + "]",
 	})
 	if err != nil {
 		t.Fatalf("provision EVM: %v", err)

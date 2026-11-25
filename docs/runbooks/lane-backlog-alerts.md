@@ -33,11 +33,10 @@ A failed `chains` check names each chain or network left out and why: its own
 configuration, node or provisioning failed, so nothing watches it and it hands
 out no address; a network whose treasury binding its seed does not derive is
 not left out but halted, and `money_lanes` names it
-([signer-binding-provisioning.md](signer-binding-provisioning.md)). One entry
-leaves out lanes, not a network:
-`EVM payouts and sweeping are off` means `EVM_OUTBOUND_POLICIES_JSON` is not a
-JSON array, so every EVM network still takes deposits while no EVM payout or
-sweep runs. The rest of the process keeps running, and the check also names
+([signer-binding-provisioning.md](signer-binding-provisioning.md)). An EVM
+network without valid fee limits is not left out either: it takes deposits,
+pays and sweeps nothing, and `money_lanes` names its sweep skip until its
+console page sets them. The rest of the process keeps running, and the check also names
 the next composition attempt: what was left out is composed again in the
 background, and once it composes the process exits with code 75 so the
 restart policy starts it with every chain (see the production runbook). A

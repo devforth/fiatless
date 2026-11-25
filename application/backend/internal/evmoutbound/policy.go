@@ -16,6 +16,43 @@ const (
 	tokenRecipientAllowance = params.SstoreSetGasEIP2200 + params.ColdSloadCostEIP2929
 )
 
+// The estimation every policy starts from: the gas estimate +20%, twice the head block's base fee (Ethereum's passed 1.5x
+// within 25 blocks 6.8% of the time and 2x 1.7%, 4096 blocks to 2026-10-13), the priority fee at 1x, 1.2x or 1.5x.
+const (
+	DefaultGasHeadroomBPS         = 12_000
+	DefaultBaseFeeHeadroomBPS     = 20_000
+	DefaultSlowFeeMultiplierBPS   = 10_000
+	DefaultNormalFeeMultiplierBPS = 12_000
+	DefaultFastFeeMultiplierBPS   = 15_000
+)
+
+// The reviewed ceilings of the built-in networks, a testnet at its mainnet's. A token payout signs about 86,000 gas at
+// most (measured 2026-11-12), so 200,000 leaves room; a payout priced past either fee ceiling waits for the fee to fall,
+// so a payout spends at most 0.005 ETH or 0.001 BNB, and the treasury keeps that much aside for each.
+func DefaultPolicy(chainID int64) (NetworkPolicy, bool) {
+	var perGas, total int64
+	switch chainID {
+	case 1, 11155111:
+		perGas, total = 50_000_000_000, 5_000_000_000_000_000
+	case 56, 97:
+		perGas, total = 5_000_000_000, 1_000_000_000_000_000
+	default:
+		// No generic default: a ceiling in one chain's wei blocks or overspends on another.
+		return NetworkPolicy{}, false
+	}
+	return WithEstimationDefaults(200_000, big.NewInt(perGas), big.NewInt(total)), true
+}
+
+// A policy of these ceilings with the default estimation.
+func WithEstimationDefaults(maximumGasLimit uint64, maximumFeePerGas, maximumTotalFee *big.Int) NetworkPolicy {
+	return NetworkPolicy{
+		GasHeadroomBPS: DefaultGasHeadroomBPS, BaseFeeHeadroomBPS: DefaultBaseFeeHeadroomBPS,
+		SlowFeeMultiplierBPS: DefaultSlowFeeMultiplierBPS, NormalFeeMultiplierBPS: DefaultNormalFeeMultiplierBPS,
+		FastFeeMultiplierBPS: DefaultFastFeeMultiplierBPS, MaximumGasLimit: maximumGasLimit,
+		MaximumFeePerGasAtomic: maximumFeePerGas, MaximumTotalFeeAtomic: maximumTotalFee,
+	}
+}
+
 // Atomic values are native-asset units.
 type NetworkPolicy struct {
 	GasHeadroomBPS         uint64

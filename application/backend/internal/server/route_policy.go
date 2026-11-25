@@ -49,6 +49,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/blockchains", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{id}/confirmation-policy",
 		[]apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/blockchains/{id}/fee-policy", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/blockchains/{blockchain_id}/tokens/describe", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", []apiauth.Scope{apiauth.ScopeAdminChains}},

@@ -121,6 +121,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"repeated_payout_releases": "an operator's release is evidence; the door inserts it and nothing edits it",
 		// Migration 156: only the append-only trigger stopped these before.
 		"audit_events": "the trail is append-only; the runtime inserts and nothing edits",
+		// Migration 169: the door and a built-in network's first start write the next revision; none changes.
+		"evm_fee_policies": "a fee policy revision is immutable; the next one replaces it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -170,6 +172,8 @@ func deleteWithheld() map[string]string {
 	withheld["chain_sweep_switches"] = "a person's auto sweep switch; the door turns it, nothing erases it"
 	// Migration 166: no row reads as blocked, so an erased setting would open nothing, and the door never erases it.
 	withheld["webhook_private_addresses"] = "a person's private-address setting; the door replaces it"
+	// Migration 169: an erased revision would put an older one, or none, back in force.
+	withheld["evm_fee_policies"] = "a fee policy revision is immutable; the next one replaces it"
 	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window, and its trigger refuses
 	// any other delete.
 	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"

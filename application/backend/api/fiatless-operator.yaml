@@ -33,7 +33,7 @@ tags:
   - name: Sweeping
     description: Sweep policies, each network's Auto sweep, Sweep now and the cases a sweep left for a person.
   - name: Networks
-    description: Adding an EVM network, a network's confirmation count, and listing a token.
+    description: Adding an EVM network, a network's confirmation count and payout fee limits, and listing a token.
   - name: Coins
     description: The coins each network's assets settle as.
   - name: Transactions
@@ -990,6 +990,66 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConfirmationPolicyChange'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /blockchains/{id}/fee-policy:
+    post:
+      operationId: setFeePolicy
+      tags: [Networks]
+      summary: Set payout fee limits
+      description: |
+        Sets the most an EVM network's payouts and sweeps may spend in network
+        fees, with an audit event, as the next revision of its fee policy. The
+        api prices with the newest revision from its next start; revisions are
+        never changed or removed. A transfer priced past either fee ceiling
+        waits until the fee falls, one whose gas passes the gas ceiling fails,
+        and the treasury keeps the most one payout may spend aside for each.
+
+        A built-in network starts from compiled limits: 200,000 gas, 50 gwei and
+        0.005 ETH a payout on Ethereum and Sepolia; 200,000 gas, 5 gwei and
+        0.001 BNB on BSC and its testnet. A network added with Add an EVM
+        network starts from the limits it was added with.
+
+        The three ceilings are required. Each basis-point field left out keeps
+        the newest revision's value, or the default: the gas estimate +20%
+        (12000), twice the head block's base fee (20000), and the priority fee
+        at 10000, 12000 or 15000 as a payout's `fee_policy` is slow, normal or
+        fast.
+
+        Refused with `404` when the id names no EVM network, and with `409`
+        when the newest revision already sets these limits or another change
+        was written first.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetFeePolicyRequest'
+      responses:
+        '200':
+          description: The new revision; the api prices with it from its next start.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeePolicyChange'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2950,6 +3010,13 @@ components:
         - signer_profile
         - node_profile
         - indexer_profile
+        - maximum_gas_limit
+        - maximum_fee_per_gas_atomic
+        - maximum_total_fee_atomic
+      description: |
+        The three fee ceilings are the first revision of the network's fee
+        policy, with the default estimation (Set payout fee limits). They are
+        required: a ceiling in one chain's wei blocks or overspends on another.
       properties:
         name:
           type: string
@@ -2989,6 +3056,12 @@ components:
         indexer_profile:
           type: string
           description: An indexer profile the install's settings name.
+        maximum_gas_limit:
+          $ref: '#/components/schemas/MaximumGasLimit'
+        maximum_fee_per_gas_atomic:
+          $ref: '#/components/schemas/WeiCeiling'
+        maximum_total_fee_atomic:
+          $ref: '#/components/schemas/WeiCeiling'
 
     StagedEVMNetwork:
       type: object
@@ -3058,6 +3131,99 @@ components:
           type: string
           format: date-time
           description: Database time; transactions seen from then on need the new count.
+
+    MaximumGasLimit:
+      type: integer
+      minimum: 1
+      maximum: 9223372036854775807
+      description: The most gas one payout or sweep transfer may sign.
+
+    WeiCeiling:
+      type: string
+      pattern: '^[1-9][0-9]{0,77}$'
+      description: |
+        A whole number of the network's native wei, above 0 and at most
+        2^256 - 1, with no sign or leading zero.
+      examples: ['50000000000', '5000000000000000']
+
+    FeeMultiplierBPS:
+      type: integer
+      minimum: 10000
+      maximum: 100000
+      description: Basis points; 10000 is 1x.
+
+    SetFeePolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [maximum_gas_limit, maximum_fee_per_gas_atomic, maximum_total_fee_atomic, change_reason]
+      properties:
+        maximum_gas_limit:
+          $ref: '#/components/schemas/MaximumGasLimit'
+        maximum_fee_per_gas_atomic:
+          $ref: '#/components/schemas/WeiCeiling'
+        maximum_total_fee_atomic:
+          $ref: '#/components/schemas/WeiCeiling'
+        gas_headroom_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        base_fee_headroom_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        slow_fee_multiplier_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        normal_fee_multiplier_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        fast_fee_multiplier_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        change_reason:
+          type: string
+          minLength: 1
+          description: Why; stored with the revision and its audit event.
+
+    FeePolicyChange:
+      type: object
+      additionalProperties: false
+      required:
+        - blockchain_id
+        - revision
+        - previous_revision
+        - gas_headroom_bps
+        - base_fee_headroom_bps
+        - slow_fee_multiplier_bps
+        - normal_fee_multiplier_bps
+        - fast_fee_multiplier_bps
+        - maximum_gas_limit
+        - maximum_fee_per_gas_atomic
+        - maximum_total_fee_atomic
+        - status
+      properties:
+        blockchain_id:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 1
+        previous_revision:
+          type: integer
+          minimum: 0
+          description: 0 when the network had none.
+        gas_headroom_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        base_fee_headroom_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        slow_fee_multiplier_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        normal_fee_multiplier_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        fast_fee_multiplier_bps:
+          $ref: '#/components/schemas/FeeMultiplierBPS'
+        maximum_gas_limit:
+          $ref: '#/components/schemas/MaximumGasLimit'
+        maximum_fee_per_gas_atomic:
+          $ref: '#/components/schemas/WeiCeiling'
+        maximum_total_fee_atomic:
+          $ref: '#/components/schemas/WeiCeiling'
+        status:
+          type: string
+          const: pending_restart
 
     TokenRefusal:
       type: object

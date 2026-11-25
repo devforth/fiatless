@@ -238,8 +238,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				t.Helper()
 				node := evmCompositionNode(t)
 				composedChain, err := provisionEVMChain(t, db, node, map[string]string{
-					"EVM_OUTBOUND_ENABLED":       "true",
-					"EVM_OUTBOUND_POLICIES_JSON": "[" + validEVMOutboundPolicyJSON(evmSepoliaChainID) + "]",
+					"EVM_OUTBOUND_ENABLED": "true",
 				})
 				if err != nil {
 					t.Fatalf("provision composed EVM: %v", err)

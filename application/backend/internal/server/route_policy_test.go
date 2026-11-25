@@ -38,8 +38,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 43 {
-		t.Fatalf("policy count = %d, want 43", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 44 {
+		t.Fatalf("policy count = %d, want 44", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -113,9 +113,12 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 			t.Errorf("%s requires %v, want admin:sweep alone", pattern, scopes)
 		}
 	}
-	// A Bitcoin transaction's inputs and outputs read the same on mainnet, under admin:chains.
-	if pattern := "GET /api/v1/transactions/{id}/bitcoin-flow"; !slices.Contains(router.Patterns, pattern) {
-		t.Errorf("the mainnet router does not mount %s", pattern)
+	// A Bitcoin transaction's inputs and outputs read the same on mainnet, under admin:chains, and an EVM network's fee
+	// limits change only there.
+	for _, pattern := range []string{"GET /api/v1/transactions/{id}/bitcoin-flow", "POST /api/v1/blockchains/{id}/fee-policy"} {
+		if !slices.Contains(router.Patterns, pattern) {
+			t.Errorf("the mainnet router does not mount %s", pattern)
+		}
 	}
 }
 

@@ -16,7 +16,7 @@ func TestATreasuryAnotherSeedDerivesHaltsOnlyItsNetwork(t *testing.T) {
 	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
 	t.Setenv("EVM_SWEEP_ENABLED", "true")
-	t.Setenv("EVM_OUTBOUND_POLICIES_JSON", outboundPolicies(healthyEVMChainID, misconfiguredEVMChainID))
+	stageFeePolicies(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
 	halted, healthy := evmNetworkID(misconfiguredEVMChainID), evmNetworkID(healthyEVMChainID)
 	const another = "0x1111111111111111111111111111111111111111"
 	now := time.Now().UTC()

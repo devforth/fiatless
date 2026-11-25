@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"fiatless/internal/testutil"
 )
@@ -20,6 +21,8 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "start shared postgres:", err)
 		os.Exit(1)
 	}
+	// A start's second attempt at what it left out; its own test lengthens it.
+	composeStartRetryDelay = 20 * time.Millisecond
 	code := m.Run()
 	cleanup()
 	untrust()
