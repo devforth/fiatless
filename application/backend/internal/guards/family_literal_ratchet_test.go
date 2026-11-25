@@ -54,7 +54,7 @@ var (
 		"internal/ops/unrequested_arrival.go":           1,
 		"internal/outbound/claim.go":                    3,
 		"internal/outbound/settlement.go":               2,
-		"internal/repositories/external_api.go":         12,
+		"internal/repositories/external_api.go":         13, // chainFamily: a chain code's public family (Network.family)
 		"internal/routes/blockchains/routes.go":         1,
 		"internal/sqlfrag/sqlfrag.go":                   2, // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
 		"internal/treasurycustody/evaluate.go":          2,
