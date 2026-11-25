@@ -248,7 +248,7 @@ func (n *encodingNode) RPCCallWithCallback(
 	return solanatest.Serve(ctx, method, params, callback, n.GetBlockWithOpts)
 }
 
-// Agave rejects unknown v1 config bits until a release promotes one; solana-go 1.23 then refuses the wire form.
+// Agave rejects unknown v1 config bits until a release promotes one; solana-go then refuses the wire form, as the test asserts.
 func TestAConfigBitTheWireDecoderDoesNotKnowDoesNotStopTheChain(t *testing.T) {
 	payer := solanago.MustPublicKeyFromBase58("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
 	recipient := solanago.MustPublicKeyFromBase58("BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi")
