@@ -1,7 +1,19 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineConfig } from 'vitepress'
-import { apiPages, assertSearchIndex, isGenerated, loadInputs, mergedSpec, siteRoot } from './gen.mjs'
+import {
+  ALERT_PAGES,
+  allFacts,
+  apiPages,
+  assertSearchIndex,
+  copyDownloads,
+  downloadLinks,
+  isGenerated,
+  isOperatorPage,
+  loadInputs,
+  mergedSpec,
+  siteRoot,
+} from './gen.mjs'
 import { factsPlugin, identifierPlugin, knownIdentifiers } from './markdown.mjs'
 import { FAMILIES, buildRails } from './rails.mjs'
 import { markSvg, shikiThemes } from './tokens.mjs'
@@ -10,6 +22,11 @@ const inputs = loadInputs()
 const openapi = mergedSpec(inputs.spec, inputs.catalog)
 const assets = join(siteRoot, '../admin-app/custom/assets')
 const base = '/'
+
+// The landing and the repository; the owner confirms both before publishing. Absolute, as VitePress puts the base
+// before a root path.
+export const SITE_URL = process.env.DOCS_SITE_URL || 'http://127.0.0.1:28808/'
+export const REPO_URL = 'https://github.com/devforth/fiatless'
 
 const guides = [
   {
@@ -49,29 +66,122 @@ const reference = [
   },
 ]
 
+// Every operator page, stubs included, so a lane that writes one never edits this file.
+const operate = [
+  {
+    text: 'Start',
+    items: [
+      { text: 'Overview', link: '/operate/' },
+      { text: 'Requirements and costs', link: '/operate/requirements' },
+      { text: 'Architecture', link: '/operate/architecture/' },
+    ],
+  },
+  {
+    text: 'Connect',
+    items: [
+      { text: 'Database', link: '/operate/connect/database' },
+      { text: 'Secrets', link: '/operate/connect/secrets' },
+      { text: 'TLS and the proxy', link: '/operate/connect/tls-proxy' },
+      { text: 'Monitoring', link: '/operate/connect/monitoring' },
+      { text: 'Nodes', link: '/operate/connect/nodes' },
+      { text: 'EVM nodes', link: '/operate/connect/evm-nodes' },
+      { text: 'Tron', link: '/operate/connect/tron' },
+      { text: 'Bitcoin, Solana and XRPL', link: '/operate/connect/bitcoin-solana-xrpl' },
+      { text: 'Rates', link: '/operate/connect/rates' },
+      { text: 'Optional services', link: '/operate/connect/optional-services' },
+    ],
+  },
+  {
+    text: 'Install',
+    items: [
+      { text: 'Build the images', link: '/operate/install/build-images' },
+      { text: 'Configuration', link: '/operate/install/configuration' },
+      { text: 'Deploy', link: '/operate/install/deploy' },
+      { text: 'Launch checklist', link: '/operate/install/launch-checklist' },
+      { text: 'Testnet', link: '/operate/install/testnet' },
+    ],
+  },
+  {
+    text: 'Run',
+    items: [
+      { text: 'Tokens', link: '/operate/run/tokens' },
+      { text: 'Payouts and sweeps', link: '/operate/run/money-lanes' },
+      { text: 'Confirmation depths', link: '/operate/run/confirmation-depths' },
+      { text: 'Access', link: '/operate/run/access' },
+      { text: 'Backups and recovery', link: '/operate/run/backups-and-recovery' },
+      { text: 'Releases', link: '/operate/run/releases' },
+    ],
+  },
+  {
+    text: 'Respond',
+    items: [
+      {
+        text: 'Alerts',
+        link: '/operate/alerts/',
+        collapsed: true,
+        items: Object.values(ALERT_PAGES).map((page) => ({ text: page.title, link: `/operate/alerts/${page.slug}` })),
+      },
+      { text: 'Halted scanner', link: '/operate/incidents/halted-scanner' },
+      { text: 'Node outages', link: '/operate/incidents/node-outages' },
+      { text: 'Compromise', link: '/operate/incidents/compromise' },
+      { text: 'Troubleshooting', link: '/operate/troubleshooting' },
+    ],
+  },
+  {
+    text: 'Security',
+    items: [
+      { text: 'Security model', link: '/operate/security/' },
+      { text: 'Custody', link: '/operate/security/custody' },
+    ],
+  },
+  {
+    text: 'Reference',
+    items: [
+      { text: 'Settings', link: '/operate/reference/settings' },
+      { text: 'CLI', link: '/operate/reference/cli' },
+      { text: 'Alerts', link: '/operate/reference/alerts' },
+      { text: 'Metrics', link: '/operate/reference/metrics' },
+      { text: 'HTTP API', link: '/operate/reference/http' },
+      { text: 'Database map', link: '/operate/reference/database' },
+    ],
+  },
+]
+
 export default defineConfig({
   base,
   title: 'Fiatless Docs',
   description: 'Take crypto payments and send payouts from your own Fiatless install.',
   cleanUrls: true,
+  // Exactly the downloads, which are no pages; any other dead link still fails the build.
+  ignoreDeadLinks: downloadLinks,
   appearance: 'force-auto',
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
   markdown: {
     theme: shikiThemes(),
     container: { warningLabel: 'Warning', dangerLabel: 'Danger' },
     config(md) {
-      md.use(factsPlugin, inputs.facts)
-      md.use(identifierPlugin, { ...knownIdentifiers(inputs), skip: isGenerated })
+      md.use(factsPlugin, allFacts(inputs))
+      md.use(identifierPlugin, { ...knownIdentifiers(inputs), skip: (path) => isGenerated(path) || isOperatorPage(path) })
+      // Inline code shows its text as written: Vue would read a {{tx_id}} there as an expression and print nothing.
+      const inline = md.renderer.rules.code_inline
+      md.renderer.rules.code_inline = (tokens, idx, ...rest) => {
+        tokens[idx].attrSet('v-pre', '')
+        return inline(tokens, idx, ...rest)
+      }
     },
   },
   themeConfig: {
     mark: markSvg(readFileSync(join(assets, 'logo-mark.svg'), 'utf8')),
     rails: buildRails(inputs),
     nav: [
-      { text: 'Guides', link: '/', activeMatch: '^/(?!api/)' },
+      { text: 'Guides', link: '/', activeMatch: '^/(?!api/|operate/)' },
+      { text: 'Operators', link: '/operate/', activeMatch: '^/operate/' },
       { text: 'API reference', link: '/api/', activeMatch: '^/api/' },
+      // A full page load: the landing is no page of this site.
+      { text: 'Home', link: SITE_URL, target: '_self', noIcon: true },
+      { text: 'GitHub', link: REPO_URL },
     ],
-    sidebar: { '/api/': reference, '/': guides },
+    sidebar: { '/api/': reference, '/operate/': operate, '/': guides },
     outline: { level: [2, 3], label: 'On this page' },
     docFooter: { prev: false, next: false },
     notFound: {
@@ -103,6 +213,7 @@ export default defineConfig({
   },
   async buildEnd({ outDir }) {
     writeFileSync(join(outDir, 'openapi.yaml'), openapi)
+    copyDownloads(outDir)
     await assertSearchIndex(outDir)
   },
 })

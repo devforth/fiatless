@@ -1,15 +1,28 @@
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
 import { parse } from 'yaml'
 import { CANVAS, CANVAS_LIGHT } from '../../admin-app/theme.ts'
-import { assertSearchIndex, isGenerated, loadInputs, mergedSpec, render, siteRoot } from './gen.mjs'
+import {
+  INPUTS,
+  allFacts,
+  assertSearchIndex,
+  copyDownloads,
+  downloadLinks,
+  isGenerated,
+  isOperatorPage,
+  loadInputs,
+  mergedSpec,
+  render,
+  siteRoot,
+} from './gen.mjs'
 import { factsPlugin, identifierPlugin, knownIdentifiers } from './markdown.mjs'
 import { buildRails, eventBody, railFor } from './rails.mjs'
+import { copyCode } from './theme/copy.js'
 import { markSvg, palette, shikiThemes, tokensCss } from './tokens.mjs'
 
 const fixtures = fileURLToPath(new URL('fixtures/', import.meta.url))
@@ -41,10 +54,12 @@ test('the fixture spec and catalog render the expected Markdown', () => {
   for (const path of pages) assert.equal(files[path], readFileSync(join(expected, path), 'utf8'), path)
 })
 
-test('admin operations never reach a page, and each event example is its catalog example', () => {
+test('admin operations never reach a merchant page, and each event example is its catalog example', () => {
   const { catalog } = inputs()
   const files = render(inputs())
-  assert.ok(!Object.values(files).some((text) => text.includes('getMetrics') || text.includes('admin:')))
+  const merchant = Object.entries(files).filter(([path]) => !isOperatorPage(path))
+  assert.ok(!merchant.some(([, text]) => text.includes('getMetrics') || text.includes('admin:')))
+  assert.match(files['operate/reference/http.md'], /scope `admin:metrics`/)
   for (const [type, item] of Object.entries(catalog.webhooks)) {
     const media = item.post.requestBody.content['application/json']
     const example = media.example ?? Object.values(media.examples)[0].value
@@ -91,13 +106,95 @@ test('a component the two files define differently fails the merge', () => {
   assert.throws(() => mergedSpec(spec, catalog), /components\.schemas\.CursorPage differs between fiatless-v1\.yaml and the event catalog/)
 })
 
-test('a missing spec, catalog or facts.json fails the build instead of borrowing a fixture', () => {
+test('a missing input fails the build instead of borrowing a fixture', () => {
   const dir = tempDir()
-  for (const name of ['fiatless-v1.yaml', 'fiatless-v1-webhooks.yaml', 'facts.json']) {
+  for (const name of Object.values(INPUTS).map((path) => basename(path))) {
     assert.throws(() => loadInputs(dir), { code: 'ENOENT', path: join(dir, name) })
     copyFileSync(join(fixtures, name), join(dir, name))
   }
   assert.deepEqual(loadInputs(dir), inputs())
+})
+
+test('operator facts join the merchant facts, and a name in both files fails', async () => {
+  const merged = allFacts(inputs())
+  assert.equal(merged.fail_payout_overdue_h, 1)
+  assert.equal(merged.webhook_timeout_s, data.facts.webhook_timeout_s)
+  const both = inputs()
+  both.operator.facts.webhook_timeout_s = 9
+  assert.throws(() => allFacts(both), /^Error: facts\.json and operator\.json both define webhook_timeout_s$/)
+})
+
+test('every alert group needs its page, and a summary shows its labels by name', () => {
+  const page = render(inputs())['operate/reference/alerts.md']
+  assert.match(page, /\[FiatlessTargetDown\]\(\/operate\/alerts\/readiness#fiatlesstargetdown\)/)
+  assert.match(page, /the replica `<instance>`\./)
+  assert.match(page, /`<value>` is always one/)
+  assert.doesNotMatch(page, /outbox_backlog/)
+  const stray = inputs()
+  stray.alertRules.groups.push({ name: 'fiatless-new', rules: [] })
+  assert.throws(() => render(stray), /^Error: alert group fiatless-new has no page in ALERT_PAGES$/)
+  const templated = inputs()
+  templated.alertRules.groups[0].rules[0].annotations.summary = 'Value {{ humanize $value }}.'
+  assert.throws(() => render(templated), /alert FiatlessTargetDown: its summary holds a template the page cannot show/)
+})
+
+test('the downloads are the repository files, each at its link', () => {
+  const outDir = tempDir()
+  copyDownloads(outDir)
+  const served = readdirSync(join(outDir, 'operate/downloads')).sort()
+  assert.deepEqual(served, downloadLinks.map((link) => basename(link)).sort())
+  assert.equal(
+    readFileSync(join(outDir, 'operate/downloads/production.env.reference'), 'utf8'),
+    readFileSync(join(siteRoot, '../../..', INPUTS.envReference), 'utf8'),
+  )
+})
+
+test('a copy the browser refuses says Copy failed for longer, and a repeat is announced again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const button = () => {
+    const classes = new Set(['copy'])
+    const code = { querySelectorAll: () => [], innerHTML: '$ fiatless help\n\n', get textContent() { return this.innerHTML } }
+    return {
+      dataset: { copied: 'Copied' },
+      classList: { add: (...n) => n.forEach((c) => classes.add(c)), remove: (...n) => n.forEach((c) => classes.delete(c)), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) },
+      classes,
+      parentElement: { className: 'language-sh vp-adaptive-theme' },
+      nextElementSibling: { nextElementSibling: { cloneNode: () => code } },
+    }
+  }
+  const status = { textContent: '' }
+  const written = []
+  const allowed = { writeText: async (text) => written.push(text) }
+  const refused = { writeText: async () => Promise.reject(new Error('NotAllowedError')) }
+
+  const ok = button()
+  assert.equal(await copyCode(ok, status, allowed), true)
+  assert.deepEqual(written, ['fiatless help'])
+  assert.deepEqual([ok.dataset.copied, [...ok.classes].sort(), status.textContent], ['Copied', ['copied', 'copy'], 'Copied'])
+  t.mock.timers.tick(2000)
+  assert.deepEqual([[...ok.classes], status.textContent], [['copy'], ''])
+
+  const no = button()
+  assert.equal(await copyCode(no, status, refused), false)
+  assert.deepEqual([no.dataset.copied, [...no.classes].sort(), status.textContent], ['Copy failed', ['copied', 'copy', 'failed'], 'Copy failed'])
+  // No clipboard at all, as on a plain http origin.
+  assert.equal(await copyCode(no, status, undefined), false)
+  assert.equal(status.textContent, 'Copy failed ')
+  t.mock.timers.tick(7999)
+  assert.ok(no.classes.has('failed'))
+  t.mock.timers.tick(1)
+  assert.deepEqual([[...no.classes], status.textContent], [['copy'], ''])
+  await copyCode(no, status, allowed)
+  assert.deepEqual([no.dataset.copied, no.classes.has('failed')], ['Copied', false])
+})
+
+test('spec prose may hold {{ }} only inside backticks', () => {
+  const quoted = inputs()
+  quoted.operatorSpec.paths['/coins'].get.description = 'One without `{{tx_id}}` gets it appended.'
+  assert.match(render(quoted)['operate/reference/http.md'], /One without `\{\{tx_id\}\}` gets it appended\./)
+  const bare = inputs()
+  bare.operatorSpec.paths['/coins'].get.description = 'One without {{tx_id}} gets it appended.'
+  assert.throws(() => render(bare), /spec prose holds \{\{ outside backticks, which the page would drop: One without \{\{tx_id\}\}/)
 })
 
 test('an error code without a description fails the build', () => {
@@ -281,18 +378,22 @@ test('the mark is the console file in currentColor, and a second fill fails', ()
   assert.throws(() => markSvg(raw.replace('<g fill="#6BA6FF">', '<g fill="#6BA6FF"><rect fill="#FFFFFF"/>')), /expected one hex fill to swap for currentColor, found 2/)
 })
 
-test('the search index check passes on both sections and names a missing one', async () => {
+test('the search index check passes on every section and names a missing one', async () => {
   const outDir = tempDir()
   const index = (ids) => {
     mkdirSync(join(outDir, 'assets/chunks'), { recursive: true })
     const json = JSON.stringify({ documentIds: Object.fromEntries(ids.map((id, i) => [i, id])) })
     writeFileSync(join(outDir, 'assets/chunks/@localSearchIndexroot.test.js'), `var e=\`${json}\`;export{e as default};`)
   }
-  index(['/api/wallets#createwallet', '/webhooks/events/withdrawal#withdrawal.failed'])
+  index(['/api/wallets#createwallet', '/webhooks/events/withdrawal#withdrawal.failed', '/operate/reference/cli#bind-treasury'])
   await assertSearchIndex(outDir)
-  await assert.rejects(assertSearchIndex(tempDir()), /the search index has no section \/api\/wallets#createwallet, \/webhooks\/events\/withdrawal#withdrawal\.failed/)
+  await assert.rejects(
+    assertSearchIndex(tempDir()),
+    /the search index has no section \/api\/wallets#createwallet, \/webhooks\/events\/withdrawal#withdrawal\.failed, \/operate\/reference\/cli#bind-treasury/,
+  )
   const second = tempDir()
   mkdirSync(join(second, 'assets/chunks'), { recursive: true })
-  writeFileSync(join(second, 'assets/chunks/@localSearchIndexroot.a.js'), `export default ${JSON.stringify(JSON.stringify({ documentIds: { 0: '/api/wallets#createwallet' } }))}`)
-  await assert.rejects(assertSearchIndex(second), /the search index has no section \/webhooks\/events\/withdrawal#withdrawal\.failed$/)
+  const ids = { 0: '/api/wallets#createwallet', 1: '/webhooks/events/withdrawal#withdrawal.failed' }
+  writeFileSync(join(second, 'assets/chunks/@localSearchIndexroot.a.js'), `export default ${JSON.stringify(JSON.stringify({ documentIds: ids }))}`)
+  await assert.rejects(assertSearchIndex(second), /the search index has no section \/operate\/reference\/cli#bind-treasury$/)
 })

@@ -2,6 +2,7 @@ import { defineComponent, h } from 'vue'
 import { useData } from 'vitepress'
 import DefaultTheme from 'vitepress/theme-without-fonts'
 import StatusRail from './StatusRail.vue'
+import { useCopyReport } from './copy.js'
 import '../../.generated/tokens.css'
 import './style.css'
 
@@ -19,5 +20,6 @@ export default {
   Layout,
   enhanceApp({ app }) {
     app.component('StatusRail', StatusRail)
+    useCopyReport()
   },
 }

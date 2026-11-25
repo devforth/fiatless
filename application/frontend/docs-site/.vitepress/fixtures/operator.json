@@ -1,0 +1,34 @@
+{
+  "cli": {
+    "synopsis": "fiatless <command> [flags]",
+    "groups": [
+      {
+        "text": "Operator actions (each records an audit row):",
+        "commands": [
+          {
+            "name": "clear-halt",
+            "description": "Return a halted scanner to service.",
+            "flags": [
+              { "flag": "-checkpoint <uuid>", "meaning": "the halted row" },
+              { "flag": "-as <outcome>", "meaning": "resolved | cancelled" }
+            ]
+          },
+          { "name": "history", "description": "Show each network's history.", "flags": [] }
+        ]
+      },
+      {
+        "text": "Recovery after a restore. A restore forgets what came after its point.",
+        "commands": [
+          { "name": "bind-treasury", "description": "Bind a treasury.", "flags": [{ "flag": "-deposit -withdraw", "meaning": "both switches" }] }
+        ]
+      },
+      { "text": "With no command, fiatless runs the server.", "commands": [] }
+    ]
+  },
+  "settings": [
+    { "name": "BSC_RPS", "default": "10" },
+    { "name": "HIDDEN_KNOB", "default": "" },
+    { "name": "MODE", "default": "testnet" }
+  ],
+  "facts": { "fail_payout_overdue_h": 1 }
+}

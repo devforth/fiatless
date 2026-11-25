@@ -300,6 +300,17 @@
   box-shadow: inset 2px 0 0 var(--vp-c-brand-1);
 }
 
+/* A refused copy keeps the copy icon and says so in the failure colour (theme/copy.js). */
+.vp-doc [class*='language-'] > button.copy.copied.failed,
+.vp-doc [class*='language-'] > button.copy.copied.failed:hover {
+  background-image: var(--vp-icon-copy);
+}
+
+.vp-doc [class*='language-'] > button.copy.copied.failed::before,
+.vp-doc [class*='language-'] > button.copy.copied.failed:hover::before {
+  color: var(--vp-c-danger-1);
+}
+
 @media (hover: none) {
   .vp-doc [class*='language-'] > button.copy {
     opacity: 1;

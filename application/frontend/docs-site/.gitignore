@@ -6,4 +6,8 @@ node_modules/
 /.generated/
 /api/
 /webhooks/events/
+/operate/reference/alerts.md
+/operate/reference/cli.md
+/operate/reference/http.md
+/operate/reference/settings.md
 __pycache__/

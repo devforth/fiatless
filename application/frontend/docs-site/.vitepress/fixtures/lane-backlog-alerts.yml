@@ -1,0 +1,24 @@
+groups:
+  - name: fiatless-scrape
+    rules:
+      - alert: FiatlessTargetDown
+        expr: up == 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Prometheus cannot scrape the replica {{ $labels.instance }}."
+      - alert: Watchdog
+        expr: vector(1)
+        labels: { severity: watchdog }
+        annotations:
+          summary: "The pipeline is alive; {{$value}} is always one."
+  - name: fiatless-webhooks
+    rules:
+      - record: fiatless:outbox_backlog
+        expr: sum(fiatless_outbox_events_unpublished)
+      - alert: OutboxNotDraining
+        expr: fiatless:outbox_backlog > 0
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "The outbox is not draining | integrators wait."

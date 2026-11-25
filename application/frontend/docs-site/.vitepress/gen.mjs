@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { STATUS_CODES } from 'node:http'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parse, stringify } from 'yaml'
 import { FAMILIES, eventBody } from './rails.mjs'
@@ -11,21 +11,57 @@ import { tokensCss } from './tokens.mjs'
 export const anchorOf = (operationId) => operationId.toLowerCase()
 
 export const siteRoot = fileURLToPath(new URL('..', import.meta.url))
-const apiDir = join(siteRoot, '../../backend/api')
+const repoRoot = join(siteRoot, '../../..')
 const METHODS = ['get', 'put', 'post', 'patch', 'delete']
 
 // Written by generate(), never by hand; the prose identifier rule skips them.
-const GENERATED = ['api/', 'webhooks/events/', '.generated/']
+const OPERATOR_REFERENCE = ['http', 'cli', 'alerts', 'settings'].map((name) => `operate/reference/${name}.md`)
+const GENERATED = ['api/', 'webhooks/events/', '.generated/', ...OPERATOR_REFERENCE]
 export const isGenerated = (path) => GENERATED.some((dir) => path.startsWith(dir))
 
+// Operator pages answer to the Go docs checks, which read them against the code, not to the merchant contract.
+export const isOperatorPage = (path) => path.startsWith('operate/')
+
+// Each input's place in the repo; a fixture folder holds them side by side under their file names.
+export const INPUTS = {
+  spec: 'application/backend/api/fiatless-v1.yaml',
+  catalog: 'application/backend/api/fiatless-v1-webhooks.yaml',
+  facts: 'application/backend/api/facts.json',
+  operatorSpec: 'application/backend/api/fiatless-operator.yaml',
+  operator: 'application/backend/api/operator.json',
+  alertRules: 'docs/runbooks/lane-backlog-alerts.yml',
+  envReference: 'application/deploy/production/production.env.reference',
+}
+
+// Served as they are under /operate/downloads/; buildEnd copies them, after the dead-link check has run.
+const DOWNLOADS = {
+  'alert-rules.yml': INPUTS.alertRules,
+  'production.env.reference': INPUTS.envReference,
+  'compose.yml': 'application/deploy/production/compose.yml',
+  'bootstrap-db-roles.sh': 'application/deploy/bootstrap-db-roles.sh',
+}
+export const downloadLinks = Object.keys(DOWNLOADS).map((name) => `/operate/downloads/${name}`)
+
 // A missing file fails the build: the site is made from the code's contracts or not at all.
-export function loadInputs(dir = apiDir) {
-  const read = (name) => readFileSync(join(dir, name), 'utf8')
-  return {
-    spec: parse(read('fiatless-v1.yaml')),
-    catalog: parse(read('fiatless-v1-webhooks.yaml')),
-    facts: JSON.parse(read('facts.json')),
+export function loadInputs(dir) {
+  const inputs = {}
+  for (const [name, path] of Object.entries(INPUTS)) {
+    const text = readFileSync(dir ? join(dir, basename(path)) : join(repoRoot, path), 'utf8')
+    inputs[name] = path.endsWith('.json') ? JSON.parse(text) : /\.ya?ml$/.test(path) ? parse(text) : text
   }
+  return inputs
+}
+
+// operator.json's numbers join facts.json's; a name in both would have two answers.
+export function allFacts({ facts, operator }) {
+  const both = Object.keys(operator.facts).filter((key) => Object.hasOwn(facts, key))
+  if (both.length) throw new Error(`facts.json and operator.json both define ${both.join(', ')}`)
+  return { ...facts, ...operator.facts }
+}
+
+export function copyDownloads(outDir) {
+  mkdirSync(join(outDir, 'operate/downloads'), { recursive: true })
+  for (const [name, path] of Object.entries(DOWNLOADS)) copyFileSync(join(repoRoot, path), join(outDir, 'operate/downloads', name))
 }
 
 // Schemas.
@@ -80,8 +116,13 @@ function objectOf(doc, schema) {
 // Markdown. Spec prose lands in a Vue template, where a bare `<` opens a tag.
 
 const code = (value) => `\`${typeof value === 'string' ? value : JSON.stringify(value)}\``
-const prose = (text) =>
-  String(text).split(/(`[^`]*`)/).map((part, i) => (i % 2 ? part : part.replaceAll('<', '&lt;'))).join('')
+// Inline code keeps a {{ }} as written (config.mjs); outside it, Vue would print nothing.
+function prose(text) {
+  const parts = String(text).split(/(`[^`]*`)/)
+  const bare = parts.find((part, i) => !(i % 2) && part.includes('{{'))
+  if (bare) throw new Error(`spec prose holds {{ outside backticks, which the page would drop: ${bare.trim().slice(0, 80)}`)
+  return parts.map((part, i) => (i % 2 ? part : part.replaceAll('<', '&lt;'))).join('')
+}
 const cell = (text) => prose(text).replace(/\s+/g, ' ').replaceAll('|', '\\|').trim()
 const firstParagraph = (text) => text?.trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ')
 const sentence = (text) => (text && !/[.!?]$/.test(text) ? `${text}.` : text)
@@ -159,12 +200,12 @@ function sample(doc, schema, key = '') {
 
 const isAdmin = (op) => (op['x-required-scopes'] ?? []).some((scope) => scope.startsWith('admin:'))
 
-export function apiPages(spec) {
+export function apiPages(spec, keep = (op) => !isAdmin(op)) {
   const byTag = new Map((spec.tags ?? []).map((t) => [t.name, []]))
   for (const [path, item] of Object.entries(spec.paths ?? {})) {
     for (const method of METHODS) {
       const op = item[method]
-      if (!op || isAdmin(op)) continue
+      if (!op || !keep(op)) continue
       const tag = op.tags?.[0]
       if (!tag) throw new Error(`${op.operationId} has no tag, so no API page would show it`)
       if (!byTag.has(tag)) byTag.set(tag, [])
@@ -183,13 +224,15 @@ function success(doc, op) {
   }
 }
 
+const apiLink = (page, op) => `/api/${page.slug}#${anchorOf(op.operationId)}`
+
 // A schema that a GET on `/{id}` returns is documented there and linked from everywhere else.
-function resources(doc, pages) {
+function resources(doc, pages, link = apiLink) {
   const out = {}
   for (const page of pages) {
     for (const op of page.ops) {
       const name = op.method === 'get' && op.path.endsWith('}') && success(doc, op)?.media.schema.$ref?.split('/').pop()
-      if (name) out[name] = `/api/${page.slug}#${anchorOf(op.operationId)}`
+      if (name) out[name] = link(page, op)
     }
   }
   return out
@@ -209,13 +252,18 @@ function curl(doc, op, params, ctx) {
   return fence('sh', schema ? `${text}\n${JSON.stringify(sample(doc, schema), null, 2)}\nJSON` : text)
 }
 
-function operation(doc, op, ctx) {
+function operation(doc, op, ctx, level = 2) {
   const params = op.parameters.map((p) => deref(doc, p)).filter((p) => p.name !== 'X-Request-ID')
   const scopes = op['x-required-scopes'] ?? []
   const out = [
-    `## ${(op.summary ?? op.operationId).replace(/\.$/, '')} {#${anchorOf(op.operationId)}}`,
+    `${'#'.repeat(level)} ${(op.summary ?? op.operationId).replace(/\.$/, '')} {#${anchorOf(op.operationId)}}`,
     '',
-    [code(op.operationId), code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`), ...(scopes.length ? [`scope ${scopes.map(code).join(', ')}`] : [])].join(' · '),
+    [
+      code(op.operationId),
+      code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`),
+      ...(scopes.length ? [`scope ${scopes.map(code).join(', ')}`] : []),
+      ...(op['x-testnet-only'] ? ['testnet only'] : []),
+    ].join(' · '),
     '',
   ]
   if (op.description) out.push(prose(op.description.trim()), '')
@@ -273,6 +321,133 @@ function errorsTable(spec) {
   const missing = codes.enum.filter((c, i) => typeof meaning(c, i) !== 'string' || !meaning(c, i).trim())
   if (missing.length) throw new Error(`ErrorCode has no x-enum-descriptions for ${missing.join(', ')}`)
   return `${table(codes.enum.map((c, i) => [code(c), meaning(c, i)]), ['Code', 'Meaning'])}\n`
+}
+
+// Operator reference.
+
+// Kept by hand: the Respond page that says what to do about each rule group's alerts.
+export const ALERT_PAGES = {
+  'fiatless-scrape': { slug: 'readiness', title: 'Readiness' },
+  'fiatless-scanner': { slug: 'scanners', title: 'Scanners' },
+  'fiatless-lanes': { slug: 'lanes', title: 'Lanes' },
+  'fiatless-history': { slug: 'history', title: 'History' },
+  'fiatless-recovery': { slug: 'recovery', title: 'Recovery' },
+  'fiatless-outbound': { slug: 'payouts', title: 'Payouts' },
+  'fiatless-consolidation': { slug: 'sweeps', title: 'Sweeps' },
+  'fiatless-deposit-reconciliation': { slug: 'deposits', title: 'Deposits' },
+  'fiatless-kept-totals': { slug: 'ledger', title: 'Ledger totals' },
+  'fiatless-webhooks': { slug: 'webhooks', title: 'Webhooks' },
+}
+
+// Every operator call on one page, a section per tag.
+function httpPage(spec) {
+  const pages = apiPages(spec, () => true)
+  const ctx = { base: spec.servers?.[0]?.url ?? '', resources: resources(spec, pages, (_, op) => `#${anchorOf(op.operationId)}`) }
+  const rows = pages.flatMap((page) =>
+    page.ops.map((op) => [
+      `[${code(op.operationId)}](#${anchorOf(op.operationId)})`,
+      code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`),
+      (op['x-required-scopes'] ?? []).map(code).join(', '),
+    ]),
+  )
+  const out = [frontmatter('HTTP API'), '# HTTP API', '', prose(sentence(spec.info?.summary ?? '')), '', table(rows, ['Operation', 'Request', 'Scope']), '']
+  for (const page of pages) {
+    const about = (spec.tags ?? []).find((t) => t.name === page.tag)?.description
+    out.push(`## ${page.tag}`, '', ...(about ? [prose(sentence(about.trim())), ''] : []), ...page.ops.map((op) => operation(spec, op, ctx, 3)))
+  }
+  return out.join('\n')
+}
+
+// A group's first sentence titles it; a group without commands is a note on the whole CLI.
+function cliPage(cli) {
+  const out = [frontmatter('CLI'), '# CLI', '', code(cli.synopsis), '']
+  for (const note of cli.groups.filter((g) => !g.commands.length)) out.push(prose(note.text), '')
+  for (const group of cli.groups.filter((g) => g.commands.length)) {
+    const [title, ...rest] = group.text.split(/(?<=[.:])\s+/)
+    out.push(`## ${prose(title.replace(/[.:]$/, ''))}`, '', ...(rest.length ? [prose(rest.join(' ')), ''] : []))
+    for (const command of group.commands) {
+      out.push(`### ${command.name} {#${anchorOf(command.name)}}`, '', prose(command.description), '')
+      if (command.flags.length) out.push(table(command.flags.map((f) => [code(f.flag), f.meaning]), ['Flag', 'Meaning']), '')
+    }
+  }
+  return out.join('\n')
+}
+
+// Prometheus fills {{ $labels.x }} when it fires; on the page it is the label's name.
+function alertSummary(rule) {
+  const text = (rule.annotations?.summary ?? '').replace(/\{\{\s*\$(?:labels\.)?(\w+)\s*\}\}/g, (_, name) => code(`<${name}>`))
+  if (text.includes('{{')) throw new Error(`alert ${rule.alert}: its summary holds a template the page cannot show`)
+  return text
+}
+
+function alertsPage(rules) {
+  const out = [
+    frontmatter('Alerts'),
+    '# Alerts',
+    '',
+    'Every rule in [alert-rules.yml](/operate/downloads/alert-rules.yml), linked to the section that says what to do.',
+    '',
+  ]
+  for (const group of rules.groups ?? []) {
+    const page = ALERT_PAGES[group.name]
+    if (!page) throw new Error(`alert group ${group.name} has no page in ALERT_PAGES`)
+    const rows = group.rules
+      .filter((rule) => rule.alert)
+      .map((rule) => [
+        `[${rule.alert}](/operate/alerts/${page.slug}#${anchorOf(rule.alert)})`,
+        code(rule.labels?.severity ?? ''),
+        rule.for ? code(rule.for) : '',
+        alertSummary(rule),
+      ])
+    out.push(`## ${page.title}`, '', table(rows, ['Alert', 'Severity', 'For', 'Summary']), '')
+  }
+  return out.join('\n')
+}
+
+// The template's lettered sections and what each assigns; a bare value ends at " #", as compose reads it.
+function envSections(text) {
+  const sections = []
+  const lines = text.split('\n')
+  lines.forEach((line, i) => {
+    const head = /^# [A-Z]\. (.+?)(?: — .*)?$/.exec(line)
+    if (head && /^# -{10,}$/.test(lines[i - 1] ?? '')) sections.push({ title: head[1], assignments: [] })
+    const set = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line)
+    if (set && sections.length) sections.at(-1).assignments.push({ name: set[1], value: /^['"]/.test(set[2]) ? set[2] : set[2].replace(/\s+#.*$/, '') })
+  })
+  if (!sections.length) throw new Error('production.env.reference has no lettered sections')
+  return sections
+}
+
+function settingsPage({ operator, envReference }) {
+  const defaults = new Map(operator.settings.map((s) => [s.name, s.default]))
+  const anchored = new Set()
+  // A raw anchor, since cell() escapes markup; a name in two sections anchors at its first.
+  const name = (setting) => {
+    const id = anchorOf(setting)
+    const anchor = anchored.has(id) ? '' : `<span id="${id}"></span>`
+    anchored.add(id)
+    return `${anchor}${cell(code(setting))}`
+  }
+  const value = (text) => (text ? cell(code(text)) : '')
+  const rows = (head, list) =>
+    [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...list.map((cells) => `| ${cells.join(' | ')} |`)].join('\n')
+  const out = [
+    frontmatter('Settings'),
+    '# Settings',
+    '',
+    'Every setting in [production.env.reference](/operate/downloads/production.env.reference), by section, with the value the api takes when a setting is unset. The template says what each one does.',
+    '',
+  ]
+  for (const section of envSections(envReference)) {
+    const list = section.assignments.map((a) => [name(a.name), defaults.has(a.name) ? value(defaults.get(a.name)) : '', value(a.value)])
+    out.push(`## ${section.title}`, '', rows(['Setting', 'Api default', 'In the template'], list), '')
+  }
+  const others = operator.settings.filter((s) => !anchored.has(anchorOf(s.name)))
+  if (others.length) {
+    out.push('## Other api settings', '', 'The api reads these too; the template does not set them.', '')
+    out.push(rows(['Setting', 'Api default'], others.map((s) => [name(s.name), value(s.default)])), '')
+  }
+  return out.join('\n')
 }
 
 // Event catalog.
@@ -362,7 +537,10 @@ export function mergedSpec(spec, catalog) {
 }
 
 // Local search reads each page from disk; these sections prove the generated pages were indexed.
-export async function assertSearchIndex(outDir, anchors = ['/api/wallets#createwallet', '/webhooks/events/withdrawal#withdrawal.failed']) {
+export async function assertSearchIndex(
+  outDir,
+  anchors = ['/api/wallets#createwallet', '/webhooks/events/withdrawal#withdrawal.failed', '/operate/reference/cli#bind-treasury'],
+) {
   const dir = join(outDir, 'assets/chunks')
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('@localSearchIndexroot')) : []
   const ids = new Set()
@@ -389,6 +567,10 @@ export function render(inputs) {
   }
   for (const e of events) files[`.generated/events/${e.type}.json`] = `${JSON.stringify(e.example, null, 2)}\n`
   files['.generated/errors.md'] = errorsTable(spec)
+  files['operate/reference/http.md'] = httpPage(inputs.operatorSpec)
+  files['operate/reference/cli.md'] = cliPage(inputs.operator.cli)
+  files['operate/reference/alerts.md'] = alertsPage(inputs.alertRules)
+  files['operate/reference/settings.md'] = settingsPage(inputs)
   return files
 }
 

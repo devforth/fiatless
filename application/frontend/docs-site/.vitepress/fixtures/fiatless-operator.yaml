@@ -1,0 +1,62 @@
+openapi: 3.1.0
+info:
+  title: Operator fixture
+  version: 1.0.0
+  summary: The calls behind the operator console
+servers:
+  - url: /api/v1
+tags:
+  - name: Withdrawals
+    description: Payouts only a person can end.
+  - name: Operations
+paths:
+  /admin/withdrawals/{id}/fail:
+    post:
+      operationId: failPayout
+      tags: [Withdrawals]
+      summary: Fail a payout.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, description: Why it can never be paid }
+      responses:
+        '200':
+          description: The payout failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FailedPayout' }
+  /coins:
+    get:
+      operationId: listCoins
+      tags: [Withdrawals]
+      summary: List coins
+      x-required-scopes: [ledger:read]
+      x-testnet-only: true
+      responses:
+        '200': { description: The coins. }
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: [Operations]
+      summary: Get metrics
+      x-required-scopes: [admin:metrics]
+      responses:
+        '200': { description: The Prometheus text. }
+components:
+  schemas:
+    FailedPayout:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [failed] }
