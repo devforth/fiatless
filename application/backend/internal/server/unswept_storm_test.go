@@ -121,6 +121,8 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 		       ?, ?, 0.000001, '1', 'balance_delta', now() - interval '1 hour'
 		  FROM generate_series(1, 20000) AS i`, seed, n.blockchainID, seed, n.assetID, wallet.walletID, wallet.address)
 	t.Logf("the 20,000 credits were written in %s", time.Since(written))
+	// Runs before the database's own invariant checks, which read the whole history: on these statistics, minutes.
+	t.Cleanup(func() { mustSeed(t, db, `ANALYZE`) })
 	if took := time.Since(written); took > time.Minute {
 		t.Fatalf("writing 20,000 credits took %s: keeping the gauge's list reads more than each credit's own rows", took)
 	}
