@@ -369,6 +369,7 @@ func listsInsideTheirWaits(
 		{"Home's latest networks", "api/overview.ts", "LATEST_NETWORKS_SQL", []any{false}, -1},
 		{"Home's latest payments", "api/overview.ts", "LATEST_PAYMENTS_SQL", []any{networks}, 6},
 		{"Home's latest payouts", "api/overview.ts", "LATEST_PAYOUTS_SQL", []any{networks}, -1},
+		{"Home's latest treasury", "api/overview.ts", "LATEST_TREASURY_SQL", []any{networks}, -1},
 		{"the deposit toasts' arrivals", "api/receive.ts", "RECEIVE_ARRIVALS_SQL", nil, -1},
 		{"payout symbols", "resources/withdrawals.ts", "SYMBOL_SQL", []any{"{" + f.assetID.String() + "}"}, 1},
 	} {

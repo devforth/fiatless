@@ -178,7 +178,8 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 
 	t.Run("a run that took a full transaction leaves the rest owed", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 50_000)
+		// Larger than the aged coins, so a full run always takes it and an aged coin is the one left owed.
+		_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 60_000)
 		f.agedCoins(t, address, 200, 50_000, 3*time.Hour, 3*time.Hour)
 		f.sweepCycles(t, f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 2}), 1)
 		if got := f.scalar(t, `SELECT input_count::text FROM bitcoin_sweep_intents WHERE blockchain_id = ?`,

@@ -8,7 +8,6 @@ import (
 // Home's Latest with Include treasury: as the console's role reads it, the treasury's own movements in and out, and
 // never a payout's debit, a sweep's credit or the coins a sweep was given.
 func TestHomeLatestListsOnlyTheTreasurysOwnMovements(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleLatestTreasury00000000001", "TConsoleLatestDeposit000000000001")
 	networks := "{" + f.blockchainID.String() + "}"
 	read := func() []string {
