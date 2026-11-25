@@ -513,9 +513,9 @@ Before you take traffic, all of these must hold:
   first start that composed nothing also answers `ready`, saying `no chain
   is enabled` there: that is not acceptance. Nor is a network it names as
   `halted by a treasury binding this seed does not derive` (section 4).
-- `GET /api/v1/networks` lists Tron, Ethereum and Binance Smart Chain, each
-  `MAINNET` and each with the `required_confirmation_count` section 3
-  approved.
+- `GET /api/v1/networks` lists TRON, Ethereum and BNB Smart Chain (codes
+  `tron`, `ethereum` and `bsc`), each with `testnet` false and with the
+  `confirmations.required` section 3 approved.
 - `GET /api/v1/assets` lists the five tokens with deposits and withdrawals
   on.
 - The console's Ethereum and BSC pages offer neither **Count…** nor **Start
