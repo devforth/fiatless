@@ -973,10 +973,6 @@
       "default": "false"
     },
     {
-      "name": "EVM_OUTBOUND_POLICIES_JSON",
-      "default": ""
-    },
-    {
       "name": "EVM_SWEEP_ENABLED",
       "default": "true"
     },
