@@ -126,8 +126,8 @@ func startTronReplicas(t *testing.T, replicas int, hang bool) *tronReplicas {
 	r := &tronReplicas{
 		db: openRuntimeDatabase(t, ownerDB), node: newHungTronNode(t), network: blockchainID,
 		live: "canonical-tron-live-" + blockchainID.String(),
-		ageSeries: fmt.Sprintf(`fiatless_chain_sync_checkpoint_age_seconds{network_id="%s",stream="%s"}`,
-			blockchainID, tron.Stream),
+		ageSeries: fmt.Sprintf(`fiatless_chain_sync_checkpoint_age_seconds{network="tron-%s",network_id="%s",stream="%s"}`,
+			chainID, blockchainID, tron.Stream),
 	}
 	network := tronruntime.Network{BlockchainID: blockchainID, Reference: tronruntime.NileReference}
 	var live []tasks.Task

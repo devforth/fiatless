@@ -302,8 +302,8 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 
 	for _, want := range []string{
 		"fiatless_chain_sync_checkpoints_halted 1",
-		`fiatless_chain_sync_checkpoint_age_seconds{network_id=`,
-		`fiatless_chain_sync_checkpoint_position{network_id=`,
+		`fiatless_chain_sync_checkpoint_age_seconds{network="tron-`,
+		`fiatless_chain_sync_checkpoint_position{network="tron-`,
 		`fiatless_task_heartbeat_age_seconds{task="` + metricsLaneTaskName + `"}`,
 		`fiatless_task_consecutive_failures{task="` + metricsLaneTaskName + `"} 0`,
 		`fiatless_task_running_seconds{task="` + metricsLaneTaskName + `"} 0`,

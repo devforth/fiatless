@@ -29,9 +29,9 @@ func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 	unknown := uuid.New()
 
 	for field, query := range map[string]repositories.TransactionListQuery{
-		"wallet_id":  {WalletID: &unknown, Limit: 10},
-		"network_id": {NetworkID: &unknown, Limit: 10},
-		"asset_id":   {AssetID: &unknown, Limit: 10},
+		"wallet_id": {WalletID: &unknown, Limit: 10},
+		"network":   {NetworkID: &unknown, Limit: 10},
+		"asset":     {AssetID: &unknown, Limit: 10},
 	} {
 		_, err := store.ListTransactions(ctx, query)
 		requireFieldError(t, "an unknown "+field, err, field, repositories.ErrExternalAPIInvalid)
@@ -44,7 +44,7 @@ func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 		}
 	}
 	_, err := store.GetProjectBalances(ctx, unknown)
-	requireFieldError(t, "balances of an unknown network", err, "network_id", repositories.ErrExternalAPIInvalid)
+	requireFieldError(t, "balances of an unknown network", err, "network", repositories.ErrExternalAPIInvalid)
 
 	// Every other list's id filter answers alike; a known id still reads its page.
 	endpoint := uuid.New()
@@ -54,8 +54,8 @@ func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 		_, assetsErr := store.ListAssets(ctx, repositories.AssetListQuery{NetworkID: network, Limit: 10})
 		_, walletsErr := store.ListDepositWallets(ctx, repositories.DepositWalletListQuery{NetworkID: network, Limit: 10})
 		if *network == unknown {
-			requireFieldError(t, "assets of an unknown network", assetsErr, "network_id", repositories.ErrExternalAPIInvalid)
-			requireFieldError(t, "wallets of an unknown network", walletsErr, "network_id", repositories.ErrExternalAPIInvalid)
+			requireFieldError(t, "assets of an unknown network", assetsErr, "network", repositories.ErrExternalAPIInvalid)
+			requireFieldError(t, "wallets of an unknown network", walletsErr, "network", repositories.ErrExternalAPIInvalid)
 		} else if assetsErr != nil || walletsErr != nil {
 			t.Fatalf("a known network = %v, %v", assetsErr, walletsErr)
 		}
@@ -78,7 +78,7 @@ func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 	_, err := store.CreateQueuedDepositWallet(ctx, externalClaim("unknown-network-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{NetworkID: uuid.New(), ExternalID: "order-1",
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "conventions-test"})
-	requireFieldError(t, "a wallet on an unknown network", err, "network_id", repositories.ErrExternalAPINotFound)
+	requireFieldError(t, "a wallet on an unknown network", err, "network", repositories.ErrExternalAPINotFound)
 
 	_, err = store.CreateQueuedDepositWallet(ctx, externalClaim("unknown-asset-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: "order-2",
@@ -96,6 +96,7 @@ func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 func TestAnEmptyExplorerOrLogoIsNull(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	seedCountHead(t, db, fixture.NetworkID, 6)
 	store := newExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	read := func() (*string, *string) {

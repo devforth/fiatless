@@ -31,11 +31,11 @@ func (c ChainInfo) ChainID() uuid.UUID { return DeriveChainID(c.Code) }
 func (c ChainInfo) NativeCoinID() uuid.UUID { return DeriveCoinID(c.NativeCoinCode) }
 
 var Chains = []ChainInfo{
-	{Code: "tron", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", NativeCoinCode: "trx",
+	{Code: "tron", Name: "TRON", Symbol: "TRX", LogoURL: "/static/trx.svg", NativeCoinCode: "trx",
 		BlockchainIDs: []string{TronMainnetBlockchainID, TronNileBlockchainID}},
 	{Code: "ethereum", Name: "Ethereum", Symbol: "ETH", LogoURL: "/static/eth.svg", NativeCoinCode: "eth",
 		BlockchainIDs: []string{EthereumMainnetBlockchainID, EthereumSepoliaBlockchainID}},
-	{Code: "bsc", Name: "Binance Smart Chain", Symbol: "BNB", LogoURL: "/static/bnb.svg", NativeCoinCode: "bnb",
+	{Code: "bsc", Name: "BNB Smart Chain", Symbol: "BNB", LogoURL: "/static/bnb.svg", NativeCoinCode: "bnb",
 		BlockchainIDs: []string{BSCMainnetBlockchainID, BSCTestnetBlockchainID}},
 	{Code: "bitcoin", Name: "Bitcoin", Symbol: "BTC", LogoURL: "/static/btc.svg", NativeCoinCode: "btc",
 		BlockchainIDs: []string{BitcoinMainnetBlockchainID, BitcoinSignetBlockchainID}},

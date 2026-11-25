@@ -204,9 +204,11 @@ type NetworkListQuery struct {
 
 type AssetListQuery struct {
 	NetworkID *uuid.UUID
-	State     *models.ChainAssetLifecycleState
-	Cursor    *PageCursor
-	Limit     int
+	// A coin code, compared without regard to case.
+	Code   string
+	State  *models.ChainAssetLifecycleState
+	Cursor *PageCursor
+	Limit  int
 }
 
 type DepositWalletListQuery struct {
@@ -218,57 +220,52 @@ type DepositWalletListQuery struct {
 }
 
 type TransactionListQuery struct {
-	WalletID         *uuid.UUID
-	NetworkID        *uuid.UUID
-	AssetID          *uuid.UUID
-	State            *models.ChainTransactionState
-	Source           string
-	ConfirmationMode *models.ConfirmationPolicyMode
-	ScannerStale     *bool
-	TxHash           string
-	CreatedFrom      *time.Time
-	CreatedTo        *time.Time
-	Cursor           *PageCursor
-	Limit            int
+	WalletID     *uuid.UUID
+	NetworkID    *uuid.UUID
+	AssetID      *uuid.UUID
+	State        *models.ChainTransactionState
+	Source       string
+	ScannerStale *bool
+	TxHash       string
+	CreatedFrom  *time.Time
+	CreatedTo    *time.Time
+	Cursor       *PageCursor
+	Limit        int
 }
 
 type ExternalNetworkRecord struct {
-	ID                        uuid.UUID
-	ChainID                   uuid.UUID
-	ChainCode                 string
-	Name                      string
-	Symbol                    string
-	Network                   models.BlockchainNetwork
-	ExplorerURL               *string
-	PolicyID                  *uuid.UUID
-	PolicyVersion             *int64
-	ConfirmationMode          *models.ConfirmationPolicyMode
-	RequiredConfirmationCount *int64
-	TargetPhase               *models.ConfirmationPhase
-	CreatedAt                 time.Time
+	ID   uuid.UUID
+	Code string
+	// evm, tron, bitcoin, solana or xrpl.
+	Family string `gorm:"-"`
+	// The chain's name, with a test network's own name after it.
+	Name         string
+	NativeSymbol string
+	Testnet      bool
+	ExplorerURL  *string
+	// The policy head's count; only count policies are written.
+	RequiredConfirmations int64
+	CreatedAt             time.Time
 }
 
 type ExternalAssetRecord struct {
-	ID                uuid.UUID
-	CoinID            uuid.UUID
+	ID uuid.UUID
+	// The coin's code; the network's code beside it.
+	Code              string
+	Network           string
 	NetworkID         uuid.UUID
 	AssetKey          string
 	Standard          models.AssetStandard
-	AmountModel       ledger.AmountModel
 	Decimals          *int
 	Identity          json.RawMessage
 	Name              string
 	Symbol            string
 	LogoURL           *string
 	State             models.ChainAssetLifecycleState
-	ReasonCode        *string
 	DepositEnabled    bool
 	WithdrawEnabled   bool
 	SweepEnabled      bool
 	AllowlistRevision int64
-	VerifiedPosition  *int64
-	VerifiedBlockHash *string
-	Verification      json.RawMessage
 	CreatedAt         time.Time
 }
 
@@ -441,28 +438,29 @@ func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, query NetworkLis
 		return nil, err
 	}
 
+	// A network the operator added keeps network 'EVM' and names its environment in meta, which is the process mode.
 	dbQuery := s.db.WithContext(ctx).Table("blockchains AS blockchain").
 		Select(`
 			blockchain.id,
-			blockchain.chain_id,
-			chain.code AS chain_code,
-			blockchain.name,
-			blockchain.symbol,
-			blockchain.network,
+			chain.code,
+			CASE WHEN blockchain.network IS NULL OR blockchain.network IN ('MAINNET', 'EVM') THEN blockchain.name
+			     ELSE blockchain.name || ' ' || initcap(blockchain.network) END AS name,
+			COALESCE(native.symbol, blockchain.symbol) AS native_symbol,
+			CASE WHEN blockchain.network = 'EVM' THEN blockchain.meta->>'environment' IS DISTINCT FROM 'mainnet'
+			     ELSE blockchain.network IS DISTINCT FROM 'MAINNET' END AS testnet,
 			NULLIF(blockchain.explorer_url, '') AS explorer_url,
-			head.policy_id,
-			head.policy_version,
-			policy.mode AS confirmation_mode,
-			policy.required_confirmation_count,
-			policy.target_phase,
+			policy.required_confirmation_count AS required_confirmations,
 			blockchain.created_at
 		`).
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
-		Joins("LEFT JOIN confirmation_policy_heads AS head ON head.blockchain_id = blockchain.id").
-		Joins(`LEFT JOIN confirmation_policies AS policy
+		Joins("LEFT JOIN coins AS native ON native.id = chain.native_coin_id").
+		// A network is listed with its count: provisioning writes the head before the network runs.
+		Joins("JOIN confirmation_policy_heads AS head ON head.blockchain_id = blockchain.id").
+		Joins(`JOIN confirmation_policies AS policy
 			ON policy.id = head.policy_id
 			AND policy.version = head.policy_version
-			AND policy.blockchain_id = blockchain.id`).
+			AND policy.blockchain_id = blockchain.id
+			AND policy.required_confirmation_count IS NOT NULL`).
 		Where("chain.is_active = ? AND blockchain.id IN ?", true, s.enabledNetworkIDs)
 	if query.Cursor != nil {
 		dbQuery = dbQuery.Where(
@@ -475,7 +473,78 @@ func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, query NetworkLis
 	if err := dbQuery.Order("blockchain.created_at DESC, blockchain.id DESC").Limit(query.Limit).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("list external networks: %w", err)
 	}
+	for i := range records {
+		records[i].Family = chainFamily(records[i].Code)
+	}
 	return records, nil
+}
+
+// A request's network: an id as sent, or a network code among the networks this install runs, in any case.
+func (s *SQLExternalAPIStore) ResolveNetwork(ctx context.Context, field, reference string) (uuid.UUID, error) {
+	if id, err := uuid.Parse(reference); err == nil {
+		return knownID(field, "network", id)
+	}
+	var ids []uuid.UUID
+	if err := s.db.WithContext(ctx).Table("blockchains AS blockchain").
+		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
+		Where("lower(chain.code) = lower(?) AND chain.is_active AND blockchain.id IN ?", reference, s.enabledNetworkIDs).
+		Order("blockchain.id").Limit(maxNamedCandidates).Pluck("blockchain.id", &ids).Error; err != nil {
+		return uuid.Nil, fmt.Errorf("resolve the %s code: %w", field, err)
+	}
+	return oneMatch(field, "network", ids)
+}
+
+// A request's asset: an id as sent, or a coin code, in any case, among the assets of the networks this install runs,
+// within networkID when the request names a network.
+func (s *SQLExternalAPIStore) ResolveAsset(
+	ctx context.Context, field, reference string, networkID *uuid.UUID,
+) (uuid.UUID, error) {
+	if id, err := uuid.Parse(reference); err == nil {
+		return knownID(field, "asset", id)
+	}
+	query := s.db.WithContext(ctx).Table("chain_assets AS asset").
+		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
+		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
+		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
+		Where("lower(coin.code) = lower(?) AND chain.is_active AND asset.blockchain_id IN ?", reference, s.enabledNetworkIDs)
+	if networkID != nil {
+		query = query.Where("asset.blockchain_id = ?", *networkID)
+	}
+	var ids []uuid.UUID
+	if err := query.Order("asset.id").Limit(maxNamedCandidates).Pluck("asset.id", &ids).Error; err != nil {
+		return uuid.Nil, fmt.Errorf("resolve the %s code: %w", field, err)
+	}
+	return oneMatch(field, "asset", ids)
+}
+
+// The candidates a refusal of an ambiguous code names.
+const maxNamedCandidates = 5
+
+// An id is the caller's own; the list or the command that reads it refuses one naming nothing.
+func knownID(field, names string, id uuid.UUID) (uuid.UUID, error) {
+	if id == uuid.Nil {
+		return uuid.Nil, &FieldError{Field: field, Message: field + " names no " + names + " on this install",
+			Err: ErrExternalAPIInvalid}
+	}
+	return id, nil
+}
+
+// A code names exactly one thing or is refused: never the first of several, never an empty page.
+func oneMatch(field, names string, ids []uuid.UUID) (uuid.UUID, error) {
+	switch len(ids) {
+	case 1:
+		return ids[0], nil
+	case 0:
+		return uuid.Nil, &FieldError{Field: field, Message: field + " names no " + names + " this install runs",
+			Err: ErrExternalAPIInvalid}
+	default:
+		named := make([]string, 0, len(ids))
+		for _, id := range ids {
+			named = append(named, id.String())
+		}
+		return uuid.Nil, &FieldError{Field: field, Err: ErrExternalAPIInvalid, Message: field + " names more than one " +
+			names + " (" + strings.Join(named, ", ") + "); send the id of the one you mean"}
+	}
 }
 
 func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQuery) ([]ExternalAssetRecord, error) {
@@ -485,32 +554,38 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 	if query.State != nil && !query.State.Valid() {
 		return nil, fmt.Errorf("%w: invalid asset state", ErrExternalAPIInvalid)
 	}
-	if err := refuseUnknownFilters(ctx, s.db, idFilter{"network_id", "blockchains", "network", query.NetworkID}); err != nil {
+	if err := refuseUnknownFilters(ctx, s.db, idFilter{"network", "blockchains", "network", query.NetworkID}); err != nil {
 		return nil, err
+	}
+	if query.Code != "" {
+		var known int64
+		if err := s.db.WithContext(ctx).Table("coins").Where("lower(code) = lower(?)", query.Code).
+			Count(&known).Error; err != nil {
+			return nil, fmt.Errorf("validate the code filter: %w", err)
+		}
+		if known == 0 {
+			return nil, &FieldError{Field: "code", Message: "code names no coin on this install", Err: ErrExternalAPIInvalid}
+		}
 	}
 
 	dbQuery := s.db.WithContext(ctx).Table("chain_assets AS asset").
 		Select(`
 			asset.id,
-			asset.coin_id,
+			coin.code,
+			chain.code AS network,
 			asset.blockchain_id AS network_id,
 			asset.asset_key,
 			asset.standard,
-			asset.amount_model,
 			asset.decimals,
 			asset.identity,
 			coin.name,
 			coin.symbol,
 			NULLIF(coin.logo_url, '') AS logo_url,
 			state.state,
-			state.reason_code,
 			state.deposit_enabled,
 			state.withdraw_enabled,
 			state.sweep_enabled,
 			state.allowlist_revision,
-			state.verified_position,
-			state.verified_block_hash,
-			state.verification,
 			asset.created_at
 		`).
 		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
@@ -522,6 +597,9 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 		Where("chain.is_active AND asset.blockchain_id IN ?", s.enabledNetworkIDs)
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("asset.blockchain_id = ?", *query.NetworkID)
+	}
+	if query.Code != "" {
+		dbQuery = dbQuery.Where("lower(coin.code) = lower(?)", query.Code)
 	}
 	if query.State != nil {
 		dbQuery = dbQuery.Where("state.state = ?", *query.State)
@@ -564,7 +642,7 @@ func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, query Depo
 	if query.Status != nil && !query.Status.Valid() {
 		return nil, fmt.Errorf("%w: invalid deposit wallet status", ErrExternalAPIInvalid)
 	}
-	if err := refuseUnknownFilters(ctx, s.db, idFilter{"network_id", "blockchains", "network", query.NetworkID}); err != nil {
+	if err := refuseUnknownFilters(ctx, s.db, idFilter{"network", "blockchains", "network", query.NetworkID}); err != nil {
 		return nil, err
 	}
 
@@ -639,7 +717,7 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 // The merchant's balances; the treasury page reads the same figures.
 func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]ExternalProjectBalanceRecord, error) {
 	if networkID == uuid.Nil {
-		return nil, fmt.Errorf("%w: network_id is required", ErrExternalAPIInvalid)
+		return nil, fmt.Errorf("%w: network is required", ErrExternalAPIInvalid)
 	}
 	var known bool
 	if err := db.WithContext(ctx).Raw(
@@ -648,7 +726,7 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 		return nil, fmt.Errorf("get balance network identity: %w", err)
 	}
 	if !known {
-		return nil, &FieldError{Field: "network_id", Message: "network_id names no network on this install", Err: ErrExternalAPIInvalid}
+		return nil, &FieldError{Field: "network", Message: "network names no network on this install", Err: ErrExternalAPIInvalid}
 	}
 
 	var records []ExternalProjectBalanceRecord
@@ -798,9 +876,6 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	if query.State != nil && !query.State.Valid() {
 		return nil, fmt.Errorf("%w: invalid transaction state", ErrExternalAPIInvalid)
 	}
-	if query.ConfirmationMode != nil && !query.ConfirmationMode.Valid() {
-		return nil, fmt.Errorf("%w: invalid confirmation mode", ErrExternalAPIInvalid)
-	}
 	if query.Source != "" && query.Source != "deposit" && query.Source != "withdrawal" &&
 		query.Source != "sweep" && query.Source != "manual" {
 		return nil, fmt.Errorf("%w: invalid transaction source", ErrExternalAPIInvalid)
@@ -810,8 +885,8 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	}
 	if err := refuseUnknownFilters(ctx, s.db,
 		idFilter{"wallet_id", "deposit_wallets", "customer address", query.WalletID},
-		idFilter{"network_id", "blockchains", "network", query.NetworkID},
-		idFilter{"asset_id", "chain_assets", "asset", query.AssetID},
+		idFilter{"network", "blockchains", "network", query.NetworkID},
+		idFilter{"asset", "chain_assets", "asset", query.AssetID},
 	); err != nil {
 		return nil, err
 	}
@@ -859,9 +934,6 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	}
 	if query.State != nil {
 		dbQuery = dbQuery.Where("chain_tx.state = ?", *query.State)
-	}
-	if query.ConfirmationMode != nil {
-		dbQuery = dbQuery.Where("chain_tx.confirmation_mode = ?", *query.ConfirmationMode)
 	}
 	if query.ScannerStale != nil {
 		dbQuery = dbQuery.Where("chain_tx.scanner_stale = ?", *query.ScannerStale)
@@ -1678,16 +1750,26 @@ func loadActiveNetworkCode(tx *gorm.DB, networkID uuid.UUID, enabledNetworkIDs [
 		return "", result.Error
 	}
 	if result.RowsAffected == 0 {
-		return "", &FieldError{Field: "network_id", Message: "network is unknown or not enabled on this install",
+		return "", &FieldError{Field: "network", Message: "network is unknown or not enabled on this install",
 			Err: ErrExternalAPINotFound}
 	}
 	return chainCode, nil
 }
 
+const evmFamily = "evm"
+
+// A network's family by its chain code: every EVM network is evm, and every other chain is its own family.
+func chainFamily(chainCode string) string {
+	if chainCode == "ethereum" || chainCode == "bsc" || strings.HasPrefix(chainCode, "evm-") {
+		return evmFamily
+	}
+	return chainCode
+}
+
 func normalizeAddressType(chainCode, requested string) (string, error) {
 	requested = strings.ToLower(strings.TrimSpace(requested))
-	switch {
-	case chainCode == "bitcoin":
+	switch chainFamily(chainCode) {
+	case "bitcoin":
 		if requested == "" {
 			return "p2tr", nil
 		}
@@ -1701,13 +1783,13 @@ func normalizeAddressType(chainCode, requested string) (string, error) {
 		default:
 			return "", fmt.Errorf("%w: unsupported Bitcoin address type", ErrExternalAPIInvalid)
 		}
-	case chainCode == "ethereum" || chainCode == "bsc" || strings.HasPrefix(chainCode, "evm-"):
+	case evmFamily:
 		return fixedAddressType(requested, "evm_hex")
-	case chainCode == "tron":
+	case "tron":
 		return fixedAddressType(requested, "tron_base58check")
-	case chainCode == "solana":
+	case "solana":
 		return fixedAddressType(requested, "solana_base58")
-	case chainCode == "xrpl":
+	case "xrpl":
 		return fixedAddressType(requested, "xrpl_classic")
 	default:
 		return "", fmt.Errorf("%w: unknown network address family", ErrExternalAPIInvalid)

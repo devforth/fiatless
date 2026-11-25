@@ -705,7 +705,7 @@ func assertLifecyclePublicReadModel(
 	balanceRequest := lifecyclePublicAPIRequest(
 		t,
 		http.MethodGet,
-		"/api/v1/balances?network_id="+network.blockchainID.String(),
+		"/api/v1/balances?network="+network.blockchainID.String(),
 	)
 	router.ServeHTTP(balanceResponse, balanceRequest)
 	if balanceResponse.Code != http.StatusOK {
@@ -724,13 +724,13 @@ func assertLifecyclePublicReadModel(
 	}
 
 	values := url.Values{
-		"wallet_id":  {walletID.String()},
-		"network_id": {network.blockchainID.String()},
-		"asset_id":   {network.assetID.String()},
-		"status":     {string(models.ChainTransactionStateConfirmed)},
-		"source":     {"deposit"},
-		"tx_hash":    {txHash},
-		"limit":      {"10"},
+		"wallet_id": {walletID.String()},
+		"network":   {network.blockchainID.String()},
+		"asset":     {network.assetID.String()},
+		"status":    {string(models.ChainTransactionStateConfirmed)},
+		"source":    {"deposit"},
+		"tx_hash":   {txHash},
+		"limit":     {"10"},
 	}
 	transactionResponse := httptest.NewRecorder()
 	transactionRequest := lifecyclePublicAPIRequest(

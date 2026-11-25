@@ -76,7 +76,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		return decodeJSONDocument(t, response)
 	}
 	create("createWallet", handler.CreateWallet, "/api/v1/wallets", "signup-8842",
-		fmt.Sprintf(`{"network_id":%q,"external_id":"8842","asset_ids":[%q]}`, network, assetID))
+		fmt.Sprintf(`{"network":%q,"external_id":"8842","asset_ids":[%q]}`, network, assetID))
 	payout := create("createWithdrawal", handler.CreateWithdrawal, "/api/v1/withdrawals", "payout-8842",
 		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.1","destination":{"address":%q},"fee_policy":"normal"}`,
 			assetID, testBitcoinSignetP2WPKH))

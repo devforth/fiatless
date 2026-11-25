@@ -383,7 +383,36 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 	if err != nil {
 		return nil, err
 	}
-	return append(samples, taskHealth...), nil
+	samples = append(samples, taskHealth...)
+	if err := c.nameNetworks(ctx, samples); err != nil {
+		return nil, err
+	}
+	return samples, nil
+}
+
+// Every per-network series also names its network by code, for an alert to print; network_id stays its key.
+func (c *metricsCollector) nameNetworks(ctx context.Context, samples []metricsSample) error {
+	var rows []struct {
+		ID   string `gorm:"column:id"`
+		Code string `gorm:"column:code"`
+	}
+	if err := c.db.WithContext(ctx).Raw(`
+		SELECT blockchain.id::text AS id, chain.code
+		  FROM blockchains AS blockchain
+		  JOIN chains AS chain ON chain.id = blockchain.chain_id
+	`).Scan(&rows).Error; err != nil {
+		return fmt.Errorf("name the networks: %w", err)
+	}
+	codes := make(map[string]string, len(rows))
+	for _, row := range rows {
+		codes[row.ID] = row.Code
+	}
+	for _, sample := range samples {
+		if code := codes[sample.labels["network_id"]]; code != "" {
+			sample.labels["network"] = code
+		}
+	}
+	return nil
 }
 
 // Only the tasks this process schedules: a row a release stopped writing must not page forever.

@@ -3,7 +3,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { parse } from "yaml";
 
-import { OPERATIONS, READERS, countTreasuryRequest, createWithdrawalRequest, rateSourceRequest, refusalOf, type Operation } from "./publicApi.js";
+import {
+  OPERATIONS, READERS, assetPageQuery, balancesQuery, countTreasuryRequest, createWithdrawalRequest, rateSourceRequest, refusalOf,
+  type Operation,
+} from "./publicApi.js";
 import { toConsumedNonceRequest } from "../custom/consumedNonce.js";
 import { toDepositGapCreditRequest } from "../custom/depositGapCredit.js";
 import { toFailPayoutRequest } from "../custom/failPayout.js";
@@ -168,6 +171,28 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
 
 test("every field the adapter reads or sends is in fiatless-v1.yaml or fiatless-operator.yaml", () => {
   assert.deepEqual(contractProblems(loadSpec()), []);
+});
+
+// The backend refuses a query parameter its operation does not take: a renamed one would empty New payout.
+const QUERIES: Array<[Operation, URLSearchParams]> = [
+  ["listAssets", assetPageQuery("next-page")],
+  ["listBalances", balancesQuery(ID)],
+];
+
+function queryProblems(spec: Spec): string[] {
+  return QUERIES.flatMap(([operation, query]) => {
+    const taken = (operationOf(spec, operation)?.parameters ?? []).map((parameter: Schema) => resolved(spec, parameter))
+      .filter((parameter: Schema) => parameter.in === "query").map((parameter: Schema) => parameter.name);
+    return [...query.keys()].filter((name) => !taken.includes(name)).map((name) => `${operation}: the query sends ${name}`);
+  });
+}
+
+test("every query parameter the adapter sends is one its operation takes", () => {
+  assert.deepEqual(queryProblems(loadSpec()), []);
+  const renamed = loadSpec();
+  renamed.paths["/balances"].get.parameters = renamed.paths["/balances"].get.parameters
+    .map((parameter: Schema) => (parameter.name === "network" ? { ...parameter, name: "network_id" } : parameter));
+  assert.deepEqual(queryProblems(renamed), ["listBalances: the query sends network"], "a renamed parameter passes");
 });
 
 test("the contract check fails on a renamed field, a removed operation and a request field the spec dropped", () => {

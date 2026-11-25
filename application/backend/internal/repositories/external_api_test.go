@@ -106,6 +106,20 @@ func seedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 	return externalAssetFixture{NetworkID: networkID, AssetID: assetID, CoinID: coinID}
 }
 
+// The count head provisioning writes before a network runs, without which listNetworks does not list it.
+func seedCountHead(t *testing.T, db *gorm.DB, networkID uuid.UUID, required int64) {
+	t.Helper()
+	policyID := uuid.New()
+	createConfirmationPolicy(t, db, policyID, networkID, 1, models.ConfirmationPolicyModeCount, &required, nil)
+	now := time.Now().UTC()
+	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
+		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1, ActivatedBy: "external-api-test",
+		ActivationReason: "a listed network", ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("create the confirmation head: %v", err)
+	}
+}
+
 func newExternalStore(t *testing.T, db *gorm.DB, enabledNetworkIDs ...uuid.UUID) *repositories.SQLExternalAPIStore {
 	t.Helper()
 	capabilities := make(map[uuid.UUID]string, len(enabledNetworkIDs))
@@ -1031,6 +1045,8 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	enabled := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	disabled := seedExternalAssetFixture(t, db, "tron", durablePtr(6), ledger.AmountModelAtomicInteger)
+	seedCountHead(t, db, enabled.NetworkID, 6)
+	seedCountHead(t, db, disabled.NetworkID, 19)
 	allEnabledStore := newExternalStore(t, db, enabled.NetworkID, disabled.NetworkID)
 	existingDisabled, err := allEnabledStore.CreateQueuedDepositWallet(
 		context.Background(),

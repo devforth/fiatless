@@ -39,6 +39,9 @@ type moneyNetwork struct {
 	seq           int
 }
 
+// The code seedMoneyNetwork gives the chain, which every per-network series names beside the id.
+func (n *moneyNetwork) code() string { return "mny-" + n.blockchainID.String()[:8] }
+
 type moneyWallet struct {
 	walletID  uuid.UUID
 	depositID uuid.UUID

@@ -19,7 +19,8 @@ import (
 )
 
 func unsweptSeries(n *moneyNetwork) string {
-	return fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",network_id="%s"}`, n.assetID, n.blockchainID)
+	return fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",network="%s",network_id="%s"}`, n.assetID,
+		n.code(), n.blockchainID)
 }
 
 // A control deposit an hour old that nothing handles, so each case's value says whether its own deposit counted.
@@ -141,7 +142,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 }
 
 func unlandedSeries(n *moneyNetwork) string {
-	return fmt.Sprintf(`fiatless_withdrawal_unlanded_seconds{network_id="%s"}`, n.blockchainID)
+	return fmt.Sprintf(`fiatless_withdrawal_unlanded_seconds{network="%s",network_id="%s"}`, n.code(), n.blockchainID)
 }
 
 // A control payout broadcast an hour ago never lands, so each case's value says whether its own payout counted.
@@ -248,7 +249,8 @@ func TestTheUnlandedGaugeAgesABroadcastPayoutNotOnChain(t *testing.T) {
 }
 
 func laneSeries(n *moneyNetwork, lane string) string {
-	return fmt.Sprintf(`fiatless_lane_stalled_seconds{lane="%s",network_id="%s"}`, lane, n.blockchainID)
+	return fmt.Sprintf(`fiatless_lane_stalled_seconds{lane="%s",network="%s",network_id="%s"}`, lane, n.code(),
+		n.blockchainID)
 }
 
 // Per lane: owed work alone ages from the oldest item, a finish restarts the clock, and finishing alone is silent.
@@ -387,7 +389,7 @@ func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
 }
 
 func lagSeries(name string, n *moneyNetwork, checkpoint moneyCheckpoint) string {
-	return fmt.Sprintf(`%s{network_id="%s",stream="%s"}`, name, n.blockchainID, checkpoint.stream)
+	return fmt.Sprintf(`%s{network="%s",network_id="%s",stream="%s"}`, name, n.code(), n.blockchainID, checkpoint.stream)
 }
 
 func TestTheScannerLagAndReadinessGauges(t *testing.T) {

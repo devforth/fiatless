@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -33,6 +34,9 @@ var httpAmountPattern = regexp.MustCompile(`^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$`)
 
 // Every operation takes the authenticated project ID explicitly.
 type Store interface {
+	// A network or an asset a request names by its code or its id; a code resolves only to one this install runs.
+	ResolveNetwork(ctx context.Context, field, reference string) (uuid.UUID, error)
+	ResolveAsset(ctx context.Context, field, reference string, networkID *uuid.UUID) (uuid.UUID, error)
 	ListNetworks(context.Context, repositories.NetworkListQuery) ([]repositories.ExternalNetworkRecord, error)
 	ListAssets(context.Context, repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error)
 	CreateQueuedDepositWallet(context.Context, repositories.IdempotencyClaim, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
@@ -119,27 +123,24 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := validateQuery(values, "network_id", "state"); err != nil {
+	if err := validateQuery(values, "network", "code"); err != nil {
 		return err
 	}
 	page, err := parsePage(values)
 	if err != nil {
 		return err
 	}
-	query := repositories.AssetListQuery{Cursor: page.Cursor, Limit: page.Limit + 1}
-	if raw, ok := singleQueryValue(values, "network_id"); ok {
-		networkID, err := parseNonzeroUUID(raw)
-		if err != nil {
-			return invalidField("network_id", err)
-		}
-		query.NetworkID = &networkID
+	// Only an active asset can be used; the other states are the operator's.
+	active := models.ChainAssetStateActive
+	query := repositories.AssetListQuery{State: &active, Cursor: page.Cursor, Limit: page.Limit + 1}
+	if query.NetworkID, err = h.networkFilter(r.Context(), values); err != nil {
+		return err
 	}
-	if raw, ok := singleQueryValue(values, "state"); ok {
-		if !validAssetState(raw) {
-			return invalidField("state", nil)
+	if raw, ok := singleQueryValue(values, "code"); ok {
+		if err := validatePlainValue(raw, maximumCodeLength); err != nil {
+			return invalidField("code", err)
 		}
-		state := models.ChainAssetLifecycleState(raw)
-		query.State = &state
+		query.Code = raw
 	}
 	records, err := h.store.ListAssets(r.Context(), query)
 	if err != nil {
@@ -167,6 +168,12 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 	if err := normalizeAndValidateWalletRequest(&request); err != nil {
 		return err
 	}
+	networkID, err := h.resolveNetwork(r.Context(), "network", request.Network)
+	if err != nil {
+		return err
+	}
+	// Hashed by the id: a replay naming the network by its code or by its id is the same request.
+	request.Network = networkID.String()
 	hash, err := canonicalRequestHash(request)
 	if err != nil {
 		return err
@@ -176,7 +183,7 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	stored, err := h.store.CreateQueuedDepositWallet(r.Context(), claim, repositories.CreateDepositWalletParams{
-		NetworkID:   request.NetworkID,
+		NetworkID:   networkID,
 		ExternalID:  request.ExternalID,
 		AddressType: request.AddressType,
 		AssetIDs:    append([]uuid.UUID(nil), request.AssetIDs...),
@@ -196,7 +203,7 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := validateQuery(values, "network_id", "external_id", "status"); err != nil {
+	if err := validateQuery(values, "network", "external_id", "status"); err != nil {
 		return err
 	}
 	page, err := parsePage(values)
@@ -204,12 +211,8 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	query := repositories.DepositWalletListQuery{Cursor: page.Cursor, Limit: page.Limit + 1}
-	if raw, ok := singleQueryValue(values, "network_id"); ok {
-		networkID, err := parseNonzeroUUID(raw)
-		if err != nil {
-			return invalidField("network_id", err)
-		}
-		query.NetworkID = &networkID
+	if query.NetworkID, err = h.networkFilter(r.Context(), values); err != nil {
+		return err
 	}
 	if raw, ok := singleQueryValue(values, "external_id"); ok {
 		if err := validatePlainValue(raw, 255); err != nil {
@@ -251,18 +254,17 @@ func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := validateQuery(values, "network_id"); err != nil {
+	if err := validateQuery(values, "network"); err != nil {
 		return err
 	}
-	raw, ok := singleQueryValue(values, "network_id")
-	if !ok {
-		return invalidField("network_id", errors.New("is required"))
-	}
-	networkID, err := parseNonzeroUUID(raw)
+	networkID, err := h.networkFilter(r.Context(), values)
 	if err != nil {
-		return invalidField("network_id", err)
+		return err
 	}
-	records, err := h.store.GetProjectBalances(r.Context(), networkID)
+	if networkID == nil {
+		return invalidField("network", errors.New("is required"))
+	}
+	records, err := h.store.GetProjectBalances(r.Context(), *networkID)
 	if err != nil {
 		return err
 	}
@@ -271,7 +273,7 @@ func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 		balances = append(balances, toProjectBalanceResponse(record))
 	}
 	return writeJSON(w, http.StatusOK, projectBalancesResponse{
-		NetworkID: networkID,
+		NetworkID: *networkID,
 		Balances:  balances,
 	})
 }
@@ -287,11 +289,10 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 	if err := validateQuery(
 		values,
 		"wallet_id",
-		"network_id",
-		"asset_id",
+		"network",
+		"asset",
 		"status",
 		"source",
-		"confirmation_mode",
 		"scanner_stale",
 		"tx_hash",
 		"created_from",
@@ -311,17 +312,16 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 		}
 		query.WalletID = &walletID
 	}
-	if raw, ok := singleQueryValue(values, "network_id"); ok {
-		networkID, err := parseNonzeroUUID(raw)
-		if err != nil {
-			return invalidField("network_id", err)
-		}
-		query.NetworkID = &networkID
+	if query.NetworkID, err = h.networkFilter(r.Context(), values); err != nil {
+		return err
 	}
-	if raw, ok := singleQueryValue(values, "asset_id"); ok {
-		assetID, err := parseNonzeroUUID(raw)
+	if raw, ok := singleQueryValue(values, "asset"); ok {
+		if err := validatePlainValue(raw, maximumCodeLength); err != nil {
+			return invalidField("asset", err)
+		}
+		assetID, err := h.store.ResolveAsset(r.Context(), "asset", raw, query.NetworkID)
 		if err != nil {
-			return invalidField("asset_id", err)
+			return err
 		}
 		query.AssetID = &assetID
 	}
@@ -339,13 +339,6 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 			return invalidField("source", nil)
 		}
 		query.Source = raw
-	}
-	if raw, ok := singleQueryValue(values, "confirmation_mode"); ok {
-		mode := models.ConfirmationPolicyMode(raw)
-		if !mode.Valid() {
-			return invalidField("confirmation_mode", nil)
-		}
-		query.ConfirmationMode = &mode
 	}
 	if raw, ok := singleQueryValue(values, "scanner_stale"); ok {
 		if raw != "true" && raw != "false" {
@@ -460,8 +453,8 @@ func (h *Handler) GetWithdrawal(w http.ResponseWriter, r *http.Request) error {
 }
 
 func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
-	if request.NetworkID == uuid.Nil {
-		return invalidField("network_id", nil)
+	if err := validatePlainValue(request.Network, maximumCodeLength); err != nil {
+		return invalidField("network", err)
 	}
 	if err := validatePlainValue(request.ExternalID, 255); err != nil {
 		return invalidField("external_id", err)
@@ -626,6 +619,29 @@ func pathID(r *http.Request) (uuid.UUID, error) {
 	return id, nil
 }
 
+// A chain code or a coin code fits it, as chains.code and coins.code do; a UUID's 36 characters do too.
+const maximumCodeLength = 100
+
+// The network a list is filtered by, named by its code or its id; nil when the request names none.
+func (h *Handler) networkFilter(ctx context.Context, values url.Values) (*uuid.UUID, error) {
+	raw, ok := singleQueryValue(values, "network")
+	if !ok {
+		return nil, nil
+	}
+	networkID, err := h.resolveNetwork(ctx, "network", raw)
+	if err != nil {
+		return nil, err
+	}
+	return &networkID, nil
+}
+
+func (h *Handler) resolveNetwork(ctx context.Context, field, reference string) (uuid.UUID, error) {
+	if err := validatePlainValue(reference, maximumCodeLength); err != nil {
+		return uuid.Nil, invalidField(field, err)
+	}
+	return h.store.ResolveNetwork(ctx, field, reference)
+}
+
 func parseNonzeroUUID(raw string) (uuid.UUID, error) {
 	id, err := uuid.Parse(raw)
 	if err != nil || id == uuid.Nil {
@@ -671,15 +687,6 @@ func validatePlainValue(value string, maxLength int) error {
 		}
 	}
 	return nil
-}
-
-func validAssetState(value string) bool {
-	switch value {
-	case "pending_validation", "pending_backfill", "active", "quarantined", "rejected":
-		return true
-	default:
-		return false
-	}
 }
 
 func validWalletStatus(value string) bool {

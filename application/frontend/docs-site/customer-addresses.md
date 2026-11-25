@@ -1,6 +1,6 @@
 # Customer addresses
 
-Call `createWallet` with a `network_id`, the customer's `external_id` and the `asset_ids` to accept. The address is ready when `wallet.activated` arrives; read it with `getWallet`.
+Call `createWallet` with a `network`, by its code or its id, the customer's `external_id` and the `asset_ids` to accept. The address is ready when `wallet.activated` arrives; read it with `getWallet`.
 
 <StatusRail family="wallet" current="queued" />
 

@@ -9,7 +9,7 @@ import (
 // The drift gauge names the out-of-band pending nonce while the payout lane keeps reading it, and goes once it is stale.
 func TestTheTreasuryNonceDriftGaugeNamesTheOutsideNonceWhileItIsFresh(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
-	series := `fiatless_evm_treasury_nonce_drift{network_id="` + n.blockchainID.String() + `"}`
+	series := `fiatless_evm_treasury_nonce_drift{network="` + n.code() + `",network_id="` + n.blockchainID.String() + `"}`
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
 
 	testutil.MustExec(t, db, `INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)

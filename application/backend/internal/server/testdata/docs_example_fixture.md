@@ -13,20 +13,15 @@ curl -sS "$FIATLESS_URL/api/v1/networks" \
   "data": [
     {
       "id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
-      "chain_id": "d45fbab3-3b7d-5afb-b3eb-0f72abe72a43",
-      "chain_code": "bitcoin",
-      "name": "Bitcoin",
-      "symbol": "BTC",
-      "network": "SIGNET",
-      "explorer_url": "https://mempool.space/signet/tx/{{tx_id}}",
-      "confirmation_policy": {
-        "id": "41109761-6f10-5cba-9035-ac1efd4a1f6d",
-        "version": 1,
-        "mode": "count",
-        "required_confirmation_count": 6,
-        "target_phase": null
-      },
-      "created_at": "2026-09-24T09:00:00Z"
+      "code": "bitcoin",
+      "family": "bitcoin",
+      "name": "Bitcoin Signet",
+      "native_symbol": "BTC",
+      "testnet": true,
+      "explorer_tx_url": "https://mempool.space/signet/tx/{tx_hash}",
+      "confirmations": {
+        "required": 6
+      }
     }
   ],
   "next_cursor": null
@@ -35,7 +30,7 @@ curl -sS "$FIATLESS_URL/api/v1/networks" \
 
 <!-- run: listAssets 200 ASSET_ID=data.0.id -->
 ```sh
-curl -sS "$FIATLESS_URL/api/v1/assets?network_id=$NETWORK_ID&state=active" \
+curl -sS "$FIATLESS_URL/api/v1/assets?network=$NETWORK_ID" \
   -H "Authorization: Bearer $FIATLESS_KEY"
 ```
 
@@ -44,32 +39,19 @@ curl -sS "$FIATLESS_URL/api/v1/assets?network_id=$NETWORK_ID&state=active" \
   "data": [
     {
       "id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
-      "coin_id": "d98a87b3-39c5-5d08-9340-032cc013bd6f",
+      "code": "btc",
+      "network": "bitcoin",
       "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
-      "asset_key": "native",
       "standard": "native",
-      "amount_model": "atomic_integer",
       "decimals": 8,
-      "onchain_identity": {
-        "kind": "native"
-      },
+      "onchain_identity": null,
       "name": "Bitcoin",
       "symbol": "BTC",
       "logo_url": "/static/btc.svg",
-      "state": "active",
-      "reason_code": null,
       "capabilities": {
         "deposit": true,
-        "withdraw": true,
-        "sweep": false
-      },
-      "allowlist_revision": 1,
-      "verified_position": 0,
-      "verified_block_hash": null,
-      "verification": {
-        "source": "provisioning:bitcoin"
-      },
-      "created_at": "2026-09-24T09:00:00Z"
+        "withdraw": true
+      }
     }
   ],
   "next_cursor": null
@@ -82,7 +64,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
   -H "Idempotency-Key: signup-8842" \
   --json @- <<JSON
-{"network_id": "$NETWORK_ID",
+{"network": "$NETWORK_ID",
  "external_id": "8842",
  "asset_ids": ["$ASSET_ID"]}
 JSON
@@ -144,7 +126,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
 
 <!-- run: listBalances 200 -->
 ```sh
-curl -sS "$FIATLESS_URL/api/v1/balances?network_id=$NETWORK_ID" \
+curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK_ID" \
   -H "Authorization: Bearer $FIATLESS_KEY"
 ```
 

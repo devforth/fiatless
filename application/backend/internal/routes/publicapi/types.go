@@ -2,6 +2,7 @@ package publicapi
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -11,52 +12,39 @@ import (
 	"github.com/google/uuid"
 )
 
-type networkPolicyResponse struct {
-	ID                        uuid.UUID                     `json:"id"`
-	Version                   int64                         `json:"version"`
-	Mode                      models.ConfirmationPolicyMode `json:"mode"`
-	RequiredConfirmationCount *int64                        `json:"required_confirmation_count"`
-	TargetPhase               *models.ConfirmationPhase     `json:"target_phase"`
+type networkConfirmationsResponse struct {
+	Required int64 `json:"required"`
 }
 
 type networkResponse struct {
-	ID                 uuid.UUID                `json:"id"`
-	ChainID            uuid.UUID                `json:"chain_id"`
-	ChainCode          string                   `json:"chain_code"`
-	Name               string                   `json:"name"`
-	Symbol             string                   `json:"symbol"`
-	Network            models.BlockchainNetwork `json:"network"`
-	ExplorerURL        *string                  `json:"explorer_url"`
-	ConfirmationPolicy *networkPolicyResponse   `json:"confirmation_policy"`
-	CreatedAt          time.Time                `json:"created_at"`
+	ID            uuid.UUID                    `json:"id"`
+	Code          string                       `json:"code"`
+	Family        string                       `json:"family"`
+	Name          string                       `json:"name"`
+	NativeSymbol  string                       `json:"native_symbol"`
+	Testnet       bool                         `json:"testnet"`
+	ExplorerTxURL *string                      `json:"explorer_tx_url"`
+	Confirmations networkConfirmationsResponse `json:"confirmations"`
 }
 
 type assetCapabilitiesResponse struct {
 	Deposit  bool `json:"deposit"`
 	Withdraw bool `json:"withdraw"`
-	Sweep    bool `json:"sweep"`
 }
 
 type assetResponse struct {
-	ID                uuid.UUID                       `json:"id"`
-	CoinID            uuid.UUID                       `json:"coin_id"`
-	NetworkID         uuid.UUID                       `json:"network_id"`
-	AssetKey          string                          `json:"asset_key"`
-	Standard          models.AssetStandard            `json:"standard"`
-	AmountModel       ledger.AmountModel              `json:"amount_model"`
-	Decimals          *int                            `json:"decimals"`
-	OnchainIdentity   json.RawMessage                 `json:"onchain_identity"`
-	Name              string                          `json:"name"`
-	Symbol            string                          `json:"symbol"`
-	LogoURL           *string                         `json:"logo_url"`
-	State             models.ChainAssetLifecycleState `json:"state"`
-	ReasonCode        *string                         `json:"reason_code"`
-	Capabilities      assetCapabilitiesResponse       `json:"capabilities"`
-	AllowlistRevision int64                           `json:"allowlist_revision"`
-	VerifiedPosition  *int64                          `json:"verified_position"`
-	VerifiedBlockHash *string                         `json:"verified_block_hash"`
-	Verification      json.RawMessage                 `json:"verification"`
-	CreatedAt         time.Time                       `json:"created_at"`
+	ID        uuid.UUID `json:"id"`
+	Code      string    `json:"code"`
+	Network   string    `json:"network"`
+	NetworkID uuid.UUID `json:"network_id"`
+	// Not models.AssetStandard: the models name standards no asset can be listed with.
+	Standard        string                    `json:"standard"`
+	Decimals        *int                      `json:"decimals"`
+	OnchainIdentity json.RawMessage           `json:"onchain_identity"`
+	Name            string                    `json:"name"`
+	Symbol          string                    `json:"symbol"`
+	LogoURL         *string                   `json:"logo_url"`
+	Capabilities    assetCapabilitiesResponse `json:"capabilities"`
 }
 
 type walletHistorySyncResponse struct {
@@ -107,21 +95,18 @@ type transactionInclusionResponse struct {
 }
 
 type transactionConfirmationResponse struct {
-	Mode              models.ConfirmationPolicyMode `json:"mode"`
-	Current           *int64                        `json:"current"`
-	Required          *int64                        `json:"required"`
-	Remaining         *int64                        `json:"remaining"`
-	ProgressPercent   *int16                        `json:"progress_percent"`
-	InclusionPosition *int64                        `json:"inclusion_position"`
-	ProcessedPosition *int64                        `json:"processed_position"`
-	RequiredPosition  *int64                        `json:"required_position"`
-	CurrentPhase      *models.ConfirmationPhase     `json:"current_phase"`
-	TargetPhase       *models.ConfirmationPhase     `json:"target_phase"`
-	PolicyID          uuid.UUID                     `json:"policy_id"`
-	PolicyVersion     int64                         `json:"policy_version"`
-	CalculatedAt      time.Time                     `json:"calculated_at"`
-	ScannerStale      bool                          `json:"scanner_stale"`
-	ScannerLag        *int64                        `json:"scanner_lag"`
+	Current           *int64    `json:"current"`
+	Required          *int64    `json:"required"`
+	Remaining         *int64    `json:"remaining"`
+	ProgressPercent   *int16    `json:"progress_percent"`
+	InclusionPosition *int64    `json:"inclusion_position"`
+	ProcessedPosition *int64    `json:"processed_position"`
+	RequiredPosition  *int64    `json:"required_position"`
+	PolicyID          uuid.UUID `json:"policy_id"`
+	PolicyVersion     int64     `json:"policy_version"`
+	CalculatedAt      time.Time `json:"calculated_at"`
+	ScannerStale      bool      `json:"scanner_stale"`
+	ScannerLag        *int64    `json:"scanner_lag"`
 }
 
 // One row per asset; the amount is signed, positive credits the project.
@@ -185,7 +170,8 @@ type withdrawalResponse struct {
 }
 
 type createWalletRequest struct {
-	NetworkID   uuid.UUID   `json:"network_id"`
+	// A code or an id; the handler stores and hashes the id it resolves to.
+	Network     string      `json:"network"`
 	ExternalID  string      `json:"external_id"`
 	AddressType string      `json:"address_type,omitempty"`
 	AssetIDs    []uuid.UUID `json:"asset_ids,omitempty"`
@@ -209,53 +195,45 @@ type createWithdrawalRequest struct {
 }
 
 func toNetworkResponse(record repositories.ExternalNetworkRecord) networkResponse {
-	response := networkResponse{
-		ID:          record.ID,
-		ChainID:     record.ChainID,
-		ChainCode:   record.ChainCode,
-		Name:        record.Name,
-		Symbol:      record.Symbol,
-		Network:     record.Network,
-		ExplorerURL: record.ExplorerURL,
-		CreatedAt:   record.CreatedAt,
+	explorer := record.ExplorerURL
+	if explorer != nil {
+		// The stored template's placeholder, spelled as the API names a transaction's hash.
+		template := strings.ReplaceAll(*explorer, "{{tx_id}}", "{tx_hash}")
+		explorer = &template
 	}
-	if record.PolicyID != nil && record.PolicyVersion != nil && record.ConfirmationMode != nil {
-		response.ConfirmationPolicy = &networkPolicyResponse{
-			ID:                        *record.PolicyID,
-			Version:                   *record.PolicyVersion,
-			Mode:                      *record.ConfirmationMode,
-			RequiredConfirmationCount: record.RequiredConfirmationCount,
-			TargetPhase:               record.TargetPhase,
-		}
+	return networkResponse{
+		ID:            record.ID,
+		Code:          record.Code,
+		Family:        record.Family,
+		Name:          record.Name,
+		NativeSymbol:  record.NativeSymbol,
+		Testnet:       record.Testnet,
+		ExplorerTxURL: explorer,
+		Confirmations: networkConfirmationsResponse{Required: record.RequiredConfirmations},
 	}
-	return response
 }
 
 func toAssetResponse(record repositories.ExternalAssetRecord) assetResponse {
+	identity := record.Identity
+	if record.Standard == models.AssetStandardNative {
+		// A native asset has no identity on chain beyond its network.
+		identity = nil
+	}
 	return assetResponse{
 		ID:              record.ID,
-		CoinID:          record.CoinID,
+		Code:            record.Code,
+		Network:         record.Network,
 		NetworkID:       record.NetworkID,
-		AssetKey:        record.AssetKey,
-		Standard:        record.Standard,
-		AmountModel:     record.AmountModel,
+		Standard:        string(record.Standard),
 		Decimals:        record.Decimals,
-		OnchainIdentity: record.Identity,
+		OnchainIdentity: identity,
 		Name:            record.Name,
 		Symbol:          record.Symbol,
 		LogoURL:         record.LogoURL,
-		State:           record.State,
-		ReasonCode:      record.ReasonCode,
 		Capabilities: assetCapabilitiesResponse{
 			Deposit:  record.DepositEnabled,
 			Withdraw: record.WithdrawEnabled,
-			Sweep:    record.SweepEnabled,
 		},
-		AllowlistRevision: record.AllowlistRevision,
-		VerifiedPosition:  record.VerifiedPosition,
-		VerifiedBlockHash: record.VerifiedBlockHash,
-		Verification:      record.Verification,
-		CreatedAt:         record.CreatedAt,
 	}
 }
 
@@ -326,7 +304,6 @@ func toTransactionResponse(record repositories.ExternalTransactionRecord) transa
 		Status:    record.State,
 		Inclusion: inclusion,
 		Confirmations: transactionConfirmationResponse{
-			Mode:              record.ConfirmationMode,
 			Current:           record.CurrentConfirmationCount,
 			Required:          record.RequiredConfirmationCount,
 			Remaining:         record.RemainingConfirmationCount,
@@ -334,8 +311,6 @@ func toTransactionResponse(record repositories.ExternalTransactionRecord) transa
 			InclusionPosition: record.InclusionPosition,
 			ProcessedPosition: record.ProcessedPosition,
 			RequiredPosition:  record.RequiredPosition,
-			CurrentPhase:      record.CurrentPhase,
-			TargetPhase:       record.TargetPhase,
 			PolicyID:          record.EffectivePolicyID,
 			PolicyVersion:     record.EffectivePolicyVersion,
 			CalculatedAt:      record.ConfirmationCalculatedAt,

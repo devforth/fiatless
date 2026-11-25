@@ -103,7 +103,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 	blockchains := []models.Blockchain{
 		{
 			ID:          uuid.MustParse(TronMainnetBlockchainID),
-			Name:        "Tron",
+			Name:        "TRON",
 			Symbol:      "TRX",
 			Network:     "MAINNET",
 			LogoURL:     "",
@@ -113,7 +113,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 		},
 		{
 			ID:          uuid.MustParse(TronNileBlockchainID),
-			Name:        "Tron",
+			Name:        "TRON",
 			Symbol:      "TRX",
 			Network:     "NILE",
 			LogoURL:     "",
@@ -143,7 +143,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 		},
 		{
 			ID:          uuid.MustParse(BSCTestnetBlockchainID),
-			Name:        "Binance Smart Chain",
+			Name:        "BNB Smart Chain",
 			Symbol:      "BSC",
 			Network:     "TESTNET",
 			LogoURL:     "",
@@ -153,7 +153,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 		},
 		{
 			ID:          uuid.MustParse(BSCMainnetBlockchainID),
-			Name:        "Binance Smart Chain",
+			Name:        "BNB Smart Chain",
 			Symbol:      "BSC",
 			Network:     "MAINNET",
 			LogoURL:     "",

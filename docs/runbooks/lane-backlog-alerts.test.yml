@@ -123,11 +123,11 @@ tests:
   # A drifted total pages once per table and network, however many replicas report it, and clears with the repair.
   - interval: 1m
     input_series:
-      - series: 'fiatless_kept_totals_drifted{kept="chain_address_balances", network_id="n1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_kept_totals_drifted{kept="chain_address_balances", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
         values: '0x10 2x20 0x10'
-      - series: 'fiatless_kept_totals_drifted{kept="chain_address_balances", network_id="n1", job="fiatless", instance="api-2"}'
+      - series: 'fiatless_kept_totals_drifted{kept="chain_address_balances", network="tron", network_id="n1", job="fiatless", instance="api-2"}'
         values: '0x10 2x20 0x10'
-      - series: 'fiatless_kept_totals_drifted{kept="wallet_movements", network_id="n1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_kept_totals_drifted{kept="wallet_movements", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
         values: '0x40'
     alert_rule_test:
       - eval_time: 13m
@@ -135,12 +135,37 @@ tests:
       - eval_time: 17m
         alertname: KeptTotalDrifted
         exp_alerts:
-          - exp_labels: {kept: chain_address_balances, network_id: n1, severity: page}
+          - exp_labels: {kept: chain_address_balances, network: tron, network_id: n1, severity: page}
             exp_annotations:
-              summary: "The kept chain_address_balances of network n1 differs from the history it sums."
+              summary: "The kept chain_address_balances of network tron differs from the history it sums."
               runbook: docs/runbooks/lane-backlog-alerts.md#kepttotaldrifted
       - eval_time: 38m
         alertname: KeptTotalDrifted
+
+  # A per-network alert names its network by the code the scrape writes beside the id, summed or not.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_withdrawals_over_the_fee_limit{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '2x40'
+      - series: 'fiatless_unrequested_arrivals_open{network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
+        values: '1x40'
+      - series: 'fiatless_unrequested_arrivals_open{network="bsc", network_id="n2", job="fiatless", instance="api-2"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PayoutsOverTheFeeLimit
+        exp_alerts:
+          - exp_labels: {network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "Payouts on network tron wait unsigned: their network fee today is above what this deployment may sign."
+              runbook: docs/runbooks/lane-backlog-alerts.md#payoutsoverthefeelimit
+      - eval_time: 35m
+        alertname: UnrequestedArrivalsOpen
+        exp_alerts:
+          - exp_labels: {network: bsc, network_id: n2, severity: ticket}
+            exp_annotations:
+              summary: "A customer address on network bsc received an asset it did not request."
+              runbook: docs/runbooks/lane-backlog-alerts.md#unrequestedarrivalsopen
 
   # A replica that never finishes a pass, or whose last pass is over an hour old, is named after 30 minutes.
   - interval: 1m

@@ -10,7 +10,8 @@ import (
 // itself is pinned by the lanes' shortage tests, which plan real holds.
 func TestTheNativeFundsGaugeIsPresentWhileSweepsAreQueued(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
-	series := fmt.Sprintf(`fiatless_sweeps_waiting_for_native_funds{network_id="%s"}`, n.blockchainID)
+	series := fmt.Sprintf(`fiatless_sweeps_waiting_for_native_funds{network="%s",network_id="%s"}`, n.code(),
+		n.blockchainID)
 
 	n.sweepItem(t, n.depositWallet(t), "settled", "", time.Hour, time.Hour)
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)

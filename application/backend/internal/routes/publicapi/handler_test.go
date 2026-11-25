@@ -17,7 +17,6 @@ import (
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/config"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/reqctx"
@@ -36,6 +35,8 @@ type fakePublicAPIStore struct {
 	err error
 
 	calls []string
+	// The network and asset codes the fake resolves, as ResolveNetwork and ResolveAsset take them.
+	codes map[string]uuid.UUID
 
 	networks                []repositories.ExternalNetworkRecord
 	assets                  []repositories.ExternalAssetRecord
@@ -79,6 +80,26 @@ type fakePublicAPIStore struct {
 
 func (s *fakePublicAPIStore) record(method string) {
 	s.calls = append(s.calls, method)
+}
+
+// As the SQL store: an id as sent, a code only through codes; unrecorded, so call lists show the reads.
+func (s *fakePublicAPIStore) ResolveNetwork(_ context.Context, field, reference string) (uuid.UUID, error) {
+	return s.resolve(field, reference)
+}
+
+func (s *fakePublicAPIStore) ResolveAsset(_ context.Context, field, reference string, _ *uuid.UUID) (uuid.UUID, error) {
+	return s.resolve(field, reference)
+}
+
+func (s *fakePublicAPIStore) resolve(field, reference string) (uuid.UUID, error) {
+	if id, err := uuid.Parse(reference); err == nil && id != uuid.Nil {
+		return id, nil
+	}
+	if id, ok := s.codes[reference]; ok {
+		return id, nil
+	}
+	return uuid.Nil, &repositories.FieldError{Field: field, Message: field + " names nothing this install runs",
+		Err: repositories.ErrExternalAPIInvalid}
 }
 
 func (s *fakePublicAPIStore) ListNetworks(_ context.Context, query repositories.NetworkListQuery) ([]repositories.ExternalNetworkRecord, error) {
@@ -243,14 +264,14 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 		{name: "networks", operationID: "listNetworks", methodName: "ListNetworks", handler: func(h *Handler) apiHandler { return h.ListNetworks }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil) }, wantStatus: http.StatusOK},
 		{name: "assets", operationID: "listAssets", methodName: "ListAssets", handler: func(h *Handler) apiHandler { return h.ListAssets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/assets", nil) }, wantStatus: http.StatusOK},
 		{name: "create wallet", operationID: "createWallet", methodName: "CreateQueuedDepositWallet", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order-1","asset_ids":[%q]}`, networkID, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order-1","asset_ids":[%q]}`, networkID, assetID), true)
 		}, wantStatus: http.StatusAccepted},
 		{name: "list wallets", operationID: "listWallets", methodName: "ListDepositWallets", handler: func(h *Handler) apiHandler { return h.ListWallets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/wallets", nil) }, wantStatus: http.StatusOK},
 		{name: "get wallet", operationID: "getWallet", methodName: "GetDepositWallet", handler: func(h *Handler) apiHandler { return h.GetWallet }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/wallets/"+resourceID.String(), resourceID)
 		}, wantStatus: http.StatusOK},
 		{name: "list balances", operationID: "listBalances", methodName: "GetProjectBalances", handler: func(h *Handler) apiHandler { return h.ListBalances }, request: func() *http.Request {
-			return httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
+			return httptest.NewRequest(http.MethodGet, "/api/v1/balances?network="+networkID.String(), nil)
 		}, wantStatus: http.StatusOK},
 		{name: "list transactions", operationID: "listTransactions", methodName: "ListTransactions", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/transactions", nil) }, wantStatus: http.StatusOK},
 		{name: "get transaction", operationID: "getTransaction", methodName: "GetTransaction", handler: func(h *Handler) apiHandler { return h.GetTransaction }, request: func() *http.Request {
@@ -308,15 +329,15 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 			}
 			store := &fakePublicAPIStore{
 				networks: []repositories.ExternalNetworkRecord{{
-					ID: networkID, ChainID: uuid.New(), ChainCode: "bitcoin", Name: "Bitcoin", Symbol: "BTC",
-					Network: models.BlockchainNetwork(models.BitcoinSignet), CreatedAt: now,
+					ID: networkID, Code: "bitcoin", Family: "bitcoin", Name: "Bitcoin Signet", NativeSymbol: "BTC",
+					Testnet: true, RequiredConfirmations: 6, CreatedAt: now,
 				}},
 				assets: []repositories.ExternalAssetRecord{{
-					ID: assetID, CoinID: uuid.New(), NetworkID: networkID, AssetKey: "native",
-					Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
+					ID: assetID, Code: "btc", Network: "bitcoin", NetworkID: networkID, AssetKey: "native",
+					Standard: models.AssetStandardNative, Decimals: &decimals,
 					Identity: json.RawMessage(`{"kind":"native"}`), Name: "Bitcoin", Symbol: "BTC",
 					State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-					AllowlistRevision: 1, Verification: json.RawMessage(`{}`), CreatedAt: now,
+					AllowlistRevision: 1, CreatedAt: now,
 				}},
 				wallets:      []repositories.DepositWalletRecord{wallet},
 				wallet:       &wallet,
@@ -389,7 +410,7 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 			Available: testutil.MustParseExactAmount("-2.5"),
 		},
 	}}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network="+networkID.String(), nil)
 	response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
@@ -422,7 +443,7 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 	}
 
 	emptyStore := &fakePublicAPIStore{balances: nil}
-	emptyRequest := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
+	emptyRequest := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network="+networkID.String(), nil)
 	emptyResponse := execute(t, newTestHandler(emptyStore).ListBalances, withPublicAPIPrincipal(t, emptyRequest))
 	emptyDocument := decodeJSONDocument(t, emptyResponse)
 	if empty, ok := emptyDocument["balances"].([]any); !ok || len(empty) != 0 {
@@ -431,8 +452,8 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 }
 
 func TestPublicAPIBalancesRefuseAnUnselectedNetwork(t *testing.T) {
-	for _, query := range []string{"", "?network_id=", "?network_id=not-a-uuid",
-		"?network_id=00000000-0000-0000-0000-000000000000"} {
+	for _, query := range []string{"", "?network=", "?network=not-a-code",
+		"?network=00000000-0000-0000-0000-000000000000"} {
 		store := &fakePublicAPIStore{}
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/balances"+query, nil)
 		response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request))
@@ -470,7 +491,7 @@ func TestPublicAPIRejectsMissingPrincipalAndIdempotencyKeyBeforeStore(t *testing
 		handler func(*Handler) apiHandler
 		body    string
 	}{
-		{name: "wallet", handler: func(h *Handler) apiHandler { return h.CreateWallet }, body: fmt.Sprintf(`{"network_id":%q,"external_id":"order","asset_ids":[%q]}`, networkID, assetID)},
+		{name: "wallet", handler: func(h *Handler) apiHandler { return h.CreateWallet }, body: fmt.Sprintf(`{"network":%q,"external_id":"order","asset_ids":[%q]}`, networkID, assetID)},
 		{name: "withdrawal", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, body: fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal"}`, assetID)},
 	}
 	for _, test := range tests {
@@ -532,31 +553,11 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 		assertJSONNumber(t, confirmations["required"], "19")
 		assertJSONNumber(t, confirmations["remaining"], "14")
 		assertJSONNumber(t, confirmations["progress_percent"], "26")
-		if confirmations["current_phase"] != nil || confirmations["target_phase"] != nil {
-			t.Fatalf("count phase fields = %v/%v, want null/null", confirmations["current_phase"], confirmations["target_phase"])
-		}
-	})
-
-	t.Run("phase snapshot explicit null counts", func(t *testing.T) {
-		currentPhase := models.ConfirmationPhasePendingValidation
-		targetPhase := models.ConfirmationPhaseValidated
-		store := &fakePublicAPIStore{transaction: &repositories.ExternalTransactionRecord{
-			ID: transactionID, NetworkID: networkID, TxHash: "xrpl-hash", State: models.ChainTransactionStateDetected,
-			ConfirmationMode: models.ConfirmationPolicyModeValidated, EffectivePolicyID: policyID, EffectivePolicyVersion: 2,
-			CurrentPhase: &currentPhase, TargetPhase: &targetPhase, ConfirmationCalculatedAt: now,
-			CreatedAt: now, UpdatedAt: now,
-		}}
-		response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID)))
-		document := decodeJSONDocument(t, response)
-		confirmations := document["confirmations"].(map[string]any)
-		for _, field := range []string{"current", "required", "remaining", "progress_percent", "required_position"} {
-			value, exists := confirmations[field]
-			if !exists || value != nil {
-				t.Fatalf("phase field %s = %#v (exists %v), want explicit null", field, value, exists)
+		// Count is the only mode: no mode and no phase is published.
+		for _, gone := range []string{"mode", "current_phase", "target_phase"} {
+			if _, present := confirmations[gone]; present {
+				t.Fatalf("confirmations.%s is published: %v", gone, confirmations)
 			}
-		}
-		if confirmations["current_phase"] != "pending_validation" || confirmations["target_phase"] != "validated" {
-			t.Fatalf("phase response = %v/%v", confirmations["current_phase"], confirmations["target_phase"])
 		}
 	})
 
@@ -673,8 +674,8 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 	handler.now = func() time.Time { return now }
 
 	bodies := []string{
-		fmt.Sprintf(`{"network_id":%q,"external_id":"order","asset_ids":[%q,%q,%q]}`, networkID, assetB, assetA, assetA),
-		fmt.Sprintf(`{"network_id":%q,"external_id":"order","asset_ids":[%q,%q]}`, networkID, assetA, assetB),
+		fmt.Sprintf(`{"network":%q,"external_id":"order","asset_ids":[%q,%q,%q]}`, networkID, assetB, assetA, assetA),
+		fmt.Sprintf(`{"network":%q,"external_id":"order","asset_ids":[%q,%q]}`, networkID, assetA, assetB),
 	}
 	for index, body := range bodies {
 		request := jsonRequest(http.MethodPost, "/api/v1/wallets", body, true)
@@ -812,17 +813,16 @@ func TestPublicAPITransactionFiltersAndBoundReachTheStore(t *testing.T) {
 	handler := newTestHandler(store)
 	handler.now = func() time.Time { return from }
 	values := url.Values{
-		"wallet_id":         {walletID.String()},
-		"network_id":        {networkID.String()},
-		"asset_id":          {assetID.String()},
-		"status":            {"confirming"},
-		"source":            {"deposit"},
-		"tx_hash":           {"canonical-hash"},
-		"confirmation_mode": {"count"},
-		"scanner_stale":     {"true"},
-		"created_from":      {from.Format(time.RFC3339)},
-		"created_to":        {to.Format(time.RFC3339)},
-		"limit":             {"2"},
+		"wallet_id":     {walletID.String()},
+		"network":       {networkID.String()},
+		"asset":         {assetID.String()},
+		"status":        {"confirming"},
+		"source":        {"deposit"},
+		"tx_hash":       {"canonical-hash"},
+		"scanner_stale": {"true"},
+		"created_from":  {from.Format(time.RFC3339)},
+		"created_to":    {to.Format(time.RFC3339)},
+		"limit":         {"2"},
 	}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/transactions?"+values.Encode(), nil)
 	request = withPublicAPIPrincipal(t, request)
@@ -837,7 +837,6 @@ func TestPublicAPITransactionFiltersAndBoundReachTheStore(t *testing.T) {
 		query.AssetID == nil || *query.AssetID != assetID ||
 		query.State == nil || *query.State != models.ChainTransactionStateConfirming ||
 		query.Source != "deposit" || query.TxHash != "canonical-hash" ||
-		query.ConfirmationMode == nil || *query.ConfirmationMode != models.ConfirmationPolicyModeCount ||
 		query.ScannerStale == nil || !*query.ScannerStale ||
 		query.CreatedFrom == nil || !query.CreatedFrom.Equal(from) ||
 		query.CreatedTo == nil || !query.CreatedTo.Equal(to) {
@@ -860,36 +859,60 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 	now := time.Date(2026, time.July, 12, 10, 0, 0, 0, time.UTC)
 
 	t.Run("asset", func(t *testing.T) {
-		store := &fakePublicAPIStore{assets: []repositories.ExternalAssetRecord{{
-			ID: assetID, CoinID: uuid.New(), NetworkID: networkID, AssetKey: "xrpl:USD:rIssuer",
-			Standard: models.AssetStandardXRPLIssued, AmountModel: ledger.AmountModelXRPLDecimal,
+		store := &fakePublicAPIStore{codes: map[string]uuid.UUID{"xrpl": networkID}, assets: []repositories.ExternalAssetRecord{{
+			ID: assetID, Code: "usd", Network: "xrpl", NetworkID: networkID, AssetKey: "xrpl:USD:rIssuer",
+			Standard: models.AssetStandardXRPLIssued,
 			Identity: json.RawMessage(`{"currency":"USD","issuer":"rIssuer"}`), Name: "USD", Symbol: "USD",
-			State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-			AllowlistRevision: 2, Verification: json.RawMessage(`{"validated":true}`), CreatedAt: now,
+			State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true, SweepEnabled: true,
+			AllowlistRevision: 2, CreatedAt: now,
 		}}}
-		request := httptest.NewRequest(
-			http.MethodGet,
-			"/api/v1/assets?network_id="+networkID.String()+"&state=active&limit=5",
-			nil,
-		)
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/assets?network=xrpl&code=USD&limit=5", nil)
 		request = withPublicAPIPrincipal(t, request)
 		response := execute(t, newTestHandler(store).ListAssets, request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 		}
-		if store.assetQuery.NetworkID == nil || *store.assetQuery.NetworkID != networkID ||
+		// Only an active asset is listed, whatever the request.
+		if store.assetQuery.NetworkID == nil || *store.assetQuery.NetworkID != networkID || store.assetQuery.Code != "USD" ||
 			store.assetQuery.State == nil || *store.assetQuery.State != models.ChainAssetStateActive ||
 			store.assetQuery.Limit != 6 {
 			t.Fatalf("asset query = %+v calls=%+v", store.assetQuery, store.calls)
 		}
+		assertMatchesSpec(t, "listAssets", response.Code, response.Body.Bytes())
 		document := decodeJSONDocument(t, response)
 		asset := document["data"].([]any)[0].(map[string]any)
-		if asset["amount_model"] != "xrpl_decimal" || asset["decimals"] != nil {
-			t.Fatalf("asset amount shape = model:%v decimals:%v", asset["amount_model"], asset["decimals"])
+		if asset["code"] != "usd" || asset["network"] != "xrpl" || asset["decimals"] != nil {
+			t.Fatalf("asset = %#v", asset)
 		}
-		capabilities := asset["capabilities"].(map[string]any)
-		if capabilities["deposit"] != true || capabilities["withdraw"] != true || capabilities["sweep"] != false {
+		if identity, _ := asset["onchain_identity"].(map[string]any); identity["currency"] != "USD" || identity["issuer"] != "rIssuer" {
+			t.Fatalf("issued identity = %#v", asset["onchain_identity"])
+		}
+		// The sweep switch is the operator's: the public object says nothing of it.
+		if capabilities := asset["capabilities"].(map[string]any); len(capabilities) != 2 ||
+			capabilities["deposit"] != true || capabilities["withdraw"] != true {
 			t.Fatalf("asset capabilities = %#v", capabilities)
+		}
+		for _, request := range []string{"?state=active", "?network_id=" + networkID.String()} {
+			response := execute(t, newTestHandler(store).ListAssets,
+				withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/assets"+request, nil)))
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("GET /assets%s = %d, want 400 for a parameter the API dropped", request, response.Code)
+			}
+		}
+	})
+
+	t.Run("native asset", func(t *testing.T) {
+		store := &fakePublicAPIStore{assets: []repositories.ExternalAssetRecord{{
+			ID: assetID, Code: "btc", Network: "bitcoin", NetworkID: networkID, AssetKey: "native",
+			Standard: models.AssetStandardNative, Decimals: publicAPIPtr(8), Identity: json.RawMessage(`{"kind":"native"}`),
+			Name: "Bitcoin", Symbol: "BTC", State: models.ChainAssetStateActive, CreatedAt: now,
+		}}}
+		response := execute(t, newTestHandler(store).ListAssets,
+			withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/assets", nil)))
+		assertMatchesSpec(t, "listAssets", response.Code, response.Body.Bytes())
+		asset := decodeJSONDocument(t, response)["data"].([]any)[0].(map[string]any)
+		if identity, present := asset["onchain_identity"]; !present || identity != nil {
+			t.Fatalf("a native asset's identity = %#v (present %v), want null", identity, present)
 		}
 	})
 
@@ -904,7 +927,7 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 			CreatedAt: now, UpdatedAt: now,
 		}}}
 		values := url.Values{
-			"network_id":  {networkID.String()},
+			"network":     {networkID.String()},
 			"external_id": {"order-48291"},
 			"status":      {"active"},
 			"limit":       {"7"},
@@ -942,25 +965,25 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 		request func() *http.Request
 	}{
 		{name: "unknown wallet field", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order","unknown":true}`, networkID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order","unknown":true}`, networkID), true)
 		}},
 		{name: "trailing JSON", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order"} {}`, networkID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order"} {}`, networkID), true)
 		}},
 		{name: "missing content type", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			r := jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order"}`, networkID), true)
+			r := jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order"}`, networkID), true)
 			r.Header.Del("Content-Type")
 			return r
 		}},
 		{name: "nil network", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/wallets", `{"network_id":"00000000-0000-0000-0000-000000000000","external_id":"order"}`, true)
+			return jsonRequest(http.MethodPost, "/api/v1/wallets", `{"network":"00000000-0000-0000-0000-000000000000","external_id":"order"}`, true)
 		}},
 		{name: "unknown address type", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order","address_type":"custom_address"}`, networkID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order","address_type":"custom_address"}`, networkID), true)
 		}},
 		// A legacy signature commits to no amount, so no deposit address is a p2pkh one; the rest of the body is valid.
 		{name: "legacy address type", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order","address_type":"p2pkh","asset_ids":[%q]}`, networkID, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order","address_type":"p2pkh","asset_ids":[%q]}`, networkID, assetID), true)
 		}},
 		{name: "amount as JSON number", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/withdrawals", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":1.25,"destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal"}`, assetID), true)
@@ -984,7 +1007,7 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 			return jsonRequest(http.MethodPost, "/api/v1/withdrawals", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"priority"}`, assetID), true)
 		}},
 		{name: "unicode idempotency key", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
-			r := jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order","asset_ids":[%q]}`, networkID, assetID), true)
+			r := jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order","asset_ids":[%q]}`, networkID, assetID), true)
 			r.Header.Set("Idempotency-Key", "wallet-☃")
 			return r
 		}},
@@ -1027,7 +1050,7 @@ func TestPublicAPIRejectsEmptyWalletAssetSetBeforeStore(t *testing.T) {
 	request := jsonRequest(
 		http.MethodPost,
 		"/api/v1/wallets",
-		fmt.Sprintf(`{"network_id":%q,"external_id":"order","asset_ids":[]}`, networkID),
+		fmt.Sprintf(`{"network":%q,"external_id":"order","asset_ids":[]}`, networkID),
 		true,
 	)
 	response := execute(

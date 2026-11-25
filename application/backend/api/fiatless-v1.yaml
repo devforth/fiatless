@@ -43,7 +43,8 @@ paths:
       summary: List networks
       description: |
         Returns every network your install has turned on, EVM networks the
-        operator added included. Each one carries its confirmation policy.
+        operator added included. Each one carries the confirmations a payment
+        needs. Every request that takes a network takes its `code` or its `id`.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -74,28 +75,30 @@ paths:
       tags: [Catalog]
       summary: List assets
       description: |
-        Every asset belongs to one network. `asset_key` is unique only within
-        its `network_id`, so every native asset has the key `native`.
+        Lists the assets you can use: every asset belongs to one network, and
+        one the operator has not enabled yet is not listed. `code=usdt&network=tron`
+        finds USDT on TRON.
 
-        A capability is `true` only while the asset's state allows it and the
-        install runs that workflow for the asset.
+        A capability is `true` only while the install runs that workflow for
+        the asset.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
-        - name: network_id
+        - $ref: '#/components/parameters/Network'
+        - name: code
           in: query
           required: false
-          description: A network's `id` from `listNetworks`; an unknown one answers `400` with `error.field`.
+          description: |
+            A coin's `code`, in any case. One network can list two assets of
+            one code, such as a token and its bridged copy. A code no coin of
+            this install has answers `400` with `error.field`.
           schema:
             type: string
-            format: uuid
-        - name: state
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AssetState'
+            minLength: 1
+            maxLength: 100
+          example: usdt
       responses:
         '200':
           description: One page of assets.
@@ -122,8 +125,8 @@ paths:
       summary: List USD rates
       description: |
         Returns the stored USD rate of each coin, with the providers behind it.
-        This call never asks a provider. Find an asset's coin by its `coin_id`
-        from `listAssets`; a symbol alone does not say which coin it is.
+        This call never asks a provider. An asset's `code` from `listAssets` is
+        its coin's code here; a symbol alone does not say which coin it is.
 
         Without `coin_codes`, every configured coin is listed, including coins
         with no rate. `coin_codes` takes up to 100 unique codes, comma-separated.
@@ -182,7 +185,7 @@ paths:
       tags: [Wallets]
       summary: List customer addresses
       description: |
-        Filter by `external_id` and `network_id` to find one customer's address.
+        Filter by `external_id` and `network` to find one customer's address.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -195,13 +198,7 @@ paths:
             type: string
             minLength: 1
             maxLength: 255
-        - name: network_id
-          in: query
-          required: false
-          description: An unknown one answers `400` with `error.field`.
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/Network'
         - name: status
           in: query
           required: false
@@ -349,13 +346,18 @@ paths:
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - name: network_id
+        - name: network
           in: query
           required: true
-          description: A network's `id` from `listNetworks`; an unknown one answers `400` with `error.field`.
+          description: |
+            A network's `code`, in any case, or its `id`, from `listNetworks`. One
+            that names no network of this install answers `400` with
+            `error.field`.
           schema:
             type: string
-            format: uuid
+            minLength: 1
+            maxLength: 100
+          example: tron
       responses:
         '200':
           description: Every balance on the network.
@@ -399,20 +401,20 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: network_id
+        - $ref: '#/components/parameters/Network'
+        - name: asset
           in: query
           required: false
-          description: An unknown one answers `400` with `error.field`.
+          description: |
+            An asset's `id`, or its `code` in any case, read within `network`
+            when the request names one. A code that names no asset, or more than
+            one (USDT on two networks, a token and its bridged copy), answers
+            `400` with `error.field`, the candidates' ids in its message.
           schema:
             type: string
-            format: uuid
-        - name: asset_id
-          in: query
-          required: false
-          description: An unknown one answers `400` with `error.field`.
-          schema:
-            type: string
-            format: uuid
+            minLength: 1
+            maxLength: 100
+          example: usdt
         - name: source
           in: query
           required: false
@@ -451,11 +453,6 @@ paths:
           schema:
             type: string
             format: date-time
-        - name: confirmation_mode
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/ConfirmationMode'
         - name: scanner_stale
           in: query
           required: false
@@ -1026,6 +1023,20 @@ components:
       schema:
         type: string
         format: uuid
+    Network:
+      name: network
+      in: query
+      required: false
+      description: |
+        A network's `code`, in any case, or its `id`, from `listNetworks`. A
+        code names the network this install runs for it, so the same code works
+        on a testnet install and a mainnet one. One that names no network of
+        this install answers `400` with `error.field`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+      example: tron
 
   headers:
     XRequestID:
@@ -1377,72 +1388,68 @@ components:
       additionalProperties: false
       required:
         - id
-        - chain_id
-        - chain_code
+        - code
+        - family
         - name
-        - symbol
-        - network
-        - explorer_url
-        - confirmation_policy
-        - created_at
+        - native_symbol
+        - testnet
+        - explorer_tx_url
+        - confirmations
       properties:
         id:
           type: string
           format: uuid
-        chain_id:
-          type: string
-          format: uuid
-          description: Logical chain UUID shared by its concrete network rows.
-        chain_code:
+        code:
           type: string
           minLength: 1
-          example: tron
+          description: |
+            What every request that takes a network takes in place of its `id`:
+            `tron`, `ethereum`, `bsc`, `bitcoin`, `solana`, `xrpl`, or
+            `evm-<chain id>` for an EVM network the operator added. An install
+            runs one network of each code, so the code is the same on a testnet
+            install and a mainnet one.
+          examples: [tron, ethereum, bsc, bitcoin, solana, xrpl, evm-137]
+        family:
+          type: string
+          enum: [evm, tron, bitcoin, solana, xrpl]
+          description: |
+            The family whose rules the network follows: its address format, its
+            tokens, and what a payout's `destination` may carry, such as a `tag`
+            on `xrpl` and a `wallet_owner` for a token on `solana`.
         name:
           type: string
           minLength: 1
-          example: TRON Mainnet
-        symbol:
+          description: The network's name for people, a test network's own name included.
+          examples: [TRON Nile, Ethereum, Bitcoin Signet]
+        native_symbol:
           type: string
           minLength: 1
+          description: The symbol of the coin the network's fees are paid in.
           example: TRX
-        network:
-          type: string
-          minLength: 1
-          description: The chain's own name for the network, such as `MAINNET`, `NILE` or `SEPOLIA`.
-        explorer_url:
+        testnet:
+          type: boolean
+          description: True on a test network, whose coins have no value.
+        explorer_tx_url:
           type: [string, 'null']
-          description: The explorer's address of a transaction, `{{tx_id}}` standing for its hash; null when none is configured.
-        confirmation_policy:
-          oneOf:
-            - $ref: '#/components/schemas/ConfirmationPolicy'
-            - type: 'null'
-          description: Null until an active immutable policy head is configured.
-        created_at:
-          type: string
-          format: date-time
+          description: |
+            A transaction's page on a block explorer, `{tx_hash}` standing for
+            the transaction's `tx_hash`; null when the operator set none.
+          example: https://nile.tronscan.org/#/transaction/{tx_hash}
+        confirmations:
+          $ref: '#/components/schemas/NetworkConfirmations'
 
-    ConfirmationPolicy:
+    NetworkConfirmations:
       type: object
       additionalProperties: false
-      required: [id, version, mode, required_confirmation_count, target_phase]
+      required: [required]
       properties:
-        id:
-          type: string
-          format: uuid
-        version:
+        required:
           type: integer
           minimum: 1
-        mode:
-          $ref: '#/components/schemas/ConfirmationMode'
-        required_confirmation_count:
-          type: [integer, 'null']
-          minimum: 1
-          description: Non-null only for count mode.
-        target_phase:
-          oneOf:
-            - $ref: '#/components/schemas/ConfirmationPhase'
-            - type: 'null'
-          description: Non-null only for phase modes.
+          description: |
+            The blocks that must include or follow a payment before it is
+            confirmed and credited; a transaction's `confirmations.required`.
+          example: 19
 
     NetworkPage:
       type: object
@@ -1462,65 +1469,46 @@ components:
       enum:
         - native
         - evm_erc20
-        - tron_trc10
         - tron_trc20
         - solana_spl
-        - solana_token_2022
         - xrpl_issued
-
-    AmountModel:
-      type: string
-      enum: [atomic_integer, xrpl_decimal]
-
-    AssetState:
-      type: string
-      enum: [pending_validation, pending_backfill, active, quarantined, rejected]
 
     Asset:
       type: object
       additionalProperties: false
       required:
         - id
-        - coin_id
+        - code
+        - network
         - network_id
-        - asset_key
         - standard
-        - amount_model
         - decimals
         - onchain_identity
         - name
         - symbol
         - logo_url
-        - state
-        - reason_code
         - capabilities
-        - allowlist_revision
-        - verified_position
-        - verified_block_hash
-        - verification
-        - created_at
       properties:
         id:
           type: string
           format: uuid
-        coin_id:
+          description: The asset's identity; two assets of one network can share a `code`.
+        code:
           type: string
-          format: uuid
-          description: The coin this asset is, shared by its assets on other networks.
+          minLength: 1
+          description: |
+            The coin's code, the same on every network that carries it, and the
+            code `listRates` keys its rate by. Requests compare it without
+            regard to case.
+          example: usdt
+        network:
+          type: string
+          minLength: 1
+          description: The `code` of the asset's network.
+          example: tron
         network_id:
           type: string
           format: uuid
-        asset_key:
-          type: string
-          minLength: 1
-          description: Unique within `network_id`, never across networks.
-          examples:
-            - native
-            - evm:erc20:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
-            - tron:trc10:1002000
-            - tron:trc20:TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj
-            - solana:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
-            - xrpl:USD:r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59
         standard:
           $ref: '#/components/schemas/AssetStandard'
         symbol:
@@ -1529,67 +1517,73 @@ components:
         name:
           type: string
           minLength: 1
+          example: Tether USD
         logo_url:
           type: [string, 'null']
           description: A path on the install's own origin, such as `/static/btc.svg`; null when the coin has no logo.
-        amount_model:
-          $ref: '#/components/schemas/AmountModel'
         decimals:
           type: [integer, 'null']
           minimum: 0
           maximum: 255
-          description: Required for atomic_integer and null for xrpl_decimal.
+          description: |
+            The decimal places an amount of the asset may have. Null only for
+            an XRPL issued currency, whose amounts are decimals of their own.
         onchain_identity:
-          $ref: '#/components/schemas/AssetIdentity'
-        state:
-          $ref: '#/components/schemas/AssetState'
-        reason_code:
-          type: [string, 'null']
-          description: Stable machine-readable reason when the asset is not active.
+          oneOf:
+            - $ref: '#/components/schemas/AssetIdentity'
+            - type: 'null'
+          description: Null for a network's native coin.
         capabilities:
           $ref: '#/components/schemas/AssetCapabilities'
-        allowlist_revision:
-          type: integer
-          minimum: 1
-        verified_position:
-          type: [integer, 'null']
-          minimum: 0
-          description: Last chain position at which identity and risk controls were verified.
-        verified_block_hash:
-          type: [string, 'null']
-          description: Block hash paired with `verified_position`, when available.
-        verification:
-          type: object
-          additionalProperties: true
-          description: How this asset was verified, as recorded for its current state.
-        created_at:
-          type: string
-          format: date-time
 
     AssetIdentity:
-      type: object
-      additionalProperties: true
-      description: |
-        The asset's identity on chain. Its keys depend on `standard`: ignore
-        keys you do not know, and select assets by `asset_key`.
+      description: The token on chain, by its `standard`.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [contract_address]
+          description: An `evm_erc20` or `tron_trc20` token's contract.
+          properties:
+            contract_address:
+              type: string
+              minLength: 1
+        - type: object
+          additionalProperties: false
+          required: [token_program_id, mint]
+          description: A `solana_spl` token's mint and the program that owns it.
+          properties:
+            token_program_id:
+              type: string
+              minLength: 1
+            mint:
+              type: string
+              minLength: 1
+        - type: object
+          additionalProperties: false
+          required: [currency, issuer]
+          description: An `xrpl_issued` currency and its issuer.
+          properties:
+            currency:
+              type: string
+              minLength: 1
+            issuer:
+              type: string
+              minLength: 1
 
     AssetCapabilities:
       type: object
       additionalProperties: false
-      description: |
-        What the asset can be used for now. A capability is `true` only while
-        the asset's state allows it and the install runs that workflow.
+      description: What the asset can be used for now, on this install.
       required:
         - deposit
         - withdraw
-        - sweep
       properties:
         deposit:
           type: boolean
+          description: A payment of it to a customer address is credited.
         withdraw:
           type: boolean
-        sweep:
-          type: boolean
+          description: A payout can send it.
 
     AssetPage:
       type: object
@@ -1607,11 +1601,19 @@ components:
     CreateWalletRequest:
       type: object
       additionalProperties: false
-      required: [network_id, external_id, asset_ids]
+      required: [network, external_id, asset_ids]
       properties:
-        network_id:
+        network:
           type: string
-          format: uuid
+          minLength: 1
+          maxLength: 100
+          description: |
+            The network's `code`, in any case, or its `id`, from `listNetworks`.
+            A code is the network this install runs for it; one that names none
+            answers `400` with `error.field`, an unknown `id` `404`. The address's
+            `network_id` is the network's `id` either way, and a replay may name
+            the network either way.
+          examples: [bitcoin, 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3]
         external_id:
           type: string
           minLength: 1
@@ -2282,27 +2284,10 @@ components:
         numbers and exponent notation are refused.
       examples: ['1', '0.000001', '125.500000']
 
-    ConfirmationMode:
-      type: string
-      enum: [count, safe_tag, finalized_tag, commitment, validated]
-
-    ConfirmationPhase:
-      type: string
-      enum:
-        - pending
-        - included
-        - safe
-        - processed
-        - confirmed
-        - finalized
-        - pending_validation
-        - validated
-
     Confirmation:
       type: object
       additionalProperties: false
       required:
-        - mode
         - current
         - required
         - remaining
@@ -2310,16 +2295,12 @@ components:
         - inclusion_position
         - processed_position
         - required_position
-        - current_phase
-        - target_phase
         - policy_id
         - policy_version
         - calculated_at
         - scanner_stale
         - scanner_lag
       properties:
-        mode:
-          $ref: '#/components/schemas/ConfirmationMode'
         current:
           type: [integer, 'null']
           minimum: 0
@@ -2342,14 +2323,6 @@ components:
         required_position:
           type: [integer, 'null']
           minimum: 0
-        current_phase:
-          oneOf:
-            - $ref: '#/components/schemas/ConfirmationPhase'
-            - type: 'null'
-        target_phase:
-          oneOf:
-            - $ref: '#/components/schemas/ConfirmationPhase'
-            - type: 'null'
         policy_id:
           type: string
           format: uuid
@@ -2365,34 +2338,15 @@ components:
           type: [integer, 'null']
           minimum: 0
       examples:
-        - mode: count
-          current: 5
+        - current: 5
           required: 19
           remaining: 14
           progress_percent: 26
           inclusion_position: 67123450
           processed_position: 67123454
           required_position: 67123468
-          current_phase: null
-          target_phase: null
           policy_id: 8295bd60-2dba-4a52-a48a-7cd8a7c3ed7b
           policy_version: 3
-          calculated_at: '2026-07-11T20:10:00Z'
-          scanner_stale: false
-          scanner_lag: 0
-
-        - mode: commitment
-          current: null
-          required: null
-          remaining: null
-          progress_percent: null
-          inclusion_position: 351220001
-          processed_position: 351220014
-          required_position: null
-          current_phase: confirmed
-          target_phase: finalized
-          policy_id: dc6926e0-8215-4c83-9898-a2ececdcf344
-          policy_version: 2
           calculated_at: '2026-07-11T20:10:00Z'
           scanner_stale: false
           scanner_lag: 0

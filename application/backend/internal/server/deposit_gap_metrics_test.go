@@ -63,7 +63,8 @@ func TestMetricsExportOpenDepositGapsAndUnreadWallets(t *testing.T) {
 	for _, want := range []string{
 		`fiatless_deposit_gap_incidents_open{kind="deposit_gap"} 1` + "\n",
 		`fiatless_deposit_gap_incidents_open{kind="ledger_above_chain"} 1` + "\n",
-		`fiatless_deposit_balance_read_failures{network_id="` + network.String() + `"} 1` + "\n",
+		`fiatless_deposit_balance_read_failures{network="tron-` + network.String()[:8] + `",network_id="` +
+			network.String() + `"} 1` + "\n",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered output missing %q:\n%s", want, rendered)

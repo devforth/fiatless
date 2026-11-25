@@ -86,13 +86,13 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 		constants.GetEthereumBlockchainID(models.EthereumMainnet), "native").String()
 	for _, path := range []string{
 		"/livez", "/readyz", "/api/v1/metrics", "/api/v1/networks", "/api/v1/assets",
-		"/api/v1/balances?network_id=" + ethereum, "/api/v1/wallets", "/api/v1/transactions",
+		"/api/v1/balances?network=" + ethereum, "/api/v1/wallets", "/api/v1/transactions",
 		"/api/v1/webhook-endpoints", "/api/v1/webhook-deliveries", "/api/v1/admin/treasury",
 	} {
 		call(http.MethodGet, path, "")
 	}
 	walletID := created(t, call, "/api/v1/wallets",
-		fmt.Sprintf(`{"network_id":%q,"external_id":"leak-check","asset_ids":[%q]}`, ethereum, native))
+		fmt.Sprintf(`{"network":%q,"external_id":"leak-check","asset_ids":[%q]}`, ethereum, native))
 	if err := application.DepositWalletAllocationTask.Do(ctx); err != nil {
 		t.Fatalf("allocate the customer address: %v", err)
 	}

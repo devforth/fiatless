@@ -177,7 +177,7 @@ SELECT actor_id, action, occurred_at, metadata->>'reason'
   FROM audit_events WHERE target_id = '<id>' ORDER BY occurred_at;
 ```
 
-On the running backend, `GET /api/v1/assets?network_id=<blockchain-uuid>` lists
+On the running backend, `GET /api/v1/assets?network=<code or blockchain-uuid>` lists
 the token with `deposit` and `withdraw` on once the scanner has adopted it.
 
 In the operator console the asset appears in the **Assets** panel of its

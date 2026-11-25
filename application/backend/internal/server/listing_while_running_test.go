@@ -364,13 +364,13 @@ func (api listingAPI) payout(key string, asset uuid.UUID, amount string) listing
 
 func (api listingAPI) wallet(key string, network, asset uuid.UUID) listingReply {
 	return api.call(http.MethodPost, "/api/v1/wallets", key, map[string]any{
-		"network_id": network, "external_id": key, "asset_ids": []uuid.UUID{asset},
+		"network": network, "external_id": key, "asset_ids": []uuid.UUID{asset},
 	})
 }
 
 func (api listingAPI) withdrawable(network uuid.UUID) map[string]bool {
 	api.t.Helper()
-	reply := api.call(http.MethodGet, "/api/v1/assets?network_id="+network.String(), "", nil)
+	reply := api.call(http.MethodGet, "/api/v1/assets?network="+network.String(), "", nil)
 	if reply.code != http.StatusOK {
 		api.t.Fatalf("GET /api/v1/assets = %d %s", reply.code, reply.text)
 	}
@@ -378,7 +378,7 @@ func (api listingAPI) withdrawable(network uuid.UUID) map[string]bool {
 	for _, raw := range reply.body["data"].([]any) {
 		asset := raw.(map[string]any)
 		capabilities := asset["capabilities"].(map[string]any)
-		published[asset["asset_key"].(string)] = capabilities["withdraw"] == true && capabilities["deposit"] == true
+		published[asset["id"].(string)] = capabilities["withdraw"] == true && capabilities["deposit"] == true
 	}
 	return published
 }
@@ -545,7 +545,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	usdc := admitted.ChainAssetID
 
 	// Until the scanner's next tick it cannot decode USDC: the listing and the commands both say so.
-	if published := api.withdrawable(network); published["native"] {
+	if published := api.withdrawable(network); published[native.String()] {
 		t.Fatalf("GET /api/v1/assets advertised BNB before the scanner adopted the listing: %v", published)
 	}
 	if refused := api.payout("bnb-after-listing", native, "0.25"); refused.code != http.StatusUnprocessableEntity ||
@@ -558,7 +558,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	if got := live(); got != admitted.Revision {
 		t.Fatalf("the scanner decodes revision %d after its tick, want %d", got, admitted.Revision)
 	}
-	if published := api.withdrawable(network); !published["native"] || !published["evm:erc20:"+listingUSDC] {
+	if published := api.withdrawable(network); !published[native.String()] || !published[usdc.String()] {
 		t.Fatalf("GET /api/v1/assets after the scanner adopted the listing = %v, want BNB and USDC", published)
 	}
 	// The refused request spent nothing: the merchant's retry with the same key is accepted.

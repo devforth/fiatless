@@ -99,6 +99,10 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 			if strings.TrimSpace(rule.Annotations["summary"]) == "" {
 				t.Errorf("%s: no summary; the person woken by it must be told what broke", rule.Alert)
 			}
+			if strings.Contains(rule.Annotations["summary"], "$labels.network_id") {
+				t.Errorf("%s: the summary prints a network's id, which must be looked up; print $labels.network, its code",
+					rule.Alert)
+			}
 			assertRunbookResolves(t, rule.Alert, rule.Annotations["runbook"])
 
 			metrics := metricReference.FindAllString(rule.Expr, -1)

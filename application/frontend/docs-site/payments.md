@@ -4,7 +4,7 @@ A payment is confirmed when `transaction.confirmed` arrives and `getTransaction`
 
 <StatusRail family="transaction" current="confirmed" />
 
-Nothing is credited before `confirmed`. Each network's `confirmation_policy` sets when a payment counts as confirmed. Before that, a payment to one of your customer addresses sends `transaction.detected` once, and `getTransaction` and `listTransactions` show it as `detected` or `confirming`, where `confirmations` tracks its progress.
+Nothing is credited before `confirmed`. Each network's `confirmations.required` is the number of blocks a payment needs to count as confirmed. Before that, a payment to one of your customer addresses sends `transaction.detected` once, and `getTransaction` and `listTransactions` show it as `detected` or `confirming`, where `confirmations` tracks its progress.
 
 ## Show a pending payment
 
@@ -53,7 +53,7 @@ A `transaction.reverted` repeats the `amounts` and `wallets` of the `transaction
 
 ## Find payments
 
-`listTransactions` filters by `wallet_id`, `network_id`, `asset_id`, `status`, `source` and more. With `wallet_id` it lists the transactions that touched one customer address.
+`listTransactions` filters by `wallet_id`, `network`, `asset`, `status`, `source` and more; `network` and `asset` take a code or an id. With `wallet_id` it lists the transactions that touched one customer address.
 
 On XRPL, `tx_hash` is the hash as XRPL nodes and explorers name it: 64 uppercase hex characters, with no 0x. Filter `listTransactions` by `tx_hash` as the API spells it.
 

@@ -49,7 +49,7 @@ func (c Coin) CoinID() uuid.UUID {
 // Seed data only; the live coins table is the registry.
 var Coins = []Coin{
 	{
-		Code: "trx", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", IsActive: true,
+		Code: "trx", Name: "TRON", Symbol: "TRX", LogoURL: "/static/trx.svg", IsActive: true,
 		RateSources: map[string]string{"kraken": "TRXUSD", "bitfinex": "tTRXUSD", "bitstamp": "trxusd", "gemini": "trxusd", "coinranking": "qUhEFk1I61atv"},
 		Deployments: []Deployment{
 			{BlockchainID: TronMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 6},
@@ -65,7 +65,7 @@ var Coins = []Coin{
 		},
 	},
 	{
-		Code: "bnb", Name: "Binance Smart Chain", Symbol: "BNB", LogoURL: "/static/bnb.svg", IsActive: true,
+		Code: "bnb", Name: "BNB", Symbol: "BNB", LogoURL: "/static/bnb.svg", IsActive: true,
 		RateSources: map[string]string{"kraken": "BNBUSD", "bitstamp": "bnbusd", "gemini": "bnbusd", "coinranking": "WcwrkfNI4FUAe"},
 		Deployments: []Deployment{
 			{BlockchainID: BSCMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
@@ -89,7 +89,7 @@ var Coins = []Coin{
 		},
 	},
 	{
-		Code: "xrp", Name: "XRPL", Symbol: "XRP", LogoURL: "/static/xrp.svg", IsActive: true,
+		Code: "xrp", Name: "XRP", Symbol: "XRP", LogoURL: "/static/xrp.svg", IsActive: true,
 		RateSources: map[string]string{"kraken": "XXRPZUSD", "bitfinex": "tXRPUSD", "bitstamp": "xrpusd", "gemini": "xrpusd", "coinranking": "-l8Mn2pVlRs-p"},
 		Deployments: []Deployment{
 			{BlockchainID: XRPLMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: XRPLDecimals},
@@ -97,7 +97,7 @@ var Coins = []Coin{
 		},
 	},
 	{
-		Code: "usdt", Name: "USD Tether", Symbol: "USDT", LogoURL: "/static/usdt.svg", IsActive: true,
+		Code: "usdt", Name: "Tether USD", Symbol: "USDT", LogoURL: "/static/usdt.svg", IsActive: true,
 		RateSources: map[string]string{"kraken": "USDTZUSD", "bitfinex": "tUSTUSD", "bitstamp": "usdtusd", "gemini": "usdtusd", "coinranking": "HIVsRcGKkPFtW"},
 		Deployments: []Deployment{
 			{BlockchainID: TronMainnetBlockchainID, Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Type: models.TokenTypeTRC20, Decimals: 6},

@@ -234,14 +234,21 @@ export function send(res: express.Response, answer: Answer): void {
   res.status(answer.status).json(answer.body);
 }
 
+// The queries the adapter sends; publicApi.test.ts checks each name against its operation's parameters.
+export function assetPageQuery(cursor: string): URLSearchParams {
+  const query = new URLSearchParams({ limit: "100" });
+  if (cursor) query.set("cursor", cursor);
+  return query;
+}
+
+export const balancesQuery = (networkId: string) => new URLSearchParams({ network: networkId });
+
 /** Every asset of every network running here, read to its last page. */
 export async function runningAssets(): Promise<RunningAsset[]> {
   const assets: RunningAsset[] = [];
   let cursor = "";
   for (let page = 0; page < 100; page += 1) {
-    const query = new URLSearchParams({ limit: "100" });
-    if (cursor) query.set("cursor", cursor);
-    const read = await bodyOf<ReturnType<typeof assetPageOf>>(call("listAssets", { query }));
+    const read = await bodyOf<ReturnType<typeof assetPageOf>>(call("listAssets", { query: assetPageQuery(cursor) }));
     assets.push(...read.assets);
     if (read.next === null) return assets;
     cursor = read.next;
@@ -253,7 +260,7 @@ export const rates = () => call("listRates");
 
 export const setRateSourceState = (command: Body) => call("setRateSourceState", { body: rateSourceRequest(command) });
 
-export const ledgerBalances = (networkId: string) => call("listBalances", { query: new URLSearchParams({ network_id: networkId }) });
+export const ledgerBalances = (networkId: string) => call("listBalances", { query: balancesQuery(networkId) });
 
 export const treasury = () => call("getTreasury");
 

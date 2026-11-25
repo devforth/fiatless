@@ -210,14 +210,14 @@ func TestTheErrorCodesWrittenAreTheSpecsEnum(t *testing.T) {
 // Constants are read from source, so the rule runs on the real models package.
 func TestOpenAPIEnumRuleComparesConstants(t *testing.T) {
 	checker := &openAPIChecker{doc: loadOpenAPISpec(t), constants: map[string][]string{}}
-	assetState := map[string]any{"$ref": "#/components/schemas/AssetState"}
-	checker.compare(reflect.TypeFor[models.ChainAssetLifecycleState](), assetState, "matching", true)
-	checker.compare(reflect.TypeFor[string](), assetState, "plain", true)
-	checker.compare(reflect.TypeFor[models.WithdrawalStatus](), assetState, "other", true)
+	transactionStatus := map[string]any{"$ref": "#/components/schemas/TransactionStatus"}
+	checker.compare(reflect.TypeFor[models.ChainTransactionState](), transactionStatus, "matching", true)
+	checker.compare(reflect.TypeFor[string](), transactionStatus, "plain", true)
+	checker.compare(reflect.TypeFor[models.WithdrawalStatus](), transactionStatus, "other", true)
 	if len(checker.problems) != 1 ||
 		!strings.HasPrefix(checker.problems[0], "other: fiatless/internal/models.WithdrawalStatus constants [") ||
-		!strings.HasSuffix(checker.problems[0], "the spec's enum [active pending_backfill pending_validation quarantined rejected]") {
-		t.Fatalf("problems = %q, want exactly the WithdrawalStatus constants against the AssetState enum", checker.problems)
+		!strings.HasSuffix(checker.problems[0], "the spec's enum [confirmed confirming detected reverted]") {
+		t.Fatalf("problems = %q, want exactly the WithdrawalStatus constants against the TransactionStatus enum", checker.problems)
 	}
 }
 

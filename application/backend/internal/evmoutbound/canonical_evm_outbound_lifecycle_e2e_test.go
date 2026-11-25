@@ -492,7 +492,7 @@ func assertOutboundLifecycleBalanceAPI(
 	t.Helper()
 	response := outboundLifecycleRequest(
 		t, router, principal, http.MethodGet,
-		"/api/v1/balances?network_id="+networkID.String(), "", "",
+		"/api/v1/balances?network="+networkID.String(), "", "",
 	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("get outbound lifecycle balance status=%d body=%s", response.Code, response.Body.String())

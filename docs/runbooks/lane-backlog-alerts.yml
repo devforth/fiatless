@@ -77,7 +77,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Scanner stream {{ $labels.stream }} has not completed a step against its node in 15 minutes."
+          summary: "The {{ $labels.network }} scanner (stream {{ $labels.stream }}) has not completed a step against its node in 15 minutes."
           runbook: docs/runbooks/lane-backlog-alerts.md#scannerstreamstalled
 
       - alert: ScannerBehindHead
@@ -89,7 +89,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Scanner stream {{ $labels.stream }} is more than 15 minutes behind the node's head."
+          summary: "The {{ $labels.network }} scanner (stream {{ $labels.stream }}) is more than 15 minutes behind the node's head."
           runbook: docs/runbooks/lane-backlog-alerts.md#scannerbehindhead
 
       - alert: ScannerHalted
@@ -172,7 +172,7 @@ groups:
         labels:
           severity: ticket
         annotations:
-          summary: "The {{ $labels.lane }} lane on network {{ $labels.network_id }} has owed work for 2 hours and finished none."
+          summary: "The {{ $labels.lane }} lane on network {{ $labels.network }} has owed work for 2 hours and finished none."
           runbook: docs/runbooks/lane-backlog-alerts.md#lanemakingnoprogress
 
   - name: fiatless-history
@@ -233,7 +233,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Payouts on network {{ $labels.network_id }} wait unsigned: their network fee today is above what this deployment may sign."
+          summary: "Payouts on network {{ $labels.network }} wait unsigned: their network fee today is above what this deployment may sign."
           runbook: docs/runbooks/lane-backlog-alerts.md#payoutsoverthefeelimit
 
       - alert: PayoutNotOnChain
@@ -244,7 +244,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "A payout broadcast more than an hour ago is in no block on network {{ $labels.network_id }}."
+          summary: "A payout broadcast more than an hour ago is in no block on network {{ $labels.network }}."
           runbook: docs/runbooks/lane-backlog-alerts.md#payoutnotonchain
 
       - alert: OutboundReconciliationNeedsAnOperator
@@ -291,7 +291,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Treasury nonce {{ $value }} on network {{ $labels.network_id }} (the node's pending count, or on the cursor path the confirmed block's account nonce) is not the gateway's; its payouts and gas top-ups wait."
+          summary: "Treasury nonce {{ $value }} on network {{ $labels.network }} (the node's pending count, or on the cursor path the confirmed block's account nonce) is not the gateway's; its payouts and gas top-ups wait."
           runbook: docs/runbooks/lane-backlog-alerts.md#treasurynoncedrift
 
       - alert: FailedPayoutLanded
@@ -350,7 +350,7 @@ groups:
         labels:
           severity: ticket
         annotations:
-          summary: "A deposit on network {{ $labels.network_id }} has waited 6 hours for a sweep."
+          summary: "A deposit on network {{ $labels.network }} has waited 6 hours for a sweep."
           runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
 
       - alert: SweepsWaitingForNativeFunds
@@ -361,7 +361,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "The project is short of native on network {{ $labels.network_id }}: {{ $value }} sweeps wait for their fee holds."
+          summary: "The project is short of native on network {{ $labels.network }}: {{ $value }} sweeps wait for their fee holds."
           runbook: docs/runbooks/lane-backlog-alerts.md#sweepswaitingfornativefunds
 
       - alert: ConsolidationSessionsNotDraining
@@ -462,12 +462,12 @@ groups:
         # Money of an active asset arrived at a customer address that did not request it. Nothing credits it by
         # itself: an operator accepts it for the customer (the ledger never counting more there than the address still
         # holds) or dismisses it.
-        expr: sum by (network_id) (fiatless_unrequested_arrivals_open) > 0
+        expr: sum by (network, network_id) (fiatless_unrequested_arrivals_open) > 0
         for: 30m
         labels:
           severity: ticket
         annotations:
-          summary: "A customer address on network {{ $labels.network_id }} received an asset it did not request."
+          summary: "A customer address on network {{ $labels.network }} received an asset it did not request."
           runbook: docs/runbooks/lane-backlog-alerts.md#unrequestedarrivalsopen
 
   - name: fiatless-kept-totals
@@ -475,12 +475,12 @@ groups:
       - alert: KeptTotalDrifted
         # A total the payout gates, Home or the treasury page read is not the sum of its history: something wrote
         # past the schema's triggers. Every replica compares, so one series per table and network pages.
-        expr: max by (kept, network_id) (fiatless_kept_totals_drifted) > 0
+        expr: max by (kept, network, network_id) (fiatless_kept_totals_drifted) > 0
         for: 5m
         labels:
           severity: page
         annotations:
-          summary: "The kept {{ $labels.kept }} of network {{ $labels.network_id }} differs from the history it sums."
+          summary: "The kept {{ $labels.kept }} of network {{ $labels.network }} differs from the history it sums."
           runbook: docs/runbooks/lane-backlog-alerts.md#kepttotaldrifted
 
       - alert: KeptTotalsUnchecked

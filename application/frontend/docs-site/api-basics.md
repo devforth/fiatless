@@ -47,7 +47,7 @@ Every response carries `X-Request-ID`, and an error body repeats it as `request_
 
 ## Errors
 
-A request body must be JSON sent with `Content-Type: application/json`, or the call gets `415` with `unsupported_media_type`. An unknown field or query parameter gets `400` with `invalid_request`, and so does a filter that names nothing on the install, such as an unknown `wallet_id`; `404` is only for an id in the path, or a network a create call names.
+A request body must be JSON sent with `Content-Type: application/json`, or the call gets `415` with `unsupported_media_type`. An unknown field or query parameter gets `400` with `invalid_request`, and so does a filter that names nothing on the install, such as an unknown `wallet_id`; `404` is only for an id in the path, or a network id a create call names; a network or asset code that names nothing on the install gets `400`.
 
 Every error has this body. Branch on `code`; `message` is for people. `field` names the request field the error is about, when there is one: a body member's path, such as `destination.address`, or a parameter's name.
 

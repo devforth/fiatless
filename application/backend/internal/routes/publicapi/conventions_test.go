@@ -47,11 +47,11 @@ func TestAStoreFieldErrorNamesItsField(t *testing.T) {
 			},
 		},
 		"an unknown network on a create": {
-			err:    &repositories.FieldError{Field: "network_id", Message: "network is unknown or not enabled on this install", Err: repositories.ErrExternalAPINotFound},
-			status: http.StatusNotFound, code: "resource_not_found", field: "network_id",
+			err:    &repositories.FieldError{Field: "network", Message: "network is unknown or not enabled on this install", Err: repositories.ErrExternalAPINotFound},
+			status: http.StatusNotFound, code: "resource_not_found", field: "network",
 			message: "network is unknown or not enabled on this install", operationID: "createWallet",
 			call: func(handler *Handler, t *testing.T) *httptest.ResponseRecorder {
-				body := fmt.Sprintf(`{"network_id":%q,"external_id":"order-1","asset_ids":[%q]}`, uuid.NewString(), uuid.NewString())
+				body := fmt.Sprintf(`{"network":%q,"external_id":"order-1","asset_ids":[%q]}`, uuid.NewString(), uuid.NewString())
 				return execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets", body, true)))
 			},
 		},
@@ -119,7 +119,7 @@ func TestARefusedParameterIsNamedAsTheField(t *testing.T) {
 		{"cursor", "listTransactions", get(handler.ListTransactions, "/api/v1/transactions?cursor=not-base64")},
 		{"Idempotency-Key", "createWallet", func() *httptest.ResponseRecorder {
 			request := jsonRequest(http.MethodPost, "/api/v1/wallets",
-				fmt.Sprintf(`{"network_id":%q,"external_id":"order","asset_ids":[%q]}`, uuid.NewString(), uuid.NewString()), true)
+				fmt.Sprintf(`{"network":%q,"external_id":"order","asset_ids":[%q]}`, uuid.NewString(), uuid.NewString()), true)
 			request.Header.Set("Idempotency-Key", "wallet-☃")
 			return execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, request))
 		}},

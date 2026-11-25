@@ -12,13 +12,13 @@ An install runs Bitcoin, EVM, TRON, Solana and XRPL networks, as its operator en
 | Solana | SOL | None | `solana_spl` |
 | XRPL | XRP | None | `xrpl_issued` |
 
-Each asset's `capabilities` has the final word: `deposit` for payments and `withdraw` for payouts. Both are `false` unless its `state` is `active`.
+A network's `family` names its row in this table. `listAssets` lists only the assets the operator has enabled, and each one's `capabilities` has the final word: `deposit` for payments and `withdraw` for payouts.
 
-## IDs
+## Codes and IDs
 
-Read network and asset IDs from `listNetworks` and `listAssets`. A network's `id` is the `network_id` everywhere else, and an asset's `id` is its `asset_id`.
+A request that takes a `network` takes its `code` or its `id`. The codes are `tron`, `ethereum`, `bsc`, `bitcoin`, `solana`, `xrpl`, and `evm-<chain id>` for an EVM network the operator added. An install runs one network of each code, so a code is the same on a testnet install and a mainnet one, while the ids differ; `testnet` is true on a network whose coins have no value. A code the install does not run answers `400` with `error.field`.
 
-An asset belongs to one network, and its `asset_key` is unique only there: every native asset's key is `native`. `createWithdrawal` takes no `network_id`, because the `asset_id` names the network.
+An asset's `code` is its coin's code, the same on every network that carries it: `usdt` is USDT on TRON, Ethereum and BSC. Codes compare without regard to case. `listAssets` with `network=tron&code=usdt` finds USDT on TRON. One network can list two assets of one code, such as a token and its bridged copy: the asset's `id` is its identity, and a request that takes one asset, such as `listTransactions` with `asset`, refuses a code that names more than one and lists their ids. `createWithdrawal` takes the `asset_id` and no network, because the asset names its network.
 
 ## Amounts
 
@@ -29,6 +29,6 @@ An asset belongs to one network, and its `asset_key` is unique only there: every
 | `amounts` in payments and `transaction.*` events | Signed: negative is money leaving the install |
 | `amounts` in `withdrawal.*` events | The payout's asset and positive amount |
 
-`"0.5"` of ETH is half an ether, not a count of wei. An `amount` finer than the asset allows gets `422` with `invalid_amount_precision`.
+`"0.5"` of ETH is half an ether, not a count of wei. An `amount` finer than the asset allows gets `422` with `invalid_amount_precision`. An asset's `decimals` is the finest it allows; it is null only for an XRPL issued currency, whose amounts are decimals of their own.
 
 Parse amounts with a decimal type, never a float, and compare them as numbers, not strings.

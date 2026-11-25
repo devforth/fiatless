@@ -173,8 +173,9 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 		})
 		return rendered
 	}
-	open := fmt.Sprintf(`fiatless_unrequested_arrivals_open{network_id="%s"} `, blockchainID)
-	unswept := fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",network_id="%s"}`, token, blockchainID)
+	open := fmt.Sprintf(`fiatless_unrequested_arrivals_open{network="eth-%s",network_id="%s"} `, suffix, blockchainID)
+	unswept := fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",network="eth-%s",network_id="%s"}`, token,
+		suffix, blockchainID)
 	if rendered := render(); !strings.Contains(rendered, open+"2\n") || strings.Contains(rendered, unswept) {
 		t.Fatalf("want two open incidents and no unswept token deposit before the accept:\n%s", rendered)
 	}

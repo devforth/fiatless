@@ -52,7 +52,7 @@ func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
 		Spendable: false,
 	}}}
 
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network="+networkID.String(), nil)
 	response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
