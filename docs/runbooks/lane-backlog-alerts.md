@@ -30,8 +30,11 @@ and the body names the check that decided.
   startup. Someone is paged.
 
 A failed `chains` check names each chain or network left out and why: its own
-configuration, node, signer binding or provisioning failed, so nothing watches
-it and it hands out no address. One entry leaves out lanes, not a network:
+configuration, node or provisioning failed, so nothing watches it and it hands
+out no address; a network whose treasury binding its seed does not derive is
+not left out but halted, and `money_lanes` names it
+([signer-binding-provisioning.md](signer-binding-provisioning.md)). One entry
+leaves out lanes, not a network:
 `EVM payouts and sweeping are off` means `EVM_OUTBOUND_POLICIES_JSON` is not a
 JSON array, so every EVM network still takes deposits while no EVM payout or
 sweep runs. The rest of the process keeps running, and the check also names
@@ -2830,8 +2833,10 @@ while every withdrawal metric still looks fine.
 SELECT status, count(*), min(created_at) FROM evm_sweep_sessions GROUP BY 1;
 ```
 
-Common causes, cheapest first: wallet history not `completed` (see above), no
-signer binding for the treasury address, the lane disabled by configuration, or
+Common causes, cheapest first: wallet history not `completed` (see above), a
+treasury binding the seed does not derive, which halts the network's sweeps
+([signer-binding-provisioning.md](signer-binding-provisioning.md)), the lane
+disabled by configuration, or
 the source-address mutex held by an item from an earlier session.
 
 A token sweep is planned only when the address's transfer to the treasury

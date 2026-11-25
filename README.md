@@ -150,12 +150,17 @@ cannot override it, and a dynamic network whose metadata or profiles name
 another `environment` is left out.
 
 A chain or network whose own configuration fails — an unreadable value, a node
-that is down or serves another chain, a signer binding that differs — is left
-out of the process rather than stopping it. Every other chain keeps running,
-and `/readyz` answers `degraded` (`503`) with a `chains` check that names each
-one left out and why. Nothing restarts the process for it: fix the cause and
-restart. Only process-wide settings such as `MODE`, the database,
+that is down or serves another chain — is left out of the process rather than
+stopping it. Every other chain keeps running, and `/readyz` answers `degraded`
+(`503`) with a `chains` check that names each one left out and why. Nothing
+restarts the process for it: fix the cause and restart. Only process-wide settings such as `MODE`, the database,
 `API_AUTH_KEYS_JSON` and `WEBHOOK_SIGNING_KEY` still stop startup.
+
+A network whose stored treasury binding its seed does not derive is halted
+instead of left out: it keeps crediting the deposit addresses it handed out,
+issues no new one, pays nothing and sweeps nothing, and `/readyz` stays ready,
+naming it on its `money_lanes` check
+([docs/runbooks/signer-binding-provisioning.md](docs/runbooks/signer-binding-provisioning.md)).
 
 ## Dynamic EVM schema v1
 
@@ -188,8 +193,9 @@ in [the provisioning runbook](docs/runbooks/canonical-evm-runtime-provisioning.m
 
 Each node identity preflight is bounded by a fixed 15s admission timeout. Each
 active dynamic row is admitted on its own: one whose node fails its preflight,
-or whose signer binding, wallet namespace or native decimals disagree, leaves
-only its own network out, and `/readyz` names it. Above 32 active dynamic rows
+or whose wallet namespace or native decimals disagree, leaves only its own
+network out (a signer binding its seed does not derive halts it instead), and
+`/readyz` names it. Above 32 active dynamic rows
 none is admitted, because which to keep would be arbitrary: each is named, and
 the built-in networks still start.
 `EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS` defaults to `false`; the exception
@@ -202,11 +208,13 @@ redirects, and redact endpoint details from exposed errors. Setting the
 allow-private exception permits private/special-use addresses only; it does not
 restore proxies or redirects.
 
-Migration 1 creates the binding from each dynamic blockchain UUID to its signer
-profile and derived index-0 custody namespace. A database trigger rejects update
-and delete, so the binding is immutable. Admission uses deterministic PostgreSQL
-transaction advisory locks and database time, rejects future activation times,
-and requires a pre-reviewed binding on mainnet.
+Each network's first start writes the binding from its blockchain UUID to its
+signer profile and derived index-0 custody namespace, on mainnet and testnet
+alike. A database trigger rejects update and delete, so check it before funding
+the treasury, or bind it first with `fiatless bind-treasury`
+([docs/runbooks/signer-binding-provisioning.md](docs/runbooks/signer-binding-provisioning.md)).
+Admission uses deterministic PostgreSQL transaction advisory locks and database
+time and rejects future activation times.
 
 The testnet Back Office stages only the three profile IDs and returns
 `202 pending_restart`. Dynamic networks are activated only by a controlled

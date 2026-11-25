@@ -19,14 +19,16 @@ enable a mainnet network.
   this repository. Connect using the approved secret manager and refer to
   secrets only by their opaque secret-store identifier.
 - Migration 1 itself never seeds runtime identity or signer binding.
-  Off mainnet the application idempotently seeds missing identity, policy and
-  native-asset rows and an exact EVM signer binding. On mainnet it seeds a
-  built-in network's identity, native asset, allowlist revision 1 and
-  confirmation policy only at the depth `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED`
-  or `BSC_CANONICAL_CONFIRMATIONS_APPROVED` approves by value (section 4), and
-  nothing for a dynamic network. `MODE=mainnet` never creates a signer binding:
-  that row requires an approved operator change with a second reviewer
-  (section 2A).
+  In both modes a network's first start writes its exact EVM signer binding
+  from the configured seed, and a later start whose seed derives another
+  treasury halts that network
+  ([signer-binding-provisioning.md](signer-binding-provisioning.md)). Off
+  mainnet the application also seeds missing identity, policy and native-asset
+  rows; on mainnet it seeds a built-in network's identity, native asset,
+  allowlist revision 1 and confirmation policy only at the depth
+  `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` or
+  `BSC_CANONICAL_CONFIRMATIONS_APPROVED` approves by value (section 4), and
+  nothing else for a dynamic network.
 - Use bound parameters or the quoted `psql` variables shown below. Enable
   `ON_ERROR_STOP`. Require exactly the documented row count before committing.
 - Do not edit or delete immutable runtime-identity, signer-binding, allowlist,
@@ -318,7 +320,7 @@ FROM chain_runtime_identities
 WHERE blockchain_id = :'blockchain_id'::uuid;
 ```
 
-## 2A. Insert the immutable EVM signer binding on mainnet
+## 2A. Check each EVM signer binding
 
 Complete this section for every enabled built-in and dynamic EVM network.
 Ethereum uses signer profile `ethereum-env`, BSC uses `bsc-env`, and both use
@@ -330,7 +332,8 @@ independently reproduce or attest the public address/path. They must
 byte-for-byte match what the application derives; address case and path text
 are not normalized at startup.
 
-Before insertion, inspect any wallet namespace already attached to the UUID:
+Before funding the treasury, inspect any wallet namespace already attached to
+the UUID:
 
 ```sql
 SELECT meta.id AS wallet_meta_id, meta.main_wallet,
@@ -348,80 +351,15 @@ most one index-0 wallet whose main address/path equal the reviewed values. More
 than one namespace, more than one index-0 wallet, or any mismatch is a stop
 condition. Startup enforces the same comparison transactionally.
 
-Insert the first binding only after the network identity, signer profile, and
-public derivation evidence are approved:
-
-```sql
-BEGIN ISOLATION LEVEL SERIALIZABLE;
-
-SELECT pg_advisory_xact_lock(
-    hashtextextended(
-        'dynamic-evm-signer:' || (:'blockchain_id'::uuid)::text,
-        0
-    )
-);
-
-SELECT 1::bigint / COUNT(*) AS custody_identity_matches
-FROM blockchains AS blockchain
-JOIN chains AS chain ON chain.id = blockchain.chain_id
-WHERE blockchain.id = :'blockchain_id'::uuid
-  AND (
-      (chain.code = 'ethereum' AND :'signer_profile' = 'ethereum-env' AND :'coin_type'::bigint = 60) OR
-      (chain.code = 'bsc' AND :'signer_profile' = 'bsc-env' AND :'coin_type'::bigint = 60) OR
-      (
-          chain.code ~ '^evm-[1-9][0-9]*$'
-          AND blockchain.network = 'EVM'
-          AND blockchain.meta->>'signer_profile' = :'signer_profile'
-          AND (blockchain.meta->>'slip44')::numeric = :'coin_type'::numeric
-      )
-  );
-
-WITH input AS (
-    SELECT :'blockchain_id'::uuid AS blockchain_id,
-           :'signer_profile'::text AS signer_profile,
-           :'coin_type'::bigint AS coin_type,
-           :'main_address'::text AS main_address,
-           :'main_derivation_path'::text AS main_derivation_path,
-           :'actor'::text AS actor,
-           :'reason'::text AS reason,
-           CURRENT_TIMESTAMP AS activated_at
-)
-INSERT INTO chain_signer_bindings (
-    blockchain_id, signer_profile, derivation_scheme, coin_type,
-    main_address, main_derivation_path, activated_at,
-    created_by, change_reason, created_at
-)
-SELECT blockchain_id, signer_profile, 'bip44', coin_type,
-       main_address, main_derivation_path, activated_at,
-       actor, reason, activated_at
-FROM input;
-
-SELECT 1::bigint / COUNT(*) AS exact_signer_binding_inserted
-FROM chain_signer_bindings
-WHERE blockchain_id = :'blockchain_id'::uuid
-  AND signer_profile = :'signer_profile'
-  AND derivation_scheme = 'bip44'
-  AND coin_type = :'coin_type'::bigint
-  AND main_address = :'main_address'
-  AND main_derivation_path = :'main_derivation_path';
-
-COMMIT;
-```
-
-Expected: both assertions return `1`, the insert affects one row, and commit
-succeeds. Do not add `ON CONFLICT DO UPDATE`: the schema rejects update and
-delete. On replay, inspect and attest the existing exact row instead of running
-the insert again.
-
-Post-commit verification:
-
-```sql
-SELECT blockchain_id, signer_profile, derivation_scheme, coin_type,
-       main_address, main_derivation_path,
-       activated_at, created_by, change_reason, created_at
-FROM chain_signer_bindings
-WHERE blockchain_id = :'blockchain_id'::uuid;
-```
+The network's first start writes this row from the configured seed. Before
+funding the treasury, derive index 0 with two independent tools and run
+`fiatless bind-treasury -chain <blockchain_id> -address <treasury_address>
+-operator <you> -reason "<why>"` in the api container. It prints `the
+<network> treasury was already bound to <address>; nothing changed` when the
+stored treasury is the one your tools derived, and refuses otherwise. On a
+network no start has bound yet, such as a dynamic one before the restart that
+composes it, the same command binds the address itself, audited. Never insert
+the row by hand.
 
 The doors for a scanner waiting on its node work on a dynamic network as on
 Ethereum and BSC: `fiatless reanchor` ("A gap no node you can reach serves" in
@@ -1409,11 +1347,12 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   private/loopback fixture remains reachable, path/query provider secrets are
   absent from surfaced errors, and testnet uses the exact `ethereum-env` or
   `bsc-env` profile with coin type `60`;
-- each dynamic network's testnet signer binding is written in its own
-  transaction, only after that network passes node and signer preflight; exact
-  replay is idempotent, wallet/profile/path drift or a future activation leaves
-  that network out, and concurrent replicas converge under deterministic
-  advisory locks/database time;
+- each network's signer binding is written at its first start in its own
+  transaction, in both modes, only after that network passes node and signer
+  preflight; exact replay is idempotent, profile/path drift halts that network
+  (it keeps scanning and signs nothing), and wallet-namespace drift or a future
+  activation leaves it out, and concurrent replicas converge under
+  deterministic advisory locks/database time;
 - the testnet Back Office sends references only; exact and concurrent replay is
   idempotent, conflict is visible, late failure rolls back all four catalog
   rows, and success returns `202 pending_restart` rather than claiming live use;
@@ -1520,14 +1459,13 @@ During the controlled window:
 4. apply migrations with checksums and inspect the runtime-identity and
    allowlist-revision objects for zero
    implicit binding rows;
-5. insert the exact signer binding for every EVM network (section 2A; for the
-   pilot's Ethereum and BSC, `fiatless bind-treasury` as
-   [mainnet-launch-checklist.md](mainnet-launch-checklist.md) section 4 runs it,
-   after the first start has written a fresh database's network catalog), and for a
-   dynamic network its runtime identity and policy/head too (sections 2 and
-   4), using reviewed transactions; a built-in network's identity, native
-   asset, allowlist revision and policy come from its first start at its
-   approved depth; never rely on testnet auto-seed or a testnet
+5. check each EVM network's signer binding once its first start writes it, or
+   bind it first with `fiatless bind-treasury` (section 2A; for the pilot's
+   Ethereum and BSC as [mainnet-launch-checklist.md](mainnet-launch-checklist.md)
+   section 4 runs it); for a dynamic network insert its runtime identity and
+   policy/head (sections 2 and 4), using reviewed transactions; a built-in
+   network's identity, native asset, allowlist revision and policy come from
+   its first start at its approved depth; never rely on a testnet
    `202 pending_restart` result;
 6. verify each binding row and any existing wallet namespace exactly match
    the configured profile, `bip44` coin type, derived index-0 address/path;
@@ -1792,7 +1730,7 @@ before the deploy.
 Use `ROLLBACK` for the current operator transaction. The testnet Back Office
 catalog transaction and each built-in or dynamic network's signer-binding
 transaction each roll their own partial rows back. A successfully committed
-exact testnet signer binding may remain if later manager initialization or
+exact signer binding may remain if later manager initialization or
 canonical provisioning fails; restart revalidates it rather than replacing it.
 A terminal-coverage or provisioning failure occurs before checkpoint
 persistence or rolls the shared checkpoint transaction back; the networks that
@@ -1827,8 +1765,9 @@ a separately approved corrective migration/ADR after reconciling every issued
 address and financial reference. Do not use a schema rollback as an operational
 route to changing a binding.
 
-A start whose identity differs from the row is refused at every start, before
-the network's first composition and after it, naming the settings the secret
+A start whose identity differs from the row halts that network at every start
+(it keeps crediting the addresses it issued and signs nothing), before the
+network's first composition and after it, naming the settings the secret
 came from (`ETHEREUM_WALLET_MNEMONIC` and `ETHEREUM_WALLET_PASSPHRASE`, BSC's,
 or a dynamic network's signer profile) and each field that differs, stored
 against derived. When the row is the one you reviewed, the process was started
