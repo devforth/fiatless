@@ -42,10 +42,8 @@ export const TRANSACTION_STATES = ["detected", "confirming", "confirmed", "rever
 
 const IN_FLIGHT = new Set(["detected", "confirming"]);
 
-const EMPTY_HEADLINES = new Set(["- / -", "Phase unavailable"]);
-
 export type TransactionStateSummary = TransactionStateBadge & {
-  /** "10 of 25", or "Included → Finalized" on a chain that counts phases. Null when settled. */
+  /** "10 of 25". Null when settled. */
   detail: string | null;
 };
 
@@ -55,5 +53,5 @@ export function transactionStateSummary(record: Record<string, unknown>): Transa
     return { ...badge, detail: null };
   }
   const { headline } = formatConfirmationProgress(record ?? {});
-  return { ...badge, detail: EMPTY_HEADLINES.has(headline) ? null : headline.replace(" / ", " of ") };
+  return { ...badge, detail: headline === "- / -" ? null : headline.replace(" / ", " of ") };
 }

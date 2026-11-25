@@ -298,7 +298,7 @@ func TestTheObservedHeadIsOneRead(t *testing.T) {
 	}
 }
 
-func TestRPCSourceHeadsValidateOptionalAndRequiredTags(t *testing.T) {
+func TestRPCSourceHeadsValidateOptionalTags(t *testing.T) {
 	fixed := time.Date(2026, 7, 13, 9, 0, 0, 0, time.UTC)
 	fixture := newRPCSourceFixture(t)
 	source, err := NewRPCSource(fixture.rpc, RPCSourceConfig{
@@ -321,13 +321,6 @@ func TestRPCSourceHeadsValidateOptionalAndRequiredTags(t *testing.T) {
 	optional, err := fixture.source(t).Heads(context.Background())
 	if err != nil || optional.Safe != nil {
 		t.Fatalf("optional safe tag did not degrade safely: heads=%#v err=%v", optional, err)
-	}
-	required, err := NewRPCSource(fixture.rpc, RPCSourceConfig{ChainID: fixture.chainID, RequireSafeTag: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := required.Heads(context.Background()); err == nil || !strings.Contains(err.Error(), "safe EVM head") {
-		t.Fatalf("required tag error = %v", err)
 	}
 }
 

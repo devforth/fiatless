@@ -98,18 +98,12 @@ literal values:
 \set ON_ERROR_STOP on
 -- Required non-secret variables:
 -- blockchain_id, eip155_reference, actor, reason
--- policy_id, policy_version, policy_mode, required_count, target_phase
+-- policy_id, policy_version, required_count
 -- signer_profile, coin_type, main_address, main_derivation_path
 ```
 
-Use an empty string for `required_count` or `target_phase` when the selected
-mode requires SQL `NULL`:
-
-| Mode | `required_count` | `target_phase` |
-| --- | --- | --- |
-| `count` | positive integer | empty |
-| `safe_tag` | empty | `safe` |
-| `finalized_tag` | empty | `finalized` |
+`required_count` is a positive integer: a block count is the only confirmation
+rule, on every network.
 
 ## Runtime admission configuration
 
@@ -520,14 +514,18 @@ makes a block final once its child is justified, which the grandchild's votes
 prove. Both have the console's ceiling of 1000, past which a count is a typo.
 The approval is read at every start, not only the first: unset, below its
 floor, above the ceiling or not a plain decimal (`012`, `0x40`), the network is
-left out and `/readyz` names the setting, even after its head was rotated to a
-`safe_tag` or `finalized_tag` policy. Once written the policy governs: a
+left out and `/readyz` names the setting. Once written the policy governs: a
 changed approval changes nothing, so a different depth is a rotation (below).
-Only a valid approval that differs from a count head is merely warned: the
+Only a valid approval that differs from the head's count is merely warned: the
 start logs one `WARN` naming the network, the setting and both counts, and
 refuses nothing; after a rotation to another count, restate the approval at
-it. A `safe_tag` or `finalized_tag` head is not compared. The pilot's values
-are in [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
+it. The pilot's values are in
+[mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
+
+A head written in any other mode (`safe_tag`, `finalized_tag`, `commitment`,
+`validated`) is refused: the network is left out at start, and its scanner and
+confirmations stop. Rotate such a head to a count (below) before you start
+this version.
 
 ### First policy for a network
 
@@ -548,30 +546,20 @@ FROM blockchains
 WHERE id = :'blockchain_id'::uuid
 FOR SHARE;
 
-SELECT 1::bigint / COUNT(*) AS valid_evm_policy_mode
-FROM (
-    SELECT 1
-    WHERE :'policy_mode' IN ('count', 'safe_tag', 'finalized_tag')
-) AS accepted_mode;
-
 WITH input AS (
     SELECT :'policy_id'::uuid AS policy_id,
            :'blockchain_id'::uuid AS blockchain_id,
            :'policy_version'::bigint AS policy_version,
-           :'policy_mode'::text AS policy_mode,
-           NULLIF(:'required_count', '')::bigint AS required_count,
-           NULLIF(:'target_phase', '')::text AS target_phase,
+           :'required_count'::bigint AS required_count,
            :'actor'::text AS actor,
            :'reason'::text AS reason,
            clock_timestamp() AS activated_at
 )
 INSERT INTO confirmation_policies (
-    id, blockchain_id, version, mode,
-    required_confirmation_count, target_phase,
+    id, blockchain_id, version, mode, required_confirmation_count,
     created_by, change_reason, activated_at, created_at
 )
-SELECT policy_id, blockchain_id, policy_version, policy_mode,
-       required_count, target_phase,
+SELECT policy_id, blockchain_id, policy_version, 'count', required_count,
        actor, reason, activated_at, activated_at
 FROM input;
 
@@ -623,30 +611,20 @@ WHERE blockchain_id = :'blockchain_id'::uuid
   AND policy_id = :'expected_policy_id'::uuid
   AND policy_version = :'expected_policy_version'::bigint;
 
-SELECT 1::bigint / COUNT(*) AS valid_evm_policy_mode
-FROM (
-    SELECT 1
-    WHERE :'policy_mode' IN ('count', 'safe_tag', 'finalized_tag')
-) AS accepted_mode;
-
 WITH input AS (
     SELECT :'policy_id'::uuid AS policy_id,
            :'blockchain_id'::uuid AS blockchain_id,
            :'policy_version'::bigint AS policy_version,
-           :'policy_mode'::text AS policy_mode,
-           NULLIF(:'required_count', '')::bigint AS required_count,
-           NULLIF(:'target_phase', '')::text AS target_phase,
+           :'required_count'::bigint AS required_count,
            :'actor'::text AS actor,
            :'reason'::text AS reason,
            clock_timestamp() AS activated_at
 )
 INSERT INTO confirmation_policies (
-    id, blockchain_id, version, mode,
-    required_confirmation_count, target_phase,
+    id, blockchain_id, version, mode, required_confirmation_count,
     created_by, change_reason, activated_at, created_at
 )
-SELECT policy_id, blockchain_id, policy_version, policy_mode,
-       required_count, target_phase,
+SELECT policy_id, blockchain_id, policy_version, 'count', required_count,
        actor, reason, activated_at, activated_at
 FROM input;
 
@@ -676,7 +654,7 @@ Post-change verification:
 
 ```sql
 SELECT head.blockchain_id, head.policy_id, head.policy_version,
-       policy.mode, policy.required_confirmation_count, policy.target_phase,
+       policy.mode, policy.required_confirmation_count,
        head.activated_by, head.activation_reason, head.activated_at,
        policy.created_by, policy.change_reason
 FROM confirmation_policy_heads AS head
@@ -697,20 +675,17 @@ For each configured network, prove all of these before calling `Provision`:
 
 1. The node's `eth_chainId` equals the migration-1 `eip155` reference.
 2. `latest` returns a non-zero header identity.
-3. If the policy is `safe_tag`, the node returns a valid standard `safe` header.
-4. If the policy is `finalized_tag`, the node returns a valid standard
-   `finalized` header.
-5. Under `provider_boundary_block`, the historical client implements normal
+3. Under `provider_boundary_block`, the historical client implements normal
    transaction and ERC-20 log capabilities for the same numeric chain ID.
    `node_state` composes no historical client.
-6. Under `provider_boundary_block`, the terminal verifier is called for both
+4. Under `provider_boundary_block`, the terminal verifier is called for both
    `evm_txlist` and `evm_tokentx` with the exact planned
    UUID/chain/provider/position/hash/revision request, and returns matching
    evidence indexed through at least that position. `node_state` proves one
    wallet at a time, so this network-wide preflight skips it without a node
    call.
 
-7. The node answers `eth_getCode` for the GasPriceOracle predeploy, which
+5. The node answers `eth_getCode` for the GasPriceOracle predeploy, which
    decides whether the network is OP-stack (see [OP-stack networks](#op-stack-networks)).
 
 A network that fails any of these at startup is left out, and `/readyz` names
@@ -805,7 +780,7 @@ asking the node. When that method stops answering (missing or refused; never
 a timeout, a 5xx or pruned state), the block waits as `evm_node_trace_refused`,
 with `kept until the node confirms block <N>` in `task_health.last_error`,
 until the node confirms block N under the network's confirmation policy (that
-many blocks on its head, or the safe or finalized tag at N). Then the scanner
+many blocks on its head). Then the scanner
 asks the node again, the recorded method first, and goes on with the one it
 answers. Do not move a network between a `callTracer` node and a
 `trace_block`-only node while it has unconfirmed blocks, and keep one node
@@ -825,8 +800,8 @@ plan that traces blocks at least as old as the longest outage you accept.**
 
 **State at the confirmed block.** The payout lane reads the treasury's account
 nonce at the scanner's newest block, and proves a nonce taken at the block the
-network's confirmation policy calls confirmed (the count, or the safe or
-finalized tag, behind the scanner's tip); a full node keeps both while that
+network's confirmation policy calls confirmed (the count behind the scanner's
+tip); a full node keeps both while that
 block is inside its state window. A proof read there counts once its block has
 sunk below `EVM_MAX_REORG_DEPTH` while still canonical, about
 `EVM_MAX_REORG_DEPTH` + 1 blocks after the transaction it proves mines (128 by
@@ -873,9 +848,8 @@ difference in seconds is the block time in milliseconds. Size `rps` by the
 formula above. On Base that node must trace five blocks a second, every lane's
 calls share the profile's `rps`, and with the 10 s poll a console-added network
 keeps, each drain opens about 50 blocks behind: a count policy below that holds
-payouts and sweeps at each drain until the scanner is back inside the count,
-and a tag policy holds them until it is at the head, so give such a network a
-count of at least 64.
+payouts and sweeps at each drain until the scanner is back inside the count, so
+give such a network a count of at least 64.
 
 Measured free testnet endpoints (2026-09-30): BSC testnet
 `data-seed-prebsc-{1,2}-s{1,2}.bnbchain.org:8545` answer receipts and
@@ -1443,8 +1417,8 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
 - the testnet Back Office sends references only; exact and concurrent replay is
   idempotent, conflict is visible, late failure rolls back all four catalog
   rows, and success returns `202 pending_restart` rather than claiming live use;
-- a missing/mismatched identity, policy, allowlist, node chain ID, required
-  tag, terminal verifier, or stream set leaves that network out;
+- a missing/mismatched identity, policy, allowlist, node chain ID, terminal
+  verifier, or stream set leaves that network out;
 - a network that fails provisioning writes no checkpoint or block, and the
   other networks are provisioned without it;
 - successful provisioning creates exactly one checkpoint per network;
@@ -1559,7 +1533,7 @@ During the controlled window:
    the configured profile, `bip44` coin type, derived index-0 address/path;
 7. verify each allowlisted asset has the approved active lifecycle state and
    deposit/withdraw/sweep flags before enabling its external operation;
-8. re-run identity, allowlist, policy, node, tag, terminal-coverage, dynamic
+8. re-run identity, allowlist, policy, node, terminal-coverage, dynamic
    metadata/signer-reference, and SSRF checks;
 9. start the process: it provisions every network that passes and leaves out
    any that does not, naming it in `/readyz`;

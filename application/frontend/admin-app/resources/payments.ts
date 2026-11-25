@@ -121,9 +121,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
     { name: "required_confirmation_count", label: "Required", type: AdminForthDataTypes.STRING, showIn: showOnly },
     { name: "remaining_confirmation_count", label: "Remaining", type: AdminForthDataTypes.STRING, showIn: showOnly },
     { name: "progress_percent", label: "Progress", type: AdminForthDataTypes.STRING, showIn: showOnly },
-    { name: "confirmation_mode", label: "Confirmation mode", type: AdminForthDataTypes.STRING, showIn: showOnly },
-    { name: "current_phase", label: "Current phase", type: AdminForthDataTypes.STRING, showIn: showOnly },
-    { name: "target_phase", label: "Target phase", type: AdminForthDataTypes.STRING, showIn: showOnly },
     {
       name: "scanner_stale",
       label: "Scanner",

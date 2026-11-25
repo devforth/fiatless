@@ -273,12 +273,8 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL, inclusion_block_hash = NULL,
-		       current_confirmation_count = CASE WHEN confirmation_mode = 'count' THEN 0 END,
-		       remaining_confirmation_count = CASE WHEN confirmation_mode = 'count' THEN required_confirmation_count END,
-		       progress_percent = CASE WHEN confirmation_mode = 'count' THEN 0 END,
-		       required_position = NULL, processed_position = NULL,
-		       current_phase = CASE WHEN confirmation_mode IN ('safe_tag', 'finalized_tag', 'commitment') THEN 'pending'
-		                            WHEN confirmation_mode = 'validated' THEN 'pending_validation' END,
+		       current_confirmation_count = 0, remaining_confirmation_count = required_confirmation_count,
+		       progress_percent = 0, required_position = NULL, processed_position = NULL,
 		       confirmation_calculated_at = now(), scanner_stale = true, scanner_lag = NULL,
 		       reverted_at = now(), updated_at = now()
 		 WHERE inclusion_block_id = ?`, f.blockID)

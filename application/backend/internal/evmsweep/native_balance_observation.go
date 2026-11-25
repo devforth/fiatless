@@ -86,17 +86,12 @@ type nativeObservationClaim struct {
 }
 
 type nativeObservationReference struct {
-	CheckpointID         uuid.UUID                     `gorm:"column:checkpoint_id"`
-	CheckpointVersion    int64                         `gorm:"column:checkpoint_version"`
-	NextPosition         int64                         `gorm:"column:next_position"`
-	SafePosition         *int64                        `gorm:"column:safe_position"`
-	SafeHash             *string                       `gorm:"column:safe_hash"`
-	FinalizedPosition    *int64                        `gorm:"column:finalized_position"`
-	FinalizedHash        *string                       `gorm:"column:finalized_hash"`
-	ConfirmationPolicyID uuid.UUID                     `gorm:"column:confirmation_policy_id"`
-	ConfirmationVersion  int64                         `gorm:"column:confirmation_policy_version"`
-	Mode                 models.ConfirmationPolicyMode `gorm:"column:confirmation_mode"`
-	RequiredCount        *int64                        `gorm:"column:required_confirmation_count"`
+	CheckpointID         uuid.UUID `gorm:"column:checkpoint_id"`
+	CheckpointVersion    int64     `gorm:"column:checkpoint_version"`
+	NextPosition         int64     `gorm:"column:next_position"`
+	ConfirmationPolicyID uuid.UUID `gorm:"column:confirmation_policy_id"`
+	ConfirmationVersion  int64     `gorm:"column:confirmation_policy_version"`
+	RequiredCount        *int64    `gorm:"column:required_confirmation_count"`
 }
 
 type nativeObservationItem struct {
@@ -394,11 +389,9 @@ func lockNativeObservationReference(
 	result := tx.Raw(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT checkpoint.id AS checkpoint_id, checkpoint.version AS checkpoint_version,
-		       checkpoint.next_position, checkpoint.safe_position, checkpoint.safe_hash,
-		       checkpoint.finalized_position, checkpoint.finalized_hash,
+		       checkpoint.next_position,
 		       policy.id AS confirmation_policy_id,
 		       policy.version AS confirmation_policy_version,
-		       policy.mode AS confirmation_mode,
 		       policy.required_confirmation_count
 		  FROM chain_sync_checkpoints AS checkpoint
 		  JOIN confirmation_policy_heads AS head
@@ -413,7 +406,7 @@ func lockNativeObservationReference(
 		   AND checkpoint.allowlist_revision >= ?
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		   AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now
-		   AND policy.mode IN ('count','safe_tag','finalized_tag')
+		   AND policy.mode = 'count'
 		 FOR KEY SHARE OF checkpoint FOR SHARE OF head, policy
 	`, session.BlockchainID, profile.CheckpointStream,
 		session.AllowlistRevision).Scan(&reference)
@@ -426,41 +419,14 @@ func lockNativeObservationReference(
 		return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
 	}
 
-	var position int64
-	var expectedHash string
-	switch reference.Mode {
-	case models.ConfirmationPolicyModeCount:
-		if reference.RequiredCount == nil || *reference.RequiredCount <= 0 ||
-			reference.NextPosition < *reference.RequiredCount {
-			return nativeObservationReference{}, nativeObservationBlock{}, ErrConfirmationPolicy
-		}
-		position = reference.NextPosition - *reference.RequiredCount
-	case models.ConfirmationPolicyModeSafeTag:
-		if reference.SafePosition == nil || reference.SafeHash == nil || *reference.SafePosition < 0 ||
-			!common.IsHexHash(*reference.SafeHash) {
-			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
-		}
-		position, expectedHash = *reference.SafePosition, *reference.SafeHash
-		if common.HexToHash(expectedHash) == (common.Hash{}) {
-			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
-		}
-	case models.ConfirmationPolicyModeFinalizedTag:
-		if reference.FinalizedPosition == nil || reference.FinalizedHash == nil ||
-			*reference.FinalizedPosition < 0 || !common.IsHexHash(*reference.FinalizedHash) {
-			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
-		}
-		position, expectedHash = *reference.FinalizedPosition, *reference.FinalizedHash
-		if common.HexToHash(expectedHash) == (common.Hash{}) {
-			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
-		}
-	default:
+	if reference.RequiredCount == nil || *reference.RequiredCount <= 0 ||
+		reference.NextPosition < *reference.RequiredCount {
 		return nativeObservationReference{}, nativeObservationBlock{}, ErrConfirmationPolicy
 	}
-	block, err := lockNativeObservationBlock(tx, session.BlockchainID, position, expectedHash)
+	block, err := lockNativeObservationBlock(tx, session.BlockchainID, reference.NextPosition-*reference.RequiredCount, "")
 	if err != nil {
 		return nativeObservationReference{}, nativeObservationBlock{}, err
 	}
-	// The locked checkpoint is the tag authority: chain_blocks rows are not upgraded as those heads advance.
 	return reference, block, nil
 }
 

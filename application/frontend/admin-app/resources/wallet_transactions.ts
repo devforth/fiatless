@@ -198,26 +198,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       showIn: { filter: true, list: false, show: false, create: false, edit: false },
     },
     {
-      // Also read by the confirmation cell to pick its branch.
-      name: "confirmation_mode",
-      label: "Confirmation Mode",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      // Phase-based chains (EVM, Solana, XRPL) show progress from these; the badge needs them on the row.
-      name: "current_phase",
-      label: "Current Phase",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "target_phase",
-      label: "Target Phase",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
       name: "sender_address",
       label: "From",
       type: AdminForthDataTypes.STRING,

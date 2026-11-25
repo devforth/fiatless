@@ -90,7 +90,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			return apperr.E(apperr.Internal, "could not read the active confirmation policy", err)
 		}
 
-		// Only count is editable: a phase mode whose phases the scanner never reports would confirm nothing.
+		// Count is the only mode; a head written under another one predates that and is not edited here.
 		if current.Mode != models.ConfirmationPolicyModeCount {
 			return apperr.E(apperr.Conflict, fmt.Sprintf(
 				"this network confirms by %s, and only count-based policies are editable here",

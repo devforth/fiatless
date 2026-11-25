@@ -139,12 +139,6 @@ func TestAPinnedTraceMethodThatStopsAnsweringSwitchesOnceTheNodeConfirmsTheLastB
 		{"three confirmations", RPCSourceConfig{Confirmations: 3},
 			func(*rawFakeRPC) {}, // head 50: block 49 has two
 			func(rpc *rawFakeRPC) { moveHead(rpc, "latest", 51) }},
-		{"the safe tag", RPCSourceConfig{RequireSafeTag: true},
-			func(rpc *rawFakeRPC) { moveHead(rpc, "-4", 48) },
-			func(rpc *rawFakeRPC) { moveHead(rpc, "-4", 49) }},
-		{"the finalized tag", RPCSourceConfig{RequireFinalizedTag: true},
-			func(*rawFakeRPC) {}, // finalized 48
-			func(rpc *rawFakeRPC) { moveHead(rpc, "-3", 49) }},
 	}
 	answers := map[string]error{
 		"missing": methodMissing("debug_traceBlockByNumber"),
@@ -203,8 +197,8 @@ func TestAPinnedTraceMethodNeverMovesForAFailureOrWithoutAPolicy(t *testing.T) {
 		err    error
 		reason string
 	}{
-		"a timeout, confirmed":             {RPCSourceConfig{RequireSafeTag: true}, errors.New("execution timeout"), NodeTraceFailed},
-		"pruned state, confirmed":          {RPCSourceConfig{RequireSafeTag: true}, prunedStateAnswers[0], NodeStateUnavailable},
+		"a timeout, confirmed":             {RPCSourceConfig{Confirmations: 2}, errors.New("execution timeout"), NodeTraceFailed},
+		"pruned state, confirmed":          {RPCSourceConfig{Confirmations: 2}, prunedStateAnswers[0], NodeStateUnavailable},
 		"missing, with no policy to count": {RPCSourceConfig{}, methodMissing("debug_traceBlockByNumber"), NodeTraceRefused},
 	}
 	for name, test := range cases {
@@ -254,7 +248,7 @@ func TestAPassingRefusalOfTheRecordedMethodKeepsIt(t *testing.T) {
 	rpc.set(t, "debug_traceBlockByNumber 0x32", callTracer)
 	rpc.set(t, "trace_block 0x32", parity)
 	source := configuredSource(t, &refusesOnce{rawFakeRPC: rpc, method: "trace_block"},
-		RPCSourceConfig{ChainID: fixture.chainID, RequireSafeTag: true, TraceMethod: "trace_block"})
+		RPCSourceConfig{ChainID: fixture.chainID, Confirmations: 2, TraceMethod: "trace_block"})
 	envelope, err := source.Block(context.Background(), 50)
 	if err != nil || !reflect.DeepEqual(envelope.Observations[0].InternalTransfers, want) ||
 		envelope.Metadata[TraceMethodKey] != "trace_block" || rpc.count("debug_traceBlockByNumber") != 0 {

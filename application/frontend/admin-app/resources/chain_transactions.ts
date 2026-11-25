@@ -31,7 +31,7 @@ export default {
     pageInjections: { show: { bottom: ["@@/BitcoinTransactionFlow.vue", "@@/PaymentArrivals.vue"] } },
     showFieldGroups: [
       { groupName: "Transaction", columns: ["blockchain_id", "tx_hash", "state", "sender_address", "recipient_address", "fee", "confirmed_at", "reverted_at"] },
-      { groupName: "Confirmation", columns: ["current_confirmation_count", "confirmation_mode", "scanner_stale", "scanner_lag", "inclusion_position", "inclusion_block_hash", "processed_position", "required_position", "effective_policy_id", "effective_policy_version", "confirmation_calculated_at"] },
+      { groupName: "Confirmation", columns: ["current_confirmation_count", "scanner_stale", "scanner_lag", "inclusion_position", "inclusion_block_hash", "processed_position", "required_position", "effective_policy_id", "effective_policy_version", "confirmation_calculated_at"] },
       { groupName: "Identifiers", columns: ["id", "raw_fee", "created_at", "updated_at"] },
     ],
   },
@@ -71,17 +71,9 @@ export default {
       },
       showIn: { show: true, list: true, filter: false },
     },
-    {
-      name: "confirmation_mode",
-      label: "Mode",
-      type: AdminForthDataTypes.STRING,
-      showIn: showOnly,
-    },
     rowOnly("required_confirmation_count"),
     rowOnly("remaining_confirmation_count"),
     rowOnly("progress_percent"),
-    rowOnly("current_phase"),
-    rowOnly("target_phase"),
     {
       // STRING, not BOOLEAN, for the same reason as chain_sync_checkpoints.ts: true is the bad answer here.
       name: "scanner_stale",

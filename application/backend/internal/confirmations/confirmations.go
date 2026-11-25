@@ -3,20 +3,9 @@ package confirmations
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"math/big"
 	"time"
-)
-
-type Mode string
-
-const (
-	ModeCount        Mode = "count"
-	ModeSafeTag      Mode = "safe_tag"
-	ModeFinalizedTag Mode = "finalized_tag"
-	ModeCommitment   Mode = "commitment"
-	ModeValidated    Mode = "validated"
 )
 
 type State string
@@ -28,27 +17,10 @@ const (
 	StateReverted   State = "reverted"
 )
 
-// A phase must never be turned into a synthetic numeric confirmation count.
-type Phase string
-
-const (
-	PhasePending           Phase = "pending"
-	PhaseIncluded          Phase = "included"
-	PhaseSafe              Phase = "safe"
-	PhaseProcessed         Phase = "processed"
-	PhaseConfirmed         Phase = "confirmed"
-	PhaseFinalized         Phase = "finalized"
-	PhasePendingValidation Phase = "pending_validation"
-	PhaseValidated         Phase = "validated"
-)
-
 var (
 	ErrRequiredConfirmations = errors.New("required confirmations must be greater than zero")
 	ErrPositionOverflow      = errors.New("required position overflows uint64")
 	ErrConfirmationOverflow  = errors.New("confirmation count overflows uint64")
-	ErrInvalidMode           = errors.New("invalid confirmation mode")
-	ErrInvalidPhase          = errors.New("invalid confirmation phase")
-	ErrInvalidTargetPhase    = errors.New("invalid target phase")
 )
 
 // ScannerLag is in the network's native unit (block, slot, or ledger).
@@ -69,19 +41,7 @@ type CountInput struct {
 	Metadata          Metadata
 }
 
-type PhaseInput struct {
-	Mode              Mode
-	CurrentPhase      Phase
-	TargetPhase       Phase
-	InclusionPosition *uint64
-	ProcessedPosition *uint64
-	Reverted          bool
-	Metadata          Metadata
-}
-
-// No omitempty on numeric fields: phase policies must emit explicit JSON nulls.
 type ReadModel struct {
-	Mode              Mode      `json:"mode"`
 	State             State     `json:"state"`
 	Current           *uint64   `json:"current"`
 	Required          *uint64   `json:"required"`
@@ -90,8 +50,6 @@ type ReadModel struct {
 	InclusionPosition *uint64   `json:"inclusion_position"`
 	ProcessedPosition *uint64   `json:"processed_position"`
 	RequiredPosition  *uint64   `json:"required_position"`
-	CurrentPhase      *Phase    `json:"current_phase"`
-	TargetPhase       *Phase    `json:"target_phase"`
 	PolicyID          string    `json:"policy_id"`
 	PolicyVersion     uint64    `json:"policy_version"`
 	CalculatedAt      time.Time `json:"calculated_at"`
@@ -105,7 +63,7 @@ func CalculateCount(input CountInput) (ReadModel, error) {
 		return ReadModel{}, ErrRequiredConfirmations
 	}
 
-	model := newReadModel(ModeCount, input.Metadata)
+	model := newReadModel(input.Metadata)
 	model.InclusionPosition = cloneUint64(input.InclusionPosition)
 	model.ProcessedPosition = cloneUint64(input.ProcessedPosition)
 	required := input.Required
@@ -145,54 +103,8 @@ func CalculateCount(input CountInput) (ReadModel, error) {
 	return model, nil
 }
 
-func CalculatePhase(input PhaseInput) (ReadModel, error) {
-	ranks, expectedTarget, err := phaseDefinition(input.Mode)
-	if err != nil {
-		return ReadModel{}, err
-	}
-
-	currentRank, ok := ranks[input.CurrentPhase]
-	if !ok {
-		return ReadModel{}, fmt.Errorf("%w %q for mode %q", ErrInvalidPhase, input.CurrentPhase, input.Mode)
-	}
-	targetRank, ok := ranks[input.TargetPhase]
-	if !ok {
-		return ReadModel{}, fmt.Errorf("%w %q for mode %q", ErrInvalidTargetPhase, input.TargetPhase, input.Mode)
-	}
-	if expectedTarget != "" && input.TargetPhase != expectedTarget {
-		return ReadModel{}, fmt.Errorf("%w %q for mode %q; expected %q", ErrInvalidTargetPhase, input.TargetPhase, input.Mode, expectedTarget)
-	}
-	if input.Mode == ModeCommitment && input.TargetPhase == PhasePending {
-		return ReadModel{}, fmt.Errorf("%w %q for mode %q", ErrInvalidTargetPhase, input.TargetPhase, input.Mode)
-	}
-
-	model := newReadModel(input.Mode, input.Metadata)
-	model.InclusionPosition = cloneUint64(input.InclusionPosition)
-	model.ProcessedPosition = cloneUint64(input.ProcessedPosition)
-	currentPhase := input.CurrentPhase
-	targetPhase := input.TargetPhase
-	model.CurrentPhase = &currentPhase
-	model.TargetPhase = &targetPhase
-
-	switch {
-	case input.Reverted:
-		// Inclusion fields describe the current chain only.
-		model.InclusionPosition = nil
-		model.State = StateReverted
-	case isPendingPhase(input.CurrentPhase):
-		model.State = StateDetected
-	case currentRank >= targetRank:
-		model.State = StateConfirmed
-	default:
-		model.State = StateConfirming
-	}
-
-	return model, nil
-}
-
-func newReadModel(mode Mode, metadata Metadata) ReadModel {
+func newReadModel(metadata Metadata) ReadModel {
 	return ReadModel{
-		Mode:          mode,
 		State:         StateDetected,
 		PolicyID:      metadata.PolicyID,
 		PolicyVersion: metadata.PolicyVersion,
@@ -242,43 +154,6 @@ func progressPercent(current, required uint64) uint8 {
 	numerator := new(big.Int).Mul(new(big.Int).SetUint64(current), big.NewInt(100))
 	numerator.Div(numerator, new(big.Int).SetUint64(required))
 	return uint8(numerator.Uint64())
-}
-
-func phaseDefinition(mode Mode) (map[Phase]uint8, Phase, error) {
-	switch mode {
-	case ModeSafeTag:
-		return map[Phase]uint8{
-			PhasePending:   0,
-			PhaseIncluded:  1,
-			PhaseSafe:      2,
-			PhaseFinalized: 3,
-		}, PhaseSafe, nil
-	case ModeFinalizedTag:
-		return map[Phase]uint8{
-			PhasePending:   0,
-			PhaseIncluded:  1,
-			PhaseSafe:      2,
-			PhaseFinalized: 3,
-		}, PhaseFinalized, nil
-	case ModeCommitment:
-		return map[Phase]uint8{
-			PhasePending:   0,
-			PhaseProcessed: 1,
-			PhaseConfirmed: 2,
-			PhaseFinalized: 3,
-		}, "", nil
-	case ModeValidated:
-		return map[Phase]uint8{
-			PhasePendingValidation: 0,
-			PhaseValidated:         1,
-		}, PhaseValidated, nil
-	default:
-		return nil, "", fmt.Errorf("%w %q", ErrInvalidMode, mode)
-	}
-}
-
-func isPendingPhase(phase Phase) bool {
-	return phase == PhasePending || phase == PhasePendingValidation
 }
 
 func cloneUint64(value *uint64) *uint64 {

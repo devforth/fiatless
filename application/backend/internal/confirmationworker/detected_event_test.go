@@ -380,37 +380,15 @@ func TestADetectionOfAPaymentToThousandsOfCustomersIsWrittenInsideTheEVMRuns(t *
 	}
 }
 
-// Under a phase policy a detection states no counts: each is null, as getTransaction shows them.
-func TestADetectionUnderAPhasePolicyStatesNoCounts(t *testing.T) {
-	n := seedDetectedNetwork(t, detectedFamilies(t)[0], 12)
-	activatePolicy(t, n.db, n.blockchainID, "finalized_tag", nil, "finalized")
-	transactionID := n.pay(t, "0x"+strings.Repeat("d4", 32), 100)
-	n.check(t, 100)
-	detected := detectedEvents(t, n.db, transactionID)
-	if len(detected) != 1 || detected[0].Status != "confirming" || len(detected[0].Confirmations) != 4 {
-		t.Fatalf("transaction.detected = %+v, want one confirming with its four counts", detected)
-	}
-	for name, count := range detected[0].Confirmations {
-		if count != nil {
-			t.Fatalf("a finalized_tag detection states %s = %d, want null", name, *count)
-		}
-	}
-}
-
 // A policy version above the provisioned one, as the console door activates it.
 func raisePolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, required int64) {
 	t.Helper()
-	activatePolicy(t, db, blockchainID, "count", required, nil)
-}
-
-func activatePolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, mode string, required, phase any) {
-	t.Helper()
 	policyID := provisioning.ConfirmationPolicyID(blockchainID, 2)
 	mustExec(t, db, `
-		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, required_confirmation_count, target_phase,
+		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, required_confirmation_count,
 		                                   created_by, change_reason, activated_at, created_at)
-		VALUES (?, ?, 2, ?, ?, ?, 'detected-test', 'detected test', now(), now())`,
-		policyID, blockchainID, mode, required, phase)
+		VALUES (?, ?, 2, 'count', ?, 'detected-test', 'detected test', now(), now())`,
+		policyID, blockchainID, required)
 	mustExec(t, db, `
 		UPDATE confirmation_policy_heads
 		   SET policy_id = ?, policy_version = 2, activated_by = 'detected-test', activation_reason = 'detected test',

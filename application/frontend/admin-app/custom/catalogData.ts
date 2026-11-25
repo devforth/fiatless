@@ -27,7 +27,7 @@ export type CatalogNetwork = {
   network: string | null;
   chain_code: string;
   explorer_url: string | null;
-  confirmation: { version: number; mode: string; required_confirmation_count: number | null; target_phase: string | null } | null;
+  confirmation: { version: number; required_confirmation_count: number | null } | null;
 };
 
 /** An asset of the console's catalog: deposit and withdraw are what a person enabled, not what runs here. */

@@ -210,7 +210,7 @@ const historyFailure = computed(() => treasuryHistoryFailure(history.value?.fail
 const mark = computed(() => networkMark(status.value ? networkStatus(checkpoint.value, history.value?.status, now.value, history.value?.failure_code) : null,
   shortfalls.value.length > 0));
 const scanner = computed(() => (status.value ? scannerText(checkpoint.value, now.value) : "—"));
-const mayChangeRule = computed(() => rule.value?.mode === "count" && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
+const mayChangeRule = computed(() => rule.value !== null && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
 const symbols = computed(() => Object.fromEntries((sweep.value?.assets ?? []).map((asset) => [asset.id, asset.symbol])));
 
 // Dollars come from the same rows Home builds; one asset's network keeps its own units.

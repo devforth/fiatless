@@ -409,7 +409,6 @@ type policySnapshot struct {
 	Version                   int64
 	Mode                      models.ConfirmationPolicyMode
 	RequiredConfirmationCount *int64
-	TargetPhase               *models.ConfirmationPhase
 }
 
 type confirmationPolicyRef struct {
@@ -1038,8 +1037,7 @@ func loadPolicySnapshot(tx *gorm.DB, blockchainID uuid.UUID) (policySnapshot, er
 		SELECT policy.id,
 		       policy.version,
 		       policy.mode,
-		       policy.required_confirmation_count,
-		       policy.target_phase
+		       policy.required_confirmation_count
 		  FROM confirmation_policy_heads AS head
 		  JOIN confirmation_policies AS policy
 		    ON policy.id = head.policy_id
@@ -1051,8 +1049,12 @@ func loadPolicySnapshot(tx *gorm.DB, blockchainID uuid.UUID) (policySnapshot, er
 	if result.Error != nil {
 		return policySnapshot{}, fmt.Errorf("load active confirmation policy: %w", result.Error)
 	}
-	if result.RowsAffected != 1 || snapshot.ID == uuid.Nil || !snapshot.Mode.Valid() {
+	if result.RowsAffected != 1 || snapshot.ID == uuid.Nil {
 		return policySnapshot{}, fmt.Errorf("%w: blockchain %s has no active confirmation policy", ErrInvalidBatch, blockchainID)
+	}
+	if snapshot.Mode != models.ConfirmationPolicyModeCount {
+		return policySnapshot{}, fmt.Errorf("%w: blockchain %s confirms by %q; count is the only mode",
+			ErrInvalidBatch, blockchainID, snapshot.Mode)
 	}
 	return snapshot, nil
 }
@@ -1085,28 +1087,19 @@ func newTransactionRecord(
 		CreatedAt:                now,
 		UpdatedAt:                now,
 	}
-	if policy.Mode == models.ConfirmationPolicyModeCount {
-		if policy.RequiredConfirmationCount == nil || *policy.RequiredConfirmationCount <= 0 ||
-			position > math.MaxInt64-*policy.RequiredConfirmationCount+1 {
-			return models.ChainTransaction{}, fmt.Errorf("%w: invalid count confirmation snapshot", ErrInvalidBatch)
-		}
-		zero := int64(0)
-		progress := int16(0)
-		remaining := *policy.RequiredConfirmationCount
-		requiredPosition := position + remaining - 1
-		record.RequiredConfirmationCount = &remaining
-		record.CurrentConfirmationCount = &zero
-		record.RemainingConfirmationCount = &remaining
-		record.ProgressPercent = &progress
-		record.RequiredPosition = &requiredPosition
-	} else {
-		record.TargetPhase = policy.TargetPhase
-		phase := models.ConfirmationPhasePending
-		if policy.Mode == models.ConfirmationPolicyModeValidated {
-			phase = models.ConfirmationPhasePendingValidation
-		}
-		record.CurrentPhase = &phase
+	if policy.RequiredConfirmationCount == nil || *policy.RequiredConfirmationCount <= 0 ||
+		position > math.MaxInt64-*policy.RequiredConfirmationCount+1 {
+		return models.ChainTransaction{}, fmt.Errorf("%w: invalid count confirmation snapshot", ErrInvalidBatch)
 	}
+	zero := int64(0)
+	progress := int16(0)
+	remaining := *policy.RequiredConfirmationCount
+	requiredPosition := position + remaining - 1
+	record.RequiredConfirmationCount = &remaining
+	record.CurrentConfirmationCount = &zero
+	record.RemainingConfirmationCount = &remaining
+	record.ProgressPercent = &progress
+	record.RequiredPosition = &requiredPosition
 	return record, nil
 }
 
@@ -1309,30 +1302,15 @@ func (w *Writer) reconcileTransactionInclusion(
 	if replaceEnvelope && incoming.Succeeded != nil {
 		updates["succeeded"] = *incoming.Succeeded
 	}
-	if incumbent.ConfirmationMode == models.ConfirmationPolicyModeCount {
-		if incumbent.RequiredConfirmationCount == nil || *incumbent.RequiredConfirmationCount <= 0 ||
-			incoming.Block.Position > math.MaxInt64-*incumbent.RequiredConfirmationCount+1 {
-			return fmt.Errorf("%w: invalid incumbent count confirmation snapshot", ErrInvalidBatch)
-		}
-		zero := int64(0)
-		progress := int16(0)
-		remaining := *incumbent.RequiredConfirmationCount
-		updates["current_confirmation_count"] = zero
-		updates["remaining_confirmation_count"] = remaining
-		updates["progress_percent"] = progress
-		updates["required_position"] = incoming.Block.Position + remaining - 1
-		updates["current_phase"] = nil
-	} else {
-		phase := models.ConfirmationPhasePending
-		if incumbent.ConfirmationMode == models.ConfirmationPolicyModeValidated {
-			phase = models.ConfirmationPhasePendingValidation
-		}
-		updates["current_confirmation_count"] = nil
-		updates["remaining_confirmation_count"] = nil
-		updates["progress_percent"] = nil
-		updates["required_position"] = nil
-		updates["current_phase"] = phase
+	if incumbent.RequiredConfirmationCount == nil || *incumbent.RequiredConfirmationCount <= 0 ||
+		incoming.Block.Position > math.MaxInt64-*incumbent.RequiredConfirmationCount+1 {
+		return fmt.Errorf("%w: invalid incumbent count confirmation snapshot", ErrInvalidBatch)
 	}
+	remaining := *incumbent.RequiredConfirmationCount
+	updates["current_confirmation_count"] = int64(0)
+	updates["remaining_confirmation_count"] = remaining
+	updates["progress_percent"] = int16(0)
+	updates["required_position"] = incoming.Block.Position + remaining - 1
 	if err := tx.Model(&models.ChainTransaction{}).Where("id = ?", incumbent.ID).Updates(updates).Error; err != nil {
 		return fmt.Errorf("resurrect chain transaction %q: %w", incoming.TxHash, err)
 	}

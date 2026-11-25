@@ -59,8 +59,8 @@ test("Details reads the scanner, its last block, the confirmations and the histo
   assert.equal(lastBlock({ next_position: "9007199254740994" }), "9,007,199,254,740,993");
   for (const next of ["0", null, undefined, "x"]) assert.equal(lastBlock({ next_position: next }), "—", String(next));
   assert.equal(lastBlock(undefined), "—");
-  assert.equal(confirmationsText({ mode: "count", required_confirmation_count: 6, target_phase: null }), "6");
-  assert.equal(confirmationsText({ mode: "phase", required_confirmation_count: null, target_phase: "finalized" }), "Finalized");
+  assert.equal(confirmationsText({ required_confirmation_count: 6 }), "6");
+  assert.equal(confirmationsText({ required_confirmation_count: null }), "—");
   assert.equal(confirmationsText(null), "—");
   assert.equal(historyText("completed"), "Complete");
   assert.equal(historyText("pending_backfill"), "Pending backfill");

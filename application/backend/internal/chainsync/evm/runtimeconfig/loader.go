@@ -19,15 +19,6 @@ type PolicySnapshot struct {
 	Version                   int64
 	Mode                      models.ConfirmationPolicyMode
 	RequiredConfirmationCount *int64
-	TargetPhase               *models.ConfirmationPhase
-}
-
-func (p PolicySnapshot) RequireSafeTag() bool {
-	return p.Mode == models.ConfirmationPolicyModeSafeTag
-}
-
-func (p PolicySnapshot) RequireFinalizedTag() bool {
-	return p.Mode == models.ConfirmationPolicyModeFinalizedTag
 }
 
 type Snapshot struct {
@@ -40,7 +31,6 @@ type policyRow struct {
 	Version                   int64                         `gorm:"column:version"`
 	Mode                      models.ConfirmationPolicyMode `gorm:"column:mode"`
 	RequiredConfirmationCount *int64                        `gorm:"column:required_confirmation_count"`
-	TargetPhase               *models.ConfirmationPhase     `gorm:"column:target_phase"`
 }
 
 func LoadEVMRuntimeSnapshot(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
@@ -76,8 +66,7 @@ func loadActivePolicy(tx *gorm.DB, blockchainID uuid.UUID) (PolicySnapshot, erro
 		SELECT policy.id,
 		       policy.version,
 		       policy.mode,
-		       policy.required_confirmation_count,
-		       policy.target_phase
+		       policy.required_confirmation_count
 		  FROM confirmation_policy_heads AS head
 		  JOIN confirmation_policies AS policy
 		    ON policy.id = head.policy_id
@@ -98,43 +87,17 @@ func loadActivePolicy(tx *gorm.DB, blockchainID uuid.UUID) (PolicySnapshot, erro
 	policy := PolicySnapshot{
 		ID: row.ID, Version: row.Version, Mode: row.Mode,
 		RequiredConfirmationCount: cloneInt64(row.RequiredConfirmationCount),
-		TargetPhase:               clonePhase(row.TargetPhase),
 	}
-	if err := validatePolicy(policy); err != nil {
-		return PolicySnapshot{}, err
+	if policy.Mode != models.ConfirmationPolicyModeCount {
+		return PolicySnapshot{}, fmt.Errorf("EVM runtime does not support confirmation policy mode %q", policy.Mode)
+	}
+	if policy.RequiredConfirmationCount == nil || *policy.RequiredConfirmationCount <= 0 {
+		return PolicySnapshot{}, errors.New("EVM count confirmation policy is invalid")
 	}
 	return policy, nil
 }
 
-func validatePolicy(policy PolicySnapshot) error {
-	switch policy.Mode {
-	case models.ConfirmationPolicyModeCount:
-		if policy.RequiredConfirmationCount == nil || *policy.RequiredConfirmationCount <= 0 || policy.TargetPhase != nil {
-			return errors.New("EVM count confirmation policy is invalid")
-		}
-	case models.ConfirmationPolicyModeSafeTag:
-		if policy.RequiredConfirmationCount != nil || policy.TargetPhase == nil || *policy.TargetPhase != models.ConfirmationPhaseSafe {
-			return errors.New("EVM safe-tag confirmation policy is invalid")
-		}
-	case models.ConfirmationPolicyModeFinalizedTag:
-		if policy.RequiredConfirmationCount != nil || policy.TargetPhase == nil || *policy.TargetPhase != models.ConfirmationPhaseFinalized {
-			return errors.New("EVM finalized-tag confirmation policy is invalid")
-		}
-	default:
-		return fmt.Errorf("EVM runtime does not support confirmation policy mode %q", policy.Mode)
-	}
-	return nil
-}
-
 func cloneInt64(value *int64) *int64 {
-	if value == nil {
-		return nil
-	}
-	copy := *value
-	return &copy
-}
-
-func clonePhase(value *models.ConfirmationPhase) *models.ConfirmationPhase {
 	if value == nil {
 		return nil
 	}

@@ -5,7 +5,6 @@ import { confirmationMark, formatConfirmationProgress, listStatus } from "./conf
 
 test("renders the persisted Tron 5/19 snapshot without recalculation", () => {
   const progress = formatConfirmationProgress({
-    confirmation_mode: "count",
     current_confirmation_count: "5",
     required_confirmation_count: "19",
     remaining_confirmation_count: "14",
@@ -23,7 +22,6 @@ test("renders the persisted Tron 5/19 snapshot without recalculation", () => {
 
 test("keeps large persisted integers as exact strings", () => {
   const progress = formatConfirmationProgress({
-    confirmation_mode: "count",
     current_confirmation_count: "900719925474099312345",
     required_confirmation_count: "900719925474099312399",
     remaining_confirmation_count: "54",
@@ -39,7 +37,6 @@ test("keeps large persisted integers as exact strings", () => {
 
 test("does not recalculate persisted remaining or percent values", () => {
   const progress = formatConfirmationProgress({
-    confirmation_mode: "count",
     current_confirmation_count: "5",
     required_confirmation_count: "19",
     remaining_confirmation_count: "7",
@@ -50,29 +47,9 @@ test("does not recalculate persisted remaining or percent values", () => {
   assert.equal(progress.percent, "41%");
 });
 
-test("renders phase finality while persisted numeric fields are null", () => {
-  const progress = formatConfirmationProgress({
-    confirmation_mode: "validated",
-    current_confirmation_count: null,
-    required_confirmation_count: null,
-    remaining_confirmation_count: null,
-    progress_percent: null,
-    current_phase: "pending_validation",
-    target_phase: "validated",
-    scanner_stale: false,
-  });
-
-  assert.deepEqual(progress, {
-    headline: "Pending validation → Validated",
-    remaining: null,
-    percent: null,
-    stale: false,
-  });
-});
-
 // The S lists, the payment drawer and the transaction page read one mark (owner, CONFIRMATION COUNTS).
 const count = (state: string, current: unknown, required: unknown, extra: Record<string, unknown> = {}) =>
-  confirmationMark({ state, confirmation_mode: "count", current_confirmation_count: current, required_confirmation_count: required, ...extra });
+  confirmationMark({ state, current_confirmation_count: current, required_confirmation_count: required, ...extra });
 
 test("a confirming row of a counting network says Confirming 2/6, and its details 2 of 6", () => {
   const mark = count("confirming", "2", "6");
@@ -95,22 +72,6 @@ test("a pending row is Pending in a list, with its 0 of 25 beside the drawer's s
   assert.deepEqual(mark.steps.map((step) => step.state), ["now", "todo", "todo"]);
 });
 
-test("a phase network says Confirming with no count, and Not validated or Not finalized in its details", () => {
-  const xrpl = confirmationMark({ state: "confirming", confirmation_mode: "validated", current_phase: "pending_validation", target_phase: "validated" });
-  assert.deepEqual([listStatus(xrpl), xrpl.progress, xrpl.confirmations], ["Confirming", "", "Not validated"]);
-  // XRPL's sentinel phase arrives on a pending row too.
-  const seen = confirmationMark({ state: "detected", confirmation_mode: "validated", current_phase: "pending_validation", target_phase: "validated" });
-  assert.deepEqual([listStatus(seen), seen.progress, seen.confirmations], ["Pending", "", "Not validated"]);
-  const solana = confirmationMark({ state: "confirming", confirmation_mode: "commitment", current_phase: "processed", target_phase: "finalized" });
-  assert.deepEqual([listStatus(solana), solana.confirmations], ["Confirming", "Not finalized"]);
-  const evm = confirmationMark({ state: "confirming", confirmation_mode: "safe_tag", current_phase: "included", target_phase: "safe" });
-  assert.equal(evm.confirmations, "Not safe");
-  const done = confirmationMark({ state: "confirmed", confirmation_mode: "commitment", current_phase: "finalized", target_phase: "finalized" });
-  assert.deepEqual([listStatus(done), done.confirmations], ["Confirmed", "Finalized"]);
-  // A phase network never prints a count, whatever numbers its row happens to hold.
-  assert.equal(listStatus(confirmationMark({ state: "confirming", confirmation_mode: "validated", current_confirmation_count: 2, required_confirmation_count: 6, target_phase: "validated" })), "Confirming");
-});
-
 test("a missing rule prints no number: never 2/-, -/6 or of", () => {
   for (const [current, required] of [[null, "6"], ["2", null], [undefined, undefined], ["", ""], ["2", "0"]]) {
     const mark = count("confirming", current, required);
@@ -118,7 +79,6 @@ test("a missing rule prints no number: never 2/-, -/6 or of", () => {
     assert.equal(mark.progress, "");
     assert.equal(mark.confirmations, "");
   }
-  assert.equal(confirmationMark({ state: "confirming", confirmation_mode: "validated", current_phase: "pending_validation" }).confirmations, "");
   assert.equal(confirmationMark({ state: "confirmed" }).confirmations, "");
 });
 

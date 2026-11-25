@@ -131,34 +131,27 @@ func TestLoadEVMRuntimeSnapshotRequiresAssetsAndActivePolicy(t *testing.T) {
 		t.Fatalf("load runtime configuration: %v", err)
 	}
 	if snapshot.Assets.Revision != 1 || snapshot.Policy.Mode != models.ConfirmationPolicyModeCount ||
-		snapshot.Policy.RequiredConfirmationCount == nil || *snapshot.Policy.RequiredConfirmationCount != 19 ||
-		snapshot.Policy.RequireSafeTag() || snapshot.Policy.RequireFinalizedTag() {
+		snapshot.Policy.RequiredConfirmationCount == nil || *snapshot.Policy.RequiredConfirmationCount != 19 {
 		t.Fatalf("runtime snapshot = %+v", snapshot)
 	}
 }
 
-func TestLoadEVMRuntimeSnapshotDerivesRequiredTag(t *testing.T) {
+// Count is the only mode: a head the schema still admits under a tag composes no runtime.
+func TestLoadEVMRuntimeSnapshotRefusesTagPolicies(t *testing.T) {
 	tests := []struct {
-		name             string
-		mode             models.ConfirmationPolicyMode
-		target           models.ConfirmationPhase
-		requireSafe      bool
-		requireFinalized bool
+		mode   models.ConfirmationPolicyMode
+		target models.ConfirmationPhase
 	}{
-		{name: "safe", mode: models.ConfirmationPolicyModeSafeTag, target: models.ConfirmationPhaseSafe, requireSafe: true},
-		{name: "finalized", mode: models.ConfirmationPolicyModeFinalizedTag, target: models.ConfirmationPhaseFinalized, requireFinalized: true},
+		{mode: models.ConfirmationPolicyModeSafeTag, target: models.ConfirmationPhaseSafe},
+		{mode: models.ConfirmationPolicyModeFinalizedTag, target: models.ConfirmationPhaseFinalized},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(string(test.mode), func(t *testing.T) {
 			fixture := newNetworkFixture(t)
 			fixture.addPolicy(t, test.mode, nil, &test.target, time.Now().UTC())
-			snapshot, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), fixture.db, fixture.blockchainID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if snapshot.Policy.RequireSafeTag() != test.requireSafe ||
-				snapshot.Policy.RequireFinalizedTag() != test.requireFinalized {
-				t.Fatalf("tag requirements = safe:%v finalized:%v", snapshot.Policy.RequireSafeTag(), snapshot.Policy.RequireFinalizedTag())
+			_, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), fixture.db, fixture.blockchainID)
+			if err == nil || !strings.Contains(err.Error(), "does not support confirmation policy mode") {
+				t.Fatalf("%s head error = %v, want refused", test.mode, err)
 			}
 		})
 	}

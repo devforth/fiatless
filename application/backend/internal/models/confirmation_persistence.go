@@ -11,6 +11,7 @@ import (
 
 type ConfirmationPolicyMode string
 
+// Only count is written; the other modes and the phases below stay as the public spec and the schema still name them.
 const (
 	ConfirmationPolicyModeCount        ConfirmationPolicyMode = "count"
 	ConfirmationPolicyModeSafeTag      ConfirmationPolicyMode = "safe_tag"
@@ -90,7 +91,7 @@ type ConfirmationPolicyHead struct {
 	Policy           ConfirmationPolicy `gorm:"foreignKey:PolicyID,PolicyVersion,BlockchainID;references:ID,Version,BlockchainID"`
 }
 
-// Count fields are nil under phase policies, CurrentPhase under count policies.
+// Count is the only mode written: the count fields are set and the phases stay nil.
 type ChainTransaction struct {
 	ID                         uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID               uuid.UUID `gorm:"type:uuid"`

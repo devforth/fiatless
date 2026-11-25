@@ -306,7 +306,7 @@ test("a member the backend would read under another name, or of another type, is
 test("on mainnet the confirmations page offers no Change and says how a policy changes there", () => {
   const page = readFileSync(new URL("../custom/ConfirmationPolicies.vue", import.meta.url), "utf8");
   assert.match(page, /const onMainnet = computed\(\(\) => resolveDeploymentMode\(runtimeModeMeta\(core\.config\)\) === "mainnet"\);/);
-  assert.match(page, /const mayConfigure = computed\(\(\) => !onMainnet\.value && policy\.value\?\.mode === "count" && can\(/);
+  assert.match(page, /const mayConfigure = computed\(\(\) => !onMainnet\.value && policy\.value !== null && can\(/);
   assert.match(page, /<Dialog v-if="mayConfigure"/);
   assert.match(page, /<p v-else-if="onMainnet"[^>]*>On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says\.<\/p>/);
 });

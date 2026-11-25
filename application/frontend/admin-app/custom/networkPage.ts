@@ -17,11 +17,9 @@ export function networkMark(status: NetworkStatus | null, short: boolean): Mark 
   return { word: "", tone: "ok", quiet: status.label };
 }
 
-/** "6", or the phase a deposit waits for ("Finalized"); unknown is a dash. */
+/** "6", the count a deposit waits for; unknown is a dash. */
 export function confirmationsText(rule: ConfirmationRule | null | undefined): string {
-  if (rule?.mode === "count" && rule.required_confirmation_count !== null) return String(rule.required_confirmation_count);
-  const phase = rule?.target_phase?.replaceAll("_", " ") ?? "";
-  return phase ? `${phase.charAt(0).toUpperCase()}${phase.slice(1)}` : "—";
+  return rule?.required_confirmation_count == null ? "—" : String(rule.required_confirmation_count);
 }
 
 export function scannerText(checkpoint: ChainRow | undefined, now: number): string {

@@ -1051,15 +1051,10 @@ func (s *Scanner[O]) rewind(
 			Updates(map[string]any{
 				"state":              models.ChainTransactionStateReverted,
 				"inclusion_block_id": nil, "inclusion_position": nil, "inclusion_block_hash": nil,
-				"current_confirmation_count":   gorm.Expr("CASE WHEN confirmation_mode = 'count' THEN 0 ELSE NULL END"),
-				"remaining_confirmation_count": gorm.Expr("CASE WHEN confirmation_mode = 'count' THEN required_confirmation_count ELSE NULL END"),
-				"progress_percent":             gorm.Expr("CASE WHEN confirmation_mode = 'count' THEN 0 ELSE NULL END"),
+				"current_confirmation_count":   0,
+				"remaining_confirmation_count": gorm.Expr("required_confirmation_count"),
+				"progress_percent":             0,
 				"required_position":            nil, "processed_position": nil,
-				"current_phase": gorm.Expr(`CASE
-				WHEN confirmation_mode IN ('safe_tag', 'finalized_tag') THEN 'pending'
-				WHEN confirmation_mode = 'commitment' THEN 'pending'
-				WHEN confirmation_mode = 'validated' THEN 'pending_validation'
-				ELSE NULL END`),
 				"confirmation_calculated_at": reorgTime,
 				"scanner_stale":              true, "scanner_lag": nil,
 				"reverted_at": reorgTime, "updated_at": reorgTime,

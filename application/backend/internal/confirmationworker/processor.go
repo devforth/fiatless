@@ -549,8 +549,6 @@ func claimTransaction(tx *gorm.DB, skip []uuid.UUID, claims ...claim) (models.Ch
 
 type checkpointSnapshot struct {
 	NextPosition        int64      `gorm:"column:next_position"`
-	SafePosition        *int64     `gorm:"column:safe_position"`
-	FinalizedPosition   *int64     `gorm:"column:finalized_position"`
 	NodeHeadsObservedAt time.Time  `gorm:"column:node_heads_observed_at"`
 	ScannerStale        bool       `gorm:"column:scanner_stale"`
 	ScannerLag          *int64     `gorm:"column:scanner_lag"`
@@ -562,8 +560,7 @@ type checkpointSnapshot struct {
 func loadCheckpoint(tx *gorm.DB, blockchainID uuid.UUID, stream string) (checkpointSnapshot, error) {
 	var checkpoint checkpointSnapshot
 	result := tx.Raw(`
-		SELECT next_position, safe_position, finalized_position,
-		       node_heads_observed_at, scanner_stale, scanner_lag, halted_at
+		SELECT next_position, node_heads_observed_at, scanner_stale, scanner_lag, halted_at
 		FROM chain_sync_checkpoints
 		WHERE blockchain_id = ? AND stream = ?
 		FOR KEY SHARE
@@ -598,7 +595,7 @@ func (p *Processor) advanceTx(
 	if transaction.InclusionPosition == nil || *transaction.InclusionPosition < 0 {
 		return errors.New("included chain transaction has no valid inclusion position")
 	}
-	updates, confirmed, finality, err := confirmationUpdates(transaction, checkpoint, continuousPosition, now)
+	updates, confirmed, err := confirmationUpdates(transaction, checkpoint, continuousPosition, now)
 	if err != nil {
 		return err
 	}
@@ -607,7 +604,7 @@ func (p *Processor) advanceTx(
 			Where("chain_transaction_id = ? AND block_position = ? AND block_hash = ? AND status <> 'orphaned'",
 				transaction.ID, transaction.InclusionPosition, transaction.InclusionBlockHash).
 			Updates(map[string]any{
-				"status": models.ChainEventStatusCanonical, "finality": finality, "updated_at": now,
+				"status": models.ChainEventStatusCanonical, "finality": models.ChainFinalityConfirmed, "updated_at": now,
 			})
 		if result.Error != nil {
 			return fmt.Errorf("promote confirmed chain events: %w", result.Error)
@@ -648,89 +645,47 @@ func confirmationUpdates(
 	checkpoint checkpointSnapshot,
 	continuousPosition int64,
 	now time.Time,
-) (map[string]any, bool, models.ChainFinality, error) {
+) (map[string]any, bool, error) {
+	// Count is the only mode: a row snapshotted under any other confirms nothing.
+	if transaction.ConfirmationMode != models.ConfirmationPolicyModeCount {
+		return nil, false, fmt.Errorf("confirmation worker does not own mode %q", transaction.ConfirmationMode)
+	}
+	if transaction.RequiredConfirmationCount == nil || *transaction.RequiredConfirmationCount <= 0 {
+		return nil, false, errors.New("count transaction has no positive policy snapshot")
+	}
 	lag := cloneInt64(checkpoint.ScannerLag)
-	base := map[string]any{
-		"processed_position":         continuousPosition,
-		"confirmation_calculated_at": now,
-		"scanner_stale":              checkpoint.ScannerStale,
-		"scanner_lag":                lag,
-		"updated_at":                 now,
+	inclusion := uint64(*transaction.InclusionPosition)
+	processed := uint64(continuousPosition)
+	model, err := confirmations.CalculateCount(confirmations.CountInput{
+		InclusionPosition: &inclusion,
+		ProcessedPosition: &processed,
+		Required:          uint64(*transaction.RequiredConfirmationCount),
+		Metadata: confirmations.Metadata{
+			PolicyID: transaction.EffectivePolicyID.String(), PolicyVersion: uint64(transaction.EffectivePolicyVersion),
+			CalculatedAt: now, ScannerStale: checkpoint.ScannerStale, ScannerLag: int64ToUint64(lag),
+		},
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("calculate count confirmations: %w", err)
 	}
-	switch transaction.ConfirmationMode {
-	case models.ConfirmationPolicyModeCount:
-		if transaction.RequiredConfirmationCount == nil || *transaction.RequiredConfirmationCount <= 0 {
-			return nil, false, "", errors.New("count transaction has no positive policy snapshot")
-		}
-		inclusion := uint64(*transaction.InclusionPosition)
-		processed := uint64(continuousPosition)
-		model, err := confirmations.CalculateCount(confirmations.CountInput{
-			InclusionPosition: &inclusion,
-			ProcessedPosition: &processed,
-			Required:          uint64(*transaction.RequiredConfirmationCount),
-			Metadata: confirmations.Metadata{
-				PolicyID: transaction.EffectivePolicyID.String(), PolicyVersion: uint64(transaction.EffectivePolicyVersion),
-				CalculatedAt: now, ScannerStale: checkpoint.ScannerStale, ScannerLag: int64ToUint64(lag),
-			},
-		})
-		if err != nil {
-			return nil, false, "", fmt.Errorf("calculate count confirmations: %w", err)
-		}
-		state := modelState(model.State)
-		base["state"] = state
-		base["current_confirmation_count"] = uint64PointerToInt64(model.Current)
-		base["remaining_confirmation_count"] = uint64PointerToInt64(model.Remaining)
-		base["progress_percent"] = uint8PointerToInt16(model.ProgressPercent)
-		base["required_position"] = uint64PointerToInt64(model.RequiredPosition)
-		confirmed := state == models.ChainTransactionStateConfirmed
-		if confirmed {
-			base["confirmed_at"] = now
-		}
-		return base, confirmed, models.ChainFinalityConfirmed, nil
-	case models.ConfirmationPolicyModeSafeTag, models.ConfirmationPolicyModeFinalizedTag:
-		phase := evmPhase(*transaction.InclusionPosition, continuousPosition, checkpoint.SafePosition, checkpoint.FinalizedPosition)
-		if transaction.TargetPhase == nil {
-			return nil, false, "", errors.New("phase transaction has no target policy snapshot")
-		}
-		mode := confirmations.Mode(transaction.ConfirmationMode)
-		model, err := confirmations.CalculatePhase(confirmations.PhaseInput{
-			Mode: mode, CurrentPhase: confirmations.Phase(phase), TargetPhase: confirmations.Phase(*transaction.TargetPhase),
-			Metadata: confirmations.Metadata{
-				PolicyID: transaction.EffectivePolicyID.String(), PolicyVersion: uint64(transaction.EffectivePolicyVersion),
-				CalculatedAt: now, ScannerStale: checkpoint.ScannerStale, ScannerLag: int64ToUint64(lag),
-			},
-		})
-		if err != nil {
-			return nil, false, "", fmt.Errorf("calculate phase confirmations: %w", err)
-		}
-		state := modelState(model.State)
-		base["state"] = state
-		base["current_phase"] = phase
-		confirmed := state == models.ChainTransactionStateConfirmed
-		if confirmed {
-			base["confirmed_at"] = now
-		}
-		finality := models.ChainFinalityConfirmed
-		if phase == models.ConfirmationPhaseFinalized {
-			finality = models.ChainFinalityFinalized
-		}
-		return base, confirmed, finality, nil
-	default:
-		return nil, false, "", fmt.Errorf("confirmation worker does not own mode %q", transaction.ConfirmationMode)
+	state := modelState(model.State)
+	updates := map[string]any{
+		"processed_position":           continuousPosition,
+		"confirmation_calculated_at":   now,
+		"scanner_stale":                checkpoint.ScannerStale,
+		"scanner_lag":                  lag,
+		"updated_at":                   now,
+		"state":                        state,
+		"current_confirmation_count":   uint64PointerToInt64(model.Current),
+		"remaining_confirmation_count": uint64PointerToInt64(model.Remaining),
+		"progress_percent":             uint8PointerToInt16(model.ProgressPercent),
+		"required_position":            uint64PointerToInt64(model.RequiredPosition),
 	}
-}
-
-func evmPhase(inclusion, processed int64, safe, finalized *int64) models.ConfirmationPhase {
-	switch {
-	case finalized != nil && *finalized >= inclusion:
-		return models.ConfirmationPhaseFinalized
-	case safe != nil && *safe >= inclusion:
-		return models.ConfirmationPhaseSafe
-	case processed >= inclusion:
-		return models.ConfirmationPhaseIncluded
-	default:
-		return models.ConfirmationPhasePending
+	confirmed := state == models.ChainTransactionStateConfirmed
+	if confirmed {
+		updates["confirmed_at"] = now
 	}
+	return updates, confirmed, nil
 }
 
 func modelState(state confirmations.State) models.ChainTransactionState {

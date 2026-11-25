@@ -53,8 +53,7 @@ export const RATE_SOURCES_SQL = `
 // A console-added EVM network ('EVM') is always this mode's, here and in the two asset reads.
 export const CATALOG_NETWORKS_SQL = `
   SELECT network.id, network.name, network.network, family.code AS chain_code, network.explorer_url,
-         head.policy_version AS rule_version, policy.mode AS rule_mode, policy.required_confirmation_count,
-         policy.target_phase
+         head.policy_version AS rule_version, policy.required_confirmation_count
     FROM public.blockchains AS network
     JOIN public.chains AS family ON family.id = network.chain_id
     LEFT JOIN public.confirmation_policy_heads AS head ON head.blockchain_id = network.id
@@ -83,10 +82,9 @@ type Row = Record<string, unknown>;
 export function catalogNetworkOf(row: Row) {
   return {
     id: row.id, name: row.name, network: row.network, chain_code: row.chain_code, explorer_url: row.explorer_url ?? null,
-    confirmation: row.rule_mode == null ? null : {
-      version: Number(row.rule_version), mode: row.rule_mode,
+    confirmation: row.rule_version == null ? null : {
+      version: Number(row.rule_version),
       required_confirmation_count: row.required_confirmation_count == null ? null : Number(row.required_confirmation_count),
-      target_phase: row.target_phase ?? null,
     },
   };
 }

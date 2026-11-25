@@ -224,7 +224,7 @@ func (s *RPCSource) detectTraces(
 
 // Whether the node counts the block before position as confirmed under the network's policy.
 func (s *RPCSource) confirmedOnNode(ctx context.Context, position uint64) bool {
-	if position == 0 || (!s.requireSafeTag && !s.requireFinalizedTag && s.confirmations == 0) {
+	if position == 0 || s.confirmations == 0 {
 		return false
 	}
 	heads, err := s.Heads(ctx)
@@ -232,12 +232,6 @@ func (s *RPCSource) confirmedOnNode(ctx context.Context, position uint64) bool {
 		return false
 	}
 	parent := position - 1
-	switch {
-	case s.requireFinalizedTag:
-		return heads.Finalized != nil && heads.Finalized.Position >= parent
-	case s.requireSafeTag:
-		return heads.Safe != nil && heads.Safe.Position >= parent
-	}
 	return heads.Observed.Position >= parent+s.confirmations-1
 }
 

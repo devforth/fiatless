@@ -269,12 +269,11 @@ func listsInsideTheirWaits(
 	}
 	paymentColumns := `"id", "event_time", "customer", "amount", "symbol", "blockchain_id", "state", "sender_address",
 		"deposit_address", "tx_hash", "current_confirmation_count", "required_confirmation_count",
-		"remaining_confirmation_count", "progress_percent", "confirmation_mode", "current_phase", "target_phase",
-		"scanner_stale", "block_position", "confirmed_at", "deposit_wallet_id", "chain_asset_id", "chain_transaction_id"`
+		"remaining_confirmation_count", "progress_percent", "scanner_stale", "block_position", "confirmed_at",
+		"deposit_wallet_id", "chain_asset_id", "chain_transaction_id"`
 	movementColumns := `"id", "event_time", "blockchain_id", "wallet_amount", "symbol", "tx_hash", "state",
-		"scanner_stale", "current_confirmation_count", "required_confirmation_count", "confirmation_mode",
-		"current_phase", "target_phase", "sender_address", "recipient_address", "fee", "confirmed_at", "block_position",
-		"wallet_id", "chain_asset_id", "chain_transaction_id"`
+		"scanner_stale", "current_confirmation_count", "required_confirmation_count", "sender_address",
+		"recipient_address", "fee", "confirmed_at", "block_position", "wallet_id", "chain_asset_id", "chain_transaction_id"`
 	reads := []consoleRead{
 		{"payments count", `SELECT COUNT(*) FROM "customer_payments" WHERE "blockchain_id" IN (?)`, []any{network}, 1},
 		{"payments page", `SELECT ` + paymentColumns + ` FROM "customer_payments" WHERE "blockchain_id" IN (?)

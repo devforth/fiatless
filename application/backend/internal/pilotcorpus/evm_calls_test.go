@@ -51,10 +51,10 @@ func TestEVMNodeIdentityAndHeads(t *testing.T) {
 			if opStack, err := chainevm.DetectOPStack(ctx, node); err != nil || opStack {
 				t.Fatalf("OP-stack %t, %v; want a plain L1", opStack, err)
 			}
-			source := evmSource(t, chain, node, chainevm.RPCSourceConfig{RequireSafeTag: true, RequireFinalizedTag: true})
+			source := evmSource(t, chain, node, chainevm.RPCSourceConfig{})
 			heads, err := source.Heads(ctx)
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || heads.Safe == nil || heads.Finalized == nil {
+				t.Fatalf("heads %+v, %v; want both finality tags", heads, err)
 			}
 			for tag, head := range map[string]scan.Head{"latest": heads.Observed, "safe": *heads.Safe, "finalized": *heads.Finalized} {
 				// The node's own hash for the tag; the source hashes the header it decoded instead.

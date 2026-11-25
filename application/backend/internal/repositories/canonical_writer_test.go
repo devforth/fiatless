@@ -548,6 +548,45 @@ func TestCanonicalWriterAllowsZeroEffectEventsAndEmptyBatches(t *testing.T) {
 	}
 }
 
+// Count is the only mode: under a tag head the schema still admits, neither a payment nor an empty page is written.
+func TestCanonicalWriterRefusesATagPolicyHead(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	network := newCanonicalWriterNetwork(t, db, "writer-tag")
+	tagID := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, target_phase,
+		                                   created_by, change_reason, activated_at, created_at)
+		VALUES (?, ?, 2, 'finalized_tag', 'finalized', 'canonical-writer-test', 'a tag head', now(), now())`,
+		tagID, network.blockchainID)
+	testutil.MustExec(t, db, `
+		UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = 2, updated_at = now()
+		 WHERE blockchain_id = ?`, tagID, network.blockchainID)
+	writer, err := canonical.NewWriter(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := canonical.Batch{
+		BlockchainID: network.blockchainID, AllowlistRevision: 1,
+		Source: models.ChainEventSourceNode, Provider: "geth:test",
+		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
+		ObservationMeta: []byte(`{}`), Transactions: []canonical.Transaction{},
+	}
+	for name, batch := range map[string]canonical.Batch{
+		"a payment":     network.transferBatch(t, "97", 1, "0x"+strings.Repeat("55", 20), "0x"+strings.Repeat("66", 20), "1"),
+		"an empty page": empty,
+	} {
+		if _, err := writer.Write(context.Background(), batch); !errors.Is(err, canonical.ErrInvalidBatch) ||
+			!strings.Contains(err.Error(), "count is the only mode") {
+			t.Fatalf("%s under a finalized_tag head: %v, want refused as not a count", name, err)
+		}
+	}
+	var written int64
+	if err := db.Raw(`SELECT count(*) FROM chain_transactions WHERE blockchain_id = ?`, network.blockchainID).
+		Scan(&written).Error; err != nil || written != 0 {
+		t.Fatalf("%d transactions written under a tag head (%v), want none", written, err)
+	}
+}
+
 func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-conflict")

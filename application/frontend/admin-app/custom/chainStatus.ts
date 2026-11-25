@@ -70,7 +70,7 @@ export function networkStatus(checkpoint: ChainRow | undefined, history: unknown
   return unprovable(history, historyFailure) ? { label: "History not provable", tone: "neutral" } : { label: "Healthy", tone: "positive" };
 }
 
-export type ConfirmationRule = { mode: string; required_confirmation_count: number | null; target_phase: string | null };
+export type ConfirmationRule = { required_confirmation_count: number | null };
 
 /** The treasury history in a word or two; one the network cannot prove is not a failure. */
 export function historyText(history: unknown, historyFailure?: unknown): string {

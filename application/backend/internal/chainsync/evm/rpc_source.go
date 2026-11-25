@@ -57,10 +57,8 @@ const (
 )
 
 type RPCSourceConfig struct {
-	ChainID             *big.Int
-	RequireSafeTag      bool
-	RequireFinalizedTag bool
-	Clock               func() time.Time
+	ChainID *big.Int
+	Clock   func() time.Time
 	// Zero reads the node every time.
 	HeadsMemoWindow time.Duration
 	Logger          *slog.Logger
@@ -75,16 +73,14 @@ type RPCSourceConfig struct {
 }
 
 type RPCSource struct {
-	rpc                 RPC
-	chainID             *big.Int
-	requireSafeTag      bool
-	requireFinalizedTag bool
-	clock               func() time.Time
-	logger              *slog.Logger
-	headsMemoWindow     time.Duration
-	opStack             bool
-	requireTraces       bool
-	confirmations       uint64
+	rpc             RPC
+	chainID         *big.Int
+	clock           func() time.Time
+	logger          *slog.Logger
+	headsMemoWindow time.Duration
+	opStack         bool
+	requireTraces   bool
+	confirmations   uint64
 
 	headsMu   sync.Mutex
 	heads     scan.Heads
@@ -118,17 +114,15 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		logger = applog.L()
 	}
 	return &RPCSource{
-		rpc:                 rpc,
-		chainID:             new(big.Int).Set(config.ChainID),
-		requireSafeTag:      config.RequireSafeTag,
-		requireFinalizedTag: config.RequireFinalizedTag,
-		clock:               clock,
-		logger:              logger,
-		headsMemoWindow:     config.HeadsMemoWindow,
-		opStack:             config.OPStack,
-		requireTraces:       config.RequireTraces,
-		confirmations:       config.Confirmations,
-		traceMode:           traceModeOf(config.TraceMethod),
+		rpc:             rpc,
+		chainID:         new(big.Int).Set(config.ChainID),
+		clock:           clock,
+		logger:          logger,
+		headsMemoWindow: config.HeadsMemoWindow,
+		opStack:         config.OPStack,
+		requireTraces:   config.RequireTraces,
+		confirmations:   config.Confirmations,
+		traceMode:       traceModeOf(config.TraceMethod),
 	}, nil
 }
 
@@ -172,11 +166,11 @@ func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, e
 	}
 
 	heads := scan.Heads{Observed: observed, ObservedAt: now.UTC()}
-	heads.Safe, err = taggedHead("safe", answers.safe, answers.safeErr, s.requireSafeTag)
+	heads.Safe, err = taggedHead("safe", answers.safe, answers.safeErr)
 	if err != nil {
 		return scan.Heads{}, err
 	}
-	heads.Finalized, err = taggedHead("finalized", answers.finalized, answers.finalizedErr, s.requireFinalizedTag)
+	heads.Finalized, err = taggedHead("finalized", answers.finalized, answers.finalizedErr)
 	if err != nil {
 		return scan.Heads{}, err
 	}
@@ -222,19 +216,10 @@ func (s *RPCSource) readHeadHeadersOneByOne(ctx context.Context) headHeaders {
 	return answers
 }
 
-// An error or empty answer means absent unless the tag is required.
-func taggedHead(name string, header *types.Header, err error, required bool) (*scan.Head, error) {
-	if err != nil {
-		if !required {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("read %s EVM head: %w", name, err)
-	}
-	if header == nil {
-		if !required {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("read %s EVM head: empty response", name)
+// An error or empty answer means absent.
+func taggedHead(name string, header *types.Header, err error) (*scan.Head, error) {
+	if err != nil || header == nil {
+		return nil, nil
 	}
 	if header.Number == nil || !header.Number.IsUint64() {
 		return nil, fmt.Errorf("read %s EVM head: invalid position", name)

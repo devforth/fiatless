@@ -47,218 +47,57 @@ func TestEVMSweepNativeBalanceObservationSelectsCountReferenceOffByOne(t *testin
 	}
 }
 
-func TestEVMSweepNativeBalanceObservationSelectsSafeTagReferenceFinality(t *testing.T) {
-	for _, finality := range []models.ChainFinality{
-		models.ChainFinalityProvisional,
-		models.ChainFinalityConfirmed,
-		models.ChainFinalityFinalized,
+// Count is the only mode: under a tag head the schema still admits, the observation waits and asks the node nothing.
+func TestEVMSweepNativeBalanceObservationWaitsUnderATagPolicyHead(t *testing.T) {
+	for _, testCase := range []struct {
+		mode   models.ConfirmationPolicyMode
+		target models.ConfirmationPhase
+	}{
+		{mode: models.ConfirmationPolicyModeSafeTag, target: models.ConfirmationPhaseSafe},
+		{mode: models.ConfirmationPolicyModeFinalizedTag, target: models.ConfirmationPhaseFinalized},
 	} {
-		t.Run(string(finality), func(t *testing.T) {
+		t.Run(string(testCase.mode), func(t *testing.T) {
 			fixture := newNativeObservationFixture(t, "1")
-			blocks := seedNativeObservationReferenceBlocks(t, fixture, 3, 2, finality)
-			setNativeObservationReferenceCheckpoint(
-				t, fixture, blocks, 3, 2, true, finality == models.ChainFinalityFinalized,
-			)
-			target := models.ConfirmationPhaseSafe
-			policyID := activateNativeObservationReferencePolicy(
-				t, fixture, models.ConfirmationPolicyModeSafeTag, nil, &target,
-			)
-			reference := blocks[2]
-			node := &fakeNativeBalanceNode{
-				chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000),
-				wantHash: common.HexToHash(*reference.BlockHash),
-			}
-
-			observed, replayed, err := fixture.store.ObserveNativeBalance(
-				context.Background(), fixture.item.ID,
-				nativeObservationNetwork(t, fixture, "safe-reference-rpc", node),
-			)
-			if err != nil || replayed || observed.ConfirmationPolicyID != policyID ||
-				observed.BlockID != reference.ID || observed.BlockPosition != reference.Position ||
-				observed.BlockHash != strings.ToLower(*reference.BlockHash) || node.balanceCalls != 1 {
-				t.Fatalf("safe-tag reference observation = %+v replayed:%t calls:%d err:%v",
-					observed, replayed, node.balanceCalls, err)
-			}
-		})
-	}
-}
-
-func TestEVMSweepNativeBalanceObservationFinalizedTagRequiresFinalizedReference(t *testing.T) {
-	for _, finality := range []models.ChainFinality{
-		models.ChainFinalityProvisional,
-		models.ChainFinalityConfirmed,
-		models.ChainFinalityFinalized,
-	} {
-		t.Run(string(finality)+" stored block finality", func(t *testing.T) {
-			fixture := newNativeObservationFixture(t, "1")
-			blocks := seedNativeObservationReferenceBlocks(t, fixture, 3, 2, finality)
+			blocks := seedNativeObservationReferenceBlocks(t, fixture, 3, 2, models.ChainFinalityFinalized)
 			setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, true, true)
-			target := models.ConfirmationPhaseFinalized
-			policyID := activateNativeObservationReferencePolicy(
-				t, fixture, models.ConfirmationPolicyModeFinalizedTag, nil, &target,
-			)
-			reference := blocks[2]
-			node := &fakeNativeBalanceNode{
-				chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000),
-				wantHash: common.HexToHash(*reference.BlockHash),
-			}
-
-			observed, replayed, err := fixture.store.ObserveNativeBalance(
+			activateNativeObservationReferencePolicy(t, fixture, testCase.mode, nil, &testCase.target)
+			node := &fakeNativeBalanceNode{chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000)}
+			_, _, err := fixture.store.ObserveNativeBalance(
 				context.Background(), fixture.item.ID,
-				nativeObservationNetwork(t, fixture, "finalized-reference-rpc", node),
+				nativeObservationNetwork(t, fixture, "tag-reference-rpc", node),
 			)
-			if err != nil || replayed || observed.ConfirmationPolicyID != policyID ||
-				observed.BlockID != reference.ID || observed.BlockPosition != reference.Position ||
-				observed.BlockHash != strings.ToLower(*reference.BlockHash) || node.balanceCalls != 1 {
-				t.Fatalf("finalized-tag reference observation = %+v replayed:%t calls:%d err:%v",
-					observed, replayed, node.balanceCalls, err)
+			if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) || node.chainCalls != 0 || node.balanceCalls != 0 {
+				t.Fatalf("%s head = chain:%d balance:%d err:%v, want a wait before any node call",
+					testCase.mode, node.chainCalls, node.balanceCalls, err)
 			}
 		})
 	}
-
-	t.Run("missing finalized checkpoint head", func(t *testing.T) {
-		fixture := newNativeObservationFixture(t, "1")
-		blocks := seedNativeObservationReferenceBlocks(
-			t, fixture, 3, 2, models.ChainFinalityProvisional,
-		)
-		setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, true, false)
-		target := models.ConfirmationPhaseFinalized
-		activateNativeObservationReferencePolicy(
-			t, fixture, models.ConfirmationPolicyModeFinalizedTag, nil, &target,
-		)
-		node := &fakeNativeBalanceNode{
-			chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000),
-		}
-		_, _, err := fixture.store.ObserveNativeBalance(
-			context.Background(), fixture.item.ID,
-			nativeObservationNetwork(t, fixture, "finalized-reference-rpc", node),
-		)
-		if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) ||
-			node.chainCalls != 0 || node.balanceCalls != 0 {
-			t.Fatalf("missing finalized checkpoint head = chain:%d balance:%d err:%v",
-				node.chainCalls, node.balanceCalls, err)
-		}
-	})
 }
 
 // The reference moves back below its still-canonical block during the RPC: back-pressure, and nothing is written.
 func TestEVMSweepNativeBalanceObservationRejectsReferenceRegressionDuringRPC(t *testing.T) {
-	tests := []struct {
-		name       string
-		mode       models.ConfirmationPolicyMode
-		required   *int64
-		target     *models.ConfirmationPhase
-		initialSet func(*testing.T, nativeObservationFixture, map[int64]models.ChainBlock)
-		regress    func(*testing.T, nativeObservationFixture, map[int64]models.ChainBlock)
-	}{
-		{
-			name: "count", mode: models.ConfirmationPolicyModeCount,
-			required: pointerToInt64(2),
-			initialSet: func(t *testing.T, fixture nativeObservationFixture, blocks map[int64]models.ChainBlock) {
-				setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, false, false)
-			},
-			regress: func(t *testing.T, fixture nativeObservationFixture, blocks map[int64]models.ChainBlock) {
-				setNativeObservationReferenceCheckpoint(t, fixture, blocks, 2, 1, false, false)
-			},
-		},
-		{
-			name: "safe", mode: models.ConfirmationPolicyModeSafeTag,
-			target: pointerToConfirmationPhase(models.ConfirmationPhaseSafe),
-			initialSet: func(t *testing.T, fixture nativeObservationFixture, blocks map[int64]models.ChainBlock) {
-				setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, true, false)
-			},
-			regress: func(t *testing.T, fixture nativeObservationFixture, blocks map[int64]models.ChainBlock) {
-				setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 1, true, false)
-			},
-		},
-		{
-			name: "finalized", mode: models.ConfirmationPolicyModeFinalizedTag,
-			target: pointerToConfirmationPhase(models.ConfirmationPhaseFinalized),
-			initialSet: func(t *testing.T, fixture nativeObservationFixture, blocks map[int64]models.ChainBlock) {
-				setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, true, true)
-			},
-			regress: func(t *testing.T, fixture nativeObservationFixture, blocks map[int64]models.ChainBlock) {
-				setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 1, true, true)
-			},
+	fixture := newNativeObservationFixture(t, "1")
+	blocks := seedNativeObservationReferenceBlocks(t, fixture, 3, 2, models.ChainFinalityProvisional)
+	setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, false, false)
+	activateNativeObservationReferencePolicy(t, fixture, models.ConfirmationPolicyModeCount, pointerToInt64(2), nil)
+	node := &fakeNativeBalanceNode{
+		chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000),
+		wantHash: common.HexToHash(*blocks[2].BlockHash),
+		beforeBalance: func() {
+			setNativeObservationReferenceCheckpoint(t, fixture, blocks, 2, 1, false, false)
 		},
 	}
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			fixture := newNativeObservationFixture(t, "1")
-			blocks := seedNativeObservationReferenceBlocks(
-				t, fixture, 3, 2, models.ChainFinalityProvisional,
-			)
-			testCase.initialSet(t, fixture, blocks)
-			activateNativeObservationReferencePolicy(
-				t, fixture, testCase.mode, testCase.required, testCase.target,
-			)
-			node := &fakeNativeBalanceNode{
-				chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000),
-				wantHash: common.HexToHash(*blocks[2].BlockHash),
-				beforeBalance: func() {
-					testCase.regress(t, fixture, blocks)
-				},
-			}
-			_, _, err := fixture.store.ObserveNativeBalance(
-				context.Background(), fixture.item.ID,
-				nativeObservationNetwork(t, fixture, "regressed-reference-rpc", node),
-			)
-			if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
-				t.Fatalf("regressed %s reference error = %v", testCase.name, err)
-			}
-			var count int64
-			if dbErr := fixture.db.Model(&models.EVMSweepBalanceObservation{}).
-				Count(&count).Error; dbErr != nil || count != 0 {
-				t.Fatalf("regressed %s reference evidence = %d, %v", testCase.name, count, dbErr)
-			}
-		})
+	_, _, err := fixture.store.ObserveNativeBalance(
+		context.Background(), fixture.item.ID,
+		nativeObservationNetwork(t, fixture, "regressed-reference-rpc", node),
+	)
+	if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
+		t.Fatalf("regressed reference error = %v", err)
 	}
-}
-
-func TestEVMSweepNativeBalanceObservationRejectsZeroTagHashBeforeRPC(t *testing.T) {
-	zeroHash := "0x" + strings.Repeat("0", 64)
-	for _, testCase := range []struct {
-		name   string
-		mode   models.ConfirmationPolicyMode
-		target models.ConfirmationPhase
-		column string
-	}{
-		{
-			name: "safe", mode: models.ConfirmationPolicyModeSafeTag,
-			target: models.ConfirmationPhaseSafe, column: "safe_hash",
-		},
-		{
-			name: "finalized", mode: models.ConfirmationPolicyModeFinalizedTag,
-			target: models.ConfirmationPhaseFinalized, column: "finalized_hash",
-		},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			fixture := newNativeObservationFixture(t, "1")
-			blocks := seedNativeObservationReferenceBlocks(
-				t, fixture, 3, 2, models.ChainFinalityProvisional,
-			)
-			setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, true, true)
-			activateNativeObservationReferencePolicy(
-				t, fixture, testCase.mode, nil, &testCase.target,
-			)
-			if result := fixture.db.Model(&models.ChainSyncCheckpoint{}).
-				Where("id = ?", fixture.checkpoint.ID).
-				Update(testCase.column, zeroHash); result.Error != nil || result.RowsAffected != 1 {
-				t.Fatalf("set zero %s: rows=%d err=%v", testCase.column, result.RowsAffected, result.Error)
-			}
-			node := &fakeNativeBalanceNode{
-				chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000),
-			}
-			_, _, err := fixture.store.ObserveNativeBalance(
-				context.Background(), fixture.item.ID,
-				nativeObservationNetwork(t, fixture, "zero-tag-rpc", node),
-			)
-			if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) ||
-				node.chainCalls != 0 || node.balanceCalls != 0 {
-				t.Fatalf("zero %s = chain:%d balance:%d err:%v",
-					testCase.column, node.chainCalls, node.balanceCalls, err)
-			}
-		})
+	var count int64
+	if dbErr := fixture.db.Model(&models.EVMSweepBalanceObservation{}).
+		Count(&count).Error; dbErr != nil || count != 0 {
+		t.Fatalf("regressed reference evidence = %d, %v", count, dbErr)
 	}
 }
 
@@ -298,10 +137,6 @@ func seedNativeObservationReferenceBlocks(
 }
 
 func pointerToInt64(value int64) *int64 { return &value }
-
-func pointerToConfirmationPhase(value models.ConfirmationPhase) *models.ConfirmationPhase {
-	return &value
-}
 
 func setNativeObservationReferenceCheckpoint(
 	t *testing.T,

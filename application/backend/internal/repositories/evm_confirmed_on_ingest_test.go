@@ -35,27 +35,20 @@ import (
 func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(t *testing.T) {
 	for _, network := range []struct {
 		name string
-		// Zero keeps the fixture's count of twelve; otherwise a finalized tag this many blocks behind the head.
-		finalizedBehind int64
+		// How many blocks the node's head moves past the sends before the scanner reads them: the count or more.
+		depth int64
 	}{
-		{"BSC trailing its node", 0},
-		{"Ethereum back from downtime", 3},
+		{"BSC trailing its node", drainRequired},
+		{"Ethereum back from downtime", drainRequired + 3},
 	} {
 		t.Run(network.name, func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 			ctx := context.Background()
 			payouts := f.payoutWorker(t)
 			payout := f.queuePayout(t, "0.05")
-			source := &drainSource{
-				world: f.world, blocks: map[int64][]chainevm.Observation{}, finalizedBehind: network.finalizedBehind}
+			source := &drainSource{world: f.world, blocks: map[int64][]chainevm.Observation{}}
 			scanner := f.canonicalScannerOver(t, source)
-			depth := int64(drainRequired)
-			if network.finalizedBehind > 0 {
-				f.requireFinalizedTag(t)
-				depth = network.finalizedBehind + 1
-				// The lanes read evidence at the tag: one step records it.
-				f.confirmOnIngest(t, scanner, 1)
-			}
+			depth := network.depth
 			f.planAll(t)
 			for range 4 {
 				if err := f.sweeps.ReserveNext(ctx); err != nil {
@@ -76,10 +69,6 @@ func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(
 			f.confirmOnIngest(t, scanner, depth)
 			for _, hash := range legs {
 				f.assertConfirmedOnce(t, hash, f.asset.NativeAssetID, "0")
-			}
-			if mode := sweepScalarText(t, f.db, `SELECT confirmation_mode FROM chain_transactions WHERE tx_hash = ?`,
-				legs[0]); (mode == "finalized_tag") != (network.finalizedBehind > 0) {
-				t.Fatalf("premise: the legs confirmed under %s", mode)
 			}
 
 			// The link task, a backstop now: it settles what confirmed, which frees the token leg and the payout.
@@ -696,23 +685,6 @@ func (f *drainFixture) queuePayoutTo(t *testing.T, asset uuid.UUID, amount, dest
 		t.Fatalf("queue the payout: %v", err)
 	}
 	return payout
-}
-
-// Ethereum's choice: confirmed once the node's finalized tag reaches the block.
-func (f *drainFixture) requireFinalizedTag(t *testing.T) {
-	t.Helper()
-	policyID := uuid.New()
-	testutil.MustExec(t, f.db, `
-		INSERT INTO confirmation_policies (
-			id, blockchain_id, version, mode, required_confirmation_count, target_phase,
-			created_by, change_reason, activated_at, created_at)
-		VALUES (?, ?, 2, 'finalized_tag', NULL, 'finalized', 'drain-test', 'Ethereum finalized tag', now(), now())`,
-		policyID, f.asset.BlockchainID)
-	testutil.MustExec(t, f.db, `
-		UPDATE confirmation_policy_heads
-		   SET policy_id = ?, policy_version = 2, activated_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE blockchain_id = ?`, policyID, f.asset.BlockchainID)
-	f.policyID = policyID
 }
 
 // The node's head moves depth blocks on, the scanner catches up to it, then the confirmation worker runs.

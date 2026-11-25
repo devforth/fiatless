@@ -82,7 +82,7 @@ groups:
 
       - alert: ScannerBehindHead
         # Freshness is not lag: a stream can advance every cycle and still fall behind the node. Payouts and sweeps
-        # on the network wait while it is at least its confirmation count behind (any block, under a tag policy).
+        # on the network wait while it is at least its confirmation count behind.
         # Seconds, not blocks, so one threshold fits every chain; tune it.
         expr: fiatless_chain_sync_lag_seconds > 900
         for: 10m

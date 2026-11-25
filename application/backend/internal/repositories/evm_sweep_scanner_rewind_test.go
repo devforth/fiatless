@@ -23,8 +23,6 @@ type drainSource struct {
 	world  *drainWorld
 	mu     sync.Mutex
 	blocks map[int64][]chainevm.Observation
-	// Zero: the node tags no finalized block; otherwise its tag trails the head by this many.
-	finalizedBehind int64
 	// A send whose logs it drops: a token call that succeeded and moved nothing.
 	logless string
 	// Rewrites each observation as it is read; it replaces a slice it changes, never writes into it.
@@ -40,12 +38,7 @@ func drainHeader(header *types.Header) scan.BlockHeader {
 
 func (s *drainSource) Heads(context.Context) (scan.Heads, error) {
 	head := drainHeader(s.world.Header(s.world.Head()))
-	heads := scan.Heads{Observed: scan.Head{Position: head.Position, Hash: head.Hash}, ObservedAt: time.Now().UTC()}
-	if s.finalizedBehind > 0 {
-		finalized := drainHeader(s.world.Header(int64(head.Position) - s.finalizedBehind))
-		heads.Finalized = &scan.Head{Position: finalized.Position, Hash: finalized.Hash}
-	}
-	return heads, nil
+	return scan.Heads{Observed: scan.Head{Position: head.Position, Hash: head.Hash}, ObservedAt: time.Now().UTC()}, nil
 }
 
 func (s *drainSource) Header(_ context.Context, position uint64) (scan.BlockHeader, error) {

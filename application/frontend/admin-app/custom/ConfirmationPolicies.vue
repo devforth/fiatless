@@ -7,8 +7,8 @@
     <p v-if="notice" role="status" class="mb-3 text-sm text-consolePositive">{{ notice }}</p>
     <template v-if="!loading">
       <div v-if="policy" class="mb-4 flex flex-wrap items-baseline gap-3">
-        <span class="font-mono text-[30px] font-semibold leading-none">{{ policy.required_confirmation_count ?? policy.target_phase }}</span>
-        <span class="text-sm text-consoleTextDim">{{ policy.mode === 'count' ? 'confirmations required' : 'phase required' }}</span>
+        <span class="font-mono text-[30px] font-semibold leading-none">{{ policy.required_confirmation_count ?? "—" }}</span>
+        <span class="text-sm text-consoleTextDim">confirmations required</span>
         <Dialog v-if="mayConfigure" header="Change confirmations" class="w-[calc(100vw-2rem)] max-w-[520px]" :buttons="dialogButtons" :close-by-click-outside="false">
           <template #trigger><Button variant="secondary" @click="openDialog">Change</Button></template>
           <div class="space-y-4 text-sm text-consoleText">
@@ -55,7 +55,7 @@ import { errorMessageOf } from "./withdrawalForm";
 onMounted(() => setPageTitle("Confirmation policy"));
 
 // The list moved into Networks; this page is the "Change" target for one network.
-type Policy = { version: number; mode: string; required_confirmation_count: number | null; target_phase: string | null };
+type Policy = { version: number; required_confirmation_count: number | null };
 type Head = { policy_id: string; policy_version: number; activated_by: string; activated_at: string; activation_reason: string };
 
 const core = useCoreStore();
@@ -77,7 +77,7 @@ const submitError = ref("");
 
 // Mainnet mounts no policy route.
 const onMainnet = computed(() => resolveDeploymentMode(runtimeModeMeta(core.config)) === "mainnet");
-const mayConfigure = computed(() => !onMainnet.value && policy.value?.mode === "count" && can(user.value, "custom:confirmation_policy.configure"));
+const mayConfigure = computed(() => !onMainnet.value && policy.value !== null && can(user.value, "custom:confirmation_policy.configure"));
 const lowering = computed(() => Number(nextCount.value) > 0 && Number(nextCount.value) < (policy.value?.required_confirmation_count ?? 0));
 const canSubmit = computed(() => mayConfigure.value && !submitting.value && reason.value.trim() !== ""
   && Number.isInteger(Number(nextCount.value)) && Number(nextCount.value) >= 1 && Number(nextCount.value) <= 1000

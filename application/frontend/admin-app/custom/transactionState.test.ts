@@ -51,7 +51,6 @@ test("an in-flight state carries the progress that qualifies it", () => {
   assert.equal(
     transactionStateSummary({
       state: "confirming",
-      confirmation_mode: "count",
       current_confirmation_count: 10,
       required_confirmation_count: 25,
     }).detail,
@@ -60,20 +59,10 @@ test("an in-flight state carries the progress that qualifies it", () => {
   assert.equal(
     transactionStateSummary({
       state: "detected",
-      confirmation_mode: "count",
       current_confirmation_count: 0,
       required_confirmation_count: 19,
     }).detail,
     "0 of 19",
-  );
-  assert.equal(
-    transactionStateSummary({
-      state: "confirming",
-      confirmation_mode: "finalized_tag",
-      current_phase: "included",
-      target_phase: "finalized",
-    }).detail,
-    "Included → Finalized",
   );
   assert.equal(transactionStateSummary({ state: "confirming" }).label, "Confirming");
 });
@@ -83,7 +72,6 @@ test("a settled state shows no progress", () => {
     assert.equal(
       transactionStateSummary({
         state,
-        confirmation_mode: "count",
         current_confirmation_count: 25,
         required_confirmation_count: 25,
       }).detail,
@@ -94,8 +82,7 @@ test("a settled state shows no progress", () => {
 });
 
 test("progress that says nothing is omitted rather than printed", () => {
-  assert.equal(transactionStateSummary({ state: "confirming", confirmation_mode: "count" }).detail, null);
-  assert.equal(transactionStateSummary({ state: "confirming", confirmation_mode: "safe_tag" }).detail, null);
+  assert.equal(transactionStateSummary({ state: "confirming" }).detail, null);
   assert.equal(transactionStateSummary({}).detail, null);
   assert.equal(transactionStateSummary({}).label, "—");
 });

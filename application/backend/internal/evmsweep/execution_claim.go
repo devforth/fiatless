@@ -281,11 +281,7 @@ var preparationScannerReadySQL = `EXISTS (
 		          AND ` + sqlfrag.HealthyCheckpoint + `
 		          -- Nor while a rewind leaves the item's evidence above the reference prepare reads (lockNativeObservationReference).
 		          AND NOT ` + observedAbove("item.id", `(
-		              SELECT CASE policy.mode
-		                         WHEN 'count' THEN checkpoint.next_position - policy.required_confirmation_count
-		                         WHEN 'safe_tag' THEN checkpoint.safe_position
-		                         WHEN 'finalized_tag' THEN checkpoint.finalized_position
-		                     END
+		              SELECT checkpoint.next_position - policy.required_confirmation_count
 		                FROM confirmation_policy_heads AS head
 		                JOIN confirmation_policies AS policy
 		                  ON policy.id = head.policy_id AND policy.version = head.policy_version

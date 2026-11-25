@@ -174,25 +174,19 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s trace method: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
-		var confirmations uint64
-		if count := snapshot.Policy.RequiredConfirmationCount; count != nil {
-			confirmations = uint64(*count)
-		}
 		source, err := chainevm.NewRPCSource(network.Node, chainevm.RPCSourceConfig{
-			ChainID:             bigChainID(network.ChainID),
-			RequireSafeTag:      snapshot.Policy.RequireSafeTag(),
-			RequireFinalizedTag: snapshot.Policy.RequireFinalizedTag(),
-			OPStack:             opStack,
-			RequireTraces:       network.RequireTraces,
-			TraceMethod:         traceMethod,
-			Confirmations:       confirmations,
+			ChainID:       bigChainID(network.ChainID),
+			OPStack:       opStack,
+			RequireTraces: network.RequireTraces,
+			TraceMethod:   traceMethod,
+			Confirmations: uint64(*snapshot.Policy.RequiredConfirmationCount),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s node source: %v", ErrInvalidConfiguration, network.BlockchainID, err)
 		}
 		heads, err := source.Heads(ctx)
 		if err != nil {
-			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s finality-tag preflight: %v", ErrInvalidConfiguration, network.BlockchainID, err))
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s heads preflight: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
 		probeCtx, cancelProbe := context.WithTimeout(ctx, traceProbeTimeout)
 		source.ProbeTraces(probeCtx, heads.Observed.Position)

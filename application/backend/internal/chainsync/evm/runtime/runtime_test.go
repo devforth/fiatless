@@ -885,26 +885,20 @@ func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *test
 	}
 }
 
-func TestNewBundleFailsClosedWhenRequiredFinalityTagIsUnavailable(t *testing.T) {
-	tests := []struct {
-		name string
-		mode models.ConfirmationPolicyMode
-		tag  string
-	}{
-		{name: "safe", mode: models.ConfirmationPolicyModeSafeTag, tag: "safe"},
-		{name: "finalized", mode: models.ConfirmationPolicyModeFinalizedTag, tag: "finalized"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+// Count is the only mode: a tag head the schema still admits leaves its network out before any write.
+func TestNewBundleRefusesATagPolicyHead(t *testing.T) {
+	for _, mode := range []models.ConfirmationPolicyMode{
+		models.ConfirmationPolicyModeSafeTag, models.ConfirmationPolicyModeFinalizedTag,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, test.mode)
-			// The fake answers standard tags empty: count policies tolerate it, required-tag policies must not.
+			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, mode)
 			bundle, err := evmruntime.NewBundle(
 				context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
 			)
-			if err == nil || bundle != nil || !strings.Contains(err.Error(), "finality-tag preflight") ||
-				!strings.Contains(err.Error(), test.tag+" EVM head") {
-				t.Fatalf("required %s tag result = bundle:%v err:%v", test.tag, bundle, err)
+			if err == nil || bundle != nil || !strings.Contains(err.Error(), "runtime snapshot") ||
+				!strings.Contains(err.Error(), "does not support confirmation policy mode") {
+				t.Fatalf("%s head result = bundle:%v err:%v", mode, bundle, err)
 			}
 			requirePinnedOn(t, err, fixture.network.BlockchainID)
 			assertRuntimeHasNoStartupWrites(t, db)

@@ -93,10 +93,6 @@ func TestABatchElementErrorDegradesLikeASingleCall(t *testing.T) {
 	if err != nil || optional.Safe != nil || optional.Finalized == nil {
 		t.Fatalf("optional safe tag in a batch: heads=%#v err=%v", optional, err)
 	}
-	_, err = batchSource(t, fixture, node, RPCSourceConfig{RequireSafeTag: true}).Heads(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "safe EVM head") || !strings.Contains(err.Error(), "unknown block tag") {
-		t.Fatalf("required safe tag in a batch: err = %v", err)
-	}
 	node.elemErrs = map[string]error{"latest": errors.New("node busy")}
 	if _, err := batchSource(t, fixture, node, RPCSourceConfig{}).Heads(context.Background()); err == nil ||
 		!strings.Contains(err.Error(), "observed EVM head") || !strings.Contains(err.Error(), "node busy") {

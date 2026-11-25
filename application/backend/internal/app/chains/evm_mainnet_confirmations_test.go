@@ -17,7 +17,6 @@ import (
 	"gorm.io/gorm"
 
 	evmprovisioning "fiatless/internal/chainsync/evm/provisioning"
-	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
@@ -190,29 +189,6 @@ func TestAChangedApprovalIsNamedWhileTheStoredPolicyGoverns(t *testing.T) {
 	}
 	if warnings := start("64"); len(warnings) != 0 {
 		t.Fatalf("an approval equal to the stored count warned %v", warnings)
-	}
-
-	// The runbook's rotation to finalized_tag: no count to differ from.
-	rotated := chainprovisioning.ConfirmationPolicyID(ethereum, 2)
-	// One clock read: two are taken in column order, activated_at first, and its CHECK refuses one a tick earlier.
-	if err := owner.Exec(`
-		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
-		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, target_phase,
-		       created_by, change_reason, activated_at, created_at)
-		SELECT ?, ?, 2, 'finalized_tag', 'finalized', 'test', 'reviewed rotation', db_time.now, db_time.now
-		  FROM db_time`,
-		rotated, ethereum).Error; err != nil {
-		t.Fatalf("write the finalized_tag policy: %v", err)
-	}
-	if err := owner.Exec(`
-		UPDATE confirmation_policy_heads
-		   SET policy_id = ?, policy_version = 2, activated_by = 'test', activation_reason = 'reviewed rotation',
-		       activated_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE blockchain_id = ?`, rotated, ethereum).Error; err != nil {
-		t.Fatalf("rotate the policy head to finalized_tag: %v", err)
-	}
-	if warnings := start("96"); len(warnings) != 0 {
-		t.Fatalf("a finalized_tag head warned %v", warnings)
 	}
 
 	// Testnet seeds EVM_CANONICAL_CONFIRMATIONS and never reads an approval.

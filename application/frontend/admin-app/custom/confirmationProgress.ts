@@ -14,38 +14,17 @@ function exactString(value: unknown): string | null {
   return String(value);
 }
 
-function phaseLabel(value: unknown): string | null {
-  const phase = exactString(value);
-  if (!phase) {
-    return null;
-  }
-  const words = phase.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 // Only the persisted snapshot: a stale scanner freezes positions, so progress is never derived from them here.
 export function formatConfirmationProgress(record: ConfirmationRecord): ConfirmationProgress {
-  const stale = record.scanner_stale === true || record.scanner_stale === "true";
-  if (record.confirmation_mode === "count") {
-    const current = exactString(record.current_confirmation_count) ?? "-";
-    const required = exactString(record.required_confirmation_count) ?? "-";
-    const remaining = exactString(record.remaining_confirmation_count);
-    const percent = exactString(record.progress_percent);
-    return {
-      headline: `${current} / ${required}`,
-      remaining: remaining === null ? null : `${remaining} remaining`,
-      percent: percent === null ? null : `${percent}%`,
-      stale,
-    };
-  }
-
-  const current = phaseLabel(record.current_phase);
-  const target = phaseLabel(record.target_phase);
+  const current = exactString(record.current_confirmation_count) ?? "-";
+  const required = exactString(record.required_confirmation_count) ?? "-";
+  const remaining = exactString(record.remaining_confirmation_count);
+  const percent = exactString(record.progress_percent);
   return {
-    headline: current && target ? `${current} → ${target}` : current ?? target ?? "Phase unavailable",
-    remaining: null,
-    percent: null,
-    stale,
+    headline: `${current} / ${required}`,
+    remaining: remaining === null ? null : `${remaining} remaining`,
+    percent: percent === null ? null : `${percent}%`,
+    stale: record.scanner_stale === true || record.scanner_stale === "true",
   };
 }
 
@@ -56,11 +35,11 @@ export type ConfirmationMark = {
   word: string;
   tone: "ok" | "good" | "bad" | "warn";
   icon: "clock" | "check" | "failed" | "warning";
-  /** "2/6" after the word in a list: a confirming row of a counting network only. */
+  /** "2/6" after the word in a list: a confirming row only. */
   count: string;
-  /** "2 of 6" beside the drawer's status: an unsettled row of a counting network only. */
+  /** "2 of 6" beside the drawer's status: an unsettled row only. */
   progress: string;
-  /** The Confirmations fact: "2 of 6", "6 of 6", "Not validated", "Finalized"; "" when the rule is missing. */
+  /** The Confirmations fact: "2 of 6", "6 of 6"; "" when the rule is missing. */
   confirmations: string;
   steps: Step[];
 };
@@ -89,14 +68,12 @@ export function confirmationMark(record: ConfirmationRecord): ConfirmationMark {
   const known = MARKS[state];
   const settled = state === "confirmed" || state === "reverted";
   const stale = !settled && (record.scanner_stale === true || record.scanner_stale === "true");
-  const countMode = record.confirmation_mode === "count";
-  const rule = countMode ? counted(record) : null;
-  const required = countMode ? exactString(record.required_confirmation_count) : null;
-  const target = countMode ? null : phaseLabel(record.target_phase);
+  const rule = counted(record);
+  const required = exactString(record.required_confirmation_count);
 
   let confirmations = "";
-  if (state === "confirmed") confirmations = countMode ? (required && /^[1-9]\d*$/.test(required) ? `${required} of ${required}` : "") : target ?? "";
-  else if (state !== "reverted") confirmations = rule ? `${rule.current} of ${rule.required}` : target ? `Not ${target.toLowerCase()}` : "";
+  if (state === "confirmed") confirmations = required && /^[1-9]\d*$/.test(required) ? `${required} of ${required}` : "";
+  else if (state !== "reverted") confirmations = rule ? `${rule.current} of ${rule.required}` : "";
 
   const inFlight = state === "detected" || state === "confirming";
   return {
