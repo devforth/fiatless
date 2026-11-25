@@ -355,18 +355,16 @@ func requireChecklistAcceptance(t *testing.T, application *app.App, approved map
 	}
 	var networks struct {
 		Data []struct {
-			ID                 uuid.UUID
-			Network            string
-			ConfirmationPolicy struct {
-				RequiredConfirmationCount int64 `json:"required_confirmation_count"`
-			} `json:"confirmation_policy"`
+			ID            uuid.UUID
+			Testnet       bool
+			Confirmations struct{ Required int64 }
 		}
 	}
 	get("/api/v1/networks", &networks)
 	listed := map[uuid.UUID]int64{}
 	for _, network := range networks.Data {
-		if network.Network == "MAINNET" {
-			listed[network.ID] = network.ConfirmationPolicy.RequiredConfirmationCount
+		if !network.Testnet {
+			listed[network.ID] = network.Confirmations.Required
 		}
 	}
 	if len(listed) != len(approved) {
