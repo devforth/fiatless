@@ -87,10 +87,11 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		openers[networkID] = opener
 	}
 	sweep_routes.NewHandler(appDatabase(a), openers, chains.CollectSweepMinimums(a.Chains)).Register(router)
+	// And reading a Bitcoin transaction's inputs and outputs.
+	transaction_routes.NewHandler(appDatabase(a), chains.CollectBitcoinTransactionReaders(a.Chains)).Register(router)
 
 	// Operator doors that mutate configuration: testnet only.
 	if a.Config.Mode != config.ModeMainnet {
-		transaction_routes.NewHandler(appDatabase(a), chains.CollectBitcoinTransactionReaders(a.Chains)).Register(router)
 		blockchain_routes.NewHandler(
 			a.Repositories,
 			a.DynamicEVMProfiles,

@@ -165,17 +165,17 @@ test("deployment mode fences both resources before any backend request", async (
   assert.deepEqual(c.lookups, []);
 });
 
-test("mainnet and other chain families state their capability without calling the testnet backend", async () => {
+test("a mainnet Bitcoin record reads its flow as a testnet one does; another family says so without a backend call", async () => {
   const mainnet = consoleWith({ mode: "mainnet", network: "MAINNET" });
   const mainnetAnswer = await mainnet.call();
   assert.equal(mainnetAnswer.status, 200);
   assert.equal(mainnetAnswer.body.supported, true);
-  assert.equal(mainnetAnswer.body.status, "unavailable");
-  assert.equal(mainnetAnswer.body.retryable, false);
-  assert.match(mainnetAnswer.body.reason, /mainnet/);
-  assert.deepEqual(mainnet.requests, []);
+  assert.equal(mainnetAnswer.body.status, "available");
+  assert.equal(mainnetAnswer.body.network, "MAINNET");
+  assert.deepEqual(mainnet.requests, [{ path: `/api/v1/transactions/${CANONICAL_ID}/bitcoin-flow`, method: "GET", body: undefined }]);
   const other = consoleWith({ family: "ethereum" });
-  assert.equal((await other.call()).body.supported, false);
+  const otherAnswer = await other.call();
+  assert.deepEqual([otherAnswer.body.supported, otherAnswer.body.status, otherAnswer.body.retryable], [false, "unavailable", false]);
   assert.deepEqual(other.requests, []);
 });
 

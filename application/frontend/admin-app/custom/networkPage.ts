@@ -1,7 +1,7 @@
 // The S network page and list: the status word, the hero's figures, what needs a person and the sweep line.
 import { chainScannerState, blocksBehind, chainPosition, treasuryHistoryFailure, type ChainRow, type ConfirmationRule, type NetworkStatus } from "./chainStatus.js";
-import { addExactDecimals, formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
-import { agoText, homeHero, usdText, type HomeRow } from "./homeBalances.js";
+import { addExactDecimals, formatAssetAmount, isNonZeroExactDecimal, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
+import { agoText, homeHero, unpricedNote, usdText, type HomeRow } from "./homeBalances.js";
 import type { SweepState } from "./sweeps.js";
 import { countOffer, gapLine, stakedText, type CountOffer, type TreasuryAsset, type TreasuryNetwork } from "./treasuryCount.js";
 import type { Shortfall } from "./treasuryReceive.js";
@@ -44,26 +44,42 @@ export const holding = (amount: string | null | undefined, symbol: string): stri
   return shown.text === "-" ? "—" : `${shown.text}${shown.truncated ? "…" : ""} ${symbol}`;
 };
 
-export type NetworkHero = { total: string; ready: string; deposits: string; helper: string; single: boolean };
+/** note: the mark beside a dollar total that leaves an unpriced coin out (Home's unpricedNote). */
+export type NetworkHero = { total: string; deposits: string; helper: string; note: string; single: boolean };
 
-// One asset: its own units. Several: dollars, as Home counts them; an asset with no price stays out and is named.
+// One asset: its own units. Several: dollars, as Home counts them; an asset with no price stays out, and the mark says so.
 export function networkHero(custody: TreasuryNetwork | null, rows: HomeRow[], testnet: boolean): NetworkHero {
   const assets = custody?.assets ?? [];
   if (assets.length === 1) {
     const [asset] = assets;
     return {
       total: holding(asset.custody?.amount, asset.symbol),
-      ready: holding(asset.payable, asset.symbol),
       deposits: holding(asset.custody?.deposits, asset.symbol),
       helper: stakedText(asset)?.text ?? "",
+      note: "",
       single: true,
     };
   }
   const hero = homeHero(rows);
-  const without = hero.unpriced.length ? `without ${hero.unpriced.join(", ")}` : "";
-  const helper = hero.total === "—" ? "" : testnet ? (without ? `At mainnet prices, ${without}` : "At mainnet prices")
-    : without ? `W${without.slice(1)}` : "";
-  return { total: hero.total, ready: hero.ready, deposits: hero.deposits, helper, single: false };
+  return { total: hero.total, deposits: hero.deposits, helper: "", note: unpricedNote(hero.unpriced, testnet), single: false };
+}
+
+/** An asset's row in the Assets table: on chain, the ledger's figure only where it differs, and the rest as one note. */
+export type AssetFigures = { onChain: string; ledger: string; note: string; warn: boolean };
+
+export function assetFigures(asset: TreasuryAsset, notes: { text: string; warn: boolean }[]): AssetFigures {
+  const onChain = asset.custody?.amount;
+  const confirmed = asset.ledger?.confirmed;
+  let differs = false;
+  try {
+    differs = onChain != null && confirmed != null && isNonZeroExactDecimal(subtract(onChain, confirmed));
+  } catch { /* an unreadable figure is no difference to show */ }
+  return {
+    onChain: holding(onChain, asset.symbol),
+    ledger: differs ? holding(confirmed, asset.symbol) : "",
+    note: notes.map((note) => note.text).join(" "),
+    warn: notes.some((note) => note.warn),
+  };
 }
 
 export type NetworkLine = {

@@ -1278,7 +1278,6 @@ paths:
         cannot be read, `status` is `unavailable` and `reason` says why in
         words, still with `200`.
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'

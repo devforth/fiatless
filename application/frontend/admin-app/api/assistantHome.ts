@@ -79,7 +79,6 @@ const HOME_RESPONSE_SCHEMA = object({
       on_chain_partial: { type: "boolean" },
       staked: AMOUNT,
       ledger: object({ confirmed: AMOUNT, held: AMOUNT, available: AMOUNT }, ["object", "null"]),
-      ready_to_pay_out: AMOUNT,
       transfer_refusal: oneOf(TRANSFER_REFUSALS),
       transfer_refused_since: TEXT,
       arriving: AMOUNT,
@@ -110,8 +109,8 @@ const HOME_RESPONSE_SCHEMA = object({
 });
 
 const DESCRIPTION =
-  "Home's figures as the page shows them: per asset and network what is on chain, staked, the ledger, ready to pay out " +
-  "and the refusal that holds it at 0, arriving and the gap, plus the payouts and open treasury incidents that need attention. " +
+  "Home's figures as the page shows them: per asset and network what is on chain, staked, the ledger, " +
+  "the refusal that holds its payouts, arriving and the gap, plus the payouts and open treasury incidents that need attention. " +
   "Amounts are exact decimal strings in the asset's units; " +
   "null is unknown, never zero. Takes no input.";
 
@@ -151,7 +150,6 @@ function homeOverview(
         on_chain_partial: row.partial,
         staked: asset?.custody?.staked ?? null,
         ledger: asset ? { confirmed: asset.ledger.confirmed, held: asset.ledger.held, available: asset.ledger.available } : null,
-        ready_to_pay_out: row.ready,
         transfer_refusal: refusal,
         transfer_refused_since: refusal && !Number.isNaN(refusedAt.getTime()) ? refusedAt.toISOString() : null,
         arriving: row.arriving,

@@ -114,15 +114,8 @@ export function initBitcoinFlowApi(
           inputs: [] as BitcoinFlowEntry[],
           outputs: [] as BitcoinFlowEntry[],
         };
-        if (!base.supported || mode === "mainnet") {
-          res.json({
-            ...base,
-            status: "unavailable",
-            retryable: false,
-            reason: base.supported
-              ? "Bitcoin transaction evidence is not available on this mainnet deployment."
-              : "Input and output evidence applies to Bitcoin transactions only.",
-          });
+        if (!base.supported) {
+          res.json({ ...base, status: "unavailable", retryable: false, reason: "Input and output evidence applies to Bitcoin transactions only." });
           return;
         }
         const expectedHash = bitcoinHash(record.tx_hash);

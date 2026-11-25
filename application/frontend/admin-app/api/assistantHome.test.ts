@@ -270,20 +270,20 @@ test("a turn reads Home exactly as the page shows it, with no address, and the r
     assets: [
       {
         symbol: "TRX", network: "Tron NILE", on_chain: EXACT, on_chain_partial: true, staked: "4000",
-        ledger: { confirmed: "2000", held: "12.5", available: "1987.5" }, ready_to_pay_out: "1987.5",
+        ledger: { confirmed: "2000", held: "12.5", available: "1987.5" },
         transfer_refusal: null, transfer_refused_since: null, arriving: "7.000001",
         gap_state: "countable", gap: "61.889039", gap_reason_code: null, gap_reason: null,
       },
       {
         symbol: "USDT", network: "Tron NILE", on_chain: "10", on_chain_partial: false, staked: null,
-        ledger: { confirmed: "0", held: "0", available: "0" }, ready_to_pay_out: "0",
+        ledger: { confirmed: "0", held: "0", available: "0" },
         transfer_refusal: "token_refuses_the_treasury", transfer_refused_since: REFUSED_AT, arriving: "0",
         gap_state: "not_settled", gap: null, gap_reason_code: "movement_unconfirmed",
         gap_reason: "Waiting for a treasury movement to confirm",
       },
       {
         symbol: "EXTRA", network: "Tron NILE", on_chain: null, on_chain_partial: false, staked: null, ledger: null,
-        ready_to_pay_out: null, transfer_refusal: null, transfer_refused_since: null, arriving: "3",
+        transfer_refusal: null, transfer_refused_since: null, arriving: "3",
         gap_state: null, gap: null, gap_reason_code: null, gap_reason: null,
       },
     ],

@@ -1,7 +1,7 @@
 <template>
   <main class="console-page">
-    <!-- Payout cases move "cases"; incidents and shortfalls move "balances". Gaps, arrivals and sweeps have no signal: Refresh. -->
-    <LiveUpdates :topics="['cases']" @change="refresh(['payouts'])" />
+    <!-- Payout cases, gaps and arrivals move "cases"; incidents and shortfalls move "balances". Sweeps have no signal: Refresh. -->
+    <LiveUpdates :topics="['cases']" @change="refresh(['payouts', 'gaps', 'arrivals'])" />
     <LiveUpdates :topics="['balances']" @change="refresh(['treasury'])" />
     <div class="console-stack">
       <p v-if="!tabs.length" class="m-0 s-muted">Ask an administrator for access.</p>

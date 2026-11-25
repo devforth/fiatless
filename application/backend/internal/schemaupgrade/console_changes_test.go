@@ -307,6 +307,39 @@ func (f *liveFixture) recordTransaction(t *testing.T, tx *gorm.DB, state, txHash
 	return id
 }
 
+// A second customer of the network: its case stays open while the first one's closes.
+func (f *liveFixture) secondDeposit(t *testing.T) uuid.UUID {
+	t.Helper()
+	walletID, depositID := uuid.New(), uuid.New()
+	const address = "TConsoLiveTestSecondDepositAddr123"
+	mustExec(t, f.db, `
+		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		SELECT ?, ?, meta_id, 2, 'm/44h/0h/0h/0/2' FROM wallets WHERE id = ?`, walletID, address, f.walletID)
+	mustExec(t, f.db, `
+		INSERT INTO deposit_wallets (
+			id, blockchain_id, wallet_id, external_id, requested_address_type,
+			actual_address_type, address, status, next_attempt_at, completed_at, requested_by
+		) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'console live test')`,
+		depositID, f.blockchainID, walletID, "customer-"+uuid.NewString()[:8], address)
+	return depositID
+}
+
+// The reconciliation's upsert of a wallet's open gap.
+func (f *liveFixture) gap(what string, deposit uuid.UUID, position int64, chain, ledger string) liveWrite {
+	return liveWrite{what, testutil.PostgresRuntimeRole, func(t *testing.T, tx *gorm.DB) {
+		write(t, tx, 1, `
+			INSERT INTO deposit_gap_incidents (
+				blockchain_id, deposit_wallet_id, chain_asset_id, kind, position, block_hash, chain_balance,
+				ledger_balance, delta
+			) VALUES (?, ?, ?, 'deposit_gap', ?, NULL, ?::numeric, ?::numeric, ?::numeric - ?::numeric)
+			ON CONFLICT (deposit_wallet_id, chain_asset_id) WHERE status = 'open' DO UPDATE
+			   SET position = EXCLUDED.position, block_hash = EXCLUDED.block_hash,
+			       chain_balance = EXCLUDED.chain_balance, ledger_balance = EXCLUDED.ledger_balance,
+			       delta = EXCLUDED.delta, last_seen_at = clock_timestamp()`,
+			f.blockchainID, deposit, f.assetID, position, chain, ledger, chain, ledger)
+	}}
+}
+
 func workerAudit(t *testing.T, tx *gorm.DB) {
 	t.Helper()
 	write(t, tx, 1, `
@@ -337,6 +370,7 @@ func liveTables(f *liveFixture) []liveTable {
 	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
 	var incidentTransactionID, incidentID uuid.UUID
 	var countPostingID, countAuditID, countConsoleAuditID uuid.UUID
+	var arrivalID, openArrivalID, decisionAuditID, otherDeposit, shareTransactionID uuid.UUID
 	var reorg struct {
 		withdrawalID, intentID, transactionID, blockID uuid.UUID
 		txHash, blockHash                              string
@@ -830,6 +864,95 @@ func liveTables(f *liveFixture) []liveTable {
 						f.blockchainID, f.assetID, countPostingID, countAuditID, countConsoleAuditID)
 				}},
 			},
+		},
+		{
+			// The Cases badge's arrivals: one stays open for the follow that changes nothing.
+			table: "unrequested_arrival_incidents",
+			setup: func(t *testing.T) {
+				otherDeposit, openArrivalID, decisionAuditID = f.secondDeposit(t), uuid.New(), uuid.New()
+				mustExec(t, f.db, `
+					INSERT INTO unrequested_arrival_incidents (id, blockchain_id, deposit_wallet_id, chain_asset_id, amount)
+					VALUES (?, ?, ?, ?, 1)`, openArrivalID, f.blockchainID, otherDeposit, f.assetID)
+				mustExec(t, f.db, `
+					INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+					VALUES (?, 'admin_user', 'operator:live-test', 'unrequested_arrival.accept', 'unrequested_arrival_incident', ?,
+					        clock_timestamp())`, decisionAuditID, uuid.NewString())
+			},
+			changes: []liveWrite{
+				{"the confirmation worker raises an arrival", runtime, func(t *testing.T, tx *gorm.DB) {
+					arrivalID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO unrequested_arrival_incidents (id, blockchain_id, deposit_wallet_id, chain_asset_id, amount)
+						VALUES (?, ?, ?, ?, 2)`, arrivalID, f.blockchainID, f.depositID, f.assetID)
+				}},
+				{"more of it arrives", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE unrequested_arrival_incidents SET amount = 3, last_seen_at = clock_timestamp()
+						 WHERE id = ? AND status = 'open'`, arrivalID)
+				}},
+				{"an operator accepts it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE unrequested_arrival_incidents
+						   SET status = 'accepted', amount = 3, closed_at = clock_timestamp(), decided_by = 'operator-live-test',
+						       decision_reason = 'the customer asked for it', audit_event_id = ?
+						 WHERE id = ? AND status = 'open'`, decisionAuditID, arrivalID)
+				}},
+			},
+			bookkeeping: &liveWrite{"a follow that finds the amount unchanged", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE unrequested_arrival_incidents SET amount = amount, last_seen_at = clock_timestamp()
+					 WHERE id = ? AND status = 'open'`, openArrivalID)
+			}},
+		},
+		{
+			table: "unrequested_arrival_payments",
+			setup: func(t *testing.T) {
+				mustExec(t, f.db, `
+					INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount) VALUES (?, ?, 1)`,
+					openArrivalID, uuid.New())
+			},
+			changes: []liveWrite{
+				{"a payment adds its share", runtime, func(t *testing.T, tx *gorm.DB) {
+					shareTransactionID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount) VALUES (?, ?, 1)`,
+						openArrivalID, shareTransactionID)
+				}},
+				{"its share grows", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount) VALUES (?, ?, 2)
+						ON CONFLICT (incident_id, chain_transaction_id) DO UPDATE SET amount = EXCLUDED.amount`,
+						openArrivalID, shareTransactionID)
+				}},
+				{"the follow forgets it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						DELETE FROM unrequested_arrival_payments WHERE incident_id = ? AND chain_transaction_id = ?`,
+						openArrivalID, shareTransactionID)
+				}},
+			},
+			bookkeeping: &liveWrite{"a share written again unchanged", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount)
+					SELECT incident_id, chain_transaction_id, amount FROM unrequested_arrival_payments WHERE incident_id = ?
+					ON CONFLICT (incident_id, chain_transaction_id) DO UPDATE SET amount = EXCLUDED.amount`, openArrivalID)
+			}},
+		},
+		{
+			// The Cases badge's deposit gaps: the second customer's stays open for the reading that moves only its block.
+			table: "deposit_gap_incidents",
+			setup: func(t *testing.T) { f.gap("", otherDeposit, 100, "5", "4").apply(t, f.db) },
+			changes: []liveWrite{
+				f.gap("the reconciliation finds more on chain than the ledger counts", f.depositID, 100, "5", "4"),
+				f.gap("the next reading finds more still", f.depositID, 101, "6", "4"),
+				{"a reading that agrees resolves it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE deposit_gap_incidents SET status = 'resolved', closed_at = clock_timestamp()
+						 WHERE deposit_wallet_id = ? AND chain_asset_id = ? AND status = 'open'`, f.depositID, f.assetID)
+				}},
+			},
+			bookkeeping: &liveWrite{"the same gap read at a later block", runtime, func(t *testing.T, tx *gorm.DB) {
+				f.gap("", otherDeposit, 102, "5", "4").apply(t, tx)
+			}},
 		},
 		{
 			table: "audit_events",

@@ -85,7 +85,6 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 	}{
 		{http.MethodPost, "/api/v1/blockchains"},
 		{http.MethodPost, "/api/v1/coins"},
-		{http.MethodGet, "/api/v1/transactions/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/bitcoin-flow"},
 		{http.MethodGet, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/tokens/describe?contract=x"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/enable"},
@@ -113,6 +112,10 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		if scopes, _ := requiredScopes(method, path); len(scopes) != 1 || scopes[0] != apiauth.ScopeAdminSweep {
 			t.Errorf("%s requires %v, want admin:sweep alone", pattern, scopes)
 		}
+	}
+	// A Bitcoin transaction's inputs and outputs read the same on mainnet, under admin:chains.
+	if pattern := "GET /api/v1/transactions/{id}/bitcoin-flow"; !slices.Contains(router.Patterns, pattern) {
+		t.Errorf("the mainnet router does not mount %s", pattern)
 	}
 }
 

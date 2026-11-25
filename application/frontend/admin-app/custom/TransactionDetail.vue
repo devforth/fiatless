@@ -111,7 +111,6 @@ import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { flowFee, type BitcoinFlow } from "./bitcoinFlow";
 import { networkTitle } from "./chainHue";
-import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { recordLinks, transactionView } from "./ledgerQuery";
 import { setPageTitle } from "./pageTitle";
 
@@ -141,9 +140,8 @@ const unit = ref<"BTC" | "sat">("BTC");
 
 const view = computed(() => transactionView(record.value ?? {}, resourceId, keys.value));
 const bitcoin = computed(() => record.value?._chain_code === "bitcoin");
-// Bitcoin opens its Evidence (where its inputs and outputs are drawn) until the reader closes it. Other families keep it
-// closed, and so does mainnet, where the console serves no inputs and outputs (api/bitcoinFlow.ts).
-const evidence = computed(() => opened.value ?? (bitcoin.value && resolveDeploymentMode(runtimeModeMeta(core.config)) !== "mainnet"));
+// Bitcoin opens its Evidence (where its inputs and outputs are drawn) until the reader closes it, on every network.
+const evidence = computed(() => opened.value ?? bitcoin.value);
 const links = computed(() => recordLinks(record.value ?? {}, (key) => can(core.adminUser, key)));
 const explorer = computed(() => links.value.explorer);
 const network = computed(() => networkTitle(record.value?._chain_name, record.value?._chain_network));

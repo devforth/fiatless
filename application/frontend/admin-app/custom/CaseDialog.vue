@@ -42,6 +42,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
+import adminforth from "@/adminforth";
 import { checkCountReason } from "./treasuryCount";
 
 const props = withDefaults(defineProps<{
@@ -105,6 +106,8 @@ async function submit() {
     return;
   }
   result.value = props.done;
+  // The sidebar's counts follow a person's own decision at once, not at the next signal.
+  void adminforth.menu.refreshMenuBadges();
   emit("done");
   // The form that held focus is gone: focus goes where the next step is.
   await nextTick();

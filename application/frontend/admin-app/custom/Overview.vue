@@ -14,9 +14,9 @@
       <p v-if="!canBalances && !canPayouts && !canPayments" class="s-muted">Ask an administrator for access.</p>
       <template v-else>
         <section v-if="canBalances" aria-labelledby="home-custody" class="s-tiles">
-          <Tile class="flex-[1_1_300px]" heading-id="home-custody" label="In custody" :figure="hero.total" :helper="heroHelper"
-            :rows="[{ label: 'Ready to pay out', value: hero.ready }, { label: 'In customer addresses', value: hero.deposits }]" />
-          <StepChart class="flex-[2.2_1_420px]" title-id="home-chart" title="Treasury, past month" :chart="chart" :helper="chartHelper"
+          <Tile class="flex-[1_1_300px]" heading-id="home-custody" label="In custody" :figure="hero.total" :note="heroNote"
+            :rows="[{ label: 'In customer addresses', value: hero.deposits }]" />
+          <StepChart class="flex-[2.2_1_420px]" title-id="home-chart" title="Treasury, past month" :chart="chart"
             :empty="holdingsError || 'Nothing to chart yet'" />
         </section>
         <p v-if="balanceError" role="alert" class="s-bad m-0">{{ balanceError }}</p>
@@ -56,10 +56,13 @@
           </ul>
         </section>
 
-        <section v-if="tabs.length" aria-labelledby="home-latest" class="s-list">
+        <section v-if="tabs.length" aria-labelledby="home-latest" class="s-list home-latest">
           <div class="s-list-head">
             <h2 id="home-latest" class="s-list-title">Latest</h2>
-            <Segmented v-model="tab" label="Show" :options="tabs" />
+            <div class="home-latest-controls">
+              <label v-if="canBalances && tab === 'all'" class="home-latest-treasury"><input v-model="withTreasury" type="checkbox" />Include treasury</label>
+              <Segmented v-model="tab" label="Show" :options="tabs" />
+            </div>
           </div>
           <div class="overflow-x-auto">
             <div role="table" aria-labelledby="home-latest" class="s-ltable">
@@ -70,15 +73,20 @@
                   <span role="columnheader">Status</span>
                   <span role="columnheader" class="s-end">Amount</span>
                   <span role="columnheader" class="s-end">When</span>
+                  <span aria-hidden="true"></span>
                 </div>
               </div>
               <div role="rowgroup">
-                <div v-for="row in latest" :key="row.key" role="row" class="s-grid s-trow">
-                  <span role="cell" class="font-medium">{{ row.type }}</span>
+                <div v-for="row in latest" :key="row.key" role="row" class="s-grid s-trow home-latest-row">
+                  <span role="cell" class="font-medium">
+                    <RouterLink v-if="row.href" :to="row.href" class="home-latest-go">{{ row.type }}<span class="sr-only">, {{ row.network }}, {{ row.amount }}</span></RouterLink>
+                    <template v-else>{{ row.type }}</template>
+                  </span>
                   <span role="cell" class="flex min-w-0 items-center gap-2.5"><ChainDot :chain="row.chain" small /><span class="whitespace-nowrap">{{ row.network }}</span></span>
                   <span role="cell"><StatusMark :tone="row.tone" :word="row.word" :icon="row.icon" /></span>
                   <span role="cell" class="s-value">{{ row.amount }}</span>
                   <span role="cell" class="s-end s-muted s-when whitespace-nowrap">{{ row.ago }}</span>
+                  <svg v-if="row.href" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="home-latest-chev"><path d="M9.5 6l6 6-6 6" /></svg>
                 </div>
               </div>
             </div>
@@ -109,7 +117,7 @@ import { consoleCatalog } from "./catalogData";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import {
-  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, treasurySeries,
+  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, treasurySeries, unpricedNote,
   type AssetInfo, type AttentionPayout, type Checkpoint, type HomeRow, type LatestItem, type LatestKind, type TreasuryRow,
 } from "./homeBalances";
 import { stepChart } from "./stepChart";
@@ -138,7 +146,7 @@ const incidents = ref<Incident[]>([]);
 const setAside = ref<any[]>([]);
 const assets = ref<AssetInfo[]>([]);
 const holdings = ref<{ days: string[]; holdings: { network_id: string; asset_id: string; provable: boolean; amounts: string[] | null }[] } | null>(null);
-const latestItems = ref<Record<LatestKind, LatestItem[]>>({ payment: [], payout: [], sweep: [] });
+const latestItems = ref<Record<LatestKind, LatestItem[]>>({ payment: [], payout: [], sweep: [], treasury: [] });
 const sweepsRefused = ref(false);
 const balanceError = ref("");
 const attentionError = ref("");
@@ -153,21 +161,14 @@ const openNetwork = ref<string | null>(null);
 const tab = ref("all");
 
 const hero = computed(() => homeHero(rows.value));
-// Testnet's coins are valued at mainnet prices; an asset with no price is left out and named.
-const heroHelper = computed(() => {
-  if (hero.value.total === "—") return hero.value.unpriced.length ? "No prices" : "";
-  const without = hero.value.unpriced.length ? `without ${hero.value.unpriced.join(", ")}` : "";
-  if (testnet.value) return without ? `At mainnet prices, ${without}` : "At mainnet prices";
-  return without ? `W${without.slice(1)}` : "";
-});
+// A coin held with no price is left out of the total: only then a mark beside it says so (and, on testnet, the prices).
+const heroNote = computed(() => unpricedNote(hero.value.unpriced, testnet.value));
 const cards = computed(() => networkCards(rows.value, checkpoints.value, shortfalls.value));
 const series = computed(() => (holdings.value ? treasurySeries(holdings.value.holdings, rows.value) : null));
 const chart = computed(() => series.value && holdings.value
-  ? stepChart(series.value.values, holdings.value.days, "the treasury", (value) => `about ${Math.round(value).toLocaleString("en-US")} dollars`,
+  ? stepChart(series.value, holdings.value.days, "the treasury", (value) => `about ${Math.round(value).toLocaleString("en-US")} dollars`,
     testnet.value ? "at today's mainnet prices" : "at today's prices")
   : null);
-// Named only beside a line: with nothing charted, the empty message says it.
-const chartHelper = computed(() => (chart.value && series.value?.without.length ? `Without ${series.value.without.join(", ")}` : ""));
 
 const symbolOf = (assetId: string) => assetSymbol(assetId, rows.value, assets.value);
 const lines = computed(() => attentionLines({
@@ -188,9 +189,29 @@ const tabs = computed(() => [
   ...(canPayouts.value ? [{ id: "payout", label: "Payouts" }] : []),
   ...(canNetworkPage.value && !sweepsRefused.value ? [{ id: "sweep", label: "Sweeps" }] : []),
 ]);
-const latest = computed(() => latestRows((["payment", "payout", "sweep"] as const)
-  .filter((kind) => tab.value === kind || (tab.value === "all" && kind !== "sweep"))
-  .flatMap((kind) => latestItems.value[kind].map((item) => ({ kind, item }))), now.value));
+// All takes in the treasury's own movements while the box is ticked, as this browser remembers it for this account (by its
+// id, which grants nothing): ticked by default.
+const TREASURY_KEY = `fiatless.home.latest.treasury.${String(core.adminUser?.dbUser?.id ?? "")}`;
+function rememberedTreasury(): boolean {
+  try { return localStorage.getItem(TREASURY_KEY) !== "off"; } catch { return true; }
+}
+const withTreasury = ref(rememberedTreasury());
+watch(withTreasury, (on) => {
+  try { localStorage.setItem(TREASURY_KEY, on ? "on" : "off"); } catch { /* the choice lasts this page */ }
+  void refreshLatest();
+});
+const shown = (kind: LatestKind) => tab.value === kind
+  || (tab.value === "all" && (kind === "payment" || kind === "payout" || (kind === "treasury" && withTreasury.value && canBalances.value)));
+// A row opens its own page for a viewer who may; a sweep's is its network's.
+const PAGES: Record<LatestKind, [string, (item: LatestItem) => string]> = {
+  payment: ["payments:show", (item) => `/resource/payments/show/${encodeURIComponent(item.id)}`],
+  payout: ["withdrawals:show", (item) => `/resource/withdrawals/show/${encodeURIComponent(item.id)}`],
+  sweep: ["blockchains:show", (item) => `/resource/blockchains/show/${encodeURIComponent(item.network_id)}`],
+  treasury: ["wallet_transactions:show", (item) => `/resource/wallet_transactions/show/${encodeURIComponent(item.id)}`],
+};
+const hrefOf = (kind: LatestKind, item: LatestItem) => (can(core.adminUser, PAGES[kind][0]) ? PAGES[kind][1](item) : "");
+const latest = computed(() => latestRows((["payment", "payout", "sweep", "treasury"] as const).filter(shown)
+  .flatMap((kind) => latestItems.value[kind].map((item) => ({ kind, item }))), now.value, hrefOf));
 
 let request: AbortController | undefined;
 let clock: ReturnType<typeof setInterval> | undefined;
@@ -299,8 +320,9 @@ async function refreshLatest() {
   await Promise.all([
     canPayments.value ? read("/admin/api/overview/latest/payments").then((body) => body.payments ?? []) : [],
     canPayouts.value ? read("/admin/api/overview/latest/payouts").then((body) => body.payouts ?? []) : [],
+    canBalances.value && withTreasury.value ? read("/admin/api/overview/latest/treasury").then((body) => body.treasury ?? []) : [],
   ]).then(
-    ([payment, payout]) => { latestItems.value = { ...latestItems.value, payment, payout }; latestError.value = ""; },
+    ([payment, payout, treasury]) => { latestItems.value = { ...latestItems.value, payment, payout, treasury }; latestError.value = ""; },
     () => { latestError.value = "Could not read the latest."; },
   );
   now.value = Date.now();
@@ -329,3 +351,22 @@ onBeforeUnmount(() => {
   latestRequest?.abort();
 });
 </script>
+
+<style scoped>
+/* Latest: a sixth track for the chevron; a row with a page is one link, its type's, stretched over the row. */
+.home-latest-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.home-latest-treasury { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: #E9EEF4; cursor: pointer; }
+.home-latest-treasury input { width: 16px; height: 16px; margin: 0; accent-color: #7FB3FF; cursor: pointer; }
+.home-latest .s-grid { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
+.home-latest-row { position: relative; }
+.home-latest-row:has(.home-latest-go):hover { background: #1C242D; }
+.home-latest-row:has(.home-latest-go:focus-visible) { outline: 2px solid #7FB3FF; outline-offset: -2px; }
+.home-latest-go { color: inherit; text-decoration: none; }
+.home-latest-go:focus-visible { outline: none; }
+.home-latest-go::after { content: ""; position: absolute; inset: 0; }
+.home-latest-chev { justify-self: end; color: #9AA7B4; }
+@media (max-width: 819px) {
+  .home-latest .s-trow.s-grid { grid-template-columns: minmax(0, 1fr) auto 16px; }
+  .home-latest .s-trow > .home-latest-chev { grid-area: 1 / 3 / 3 / 4; align-self: center; }
+}
+</style>

@@ -48,8 +48,7 @@ export type HomeRow = {
   partial: boolean;
   usd: string | null;
   staked: ReturnType<typeof stakedText>;
-  ready: string | null;
-  /** Why ready reads 0 while the asset's transfers are refused, and what lifts it. */
+  /** Why the asset's payouts are refused, and what lifts it. */
   refusal: string | null;
   arriving: string | null;
   gap: GapLine | null;
@@ -65,7 +64,6 @@ function usdValue(amount: string | null, rate: Rate | undefined, now: number): s
   return formatAssetAmount(multiplyExactDecimals(amount, price), USD_DECIMALS).text;
 }
 
-// Ready is the backend's payable: what the payout gates admit now, net of fees and floors.
 export function homeBalanceRows(
   networks: TreasuryNetwork[],
   treasuries: TreasuryRow[],
@@ -111,7 +109,6 @@ export function homeBalanceRows(
         partial: asset.custody !== null && asset.custody.deposits_complete === false,
         usd: usdValue(onChain, rateOf(asset.asset_id), now),
         staked: stakedText(asset),
-        ready: asset.payable,
         refusal: refusalLine(asset, formatConsoleDateTime),
         arriving: arrivingOf(asset.asset_id),
         gap: gapLine(asset),
@@ -135,7 +132,6 @@ export function homeBalanceRows(
       partial: false,
       usd: null,
       staked: null,
-      ready: null,
       refusal: null,
       arriving: row.amount,
       gap: null,
@@ -188,7 +184,7 @@ function usdSum(rows: HomeRow[], amountOf: (row: HomeRow) => string | null): { t
   return { total, unpriced: [...unpriced] };
 }
 
-export type Hero = { total: string; ready: string; deposits: string; unpriced: string[] };
+export type Hero = { total: string; deposits: string; unpriced: string[] };
 
 // Held money with no price at all has unknown dollars ("—"), never zero.
 const dollars = (sum: ReturnType<typeof usdSum>) => (sum.total !== null ? usdText(sum.total) : sum.unpriced.length ? "—" : "≈ $0");
@@ -199,34 +195,34 @@ export function homeHero(rows: HomeRow[]): Hero {
   const custody = usdSum(rows, (row) => row.onChain);
   return {
     total: read ? dollars(custody) : "—",
-    ready: read ? dollars(usdSum(rows, (row) => row.ready)) : "—",
     deposits: read ? dollars(usdSum(rows, (row) => row.deposits)) : "—",
     unpriced: custody.unpriced,
   };
+}
+
+/** The mark beside a dollar total: the coins held with no price, left out of it; "" when every one has a price. */
+export function unpricedNote(unpriced: string[], testnet: boolean): string {
+  if (!unpriced.length) return "";
+  const one = unpriced.length === 1;
+  const names = one ? unpriced[0] : `${unpriced.slice(0, -1).join(", ")} and ${unpriced[unpriced.length - 1]}`;
+  return `${names} ${one ? "has" : "have"} no price, so ${one ? "its" : "their"} value is left out of the total.` +
+    (testnet ? " The rest is at mainnet prices." : "");
 }
 
 /** A row of GET /admin/api/holdings: one treasury asset's holding at the end of each day, or null when unprovable. */
 export type Holding = { network_id: string; asset_id: string; provable: boolean; amounts: string[] | null };
 
 // The treasury's dollars per day at today's prices. A network that cannot prove its history and an asset with no
-// price are left out, and named: the line never mixes in a guess.
-export function treasurySeries(holdings: Holding[], rows: HomeRow[]): { values: number[]; without: string[] } {
-  const without = new Set<string>();
+// price are left out: the line never mixes in a guess.
+export function treasurySeries(holdings: Holding[], rows: HomeRow[]): number[] {
   let values: number[] = [];
   for (const entry of holdings) {
-    const row = rows.find((candidate) => candidate.key === entry.asset_id);
-    if (!entry.provable || !entry.amounts) {
-      without.add(rows.find((candidate) => candidate.networkId === entry.network_id)?.title || "a network");
-      continue;
-    }
-    if (!row?.price) {
-      if (entry.amounts.some(isNonZeroExactDecimal)) without.add(row?.symbol ?? "an asset");
-      continue;
-    }
-    const dollars = entry.amounts.map((amount) => Number(multiplyExactDecimals(amount, row.price!)));
+    const price = rows.find((candidate) => candidate.key === entry.asset_id)?.price;
+    if (!entry.provable || !entry.amounts || !price) continue;
+    const dollars = entry.amounts.map((amount) => Number(multiplyExactDecimals(amount, price)));
     values = values.length ? values.map((value, day) => value + dollars[day]) : dollars;
   }
-  return { values, without: [...without] };
+  return values;
 }
 
 export type NetworkCard = {
@@ -345,7 +341,7 @@ export function attentionLines(input: {
   return lines;
 }
 
-export type LatestKind = "payment" | "payout" | "sweep";
+export type LatestKind = "payment" | "payout" | "sweep" | "treasury";
 export type LatestItem = {
   id: string; network_id: string; chain_name: string | null; network: string | null; symbol: string | null;
   amount: string | null; state: string; waiting_for_funds?: boolean; at: string | null;
@@ -356,19 +352,24 @@ export type LatestRow = {
   key: string; kind: LatestKind; type: string; network: string; chain: string;
   word: string; tone: "good" | "warn" | "bad" | "ok"; icon: "check" | "clock" | "warning" | "cross";
   amount: string; ago: string;
+  /** The row's own page, or "" for a viewer who may not open it. */
+  href: string;
 };
 
+const MOVED: Record<string, [string, LatestRow["tone"], LatestRow["icon"]]> = {
+  detected: ["Confirming", "ok", "clock"], confirming: ["Confirming", "ok", "clock"],
+  confirmed: ["Confirmed", "good", "check"], reverted: ["Reverted", "bad", "cross"],
+};
 const STATES: Record<LatestKind, Record<string, [string, LatestRow["tone"], LatestRow["icon"]]>> = {
-  payment: {
-    detected: ["Confirming", "ok", "clock"], confirming: ["Confirming", "ok", "clock"],
-    confirmed: ["Confirmed", "good", "check"], reverted: ["Reverted", "bad", "cross"],
-  },
+  payment: MOVED,
   payout: {
     queued: ["Queued", "ok", "clock"], signing: ["Signing", "ok", "clock"], broadcast: ["Sent", "ok", "clock"],
     confirming: ["Confirming", "ok", "clock"], confirmed: ["Confirmed", "good", "check"], failed: ["Failed", "bad", "cross"],
   },
   sweep: { completed: ["Confirmed", "good", "check"], failed: ["Failed", "bad", "cross"] },
+  treasury: MOVED,
 };
+const TYPES: Record<LatestKind, string> = { payment: "Payment", payout: "Payout", sweep: "Sweep", treasury: "Top-up" };
 
 export function agoText(at: string | null, now: number): string {
   const minutes = at === null ? NaN : Math.floor((now - Date.parse(at)) / 60000);
@@ -376,8 +377,13 @@ export function agoText(at: string | null, now: number): string {
   return minutes < 1 ? "just now" : `${minutesText(minutes)} ago`;
 }
 
-/** Newest first across the kinds asked for, at most six; a payment is money in (+), a payout money out (−). */
-export function latestRows(items: { kind: LatestKind; item: LatestItem }[], now: number): LatestRow[] {
+/**
+ * Newest first across the kinds asked for, at most six; money in is signed +, money out −. The treasury's own movement in
+ * is a Top-up, one out is Treasury. hrefOf names a row's page, "" for a viewer who may not open it.
+ */
+export function latestRows(
+  items: { kind: LatestKind; item: LatestItem }[], now: number, hrefOf: (kind: LatestKind, item: LatestItem) => string = () => "",
+): LatestRow[] {
   return [...items]
     .sort((a, b) => Date.parse(b.item.at ?? "") - Date.parse(a.item.at ?? "") || a.item.id.localeCompare(b.item.id))
     .slice(0, 6)
@@ -385,11 +391,13 @@ export function latestRows(items: { kind: LatestKind; item: LatestItem }[], now:
       const [word, tone, icon] = kind === "payout" && item.state === "queued" && item.waiting_for_funds
         ? ["Waiting for funds", "warn", "warning"] as const
         : STATES[kind][item.state] ?? (kind === "sweep" ? ["Sweeping", "ok", "clock"] as const : [item.state, "ok", "clock"] as const);
-      const amount = item.amount === null ? "" : `${kind === "payment" ? "+" : kind === "payout" ? "−" : ""}${holding(item.amount, item.symbol ?? "").trim()}`;
+      const out = kind === "payout" || (kind === "treasury" && (item.amount ?? "").startsWith("-"));
+      const sign = kind === "sweep" ? "" : out ? "−" : "+";
+      const amount = item.amount === null ? "" : `${sign}${holding(item.amount.replace(/^-/, ""), item.symbol ?? "").trim()}`;
       return {
-        key: `${kind}:${item.id}`, kind, type: kind === "payment" ? "Payment" : kind === "payout" ? "Payout" : "Sweep",
+        key: `${kind}:${item.id}`, kind, type: kind === "treasury" && out ? "Treasury" : TYPES[kind],
         network: item.title ?? networkTitle(item.chain_name, item.network), chain: item.chain_name ?? "",
-        word, tone, icon, amount, ago: agoText(item.at, now),
+        word, tone, icon, amount, ago: agoText(item.at, now), href: hrefOf(kind, item),
       };
     });
 }

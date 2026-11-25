@@ -24,6 +24,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import adminforth from "@/adminforth";
 import { Dialog, Input } from "@/afcl";
 import { checkCountReason } from "./treasuryCount";
 import { failPayoutRefusal, parseFailPayoutSubmission } from "./failPayout";
@@ -65,6 +66,7 @@ async function submit(dialog: { hide: () => void }) {
     if (response.ok) {
       sending.value = false;
       dialog.hide();
+      void adminforth.menu.refreshMenuBadges();
       emit("failed");
       return;
     }

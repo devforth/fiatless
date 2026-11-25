@@ -33,6 +33,9 @@ export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   wallet_meta: ["sync", "balances"],
   outbound_reconciliation_cases: ["cases", "payouts"],
   outbound_canonical_reorg_cases: ["cases", "payouts"],
+  unrequested_arrival_incidents: ["cases"],
+  unrequested_arrival_payments: ["cases"],
+  deposit_gap_incidents: ["cases"],
   audit_events: ["audit"],
   evm_sweep_sessions: ["sweeps"],
   bitcoin_sweep_runs: ["sweeps"],
@@ -65,10 +68,16 @@ export const TOPIC_KEYS: Readonly<Record<LiveTopic, readonly string[]>> = {
   sync: ["custom:balances.read", "blockchains:list"],
   balances: ["custom:balances.read"],
   sweeps: ["blockchains:show"],
-  cases: ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "withdrawals:list"],
+  cases: [
+    "outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "withdrawals:list", "deposit_gaps:list",
+    "chain_transactions:list",
+  ],
   audit: ["audit_events:list"],
   prices: ["custom:reference.read"],
 };
+
+// What the sidebar's badges count moves with: menuBadges.test.ts holds every table a badge reads to one of these.
+export const BADGE_TOPICS: readonly LiveTopic[] = ["cases", "payouts", "balances", "sync"];
 
 export function liveTopicPath(topic: LiveTopic): string {
   return `/live/${topic}`;

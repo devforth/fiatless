@@ -745,7 +745,8 @@ html.dark .af-resource-parent table th { padding: 12px 16px; }
    :where(), so an S field's own padding (an icon's room, a unit's) still wins. */
 html.dark input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.afcl-code-input-field)),
 html.dark select { min-height: 44px; padding: 0 12px; font-size: 14px; border-radius: 8px; }
-html.dark textarea { font-size: 14px; border-radius: 8px; padding: 10px 12px; }
+/* Not the assistant's composer: its box is the field, and its textarea keeps the plugin's own padding inside it. */
+html.dark textarea:where(:not(#adminforth-agent-chat-surface .af-agent-composer *)) { font-size: 14px; border-radius: 8px; padding: 10px 12px; }
 /* The vendor lifts a record page's buttons, form card and fields, and edges its secondary button in a 17 % white:
    flat, with the S secondary's edge (Edit and Delete keep their own). */
 html.dark :where(.af-resource-parent) :is(.afcl-button, .afcl-link-button, .afcl-input, [class~="dark:shadow-darkResourseFormShadow"])[class] { box-shadow: none; }
@@ -766,11 +767,14 @@ html.dark .afcl-dialog-header .afcl-button[class] { min-width: 44px; }
 /* ------------------------------------------------------------------ */
 
 /* One outline, outside the control. AdminForth 4's code field is one invisible input over six cells. */
-html.dark :focus-visible:not(:where(.afcl-code-input-field)) { outline: 2px solid #7FB3FF; outline-offset: 2px; }
+html.dark :focus-visible:not(:where(.afcl-code-input-field, #adminforth-agent-chat-surface .af-agent-composer textarea)) { outline: 2px solid #7FB3FF; outline-offset: 2px; }
 html.dark .af-pagination-input:focus,
 html.dark input:focus-visible:not(:where(.afcl-code-input-field)),
 html.dark select:focus-visible,
-html.dark textarea:focus-visible { outline: 2px solid #7FB3FF; outline-offset: 0; border-color: #7FB3FF; }
+html.dark textarea:focus-visible:where(:not(#adminforth-agent-chat-surface .af-agent-composer *)),
+html.dark #adminforth-agent-chat-surface .af-agent-composer:focus-within { outline: 2px solid #7FB3FF; outline-offset: 0; border-color: #7FB3FF; }
+/* The assistant's composer is one field: its box takes the ring (not the vendor's shadow ring), its textarea none. */
+html.dark #adminforth-agent-chat-surface .af-agent-composer:focus-within { box-shadow: none; }
 
 html.dark * { scrollbar-color: #2C3742 transparent; scrollbar-width: thin; }
 html.dark ::-webkit-scrollbar { width: 10px; height: 10px; }

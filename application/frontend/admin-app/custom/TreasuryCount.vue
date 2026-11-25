@@ -116,6 +116,7 @@ async function submit() {
       // Said by a toast once the page is live again; the refresh that follows ends the line that offered it.
       dialog.value?.close();
       adminforth.alert({ variant: "success", message });
+      void adminforth.menu.refreshMenuBadges();
       emit("counted");
       return;
     }

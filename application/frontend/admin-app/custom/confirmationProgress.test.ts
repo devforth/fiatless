@@ -22,6 +22,7 @@ test("renders the persisted Tron 5/19 snapshot without recalculation", () => {
 
 test("keeps large persisted integers as exact strings", () => {
   const progress = formatConfirmationProgress({
+    state: "confirming",
     current_confirmation_count: "900719925474099312345",
     required_confirmation_count: "900719925474099312399",
     remaining_confirmation_count: "54",
@@ -93,6 +94,17 @@ test("a stale scanner freezes the count, so an in-flight row says Stalled instea
   assert.equal(mark.confirmations, "2 of 6");
   // A settled row is final whatever the scanner does.
   assert.equal(listStatus(count("confirmed", "9", "6", { scanner_stale: "true" })), "Confirmed");
+});
+
+test("a row the confirmation worker has not counted yet is Pending, though scanner_stale still holds its default", () => {
+  const fresh = { scanner_stale: true, processed_position: null };
+  const mark = count("detected", "0", "25", fresh);
+  assert.deepEqual([listStatus(mark), mark.tone, mark.icon, mark.progress], ["Pending", "ok", "clock", "0 of 25"]);
+  assert.equal(formatConfirmationProgress({ state: "detected", ...fresh }).stale, false);
+  // Counted against a stale scanner, even with no confirmation yet, it is Stalled.
+  const counted = count("detected", "0", "25", { scanner_stale: true, processed_position: "57" });
+  assert.deepEqual([listStatus(counted), counted.progress], ["Stalled", ""]);
+  assert.equal(formatConfirmationProgress({ state: "detected", scanner_stale: true, processed_position: "57" }).stale, true);
 });
 
 test("an unknown state keeps its own spelling and never reads as settled", () => {

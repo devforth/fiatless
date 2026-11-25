@@ -127,6 +127,29 @@ export const LATEST_PAYOUTS_SQL = `
    LIMIT 6
 `;
 
+// Each treasury's newest own movements: not a payout's, not a transaction's that moved money at a customer address (a
+// sweep, or the coins one was given). Twenty per treasury, by idx_wallet_movements_wallet_time; no address or hash.
+// shortcut: a payout's debit lists until the confirmation worker links it (seconds); a match by hash needs an index.
+export const LATEST_TREASURY_SQL = `
+  SELECT movement.id, movement.blockchain_id, movement.symbol, movement.wallet_amount::text AS amount, movement.state,
+         movement.event_time AS at
+    FROM public.wallet_meta AS meta
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.address = meta.main_wallet
+   CROSS JOIN LATERAL (
+         SELECT own.id, own.blockchain_id, own.symbol, own.wallet_amount, own.state, own.event_time, own.chain_transaction_id
+           FROM public.wallet_transactions AS own
+          WHERE own.wallet_id = treasury.id
+          ORDER BY own.event_time DESC
+          LIMIT 20) AS movement
+   WHERE meta.blockchain_id = ANY ($1::uuid[])
+     AND NOT EXISTS (SELECT 1 FROM public.withdrawals AS payout WHERE payout.chain_transaction_id = movement.chain_transaction_id)
+     AND NOT EXISTS (SELECT 1 FROM public.wallet_transactions AS other
+                       JOIN public.deposit_wallets AS deposit ON deposit.wallet_id = other.wallet_id
+                      WHERE other.chain_transaction_id = movement.chain_transaction_id)
+   ORDER BY movement.event_time DESC, movement.id
+   LIMIT 6
+`;
+
 export const LATEST_LIMIT = 6;
 
 type Query = (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
@@ -209,13 +232,13 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
   );
 
   // One kind per route, so each answers to its own list key; a field is named here, never passed through.
-  const latest = (kind: "payments" | "payouts") => async (_req: IAdminUserExpressRequest, res: express.Response) => {
+  const LATEST_SQL = { payments: LATEST_PAYMENTS_SQL, payouts: LATEST_PAYOUTS_SQL, treasury: LATEST_TREASURY_SQL };
+  const latest = (kind: keyof typeof LATEST_SQL) => async (_req: IAdminUserExpressRequest, res: express.Response) => {
     res.setHeader("Cache-Control", "no-store");
     try {
       const networks: Record<string, unknown>[] = await query(LATEST_NETWORKS_SQL, [onMainnet()]);
       const named = new Map(networks.map((row) => [String(row.id), row]));
-      const rows: Record<string, unknown>[] = named.size === 0
-        ? [] : await query(kind === "payments" ? LATEST_PAYMENTS_SQL : LATEST_PAYOUTS_SQL, [[...named.keys()]]);
+      const rows: Record<string, unknown>[] = named.size === 0 ? [] : await query(LATEST_SQL[kind], [[...named.keys()]]);
       const symbols = new Map<string, unknown>();
       if (kind === "payouts" && rows.length > 0) {
         const assets: Record<string, unknown>[] = await query(SYMBOL_SQL, [[...new Set(rows.map((row) => String(row.chain_asset_id)))]]);
@@ -229,9 +252,9 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
           network_id: row.blockchain_id,
           chain_name: named.get(String(row.blockchain_id))?.chain_name ?? null,
           network: named.get(String(row.blockchain_id))?.network ?? null,
-          symbol: (kind === "payments" ? row.symbol : symbols.get(String(row.chain_asset_id))) ?? null,
+          symbol: (kind === "payouts" ? symbols.get(String(row.chain_asset_id)) : row.symbol) ?? null,
           amount: row.amount,
-          state: kind === "payments" ? row.state : row.status,
+          state: kind === "payouts" ? row.status : row.state,
           waiting_for_funds: kind === "payouts" && row.status === "queued" && TREASURY_FUNDS_CODES.includes(String(row.last_error)),
           at: row.at,
         })),
@@ -243,6 +266,8 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
   };
   app.get(`${CONSOLE_API_BASE}/overview/latest/payments`, admin.express.authorize(requireAction("payments:list", latest("payments"))));
   app.get(`${CONSOLE_API_BASE}/overview/latest/payouts`, admin.express.authorize(requireAction("withdrawals:list", latest("payouts"))));
+  // The treasury's own money moving: Home's balances key.
+  app.get(`${CONSOLE_API_BASE}/overview/latest/treasury`, admin.express.authorize(requireAction("custom:balances.read", latest("treasury"))));
 
   // Ledger side, one network per call; a failure is unknown for that network only, never zero or agreement.
   app.get(

@@ -32,16 +32,15 @@
               <h2 id="network-custody" class="s-label">In custody</h2>
               <p v-if="mark" class="m-0"><StatusMark :tone="mark.tone" :word="mark.word" :quiet="mark.quiet" strong /></p>
             </div>
-            <p class="s-figure">{{ hero.total }}</p>
+            <p class="s-figure">{{ hero.total }}<NoteMark v-if="hero.note" :text="hero.note" label="About this total" /></p>
             <p v-if="hero.helper" class="s-helper">{{ hero.helper }}</p>
             <dl class="s-pairs">
-              <div><dt>Ready to pay out</dt><dd>{{ hero.ready }}</dd></div>
               <div><dt>In customer addresses</dt><dd>{{ hero.deposits }}</dd></div>
             </dl>
           </div>
-          <StepChart class="flex-[1_1_340px]" title-id="network-chart" title="Treasury, past month" :chart="chart" :helper="chartHelper"
+          <StepChart class="flex-[1_1_340px]" title-id="network-chart" title="Treasury, past month" :chart="chart"
             :empty="holdingsError || undefined" :show-change="false" />
-          <FlowBars class="flex-[1_1_340px]" title-id="network-flow" title="In and out, past month" :chart="flow" :helper="flowHelper"
+          <FlowBars class="flex-[1_1_340px]" title-id="network-flow" title="In and out, past month" :chart="flow"
             :empty="flowError || undefined" />
         </section>
 
@@ -67,47 +66,60 @@
             </button>
           </h2>
           <div v-if="more" id="network-more" class="network-panel">
-            <dl class="network-grid">
+            <!-- Assets first, then one row of how the network runs, then what only an engineer reads, folded. -->
+            <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" :treasury="assetFiguresById" @changed="refresh('sweep')" />
+
+            <h3 class="sr-only">Status</h3>
+            <dl class="network-status">
               <div><dt>Scanner</dt><dd>{{ scanner }}</dd></div>
               <div><dt>Last block</dt><dd>{{ lastBlock(checkpoint) }}</dd></div>
-              <div><dt>Confirmations needed</dt><dd>{{ confirmationsText(rule) }}<a v-if="mayChangeRule" :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`" class="s-link ml-3">Change</a></dd></div>
-              <div v-if="sweep && minimumText"><dt>Sweep minimum</dt><dd>{{ minimumText }}</dd></div>
+              <div><dt>Confirmations</dt><dd>{{ confirmationsText(rule) }}<a v-if="mayChangeRule" :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`" class="s-link ml-2">Change</a></dd></div>
               <div v-if="sweep"><dt>Sweeping</dt><dd>{{ sweepingText(sweep) }}</dd></div>
               <div v-if="sweep"><dt>Last sweep</dt><dd>{{ sweep.last_sweep_at ? agoText(sweep.last_sweep_at, now) : 'Never' }}</dd></div>
               <div v-if="waiting"><dt>Waiting</dt><dd>{{ waiting }}</dd></div>
               <div v-if="casesRead"><dt>Open cases</dt><dd>{{ payoutCases + sweepCases }}</dd></div>
-              <div v-if="history"><dt>Treasury history</dt><dd :title="history.status === 'failed' ? historyFailure.text : undefined">{{ historyText(history.status, history.failure_code) }}</dd></div>
             </dl>
 
-            <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" :treasury="treasuryNotes" @changed="refresh('sweep')" />
             <SweepPanel v-if="can(user, 'blockchains:show')" :network-id="id" :symbols="symbols" />
 
-            <h3 class="network-sub">Sync</h3>
-            <dl class="network-grid">
-              <div v-for="[label, value] in syncRows" :key="label"><dt>{{ label }}</dt><dd class="break-all">{{ value }}</dd></div>
-            </dl>
-            <ul v-if="lanes.length" role="list" class="m-0 list-none px-3 py-2">
-              <li v-for="lane in lanes" :key="String(lane.task_name)" class="s-warn">{{ lane.task_name }} · {{ lane.status }}<span v-if="lane.last_error" class="s-muted"> · {{ lane.last_error }}</span></li>
-            </ul>
-
-            <h3 class="network-sub">Identifiers</h3>
-            <dl class="network-grid">
-              <div><dt>Network ID</dt><dd class="break-all">{{ network.id }}</dd></div>
-              <div><dt>Registered</dt><dd>{{ formatConsoleDateTime(network.created_at) }}</dd></div>
-              <div><dt>Explorer</dt><dd><a v-if="explorerHome" :href="explorerHome.href" target="_blank" rel="noopener noreferrer" class="s-link">{{ explorerHome.hostname }}</a><template v-else>{{ network.explorer_url || '—' }}</template></dd></div>
-              <div><dt>Chain family</dt><dd><a v-if="familyId && can(user, 'chains:show')" :href="`${CONSOLE_BASE_URL}/resource/chains/show/${encodeURIComponent(familyId)}`" class="s-link">{{ familyLabel }}</a><template v-else>{{ familyLabel }}</template></dd></div>
-              <div v-if="treasury?.address"><dt>Treasury</dt><dd :title="treasury.address"><a v-if="walletHref" :href="walletHref" class="s-link">{{ shortAddress(treasury.address) }}</a><template v-else>{{ shortAddress(treasury.address) }}</template><a v-if="explorerHref" :href="explorerHref" target="_blank" rel="noopener noreferrer" aria-label="Open in explorer (new tab)" class="s-link min-w-[44px] justify-center">↗</a></dd></div>
-            </dl>
-
-            <div class="flex flex-wrap gap-x-6 px-3 pt-1">
+            <div class="network-links">
               <a v-if="can(user, 'wallet_transactions:list')" :href="transactionsHref({ blockchain_id: id })" class="s-link">
                 Transactions
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
               </a>
-              <a v-if="checkpoint && can(user, 'chain_sync_checkpoints:show')" :href="`${CONSOLE_BASE_URL}/resource/chain_sync_checkpoints/show/${encodeURIComponent(String(checkpoint.id))}`" class="s-link">
-                Checkpoint
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
-              </a>
+            </div>
+
+            <h3 class="m-0 text-sm">
+              <button type="button" class="s-row network-technical flex items-center justify-between gap-4 font-semibold" :aria-expanded="technical ? 'true' : 'false'"
+                aria-controls="network-technical" @click="technical = !technical">
+                <span>Technical</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA7B4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path :d="technical ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" /></svg>
+              </button>
+            </h3>
+            <div v-if="technical" id="network-technical">
+              <h4 class="network-sub">Sync</h4>
+              <dl class="network-grid">
+                <div v-for="[label, value] in syncRows" :key="label"><dt>{{ label }}</dt><dd class="break-all">{{ value }}</dd></div>
+                <div v-if="history"><dt>Treasury history</dt><dd :title="history.status === 'failed' ? historyFailure.text : undefined">{{ historyText(history.status, history.failure_code) }}</dd></div>
+              </dl>
+              <ul v-if="lanes.length" role="list" class="m-0 list-none px-3 py-2">
+                <li v-for="lane in lanes" :key="String(lane.task_name)" class="s-warn">{{ lane.task_name }} · {{ lane.status }}<span v-if="lane.last_error" class="s-muted"> · {{ lane.last_error }}</span></li>
+              </ul>
+
+              <h4 class="network-sub">Identifiers</h4>
+              <dl class="network-grid">
+                <div><dt>Network ID</dt><dd class="break-all">{{ network.id }}</dd></div>
+                <div><dt>Registered</dt><dd>{{ formatConsoleDateTime(network.created_at) }}</dd></div>
+                <div><dt>Explorer</dt><dd><a v-if="explorerHome" :href="explorerHome.href" target="_blank" rel="noopener noreferrer" class="s-link">{{ explorerHome.hostname }}</a><template v-else>{{ network.explorer_url || '—' }}</template></dd></div>
+                <div><dt>Chain family</dt><dd><a v-if="familyId && can(user, 'chains:show')" :href="`${CONSOLE_BASE_URL}/resource/chains/show/${encodeURIComponent(familyId)}`" class="s-link">{{ familyLabel }}</a><template v-else>{{ familyLabel }}</template></dd></div>
+                <div v-if="treasury?.address"><dt>Treasury</dt><dd :title="treasury.address"><a v-if="walletHref" :href="walletHref" class="s-link">{{ shortAddress(treasury.address) }}</a><template v-else>{{ shortAddress(treasury.address) }}</template><a v-if="explorerHref" :href="explorerHref" target="_blank" rel="noopener noreferrer" aria-label="Open in explorer (new tab)" class="s-link min-w-[44px] justify-center">↗</a></dd></div>
+              </dl>
+              <div v-if="checkpoint && can(user, 'chain_sync_checkpoints:show')" class="network-links">
+                <a :href="`${CONSOLE_BASE_URL}/resource/chain_sync_checkpoints/show/${encodeURIComponent(String(checkpoint.id))}`" class="s-link">
+                  Checkpoint
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
+                </a>
+              </div>
             </div>
           </div>
         </section>
@@ -134,6 +146,7 @@ import StatusMark from "./StatusMark.vue";
 import StepChart from "./StepChart.vue";
 import FlowBars from "./FlowBars.vue";
 import ChainDot from "./ChainDot.vue";
+import NoteMark from "./NoteMark.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL, transactionsHref } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -146,7 +159,7 @@ import { consoleCatalog } from "./catalogData";
 import { chainPosition, explorerAddressUrl, fundingNote, historyText, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
 import { answerOf, loadSweepAssets, type SweepState } from "./sweeps";
 import { agoText, homeBalanceRows, treasurySeries, type AssetInfo, type Holding } from "./homeBalances";
-import { attentionLines, confirmationsText, holding, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText, sweepWaiting } from "./networkPage";
+import { assetFigures, attentionLines, confirmationsText, holding, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText, sweepWaiting } from "./networkPage";
 import { flowChart, flowDays, flowPoints, type FlowRow } from "./flowBars";
 import { stepChart } from "./stepChart";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "./treasuryReceive";
@@ -197,6 +210,7 @@ const flowError = ref("");
 const error = ref("");
 const warnings = ref<Record<string, string>>({});
 const more = ref(false);
+const technical = ref(false);
 const counter = ref<InstanceType<typeof TreasuryCount> | null>(null);
 const now = ref(Date.now());
 const modeMeta = computed(() => runtimeModeMeta(core.config));
@@ -221,18 +235,18 @@ const single = computed(() => (custody.value?.assets.length === 1 ? custody.valu
 const amountText = (value: number) => (single.value ? `${value.toLocaleString("en-US", { maximumFractionDigits: 8 })} ${single.value.symbol}` : `about ${Math.round(value).toLocaleString("en-US")} dollars`);
 const scaleText = computed(() => (single.value ? `in ${single.value.symbol}` : testnet.value ? "at today's mainnet prices" : "at today's prices"));
 
+// An unprovable network or an unpriced asset stays off the lines; the hero's mark names what is left out.
 const series = computed(() => {
   const own = (holdings.value?.holdings ?? []).filter((entry) => entry.network_id === id.value);
   if (!holdings.value || !own.length) return null;
   if (single.value) {
     const entry = own.find((candidate) => candidate.asset_id === single.value!.asset_id);
-    return entry?.provable && entry.amounts ? { values: entry.amounts.map(Number), without: [] as string[] } : null;
+    return entry?.provable && entry.amounts ? entry.amounts.map(Number) : null;
   }
   return treasurySeries(own, rows.value);
 });
-const chart = computed(() => (series.value && holdings.value && series.value.values.length
-  ? stepChart(series.value.values, holdings.value.days, "the treasury", amountText, scaleText.value) : null));
-const chartHelper = computed(() => (chart.value && series.value?.without.length ? `Without ${series.value.without.join(", ")}` : ""));
+const chart = computed(() => (series.value && holdings.value && series.value.length
+  ? stepChart(series.value, holdings.value.days, "the treasury", amountText, scaleText.value) : null));
 
 const priceOf = (assetId: string) => (single.value ? (assetId === single.value.asset_id ? "1" : null) : rows.value.find((row) => row.key === assetId)?.price ?? null);
 const flow = computed(() => {
@@ -240,10 +254,6 @@ const flow = computed(() => {
   const days = flowDays(flowRows.value.from, flowRows.value.to);
   const unit = (exact: string) => (single.value ? holding(exact, single.value.symbol) : amountText(Number(exact)));
   return flowChart(flowPoints(flowRows.value.flow, days, priceOf), days, unit);
-});
-const flowHelper = computed(() => {
-  const left = [...new Set((flowRows.value?.flow ?? []).filter((row) => priceOf(row.chain_asset_id) === null).map((row) => row.symbol))];
-  return flow.value && left.length ? `Without ${left.join(", ")}` : "";
 });
 
 const lines = computed(() => attentionLines({
@@ -257,32 +267,24 @@ const lines = computed(() => attentionLines({
   },
 }));
 
-// Each treasury asset's figures and notes, for its row in Details; what needs a person is on the attention list.
-const treasuryNotes = computed(() => Object.fromEntries((custody.value?.assets ?? []).map((asset) => {
+// Each treasury asset's row in the Assets table: no fee-reduced figure (a payout shows its own); its notes behind its mark.
+const assetFiguresById = computed(() => Object.fromEntries((custody.value?.assets ?? []).map((asset) => {
   const gap = gapLine(asset);
   const funding = fundingNote(asset.symbol, asset.funding, custody.value?.namespace, history.value?.failure_code);
   const refusal = refusalLine(asset, formatConsoleDateTime);
   const last = lastCountText(asset, formatConsoleDateTime);
-  return [asset.asset_id, {
-    onChain: holding(asset.custody?.amount, asset.symbol),
-    ready: holding(asset.payable, asset.symbol),
-    notes: [
-      ...(stakedText(asset) ? [{ text: stakedText(asset)!.text, warn: false }] : []),
-      ...(refusal ? [{ text: refusal, warn: true }] : []),
-      ...(gap && gap.tone === "neutral" ? [{ text: gap.text, warn: false }] : []),
-      { text: funding.text, warn: funding.warn },
-      ...(last ? [{ text: last, warn: false }] : []),
-    ],
-  }];
+  return [asset.asset_id, assetFigures(asset, [
+    ...(stakedText(asset) ? [{ text: stakedText(asset)!.text, warn: false }] : []),
+    ...(refusal ? [{ text: refusal, warn: true }] : []),
+    ...(gap && gap.tone === "neutral" ? [{ text: gap.text, warn: false }] : []),
+    { text: funding.text, warn: funding.warn },
+    ...(last ? [{ text: last, warn: false }] : []),
+  ])];
 })));
 
 const sweepNow = computed(() => maySweep.value && sweep.value?.opens_now === true);
 const waiting = computed(() => sweepWaiting(sweep.value, custody.value, rows.value));
 const sweepLine = computed(() => [lastSweepText(sweep.value?.last_sweep_at, now.value), waiting.value && `${waiting.value} waiting`].filter(Boolean).join(" · "));
-const minimumText = computed(() => {
-  const own = single.value ? sweep.value?.assets.find((asset) => asset.id === single.value!.asset_id) : null;
-  return own?.minimum_sweep_amount ? holding(own.minimum_sweep_amount, own.symbol) : "";
-});
 
 const walletHref = computed(() => treasury.value?.wallet_id && can(user.value, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}` : "");
 const explorerHref = computed(() => explorerAddressUrl(treasury.value?.explorer_url, treasury.value?.address, treasury.value?.chain_code));
@@ -402,6 +404,13 @@ onBeforeUnmount(() => {
 .network-grid dt { color: #9AA7B4; white-space: nowrap; }
 .network-grid dd { margin: 0; min-width: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .network-sub { margin: 0; padding: 16px 12px 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
+/* How the network runs: one wrapping row of label and value pairs under the Assets table. */
+.network-status { margin: 0; display: flex; flex-wrap: wrap; gap: 0 24px; padding: 8px 12px; border-top: 1px solid #212B35; }
+.network-status > div { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.network-status dt { color: #9AA7B4; white-space: nowrap; }
+.network-status dd { margin: 0; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.network-links { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 12px; }
+.network-technical[class] { min-height: 52px; border-top: 1px solid #212B35; border-radius: 0; }
 @media (max-width: 819px) {
   .network-grid { grid-template-columns: minmax(0, 1fr); }
 }

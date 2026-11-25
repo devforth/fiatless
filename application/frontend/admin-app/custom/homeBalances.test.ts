@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { formatConsoleDateTime } from "./consoleDate.js";
 import {
-  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, networksDelayed, treasurySeries, usdText, waited,
+  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, networksDelayed, treasurySeries, unpricedNote, usdText, waited,
   type AttentionPayout, type Checkpoint, type LatestItem, type TreasuryRow,
 } from "./homeBalances.js";
 import type { Rate } from "./rates.js";
@@ -37,32 +37,30 @@ const rate = (extra: Partial<Rate> = {}): Rate => ({
   usable_for_quote: true, ...extra,
 });
 
-test("the main figure is what is on chain, and ready to pay out is the backend's payable", () => {
+test("the main figure is what is on chain, and no row carries a fee-reduced figure", () => {
   const [row] = homeBalanceRows([network([asset()])], named, [], [], NOW);
   assert.equal(row.onChain, "5.5", "custody: the treasury and the deposit addresses");
-  // Neither the ledger's 9 nor the chain's 5.5: what the payout gates admit, fees and floors off.
-  assert.equal(row.ready, "3.2");
+  // A payout's own form is the one place that shows what it can take (FEES-ONLY-AT-TRANSFER).
+  assert.equal("ready" in row, false);
   assert.equal(row.network, "Ethereum SEPOLIA");
   assert.equal(row.symbol, "ETH");
   assert.equal(row.gap, null, "nothing to say when the ledger counts it all");
 });
 
-test("a refused asset's row says why it is not ready to pay out, in the viewer's time", () => {
+test("a refused asset's row says why its payouts are refused, in the viewer's time", () => {
   const since = "2026-10-13T09:30:00Z";
   const [row] = homeBalanceRows([network([asset({
     symbol: "USDT", payable: "0", transfer_refusal: { code: "token_refuses_the_treasury", since },
   })])], named, [], [], NOW);
-  assert.equal(row.ready, "0");
   assert.equal(row.refusal, `USDT refuses the treasury's own transfer since ${formatConsoleDateTime(since)}: its sweeps wait ` +
     "and its payouts fail. Settle it with the issuer; this lifts by itself once USDT accepts the treasury's own transfer again.");
   assert.equal(homeBalanceRows([network([asset()])], named, [], [], NOW)[0].refusal, null);
 });
 
-test("an unread treasury has no figure and says so; ready stays the backend's answer", () => {
+test("an unread treasury has no figure and says so", () => {
   const [row] = homeBalanceRows([network([asset({ custody: null, counted: null, gap: null, gap_state: "not_read", payable: "0" })])], named, [], [rate()], NOW);
   assert.equal(row.onChain, null);
   assert.equal(row.usd, null);
-  assert.equal(row.ready, "0");
   assert.deepEqual(row.gap, { text: "Not read yet", tone: "neutral", exact: null });
 });
 
@@ -114,23 +112,42 @@ test("the round-2 marker is gone: Home shows the gap line instead", () => {
   assert.doesNotMatch(page, /uncounted|Top-ups sent straight/);
   const [card] = networkCards(homeBalanceRows([network([asset({ asset_id: "btc", symbol: "BTC", gap: "0.001", gap_state: "countable" })])], named, [], [], NOW), [], null);
   assert.deepEqual(card.notes, [{ text: "0.001 BTC not counted", tone: "warning", title: "0.001 BTC" }]);
-  // Ready to pay out is the payable, as read, valued at the asset's price: never the ledger or the chain.
-  assert.equal(homeHero(homeBalanceRows([network([asset()])], named, [], [rate()], NOW)).ready, "≈ $6,400");
   assert.match(page, /read\("\/admin\/api\/treasury"\)/);
   assert.doesNotMatch(page, /overview\/ledger/, "Home reads the ledger through the treasury read now");
 });
 
-test("the hero sums custody, ready and customer addresses in dollars; an unpriced asset stays out and is named", () => {
+test("the hero sums custody and customer addresses in dollars; an unpriced asset stays out and is named", () => {
   const rows = homeBalanceRows([network([
     asset(),
     asset({ asset_id: "xrp", symbol: "XRP", payable: "10", custody: { ...asset().custody!, amount: "984.4", deposits: "0" } }),
   ])], named, [], [rate()], NOW);
-  assert.deepEqual(homeHero(rows), { total: "≈ $11,000", ready: "≈ $6,400", deposits: "≈ $1,000", unpriced: ["XRP"] });
-  assert.deepEqual(homeHero([]), { total: "—", ready: "—", deposits: "—", unpriced: [] });
+  assert.deepEqual(homeHero(rows), { total: "≈ $11,000", deposits: "≈ $1,000", unpriced: ["XRP"] });
+  assert.deepEqual(homeHero([]), { total: "—", deposits: "—", unpriced: [] });
   // Money held with no price has unknown dollars, never "≈ $0"; nothing held is zero.
   const unpriced = homeBalanceRows([network([asset({ payable: "0" })])], named, [], [], NOW);
-  assert.deepEqual(homeHero(unpriced), { total: "—", ready: "≈ $0", deposits: "—", unpriced: ["ETH"] });
+  assert.deepEqual(homeHero(unpriced), { total: "—", deposits: "—", unpriced: ["ETH"] });
   assert.equal(usdText("17850.99"), "≈ $17,850", "whole dollars, never rounded up");
+  assert.equal(usdText("0.4"), "< $1");
+});
+
+test("the hero names what it leaves out only behind its mark: no helper line, no Ready row, prices on testnet in the note", () => {
+  assert.equal(unpricedNote([], true), "", "every coin priced: no mark, not even on testnet");
+  assert.equal(unpricedNote(["TRX"], false), "TRX has no price, so its value is left out of the total.");
+  assert.equal(unpricedNote(["USDC", "TRX", "XRP"], true),
+    "USDC, TRX and XRP have no price, so their value is left out of the total. The rest is at mainnet prices.");
+  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
+  assert.match(page, /<Tile [^>]*label="In custody" :figure="hero\.total" :note="heroNote"\s+:rows="\[\{ label: 'In customer addresses', value: hero\.deposits \}\]" \/>/);
+  assert.match(page, /const heroNote = computed\(\(\) => unpricedNote\(hero\.value\.unpriced, testnet\.value\)\);/);
+  assert.doesNotMatch(page, /Ready to pay out|:helper=|Without |At mainnet prices/);
+  const tile = readFileSync(new URL("./Tile.vue", import.meta.url), "utf8");
+  assert.match(tile, /\{\{ figure \}\}<NoteMark v-if="note" :text="note" label="About this total" \/>/);
+  // Keyboard and touch reach it, and the note is the button's description.
+  const mark = readFileSync(new URL("./NoteMark.vue", import.meta.url), "utf8");
+  assert.match(mark, /<button type="button" class="note-mark-button" :aria-label="label" :aria-describedby="id" :popovertarget="id"/);
+  assert.match(mark, /<span :id="id" popover="auto" role="tooltip" class="note-mark-tip">\{\{ text \}\}<\/span>/);
+});
+
+test("usd text keeps whole dollars", () => {
   assert.equal(usdText("0.4"), "< $1");
   assert.equal(usdText("0"), "≈ $0");
   assert.equal(usdText(null), "—");
@@ -217,9 +234,39 @@ test("Latest is newest first, six at most, money in signed + and out −, with t
     ["Sweep", "Ethereum Sepolia", "Confirmed", "good", "", "4 h ago"],
   ]);
   assert.equal(rows[4].word, "Reverted");
+  // No page key: plain rows.
+  assert.ok(rows.every((row) => row.href === ""));
 });
 
-test("the treasury's month leaves out an unprovable network and an unpriced asset, and names both", () => {
+test("the treasury's own movement in is a Top-up and one out is Treasury; each row opens its page only for its key", () => {
+  const item = (id: string, amount: string, at: string): LatestItem => ({
+    id, network_id: NET, chain_name: "Tron", network: "NILE", symbol: "TRX", amount, state: "confirmed", at,
+  });
+  const rows = latestRows([
+    { kind: "treasury", item: item("t1", "100", "2026-09-22T11:59:00Z") },
+    { kind: "treasury", item: item("t2", "-0.05", "2026-09-22T11:58:00Z") },
+    { kind: "sweep", item: { ...item("s1", "0", "2026-09-22T11:57:00Z"), amount: null, state: "completed" } },
+  ], NOW, (kind, entry) => (kind === "sweep" ? "" : `/resource/${kind}/${entry.id}`));
+  assert.deepEqual(rows.map((row) => [row.type, row.amount, row.word, row.href]), [
+    ["Top-up", "+100 TRX", "Confirmed", "/resource/treasury/t1"],
+    ["Treasury", "−0.05 TRX", "Confirmed", "/resource/treasury/t2"],
+    ["Sweep", "", "Confirmed", ""],
+  ]);
+  // Home: a row with a page is one link stretched over it, with a chevron; the box decides whether All takes the treasury.
+  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
+  assert.match(page, /<RouterLink v-if="row\.href" :to="row\.href" class="home-latest-go">/);
+  assert.match(page, /<svg v-if="row\.href" [^>]*class="home-latest-chev">/);
+  assert.match(page, /<label v-if="canBalances && tab === 'all'" class="home-latest-treasury"><input v-model="withTreasury" type="checkbox" \/>Include treasury<\/label>/);
+  assert.match(page, /payment: \["payments:show", /);
+  assert.match(page, /payout: \["withdrawals:show", /);
+  assert.match(page, /sweep: \["blockchains:show", /);
+  assert.match(page, /treasury: \["wallet_transactions:show", /);
+  // Ticked unless this browser remembers it unticked; storage that throws leaves it ticked.
+  assert.match(page, /try \{ return localStorage\.getItem\(TREASURY_KEY\) !== "off"; \} catch \{ return true; \}/);
+  assert.match(page, /canBalances\.value && withTreasury\.value \? read\("\/admin\/api\/overview\/latest\/treasury"\)/);
+});
+
+test("the treasury's month leaves out an unprovable network and an unpriced asset, with no line naming them", () => {
   const rows = homeBalanceRows([network([asset(), asset({ asset_id: "xrp", symbol: "XRP" })]), network([asset({ asset_id: "btc", symbol: "BTC" })], { network_id: "btcnet" })],
     [...named, { blockchain_id: "btcnet", chain_name: "Bitcoin", network: "SIGNET", chain_asset_id: "btc", coin_code: "btc" }], [], [rate()], NOW);
   const series = treasurySeries([
@@ -227,7 +274,10 @@ test("the treasury's month leaves out an unprovable network and an unpriced asse
     { network_id: NET, asset_id: "xrp", provable: true, amounts: ["0", "5"] },
     { network_id: "btcnet", asset_id: "btc", provable: false, amounts: null },
   ], rows);
-  assert.deepEqual(series, { values: [2000, 4000], without: ["XRP", "Bitcoin Signet"] });
+  assert.deepEqual(series, [2000, 4000]);
+  for (const page of ["./Overview.vue", "./NetworkDetail.vue"]) {
+    assert.doesNotMatch(readFileSync(new URL(page, import.meta.url), "utf8"), /Without |chartHelper|flowHelper/, page);
+  }
 });
 
 test("arriving is exact, unknown when unread, and an asset only arriving still gets a row", () => {
@@ -239,9 +289,9 @@ test("arriving is exact, unknown when unread, and an asset only arriving still g
     ],
     [], NOW, [{ id: "usdc", symbol: "USDC.e", coin_id: "coin-usdc", coin_code: "usdc" }],
   );
-  assert.deepEqual(rows.map((row) => [row.symbol, row.arriving, row.onChain, row.ready]), [
-    ["ETH", "0.000000000000000001", "5.5", "3.2"],
-    ["USDC", "2.5", null, null],
+  assert.deepEqual(rows.map((row) => [row.symbol, row.arriving, row.onChain]), [
+    ["ETH", "0.000000000000000001", "5.5"],
+    ["USDC", "2.5", null],
   ]);
   assert.equal(homeBalanceRows([network([asset()])], named, null, [], NOW)[0].arriving, null);
   assert.equal(homeBalanceRows([network([asset()])], named, [], [], NOW)[0].arriving, "0");

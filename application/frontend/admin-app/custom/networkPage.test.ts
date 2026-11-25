@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { HISTORY_UNCERTIFIABLE, historyText, networkStatus } from "./chainStatus.js";
 import { homeBalanceRows, type TreasuryRow } from "./homeBalances.js";
 import {
-  attentionLines, confirmationsText, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText, sweepWaiting,
-  type AttentionInput,
+  assetFigures, attentionLines, confirmationsText, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText,
+  sweepWaiting, type AttentionInput,
 } from "./networkPage.js";
 import type { Rate } from "./rates.js";
 import type { SweepAsset, SweepState } from "./sweeps.js";
@@ -73,23 +74,51 @@ const rate = (coin: string, price: string): Rate => ({
   coin_code: coin, price, status: "fresh", as_of: "2026-11-21T12:00:00Z", expires_at: "2026-11-21T12:10:00Z", usable_for_quote: true,
 });
 
-test("one asset's network counts in its own units; several count in dollars at today's prices, an unpriced one named", () => {
+test("one asset's network counts in its own units; several count in dollars at today's prices, an unpriced one behind the mark", () => {
   const single = networkHero(network([asset()]), [], true);
-  assert.deepEqual(single, { total: "0.00852 BTC", ready: "0.0079 BTC", deposits: "0.00042 BTC", helper: "", single: true });
+  assert.deepEqual(single, { total: "0.00852 BTC", deposits: "0.00042 BTC", helper: "", note: "", single: true });
   // Staked money is not in custody: the tile's one helper line says it.
   assert.equal(networkHero(network([asset({ symbol: "TRX", custody: { ...asset().custody!, staked: "12" } })]), [], false).helper, "12 TRX staked");
-  // Payable is the backend's figure whatever custody reads; unread custody is a dash, never 0.
-  assert.deepEqual(networkHero(network([asset({ custody: null })]), [], true), { total: "—", ready: "0.0079 BTC", deposits: "—", helper: "", single: true });
+  // Unread custody is a dash, never 0.
+  assert.deepEqual(networkHero(network([asset({ custody: null })]), [], true), { total: "—", deposits: "—", helper: "", note: "", single: true });
 
   const eth = asset({ asset_id: "eth", symbol: "ETH", custody: { ...asset().custody!, amount: "2", deposits: "0.5" }, payable: "1" });
   const usdt = asset({ asset_id: "usdt", symbol: "USDT", custody: { ...asset().custody!, amount: "500", deposits: "20" }, payable: "480" });
   const dai = asset({ asset_id: "dai", symbol: "DAI", custody: { ...asset().custody!, amount: "7", deposits: "0" }, payable: "7" });
   const named: TreasuryRow[] = ["eth", "usdt", "dai"].map((id) => ({ blockchain_id: NET, chain_name: "Ethereum", network: "SEPOLIA", chain_asset_id: id, coin_code: id }));
   const rows = homeBalanceRows([network([eth, usdt, dai])], named, null, [rate("eth", "3000"), rate("usdt", "1")], NOW);
-  assert.deepEqual(networkHero(network([eth, usdt, dai]), rows, true),
-    { total: "≈ $6,500", ready: "≈ $3,480", deposits: "≈ $1,520", helper: "At mainnet prices, without DAI", single: false });
-  assert.equal(networkHero(network([eth, usdt]), rows.filter((row) => row.key !== "dai"), false).helper, "");
-  assert.deepEqual(networkHero(null, [], true), { total: "—", ready: "—", deposits: "—", helper: "", single: false });
+  assert.deepEqual(networkHero(network([eth, usdt, dai]), rows, true), {
+    total: "≈ $6,500", deposits: "≈ $1,520", helper: "", single: false,
+    note: "DAI has no price, so its value is left out of the total. The rest is at mainnet prices.",
+  });
+  assert.equal(networkHero(network([eth, usdt]), rows.filter((row) => row.key !== "dai"), true).note, "");
+  assert.deepEqual(networkHero(null, [], true), { total: "—", deposits: "—", helper: "", note: "", single: false });
+  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
+  assert.match(page, /<p class="s-figure">\{\{ hero\.total \}\}<NoteMark v-if="hero\.note" :text="hero\.note" label="About this total" \/><\/p>/);
+});
+
+test("an asset's row shows what is on chain, the ledger only where it differs, and its notes as one", () => {
+  const notes = [{ text: "TRX top-ups count by themselves.", warn: false }, { text: "TRX payouts are refused.", warn: true }];
+  const same = assetFigures(asset({ symbol: "TRX", custody: { ...asset().custody!, amount: "100" }, ledger: { confirmed: "100.0", held: "0", available: "100" } }), notes);
+  assert.deepEqual(same, { onChain: "100 TRX", ledger: "", note: "TRX top-ups count by themselves. TRX payouts are refused.", warn: true });
+  const apart = assetFigures(asset({ symbol: "TRX", custody: { ...asset().custody!, amount: "100" }, ledger: { confirmed: "84.6", held: "0", available: "84.6" } }), []);
+  assert.deepEqual([apart.onChain, apart.ledger, apart.note, apart.warn], ["100 TRX", "84.6 TRX", "", false]);
+  // Unread custody: a dash, and no difference to claim.
+  assert.deepEqual(assetFigures(asset({ custody: null }), []).ledger, "");
+  // The table has no fee-reduced column; Deposits and Payouts are the asset's switches.
+  const panel = readFileSync(new URL("./AssetsPanel.vue", import.meta.url), "utf8");
+  const heads = [...panel.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
+  assert.deepEqual(heads, ["Asset", "On chain", "Deposits", "Payouts", "Sweep minimum"]);
+  assert.doesNotMatch(panel, /Ready|payable|Available/);
+});
+
+test("Details: Assets first, then one status row, then Sync and Identifiers folded under Technical", () => {
+  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
+  const order = ["<AssetsPanel ", 'class="network-status"', "<SweepPanel ", ">Technical<", ">Sync<", ">Identifiers<"].map((mark) => page.indexOf(mark));
+  assert.ok(order.every((at) => at > 0), JSON.stringify(order));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.match(page, /<div v-if="technical" id="network-technical">/);
+  assert.match(page, /const technical = ref\(false\);/);
 });
 
 const base = (extra: Partial<AttentionInput> = {}): AttentionInput => ({

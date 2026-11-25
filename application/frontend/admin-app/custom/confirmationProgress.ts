@@ -14,6 +14,15 @@ function exactString(value: unknown): string | null {
   return String(value);
 }
 
+/**
+ * In flight and counted by the confirmation worker against a stale scanner. A new row keeps the schema's fail-closed
+ * scanner_stale default until the worker first counts it (it is then confirming, or has a processed position): Pending.
+ */
+export function stalledRow(record: ConfirmationRecord): boolean {
+  const counted = record.state === "confirming" || (record.state === "detected" && exactString(record.processed_position) !== null);
+  return counted && (record.scanner_stale === true || record.scanner_stale === "true");
+}
+
 // Only the persisted snapshot: a stale scanner freezes positions, so progress is never derived from them here.
 export function formatConfirmationProgress(record: ConfirmationRecord): ConfirmationProgress {
   const current = exactString(record.current_confirmation_count) ?? "-";
@@ -24,7 +33,7 @@ export function formatConfirmationProgress(record: ConfirmationRecord): Confirma
     headline: `${current} / ${required}`,
     remaining: remaining === null ? null : `${remaining} remaining`,
     percent: percent === null ? null : `${percent}%`,
-    stale: record.scanner_stale === true || record.scanner_stale === "true",
+    stale: stalledRow(record),
   };
 }
 
@@ -66,8 +75,7 @@ function counted(record: ConfirmationRecord): { current: string; required: strin
 export function confirmationMark(record: ConfirmationRecord): ConfirmationMark {
   const state = typeof record.state === "string" ? record.state : "";
   const known = MARKS[state];
-  const settled = state === "confirmed" || state === "reverted";
-  const stale = !settled && (record.scanner_stale === true || record.scanner_stale === "true");
+  const stale = stalledRow(record);
   const rule = counted(record);
   const required = exactString(record.required_confirmation_count);
 
@@ -77,7 +85,7 @@ export function confirmationMark(record: ConfirmationRecord): ConfirmationMark {
 
   const inFlight = state === "detected" || state === "confirming";
   return {
-    ...(stale && inFlight ? { word: "Stalled", tone: "warn" as const, icon: "warning" as const } : known ?? { word: state || "—", tone: "ok" as const, icon: "clock" as const }),
+    ...(stale ? { word: "Stalled", tone: "warn" as const, icon: "warning" as const } : known ?? { word: state || "—", tone: "ok" as const, icon: "clock" as const }),
     count: state === "confirming" && !stale && rule ? `${rule.current}/${rule.required}` : "",
     progress: inFlight && !stale && rule ? `${rule.current} of ${rule.required}` : "",
     confirmations,

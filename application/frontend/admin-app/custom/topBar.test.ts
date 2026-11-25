@@ -109,6 +109,25 @@ test("AdminForth's account and phone menu buttons take the S names, through the 
   assert.match(header, /onBeforeUnmount\(\(\) => \{[^}]*nameVendorButtons\(undefined\);/);
 });
 
+test("the assistant's composer is one field: the console's textarea and focus rules skip its textarea, its box takes the ring", () => {
+  const css = readFileSync(new URL("./console.css", import.meta.url), "utf8");
+  const composer = "#adminforth-agent-chat-surface .af-agent-composer";
+  const rule = (selector: string) => css.split("\n").filter((line) => line.startsWith(selector));
+  assert.deepEqual(rule("html.dark textarea"), [
+    `html.dark textarea:where(:not(${composer} *)) { font-size: 14px; border-radius: 8px; padding: 10px 12px; }`,
+    `html.dark textarea:focus-visible:where(:not(${composer} *)),`,
+  ]);
+  assert.ok(css.includes(`html.dark :focus-visible:not(:where(.afcl-code-input-field, ${composer} textarea)) { outline: 2px solid #7FB3FF;`));
+  assert.ok(css.includes(`html.dark ${composer}:focus-within { outline: 2px solid #7FB3FF; outline-offset: 0; border-color: #7FB3FF; }`));
+  assert.ok(css.includes(`html.dark ${composer}:focus-within { box-shadow: none; }`));
+  // The plugin's markup those rules name; an upgrade that renames it fails here instead of in the assistant.
+  const plugin = (file: string) => readFileSync(new URL(`../node_modules/@adminforth/agent/dist/custom/${file}`, import.meta.url), "utf8");
+  assert.ok(plugin("ChatSurface.vue").includes('id="adminforth-agent-chat-surface"'));
+  const footer = plugin("ChatFooter.vue");
+  assert.match(footer, /class="af-agent-composer [^"]*focus-within:/);
+  assert.match(footer, /<textarea[\s\S]*?border-none[\s\S]*?focus:outline-none/);
+});
+
 test("on a phone the assistant's opener keeps its 44 px target, and a long title gives way", () => {
   const css = readFileSync(new URL("./console.css", import.meta.url), "utf8");
   assert.match(css, /html\.dark #af-header-nav button\.afcl-button\[aria-expanded\]:has\(> svg\) \{ width: 44px; flex: none;/);

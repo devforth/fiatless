@@ -1,5 +1,5 @@
 <template>
-  <LiveUpdates :topics="['cases', 'payouts', 'balances']" @change="badgesChanged" />
+  <LiveUpdates :topics="BADGE_TOPICS" @change="badgesChanged" />
   <DepositToasts v-if="mayReadBalances" />
   <a class="console-skip-link" href="#console-content" @click.prevent="focusContent">Skip to page content</a>
   <div class="console-top-title">
@@ -20,6 +20,7 @@ import { useCoreStore } from '@/stores/core';
 import adminforth from '@/adminforth';
 import { i18nInstance } from '@/i18n';
 import LiveUpdates from './LiveUpdates.vue';
+import { BADGE_TOPICS } from './liveTopics';
 import DepositToasts from './DepositToasts.vue';
 import { can } from './can';
 import { CONSOLE_BASE_URL } from './consoleUrl';
@@ -77,7 +78,7 @@ function watchMenu() {
 }
 watch(() => route.path, () => nextTick(markCurrent));
 
-// Badges move with cases, payouts and balances, at most once per 30 s.
+// Badges move with what they count (BADGE_TOPICS), at most once per 30 s; a person's own case decision refreshes at once.
 let lastRefresh = 0;
 let pending: ReturnType<typeof setTimeout> | null = null;
 function badgesChanged() {

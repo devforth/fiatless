@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 166 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 167 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 167.
+# NEXT repair starts at version 168.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -227,6 +227,8 @@ a456e0b9abf9431ca0d234606b52aa71bfc29fc305ad2d3a6ce62d34907098ac  163_the_consol
 14d3a328ef057fa254498fbbc6702cb0e0944b2870bc61a5636dcc8d087c86b0  165_the_refusals_go_branches_on_carry_a_stable_name.up.sql
 474d3913a8b77c0fd9c2d8a7654fde56b4114335f909af37de2dcb4dd921d040  166_an_operator_decides_which_private_addresses_webhooks_reach.down.sql
 adc3bade553e4f0d0e6259438ba9bce35f9625b71953a8e11ef679adf9fb96ee  166_an_operator_decides_which_private_addresses_webhooks_reach.up.sql
+2d29d50e3d67eac9cd5bc087e6e64d71d7fc10ce43ddd683be307d2b5b3cb608  167_console_case_live_topics.down.sql
+24f8abed8181dbf02c2d236eac701bf53bb2a6341bb83320bbd5ddb33fa9b723  167_console_case_live_topics.up.sql
 b78f9387c5757e0cae6416a91bc197ad073dc9456c10f3ed73e952d3c4b45efd  16_assets_drop_the_unread_yahoo_ticker.down.sql
 45da36496d76004fe61a7ad9838b92c05367d7fd12aad1964cd740813b0f3932  16_assets_drop_the_unread_yahoo_ticker.up.sql
 a4fe9bb9e9ad0e6d7b22db042ded1d4004c93c5c14b9b5ad8f1bb45d5c34b1ba  17_main_wallets_record_their_history_sync.down.sql

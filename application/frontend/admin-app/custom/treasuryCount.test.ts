@@ -264,7 +264,7 @@ test("a refused asset says beside its 0 why, since when, what waits and what lif
   assert.equal(refusalLine(asset(), date), null, "a backend from before the field");
 });
 
-test("Home and the network page show the refusal beside Ready to pay out, readable in either theme", () => {
+test("Home and the network page show the refusal, readable in either theme", () => {
   // Home: the refusal is a warning line in its network's strip, beside what it holds (its card is the S surface).
   const homeRow = () => homeBalanceRows([{ network_id: NETWORK, name: "Bitcoin", namespace: "bip122", assets: [asset()] }], [], null, [], Date.parse(SINCE))[0];
   const home = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
@@ -274,19 +274,18 @@ test("Home and the network page show the refusal beside Ready to pay out, readab
   assert.match(home, /<p v-for="note in card\.notes" :key="note\.text" class="s-note m-0" :class="NOTE_TONES\[note\.tone\]"/);
   assert.match(home, /const NOTE_TONES: Record<string, string> = \{ positive: "s-good", warning: "s-warn", negative: "s-bad", neutral: "s-muted" \};/);
   assert.match(readFileSync(new URL("./console.css", import.meta.url), "utf8"), /html\.dark \.s-warn \{ color: #F2B45C; \}/);
-  // The network page: the attention list names it (networkPage.test.ts) and Details says it in full, in the warning colour
-  // on the card, beside the asset's Ready.
+  // The network page: the attention list names it (networkPage.test.ts) and the asset's mark in Details says it in full.
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
   assert.match(page, /const refusal = refusalLine\(asset, formatConsoleDateTime\);/);
   assert.match(page, /\.\.\.\(refusal \? \[\{ text: refusal, warn: true \}\] : \[\]\)/);
-  assert.match(page, /ready: holding\(asset\.payable, asset\.symbol\),/);
+  assert.doesNotMatch(page, /asset\.payable/);
   const panel = readFileSync(new URL("./AssetsPanel.vue", import.meta.url), "utf8");
-  assert.match(panel, /<p v-for="note in treasury\?\.\[asset\.id\]\?\.notes \?\? \[\]" :key="note\.text" class="m-0" :class="note\.warn \? 's-warn' : 's-muted'">\{\{ note\.text \}\}<\/p>/);
+  assert.match(panel, /<NoteMark v-if="treasury\?\.\[asset\.id\]\?\.note" :text="treasury\[asset\.id\]\.note" :label="`About \$\{asset\.symbol\}`" \/>/);
   assert.equal(CONSOLE_COLORS.consoleWarning, "#F2B45C");
   assert.ok(contrastRatio(CONSOLE_COLORS.consoleWarning, CONSOLE_COLORS.consoleSurface) >= 4.5);
 });
 
-test("the network page offers the Count and the start only through countOffer, and shows payable as read", () => {
+test("the network page offers the Count and the start only through countOffer, and shows no payable", () => {
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
   const lines = readFileSync(new URL("./networkPage.ts", import.meta.url), "utf8");
   // The only Count on the page is an attention line's button, whose offer countOffer decides (networkPage.test.ts).
@@ -295,8 +294,9 @@ test("the network page offers the Count and the start only through countOffer, a
   assert.match(page, /<button v-else-if="line\.count\?\.offer" type="button" class="s-btn" @click="counter\?\.open\(line\.count\.asset\)">\{\{ line\.count\.offer === 'start' \? 'Start counting…' : 'Count…' \}\}<\/button>/);
   assert.equal(page.match(/<TreasuryCount /g)?.length, 1);
   assert.match(page, /<TreasuryCount ref="counter" :network-id="id" @counted=/);
-  // Payable as the backend read it: the hero's Ready for one asset, each asset's in Details.
-  assert.match(lines, /ready: holding\(asset\.payable, asset\.symbol\),/);
+  // No fee-reduced figure outside a payout (FEES-ONLY-AT-TRANSFER): neither the hero nor Details reads payable.
+  assert.doesNotMatch(lines, /payable/);
+  assert.doesNotMatch(page, /Ready to pay out|Available for payouts/);
   assert.match(lines, /helper: stakedText\(asset\)\?\.text \?\? "",/);
   assert.match(page, /\.\.\.\(stakedText\(asset\) \? \[\{ text: stakedText\(asset\)!\.text, warn: false \}\] : \[\]\)/);
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");

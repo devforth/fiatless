@@ -81,16 +81,17 @@ test('a transaction page shows the fee the two sides leave only to a viewer of b
 });
 
 test('the panel is absent where evidence can never exist, and waits for the answer only on Bitcoin', () => {
-  assert.equal(showsFlowPanel({ supported: true, retryable: false }, false, true), false, 'mainnet answers once and for all');
+  assert.equal(showsFlowPanel({ supported: true, retryable: false }, false, true), false, 'a final answer stays final');
   assert.equal(showsFlowPanel({ supported: false, retryable: false }, false, true), false);
   assert.equal(showsFlowPanel({ supported: true }, false, false), true, 'a node that answered unavailable can be retried');
   assert.equal(showsFlowPanel({ supported: true, retryable: true }, false, false), true);
   assert.equal(showsFlowPanel(null, true, true), true);
   assert.equal(showsFlowPanel(null, true, false), false, 'another chain shows nothing while it loads');
   assert.equal(showsFlowPanel(null, false, true), false);
-  // Mainnet's console serves no inputs and outputs, so a transaction page opens its Evidence by default only off mainnet.
-  assert.match(readFileSync(new URL('./TransactionDetail.vue', import.meta.url), 'utf8'),
-    /const evidence = computed\(\(\) => opened\.value \?\? \(bitcoin\.value && resolveDeploymentMode\(runtimeModeMeta\(core\.config\)\) !== "mainnet"\)\);/);
+  // A Bitcoin transaction page opens its Evidence by default on mainnet as on testnet: no mode decides it.
+  const page = readFileSync(new URL('./TransactionDetail.vue', import.meta.url), 'utf8');
+  assert.match(page, /const evidence = computed\(\(\) => opened\.value \?\? bitcoin\.value\);/);
+  assert.doesNotMatch(page, /mainnet/);
 });
 
 const OURS = 'tb1qoursaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaours';

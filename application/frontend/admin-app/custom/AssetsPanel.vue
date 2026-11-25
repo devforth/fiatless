@@ -6,51 +6,72 @@
     <p v-if="error" role="alert" class="s-bad m-0 px-3 pb-2">{{ error }}</p>
     <p v-if="notice" role="status" class="s-good m-0 px-3 pb-2">{{ notice }}</p>
     <p v-if="!loading && !error && !assets.length" class="s-muted m-0 px-3 pb-2">No assets</p>
-    <ul v-if="assets.length" role="list" class="m-0 list-none p-0">
-      <li v-for="asset in assets" :key="asset.id" class="border-t border-consoleLine px-3 py-2">
-        <div class="flex min-h-[44px] flex-wrap items-center gap-x-6 gap-y-1">
-          <span class="flex min-w-0 items-center gap-2">
-            <img v-if="logoOf(asset)" :src="logoOf(asset)" alt="" class="h-5 w-5 shrink-0 object-contain" />
-            <span class="font-semibold">{{ asset.symbol }}</span>
-            <span class="s-muted">{{ asset.name }}</span>
-            <StatusMark v-if="asset.state !== 'active'" tone="warn" :word="stateLabel(asset.state)" />
-          </span>
-          <span v-if="treasury?.[asset.id]"><span class="s-muted">On chain </span><span class="s-num font-semibold">{{ treasury[asset.id].onChain }}</span></span>
-          <span v-if="treasury?.[asset.id]"><span class="s-muted">Ready </span><span class="s-num font-semibold">{{ treasury[asset.id].ready }}</span></span>
-          <span class="s-muted">{{ capabilities(asset) }}</span>
-          <span><span class="s-muted">Minimum </span><span class="s-num font-semibold">{{ policyText(asset) }}</span></span>
-          <span class="ml-auto flex flex-wrap gap-2">
-            <button v-if="maySweep && asset.state === 'active'" type="button" class="s-btn" :aria-expanded="editing === asset.id ? 'true' : 'false'" @click="openPolicy(asset)">Set<span class="sr-only"> {{ asset.symbol }} minimum</span></button>
-            <button v-if="mayConfigure && canEnable(asset.state)" type="button" class="s-btn" :disabled="busy" @click="openEnable(asset)">Enable<span class="sr-only"> {{ asset.symbol }}</span></button>
-          </span>
-        </div>
-        <p v-for="note in treasury?.[asset.id]?.notes ?? []" :key="note.text" class="m-0" :class="note.warn ? 's-warn' : 's-muted'">{{ note.text }}</p>
+    <div v-if="assets.length" class="assets-scroll" role="region" aria-labelledby="assets-heading" tabindex="0">
+      <table class="assets-table">
+        <thead>
+          <tr>
+            <th scope="col">Asset</th>
+            <th scope="col" class="assets-num">On chain</th>
+            <th scope="col">Deposits</th>
+            <th scope="col">Payouts</th>
+            <th scope="col" class="assets-num">Sweep minimum</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="asset in assets" :key="asset.id">
+            <tr>
+              <th scope="row">
+                <span class="assets-name">
+                  <img v-if="logoOf(asset)" :src="logoOf(asset)" alt="" class="h-5 w-5 shrink-0 object-contain" />
+                  <span class="font-semibold">{{ asset.symbol }}</span>
+                  <span class="s-muted assets-long">{{ asset.name }}</span>
+                  <StatusMark v-if="asset.state !== 'active'" tone="warn" :word="stateLabel(asset.state)" />
+                  <NoteMark v-if="treasury?.[asset.id]?.note" :text="treasury[asset.id].note" :label="`About ${asset.symbol}`" />
+                </span>
+              </th>
+              <td class="assets-num" data-label="On chain">
+                <span class="assets-figure">{{ treasury?.[asset.id]?.onChain ?? '—' }}<span v-if="treasury?.[asset.id]?.ledger" class="assets-ledger">Ledger {{ treasury[asset.id].ledger }}</span></span>
+              </td>
+              <td data-label="Deposits">{{ asset.deposit ? 'On' : 'Off' }}</td>
+              <td data-label="Payouts">{{ asset.withdraw ? 'On' : 'Off' }}</td>
+              <td class="assets-num" data-label="Sweep minimum">{{ policyText(asset) }}</td>
+              <td class="assets-act">
+                <button v-if="maySweep && asset.state === 'active'" type="button" class="s-btn" :aria-expanded="editing === asset.id ? 'true' : 'false'" @click="openPolicy(asset)">Set<span class="sr-only"> {{ asset.symbol }} minimum</span></button>
+                <button v-if="mayConfigure && canEnable(asset.state)" type="button" class="s-btn" :disabled="busy" @click="openEnable(asset)">Enable<span class="sr-only"> {{ asset.symbol }}</span></button>
+              </td>
+            </tr>
+            <tr v-if="editing === asset.id || enabling === asset.id" class="assets-form-row">
+              <td colspan="6">
+                <form v-if="editing === asset.id" class="flex flex-wrap items-end gap-3" @submit.prevent="savePolicy(asset)">
+                  <label class="w-36"><span class="s-muted mb-1 block">Minimum, {{ asset.symbol }}</span><input v-model="policy.minimum" class="s-field" type="text" inputmode="decimal" autocomplete="off" /></label>
+                  <label class="w-28"><span class="s-muted mb-1 block">Keep</span><input v-model="policy.retain" class="s-field" type="text" inputmode="decimal" autocomplete="off" /></label>
+                  <label class="min-w-[14rem] flex-1"><span class="s-muted mb-1 block">Reason</span><input v-model="policy.reason" class="s-field" type="text" maxlength="200" autocomplete="off" /></label>
+                  <span class="flex flex-wrap gap-2">
+                    <button type="button" class="s-btn" :disabled="busy" @click="editing = null">Cancel</button>
+                    <button v-if="policyOf(asset)" type="button" class="s-btn" :disabled="busy || !policy.reason.trim()" @click="removePolicy(asset)">Remove</button>
+                    <button type="submit" class="s-btn s-btn-primary" :disabled="busy || !policy.reason.trim() || !policy.minimum.trim()">Save</button>
+                  </span>
+                </form>
 
-        <form v-if="editing === asset.id" class="mt-2 flex flex-wrap items-end gap-3" @submit.prevent="savePolicy(asset)">
-          <label class="w-36"><span class="s-muted mb-1 block">Minimum, {{ asset.symbol }}</span><input v-model="policy.minimum" class="s-field" type="text" inputmode="decimal" autocomplete="off" /></label>
-          <label class="w-28"><span class="s-muted mb-1 block">Keep</span><input v-model="policy.retain" class="s-field" type="text" inputmode="decimal" autocomplete="off" /></label>
-          <label class="min-w-[14rem] flex-1"><span class="s-muted mb-1 block">Reason</span><input v-model="policy.reason" class="s-field" type="text" maxlength="200" autocomplete="off" /></label>
-          <span class="flex flex-wrap gap-2">
-            <button type="button" class="s-btn" :disabled="busy" @click="editing = null">Cancel</button>
-            <button v-if="policyOf(asset)" type="button" class="s-btn" :disabled="busy || !policy.reason.trim()" @click="removePolicy(asset)">Remove</button>
-            <button type="submit" class="s-btn s-btn-primary" :disabled="busy || !policy.reason.trim() || !policy.minimum.trim()">Save</button>
-          </span>
-        </form>
-
-        <form v-if="enabling === asset.id" class="mt-2 flex flex-wrap items-end gap-3" @submit.prevent="submitEnable(asset)">
-          <span class="flex min-h-[44px] items-center gap-4">
-            <label class="flex items-center gap-2"><input v-model="enable.deposit" type="checkbox" class="h-4 w-4" />Deposits</label>
-            <label class="flex items-center gap-2"><input v-model="enable.withdraw" type="checkbox" class="h-4 w-4" />Payouts</label>
-          </span>
-          <label class="min-w-[12rem] flex-1"><span class="s-muted mb-1 block">Verified by</span><input v-model="enable.verified_by" class="s-field" type="text" autocomplete="off" /></label>
-          <label class="min-w-[12rem] flex-1"><span class="s-muted mb-1 block">Reason</span><input v-model="enable.reason" class="s-field" type="text" maxlength="200" autocomplete="off" /></label>
-          <span class="flex flex-wrap gap-2">
-            <button type="button" class="s-btn" :disabled="busy" @click="enabling = null">Cancel</button>
-            <button type="submit" class="s-btn s-btn-primary" :disabled="busy">Enable {{ asset.symbol }}</button>
-          </span>
-        </form>
-      </li>
-    </ul>
+                <form v-if="enabling === asset.id" class="flex flex-wrap items-end gap-3" @submit.prevent="submitEnable(asset)">
+                  <span class="flex min-h-[44px] items-center gap-4">
+                    <label class="flex items-center gap-2"><input v-model="enable.deposit" type="checkbox" class="h-4 w-4" />Deposits</label>
+                    <label class="flex items-center gap-2"><input v-model="enable.withdraw" type="checkbox" class="h-4 w-4" />Payouts</label>
+                  </span>
+                  <label class="min-w-[12rem] flex-1"><span class="s-muted mb-1 block">Verified by</span><input v-model="enable.verified_by" class="s-field" type="text" autocomplete="off" /></label>
+                  <label class="min-w-[12rem] flex-1"><span class="s-muted mb-1 block">Reason</span><input v-model="enable.reason" class="s-field" type="text" maxlength="200" autocomplete="off" /></label>
+                  <span class="flex flex-wrap gap-2">
+                    <button type="button" class="s-btn" :disabled="busy" @click="enabling = null">Cancel</button>
+                    <button type="submit" class="s-btn s-btn-primary" :disabled="busy">Enable {{ asset.symbol }}</button>
+                  </span>
+                </form>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
   </section>
 </template>
 
@@ -58,6 +79,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
 import LiveUpdates from "./LiveUpdates.vue";
+import NoteMark from "./NoteMark.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
@@ -67,11 +89,10 @@ import { errorMessageOf } from "./withdrawalForm";
 import type { CatalogAsset as NetworkAsset } from "./catalogData";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
 import { runtimeModeMeta } from "./deploymentMode";
-
-type TreasuryRow = { onChain: string; ready: string; notes: { text: string; warn: boolean }[] };
+import type { AssetFigures } from "./networkPage";
 
 // `sweep` is the parent's read of /sweeps/assets, `treasury` its custody figures by asset; on "changed" it reads again.
-const props = defineProps<{ networkId: string; adminUser?: unknown; sweep: { assets: SweepAsset[] } | null; treasury?: Record<string, TreasuryRow> }>();
+const props = defineProps<{ networkId: string; adminUser?: unknown; sweep: { assets: SweepAsset[] } | null; treasury?: Record<string, AssetFigures> }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
 const core = useCoreStore();
 // Mainnet has no enable route, so there a note replaces the Enable button.
@@ -93,8 +114,6 @@ const enable = ref({ deposit: true, withdraw: false, verified_by: "", reason: ""
 
 const logoOf = (asset: NetworkAsset) => can(props.adminUser, "custom:reference.read") ? chainLogoSrc(asset.logo_url) : "";
 const stateLabel = (state: string) => state.charAt(0).toUpperCase() + state.slice(1).replaceAll("_", " ");
-const capabilities = (asset: NetworkAsset) =>
-  [asset.deposit ? "Deposits" : "", asset.withdraw ? "Payouts" : ""].filter(Boolean).join(" · ") || "Not enabled";
 const policyOf = (asset: NetworkAsset) => props.sweep?.assets.find((row) => row.id === asset.id && row.minimum_sweep_amount !== null);
 const policyText = (asset: NetworkAsset) => {
   const found = policyOf(asset);
@@ -170,3 +189,30 @@ const submitEnable = (asset: NetworkAsset) =>
 
 onMounted(() => reload());
 </script>
+
+<style scoped>
+/* A real table, one row per asset; in a narrow column each row stacks, its labels drawn before its cells. */
+.assets-scroll { overflow-x: auto; container-type: inline-size; }
+.assets-table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; color: #E9EEF4; }
+.assets-table th, .assets-table td { padding: 8px 12px; border-top: 1px solid #212B35; text-align: left; vertical-align: middle; white-space: nowrap; }
+.assets-table thead th { padding-top: 4px; padding-bottom: 4px; border-top: 0; color: #9AA7B4; font-weight: 400; }
+.assets-table tbody th { font-weight: 400; }
+.assets-name { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; }
+.assets-table .assets-num { text-align: right; font-variant-numeric: tabular-nums; }
+.assets-table td.assets-num { font-weight: 600; }
+.assets-figure { display: inline-flex; flex-direction: column; align-items: flex-end; }
+.assets-ledger { color: #9AA7B4; font-weight: 400; }
+.assets-act { width: 1%; text-align: right; }
+.assets-act .s-btn + .s-btn { margin-left: 8px; }
+.assets-form-row td { padding: 12px; border-top: 0; white-space: normal; }
+@container (width < 600px) {
+  .assets-table, .assets-table tbody, .assets-table tr, .assets-table th, .assets-table td { display: block; }
+  .assets-table thead { display: none; }
+  .assets-table tbody tr:not(.assets-form-row) { padding: 8px 0; border-top: 1px solid #212B35; }
+  .assets-table th, .assets-table td { border-top: 0; padding: 2px 12px; }
+  .assets-table td[data-label] { display: flex; justify-content: space-between; gap: 16px; }
+  .assets-table td[data-label]::before { content: attr(data-label); color: #9AA7B4; font-weight: 400; }
+  .assets-long { display: none; }
+  .assets-act { width: auto; text-align: left; }
+}
+</style>
