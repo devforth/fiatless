@@ -25,12 +25,6 @@ const unwatchedSentence = "scanned before but not run here, so their deposits ar
 
 // A network the database holds a scanner checkpoint for, that this process neither runs nor left out, is named.
 func TestReadinessNamesANetworkTheDatabaseScannedThatNothingHereWatches(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	t.Run("a process that composed no chain over scanned networks is degraded and pages", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
 		first, second := seedScannedNetwork(t, ownerDB, "Restored one"), seedScannedNetwork(t, ownerDB, "Restored two")

@@ -28,6 +28,7 @@ type sweepLaneRow struct {
 }
 
 func TestEVMSweepReserveLatestNativePlanHoldsExactFeeAndReplaysWithoutRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "2")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
 	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
@@ -94,6 +95,7 @@ func TestEVMSweepReserveLatestNativePlanHoldsExactFeeAndReplaysWithoutRPC(t *tes
 }
 
 func TestEVMSweepReserveLatestERC20PlanOwnsExactSourceAndTopUpLanes(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name              string
 		confirmedNative   string
@@ -175,6 +177,7 @@ func TestEVMSweepReserveLatestERC20PlanOwnsExactSourceAndTopUpLanes(t *testing.T
 }
 
 func TestEVMSweepReserveLatestERC20PlanRejectsWithdrawalOwnedTopUpLane(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "0.00000000000004")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
 	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
@@ -264,6 +267,7 @@ func TestEVMSweepReserveLatestERC20PlanRejectsWithdrawalOwnedTopUpLane(t *testin
 }
 
 func TestEVMSweepReservationAdmissionFailsClosedWithoutMutation(t *testing.T) {
+	t.Parallel()
 	t.Run("insufficient shared project balance", func(t *testing.T) {
 		fixture := newNativeObservationFixture(t, "2")
 		createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
@@ -510,6 +514,7 @@ func TestEVMSweepReservationRechecksFreshnessAfterBlockingLocks(t *testing.T) {
 }
 
 func TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "2")
 	fundSweepNativeAccount(t, fixture)
 	observation := observeNativePlanningBalance(
@@ -563,6 +568,7 @@ func TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex(t *t
 }
 
 func TestEVMSweepReservationReplayLocksSessionRelationBeforeItem(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "2")
 	fundSweepNativeAccount(t, fixture)
 	observation := observeNativePlanningBalance(

@@ -160,6 +160,7 @@ func endedReorgedTopUp(t *testing.T) (twoLegSigningFixture, topUpLeg, models.Dep
 // R1 (specula reorg-freeze-sweep C1). The lane sends a reorged top-up's bytes while its nonce is free; once another
 // treasury transaction took it, it ends the plan and the treasury serves payouts again.
 func TestAReorgedTopUpWhoseNonceWasTakenEndsItsPlan(t *testing.T) {
+	t.Parallel()
 	fixture, _, _ := endedReorgedTopUp(t)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if claimed, err := claimTreasuryPayout(t, runtime, fixture.asset); err != nil || claimed == nil {
@@ -170,6 +171,7 @@ func TestAReorgedTopUpWhoseNonceWasTakenEndsItsPlan(t *testing.T) {
 
 // U2. Once the plan ended, the next two-leg plan on the network reserves the treasury for its own top-up.
 func TestAnEndedReorgedTopUpFreesTheTreasuryForTheNextTwoLegPlan(t *testing.T) {
+	t.Parallel()
 	fixture, _, later := endedReorgedTopUp(t)
 	reserveLaterTwoLegPlan(t, fixture, later)
 }
@@ -226,6 +228,7 @@ func reserveLaterTwoLegPlan(t *testing.T, fixture twoLegSigningFixture, wallet m
 
 // While its nonce is free the bytes can land, so the door would strand the plan: it refuses, and the lane owns it.
 func TestTheDoorRefusesAReorgedTopUpWhosePlanIsOpen(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	topUp := reorgTopUp(t, fixture)
@@ -481,6 +484,7 @@ func TestAParkedTopUpBackOnChainKeepsItsSentTokenLegsPlan(t *testing.T) {
 // The item trigger's side: a reorged top-up's item skips only on a proof that another transaction took its nonce
 // while its own bytes are off chain.
 func TestAReorgedTopUpsItemSkipsOnlyOnAProofItsNonceWasTaken(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	topUp := reorgTopUp(t, fixture)

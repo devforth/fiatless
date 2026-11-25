@@ -13,12 +13,15 @@ import (
 
 // A prepare must re-prove plan freshness before signing, as BroadcastInitial does before sending.
 
-// quoteExpiringPolicies sets the shortest quote window the policy accepts, so a test can outwait it.
+// Short enough to outwait, long enough for the steps before it on a loaded host.
+const expiringQuoteMaxAge = 3 * MinimumProviderQuoteMaxAge
+
+// quoteExpiringPolicies sets a short quote window, so a test can outwait it.
 func quoteExpiringPolicies(t *testing.T, set PolicySet) PolicySet {
 	t.Helper()
 	entries := make([]AssetPolicy, 0, len(set.entries))
 	for _, entry := range set.entries {
-		entry.ProviderQuoteMaxAge = MinimumProviderQuoteMaxAge
+		entry.ProviderQuoteMaxAge = expiringQuoteMaxAge
 		entries = append(entries, entry)
 	}
 	rebuilt, err := NewPolicySet(entries)
@@ -28,7 +31,7 @@ func quoteExpiringPolicies(t *testing.T, set PolicySet) PolicySet {
 	return rebuilt
 }
 
-func outwaitTheQuote() { time.Sleep(MinimumProviderQuoteMaxAge + 500*time.Millisecond) }
+func outwaitTheQuote() { time.Sleep(expiringQuoteMaxAge + 500*time.Millisecond) }
 
 func TestAnXRPLPlanIsNotSignedAfterItsQuoteExpired(t *testing.T) {
 	f := newXRPLSweepFixtureWithPolicies(t, quoteExpiringPolicies(t, xrplSweepPolicies(t)))

@@ -15,6 +15,7 @@ import (
 )
 
 func TestEVMSweepERC20PlanningRejectsExpiredObservationWithoutRPC(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		arrange func(*testing.T, erc20ObservationFixture) models.EVMSweepERC20BalanceObservation
@@ -100,6 +101,7 @@ func TestEVMSweepERC20PlanningRejectsExpiredRetainedQuoteWithoutRPC(t *testing.T
 }
 
 func TestEVMSweepERC20PlanningPersistsSecondGeneration(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	firstObservation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
@@ -170,6 +172,7 @@ func TestEVMSweepERC20PlanningPersistsSecondGeneration(t *testing.T) {
 }
 
 func TestEVMSweepERC20SkipHasNoFeeQuote(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "1", "1")
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(1_000_000), big.NewInt(1_000_000_000_000_000_000),

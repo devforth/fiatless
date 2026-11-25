@@ -76,6 +76,7 @@ func (f adoptionFixture) payoutFees(t *testing.T, withdrawalID uuid.UUID) (held,
 
 // A USDT transfer to a first-time holder: 13.65 TRX of energy under the fee limit, and 0.345 TRX of bandwidth.
 func TestATRC20PayoutChargedWithinItsFeeLimitAndBandwidthSettles(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	withdrawalID, txHash := f.sendTRC20WithShippedDefaults(t)
 	const chargedSun = 13_650_000 + 345_000
@@ -106,6 +107,7 @@ func (f adoptionFixture) seedTreasuryWallet(t *testing.T) uuid.UUID {
 
 // A bandwidth price rise can charge past the hold: settled at the chain's fee beside an incident, as runtime.
 func TestATronPayoutChargedPastItsHoldSettlesAndNamesTheOverrun(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		pastSun int64
@@ -146,6 +148,7 @@ func TestATronPayoutChargedPastItsHoldSettlesAndNamesTheOverrun(t *testing.T) {
 
 // OUT_OF_ENERGY burns the whole fee limit and delivers nothing: the worst case, with the largest bandwidth.
 func TestATRC20PayoutThatRanOutOfEnergyFailsAndPostsItsWholeFee(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	withdrawalID, txHash := f.sendTRC20WithShippedDefaults(t)
 	burnedSun := shippedTaskConfig(t).FeeLimitSun + trc20BandwidthCeilingSun

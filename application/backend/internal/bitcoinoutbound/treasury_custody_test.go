@@ -72,6 +72,7 @@ func (f *outboundFixture) custodyReason(t *testing.T) string {
 
 // A landed consolidation posts once its lane links it, also when its run gave up; until then a Count waits.
 func TestALandedConsolidationBlocksTheCountAndNamesItself(t *testing.T) {
+	t.Parallel()
 	t.Run("unlinked, then linked and unposted", func(t *testing.T) {
 		fixture := newOutboundFixture(t)
 		worker := fixture.landedConsolidation(t)

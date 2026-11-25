@@ -12,6 +12,7 @@ import (
 // A settled sweep leg reorganised out and re-included elsewhere at another fee re-settles through the writer,
 // and the ledger charges the fee the new block charged.
 func TestAnEVMSweepLegReincludedAtAnotherFeeResettles(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	writeSweepCanonicalTransfer(t, fixture, prepared.TxHash, sweepReorgPrincipalAtomic, sweepReorgFeeAtomic)
 	if _, err := settleSweepOnce(t, fixture); err != nil {
@@ -90,6 +91,7 @@ func readReincludedFeeRecord(t *testing.T, sweep reorgedSweep) reincludedFeeReco
 // A leg re-included elsewhere is charged that block's fee (an OP-stack L1 fee moves): its case records the fee beside
 // the original settlement, and a fee past the leg's hold of 0.000021 is named by an incident, never refused.
 func TestASweepLegReincludedAtAnotherFeeRecordsItBesideItsSettlement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                       string
 		first, again               string

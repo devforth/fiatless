@@ -12,6 +12,7 @@ import (
 
 // normalizeExecutionError must not fold the "nothing to release" sentinels into ErrExecutionConflict.
 func TestAnIdleExitTickIsNotAnError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tron := newTronSweepFixture(t)
 	for _, exit := range []func(context.Context) error{

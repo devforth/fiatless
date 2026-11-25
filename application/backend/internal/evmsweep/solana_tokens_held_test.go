@@ -75,6 +75,7 @@ func heldNode(t *testing.T, handler http.HandlerFunc) *SolanaSweepNode {
 
 // The custody readers' definition: every account the node lists for the owner and mint, its associated one included.
 func TestTheSolanaSweepReadsWhatEveryTokenAccountOfTheWalletHolds(t *testing.T) {
+	t.Parallel()
 	owner, mint := solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey()
 	node := heldNode(t, tokenAccountsAnswer(owner, mint, 3, 25_000_000, false))
 	held, err := node.SPLBalanceHeld(context.Background(), owner.String(), mint.String())

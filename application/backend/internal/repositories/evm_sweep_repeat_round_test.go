@@ -94,6 +94,7 @@ func adoptSweepAllowlistRevision(
 }
 
 func TestEVMSweepSettledItemFreesItsAddressForTheNextRound(t *testing.T) {
+	t.Parallel()
 	fixture, first, secondBlock := settleFirstSweepRound(t)
 	networks := []uuid.UUID{fixture.asset.BlockchainID}
 	source := strings.ToLower(*fixture.wallet.Address)
@@ -302,6 +303,7 @@ func newSecondRoundNativePlan(
 }
 
 func TestEVMSweepSettledItemIsTerminalAndNeedsItsConsumedHold(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 
 	requireSweepDatabaseRefusal(t, fixture.db.Exec(`
@@ -320,6 +322,7 @@ func TestEVMSweepSettledItemIsTerminalAndNeedsItsConsumedHold(t *testing.T) {
 
 // Correct, not a gap: if the transfer never returns, the balance is still at the address for a later round.
 func TestEVMSweepSettledItemSurvivesAnOrphanAndAReappearance(t *testing.T) {
+	t.Parallel()
 	fixture := settleSweepForReorg(t)
 	itemID := sweepUUID(t, fixture.db, `
 		SELECT evm_sweep_item_id AS value FROM evm_sweep_leg_executions WHERE id = ?
@@ -370,6 +373,7 @@ func sweepUUID(t *testing.T, db *gorm.DB, query string, args ...any) uuid.UUID {
 }
 
 func TestEVMSweepTwoAssetsAtOneAddressTakeTurns(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	networks := []uuid.UUID{fixture.asset.BlockchainID}
 	source := strings.ToLower(*fixture.wallet.Address)

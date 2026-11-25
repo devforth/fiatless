@@ -10,6 +10,7 @@ import (
 )
 
 func TestSweepReconciliationObservationIsImmutableAndRedacted(t *testing.T) {
+	t.Parallel()
 	const (
 		provider = "rpc-1"
 		txHash   = "0x1111111111111111111111111111111111111111111111111111111111111111"
@@ -52,6 +53,7 @@ func TestSweepReconciliationObservationIsImmutableAndRedacted(t *testing.T) {
 }
 
 func TestSweepReconciliationObservationRequiresExplicitResult(t *testing.T) {
+	t.Parallel()
 	if _, err := NewFoundSweepReconciliationObservation(
 		"rpc-1",
 		"0x1111111111111111111111111111111111111111111111111111111111111111",
@@ -74,6 +76,7 @@ func TestSweepReconciliationObservationRequiresExplicitResult(t *testing.T) {
 }
 
 func TestClassifySweepReconciliationObservationNeverAuthorizesWrongEvidence(t *testing.T) {
+	t.Parallel()
 	const (
 		provider = "rpc-1"
 		txHash   = "0x1111111111111111111111111111111111111111111111111111111111111111"

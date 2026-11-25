@@ -19,6 +19,7 @@ func (stubLaneWorker) AdoptLanded(context.Context) error        { return nil }
 func (stubLaneWorker) ReleaseUnpreparableSweeps(context.Context) error { return nil }
 
 func TestCollapsedSweepTasksKeepEveryRegisteredName(t *testing.T) {
+	t.Parallel()
 	// Task names are the scheduler's identity: renaming one silently retires a lane.
 	want := map[string][]string{
 		// Every family needs the expiry loop: it releases the fee hold of a leg rejected before send.

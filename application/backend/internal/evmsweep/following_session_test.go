@@ -71,6 +71,7 @@ func TestAWalletWithNewsJoinsAFollowingSessionAheadOfALongDrain(t *testing.T) {
 
 // One session of an asset plans at a time: another is refused while one is queued or planning.
 func TestOnlyOneSessionOfAnAssetPlansAtATime(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.store.balanceSkipQuietPeriod = time.Millisecond
 	ctx := context.Background()
@@ -95,6 +96,7 @@ func TestOnlyOneSessionOfAnAssetPlansAtATime(t *testing.T) {
 // The following window reads the following session's own items, not the long drain's, on a young network's
 // statistics, and the reservation takes the following item first.
 func TestTheFollowingWindowReadsItsOwnItemsOnly(t *testing.T) {
+	t.Parallel()
 	f := youngTronNetwork(t, sessionScaleWallets+1)
 	ctx := context.Background()
 	planned := func(sessionID uuid.UUID) {

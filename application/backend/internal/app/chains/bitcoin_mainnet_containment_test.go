@@ -28,6 +28,7 @@ import (
 )
 
 func TestMainnetBitcoinOutboundContainmentDecision(t *testing.T) {
+	t.Parallel()
 	withdrawal := bitcoinConfig{
 		Mode: config.ModeMainnet, Outbound: bitcoinoutbound.TaskConfig{Enabled: true}}
 	err := refuseMainnetBitcoinOutbound(withdrawal)
@@ -72,6 +73,7 @@ func requireContainmentRefusal(t *testing.T, err error, setting string) {
 }
 
 func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
+	t.Parallel()
 	for name, lanes := range map[string]map[string]string{
 		"withdrawal": {"BITCOIN_OUTBOUND_ENABLED": "true"},
 		"sweep":      {"BITCOIN_SWEEP_ENABLED": "true"},
@@ -116,6 +118,7 @@ func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
 
 // Empty, wallet history would ask Blockstream's public Esplora about every deposit address this install owns.
 func TestMainnetBitcoinRefusesAnEmptyHistoryIndex(t *testing.T) {
+	t.Parallel()
 	for name, lanes := range map[string]map[string]string{
 		"empty": {"BITCOIN_HISTORY_INDEX_URL": ""}, "blank": {"BITCOIN_HISTORY_INDEX_URL": "  "},
 	} {
@@ -153,6 +156,7 @@ func TestMainnetBitcoinRefusesAnEmptyHistoryIndex(t *testing.T) {
 }
 
 func TestMainnetBitcoinDepositOnlyProvisions(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
@@ -201,6 +205,7 @@ func TestMainnetBitcoinDepositOnlyProvisions(t *testing.T) {
 }
 
 func TestTestnetBitcoinComposesBothMoneyLanes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)

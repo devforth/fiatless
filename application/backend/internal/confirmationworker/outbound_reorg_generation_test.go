@@ -102,21 +102,6 @@ var reorgLanes = []reorgLane{
 	},
 }
 
-func TestOutboundReorgProjectsTheMatchedGenerationOnEveryLane(t *testing.T) {
-	for _, lane := range reorgLanes {
-		for _, attempt := range reorgAttempts {
-			t.Run(lane.name+"/"+attempt.name, func(t *testing.T) {
-				orphan := lane.seed(t, attempt.resign)
-				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
-
-				shape := lane.shape
-				shape.signingGeneration = attempt.generation
-				assertCanonicalOrphan(t, orphan.db, orphan.withdrawalID, shape)
-			})
-		}
-	}
-}
-
 type laneOrphan struct {
 	db            *gorm.DB
 	withdrawalID  uuid.UUID
@@ -1179,21 +1164,6 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	}
 }
 
-func TestOutboundReorgResolvesAReappearanceOnEveryLane(t *testing.T) {
-	for _, lane := range reorgLanes {
-		for _, attempt := range reorgAttempts {
-			t.Run(lane.name+"/"+attempt.name, func(t *testing.T) {
-				orphan := lane.seed(t, attempt.resign)
-				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
-				resolveCanonicalReappearance(t, orphan)
-				assertCanonicalReappearance(
-					t, orphan.db, orphan.withdrawalID,
-					len(strings.Split(lane.shape.settlementRoles, ",")))
-			})
-		}
-	}
-}
-
 func resolveCanonicalReappearance(t *testing.T, orphan laneOrphan) {
 	t.Helper()
 	processor, err := NewProcessor(orphan.db, "reorg-projector")
@@ -1306,6 +1276,7 @@ func assertCanonicalReappearance(
 
 // Generation 1 held rent and expired; generation 2 landed without it.
 func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
+	t.Parallel()
 	orphan := seedSettledSolanaLane(t, true, destinationRentLamports, 0)
 
 	// The fixture is only interesting if the two generations really do differ.

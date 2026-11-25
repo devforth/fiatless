@@ -52,6 +52,7 @@ func newSettledSweepFixture(
 }
 
 func TestEVMSweepFeeSettlementRequiresAnActiveHold(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := newSettledSweepFixture(t)
 	hold := fixture.reservation
 
@@ -98,6 +99,7 @@ func TestEVMSweepFeeSettlementRequiresAnActiveHold(t *testing.T) {
 
 // Proves the account clause only: the fixture also breaks the amount clause, which stays untested alone.
 func TestEVMSweepFeeSettlementRefusesAPostingFromADifferentAccount(t *testing.T) {
+	t.Parallel()
 	settled, _ := newSettledSweepFixture(t)
 	posting, amount := onlyNativeFeePosting(t, settled.db, settled.account.ID)
 	if posting == uuid.Nil {

@@ -10,6 +10,7 @@ import (
 
 // The reorg events a worker builds itself name the merchant's reference, as the lifecycle events do.
 func TestAPayoutsReorgEventsNameItsReference(t *testing.T) {
+	t.Parallel()
 	orphan := seedSettledTronLane(t, false)
 	testutil.WithTriggersDisabled(t, orphan.db, "withdrawals", func(tx *gorm.DB) {
 		mustExec(t, tx, `UPDATE withdrawals SET external_id = 'payout-4711' WHERE id = ?`, orphan.withdrawalID)

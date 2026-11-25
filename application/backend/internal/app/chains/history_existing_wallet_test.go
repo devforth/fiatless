@@ -33,6 +33,7 @@ import (
 )
 
 func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name  string
 		build func(*testing.T, *gorm.DB) (task func(context.Context) error, wallet uuid.UUID)
@@ -114,6 +115,7 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 }
 
 func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name  string
 		build func(*testing.T, *gorm.DB) (
@@ -282,6 +284,7 @@ func faultedXRPLHistory(t *testing.T, db *gorm.DB) (
 
 // Two streams on one asset stand in for EVM's native/token pair.
 func TestAFailedStreamNeverMarksAWalletSynchronized(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
 	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
@@ -788,6 +791,7 @@ func provisionedBitcoinChainCounting(
 }
 
 func TestAnIncompleteBitcoinIndexNeverMarksAWalletSynchronized(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	task, walletID := composedBitcoinHistoryClaiming(t, db, 1)
 
@@ -890,6 +894,7 @@ func composedTronHistoryClaiming(
 }
 
 func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	task, walletID, _ := composedSolanaHistoryOnNode(t, db, false)
 
@@ -922,6 +927,7 @@ func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.
 
 // The guard keys on the CAIP-2 reference, not the process mode.
 func TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	// New refuses before reading the node, so a closed port suffices.
 	compose := func(attested bool) error {

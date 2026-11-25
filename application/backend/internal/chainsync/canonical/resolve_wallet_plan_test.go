@@ -24,8 +24,19 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// At 100k eip155 customer addresses, stored EIP-55, finding an effect's owner probes the wallets by index.
+// At 100k eip155 customer addresses, stored EIP-55, the planner itself probes the wallets by index for an owner.
 func TestResolvingAnEIP155OwnerProbesTheWalletsByIndex(t *testing.T) {
+	testutil.Budget(t)
+	requireOwnersResolvedByIndex(t, 100_000, false)
+}
+
+// The per-commit twin: with sequential scans off, the owner probes must be terms idx_wallets_lower_btrim_address serves.
+func TestResolvingAnEIP155OwnerCanProbeTheWalletsByIndex(t *testing.T) {
+	requireOwnersResolvedByIndex(t, 1_000, true)
+}
+
+func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	code := "owner-" + blockchainID.String()[:8]
@@ -58,7 +69,7 @@ func TestResolvingAnEIP155OwnerProbesTheWalletsByIndex(t *testing.T) {
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		SELECT gen_random_uuid(), '0x' || upper(left(md5(i::text), 8)) || md5(i::text), ?, i, 'm/44h/60h/0h/0/' || i
-		  FROM generate_series(1, 100000) AS i`, metaID)
+		  FROM generate_series(1, ?) AS i`, metaID, wallets)
 	// Every wallet is a customer's, as on a live install; the guards would only slow the bulk load.
 	testutil.WithTriggersDisabled(t, db, "deposit_wallets", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -81,8 +92,8 @@ func TestResolvingAnEIP155OwnerProbesTheWalletsByIndex(t *testing.T) {
 		WalletID uuid.UUID `gorm:"column:id"`
 		Address  string    `gorm:"column:address"`
 	}
-	if err := db.Raw(`SELECT id, lower(address) AS address FROM wallets WHERE meta_id = ? AND index = 50000`,
-		metaID).Scan(&customer).Error; err != nil || customer.WalletID == uuid.Nil {
+	if err := db.Raw(`SELECT id, lower(address) AS address FROM wallets WHERE meta_id = ? AND index = ?`,
+		metaID, wallets/2).Scan(&customer).Error; err != nil || customer.WalletID == uuid.Nil {
 		t.Fatalf("load a customer: %+v (err %v)", customer, err)
 	}
 	writer, err := NewWriter(db)
@@ -96,9 +107,18 @@ func TestResolvingAnEIP155OwnerProbesTheWalletsByIndex(t *testing.T) {
 		t.Fatalf("resolveWallet = %+v (err %v) in %d statements, want wallet %s in one",
 			owner, err, len(*statements), customer.WalletID)
 	}
-	requireOwnerProbesByIndex(t, db, (*statements)[0], "finding the owner")
+	first := (*statements)[0]
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if forceIndex {
+			testutil.MustExec(t, tx, `SET LOCAL enable_seqscan = off`)
+		}
+		requireOwnerProbesByIndex(t, tx, first, "finding the owner")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
-	// A block paying a thousand customers finds their owners in one statement, whose terms the index can serve:
+	// A block paying every hundredth customer finds their owners in one statement, whose terms the index can serve:
 	// the planner may still prefer a scan of this small table.
 	var addresses []string
 	if err := db.Raw(`SELECT lower(address) FROM wallets WHERE meta_id = ? AND index % 100 = 0`, metaID).
@@ -111,13 +131,13 @@ func TestResolvingAnEIP155OwnerProbesTheWalletsByIndex(t *testing.T) {
 	}
 	session, statements = testutil.CaptureSQL(db)
 	owners, err := writer.resolveOwners(t.Context(), session, batch, effects)
-	if err != nil || len(addresses) != 1000 || len(owners) != len(addresses) || len(*statements) != 1 {
+	if err != nil || len(addresses) != wallets/100 || len(owners) != len(addresses) || len(*statements) != 1 {
 		t.Fatalf("resolveOwners found %d owners of %d addresses (err %v) in %d statements, want all in one",
 			len(owners), len(addresses), err, len(*statements))
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		testutil.MustExec(t, tx, `SET LOCAL enable_seqscan = off`)
-		requireOwnerProbesByIndex(t, tx, (*statements)[0], "finding a thousand owners")
+		requireOwnerProbesByIndex(t, tx, (*statements)[0], "finding every hundredth owner")
 		return nil
 	}); err != nil {
 		t.Fatal(err)

@@ -29,6 +29,7 @@ import (
 
 // Block hashes are header keccaks, so the chain is built first and the withdrawal seeded into it.
 func TestTheEVMRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
+	t.Parallel()
 	lane := seedSettledEVMLane(t)
 	db := lane.db
 

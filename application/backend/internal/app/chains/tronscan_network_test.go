@@ -18,6 +18,7 @@ const (
 // A Tronscan set by hand whose genesis is another network's would complete walks against the wrong chain, so history
 // is left out, named on /readyz without the URL or key; this network's genesis, or no proof either way, composes it.
 func TestATronscanOfAnotherNetworkLeavesTronHistoryOutByName(t *testing.T) {
+	t.Parallel()
 	answering := func(status int, body string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/path-secret/api/block" || r.URL.Query().Get("number") != "0" {
@@ -75,6 +76,7 @@ func TestATronscanOfAnotherNetworkLeavesTronHistoryOutByName(t *testing.T) {
 
 // On by default, the sweep lane must not take Tron's deposits down with it: left out, and named on /readyz.
 func TestATronSweepLaneWithoutItsHistoryIsLeftOutByNameAndTronStillComposes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

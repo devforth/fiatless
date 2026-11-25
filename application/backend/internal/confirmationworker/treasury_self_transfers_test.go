@@ -16,6 +16,7 @@ import (
 // R19B-M1: 1 unit to the counted treasury beside 5,000 self-transfers, with 5,000 customer addresses on the network:
 // it and the deposit behind it confirm in the first EVM run, and only the treasury's unit posts.
 func TestTreasuryDustBesideSelfTransfersConfirmsInTheFirstEVMRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedEVMCustomersOn(t, "97")
 	n := dustCount(5000)
 	seedCustomers(t, f, "c3", n, f.native, f.token)
@@ -62,6 +63,7 @@ func TestTreasuryDustBesideSelfTransfersConfirmsInTheFirstEVMRun(t *testing.T) {
 // EVM stores effect addresses lowercase and our wallets in EIP-55: the branch finds our other address by its folded
 // spelling, so a tracked address of ours posts its debit in a move to the treasury.
 func TestTheBranchFindsAnEIP55AddressOfOursByItsLowercaseEffects(t *testing.T) {
+	t.Parallel()
 	network := evmTreasury
 	network.ours = "0x52908400098527886E0F7030069857D2E4169EE7"
 	f := seedTreasuryNetwork(t, network)

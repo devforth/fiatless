@@ -14,6 +14,7 @@ import (
 // Round 29: a consolidation was signed to live until the node's ledger of four billion plus 20. A node that far past
 // the scanner signs nothing now, and one at the lead's edge signs a window the scanner reads past.
 func TestAnXRPLSweepSignsNoWindowPastWhatTheScannerReads(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
 	fixture.enrol(t)
@@ -50,6 +51,7 @@ func TestAnXRPLSweepSignsNoWindowPastWhatTheScannerReads(t *testing.T) {
 
 // A node behind the scanner shortens no window: it counts from the last ledger the scanner read.
 func TestAnXRPLSweepWindowCountsFromTheScannerWhenTheNodeLags(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	fixture.advanceChain(t, 100)
 	fixture.node.reading.ValidatedLedger = 50

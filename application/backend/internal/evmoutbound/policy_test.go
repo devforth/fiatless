@@ -9,6 +9,7 @@ import (
 )
 
 func TestNetworkPolicyFeeClassesHeadroomAndCaps(t *testing.T) {
+	t.Parallel()
 	policy := testOutboundPolicy()
 	if err := policy.Validate(); err != nil {
 		t.Fatalf("validate policy: %v", err)
@@ -50,6 +51,7 @@ func TestNetworkPolicyFeeClassesHeadroomAndCaps(t *testing.T) {
 }
 
 func TestNetworkPolicyRejectsUnsafeConfiguration(t *testing.T) {
+	t.Parallel()
 	valid := testOutboundPolicy()
 	const (
 		badMultiplier = "invalid EVM outbound fee multiplier"

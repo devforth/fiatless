@@ -68,6 +68,7 @@ func bitcoinSettlingLane(t *testing.T) confirmationworker.SettlingPayoutLane {
 }
 
 func TestABitcoinPayoutIsAnnouncedOnceItSettles(t *testing.T) {
+	t.Parallel()
 	for _, customer := range []bool{true, false} {
 		t.Run(map[bool]string{true: "customer address", false: "outside address"}[customer], func(t *testing.T) {
 			confirmationworker.AssertAPayoutIsAnnouncedOnceItSettles(t, bitcoinSettlingLane(t), customer)
@@ -77,6 +78,7 @@ func TestABitcoinPayoutIsAnnouncedOnceItSettles(t *testing.T) {
 
 // Bitcoin rewinds only below its confirmation count, so its payout reverts while detected.
 func TestARevertedBitcoinPayoutIsAnnouncedOnceItSettles(t *testing.T) {
+	t.Parallel()
 	for _, customer := range []bool{true, false} {
 		t.Run(map[bool]string{true: "customer address", false: "outside address"}[customer], func(t *testing.T) {
 			confirmationworker.AssertARevertedPayoutIsAnnouncedOnceItSettles(t, bitcoinSettlingLane(t), customer, false)

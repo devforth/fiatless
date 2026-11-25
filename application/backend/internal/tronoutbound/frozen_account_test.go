@@ -49,6 +49,7 @@ const payoutRow = `
 
 // A reorg fence freezes an account and lifts: the payout waits unclaimed through it and pays once it thaws.
 func TestATronPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
+	t.Parallel()
 	for name, frozenAccount := range map[string]func(t *testing.T, f adoptionFixture) (withdrawal, asset uuid.UUID){
 		"TRX, its own account": func(t *testing.T, f adoptionFixture) (uuid.UUID, uuid.UUID) {
 			return f.withdrawalID, f.assetID
@@ -79,6 +80,7 @@ func TestATronPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *test
 
 // A freeze after the claim is contention, not a delivery: the claim goes back refunded and the payout waits for the thaw.
 func TestATronPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	stop := freezeOnClaim(t, f.db)
 	node := &treasuryNode{trx: plentySun}
@@ -106,6 +108,7 @@ func TestATronPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 // The reservation guard reads the checkpoint again after the claim's gate: a scanner fallen behind since is
 // back-pressure, so the claim goes back with its attempt refunded and the payout pays once the guard admits it.
 func TestATronPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	stop := testutil.FallBehindAtReservation(t, f.db)
 	node := &treasuryNode{trx: plentySun}

@@ -21,6 +21,7 @@ var evmNetworks = []struct{ name, reference string }{{"ethereum", "11155111"}, {
 
 // The listing-window attack: a payment of an admitted token is raised once enable-asset makes it active.
 func TestAnArrivalDuringTheListingWindowIsRaisedOnceTheAssetIsEnabled(t *testing.T) {
+	t.Parallel()
 	for _, network := range evmNetworks {
 		t.Run(network.name, func(t *testing.T) {
 			f := seedUnrequestedOn(t, network.reference)
@@ -55,6 +56,7 @@ func TestAnArrivalDuringTheListingWindowIsRaisedOnceTheAssetIsEnabled(t *testing
 
 // Active again after a quarantine: what arrived meanwhile is raised, and a reorg the worker skipped is followed.
 func TestAnAssetActiveAgainRaisesWhatArrivedWhileItWasNot(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	quarantine := func(state string) {
 		t.Helper()
@@ -94,6 +96,7 @@ func TestAnAssetActiveAgainRaisesWhatArrivedWhileItWasNot(t *testing.T) {
 
 // An address paid before its deposit wallet was active is raised once it is.
 func TestAnAddressActivatedAfterItWasPaidIsRaised(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	address := common.HexToAddress("0x" + strings.Repeat("e5", 20)).Hex()
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
@@ -125,6 +128,7 @@ func TestAnAddressActivatedAfterItWasPaidIsRaised(t *testing.T) {
 
 // The first reconciliation cycle raises what changed while the process was down, whatever its reads do.
 func TestTheFirstReconciliationCycleRaisesWhatChangedWhileTheProcessWasDown(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.admit(t, f.second)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
@@ -152,6 +156,7 @@ func TestTheFirstReconciliationCycleRaisesWhatChangedWhileTheProcessWasDown(t *t
 
 // A pass over settled incidents takes no wallet's lock.
 func TestAPassOverSettledIncidentsTakesNoLock(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 4_000_000)}, etherTo(f.customerD, "30000000000000000")))

@@ -67,6 +67,7 @@ func serveWallet(t *testing.T, wallet api.WalletServer) *NodeRPC {
 
 // Mainnet answers: Tron USDT's transfer returns false when it moves and JST's true, so a false passes only on its log.
 func TestATransferSimulationPassesOnlyTrueOrItsLoggedTransfer(t *testing.T) {
+	t.Parallel()
 	const (
 		passes  = "passes"
 		refused = "refused"
@@ -186,6 +187,7 @@ func TestATransferSimulationPassesOnlyTrueOrItsLoggedTransfer(t *testing.T) {
 // java-tron records every message call; a delegate call (USDC's and TUSD's transfers on mainnet, 2026-11-15) names
 // the token itself as its target and runs at its factor, and a call elsewhere runs at that contract's own.
 func TestATransferSimulationTellsACallElsewhereFromADelegateCall(t *testing.T) {
+	t.Parallel()
 	moved := testutil.RecordedTronSimulation(t, "tron-mainnet-usdt-transfer-to-another-holder.json")
 	token, _ := tronaddress.NewTronAddressFromBase58(moved.Contract)
 	elsewhere, _ := tronaddress.NewTronAddressFromBase58(moved.Owner)

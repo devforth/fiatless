@@ -128,6 +128,7 @@ func (f *tronTRC20SweepFixture) respell(t *testing.T, txHash string) {
 // Signed by our lanes, so the treasury branch must leave both legs alone: before settlement links them by
 // their intents, after it by the links, even once the chain's hash is spelled unlike the intent's.
 func TestASweepAndItsGasTopUpAreNeverTheTreasuryBranchs(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.openTreasuryBranch(t)
 	f.reserve(t)
@@ -237,6 +238,7 @@ func (f *tronTRC20SweepFixture) nativeLedger(t *testing.T, address string) decim
 // token-only deposit. An outside key holder then moves it into the treasury: the deposit's side posts with the
 // treasury's, and the ledger moves by the fee, as custody does, never by the +0.09042 the treasury gained.
 func TestARecoveredGasLeftoverMovesTheLedgerByItsFee(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.openTreasuryBranch(t)
 	f.reserve(t)

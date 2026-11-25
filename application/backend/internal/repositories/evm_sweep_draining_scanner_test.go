@@ -15,9 +15,11 @@ import (
 // Behind a step that locks FOR UPDATE a reader waits and must accept the lag it then reads; the scanner's own step
 // locks NO KEY UPDATE, and no reader may wait behind that at all.
 func TestBSCSweepsAndAPayoutSettleWhileTheScannerDrains(t *testing.T) {
+	t.Parallel()
 	for _, lock := range []string{"FOR UPDATE", "FOR NO KEY UPDATE"} {
 		for _, period := range []time.Duration{450 * time.Millisecond, 250 * time.Millisecond} {
 			t.Run(strings.ReplaceAll(lock, " ", "_")+"/"+period.String(), func(t *testing.T) {
+				t.Parallel()
 				runDrainedLanes(t, lock, period)
 			})
 		}

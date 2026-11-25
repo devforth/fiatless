@@ -34,6 +34,7 @@ func (w recordedWallet) GetTransactionInfoById(
 
 // tron-unreadable-check's configured node: what java-tron records, or a refusal where it records nothing.
 func TestTheTronCLIReaderReportsTheTransactionAsTheNodeRecordsIt(t *testing.T) {
+	t.Parallel()
 	const txID = "9c78f385a8e3d6e80624089a3e57851f3db6fde3b587e810a4e7842a0f70a140"
 	id, _ := hex.DecodeString(txID)
 	transfer := &core.Transaction{RawData: &core.TransactionRaw{Contract: []*core.Transaction_Contract{

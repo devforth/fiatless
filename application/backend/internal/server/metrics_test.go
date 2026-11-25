@@ -34,11 +34,6 @@ func TestAFailedScrapeLogsWhy(t *testing.T) {
 
 // Every scrape names the build, so an alert or a report says which release raised it.
 func TestTheScrapeNamesTheBuild(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	release, revision := buildinfo.Get()
 	want := fmt.Sprintf("fiatless_build_info{commit=%q,version=%q} 1\n", revision, release)
 	if rendered := renderAsRuntime(t, testutil.NewPostgresDB(t), nil); !strings.Contains(rendered, want) {

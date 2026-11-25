@@ -20,6 +20,7 @@ import (
 )
 
 func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "confirmation-repeated-reorg")
 	controlled := "0x" + strings.Repeat("aa", 20)

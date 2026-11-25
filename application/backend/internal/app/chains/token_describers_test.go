@@ -33,6 +33,7 @@ func (c *describerTestChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer
 }
 
 func TestCollectTokenDescribersKeepsOnlyRealDescribers(t *testing.T) {
+	t.Parallel()
 	tron, evm := uuid.New(), uuid.New()
 	tronDescriber := stubDescriber{name: "tron"}
 	collected := CollectTokenDescribers([]Chain{

@@ -140,8 +140,8 @@ func claimWorker(t *testing.T, fixture twoLegSigningFixture, db *gorm.DB, node *
 		t.Fatal(err)
 	}
 	worker, err := evmsweep.NewSweepWorker(executions, planning, evmsweep.SweepWorkerConfig{
-		Owner: "stale-plan-worker", LeaseDuration: 20 * time.Second,
-		ObservationTimeout: 5 * time.Second, BroadcastTimeout: 5 * time.Second,
+		Owner: "stale-plan-worker", LeaseDuration: 7 * time.Second,
+		ObservationTimeout: time.Second, BroadcastTimeout: time.Second,
 		RetryDelay: recoveryRetryDelay, PlanningPageSize: 100,
 	}, []evmsweep.SweepWorkerNetwork{network})
 	if err != nil {
@@ -216,6 +216,7 @@ func requireEndedUnsigned(t *testing.T, fixture twoLegSigningFixture) {
 // A 429 on the head read must not strand the top-up: the next claim observes the wallet again and signs, although
 // the plan's quote and observation went stale while the lease ran out.
 func TestAnEVMTopUpThatMissedItsClaimSignsOnTheNextOne(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	node := newClaimNode(t, fixture)
 	node.headErr = rateLimited{}
@@ -244,6 +245,7 @@ func TestAnEVMTopUpThatMissedItsClaimSignsOnTheNextOne(t *testing.T) {
 
 // A ceiling the head's base fee has passed is never signed; the plan ends at once and the treasury goes back.
 func TestAnEVMTopUpWhoseCeilingTheHeadPassedEndsAtOnce(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	node := newClaimNode(t, fixture)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -258,6 +260,7 @@ func TestAnEVMTopUpWhoseCeilingTheHeadPassedEndsAtOnce(t *testing.T) {
 
 // Two misses in a row give the treasury back at once instead of holding it, and the network's payouts, another lease.
 func TestAnEVMTopUpThatMissesTwiceGivesTheTreasuryBackAtOnce(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	node := newClaimNode(t, fixture)
 	node.headErr = rateLimited{}
@@ -309,6 +312,7 @@ func claimTheTopUp(t *testing.T, fixture twoLegSigningFixture) evmsweep.Preparat
 
 // The same 13 blocks are 5.9 s on BSC and two and a half minutes on Ethereum: the window is chain time.
 func TestTheObservationWindowIsChainTimeNotABlockCount(t *testing.T) {
+	t.Parallel()
 	for _, network := range []struct {
 		name    string
 		spacing time.Duration
@@ -343,6 +347,7 @@ func TestTheObservationWindowIsChainTimeNotABlockCount(t *testing.T) {
 // Every scanner poll bumps the checkpoint's version and most move the reference; the nonce read before either
 // still anchors on a canonical block.
 func TestAScannerPollAfterTheNonceReadDoesNotRefuseTheTopUp(t *testing.T) {
+	t.Parallel()
 	for _, poll := range []struct {
 		name  string
 		moved bool
@@ -373,6 +378,7 @@ func TestAScannerPollAfterTheNonceReadDoesNotRefuseTheTopUp(t *testing.T) {
 
 // No failure at all: the first claim comes after the quote's 15 s and still signs.
 func TestAnEVMTopUpClaimedSixteenSecondsAfterItsReservationSigns(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	ageTheTwoLegPlan(t, fixture, 16*time.Second)
 	lease := claimTheTopUp(t, fixture)
@@ -384,6 +390,7 @@ func TestAnEVMTopUpClaimedSixteenSecondsAfterItsReservationSigns(t *testing.T) {
 
 // A native plan is signed on the wallet's newest look only while that look still holds what the plan was built on.
 func TestANativePlanItsWalletNoLongerFundsIsNotSigned(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	advanceNativeFreshnessReference(t, fixture.nativeObservationFixture, 1)
 	short := new(big.Int).Sub(fixture.plan.BalanceCeilingAtomic.Coefficient(), big.NewInt(1))

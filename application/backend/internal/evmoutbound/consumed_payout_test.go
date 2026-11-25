@@ -158,6 +158,7 @@ func reconcilePayouts(t *testing.T, fixture preparationFixture, node NodeRPC, ti
 
 // The task proves another transaction took the nonce at a confirmed block and records it; the payout moves nothing.
 func TestAStuckPayoutsTakenNonceIsProvenAndNothingMoves(t *testing.T) {
+	t.Parallel()
 	for name, drive := range stuckPayouts() {
 		t.Run(name, func(t *testing.T) {
 			stuck := drive(t)
@@ -194,6 +195,7 @@ func TestAStuckPayoutsTakenNonceIsProvenAndNothingMoves(t *testing.T) {
 
 // Taken at the scanner's tip is not taken at a confirmed block: flagged, not proven, until the block is buried.
 func TestAPayoutsNonceTakenAboveTheConfirmedBlockIsNotProven(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 2, 1)
 	node := evictionNode(signed)
@@ -217,6 +219,7 @@ func TestAPayoutsNonceTakenAboveTheConfirmedBlockIsNotProven(t *testing.T) {
 
 // A broadcast payout is read at a confirmed block only once the eviction check saw its nonce taken.
 func TestABroadcastPayoutIsNotReadForAProofUntilFlagged(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	node := consumedNonceNode(signed)
@@ -229,6 +232,7 @@ func TestABroadcastPayoutIsNotReadForAProofUntilFlagged(t *testing.T) {
 
 // A node that cannot read the nonce at the confirmed block fails the tick, so task health shows it.
 func TestAnUnreadableConfirmedNonceFailsThePayoutTick(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	node := consumedNonceNode(reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes()))
@@ -244,6 +248,7 @@ func TestAnUnreadableConfirmedNonceFailsThePayoutTick(t *testing.T) {
 }
 
 func TestAPayoutsNonceIsNotProvenWithoutItsEvidence(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		prepare func(*testing.T, reconciliationFixture)
 		nonce   func(*types.Transaction) uint64
@@ -397,6 +402,7 @@ func requirePayoutUntouched(t *testing.T, db *gorm.DB, stuck stuckPayout, before
 
 // The door reports the proof it acted on: the newest one whose block has sunk below the followed reorg depth.
 func TestTheDoorReportsTheProofItActedOn(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
@@ -426,6 +432,7 @@ func TestTheDoorReportsTheProofItActedOn(t *testing.T) {
 
 // A person's attestation and the proof together fail the payout and give both holds back, as the runtime role.
 func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
+	t.Parallel()
 	for name, drive := range stuckPayouts() {
 		t.Run(name, func(t *testing.T) {
 			stuck := drive(t)
@@ -472,6 +479,7 @@ func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
 }
 
 func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
+	t.Parallel()
 	requireRefusal := func(t *testing.T, err error, code string) {
 		t.Helper()
 		var refusal *ops.ConsumedPayoutRefusal
@@ -581,6 +589,7 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 
 // The person, the decision and the attestation must all be the console's, from the last few minutes.
 func TestTheDoorNeedsThePersonsOwnAttestation(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
@@ -664,6 +673,7 @@ func TestTheDoorNeedsThePersonsOwnAttestation(t *testing.T) {
 
 // The schema keeps both steps to the proof, whoever writes them.
 func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
+	t.Parallel()
 	const replace = `
 		UPDATE evm_nonce_allocations SET status = 'replaced', terminal_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
@@ -718,6 +728,7 @@ func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
 
 // The route maps the door's answers and runs it as the role the API server has.
 func TestTheConsumedNonceRouteRunsTheDoor(t *testing.T) {
+	t.Parallel()
 	stuck := stuckPayouts()["in reconciliation"](t)
 	confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, testReorgDepth)
 	principal := consumedPayoutPrincipal(t)

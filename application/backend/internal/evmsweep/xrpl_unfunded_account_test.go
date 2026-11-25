@@ -132,6 +132,7 @@ func runXRPLTwoRounds(t *testing.T, withUnpaid bool) xrplTwoRounds {
 
 // An address nobody paid yet must not hold the XRP session open, or no later deposit is ever swept.
 func TestAnUnpaidXRPLDepositAddressDoesNotStopXRPSweeping(t *testing.T) {
+	t.Parallel()
 	got := runXRPLTwoRounds(t, true)
 	if !got.firstSessionClosed || got.sessions != 2 || got.signedSweeps != 2 {
 		t.Fatalf("one unpaid address stopped XRP sweeping: first session closed=%v, %d session(s), "+
@@ -149,6 +150,7 @@ func TestAnUnpaidXRPLDepositAddressDoesNotStopXRPSweeping(t *testing.T) {
 }
 
 func TestTwoXRPRoundsWithoutAnUnpaidAddressSweepTheSecondDeposit(t *testing.T) {
+	t.Parallel()
 	if got := runXRPLTwoRounds(t, false); !got.firstSessionClosed || got.signedSweeps != 2 {
 		t.Fatalf("the harness itself does not sweep twice: %+v", got)
 	}
@@ -187,6 +189,7 @@ func (replayedXRPLAccountNode) NetworkReference(context.Context) (string, error)
 
 // History completes an unfunded address, so it is enrolled; the sweep's own read must then skip it, not fail.
 func TestTheProductionXRPLNodeLayersSkipAnUnfundedAddress(t *testing.T) {
+	t.Parallel()
 	server := replayRippled(t)
 	ctx := context.Background()
 
@@ -242,6 +245,7 @@ func TestTheProductionXRPLNodeLayersSkipAnUnfundedAddress(t *testing.T) {
 
 // Money our ledger confirmed cannot sit in an account the node says does not exist: refuse, never read it as zero.
 func TestAnUnfundedAnswerForAnAddressTheLedgerCreditedIsNotAZeroBalance(t *testing.T) {
+	t.Parallel()
 	f := newXRPLSweepFixture(t)
 	f.enrol(t)
 	f.worker.observation.node = &unfundedXRPLNode{stubXRPLNode: f.node, unfunded: f.deposit.address}

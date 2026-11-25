@@ -16,6 +16,7 @@ import (
 // legs. Before, the webhook and /transactions read the customer's whole outflow; now, as for a sweep, the fee alone.
 // Money from outside to the treasury stays out of a merchant's amounts.
 func TestAnOutsideMoveFromACustomerToTheTreasuryReadsItsFeeAsASweepDoes(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		effects func(f *treasuryFixture) []treasuryEffect

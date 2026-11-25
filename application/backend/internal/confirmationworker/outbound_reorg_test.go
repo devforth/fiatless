@@ -55,6 +55,7 @@ func (s *tronReorgSigner) Sign(digest []byte) ([]byte, error) {
 }
 
 func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
+	t.Parallel()
 	fixture := seedSettledTronWithdrawal(t)
 
 	reverseTronOutbound(t, fixture, "tron-reorg-projector")

@@ -17,6 +17,7 @@ import (
 )
 
 func TestCanonicalWriterExpectedPolicyRejectsHeadDriftBeforeEmptyOrMonetaryProgress(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-policy-pin")
 	writer, err := canonical.NewWriter(db,
@@ -61,6 +62,7 @@ func TestCanonicalWriterExpectedPolicyRejectsHeadDriftBeforeEmptyOrMonetaryProgr
 }
 
 func TestCanonicalWriterExpectedPolicyOptionFailsClosed(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	networkID := uuid.New()
 	policyID := uuid.New()

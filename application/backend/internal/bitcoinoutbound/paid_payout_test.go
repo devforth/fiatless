@@ -92,6 +92,7 @@ func (f *outboundFixture) available(t *testing.T) string {
 // its own txids and fail-spent-payout would fail a paid payout, so nothing ended it, and the treasury branch's debit
 // sat beside both holds. The door confirms the payout on it and counts its treasury movement once.
 func TestAPayoutAnotherTransactionPaidIsConfirmedOnItAndCountedOnce(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.openTreasuryBranch(t)
 	coin := "0x" + nonPalindromicTxID
@@ -155,6 +156,7 @@ func TestAPayoutAnotherTransactionPaidIsConfirmedOnItAndCountedOnce(t *testing.T
 // Without the treasury branch (a legacy address, whose versions a third party can alter) nothing posted the spend:
 // the door posts its treasury movement as the branch would, once.
 func TestTheSpentCoinsDoorPostsAPayingSpendTheLedgerHasNotCounted(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	coin := "0x" + nonPalindromicTxID
 	f.broadcastSigned(t, coin)
@@ -179,6 +181,7 @@ func TestTheSpentCoinsDoorPostsAPayingSpendTheLedgerHasNotCounted(t *testing.T) 
 
 // A Count read the treasury at or above the spend: its movement is in the pin, and the door posts none of it.
 func TestTheSpentCoinsDoorPostsNothingACountCounted(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	coin := "0x" + nonPalindromicTxID
 	f.broadcastSigned(t, coin)
@@ -206,6 +209,7 @@ func TestTheSpentCoinsDoorPostsNothingACountCounted(t *testing.T) {
 // Paid by hand with one of two held coins while the payout waited between sends: it parks at once, the door
 // broadcasts and confirms it on that payment, and the other coin goes back.
 func TestAQueuedPayoutPaidByHandWithOneOfItsCoinsSettles(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	first, second := "0x"+nonPalindromicTxID, "0x"+strings.Repeat("7d", 32)
 	f.fund(t, first, 0, 300_000)
@@ -258,6 +262,7 @@ func TestAQueuedPayoutPaidByHandWithOneOfItsCoinsSettles(t *testing.T) {
 
 // The door refuses a payout no paying spend ended, one a live claim holds, and one the operator did not attest.
 func TestTheSettlingDoorRefusesWithoutAPayingSpend(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	coin := "0x" + nonPalindromicTxID
 	f.broadcastSigned(t, coin)
@@ -292,6 +297,7 @@ func TestTheSettlingDoorRefusesWithoutAPayingSpend(t *testing.T) {
 // The schema's own fences: a hold goes back as paid only once its payout is confirmed on the paying spend, never as
 // coins spent elsewhere beside one, and a queued payout follows no other transaction onto the chain.
 func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	coin := "0x" + nonPalindromicTxID
 	f.broadcastSigned(t, coin)

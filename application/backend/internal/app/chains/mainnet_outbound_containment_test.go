@@ -13,6 +13,7 @@ import (
 )
 
 func TestMainnetOutboundContainmentRefusals(t *testing.T) {
+	t.Parallel()
 	type result struct {
 		err error
 	}

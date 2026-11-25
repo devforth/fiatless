@@ -26,6 +26,7 @@ import (
 // confirms it on its first visit, before the lane's link task. Each leg's transaction.confirmed still says the
 // install's funds moved nothing, and says what getTransaction does once the lane has linked and settled it.
 func TestTronLegsACatchingUpScannerConfirmsOnItsFirstVisitCarryTheirLinkedAmounts(t *testing.T) {
+	t.Parallel()
 	c := newCatchingUpTron(t)
 	gasHash := c.broadcastNext(t, "gas_top_up")
 	c.confirmOnFirstVisit(t, c.topUp(gasHash))
@@ -71,6 +72,7 @@ func TestTronLegsACatchingUpScannerConfirmsOnItsFirstVisitCarryTheirLinkedAmount
 // A top-up whose send the node answered ambiguously lands and confirms before its lane adopts it, so no link can be
 // made then: the confirmation does not wait on it, and the lane's own link task, the backstop, posts its legs once.
 func TestATronLegItsLaneHasNotAdoptedConfirmsAndItsLaneLinksItAfter(t *testing.T) {
+	t.Parallel()
 	c := newCatchingUpTron(t)
 	c.broadcaster.accepted, c.broadcaster.code = false, "DUP_TRANSACTION_ERROR"
 	gasHash := sendAmbiguously(t, c.consolidationCore, c.worker.ProcessNext)

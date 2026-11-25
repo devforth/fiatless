@@ -184,6 +184,7 @@ func exactAtomic(t *testing.T, atomic string) ledger.ExactAmount {
 }
 
 func TestEVMSweepSettlementPrincipalNetsZeroAndFeePostsOnce(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	const principalAtomic = "500000000000000000" // 0.5
 	const feeAtomic = "21000000000000"           // 0.000021

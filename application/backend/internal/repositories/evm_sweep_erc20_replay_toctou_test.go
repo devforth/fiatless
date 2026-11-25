@@ -33,6 +33,7 @@ func (node *erc20ReplayAdmissionHookNode) CallAtCanonicalHash(
 }
 
 func TestEVMSweepERC20ReplayRejectsDatabaseMutationDuringAdmission(t *testing.T) {
+	t.Parallel()
 	t.Run("checkpoint becomes stale", func(t *testing.T) {
 		fixture := newERC20ObservationFixture(t, "2", "1")
 		observation := observeERC20PlanningBalances(

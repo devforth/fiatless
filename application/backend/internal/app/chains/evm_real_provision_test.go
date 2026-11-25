@@ -228,6 +228,7 @@ func loadEVMChain(
 }
 
 func TestEVMProvisionComposesItsCanonicalRuntime(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
@@ -257,6 +258,7 @@ const evmBSCTestnetChainID = 97
 
 // Two networks: at length 1 a first-element bug and a whole-set bug are the same program.
 func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
@@ -319,6 +321,7 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 }
 
 func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
@@ -347,6 +350,7 @@ func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
 }
 
 func TestEVMRefusesAnIndexerThatHoldsAnotherBlock(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

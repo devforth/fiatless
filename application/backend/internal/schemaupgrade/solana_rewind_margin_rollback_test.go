@@ -43,7 +43,6 @@ func readFunctionDefinitions(t *testing.T, tx *gorm.DB) map[string]string {
 // prove-reversible cannot see this: its up-one re-applies the version before the dump. Its rollback must leave both
 // functions as the catalog held them: the version's own text with exactly the two margins taken back.
 func TestTheSolanaRewindMarginRollbackRestoresBothFunctionsVerbatim(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	up := migrationBySlug(t, solanaRewindMarginSlug, "up")
 	version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
 	if err != nil {

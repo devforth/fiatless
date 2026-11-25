@@ -10,6 +10,7 @@ import (
 
 // Mainnet refuses a public seed or one a standard wallet would not restore; testnet only what derivation refuses.
 func TestASeedIsRefusedByNameOnlyWhereItMustBe(t *testing.T) {
+	t.Parallel()
 	const public = "test test test test test test test test test test test junk"
 	words := strings.Fields(mainnetTestMnemonic)
 	tabs := strings.Join(words, "\t")

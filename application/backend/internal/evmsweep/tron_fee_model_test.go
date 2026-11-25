@@ -14,6 +14,7 @@ import (
 
 // Encoding all 21 address bytes instead of the trailing 20 silently sends the tokens to an unowned address.
 func TestTRC20TransferCalldataDropsTheTronPrefix(t *testing.T) {
+	t.Parallel()
 	to, err := tronaddress.NewTronAddressFromBase58(tronNodeTestAddress)
 	if err != nil {
 		t.Fatalf("decode the destination: %v", err)
@@ -47,6 +48,7 @@ func TestTRC20TransferCalldataDropsTheTronPrefix(t *testing.T) {
 
 // big.Int.FillBytes panics on an oversized amount; the guard turns that into an error.
 func TestTRC20TransferCalldataRefusesUnencodableInputs(t *testing.T) {
+	t.Parallel()
 	for name, destination := range map[string]string{
 		"empty":          "",
 		"an EVM address": "0x52908400098527886e0f7030069857d2e4169ee7",
@@ -87,6 +89,7 @@ func TestTRC20TransferCalldataRefusesUnencodableInputs(t *testing.T) {
 
 // Unlike withdrawals, ignore free resources: they may be spent before the pinned plan signs.
 func TestFeeCeilingIgnoresAvailableResources(t *testing.T) {
+	t.Parallel()
 	prices := TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210}
 
 	native, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
@@ -111,6 +114,7 @@ func TestFeeCeilingIgnoresAvailableResources(t *testing.T) {
 
 // A zero ceiling reserves nothing, so the burn would fall outside the hold.
 func TestFeeCeilingRefusesUnusablePrices(t *testing.T) {
+	t.Parallel()
 	const unusablePrices = "Tron fee prices must both be positive to quote a ceiling"
 	for name, prices := range map[string]TronFeePrices{
 		"no bandwidth price":       {BandwidthPerByte: 0, EnergyPerUnit: 210},
@@ -155,6 +159,7 @@ func TestFeeCeilingRefusesUnusablePrices(t *testing.T) {
 
 // Both operands come from the node; a silent int64 wrap would under-reserve.
 func TestFeeCeilingOverflowsLoudly(t *testing.T) {
+	t.Parallel()
 	if _, err := tronMaximumFeeSun(
 		TronTRC20TransferRequirement(math.MaxInt64/2),
 		TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 1000},
@@ -177,6 +182,7 @@ func TestFeeCeilingOverflowsLoudly(t *testing.T) {
 
 // These feed a ceiling pinned before signing: never lower them to the measured sizes.
 func TestTransactionSizesAreOverEstimates(t *testing.T) {
+	t.Parallel()
 	const measuredNative, measuredTRC20 = 270, 345
 	if tronNativeTransferBytes <= measuredNative {
 		t.Fatalf("native size %d does not exceed the measured %d",

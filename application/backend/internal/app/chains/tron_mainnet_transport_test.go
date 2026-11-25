@@ -19,6 +19,7 @@ import (
 )
 
 func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
+	t.Parallel()
 	// Every mode: the key is on the wire wherever the process runs.
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
 		err := tronTransportGate(mode, "TRON_NODE_ADDRESS", "127.0.0.1:50051", false, "secret-key")
@@ -39,6 +40,7 @@ func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
 
 // gRPC refuses a name outside [0-9a-z-_.] on every call and drops its reserved names unsent; the value is never echoed.
 func TestTronKeyHeaderMustBeOneAGRPCCallCarries(t *testing.T) {
+	t.Parallel()
 	for _, admitted := range []string{"", "TRON-PRO-API-KEY", "x-token", "Authorization", "x_api.key"} {
 		if err := tronKeyHeaderGate(admitted); err != nil {
 			t.Fatalf("TRON_API_KEY_HEADER=%q was refused: %v", admitted, err)
@@ -59,6 +61,7 @@ func TestTronKeyHeaderMustBeOneAGRPCCallCarries(t *testing.T) {
 
 // Unset is TronGrid's header; a name no gRPC call can carry leaves Tron out before any dial.
 func TestATronKeyHeaderNoCallCanCarryLeavesTronOutBeforeAnyDial(t *testing.T) {
+	t.Parallel()
 	for header, refused := range map[string]bool{"": false, "x token": true} {
 		chain := &tronChain{}
 		environment := map[string]string{"TRON_WALLET_MNEMONIC": tronCompositionMnemonic}
@@ -87,6 +90,7 @@ func TestATronKeyHeaderNoCallCanCarryLeavesTronOutBeforeAnyDial(t *testing.T) {
 }
 
 func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
+	t.Parallel()
 	// TronGrid's plaintext port.
 	err := tronTransportGate(config.ModeMainnet, "TRON_SOLIDITY_NODE_ADDRESS", "grpc.trongrid.io:50051", false, "")
 	if err == nil {
@@ -131,6 +135,7 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 
 // The EVM node rule for Tronscan, which receives TRONSCAN_API_KEY with every request.
 func TestMainnetTronscanMustBeHTTPSUnlessLocal(t *testing.T) {
+	t.Parallel()
 	for _, admitted := range []string{
 		"https://apilist.tronscanapi.com", "https://tronscan.internal:8443/base",
 		"http://127.0.0.1:9000", "http://localhost:9000", "http://10.0.3.9", "http://[::1]:9000",
@@ -159,6 +164,7 @@ func TestMainnetTronscanMustBeHTTPSUnlessLocal(t *testing.T) {
 
 // Before any dial, mainnet leaves Tron out for it, naming the setting and never the URL or key.
 func TestMainnetTronIsLeftOutForAPlainHTTPTronscan(t *testing.T) {
+	t.Parallel()
 	chain := &tronChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
@@ -181,6 +187,7 @@ func TestMainnetTronIsLeftOutForAPlainHTTPTronscan(t *testing.T) {
 }
 
 func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
+	t.Parallel()
 	err := requireApprovedTronConfirmations(config.ModeMainnet, 25, "")
 	if err == nil {
 		t.Fatal("mainnet seeded an unapproved confirmation policy")
@@ -216,6 +223,7 @@ func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
 // A depth is read as written: a base-0 parser seeds 031 as 25 and names 025 as 21. Outside the runtime's 1..10000
 // it is refused by name here, not by the runtime's unnamed text.
 func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name     string
 		mode     config.Mode

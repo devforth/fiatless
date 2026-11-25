@@ -331,7 +331,7 @@ func TestATopUpHeldOnATakenNonceStaysHeldWhileItsReferenceGoesUnread(t *testing.
 
 		node.set(&stale, true)
 		before := logs.Len()
-		tally := f.run(15*time.Second, nil, func() bool { return false })
+		tally := f.run(15*time.Second, nil, func() bool { return strings.Contains(logs.String()[before:], "went unread") })
 		signed, drifts := f.topUpNonce(t)
 		if signed != "-" || len(f.world.Refused()) != 0 || len(drifts) != 1 || drifts[0] != "1 over 0" {
 			t.Fatalf("top-up signed at %s, refused %v, drifts %v; want it held while the reference goes unread\n%s",

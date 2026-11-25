@@ -27,6 +27,7 @@ type composedChain struct {
 }
 
 func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name  string
 		build func(*testing.T, *gorm.DB) composedChain

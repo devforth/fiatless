@@ -17,6 +17,7 @@ import (
 
 // A gas top-up that reverts on chain ends its plan: fee F charged, principal 0, the rest of the hold back, lanes free.
 func TestAFailedGasTopUpChargesItsFeeAndFreesTheHoldAndTheLanes(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	contract := erc20SweepTokenContract(t, fixture)
 	revision := publishSweepERC20AllowlistRevision(t, fixture, contract)
@@ -120,6 +121,7 @@ func TestAFailedGasTopUpChargesItsFeeAndFreesTheHoldAndTheLanes(t *testing.T) {
 
 // Before the top-up failed on chain there is no proof, whatever the item claims.
 func TestAnItemIsSkippedForAFailedTopUpOnlyOnceItFailed(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	broadcastNextSweepLeg(t, fixture, "gas_top_up")
 
@@ -140,6 +142,7 @@ const parkTopUpAsFailed = `
 
 // A top-up parked with the failure code but whose nonce no mined transaction spent could still land.
 func TestAParkedTopUpWhoseNonceWasNotSpentKeepsItsHold(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	broadcastNextSweepLeg(t, fixture, "gas_top_up")
 
@@ -165,6 +168,7 @@ func TestAParkedTopUpWhoseNonceWasNotSpentKeepsItsHold(t *testing.T) {
 
 // The skip names the proof that justified it; another reason would launder the failed top-up's evidence.
 func TestAFailedTopUpSkipCarriesItsOwnReason(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	broadcastNextSweepLeg(t, fixture, "gas_top_up")
 

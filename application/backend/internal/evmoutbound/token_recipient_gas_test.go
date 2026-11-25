@@ -33,6 +33,7 @@ var emptiedRecipientGas = []struct {
 }
 
 func TestTokenTransferGasCoversARecipientThatEmptiedItsBalance(t *testing.T) {
+	t.Parallel()
 	for _, measured := range emptiedRecipientGas {
 		for _, headroom := range []uint64{10_000, 12_000} {
 			policy := testOutboundPolicy()
@@ -64,6 +65,7 @@ func TestTokenTransferGasCoversARecipientThatEmptiedItsBalance(t *testing.T) {
 }
 
 func TestTokenTransferGasLimitKeepsTheLargestFloor(t *testing.T) {
+	t.Parallel()
 	policy := testOutboundPolicy()
 	for _, test := range []struct {
 		estimate, newHolder, native, token uint64
@@ -110,6 +112,7 @@ func TestTokenTransferGasLimitKeepsTheLargestFloor(t *testing.T) {
 }
 
 func TestNewHolderTransferDataChangesOnlyTheRecipient(t *testing.T) {
+	t.Parallel()
 	data := erc20TransferData(common.HexToAddress("0x2200000000000000000000000000000000000022"), big.NewInt(1_250_000))
 	fresh := NewHolderTransferData(data)
 	again := NewHolderTransferData(data)
@@ -140,6 +143,7 @@ func (a rpcAnswer) Error() string  { return a.message }
 func (a rpcAnswer) ErrorCode() int { return a.code }
 
 func TestERC20PayoutIsPricedForARecipientThatHoldsNone(t *testing.T) {
+	t.Parallel()
 	destination := common.HexToAddress("0x2222222222222222222222222222222222222222")
 	contract := storeContract
 	token := &Execution{

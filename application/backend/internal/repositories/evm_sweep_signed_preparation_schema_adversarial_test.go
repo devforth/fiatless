@@ -15,6 +15,7 @@ import (
 )
 
 func TestEVMSweepSignedIntentBindsOneAllocationGeneration(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	state := createCrossFamilyNonceState(t, fixture, "7")
 	allocationID := uuid.New()
@@ -65,6 +66,7 @@ func TestEVMSweepSignedIntentBindsOneAllocationGeneration(t *testing.T) {
 }
 
 func TestEVMSweepReconciliationBindsOneIntent(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	prepared, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), fixture.lease,
@@ -150,6 +152,7 @@ func transitionPreparedAttemptToReconciliation(
 }
 
 func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 
 	// The console role may not read a signed intent: it carries the raw signed transaction.
@@ -224,6 +227,7 @@ func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T)
 }
 
 func TestEVMSweepSignedPreparationDefinerBoundariesAreClosed(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	for _, signature := range []string{
 		"public.guard_evm_outbound_nonce_family()",
@@ -286,6 +290,7 @@ func TestEVMSweepSignedPreparationDefinerBoundariesAreClosed(t *testing.T) {
 }
 
 func TestEVMSweepExecutionRejectsNonQueuedInitialState(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	err := fixture.db.Exec(`
 		INSERT INTO evm_sweep_leg_executions (
@@ -363,6 +368,7 @@ func insertSweepReconciliationCase(
 }
 
 func TestEVMSweepSignedIntentRequiresItsNonceAllocation(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {

@@ -94,6 +94,7 @@ func refusalCode(body map[string]any) any {
 // Before, a payout whose issuer cannot be read waited for good: never claimed or set aside, and no door failed it.
 // Once it has waited past the bound, the console's door fails it.
 func TestAnXRPLPayoutWhoseIssuerCannotBeReadIsFailedFromTheConsoleOnceOverdue(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour' WHERE id = ?`,
 		f.fixture.withdrawalID)
@@ -167,6 +168,7 @@ func TestAnXRPLPayoutWhoseIssuerCannotBeReadIsFailedFromTheConsoleOnceOverdue(t 
 
 // A rejected XRPL send requeues with its holds, and its bytes may land until the ledger window closes.
 func TestThePayoutDoorWaitsUntilARejectedXRPLSendIsProvenAbsent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request(7, 1000))

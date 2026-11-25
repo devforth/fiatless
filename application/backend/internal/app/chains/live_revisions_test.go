@@ -15,6 +15,7 @@ type revisionTestChain struct {
 func (c *revisionTestChain) LiveRevisions() map[uuid.UUID]func() int64 { return c.revisions }
 
 func TestCollectLiveRevisionsKeepsOnlyRealReporters(t *testing.T) {
+	t.Parallel()
 	tron, evm := uuid.New(), uuid.New()
 	seven := func() int64 { return 7 }
 	collected := CollectLiveRevisions([]Chain{
@@ -43,6 +44,7 @@ func TestCollectLiveRevisionsKeepsOnlyRealReporters(t *testing.T) {
 }
 
 func TestEveryChainAdoptsAndOnlyContractChainsDescribe(t *testing.T) {
+	t.Parallel()
 	described := map[string]bool{}
 	for _, chain := range All() {
 		provider, ok := chain.(LiveRevisionProvider)

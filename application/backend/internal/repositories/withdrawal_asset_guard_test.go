@@ -64,6 +64,7 @@ func requireChainAssetDecimals(t *testing.T, db *gorm.DB, assetID uuid.UUID, wan
 }
 
 func TestWithdrawalAssetGuardRefusesAForeignStaleOrOverpreciseWithdrawal(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 
@@ -158,6 +159,7 @@ func setChainAssetWithdrawState(
 }
 
 func TestWithdrawalAssetGuardRefusesAnAssetThatIsNotWithdrawable(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 
@@ -281,6 +283,7 @@ func seedXRPLIssuedGuardFixture(t *testing.T) xrplIssuedGuardFixture {
 
 // Each case pairs the value on the bound with one step past it: only that tells < from <=.
 func TestWithdrawalAssetGuardHoldsTheXRPLCanonicalRange(t *testing.T) {
+	t.Parallel()
 	fixture := seedXRPLIssuedGuardFixture(t)
 
 	row := func(amount string) withdrawalGuardRow {
@@ -336,6 +339,7 @@ func TestWithdrawalAssetGuardHoldsTheXRPLCanonicalRange(t *testing.T) {
 
 // Unreachable publicly, so this drops the CHECK on its own throwaway database to reach the ELSE arm.
 func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 

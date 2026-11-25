@@ -175,6 +175,7 @@ func TestTheScannersBackPressureSpendsNoSweepItemAttempt(t *testing.T) {
 
 // Back-pressure planned nothing: the page ends its lease and refunds the claim, so the next claim does the work.
 func TestAPlanningPageTheScannerHoldsBackRefundsItsClaim(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	ctx := context.Background()
 	if err := f.sweeps.QueueSessions(ctx); err != nil {
@@ -279,6 +280,7 @@ func TestAPlanningTickTheScannerHoldsBackIsNamedNotFailed(t *testing.T) {
 // A leg claimed while the scanner was healthy, which then fences, waits under its own lease instead of letting it
 // lapse and spending a second claim; it signs and sends once the scanner is back.
 func TestAClaimedLegWaitsOutTheScannerUnderItsOwnLease(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	ctx := context.Background()
 	f.planAll(t)
@@ -333,7 +335,7 @@ func TestAClaimedLegWaitsOutTheScannerUnderItsOwnLease(t *testing.T) {
 // leg left in signing after five claims. The next round enrols the token wallet again, as the skip is the item's and
 // the back-pressure never set the wallet aside; the leg, never signed, is claimed again. Both settle, no operator.
 func TestSweepsTheBackPressureExhaustedComeBackWithoutAnOperator(t *testing.T) {
-	f := newDrainFixture(t, 450*time.Millisecond, "FOR UPDATE")
+	f := newDrainFixture(t, 100*time.Millisecond, "FOR UPDATE")
 	ctx := context.Background()
 	f.planAll(t)
 	for range 5 {
@@ -393,6 +395,7 @@ func TestSweepsTheBackPressureExhaustedComeBackWithoutAnOperator(t *testing.T) {
 // A rewind inside the count lowers the reference below the block the reserved plans observed. No leg is claimed and
 // nothing is charged or sent until the scanner passes its old reference again; then each leg settles on one claim.
 func TestAShallowRewindClaimsNoLegUntilTheScannerPassesItsOldReference(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 100*time.Millisecond, "FOR NO KEY UPDATE")
 	// A short lease, so a leg claimed by mistake waits out at most half of it.
 	config := evmsweep.SweepTaskConfig{
@@ -504,6 +507,7 @@ func TestAShallowRewindBetweenAnObservationAndItsPlanChargesNothing(t *testing.T
 // A deposit confirmed while the wallet is read moves its confirmed balance under the observation: the tick refuses as
 // back-pressure, nothing is charged, and the next tick observes the new balance and reserves.
 func TestADepositConfirmedMidObservationChargesNothing(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	ctx := context.Background()
 	f.planAll(t)
@@ -541,6 +545,7 @@ func TestADepositConfirmedMidObservationChargesNothing(t *testing.T) {
 // A deposit confirmed between a wallet's observation and its plan moves the balance under both; so does every look
 // at the same block until the scanner moves. Each refusal is back-pressure, and the wallet reserves on a newer block.
 func TestADepositConfirmedBetweenAnObservationAndItsPlanChargesNothing(t *testing.T) {
+	t.Parallel()
 	for _, standard := range []string{"native", "token"} {
 		t.Run(standard, func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR UPDATE")
@@ -594,6 +599,7 @@ func TestADepositConfirmedBetweenAnObservationAndItsPlanChargesNothing(t *testin
 // the nonce's block above the reference with no observation above it: the leg reads again under its own lease and
 // sends on that one claim.
 func TestANonceReadAboveARewoundReferenceWaitsUnderTheLegsOwnLease(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	ctx := context.Background()
 	f.planAll(t)
@@ -633,6 +639,7 @@ func TestANonceReadAboveARewoundReferenceWaitsUnderTheLegsOwnLease(t *testing.T)
 // reconciliation lane must not send those bytes either while the leg's evidence sits above the reference. Each refusal
 // is back-pressure and spends nothing; once the scanner passes its old tip, every leg goes out once and settles.
 func TestALegSignedBeforeARewindIsNotSentWhileItsEvidenceSitsAboveTheReference(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 100*time.Millisecond, "FOR NO KEY UPDATE")
 	config := evmsweep.SweepTaskConfig{
 		Owner: "rewound-signing", LeaseDuration: 8 * time.Second, PlanningPageSize: 100, PollInterval: 20 * time.Millisecond,
@@ -724,6 +731,7 @@ func TestALegSignedBeforeARewindIsNotSentWhileItsEvidenceSitsAboveTheReference(t
 // A rewind inside the count after a leg's claim lifts its evidence above the reference: the leg waits under its own
 // lease, as for any back-pressure, and signs on that one claim once the scanner passes its old reference again.
 func TestAClaimedLegWaitsOutAShallowRewindUnderItsOwnLease(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	ctx := context.Background()
 	f.planAll(t)

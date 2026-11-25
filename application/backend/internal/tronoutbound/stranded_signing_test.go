@@ -53,6 +53,7 @@ const withdrawalState = `
 
 // Back-pressure, not a delivery: the claim is released with its attempt refunded.
 func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		node brokenNode
@@ -107,6 +108,7 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 
 // Past the whole budget and a reaper pass, a timing-out head read spends nothing. As runtime.
 func TestAHeadReadThatKeepsTimingOutSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := newAdoptionFixture(t)
 	ctx := context.Background()
 	budget := fixture.scalar(t, `SELECT max_attempts FROM withdrawals WHERE id = ?`, fixture.withdrawalID)
@@ -222,6 +224,7 @@ func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
 
 // No parked state exists: each release counts an attempt, and the reaper closes the row once spent.
 func TestABurnAddressDestinationIsNotRetriedForever(t *testing.T) {
+	t.Parallel()
 	fixture := newAdoptionFixtureFor(t, tronBurnAddress)
 	ctx := context.Background()
 	mustExec(t, fixture.db, `UPDATE withdrawals SET max_attempts = 2 WHERE id = ?`,

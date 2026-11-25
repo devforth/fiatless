@@ -8,11 +8,6 @@ import (
 
 // The drift gauge names the out-of-band pending nonce while the payout lane keeps reading it, and goes once it is stale.
 func TestTheTreasuryNonceDriftGaugeNamesTheOutsideNonceWhileItIsFresh(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	db, n := evmMoneyNetwork(t)
 	series := `fiatless_evm_treasury_nonce_drift{network_id="` + n.blockchainID.String() + `"}`
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
@@ -28,11 +23,6 @@ func TestTheTreasuryNonceDriftGaugeNamesTheOutsideNonceWhileItIsFresh(t *testing
 
 // An unacknowledged failed-payout landing is counted by kind; acknowledging it clears the count.
 func TestTheIncidentGaugeCountsUnacknowledgedFailedPayoutLandings(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	db, n := evmMoneyNetwork(t)
 	transactionID := n.transaction(t, n.hash(), "confirmed", true, 0)
 	walletID := n.depositWallet(t).walletID

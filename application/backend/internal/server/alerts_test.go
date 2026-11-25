@@ -64,12 +64,6 @@ type alertRuleFile struct {
 }
 
 func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	rules := loadAlertRules(t)
 	db := testutil.NewPostgresDB(t)
 	exported := exportedMetricNames(t, db)

@@ -24,11 +24,6 @@ import (
 
 // The store builds the 202 bodies and computes waiting_reason, so only a real database can show them to the spec.
 func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(cleanup)
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
 	network := constants.GetBitcoinBlockchainID(models.BitcoinSignet)

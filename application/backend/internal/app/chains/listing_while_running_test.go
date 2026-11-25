@@ -88,6 +88,7 @@ func createListedWallet(store *repositories.SQLExternalAPIStore, networkID, asse
 
 // The pilot lists its tokens on running deployments; each network reopens on its own scanner's adoption.
 func TestAListingWhileRunningReopensItsNetworkOnceItsScannerAdopts(t *testing.T) {
+	t.Parallel()
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)
 	db := runtimeRoleDB(t, owner)

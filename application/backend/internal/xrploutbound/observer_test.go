@@ -13,6 +13,7 @@ import (
 
 // Balances and the funding gate read the reserve whether or not a payout is due; the observer never looks at payouts.
 func TestTheReserveObserverReadsOnlyAMissingOrStaleReading(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &reserveNode{balance: 50_000_000}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

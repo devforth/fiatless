@@ -139,6 +139,7 @@ func TestAWrongKeptAnswerStopsHoldingOnceAProviderAnswersLowerAtANewerBlock(t *t
 // A retired answer counts nowhere a kept answer counts: the payout gate and preparation, the schema's release of a
 // payout's or a top-up's allocation, the consumed-nonce candidates and door, and a gap fill's proof.
 func TestARetiredAnswerIsEvidenceOfNothing(t *testing.T) {
+	t.Parallel()
 	reconciled := seedReconciliationFixture(t)
 	fixture := reconciled.preparationFixture
 	tip := int64(testReorgDepth + 2)
@@ -195,6 +196,7 @@ func TestARetiredAnswerIsEvidenceOfNothing(t *testing.T) {
 // The schema retires a kept answer only on a lower one read at a newer canonical block the chain has confirmed, and a
 // retirement never changes: the runtime may add one, and nothing may edit or remove it.
 func TestOnlyALowerAnswerAtANewerConfirmedBlockRetiresAKeptOne(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	// A count of 2 through block 5: block 4 is confirmed, block 5 is not yet.
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 2, 5)
@@ -263,6 +265,7 @@ func TestOnlyALowerAnswerAtANewerConfirmedBlockRetiresAKeptOne(t *testing.T) {
 // Each transaction the treasury sent that landed by the newer block took a nonce, so an answer below their count retires
 // nothing: a node answering 0 for a block it does not hold cannot retire the true answer an outside send left.
 func TestAnAnswerBelowTheTreasurysLandedSendsRetiresNothing(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 2, 5)
 	// An outside transaction from the treasury landed at block 1.

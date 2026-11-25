@@ -193,6 +193,7 @@ func TestAReorgedOutPayoutWithNoAttemptsLeftFailsAndEndsItsReorgCase(t *testing.
 // No lane can prove the send absent yet, so a person ends the case: the network thaws, and the payout keeps its
 // holds until its bytes land or its lane proves them gone.
 func TestTheReorgCaseDoorThawsTheNetworkAndLeavesThePayoutItsHolds(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	other := f.seedPayout(t, f.assetID, "1.5")
 	f.park(t, other)
@@ -249,6 +250,7 @@ func TestTheReorgCaseDoorThawsTheNetworkAndLeavesThePayoutItsHolds(t *testing.T)
 
 // One fork can orphan several payouts: the account they share thaws only with the last case that fenced it.
 func TestASharedAccountThawsOnlyWithTheLastReorgCase(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	first := f.signAccepted(t, time.Hour)
 	f.seedPayout(t, f.assetID, "1.5")
@@ -274,6 +276,7 @@ func TestASharedAccountThawsOnlyWithTheLastReorgCase(t *testing.T) {
 // A settled payout's reversal credits would turn spendable while its bytes may land again, and bytes back on chain
 // end their case by reappearing: neither is superseded.
 func TestTheReorgCaseDoorLeavesWhatOnlyAReappearanceEnds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, refusal string
 		reorg         func(*testing.T, adoptionFixture, PreparedTransaction)
@@ -325,6 +328,7 @@ func TestTheReorgCaseDoorLeavesWhatOnlyAReappearanceEnds(t *testing.T) {
 
 // Written by hand, a supersession must still name its code and audit row, and leave no freeze behind.
 func TestASupersededReorgCaseNamesWhyAndThawsWhatItFroze(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	prepared := f.signAccepted(t, time.Hour)
 	f.reorgOut(t, prepared.TxHash)

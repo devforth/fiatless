@@ -14,6 +14,7 @@ import (
 )
 
 func TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount(t *testing.T) {
+	t.Parallel()
 	const (
 		accountBalance   = "0.000025"
 		withdrawalAmount = "0.000005"

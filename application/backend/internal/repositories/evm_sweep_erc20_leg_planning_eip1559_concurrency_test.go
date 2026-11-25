@@ -15,6 +15,7 @@ import (
 )
 
 func TestEVMSweepERC20LegPlanningPersistsExactEIP1559ArithmeticAndPolicyDigest(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
@@ -69,6 +70,7 @@ func TestEVMSweepERC20LegPlanningPersistsExactEIP1559ArithmeticAndPolicyDigest(t
 }
 
 func TestEVMSweepERC20LegPlanningConcurrentConflictingFirstWriterWins(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),

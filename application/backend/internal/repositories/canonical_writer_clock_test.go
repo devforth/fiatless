@@ -56,6 +56,7 @@ func wantOneDatabaseInstant(t *testing.T, write string, stamps []writerStamp) {
 // As the runtime role, against a database whose clock is an hour off this host's either way: the confirmation
 // worker and the rewind stamp the database's clock, and CHECKs compare their stamps with the writer's created_at.
 func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
+	t.Parallel()
 	for name, skew := range map[string]time.Duration{"host ahead": -time.Hour, "host behind": time.Hour} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()

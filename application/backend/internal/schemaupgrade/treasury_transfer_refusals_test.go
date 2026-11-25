@@ -24,7 +24,6 @@ func migrationBody(t *testing.T, name string) string {
 
 // A mark a custody reading held before the upgrade keeps its time; prove-reversible starts from an empty database.
 func TestARefusalMarkOnACustodyReadingMovesWithItsTime(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	rolledBack := errors.New("rolled back")
 

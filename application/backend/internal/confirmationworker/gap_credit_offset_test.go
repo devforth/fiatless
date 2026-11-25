@@ -121,6 +121,7 @@ func (f evmCustomers) compareA(t *testing.T, ether string) {
 // C-08: an operator credited the gap with T's hash, then a fixed decoder recorded T: both counted, and the double credit
 // could be spent until an engineer reversed it. The credit is reversed as T posts, in its transaction.
 func TestAGapCreditItsLateChainEffectRepeatsIsReversedBesideIt(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	// The operator's spelling: upper case, no 0x.
 	incident := creditGapAtA(t, f, "1.5", strings.ToUpper(lateCallHash[2:]))
@@ -159,6 +160,7 @@ func TestAGapCreditItsLateChainEffectRepeatsIsReversedBesideIt(t *testing.T) {
 
 // Two credits naming one movement: the movement repeats one of them, the first, and the other stays credited.
 func TestALateEffectSupersedesOneCreditOfItsMovement(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	first := creditGapAtA(t, f, "1.5", lateCallHash)
 	// The chain held 1.5 more at the next comparison, and the operator named the same transaction again.
@@ -181,6 +183,7 @@ func TestALateEffectSupersedesOneCreditOfItsMovement(t *testing.T) {
 
 // What the credit names must be the movement: anything less stays credited, for the operator's door.
 func TestAGapCreditStaysWhereTheLateEffectIsAnotherMovement(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		hash string
 		to   func(f evmCustomers) []string
@@ -208,6 +211,7 @@ func TestAGapCreditStaysWhereTheLateEffectIsAnotherMovement(t *testing.T) {
 // The movement counts once it posts: a transaction confirmed before it is the project's posts nothing, so the credit stays
 // the only count until its link arrives and the late work posts the movement, the reversal beside it.
 func TestAGapCreditIsReversedOnlyAsItsMovementPosts(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	incident := creditGapAtA(t, f, "1.5", lateCallHash)
 	transaction := f.call(t, "0x"+strings.Repeat("ab", 32), f.stranger, nil, []chainevm.InternalTransfer{{

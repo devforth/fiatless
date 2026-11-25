@@ -7,6 +7,7 @@ import (
 )
 
 func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	var retainedPublicDatabaseACLs int64
 	if err := db.Raw(`

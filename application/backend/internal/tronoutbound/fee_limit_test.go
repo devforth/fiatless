@@ -51,6 +51,7 @@ func TestATronTokenPayoutSignsANewHoldersEnergyAtTodaysPrice(t *testing.T) {
 // A token below the highest factor reaches one period's rise at most before its payout expires: USDD at 0 signs 1.2
 // of its energy, where 4.4 would have it wait past 121 sun and the 15 TRX signed before paid it up to 541.
 func TestATokenBelowTheHighestFactorSignsOnlyOnePeriodsRise(t *testing.T) {
+	t.Parallel()
 	foreign := usddIntoNewHolder
 	foreign.Foreign = true
 	lowered := pricedAt(100)
@@ -91,6 +92,7 @@ func charged(base []int64, factor int64) Energy {
 // A rise read off energy_used undercounts the opcodes whose penalty floored to nothing; the base at the factor the
 // opcodes can reach covers the next period at every factor a token can stand at, read, read stale or not readable.
 func TestTheFeeLimitCoversTheNextMaintenancePeriodAtEveryFactor(t *testing.T) {
+	t.Parallel()
 	ops := func(writes ...int64) []int64 {
 		return append(slices.Repeat([]int64{3}, 1_500), writes...)
 	}
@@ -129,6 +131,7 @@ func TestTheFeeLimitCoversTheNextMaintenancePeriodAtEveryFactor(t *testing.T) {
 // One more write from zero at the factor the token's opcodes can reach, here also above a highest factor governance
 // lowered, or at a factor no read gave.
 func TestATokenThatRefusesANewHolderSignsOneMoreWriteFromZero(t *testing.T) {
+	t.Parallel()
 	own := Energy{Used: 40_000, Penalty: 30_000}
 	elsewhere := own
 	elsewhere.Foreign = true
@@ -167,6 +170,7 @@ func TestAFeeLimitTheHoldCannotCoverIsNeverSigned(t *testing.T) {
 }
 
 func TestAFeeLimitIsNeverPricedFromUnusableAnswers(t *testing.T) {
+	t.Parallel()
 	falling := pricedAt(100)
 	falling.EnergyIncreaseFactor = -1
 	for name, test := range map[string]struct {

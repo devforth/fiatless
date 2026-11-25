@@ -21,6 +21,7 @@ import (
 
 // A top-up held again on its second claim ends its plan, as any second miss does: an outcome, not a failed cycle.
 func TestATopUpsSecondHeldClaimEndsItsPlanWithoutFailingTheCycle(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	f.outsideNonceAboveTheCursor(t)
 	f.planAll(t)
@@ -60,6 +61,7 @@ func TestATopUpsSecondHeldClaimEndsItsPlanWithoutFailingTheCycle(t *testing.T) {
 
 // A hold whose drift row cannot be written is a failure, not an outcome: its cycle fails, naming the write.
 func TestATopUpHoldWhoseDriftRowFailsFailsItsCycle(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	f.outsideNonceAboveTheCursor(t)
 	testutil.MustExec(t, f.db, `CREATE FUNCTION test_refuse_nonce_drift() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -181,6 +181,7 @@ func (f evmCustomers) reorg(t *testing.T, transactionID uuid.UUID, blockHash str
 // A stranger's call pays customers A and B in ether (traced) and an allowlisted token, and one Transfer log moves a
 // token out of B. B still nets +4, so none of our wallets ends it with less and both customers are named.
 func TestAStrangersCallThatMovesACustomersTokenNamesTheCustomersItPays(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	lower := strings.ToLower
 	transactionID, reads := f.confirm(t, f.stranger, []chainevm.LogObservation{
@@ -237,6 +238,7 @@ func TestAStrangersCallThatMovesACustomersTokenNamesTheCustomersItPays(t *testin
 // A stranger's call that leaves one of our wallets with less of an asset pays no customer in that asset: money
 // that was already ours, or already credited to a customer, would otherwise be credited again.
 func TestAStrangersCallThatTakesFromOurWalletsPaysNoCustomerInThatAsset(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		logs     func(f evmCustomers) []chainevm.LogObservation
@@ -352,6 +354,7 @@ func (f evmCustomers) tokenEvents(t *testing.T, transactionID uuid.UUID) map[str
 // A reorg re-includes a stranger's call at other log indexes, re-executed: it paid the treasury before and takes from
 // it now. The orphaned events must not offset the live net, or customer A is named again.
 func TestAReincludedCallIsJudgedByItsLiveEventsOnly(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	orphanedBlock, liveBlock := "0x"+strings.Repeat("ab", 32), "0x"+strings.Repeat("ba", 32)
 	paidA := []statusOutboxWallet{{WalletID: f.depositA.String(), ExternalID: "customer-a1",
@@ -405,6 +408,7 @@ func TestAReincludedCallIsJudgedByItsLiveEventsOnly(t *testing.T) {
 
 // A deposit re-included at another log index keeps its orphaned event: every read, Home's arriving sum too, counts 10.
 func TestAReincludedTokenDepositIsCountedOnce(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	orphanedBlock, liveBlock := "0x"+strings.Repeat("ab", 32), "0x"+strings.Repeat("ba", 32)
 	transactionID, _ := f.confirm(t, f.stranger, []chainevm.LogObservation{

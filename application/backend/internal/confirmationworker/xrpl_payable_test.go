@@ -50,6 +50,7 @@ func (unusedXRPLSigner) Sign(map[string]any) (string, string, error) {
 // The lane re-reads the treasury only for a due payout or a ten-minute-old reading, so after a settlement the stored
 // account_info still shows what the payout paid: the payable takes off what the ledger took above that reading.
 func TestTheXRPLPayableLeavesOutWhatAPayoutTookAfterTheReading(t *testing.T) {
+	t.Parallel()
 	lane := settleXRPLLane(t, false, true) // 12.5 XRP and a 12-drop fee, landed and settled at ledger 7
 	var blockchainID, assetID uuid.UUID
 	if err := lane.db.Raw(`SELECT blockchain_id, chain_asset_id FROM withdrawals WHERE id = ?`, lane.withdrawalID).

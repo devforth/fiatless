@@ -21,6 +21,7 @@ import (
 )
 
 func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {
+	t.Parallel()
 	canonical := &solanaChain{
 		cfg:    solanaConfig{Mode: config.ModeTestnet},
 		bundle: &solanaruntime.Bundle{},
@@ -32,6 +33,7 @@ func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {
 }
 
 func TestBitcoinUTXOIngestionIsBoundToTheCanonicalRuntime(t *testing.T) {
+	t.Parallel()
 	chain := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeTestnet}}
 	if chain.ingester != nil {
 		t.Fatal("a disabled Bitcoin runtime composed a UTXO ingester")
@@ -44,6 +46,7 @@ func TestBitcoinUTXOIngestionIsBoundToTheCanonicalRuntime(t *testing.T) {
 }
 
 func TestXRPLCanonicalRefusesWithoutANode(t *testing.T) {
+	t.Parallel()
 	chain := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeTestnet,
 	}}
@@ -59,6 +62,7 @@ func TestXRPLCanonicalRefusesWithoutANode(t *testing.T) {
 // net/http quotes a value that is no URL in its error, and /readyz shows a composition refusal unauthenticated: a key
 // pasted into a node setting is refused by the setting's name before any client sees it.
 func TestANodeURLThatIsNoURLIsRefusedByItsNameAlone(t *testing.T) {
+	t.Parallel()
 	const pasted = "ZZ25PASTEDKEY0123456789abcdefXYZ"
 	networks := func(t *testing.T) *gorm.DB {
 		db := testutil.NewPostgresDB(t)
@@ -107,6 +111,7 @@ func TestANodeURLThatIsNoURLIsRefusedByItsNameAlone(t *testing.T) {
 }
 
 func TestCanonicalReferencesFollowTheProcessMode(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct {
 		testnet, mainnet      func() string
 		wantTestnet, wantMain string
@@ -142,6 +147,7 @@ func TestCanonicalReferencesFollowTheProcessMode(t *testing.T) {
 }
 
 func TestMainnetBitcoinRefusesWithdrawalsWithoutASweep(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	chain := &bitcoinChain{cfg: bitcoinConfig{
 		Mode:     config.ModeMainnet,
@@ -178,6 +184,7 @@ func (stubActivationHook) WalletActivated(
 }
 
 func TestTronSweepHistoryGate(t *testing.T) {
+	t.Parallel()
 	if err := tronSweepHistoryGate(nil, ""); err == nil {
 		t.Fatal("a missing history lane was accepted; the sweep would run and consolidate nothing")
 	} else if !strings.Contains(err.Error(), "TRONSCAN_BASE_URL") {

@@ -89,6 +89,7 @@ func (f *outboundFixture) settledConsolidation(t *testing.T) (runID uuid.UUID, t
 // Specula bitcoin-versions BV-1 to BV-7, each up to the one-block reorg that harmed it on a network confirming at
 // 1 under a scanner following five-deep reorgs: no runtime following that reorg composes there now.
 func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
+	t.Parallel()
 	const coin = "0x" + nonPalindromicTxID + ":0"
 	for _, finding := range []struct {
 		name string

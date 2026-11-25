@@ -16,12 +16,6 @@ import (
 // lock on the credits), a scrape serves the newest read aged to now inside its budget, fails as an unreadable gauge
 // does once that read is unsweptStale old, and serves the next read once it finishes.
 func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	db, n := evmMoneyNetwork(t)
 	n.sweepPolicy(t)
 	n.deposit(t, n.depositWallet(t), time.Hour)
@@ -83,11 +77,6 @@ func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
 // before them. Each credit's transaction is found by its key, never among every confirmed transaction of the network.
 func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	testutil.Budget(t)
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 
 	db, n := evmMoneyNetwork(t)
 	// Statistics of a young network, from before its history and the storm: every table here looks tiny.

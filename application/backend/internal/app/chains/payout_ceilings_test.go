@@ -25,6 +25,7 @@ func (c *ceilingTestChain) PayoutCeilings() map[uuid.UUID]treasurycustody.Payout
 
 // Every family with a payout lane tells the treasury overview what its gate holds back; a chain without one is absent.
 func TestEveryPayoutFamilyReportsItsCeilings(t *testing.T) {
+	t.Parallel()
 	for name, chain := range map[string]Chain{
 		"xrpl": &xrplChain{}, "tron": &tronChain{}, "solana": &solanaChain{}, "bitcoin": &bitcoinChain{},
 		"evm": &evmChain{},

@@ -67,6 +67,7 @@ func TestTheTronHistoryTaskNamesAFailingTronscan(t *testing.T) {
 }
 
 func TestTronCanonicalRuntimeRefusesWithoutANode(t *testing.T) {
+	t.Parallel()
 	chain := &tronChain{cfg: tronConfig{
 		Mode: config.ModeTestnet,
 	}}
@@ -80,6 +81,7 @@ func TestTronCanonicalRuntimeRefusesWithoutANode(t *testing.T) {
 }
 
 func TestAnUnprovisionedTronBundleSchedulesNothing(t *testing.T) {
+	t.Parallel()
 	canonical := &tronChain{
 		cfg:    tronConfig{Mode: config.ModeTestnet},
 		bundle: &tronruntime.Bundle{},
@@ -91,6 +93,7 @@ func TestAnUnprovisionedTronBundleSchedulesNothing(t *testing.T) {
 }
 
 func TestTronCanonicalReferenceMatchesTheProcessMode(t *testing.T) {
+	t.Parallel()
 	testnet := &tronChain{cfg: tronConfig{Mode: config.ModeTestnet}}
 	if got := testnet.canonicalReference(); got != tronruntime.NileReference {
 		t.Fatalf("testnet reference = %q, want %q", got, tronruntime.NileReference)

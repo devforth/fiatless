@@ -25,6 +25,7 @@ func (f adoptionFixture) tokenHold(t *testing.T, assetID uuid.UUID) string {
 
 // A spent payout stays due for the reaper, and one waiting on the treasury keeps that reason, while the token is held.
 func TestAHoldBackLeavesASpentPayoutAndATreasuryWaitAsTheyWere(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	prices := pricedAt(210)
 	token, node := f.usdtPayout(t, &prices)
@@ -83,6 +84,7 @@ func TestAHoldBackLeavesASpentPayoutAndATreasuryWaitAsTheyWere(t *testing.T) {
 // no longer spends its budget writing them. The token's other payouts are left unclaimed while the held one alone asks
 // the price; payouts of other assets go out meanwhile; once one fits, the hold ends and they are claimed again.
 func TestAHeldTokenIsOneRowAndItsPayoutsComeBackWhenOneFits(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	prices := pricedAt(210)
 	token, node := f.usdtPayout(t, &prices)

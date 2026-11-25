@@ -16,6 +16,7 @@ import (
 // Round 24 (DL-3, SOL-15): a stranger opens a second token account the deposit wallet owns and pays it one token.
 // Ingestion credits the wallet, so its ledger stands above its associated account, the one the sweep reads and moves.
 func TestATokenPaidOutsideTheWalletsTokenAccountLeavesItsSweepToRun(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		// Everything the wallet's token accounts of the mint hold, atomic; zero is its associated account alone.

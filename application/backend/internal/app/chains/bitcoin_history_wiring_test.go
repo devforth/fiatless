@@ -11,6 +11,7 @@ import (
 
 // Through the real Provision: an injected worker proves the type compiles, not that startup builds one.
 func TestBitcoinProvisionComposesTheHistoryLane(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)

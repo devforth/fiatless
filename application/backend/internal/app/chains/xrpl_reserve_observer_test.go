@@ -59,6 +59,7 @@ func taskNamed(scheduled []tasks.Task, name string) (tasks.Task, bool) {
 
 // Balances and the treasury funding gate read the reserve whether or not this deployment pays out.
 func TestADepositOnlyXRPLNetworkKeepsItsTreasuryReadingFresh(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	var reads atomic.Int64
@@ -110,6 +111,7 @@ func TestADepositOnlyXRPLNetworkKeepsItsTreasuryReadingFresh(t *testing.T) {
 
 // One reader per composition: the payout lane reads the treasury itself, so no observer is added beside it.
 func TestAnIdleXRPLPayoutLaneReadsTheTreasuryOnce(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	var reads atomic.Int64
@@ -144,6 +146,7 @@ func TestAnIdleXRPLPayoutLaneReadsTheTreasuryOnce(t *testing.T) {
 
 // Read-only, so mainnet's deposit-only XRPL composes it too.
 func TestAMainnetXRPLNetworkComposesTheReserveObserver(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	mainnet := &xrplChain{
 		cfg:  xrplConfig{Mode: config.ModeMainnet, NodeUrl: "http://127.0.0.1:1", RPS: 10},

@@ -13,12 +13,6 @@ import (
 
 // A capability whose query timed out is not reported missing; one the schema lacks still is.
 func TestReadinessTellsAMissingCapabilityFromACheckThatFailed(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	t.Run("a capability query that times out says the check failed", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
 		holder := ownerDB.Begin()
@@ -61,12 +55,6 @@ func TestReadinessTellsAMissingCapabilityFromACheckThatFailed(t *testing.T) {
 
 // A retired network scans no more: its checkpoint neither ages the oldest figure nor names a wait or a halt.
 func TestReadinessMoneyLanesIgnoreARetiredNetwork(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	ownerDB := testutil.NewPostgresDB(t)
 	running, retired := seedScannedNetwork(t, ownerDB, "Running"), seedScannedNetwork(t, ownerDB, "Retired")
 	mustSeed(t, ownerDB, `

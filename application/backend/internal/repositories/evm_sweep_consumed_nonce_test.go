@@ -106,6 +106,7 @@ func reconcileAsRuntime(t *testing.T, fixture preparedFixture, node *recoveryNod
 }
 
 func TestASweepLegWhoseNonceAnotherTransactionTookReleases(t *testing.T) {
+	t.Parallel()
 	for name, drive := range map[string]func(*testing.T) (preparedFixture, evmsweep.PreparedSweepAttempt){
 		"broadcast, the node lost it": func(t *testing.T) (preparedFixture, evmsweep.PreparedSweepAttempt) {
 			fixture, prepared, _ := evictionFixture(t)
@@ -189,6 +190,7 @@ func broadcastTwoLegTokenLeg(t *testing.T, fixture twoLegSigningFixture) evmswee
 
 // The settled top-up keeps its fee; the token leg whose nonce was taken ends the plan and gives the hold back.
 func TestATokenLegWhoseNonceWasTakenReleasesBesideItsSettledTopUp(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	prepared := broadcastTwoLegTokenLeg(t, fixture)
 	node := &recoveryNode{canonicalNonce: prepared.Nonce + 1, pending: prepared.Nonce + 1}
@@ -231,6 +233,7 @@ func TestATokenLegWhoseNonceWasTakenReleasesBesideItsSettledTopUp(t *testing.T) 
 
 // A broadcast leg is read at a confirmed block only once the eviction check saw its nonce taken.
 func TestABroadcastSweepLegIsNotReadForAProofUntilFlagged(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictionFixture(t)
 	node := &recoveryNode{canonicalNonce: signed.Nonce() + 1, found: signed}
 	reconcileAsRuntime(t, fixture, node)
@@ -242,6 +245,7 @@ func TestABroadcastSweepLegIsNotReadForAProofUntilFlagged(t *testing.T) {
 
 // A stale, halted or failing checkpoint confirms nothing: a leg in reconciliation stays held, however the tick ends.
 func TestASweepLegIsNotReleasedOnAnUnhealthyCheckpoint(t *testing.T) {
+	t.Parallel()
 	for name, fault := range map[string]string{
 		"stale":   `UPDATE chain_sync_checkpoints SET scanner_stale = TRUE WHERE blockchain_id = ?`,
 		"halted":  `UPDATE chain_sync_checkpoints SET halted_at = now(), halt_reason = 'test halt' WHERE blockchain_id = ?`,
@@ -262,6 +266,7 @@ func TestASweepLegIsNotReleasedOnAnUnhealthyCheckpoint(t *testing.T) {
 
 // A leg whose own bytes landed is adoption's, even while its case waits: the release never tries it.
 func TestASweepLegWhoseOwnBytesLandedIsLeftToAdoption(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
 	testutil.MustExec(t, fixture.db, `
@@ -275,6 +280,7 @@ func TestASweepLegWhoseOwnBytesLandedIsLeftToAdoption(t *testing.T) {
 // The plan ends only with its last live leg: while a reorged top-up's nonce is free its bytes can land, so the token
 // leg whose nonce was taken waits.
 func TestATokenLegWaitsWhileItsTopUpIsReorged(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	prepared := broadcastTwoLegTokenLeg(t, fixture)
 	var topUp struct {
@@ -317,6 +323,7 @@ func TestATokenLegWaitsWhileItsTopUpIsReorged(t *testing.T) {
 
 // A node that cannot read the nonce at the confirmed block fails the tick, so task health shows it.
 func TestAnUnreadableConfirmedNonceFailsTheSweepTick(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
 	node := &recoveryNode{pending: prepared.Nonce + 1, nonceErr: errors.New("header not found")}
@@ -329,6 +336,7 @@ func TestAnUnreadableConfirmedNonceFailsTheSweepTick(t *testing.T) {
 
 // A reconciliation a worker holds is not stranded: the leg is released once that worker lets its case go.
 func TestASweepLegWaitsForItsRunningReconciliation(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
 	lease := claimSweepReconciliationLease(t, fixture)
@@ -341,10 +349,11 @@ func TestASweepLegWaitsForItsRunningReconciliation(t *testing.T) {
 		t.Fatalf("%d running cases, want the claimed one still running", running)
 	}
 
-	if _, err := fixture.store.RetrySweepReconciliation(t.Context(), lease, time.Millisecond,
+	if _, err := fixture.store.RetrySweepReconciliation(t.Context(), lease, recoveryRetryDelay,
 		"reconciliation_nonce_ahead"); err != nil {
 		t.Fatalf("let the case go: %v", err)
 	}
+	time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
 	reconcileAsRuntime(t, fixture, node)
 	requireReleased(t, fixture, prepared)
 }
@@ -393,6 +402,7 @@ func deepenSweepConfirmations(t *testing.T, fixture preparedFixture, required, t
 
 // Taken at the scanner's tip is not taken at a confirmed block: the flag goes up, nothing is released.
 func TestANonceTakenOnlyAboveTheConfirmedBlockReleasesNothing(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, _ := evictionFixture(t)
 	hashes := deepenSweepConfirmations(t, fixture, 2, fixture.block.Position+1)
 	node := &recoveryNode{noncesAt: map[common.Hash]uint64{
@@ -415,6 +425,7 @@ func TestANonceTakenOnlyAboveTheConfirmedBlockReleasesNothing(t *testing.T) {
 }
 
 func TestASweepLegIsNotReleasedWithoutItsProof(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		prepare func(*testing.T, preparedFixture, evmsweep.PreparedSweepAttempt)
 		nonce   func(evmsweep.PreparedSweepAttempt) uint64
@@ -450,6 +461,7 @@ func TestASweepLegIsNotReleasedWithoutItsProof(t *testing.T) {
 
 // Released, the address plans again from its recorded balances in the next session.
 func TestAReleasedSweepLegPlansAgain(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, _ := evictionFixture(t)
 	node := &recoveryNode{canonicalNonce: prepared.Nonce + 1}
 	for tick := 0; tick < 2; tick++ {
@@ -476,6 +488,7 @@ func TestAReleasedSweepLegPlansAgain(t *testing.T) {
 
 // The schema keeps each release step to its proof.
 func TestTheSchemaReleasesATakenNonceOnlyOnItsProof(t *testing.T) {
+	t.Parallel()
 	const replace = `
 		UPDATE evm_sweep_nonce_allocations
 		   SET status = 'replaced', terminal_at = clock_timestamp(), updated_at = clock_timestamp()

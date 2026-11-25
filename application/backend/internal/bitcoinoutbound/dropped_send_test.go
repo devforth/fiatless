@@ -80,6 +80,7 @@ func TestAnAcceptedBitcoinSendThatNeverLandsIsFencedOnceAttemptsRunOut(t *testin
 // Pins a known gap: an evicted `broadcast` row cannot requeue until the lifecycle trigger admits
 // broadcast -> queued on a Bitcoin eviction proof; today it admits only XRPL's absence proof.
 func TestAnAcceptedBitcoinSendThatNeverLandsCannotBeRequeuedUntilTheSchemaAdmitsIt(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.acceptedSend(t)

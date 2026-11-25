@@ -13,6 +13,7 @@ import (
 // A console policy change applies at restart. A two-leg sweep between its settled top-up and its token leg must
 // still sign that leg: its hold keeps the treasury's lane, so until it finishes every EVM payout waits.
 func TestAPolicyChangeMidSweepStillSignsTheEVMTokenLeg(t *testing.T) {
+	t.Parallel()
 	for _, tokenRetain := range []string{"0.5", "0"} {
 		t.Run("token retain "+tokenRetain, func(t *testing.T) {
 			fixture := newTwoLegSigningFixture(t)

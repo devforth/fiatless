@@ -52,6 +52,7 @@ type canonicalReorgPostingPair struct {
 }
 
 func TestReverseReorgTxPreSettlementRetainsActiveHoldsAndEmitsOutboundEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
 	)
@@ -82,6 +83,7 @@ func TestReverseReorgTxPreSettlementRetainsActiveHoldsAndEmitsOutboundEvidence(t
 }
 
 func TestReverseReorgTxSettledSuccessFreezesAndExactlyReversesOnce(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress,
 	)
@@ -109,6 +111,7 @@ func TestReverseReorgTxSettledSuccessFreezesAndExactlyReversesOnce(t *testing.T)
 }
 
 func TestReverseReorgTxSettledFailureReversesFeeAndFencesPrincipal(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateConfirmed, false, false, true, testSignerAddress,
 	)
@@ -146,6 +149,7 @@ func TestReverseReorgTxSettledFailureReversesFeeAndFencesPrincipal(t *testing.T)
 }
 
 func TestReverseReorgTxNativeUsesOneFrozenAccountWithTwoPurposeFences(t *testing.T) {
+	t.Parallel()
 	fixture := seedNativeCanonicalReorgFixture(t, true)
 	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "native-reorg-settlement")
 	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
@@ -176,6 +180,7 @@ func TestReverseReorgTxNativeUsesOneFrozenAccountWithTwoPurposeFences(t *testing
 }
 
 func TestConfirmedOutboundReappearanceResolvesAndRepeatedReorgStartsNextGeneration(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
 	)

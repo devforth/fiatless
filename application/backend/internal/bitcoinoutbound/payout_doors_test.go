@@ -77,6 +77,7 @@ func TestARulingOnASetAsidePayoutSettlesItOnTheNextPass(t *testing.T) {
 
 // A Bitcoin transaction never expires: a payout that signed one is never failed by the door, set aside or overdue.
 func TestThePayoutDoorNeverFailsABitcoinPayoutThatSigned(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)

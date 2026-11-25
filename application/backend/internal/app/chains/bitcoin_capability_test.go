@@ -11,6 +11,7 @@ import (
 )
 
 func TestBitcoinProvisionPublishesOnlyTheComposedLanes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)

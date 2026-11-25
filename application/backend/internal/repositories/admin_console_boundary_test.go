@@ -39,6 +39,7 @@ func consoleAuditInsert(admin *gorm.DB, id uuid.UUID, actorType, action string) 
 }
 
 func TestAdminConsoleRecordsWhoMadeAChange(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	id := uuid.New()
 
@@ -74,6 +75,7 @@ func TestAdminConsoleRecordsWhoMadeAChange(t *testing.T) {
 }
 
 func TestAdminConsoleCannotStampItsOwnTime(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	id := uuid.New()
 
@@ -104,6 +106,7 @@ func TestAdminConsoleCannotStampItsOwnTime(t *testing.T) {
 }
 
 func TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
@@ -155,6 +158,7 @@ func TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace(t *testing.T) {
 }
 
 func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
@@ -187,6 +191,7 @@ func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
 
 // Migrations seed only security_admin; observer and operator are created by the console at boot.
 func TestAdminUserRolesReferenceARow(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	insert := func(role string) error {
@@ -289,6 +294,7 @@ func TestAdminUserRolesReferenceARow(t *testing.T) {
 
 // AdminForth's bulk delete runs beforeSave hooks concurrently, so only a serialized trigger can hold this.
 func TestConsoleRoleAdministrationSurvivesConcurrentDeletes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	// The plain account matters: deleting every account empties the console, which the exemption allows.
@@ -401,6 +407,7 @@ func waitForLockWaiter(t *testing.T, db *gorm.DB) {
 
 // Lives in Go: the admin image lacks the migrations directory, so a TypeScript test would fail the build.
 func TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys(t *testing.T) {
+	t.Parallel()
 	migration := filepath.Join(testutil.MigrationsDir(t),
 		"19_console_roles_carry_their_own_permissions.up.sql")
 	sql, err := os.ReadFile(migration)

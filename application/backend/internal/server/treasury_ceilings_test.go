@@ -33,11 +33,6 @@ func (c learningChain) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeil
 // Codex R08 (round 30 SOLANA review): the router took the lanes' payout ceilings once, at startup, so one a lane learns
 // while it runs (Solana's rent minimums) never reached the treasury overview. The route asks them at every request.
 func TestTheTreasuryRouteAsksTheLanesForTheirCeilingsAtEveryRequest(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(cleanup)
 	asked := 0
 	digest := sha256.Sum256([]byte("treasury-secret"))
 	router := newRouter(&app.App{

@@ -27,11 +27,6 @@ import (
 // runtime role: one open incident per address and asset feeds UnrequestedArrivalsOpen. Accepting C's makes it an
 // ordinary deposit: its incident closes and DepositsNotSwept now watches it for a sweep.
 func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	db := testutil.NewPostgresDB(t)
 	address := func(fill string) string { return common.HexToAddress("0x" + strings.Repeat(fill, 20)).Hex() }
 	blockchainID, chainID, coinID := uuid.New(), uuid.New(), uuid.New()

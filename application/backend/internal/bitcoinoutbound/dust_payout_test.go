@@ -7,6 +7,7 @@ import (
 // A payout below its destination's dust limit, queued before the API refused one, fails by name at its first claim;
 // the next payout is paid.
 func TestADustBitcoinPayoutFailsByNameAtItsFirstClaim(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	next := f.withdrawalID

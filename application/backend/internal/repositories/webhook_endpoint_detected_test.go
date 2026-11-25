@@ -10,6 +10,7 @@ import (
 // A new endpoint receives transaction.detected unless it says no; the same URL again sets the choice it sends and
 // keeps the stored one when it sends none.
 func TestRegisteringAnEndpointAgainSetsItsDetectionChoice(t *testing.T) {
+	t.Parallel()
 	store := newExternalStore(t, testutil.NewPostgresDB(t))
 	register := func(url string, detected *bool) repositories.WebhookEndpointRecord {
 		t.Helper()

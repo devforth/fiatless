@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 
 // Only a refusal no retry clears stops at once; a database not yet up is tried again until the context ends.
 func TestConnectRetriesAFailureARetryCanClear(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	_, err := db.Connect(ctx, "host=127.0.0.1 port=1 user=fiatless_runtime password=x dbname=fiatless sslmode=disable")
 	if !errors.Is(err, context.DeadlineExceeded) {

@@ -345,6 +345,7 @@ func TestAReorgedTopUpOnOneNetworkDoesNotStarveAnother(t *testing.T) {
 // A network whose scanner is not current would refuse its claim at the checkpoint: its sweep, reserved first, waits
 // while another network's sweep is prepared.
 func TestAStaleNetworkDoesNotHeadThePreparationQueue(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	asset, block, policyID := seedSecondSweepNetwork(t, fixture.db)
 	victim := reserveSecondNetworkNativeSweep(t, fixture.db, asset, block, policyID)

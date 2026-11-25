@@ -62,6 +62,7 @@ func sourceSweepLanes(t *testing.T, fixture twoLegSigningFixture) int64 {
 
 // A plan's settled gas top-up holds the treasury no longer; the token leg's source stays held until it settles.
 func TestASettledGasTopUpGivesTheTreasuryBackToPayouts(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	if treasury, source := treasurySweepLanes(t, fixture), sourceSweepLanes(t, fixture); treasury != 1 || source != 1 {
 		t.Fatalf("before the top-up settles the plan holds treasury %d and source %d lanes, want both", treasury, source)
@@ -81,6 +82,7 @@ func TestASettledGasTopUpGivesTheTreasuryBackToPayouts(t *testing.T) {
 // SWEEPS-04: a node outage longer than the whole budget spends none of it, and once the node is back the leg's exact
 // bytes go out; the settled top-up already gave the treasury back, so payouts never waited on the sweep.
 func TestANodeOutageNeitherStrandsATwoLegSweepNorBlocksPayouts(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	networks := []uuid.UUID{fixture.asset.BlockchainID}
@@ -157,6 +159,7 @@ func TestANodeOutageNeitherStrandsATwoLegSweepNorBlocksPayouts(t *testing.T) {
 
 // While the scanner cannot read the chain nothing claims a sweep reconciliation: the node is not asked, nothing spent.
 func TestASweepReconciliationWaitsOutAnUnhealthyScanner(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	testutil.MustExec(t, fixture.db, `UPDATE chain_sync_checkpoints
 		SET scanner_stale = true, last_error = 'evm_heads_unavailable', updated_at = clock_timestamp()
@@ -189,6 +192,7 @@ func TestASweepReconciliationWaitsOutAnUnhealthyScanner(t *testing.T) {
 
 // A pending-nonce read that fails just before the resend sent nothing: the claim is refunded, unlike a drift.
 func TestSweepRebroadcastFinalNonceReadFailureSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		read     func(nonce uint64) (uint64, error)
 		code     string

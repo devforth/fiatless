@@ -247,6 +247,7 @@ func count(t *testing.T, fixture preparationFixture, model any, query string, ar
 }
 
 func TestWorkerProcessNextBroadcastsNativeWithdrawal(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -279,6 +280,7 @@ func TestWorkerProcessNextBroadcastsNativeWithdrawal(t *testing.T) {
 }
 
 func TestWorkerProcessNextIdleIsNoop(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000)}
 	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
@@ -290,6 +292,7 @@ func TestWorkerProcessNextIdleIsNoop(t *testing.T) {
 }
 
 func TestWorkerProcessNextDoesNotClaimUnwiredNetwork(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -323,6 +326,7 @@ func TestWorkerProcessNextDoesNotClaimUnwiredNetwork(t *testing.T) {
 }
 
 func TestWorkerProcessNextBroadcastsERC20WithEstimatedDynamicFee(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
@@ -367,6 +371,7 @@ func TestWorkerProcessNextBroadcastsERC20WithEstimatedDynamicFee(t *testing.T) {
 }
 
 func TestWorkerProcessNextRequeuesFeeAboveConfiguredCeiling(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -389,6 +394,7 @@ func TestWorkerProcessNextRequeuesFeeAboveConfiguredCeiling(t *testing.T) {
 }
 
 func TestWorkerProcessNextFailedSendPersistsEvidenceForReconciliation(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")

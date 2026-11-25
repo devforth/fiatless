@@ -156,6 +156,7 @@ func runtimeRoleDB(t *testing.T, owner *gorm.DB) *gorm.DB {
 
 // Mainnet boots on node_state with no Etherscan key, and an allocated wallet completes from the node alone.
 func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)

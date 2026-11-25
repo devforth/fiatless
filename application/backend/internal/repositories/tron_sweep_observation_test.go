@@ -248,6 +248,7 @@ func (n tronObservationNode) ReferenceBlockAtHead(
 
 // Tron addresses are stored exactly and start with 'T', so a lower() on either side sums nothing.
 func TestTronObservationSumsTheConfirmedBalanceItActuallyHas(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronObservationFixture(t)
 	store, err := evmsweep.NewStore(fixture.db, tronObservationPolicySet(t))
 	if err != nil {
@@ -294,6 +295,7 @@ func TestTronObservationSumsTheConfirmedBalanceItActuallyHas(t *testing.T) {
 
 // Only fires if the confirmed sum is non-zero, so it also proves that sum is load bearing.
 func TestTronObservationRefusesAHeadBalanceBelowTheLedger(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronObservationFixture(t)
 	store, err := evmsweep.NewStore(fixture.db, tronObservationPolicySet(t))
 	if err != nil {
@@ -319,6 +321,7 @@ func TestTronObservationRefusesAHeadBalanceBelowTheLedger(t *testing.T) {
 
 // A case fold here enrols nothing, and an empty session completes looking like a network with no deposits.
 func TestTronPlanningEnrolsBase58AddressCandidates(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronObservationFixture(t)
 
 	var row struct {
@@ -348,6 +351,7 @@ func TestTronPlanningEnrolsBase58AddressCandidates(t *testing.T) {
 }
 
 func TestTronObservationRowsRefuseAnEVMSpelledBlockHash(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronObservationFixture(t)
 	store, err := evmsweep.NewStore(fixture.db, tronObservationPolicySet(t))
 	if err != nil {

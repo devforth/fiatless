@@ -80,6 +80,7 @@ func (r *outboundLifecycleRPC) TransactionReceipt(_ context.Context, hash common
 }
 
 func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := seedOutboundLifecycleFixture(t)
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")

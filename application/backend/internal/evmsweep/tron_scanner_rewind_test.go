@@ -111,6 +111,7 @@ func scanAll(t *testing.T, scanner *scan.Scanner[tron.Observation]) scan.Result 
 // A Tron sweep leg the scanner has seen included, but not yet confirmed, is reverted by a rewind inside the count and
 // comes back in the sibling block. The leg is sent once, settles once, and nothing is charged or set aside.
 func TestATronSweepLegIncludedThenRewoundInsideTheCountSettlesOnce(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	deepenCountPolicy(t, f.db, f.blockchainID, 3)
 	ctx := context.Background()

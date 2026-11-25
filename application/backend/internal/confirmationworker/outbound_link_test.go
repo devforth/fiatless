@@ -20,6 +20,7 @@ import (
 // Off EVM a payout's lane links it as it settles, after its transaction confirmed, and the docs send such a payout's
 // followers to its withdrawal.* events: the confirming step leaves a Tron payout to its lane and announces nothing.
 func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronNetwork(t)
 	landTronPayout(t, &fixture, false)
 	transactionID := fixture.transactionID
@@ -93,6 +94,7 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 // A Tron payout to one of the install's own customer addresses is linked as it settles, after its transaction
 // confirmed: the confirmation waits until then and says what getTransaction does, and the credit posts at once.
 func TestATronPayoutToACustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronNetwork(t)
 	walletID := landTronPayout(t, &fixture, true)
 	transactionID := fixture.transactionID
@@ -152,6 +154,7 @@ func TestATronPayoutToACustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
 // A Tron payout to one of the install's customer addresses whose transfer missed it credits no one, so nothing makes its
 // transaction a deposit: it is still announced, once, after the payout settles, as getTransaction reports it.
 func TestATronPayoutThatMissedItsCustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
+	t.Parallel()
 	treasuryOnly := func(t *testing.T, db *gorm.DB, id uuid.UUID) { testutil.RecordShortPayoutTransfer(t, db, id, "0") }
 	for _, cell := range []struct {
 		name                 string
@@ -232,6 +235,7 @@ func TestATronPayoutThatMissedItsCustomerAddressIsAnnouncedOnceItSettles(t *test
 // included again. Nothing was announced, so the revert takes nothing back; once it confirms again and the payout has
 // settled, it is announced as getTransaction reports it, to an outside address too, and then nothing is left to claim.
 func TestARevertedTronPayoutTransactionIsAnnouncedAgainOnceSettled(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []struct {
 		name                                string
 		customer, confirmFirst, settleFirst bool

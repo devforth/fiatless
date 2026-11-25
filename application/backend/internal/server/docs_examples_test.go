@@ -51,11 +51,6 @@ const (
 )
 
 func TestDocsExamples(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	spec := loadDocsSpec(t)
 
 	for _, page := range docsExamplePages {

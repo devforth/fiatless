@@ -30,6 +30,7 @@ import (
 )
 
 func TestBuiltinNodeIdentityPreflightRedactsEndpointErrors(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(nil)
 	endpoint := server.URL + "/rpc-path-secret?token=query-secret"
 	server.Close()
@@ -77,6 +78,7 @@ func TestBuiltinNodeIdentityPreflightRedactsEndpointErrors(t *testing.T) {
 
 // Tron's rule: plaintext only to a literal loopback or private address; a name never decides.
 func TestEVMNodeTransportGateRequiresTLSForPublicMainnetNodes(t *testing.T) {
+	t.Parallel()
 	for _, public := range []string{
 		"http://cloudflare-eth.com", "http://203.0.113.7:8545", "HTTP://eth-node.internal:8545",
 		"http://node.example.com/v3/path-secret?key=query-secret",
@@ -145,6 +147,7 @@ func TestMainnetRefusesAPlaintextBuiltinEVMNodeOnAPublicHost(t *testing.T) {
 }
 
 func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var envelope struct {
 			ID json.RawMessage `json:"id"`
@@ -239,6 +242,7 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 // A treasury another seed derives halts its network alone: it stays composed for its scanner, issues no address and
 // writes no custody root, while the other network binds its own treasury at its first start.
 func TestAnotherSeedsTreasuryHaltsOnlyItsNetwork(t *testing.T) {
+	t.Parallel()
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
 	for _, halted := range []struct {
@@ -321,6 +325,7 @@ func TestAnotherSeedsTreasuryHaltsOnlyItsNetwork(t *testing.T) {
 }
 
 func TestBuiltinSignerBindingExactReplayUsesStableProfiles(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
@@ -366,6 +371,7 @@ func TestBuiltinSignerBindingExactReplayUsesStableProfiles(t *testing.T) {
 
 // No mode decides it: a mainnet network with no binding gets the one its seed derives, marked as the first start's.
 func TestTheFirstStartBindsTheBuiltinTreasuryItsSeedDerives(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	blockchainID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
@@ -387,6 +393,7 @@ func TestTheFirstStartBindsTheBuiltinTreasuryItsSeedDerives(t *testing.T) {
 }
 
 func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T) {
+	t.Parallel()
 	const derived = "<derived>"
 	tests := []struct {
 		name   string
@@ -458,6 +465,7 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 // halts the network naming each field, and a seed that is no valid phrase is refused by the seed rules, naming its
 // setting, before anything derives.
 func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
@@ -526,6 +534,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 }
 
 func TestBuiltinSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	blockchainID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
@@ -609,6 +618,7 @@ func seedBuiltinBindingNetworks(t *testing.T, db *gorm.DB) {
 }
 
 func TestDynamicSignerBindingIsImmutableAndExact(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedDynamicBindingNetwork(t, db, 137)
 	prepared := []preparedDynamicEVM{bindingFixture(blockchainID, "evm-hot-a", "0x1111111111111111111111111111111111111111")}
@@ -634,6 +644,7 @@ func TestDynamicSignerBindingIsImmutableAndExact(t *testing.T) {
 }
 
 func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	firstID := seedDynamicBindingNetwork(t, db, 42161)
 	secondID := seedDynamicBindingNetwork(t, db, 10)
@@ -672,6 +683,7 @@ func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.
 }
 
 func TestDynamicSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedDynamicBindingNetwork(t, db, 137)
 	prepared := []preparedDynamicEVM{bindingFixture(
@@ -706,6 +718,7 @@ func TestDynamicSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
 }
 
 func TestDynamicSignerBindingRejectsFutureActivation(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedDynamicBindingNetwork(t, db, 137)
 	prepared := []preparedDynamicEVM{bindingFixture(

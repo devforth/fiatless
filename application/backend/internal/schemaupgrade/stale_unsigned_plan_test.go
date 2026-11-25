@@ -33,7 +33,6 @@ func TestTheStaleUnsignedPlanExitsDownRestoresWhatItReplacesVerbatim(t *testing.
 
 // Every sweep wallet a native shortage counted returns once, audited; other codes and lanes stay.
 func TestTheNativeShortageReturnFreesOnlyTheRefusalItCounted(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]

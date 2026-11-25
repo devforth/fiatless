@@ -10,6 +10,7 @@ import (
 )
 
 func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 
@@ -65,6 +66,7 @@ func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 }
 
 func TestQuarantineTakesTheSweepPolicyWithIt(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 

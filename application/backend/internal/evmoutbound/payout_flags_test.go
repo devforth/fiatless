@@ -37,6 +37,7 @@ func underpricedNode(signed *types.Transaction, aboveCap int64) *fakeOutboundNod
 }
 
 func TestAnUnderpricedEVMWithdrawalIsNotSentAgainFromReconciliation(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		aboveCap int64
 		sent     int
@@ -70,6 +71,7 @@ func TestAnUnderpricedEVMWithdrawalIsNotSentAgainFromReconciliation(t *testing.T
 
 // A fee that stays too low is back-pressure: the case keeps waiting, spends nothing and moves nothing.
 func TestAnEVMWithdrawalThatStaysUnderpricedKeepsItsBudget(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	node := underpricedNode(signed, 1)
@@ -125,6 +127,7 @@ func loadPayoutFlags(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) []payout
 }
 
 func TestABroadcastEVMWithdrawalBelowTheBaseFeeIsFlaggedNotSent(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		held  bool
 		above int64
@@ -177,6 +180,7 @@ func TestABroadcastEVMWithdrawalBelowTheBaseFeeIsFlaggedNotSent(t *testing.T) {
 
 // Its nonce taken at a block the scanner holds without our hash: another transaction consumed it.
 func TestAnEVMWithdrawalWhoseNonceWentElsewhereIsFlaggedNotReleased(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	node := evictionNode(signed)
 	node.canonicalNonce = signed.Nonce() + 1
@@ -203,6 +207,7 @@ func TestAnEVMWithdrawalWhoseNonceWentElsewhereIsFlaggedNotReleased(t *testing.T
 
 // Stuck below the base fee, then its nonce went elsewhere: each is its own flag.
 func TestAnEVMWithdrawalCarriesAFlagForEachReason(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	node := evictionNode(signed)
 	node.header.BaseFee = new(big.Int).Add(signed.GasFeeCap(), big.NewInt(1))
@@ -223,6 +228,7 @@ func TestAnEVMWithdrawalCarriesAFlagForEachReason(t *testing.T) {
 
 // A mined transaction is not a stuck one.
 func TestAMinedEVMWithdrawalIsNeverFlagged(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	node := evictionNode(signed)
 	node.header.BaseFee = new(big.Int).Add(signed.GasFeeCap(), big.NewInt(1))
@@ -237,6 +243,7 @@ func TestAMinedEVMWithdrawalIsNeverFlagged(t *testing.T) {
 }
 
 func TestAFlaggedEVMWithdrawalClosesItsFlagOnceItLands(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		state  string
 		closed bool

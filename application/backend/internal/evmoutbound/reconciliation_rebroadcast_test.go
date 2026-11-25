@@ -13,6 +13,7 @@ import (
 )
 
 func TestPrepareReconciliationRebroadcastIsExactIdempotentAndReplicaSafe(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	lease, err := fixture.store.claimReconciliationAllNetworks(
 		t.Context(), "exact-rebroadcast-worker", time.Minute,
@@ -116,6 +117,7 @@ func TestPrepareReconciliationRebroadcastIsExactIdempotentAndReplicaSafe(t *test
 }
 
 func TestAcceptReconciliationRebroadcastSettlesExactHashAndReplays(t *testing.T) {
+	t.Parallel()
 	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "accept-rebroadcast-worker")
 	wrongHash := "0x" + strings.Repeat("f", 64)
 	if wrongHash == prepared.TxHash {
@@ -164,6 +166,7 @@ func TestAcceptReconciliationRebroadcastSettlesExactHashAndReplays(t *testing.T)
 }
 
 func TestMarkReconciliationRebroadcastAmbiguousRetriesWithoutEvidenceLoss(t *testing.T) {
+	t.Parallel()
 	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "ambiguous-rebroadcast-worker")
 	unsafeCode := "https://user:password@rpc.invalid/private"
 	if err := fixture.store.MarkReconciliationRebroadcastAmbiguous(
@@ -204,6 +207,7 @@ func TestMarkReconciliationRebroadcastAmbiguousRetriesWithoutEvidenceLoss(t *tes
 }
 
 func TestMarkReconciliationRebroadcastAmbiguousEscalatesAtMaxAttempts(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	var finalLease ReconciliationLease
 	for {
@@ -289,6 +293,7 @@ func TestReconciliationRebroadcastRejectsStaleAndExpiredDatabaseFences(t *testin
 }
 
 func TestReconciliationRebroadcastAcceptedVersusAmbiguousIsSingleOutcome(t *testing.T) {
+	t.Parallel()
 	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "race-rebroadcast-worker")
 	start := make(chan struct{})
 	errs := make(chan error, 2)
@@ -402,6 +407,7 @@ func claimAndPrepareReconciliationRebroadcast(
 }
 
 func TestReconciliationCanonicalSendDeferralIsExactIdempotentAndBudgetNeutral(t *testing.T) {
+	t.Parallel()
 	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "deferred-rebroadcast-worker")
 	for attempt := 1; attempt <= 2; attempt++ {
 		if err := fixture.store.DeferReconciliationRebroadcast(

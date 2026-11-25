@@ -14,6 +14,7 @@ import (
 // Home's "ready to pay out" for Bitcoin: preparation holds the principal and the fee on one ledger account, the fee
 // with a change output, or with the dust change a miner takes. A payout of exactly that figure must pass it.
 func TestABitcoinPayoutOfThePayableFigurePassesPreparation(t *testing.T) {
+	t.Parallel()
 	// The ledger holds 0.005. One taproot coin to a taproot destination at 10 sat/vB: 10 * (12 + 58 + 43) = 1130
 	// without change, 1560 with it; the change dust is 330.
 	for name, coinSat := range map[string]int64{

@@ -97,6 +97,7 @@ func restoreAddressNamingKey(t *testing.T, db *gorm.DB) {
 
 // A write paying 2000 customers a token none asked for holds one naming lock, the token's, not one per address.
 func TestAWriteHoldsOneNamingLockPerAsset(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	transaction := f.observe(t, 101, f.stranger, f.multiSend(seedTronCustomers(t, f, 2000)))
 	if err := runtimeConnection(t, f.db).Transaction(func(tx *gorm.DB) error {
@@ -116,6 +117,7 @@ func TestAWriteHoldsOneNamingLockPerAsset(t *testing.T) {
 // deposit wallet by index, whatever the statistics say: the write reads a few dozen rows per customer, where the join
 // planned without statistics read every wallet and deposit wallet once per effect (200 million rows, 22 s).
 func TestAWriteToCustomersNoAnalyzeHasSeenReadsAFewRowsEach(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
@@ -228,6 +230,7 @@ func (f tronUnrequested) multiSendConfirmedIn(
 // transaction at its defaults (about 14,900 at max_locks_per_transaction 64 and max_connections 100). It is written
 // inside a Tron run, its confirmation raises each customer an incident, and a reorg resolves them all, never a halt.
 func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReorged(t *testing.T) {
+	testutil.Budget(t)
 	// The default lock table, which a server shared by several suites does not have.
 	testutil.StartOwnPostgres(t)
 	f := seedTronUnrequested(t)
@@ -646,6 +649,7 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 // A dismissal holding its incident when a follow past the chunk starts: the follow waits for it on the incidents table,
 // then counts the dismissal and opens nothing for the money it covers.
 func TestAFollowPastTheChunkWaitsForADismissalHoldingItsIncident(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	f.confirm(t, 100, f.stranger, trxTransfer(f.addresses["t1"], "2000000"))
 	incident, amount, review := f.look(t, "t1")
@@ -687,6 +691,7 @@ func TestAFollowPastTheChunkWaitsForADismissalHoldingItsIncident(t *testing.T) {
 // A confirmation held open, following its wallet by the wallet's key: a follow past the chunk waits for it on the
 // incidents table and counts both payments.
 func TestAFollowPastTheChunkWaitsForAConfirmationAndCountsIt(t *testing.T) {
+	t.Parallel()
 	f := seedEnabledAfterPayment(t)
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -719,6 +724,7 @@ func TestAFollowPastTheChunkWaitsForAConfirmationAndCountsIt(t *testing.T) {
 // A confirmation past the chunk follows on the incidents table: the pass, by the wallet's key, waits for it and counts
 // both payments.
 func TestThePassWaitsForAConfirmationPastTheChunkAndCountsIt(t *testing.T) {
+	t.Parallel()
 	f := seedEnabledAfterPayment(t)
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -750,6 +756,7 @@ func TestThePassWaitsForAConfirmationPastTheChunkAndCountsIt(t *testing.T) {
 // The upgrade to one naming key per asset waits for a decision holding an address's old key, so a payment written
 // meanwhile still waits for that decision and names the wallet, as before the upgrade.
 func TestTheNamingKeyUpgradeWaitsForADecisionInFlight(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	f.confirm(t, 100, f.stranger, trxTransfer(f.addresses["t1"], "2000000"))
 	restoreAddressNamingKey(t, f.db)
@@ -804,6 +811,7 @@ func TestTheNamingKeyUpgradeWaitsForADecisionInFlight(t *testing.T) {
 
 // The upgrade waits for a payment write still holding an address's old key, so no decision takes the new one beside it.
 func TestTheNamingKeyUpgradeWaitsForAWriteInFlight(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	restoreAddressNamingKey(t, f.db)
 	writing := runtimeConnection(t, f.db).Begin()

@@ -3,6 +3,7 @@ package xrploutbound
 import "testing"
 
 func TestEngineResultsAreClassifiedByWhatTheyProve(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		code   string
 		want   SendOutcome
@@ -34,6 +35,7 @@ func TestEngineResultsAreClassifiedByWhatTheyProve(t *testing.T) {
 }
 
 func TestOnlyARejectionMayRequeue(t *testing.T) {
+	t.Parallel()
 	mayStillBeIncluded := []string{
 		"tefALREADY", "tefPAST_SEQ", "terRETRY", "terFUNDS_SPENT",
 		"telINSUF_FEE_P", "telLOCAL_ERROR", "tzzSOMETHING_NEW",

@@ -22,18 +22,12 @@ const (
 
 // Three failures without two clean cycles in a row un-ready a lane; one isolated failure does not.
 func TestReadinessFlappingLane(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	t.Run("a lane alternating pass and fail goes un-ready", func(t *testing.T) {
 		runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))
 		router, scheduler := readinessFixture(t, runtimeDB)
 
 		var runs atomic.Int64
-		cycle := time.Second
+		cycle := 100 * time.Millisecond
 		if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 			Name:       flappingLaneTaskName,
 			Timeout:    5 * time.Second,
@@ -64,7 +58,7 @@ func TestReadinessFlappingLane(t *testing.T) {
 		router, scheduler := readinessFixture(t, runtimeDB)
 
 		var runs atomic.Int64
-		cycle := time.Second
+		cycle := 100 * time.Millisecond
 		if err := tasks.Schedule(scheduler, runtimeDB, tasks.Task{
 			Name:       isolatedLaneTaskName,
 			Timeout:    5 * time.Second,

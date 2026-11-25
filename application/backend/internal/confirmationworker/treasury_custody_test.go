@@ -54,6 +54,7 @@ func (f *treasuryFixture) evaluate(t *testing.T) {
 
 // Readers race each other and the worker: an older reading changes nothing, a new one clears the evaluation.
 func TestACustodyReadingMovesForwardAndDropsItsEvaluation(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.readTreasury(t, f.assetID, 50, "5")
 	f.evaluate(t)
@@ -96,6 +97,7 @@ func TestACustodyReadingMovesForwardAndDropsItsEvaluation(t *testing.T) {
 
 // The schema holds both rules for any writer, and a count row must be the adjustment it credits.
 func TestTheSchemaGuardsCustodyAndCounts(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
 	f.readTreasury(t, f.assetID, 50, "5")
 	f.evaluate(t)
@@ -192,6 +194,7 @@ func treasuryOnLane(t *testing.T, lane tronReorgFixture) *treasuryFixture {
 }
 
 func TestCountedAttributesEachRootToItsPosition(t *testing.T) {
+	t.Parallel()
 	f := treasuryOnLane(t, seedSettledTronWithdrawal(t))
 
 	post := func(position int64, address, amount string) uuid.UUID {
@@ -282,6 +285,7 @@ func TestCountedAttributesEachRootToItsPosition(t *testing.T) {
 // A landed payout the ledger has not settled waits; one that landed while its withdrawal failed needs a person,
 // unless the chain failed it: then it moved no principal and posts only its fee.
 func TestAPayoutInFlightBlocksTheCountAndNamesItself(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, failure, want string
 	}{
@@ -332,6 +336,7 @@ func TestAPayoutInFlightBlocksTheCountAndNamesItself(t *testing.T) {
 
 // The Tron gate holds back what payouts in flight reserved, and so does the payable the overview reports.
 func TestThePayableHoldsBackAPayoutInFlight(t *testing.T) {
+	t.Parallel()
 	lane := seedTronNetwork(t)
 	execution, err := lane.store.Claim(t.Context(), "tron-worker", []uuid.UUID{lane.blockchainID}, time.Minute)
 	if err != nil || execution == nil {
@@ -360,6 +365,7 @@ func TestThePayableHoldsBackAPayoutInFlight(t *testing.T) {
 // Owner answer 5: staked TRX is shown apart. It is never in custody's amount or the gap, and a change of it alone
 // keeps the reading's evaluation.
 func TestStakedMoneyIsShownApart(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	record := func(position int64, staked string) error {
 		t.Helper()
@@ -425,6 +431,7 @@ func overviewAsset(t *testing.T, handler *publicapi.TreasuryHandler, asset uuid.
 // The checker's P3: the gates read the chain now. A payout that landed above the reading has left the treasury, so
 // the payable leaves it out; a credit above the reading waits for the reading that shows it.
 func TestThePayableLeavesOutWhatLeftTheTreasuryAfterItsReading(t *testing.T) {
+	t.Parallel()
 	f := treasuryOnLane(t, seedSettledTronWithdrawal(t))
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		handler := publicapi.NewTreasuryHandler(runtime, map[uuid.UUID]treasurycustody.PayoutCeiling{
@@ -462,6 +469,7 @@ func TestThePayableLeavesOutWhatLeftTheTreasuryAfterItsReading(t *testing.T) {
 // Solana's gate pays an SPL token from the treasury's associated token account alone, which no reading records;
 // custody sums every token account the treasury owns. So nothing is payable, rather than more than the gate sends.
 func TestNoSPLIsPayableWhileItsTokenAccountIsUnread(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, solanaTreasury)
 	mint := "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
 	spl := provisioning.DeriveCanonicalAssetID(f.blockchainID, "solana:spl:"+mint)
@@ -502,6 +510,7 @@ func TestNoSPLIsPayableWhileItsTokenAccountIsUnread(t *testing.T) {
 
 // Bitcoin needs no node: its complete walk's confirmed effects are its custody, read below anything unconfirmed.
 func TestBitcoinCustodyIsItsRecordedEffects(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{{address: f.network.treasury, amount: "1"}}})
 	f.record(t, treasuryTransaction{position: 20, effects: []treasuryEffect{
@@ -535,6 +544,7 @@ func TestBitcoinCustodyIsItsRecordedEffects(t *testing.T) {
 
 // What the console reads: custody with our other addresses, the ledger, what a payout can take, and the state.
 func TestTheTreasuryOverviewSaysWhatTheCountCanDo(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	token := f.token(t, "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
 	f.depositAddress(t)
@@ -720,6 +730,7 @@ func bigInt(value int64) *big.Int { return big.NewInt(value) }
 
 // The idle tail evaluates a reading again once its evaluation is 30 seconds old, and not before.
 func TestAnEvaluationIsRedoneOnceItIsStale(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	position := int64(treasuryProcessedPosition + 5)
 	f.readTreasury(t, f.assetID, position, "5")
@@ -749,6 +760,7 @@ func TestAnEvaluationIsRedoneOnceItIsStale(t *testing.T) {
 // A reader that moves the reading while the worker evaluates: the old evaluation must not land on the new one,
 // whichever of its position, block or balance moved.
 func TestAnEvaluationLandsOnlyOnTheReadingItRead(t *testing.T) {
+	t.Parallel()
 	for _, move := range []struct {
 		name              string
 		position          int64
@@ -805,6 +817,7 @@ func TestAnEvaluationLandsOnlyOnTheReadingItRead(t *testing.T) {
 
 // Every writer of the pin and the branch computes this key: a changed one splits the lock during a rolling deploy.
 func TestTheCountLockKeyNeverChanges(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	held := f.db.Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -844,6 +857,7 @@ func postCount(t *testing.T, handler *publicapi.TreasuryHandler, body string) *h
 
 // The console branches on error.code and shows error.rule; the 201 is the count row.
 func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
 	handler := publicapi.NewTreasuryHandler(f.db, nil, PostingPaths())
 	stalled, _ := f.record(t, treasuryTransaction{position: 40, stalled: true, effects: []treasuryEffect{
@@ -893,6 +907,7 @@ func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 // A reorg case freezes the ledger account: the evaluation names it, and a freeze that lands while a Count
 // runs stops the credit under the account's own lock.
 func TestAFrozenAccountBlocksTheCount(t *testing.T) {
+	t.Parallel()
 	t.Run("frozen before", func(t *testing.T) {
 		lane := seedSettledTronWithdrawal(t)
 		f := treasuryOnLane(t, lane)
@@ -933,6 +948,7 @@ func TestAFrozenAccountBlocksTheCount(t *testing.T) {
 
 // A catch-up and a Count on one network: the Count waits for the catch-up and counts only what it left.
 func TestACatchUpAndACountNeverBothCount(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{{address: f.network.treasury, amount: "100"}}})
 	f.completeHistory(t, 1, f.assetID)
@@ -966,6 +982,7 @@ func TestACatchUpAndACountNeverBothCount(t *testing.T) {
 
 // A reversal below a Count's position reopens a gap the Count cannot take at the same reading.
 func TestAGapAtAPinnedReadingWaitsForTheNextOne(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
 	credit, _ := f.record(t, treasuryTransaction{position: 45, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "1"},

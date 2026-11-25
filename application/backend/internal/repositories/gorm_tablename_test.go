@@ -16,6 +16,7 @@ var tableNameMethodPattern = regexp.MustCompile(
 
 // deadcode reports TableName() unreachable (gorm calls it by reflection); deleting one repoints the model.
 func TestGormTableNameResolvesToARealTable(t *testing.T) {
+	t.Parallel()
 	modelsDir := filepath.Join("..", "models")
 	entries, err := os.ReadDir(modelsDir)
 	if err != nil {

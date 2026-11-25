@@ -23,6 +23,7 @@ import (
 
 // Postgres holds one root per chain; the Go side only decides whether the loser adopts or refuses.
 func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
@@ -81,6 +82,7 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 
 // Under READ COMMITTED the pre-check misses the winner's row; only the address-keyed recovery lookup refuses.
 func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)

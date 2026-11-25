@@ -117,6 +117,7 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 // gate, a payout's check before it is signed, the treasury page with the merchant API's balances under it, and the
 // sweeps' native fee gate.
 func TestEveryLedgerReaderReadsThePostedTotalByKey(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.dustPostings(t, 3)
@@ -177,6 +178,7 @@ func TestEveryLedgerReaderReadsThePostedTotalByKey(t *testing.T) {
 // Two logins post to one account at once, a posting per statement: the total the statements keep stays the sum of the
 // postings, as the account row every posting locks serialises them.
 func TestTwoWritersAtOnceKeepTheAccountsTotalExact(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	var wait sync.WaitGroup
 	for writer := range 2 {

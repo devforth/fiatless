@@ -14,6 +14,7 @@ import (
 
 // Linked and settled at once, confirming and its outcome share a transaction; a merchant must still end at the outcome.
 func TestAnEVMPayoutFirstSeenConfirmedEndsAtItsOutcomeInEveryDeliveryOrder(t *testing.T) {
+	t.Parallel()
 	for _, chain := range []struct{ code, reference string }{{"ethereum", "11155111"}, {"bsc", "97"}} {
 		for _, test := range []struct {
 			succeeded bool
@@ -42,6 +43,7 @@ func TestAnEVMPayoutFirstSeenConfirmedEndsAtItsOutcomeInEveryDeliveryOrder(t *te
 
 // The outbox moved the broadcast a millisecond past the payout's latest event; replaying the accepted send still matches.
 func TestAnEVMBroadcastTheOutboxMovedStillReplays(t *testing.T) {
+	t.Parallel()
 	fixture := seedBroadcastFixture(t)
 	// Stands in for a payout event saved less than a millisecond before the broadcast's own time.
 	latest := databaseTime(t, fixture.db).Add(time.Minute)

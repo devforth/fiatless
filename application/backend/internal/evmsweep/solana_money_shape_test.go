@@ -12,6 +12,7 @@ import (
 
 // The treasury pays the fee, so ceiling = retain + fee + amount would strand maximum_fee lamports per address.
 func TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	expression := constraintExpression(
 		t, db, "evm_sweep_native_plans", "ck_evm_sweep_native_plans_outcome")
@@ -68,6 +69,7 @@ func TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps(t *testing.T) {
 
 // SPL TransferChecked is a 1-byte discriminator, a u64 amount and a decimals byte; 68 is the ERC-20 ABI size.
 func TestAnSPLTransferLegCarriesTenBytesOfInstructionData(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	expression := constraintExpression(
 		t, db, "evm_sweep_erc20_plan_legs", "ck_evm_sweep_erc20_plan_legs_kind_shape")
@@ -91,6 +93,7 @@ func TestAnSPLTransferLegCarriesTenBytesOfInstructionData(t *testing.T) {
 
 // A Solana transaction is identified by its first signature: 64 bytes, 128 hex characters.
 func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	signature := "0x" + strings.Repeat("ab", 64)
@@ -129,6 +132,7 @@ func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 
 // Hash formats live on single-family tables; the shared intent table pins only EVM, which has none of its own.
 func TestTheSharedSweepHashChecksFollowTheFamily(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	signature := "0x" + strings.Repeat("ab", 64)

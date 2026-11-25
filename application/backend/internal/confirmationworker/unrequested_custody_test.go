@@ -61,6 +61,7 @@ func (f tronUnrequested) scalarText(t *testing.T, query string, args ...any) str
 // there is accepted (in, out, fees and an earlier install's top-up), as a requested asset's history posts; a spend a
 // reorg took and our own top-up since stay out. The credit is what the address still holds of it, never the 12.
 func TestAnAcceptNetsTheAddressLifeBeforeItsFloor(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.setHistory(t, "t1", 200, "completed")
@@ -93,6 +94,7 @@ func TestAnAcceptNetsTheAddressLifeBeforeItsFloor(t *testing.T) {
 // Someone else holds T1's key: a spend no lane of ours made takes 8 of the 10 a stranger paid. Accepting is refused
 // while it confirms and after, naming what would be credited and what the address holds, and writes nothing.
 func TestAnAcceptAboveWhatTheAddressHoldsIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.confirm(t, 100, f.stranger, trxTransfer(t1, "10000000"))
@@ -122,6 +124,7 @@ func TestAnAcceptAboveWhatTheAddressHoldsIsRefused(t *testing.T) {
 
 // Everything that arrived before the floor left again before it: nothing is left to credit, and the door says so.
 func TestAnAcceptOfMoneySpentBeforeTheFloorIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.setHistory(t, "t1", 200, "completed")
@@ -141,6 +144,7 @@ func TestAnAcceptOfMoneySpentBeforeTheFloorIsRefused(t *testing.T) {
 
 // Before the floor the walk may not have read, or the worker confirmed, every spend yet: the door waits for both.
 func TestAnAcceptWaitsForTheHistoryBeforeTheFloor(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.setHistory(t, "t1", 200, "running")
@@ -171,6 +175,7 @@ func TestAnAcceptWaitsForTheHistoryBeforeTheFloor(t *testing.T) {
 // What the ledger already counts at the address weighs too: a debit the treasury branch posted there for a move no
 // lane of ours made (T1 to the treasury) leaves room for exactly the 10 that arrived.
 func TestAnAcceptWeighsWhatTheLedgerAlreadyCountsAtTheAddress(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.confirm(t, 100, f.stranger, trxTransfer(t1, "10000000"))
@@ -206,6 +211,7 @@ func TestAnAcceptWeighsWhatTheLedgerAlreadyCountsAtTheAddress(t *testing.T) {
 // A spend the ledger will count once it confirms (T1 asked for TRX by now, so the writer names it) holds nothing up:
 // both what the ledger counts and what the address holds drop by it, and accepting the 10 leaves 7 of each.
 func TestAnAcceptIsNotHeldUpByASpendTheLedgerWillCount(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.confirm(t, 100, f.stranger, trxTransfer(t1, "10000000"))

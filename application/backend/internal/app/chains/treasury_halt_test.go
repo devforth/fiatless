@@ -31,6 +31,7 @@ import (
 // crediting the deposit addresses it handed out: a transfer to one is ingested, confirmed and paid to its customer,
 // while the halted process offers no new address and composes no lane that signs.
 func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -156,6 +157,7 @@ func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
 // A halted XRPL network pays nothing, so its read-only observer reads the treasury the funds are in: the bound one,
 // not the account the new seed derives, which balances and the funding gate would otherwise read as the treasury.
 func TestAHaltedXRPLNetworkObservesTheBoundTreasury(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)

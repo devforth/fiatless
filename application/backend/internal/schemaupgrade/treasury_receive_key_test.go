@@ -29,7 +29,6 @@ func receiveKeyGrant(t *testing.T) string {
 // Owner 2026-11-21: custom:treasury.receive goes to the seeded operator and merchant of an existing install. A role an
 // administrator created or saved is theirs; an empty one is the console's to fill; the observer gets nothing.
 func TestTheReceiveKeyReachesOnlyTheSeededRolesNobodySaved(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	const key = "custom:treasury.receive"
 
 	// The key the migration grants is one the console checks: a typo would make every later save of the role refuse.

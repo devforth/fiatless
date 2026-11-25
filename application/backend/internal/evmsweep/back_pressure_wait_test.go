@@ -24,6 +24,7 @@ func (n *fencingTronNode) TRC20BalanceAtHead(ctx context.Context, owner, contrac
 
 // Only the scanner's back-pressure is waited out, and never past the deadline or a cancelled context.
 func TestBackPressureWaitEndsAtItsDeadline(t *testing.T) {
+	t.Parallel()
 	far := time.Now().Add(time.Minute)
 	if waitOutBackPressure(context.Background(), errors.New("node down"), far) {
 		t.Fatal("waited out an error that is not the scanner's back-pressure")
@@ -43,6 +44,7 @@ func TestBackPressureWaitEndsAtItsDeadline(t *testing.T) {
 
 // A claimed Tron leg whose scanner then fences waits under its own lease, and signs and sends on its one claim.
 func TestAClaimedTronLegWaitsOutTheScannerUnderItsOwnLease(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	fenced := make(chan error, 1)

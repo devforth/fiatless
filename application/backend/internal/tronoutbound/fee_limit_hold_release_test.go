@@ -21,6 +21,7 @@ import (
 // R29-MONEY-11: a hold whose payout left the queue holds nothing, so the token's next payout asks the price at once
 // instead of waiting out the hold's 10 minutes.
 func TestAHoldWhosePayoutLeftTheQueueHoldsNothing(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	prices := pricedAt(210)
 	token, node := f.usdtPayout(t, &prices)
@@ -60,6 +61,7 @@ func TestAHoldWhosePayoutLeftTheQueueHoldsNothing(t *testing.T) {
 // A payout dearer than a new holder's transfer waits alone: its check ends the token's hold, so the token's other
 // payouts, which fit, go out instead of waiting the hold out.
 func TestAPayoutDearerThanANewHoldersEndsItsTokensHold(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	prices := pricedAt(210)
 	token, node := f.usdtPayout(t, &prices)
@@ -99,6 +101,7 @@ func TestAPayoutDearerThanANewHoldersEndsItsTokensHold(t *testing.T) {
 // The console's held payout read (resources/withdrawals.ts HELD_SQL) runs as the console's role and names every queued
 // payout of a held token, the ones the lane never wrote included.
 func TestTheConsoleReadsAHeldTokensHoldForItsUnwrittenPayouts(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "resources", "withdrawals.ts"))
 	if err != nil {
 		t.Fatal(err)

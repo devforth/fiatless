@@ -12,6 +12,7 @@ import (
 
 // One withdrawal.broadcast on every network: the lifecycle trigger's data, amounts in, lane ids out.
 func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	fixture := seedBroadcastFixture(t)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		store, err := NewStore(runtime)

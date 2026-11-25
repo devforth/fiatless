@@ -116,6 +116,7 @@ func twoLegLegMaximumFee(
 }
 
 func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	planned := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_erc20_balance_observations
@@ -190,6 +191,7 @@ func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing
 
 // The head read fails on purpose: the re-observation must already be durable when the tick errors.
 func TestTwoLegSweepWorkerTakesTheFreshReadingItself(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 

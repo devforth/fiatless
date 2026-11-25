@@ -17,6 +17,7 @@ import (
 
 // A wallet opened for the token alone: the real decoder and writer leave its top-up's ETH with no wallet named.
 func TestATokenOnlyEVMWalletSweepsItsTokenOnItsTopUp(t *testing.T) {
+	t.Parallel()
 	for _, tokenOnly := range []bool{true, false} {
 		name := "also requested ETH"
 		if tokenOnly {

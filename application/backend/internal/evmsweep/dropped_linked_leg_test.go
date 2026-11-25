@@ -509,6 +509,7 @@ func (p provenExpiry) linkThenRevert(t *testing.T, hash string) string {
 
 // On every family a link to a reverted transaction claims nothing, live or parked on a refused expiry proof.
 func TestALinkedLegARewindDroppedExpiresOnEveryFamily(t *testing.T) {
+	t.Parallel()
 	for _, family := range droppedLinkedLegs {
 		for _, parkedBefore := range []bool{false, true} {
 			name := family.name + "/live"
@@ -555,6 +556,7 @@ func TestALinkedLegARewindDroppedExpiresOnEveryFamily(t *testing.T) {
 
 // A re-inclusion that lands between the leg guard and the commit still cannot leave an expired leg claiming it.
 func TestAnExpiredLegCannotCommitBesideALinkedTransactionThatCameBack(t *testing.T) {
+	t.Parallel()
 	for _, family := range droppedLinkedLegs {
 		t.Run(family.name, func(t *testing.T) {
 			p, hash := family.build(t)
@@ -571,6 +573,7 @@ func TestAnExpiredLegCannotCommitBesideALinkedTransactionThatCameBack(t *testing
 
 // An exit that leaves the leg's case open cannot commit on any family.
 func TestAnExpiredLegCannotKeepAnOpenCase(t *testing.T) {
+	t.Parallel()
 	for _, family := range provenExpiries {
 		t.Run(family.name, func(t *testing.T) {
 			p := family.build(t)
@@ -585,6 +588,7 @@ func TestAnExpiredLegCannotKeepAnOpenCase(t *testing.T) {
 
 // A TRX leg linked while included, then reverted: once expired, the wallet is swept again with new bytes once.
 func TestALinkedThenRevertedTRXLegExpiresAndIsSweptAgainOnce(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	recorder := &recordingTronBroadcaster{inner: f.broadcaster}
 	f.worker.broadcaster = recorder
@@ -617,6 +621,7 @@ func TestALinkedThenRevertedTRXLegExpiresAndIsSweptAgainOnce(t *testing.T) {
 
 // Cases the exit left open before this release resolve once at the upgrade; an open case of a live leg stays.
 func TestTheUpgradeClosesTheCasesOfLegsThatAlreadyExpired(t *testing.T) {
+	t.Parallel()
 	p := provenExpiries[0].build(t)
 	leg := p.anyExecution(t)
 	upgrade := migrationNamed(t, "_a_linked_leg_a_rewind_dropped_expires_and_its_case_closes.up.sql")

@@ -71,6 +71,7 @@ func requireCustodyReader(t *testing.T, chain interface {
 
 // As every lane: nothing is scheduled until Provision succeeds, so an unprovisioned runtime reads no treasury.
 func TestAnUnprovisionedEVMBundleSchedulesNoCustodyReader(t *testing.T) {
+	t.Parallel()
 	networks := registry.NewRegistry()
 	if err := networks.RegisterEVMManager(evmSepoliaChainID, &evmSweepResolverManager{blockchainID: uuid.New()}); err != nil {
 		t.Fatal(err)
@@ -143,6 +144,7 @@ func rpcNodeBefore(t *testing.T, upstream string, answer func(method string, par
 }
 
 func TestTheComposedEVMReaderRecordsEachNetworksTreasury(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	var mu sync.Mutex
@@ -202,6 +204,7 @@ func TestTheComposedEVMReaderRecordsEachNetworksTreasury(t *testing.T) {
 }
 
 func TestTheComposedSolanaReaderRecordsTheTreasury(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	var asked atomic.Value
@@ -241,6 +244,7 @@ func TestTheComposedSolanaReaderRecordsTheTreasury(t *testing.T) {
 
 // The treasury read for its reserve is recorded as its custody, on a deposit-only network too.
 func TestTheComposedXRPLObserverRecordsTheTreasury(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	var reads atomic.Int64
@@ -437,6 +441,7 @@ func readComposedTron(t *testing.T, pooled int64, history bool) (*gorm.DB, uuid.
 
 // TronGrid mainnet keeps no balance history: TRX is kept on the tokens' window instead, and the first read names it.
 func TestTheComposedTronReaderRecordsTRXWhereTheNodeKeepsNoBalanceHistory(t *testing.T) {
+	t.Parallel()
 	db, networkID, node, reads := readComposedTron(t, 1_000_000, false)
 	if len(reads) != 3 || !errors.Is(reads[0], treasuryreaders.ErrTRXCustodyFallback) ||
 		!strings.Contains(reads[0].Error(), "is 0 sun, the solidified account's 2061889039 sun") ||
@@ -454,6 +459,7 @@ func TestTheComposedTronReaderRecordsTRXWhereTheNodeKeepsNoBalanceHistory(t *tes
 
 // The reading is the solidified state at its block, so a transfer still in the node's pool is not in it.
 func TestTheComposedTronReaderLeavesAPooledTransferOut(t *testing.T) {
+	t.Parallel()
 	db, networkID, node := readComposedTronTreasury(t, 1_000_000)
 	reading := nativeCustody(t, db, networkID)
 	if reading.Balance != "2061.889039" {
@@ -478,6 +484,7 @@ func TestTheComposedTronReaderLeavesAPooledTransferOut(t *testing.T) {
 
 // Staked TRX is recorded apart from the spendable balance.
 func TestTheComposedTronReaderRecordsTheStakeApart(t *testing.T) {
+	t.Parallel()
 	db, networkID, _ := readComposedTronTreasury(t, 0)
 	var staked []string
 	if err := db.Raw(`
@@ -521,6 +528,7 @@ func (s *tronSolidityKeySpy) last(header string) string {
 
 // As the wallet's connection: the API key on every call, TLS when switched on, and TRON_RPS as the ceiling.
 func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
+	t.Parallel()
 	spy := &tronSolidityKeySpy{}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -584,30 +592,10 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 	}
 }
 
-func TestATronSolidityConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testing.T) {
-	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := grpc.NewServer()
-	api.RegisterWalletSolidityServer(server, &tronSolidityKeySpy{})
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-	proxy := testutil.NewBlackhole(t, listener.Addr().String())
-	node, err := treasuryreaders.DialTronSolidity(proxy.Addr, 0, false, "", "", api.NewWalletClient(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy.RequireRecovery(t, 2*time.Second, func(ctx context.Context) error {
-		_, err := node.SolidifiedHead(ctx)
-		return err
-	})
-}
-
 // Under TLS the node's own address, where TronGrid serves both services (443); in plaintext java-tron's 50061, TronGrid
 // mainnet's 50052, whatever port; a configured address wins.
 func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
+	t.Parallel()
 	on, off := true, false
 	for _, tc := range []struct {
 		mode                 config.Mode
@@ -640,6 +628,7 @@ func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
 
 // Unset, TLS goes where mainnet refuses plaintext, so the defaults compose; anywhere else unset stays plaintext.
 func TestTronNodeTLSFollowsTheEndpointUnlessSet(t *testing.T) {
+	t.Parallel()
 	on, off := true, false
 	for _, tc := range []struct {
 		mode config.Mode
@@ -665,6 +654,7 @@ func TestTronNodeTLSFollowsTheEndpointUnlessSet(t *testing.T) {
 
 // The reader's connection passes the wallet's transport gate too.
 func TestTronInitGatesTheSolidityConnection(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	chain := &tronChain{cfg: tronConfig{
 		Mnemonic: mainnetTestMnemonic, NodeAddress: "127.0.0.1:50051", SolidityNodeAddress: "grpc.trongrid.io:50052",

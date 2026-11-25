@@ -27,13 +27,6 @@ import (
 )
 
 func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
-	// The container starts per test, not in TestMain: each cleanup tears down the shared handle.
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	collector := newMetricsCollector(testutil.NewPostgresDB(t), nil, nil)
 
 	rendered, err := collector.render(context.Background())
@@ -88,12 +81,6 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 // Only what an active endpoint can be sent now ages: not a delivery in backoff, one out of attempts, or one to a
 // disabled endpoint.
 func TestTheWebhookDeliveryAgeCountsOnlyWhatIsDue(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	db := testutil.NewPostgresDB(t)
 	collector := newMetricsCollector(db, nil, nil)
 	active, disabled := uuid.New(), uuid.New()
@@ -152,12 +139,8 @@ func TestTheWebhookDeliveryAgeCountsOnlyWhatIsDue(t *testing.T) {
 // Behind 100,000 dust deliveries to one endpoint and as many unpublished events, on absent, stale and fresh
 // statistics: a fan-out batch, the other endpoint's claim and the delivery age each read a handful of rows.
 func TestTheDeliveryLaneReadsAHandfulOfRowsBehindDust(t *testing.T) {
+	testutil.Budget(t)
 	const dust = 100_000
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	for _, statistics := range []string{"absent", "stale", "fresh"} {
 		t.Run(statistics, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -273,12 +256,6 @@ const (
 
 // Scrapes as fiatless_runtime, the deployed role, so a missing GRANT fails here.
 func TestMetricsExportTheLaneSignals(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	ownerDB := testutil.NewPostgresDB(t)
 	seedHaltedCheckpoint(t, ownerDB)
 	// A task no process schedules any more, as a network dropped from the configuration leaves: its row stays

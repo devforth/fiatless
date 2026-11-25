@@ -244,6 +244,7 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 // Each cut passes the write over for twice its last wait, from a minute to at most 16; once its wait is over it is
 // written again, and it is forgotten once its last wait is long over.
 func TestACutWriteWaitsTwiceAsLongEachTimeUpToSixteenMinutes(t *testing.T) {
+	t.Parallel()
 	processor, id, now := &Processor{}, uuid.New(), time.Now()
 	for cut, want := range []time.Duration{1, 2, 4, 8, 16, 16} {
 		if until := processor.deferWrite(id, now); until.Sub(now) != want*time.Minute {

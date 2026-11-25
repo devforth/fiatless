@@ -47,6 +47,7 @@ func (f *treasuryFixture) dustTransactions(t *testing.T, count int) {
 // custody task reads each one's event once, by key: the reading's search for a waiting movement joined every treasury
 // effect to the network's every event, 2.4 minutes here and growing with the square of the dust.
 func TestABitcoinCustodyTaskReadsEachTreasuryEffectsEventOnce(t *testing.T) {
+	t.Parallel()
 	const dust = 4_000
 	f := seedTreasuryNetwork(t, segwitTreasury)
 	f.record(t, treasuryTransaction{position: 900, effects: []treasuryEffect{{address: f.network.treasury, amount: "1"}}})
@@ -107,6 +108,7 @@ func TestABitcoinCustodyTaskReadsEachTreasuryEffectsEventOnce(t *testing.T) {
 // (id, network), and migration 126's position index is partial so that lookup never takes it. Whole, it took it on young
 // statistics and read the network's every event per effect: an ingestion quadratic in the network's history.
 func TestAnEffectsForeignKeyReadsItsEventByKey(t *testing.T) {
+	t.Parallel()
 	const events, effects = 4_000, 1_000
 	f := seedTreasuryNetwork(t, segwitTreasury)
 	f.record(t, treasuryTransaction{position: 900, effects: []treasuryEffect{{address: f.network.treasury, amount: "1"}}})

@@ -16,6 +16,7 @@ import (
 
 // A restored database may queue a payout its old self already sent: no claim while the recovery is open, no attempt spent.
 func TestStoreClaimWaitsWhileARecoveryIsOpen(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
@@ -37,6 +38,7 @@ func TestStoreClaimWaitsWhileARecoveryIsOpen(t *testing.T) {
 
 // An operator's hold on payout sends (hold-payout-sends, for a planned backup): no claim, no attempt spent, until released.
 func TestStoreClaimWaitsWhileAnOperatorHoldsPayoutSends(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
@@ -65,6 +67,7 @@ func TestStoreClaimWaitsWhileAnOperatorHoldsPayoutSends(t *testing.T) {
 // still coming or unread: an EVM send never expires. Only a nonce the lane would sign at counts. A restored payout
 // with every attempt spent is read too: its last attempt may be the transaction still coming.
 func TestARecoveryTakesOnlyACheckedTreasuryNonce(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		node      *fakeOutboundNode
 		exhausted bool
@@ -131,6 +134,7 @@ func TestARecoveryTakesOnlyACheckedTreasuryNonce(t *testing.T) {
 // Its last attempt was claimed before the point and may have paid after it: while a recovery is open the expired claim
 // goes back to the queue for recovery-match-payout instead of failing as unsent; once it is accepted the reaper fails it.
 func TestAnExhaustedUnsignedClaimWaitsForTheRecovery(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 1, unsignedRecoveryTestLease)
 	accept := testutil.OpenRecoveryHold(t, fixture.db)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)

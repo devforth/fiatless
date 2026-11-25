@@ -100,6 +100,7 @@ var validChainWorkerConfig = WorkerConfig{
 }
 
 func TestChainSweepWorkerRefusesAMismatchedLane(t *testing.T) {
+	t.Parallel()
 	store, executions := validationOnlyStores(t)
 	_, err := newChainSweepWorker(
 		store, executions, TronProfile, uuid.New(),
@@ -114,6 +115,7 @@ func TestChainSweepWorkerRefusesAMismatchedLane(t *testing.T) {
 }
 
 func TestChainSweepWorkerAcceptsItsOwnLane(t *testing.T) {
+	t.Parallel()
 	store, executions := validationOnlyStores(t)
 	if _, err := newChainSweepWorker(
 		store, executions, TronProfile, uuid.New(),
@@ -125,6 +127,7 @@ func TestChainSweepWorkerAcceptsItsOwnLane(t *testing.T) {
 
 // ProcessNext's check after a claim; ErrPolicyDrift, not nil, proves a lease was claimed and refused.
 func TestAChainSweepWorkerRefusesALeaseFromAnotherFamily(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	fixture.sweepToReservation(t)
 
@@ -149,6 +152,7 @@ func TestAChainSweepWorkerRefusesALeaseFromAnotherFamily(t *testing.T) {
 
 // Otherwise the lane would claim Tron leases and refuse every signature, sweeping nothing.
 func TestTronSweepWorkerRefusesAStoreWithoutATronResolver(t *testing.T) {
+	t.Parallel()
 	store, executions := validationOnlyStores(t)
 	foreign := &ExecutionStore{db: executions.db}
 	blockchainID := uuid.New()
@@ -185,6 +189,7 @@ func TestTronSweepWorkerRefusesAStoreWithoutATronResolver(t *testing.T) {
 
 // Observing one network and quoting another would pin the wrong chain's price into an immutable plan.
 func TestTronSweepWorkerRefusesMismatchedNetworks(t *testing.T) {
+	t.Parallel()
 	node := stubTronNode{reference: tronNodeTestReference}
 	config := TronSweepWorkerConfig{
 		Owner: "tron-sweep-test", LeaseDuration: 2 * time.Minute,
@@ -228,6 +233,7 @@ func TestTronSweepWorkerRefusesMismatchedNetworks(t *testing.T) {
 
 // A timeout that outlives the lease lets the write land on an expired lease after the key was used.
 func TestTronSweepWorkerRefusesTimeoutsThatOutliveTheLease(t *testing.T) {
+	t.Parallel()
 	store, executions := validationOnlyStores(t)
 	blockchainID := uuid.New()
 	node := stubTronNode{reference: tronNodeTestReference}
@@ -271,6 +277,7 @@ func TestTronSweepWorkerRefusesTimeoutsThatOutliveTheLease(t *testing.T) {
 
 // Tron's broadcast reply carries a result code, not a transaction id.
 func TestTronBroadcastReturnsOurOwnHash(t *testing.T) {
+	t.Parallel()
 	worker, broadcaster := tronWorkerFixture(t)
 	wire := []byte{0x0a, 0x02, 0x03}
 	hash := "0x" + strings.Repeat("ab", 32)
@@ -292,6 +299,7 @@ func TestTronBroadcastReturnsOurOwnHash(t *testing.T) {
 
 // Tron refuses a duplicate with DUP_TRANSACTION_ERROR although it was accepted, so a refusal stays ambiguous.
 func TestTronBroadcastTreatsARefusalAsAmbiguous(t *testing.T) {
+	t.Parallel()
 	worker, broadcaster := tronWorkerFixture(t)
 	broadcaster.accepted, broadcaster.code = false, "DUP_TRANSACTION_ERROR"
 
@@ -319,6 +327,7 @@ func TestTronBroadcastTreatsARefusalAsAmbiguous(t *testing.T) {
 
 // The token is the idempotency key: racing workers must issue the same command for one item.
 func TestSweepReservationTokensAreDerivedFromTheItemAndFamily(t *testing.T) {
+	t.Parallel()
 	item := uuid.New()
 	tron := &chainSweepWorker{lane: stubLane{namespace: TronProfile.Namespace}}
 	if tron.reservationToken(item) != tron.reservationToken(item) {
@@ -348,6 +357,7 @@ func TestSweepReservationTokensAreDerivedFromTheItemAndFamily(t *testing.T) {
 
 // Tasks and TaskNames must match, or ValidateTasks fails at boot.
 func TestTronSweepTaskNamesCoverEveryTask(t *testing.T) {
+	t.Parallel()
 	worker, _ := tronWorkerFixture(t)
 	config := TronSweepTaskConfig{PollInterval: time.Minute}
 	scheduled := worker.Tasks(config)
@@ -381,6 +391,7 @@ func TestTronSweepTaskNamesCoverEveryTask(t *testing.T) {
 
 // A hand-set digest would not move when the byte estimates change.
 func TestTronFeePolicyDigestTracksTheFeeModel(t *testing.T) {
+	t.Parallel()
 	digest := TronFeePolicyDigest()
 	if !matchesPOSIX(`^sha256:[0-9a-f]{64}$`, digest) {
 		t.Fatalf("the fee policy digest is not in the schema's shape: %q", digest)

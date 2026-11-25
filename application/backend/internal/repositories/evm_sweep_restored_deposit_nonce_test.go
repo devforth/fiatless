@@ -173,7 +173,9 @@ func TestADepositCountTheScannerDoesNotHoldIsNotAdopted(t *testing.T) {
 	logs := captureSweepLaneLog(t)
 	reference := drainChainLength + 1 - drainRequired
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		held := f.claimRestoredDeposit(t, runtime, 2, 14*time.Second, func() bool { return false })
+		held := f.claimRestoredDeposit(t, runtime, 2, 14*time.Second, func() bool {
+			return strings.Count(logs.String(), restoredDepositHold) >= 2
+		})
 		if state, want := f.restoredDepositState(t, deposit), fmt.Sprintf(" | 1 | %d/2/2 | ", reference); state != want ||
 			len(held) != 0 || strings.Count(logs.String(), restoredDepositHold) < 2 {
 			t.Fatalf("D is %q after cycle errors %v and %d holds named; want %q, held at both claims:\n%s", state, held,
@@ -184,6 +186,7 @@ func TestADepositCountTheScannerDoesNotHoldIsNotAdopted(t *testing.T) {
 
 // The old database's send still pending: the reference counts 1, so nothing is kept or adopted and no cycle fails.
 func TestADepositWhoseOldSendIsStillPendingWaitsKeepingNothing(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	deposit := f.restoreDepositCursor(t, 1)
 	f.world.mu.Lock()
@@ -204,6 +207,7 @@ func TestADepositWhoseOldSendIsStillPendingWaitsKeepingNothing(t *testing.T) {
 // A wrong answer kept for D above its count (5 at block 5) would block the adoption for good: the leg's lower answer at
 // its newer reference retires it, as the payout lane's read does, and the leg then adopts.
 func TestAWrongAnswerKeptForADepositIsRetiredAndTheLegAdopts(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	deposit := f.restoreDepositCursor(t, 2)
 	var block struct {
@@ -234,6 +238,7 @@ func TestAWrongAnswerKeptForADepositIsRetiredAndTheLegAdopts(t *testing.T) {
 
 // Without the followed reorg depth no answer ever counts, so none is kept and the leg waits named.
 func TestADepositWithoutAReorgDepthKeepsNoAnswer(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	deposit := f.restoreDepositCursor(t, 2)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

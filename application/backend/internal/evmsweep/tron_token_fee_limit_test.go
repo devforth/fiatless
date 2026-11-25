@@ -76,6 +76,7 @@ func (f *tronTRC20SweepFixture) sun(t *testing.T, query string, args ...any) int
 // fee_limit caps only energy and Tron burns the bandwidth beside it: a leg signed at its whole ceiling could be
 // charged above its hold, and settlement then refused it on every pass.
 func TestATronTokenLegSignsTheEnergyShareOfItsHold(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserveTokenLegAlone(t)
 	ceiling := f.sun(t, `SELECT (maximum_fee_atomic / 1000000)::text FROM evm_sweep_erc20_plan_legs
@@ -119,6 +120,7 @@ func TestATronTokenLegSignsTheEnergyShareOfItsHold(t *testing.T) {
 // A vote that raised the energy price since planning would run the leg out of energy at its old ceiling, burning the
 // whole fee limit: the leg signs nothing and its plan ends, so the next session plans it at today's price.
 func TestATronTokenLegPricedPastItsCeilingAtSigningIsPlannedAgain(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserveTokenLegAlone(t)
 	f.node.prices.EnergyPerUnit = 211
@@ -141,6 +143,7 @@ func TestATronTokenLegPricedPastItsCeilingAtSigningIsPlannedAgain(t *testing.T) 
 // Behind its top-up the plan cannot end, so a price past the token leg's ceiling leaves it unsigned and open until the
 // price is back within it.
 func TestATronTokenLegBehindItsTopUpWaitsOutAPriceRise(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	gasHash := f.broadcastNext(t, "gas_top_up")
@@ -173,6 +176,7 @@ func TestATronTokenLegBehindItsTopUpWaitsOutAPriceRise(t *testing.T) {
 
 // The wait fails no cycle of the lane: it is named, and the leg stays unsigned with its claim spent.
 func TestATronTokenLegWaitingOutAPriceRiseFailsNoCycle(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	gasHash := f.broadcastNext(t, "gas_top_up")
@@ -224,6 +228,7 @@ func (n periodTronNode) EnergyFactorAtHead(context.Context, string) (int64, erro
 // A token leg priced as a payout of the token signs (its base at the factor it can reach) covers the next maintenance
 // period at every factor a token can stand at.
 func TestATronTokenLegCoversTheNextMaintenancePeriodAtEveryFactor(t *testing.T) {
+	t.Parallel()
 	const source, token, treasury = "TKHuVq1oKVruCGLvqVexFs6dawKv6fQgFs", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 		"TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
 	prices := TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 100, EnergyIncreaseFactor: 2_000,
@@ -273,6 +278,7 @@ func TestATronTokenLegCoversTheNextMaintenancePeriodAtEveryFactor(t *testing.T) 
 
 // The energy share is the ceiling less the bandwidth at today's price; none left, or no price, signs nothing.
 func TestATokenLegWhoseCeilingCannotCoverItsBandwidthIsNotSigned(t *testing.T) {
+	t.Parallel()
 	reference := tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)}
 	now := time.Now().UTC()
 	for _, test := range []struct {
@@ -316,6 +322,7 @@ func (n *chainParametersNode) GetChainParameters(
 }
 
 func TestTronFeePricesCarryTheDynamicEnergyIncreaseFactor(t *testing.T) {
+	t.Parallel()
 	node := &chainParametersNode{parameters: map[string]int64{
 		"getTransactionFee": 1000, "getEnergyFee": 210, "getCreateNewAccountFeeInSystemContract": 1_000_000,
 		"getDynamicEnergyIncreaseFactor": 2_000, "getDynamicEnergyMaxFactor": 34_000, "getAllowDynamicEnergy": 1,
@@ -340,6 +347,7 @@ func TestTronFeePricesCarryTheDynamicEnergyIncreaseFactor(t *testing.T) {
 
 // Under dynamic energy a factor the node leaves out would read zero and price no rise: that is no answer, not a price.
 func TestTronFeePricesUnderDynamicEnergyRefuseAFactorLeftOut(t *testing.T) {
+	t.Parallel()
 	answer := func(allowed int64, leftOut string) map[string]int64 {
 		parameters := map[string]int64{"getTransactionFee": 1000, "getEnergyFee": 210,
 			"getDynamicEnergyIncreaseFactor": 2_000, "getDynamicEnergyMaxFactor": 34_000, "getAllowDynamicEnergy": allowed}

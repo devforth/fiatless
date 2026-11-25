@@ -188,6 +188,7 @@ func (s landedSweeps) principal(t *testing.T, txHash string) string {
 // Settlement takes the older leg first. A leg refused at any step is recorded and set aside, so the next one
 // links, posts and settles; one refused only at its fee keeps its link, so its principal posts on both sides.
 func TestARefusedSweepLegDoesNotHoldBackTheNext(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		refused    string
 		tokenLeg   string

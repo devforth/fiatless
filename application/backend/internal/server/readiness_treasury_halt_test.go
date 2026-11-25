@@ -26,12 +26,6 @@ func (c haltedStubChain) TreasuryHalts() []provisioning.TreasuryHalt { return c.
 
 // A halt holds one network's money work, not the API: /readyz stays ready and names the network and both treasuries.
 func TestReadinessNamesAHaltedTreasuryWithoutWithholdingTraffic(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))
 	_, scheduler := readinessFixture(t, runtimeDB)
 	halted := haltedStubChain{halts: []provisioning.TreasuryHalt{{

@@ -89,6 +89,7 @@ func getTransactionAmounts(t *testing.T, fixture lateLinkFixture) []map[string]s
 
 // 12.5 reached a customer address and 2.5 left as a payout, in one transaction.
 func TestAPayoutsConfirmationCarriesWhatGetTransactionReports(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	seedLinkedPayout(t, fixture, "2.5")
 	confirmThroughTheLateClaim(t, fixture)
@@ -104,6 +105,7 @@ func TestAPayoutsConfirmationCarriesWhatGetTransactionReports(t *testing.T) {
 
 // A transaction that failed on chain moved no principal; getTransaction agrees once the payout settles.
 func TestAFailedPayoutExecutionMovesNoPrincipalInItsConfirmation(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	withdrawalID := seedLinkedPayout(t, fixture, "2.5")
 	testutil.WithTriggersDisabled(t, fixture.db, "chain_transactions", func(tx *gorm.DB) {
@@ -129,6 +131,7 @@ func TestAFailedPayoutExecutionMovesNoPrincipalInItsConfirmation(t *testing.T) {
 
 // Each late change of the amounts alone repeats the confirmation once, saying what getTransaction says then.
 func TestAConfirmationRepeatsEachTimeItsAmountsChange(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
 	want := [][]map[string]string{getTransactionAmounts(t, fixture)}
@@ -167,6 +170,7 @@ func TestAConfirmationRepeatsEachTimeItsAmountsChange(t *testing.T) {
 
 // Nothing writes a cancelled payout, so the lifecycle guard admits none and no event can announce one.
 func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	cancelled, failed := uuid.New(), uuid.New()
 	testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
@@ -210,6 +214,7 @@ func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 
 // A failed payout whose transaction a reorganisation removes and re-includes stays failed, and says so.
 func TestAReincludedFailedPayoutSendsRefailed(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronNetwork(t)
 	execution, err := fixture.store.Claim(
 		context.Background(), "tron-worker", []uuid.UUID{fixture.blockchainID}, time.Minute)

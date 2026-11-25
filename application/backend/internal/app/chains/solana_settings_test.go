@@ -15,6 +15,7 @@ import (
 // to use. A mainnet Solana seed with the setting unset now leaves Solana out naming it, before any node is asked;
 // devnet still falls back to its public endpoint.
 func TestAnUnsetSolanaNodeURLLeavesMainnetSolanaOutByName(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	mainnet := loadSolanaChain(t, db, "", nil, config.ModeMainnet)
@@ -33,6 +34,7 @@ func TestAnUnsetSolanaNodeURLLeavesMainnetSolanaOutByName(t *testing.T) {
 // R30F-SOL-PACE: the pace budget test (chainsync/solana/runtime) runs at this default under a cap of 6 getBlock a
 // second; at 10, or at 6 itself, the scanner never caught up.
 func TestSolanaRPSDefaultsJustUnderTheCommonGetBlockCap(t *testing.T) {
+	t.Parallel()
 	var shipped solanaConfig
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: &shipped, Lookuper: envconfig.MapLookuper(map[string]string{}),

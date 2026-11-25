@@ -103,6 +103,7 @@ const sessionScaleWallets = 5000
 // A write to one item of a large session checks that item, and its key check reads the wallet by key, on a young
 // network's statistics: the session-wide checks read the session per row, and the network's index read every wallet.
 func TestAWriteToOneSweepItemReadsThatItemOnly(t *testing.T) {
+	t.Parallel()
 	f := youngTronNetwork(t, sessionScaleWallets+11)
 	sessionID := f.queuedSession(t)
 	f.enrollTronWallets(t, sessionID, 1, sessionScaleWallets)
@@ -143,6 +144,7 @@ func TestAWriteToOneSweepItemReadsThatItemOnly(t *testing.T) {
 // Every page of a session planned from empty reads its own page, its commit's checks included, however many items the
 // session holds by then: plans a connection cached while the items were few read them all again as they grew.
 func TestEveryPlanningPageReadsItsOwnPageAsTheSessionGrows(t *testing.T) {
+	t.Parallel()
 	f := youngTronNetwork(t, sessionScaleWallets)
 	sessionID := f.queuedSession(t)
 	policies := tronSweepPolicies(t)
@@ -202,6 +204,7 @@ func TestEveryPlanningPageReadsItsOwnPageAsTheSessionGrows(t *testing.T) {
 // session's items, on a young network's statistics. The session already holds every wallet, as a page planned again
 // after a lost lease finds it.
 func TestAPlanningPageAndAWindowReadTheirOwnRowsOnly(t *testing.T) {
+	t.Parallel()
 	f := youngTronNetwork(t, sessionScaleWallets)
 	sessionID := f.queuedSession(t)
 	f.enrollTronWallets(t, sessionID, 1, sessionScaleWallets)

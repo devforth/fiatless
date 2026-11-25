@@ -17,6 +17,7 @@ import (
 // Two writers at once on one address and one treasury, the first holding its write while the second waits for its
 // row: neither is lost when both commit, and the rolled-back one leaves nothing (migration 138's totals).
 func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"commits", "rolls back"} {
 		t.Run("the first "+outcome, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)

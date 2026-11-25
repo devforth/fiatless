@@ -7,6 +7,7 @@ import (
 )
 
 func TestTronNodeAddressByMode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		cfg      tronConfig
@@ -29,6 +30,7 @@ func TestTronNodeAddressByMode(t *testing.T) {
 }
 
 func TestTronscanBaseURLByMode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		cfg      tronConfig
@@ -49,6 +51,7 @@ func TestTronscanBaseURLByMode(t *testing.T) {
 }
 
 func TestSolanaNodeURLByMode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		cfg      solanaConfig

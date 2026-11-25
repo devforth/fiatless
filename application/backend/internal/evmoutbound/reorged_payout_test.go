@@ -93,6 +93,7 @@ func loadReorgedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) reorge
 // A reorg takes the block of a payout settlement already linked; the node lost the bytes. They go out again as
 // they would one step earlier, while the payout was still broadcast: the same nonce cannot pay twice.
 func TestAReorgedOutConfirmingPayoutIsSentAgainByteForByte(t *testing.T) {
+	t.Parallel()
 	for _, linked := range []bool{false, true} {
 		for _, taken := range []bool{false, true} {
 			t.Run(fmt.Sprintf("linked=%t/nonce_taken=%t", linked, taken), func(t *testing.T) {

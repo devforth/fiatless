@@ -18,6 +18,7 @@ import (
 // Signet's estimate of 1,999 sat/vB against a 500 ceiling held payouts that read waiting_reason null: each now names
 // the wait, the lane does not fail for a wait that ends by itself, and the name goes once the estimate fits.
 func TestAPayoutHeldByTheFeeCeilingNamesItAndGoesOnceItFits(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	underfunded := f.seedWithdrawal(t, "50")
@@ -47,6 +48,7 @@ func TestAPayoutHeldByTheFeeCeilingNamesItAndGoesOnceItFits(t *testing.T) {
 // Round 30 merge [8]: the ceiling's name overwrote a scheduled retry's reason and its clearing left none, so the payout
 // read waiting_reason null after the episode. The ceiling now names only a payout that names nothing else.
 func TestARetryScheduledPayoutKeepsItsReasonThroughAFeeCeilingEpisode(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	retried := f.seedWithdrawal(t, "0.005")
@@ -92,6 +94,7 @@ func TestARetryScheduledPayoutKeepsItsReasonThroughAFeeCeilingEpisode(t *testing
 
 // The consolidation reads the same estimate: over the ceiling it waits unsigned, and the lane does not fail.
 func TestAConsolidationHeldByTheFeeCeilingWaitsWithoutFailingTheLane(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	node := &scriptedNode{outcome: SendAccepted}

@@ -6,6 +6,7 @@ import (
 )
 
 func TestAWithdrawalWaitingForCoinsKeepsItsAttempts(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	// Deliberately unfunded: every treasury coin momentarily reserved elsewhere.
 	ceiling := f.scalar(t, `SELECT max_attempts::text FROM withdrawals WHERE id = ?`,

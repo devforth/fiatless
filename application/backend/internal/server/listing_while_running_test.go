@@ -404,11 +404,6 @@ func taskByName(t *testing.T, bundle *evmruntime.Bundle, name string) func(conte
 
 // The pilot finding PAYOUTS-1, end to end: BSC USDC listed with the CLI while the deployment runs.
 func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
 	db := openRuntimeDatabase(t, owner)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestSettlementAbsorbsTheIdleOutcomeAndNothingElse(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	node := &stubNode{}
 	worker := f.worker(t, node, &stubFees{rate: 10})

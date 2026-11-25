@@ -132,6 +132,7 @@ func (f evmCustomers) assetRoots(t *testing.T, transactionID, asset uuid.UUID) (
 // A re-walk reads the transaction where the node re-included it, at a new fee: it is observed there, the walk
 // commits, and each credit stays posted once.
 func TestAHistoryReReadOfATransactionReincludedAtAnotherFeeCommits(t *testing.T) {
+	t.Parallel()
 	const firstFee, secondFee = "21000000000000", "42000000000000"
 	for _, stream := range []string{historyevm.StreamTxList, historyevm.StreamTokenTx} {
 		t.Run(stream, func(t *testing.T) {

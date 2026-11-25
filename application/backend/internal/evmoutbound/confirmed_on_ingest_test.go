@@ -12,6 +12,7 @@ import (
 // A payout that names another version than the one that landed is its lane's to resolve: the confirming step links
 // only the hash the payout names, and the confirmation does not wait on it.
 func TestTheConfirmingStepLinksOnlyTheVersionAPayoutNames(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
 	)

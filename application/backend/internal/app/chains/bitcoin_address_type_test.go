@@ -25,6 +25,7 @@ var bitcoinConfiguredTypes = map[string]string{
 
 // A legacy signature commits to no amount, so a lying node could turn a p2pkh treasury's coins into fees.
 func TestBitcoinRefusesP2PKHAsItsOwnAddressTypeByName(t *testing.T) {
+	t.Parallel()
 	for _, spelling := range []string{"p2pkh", " P2PKH "} {
 		parsed, err := parseBitcoinAddressType(spelling)
 		if err == nil || !strings.Contains(err.Error(), "BITCOIN_WALLET_ADDRESS_TYPE p2pkh is refused") ||
@@ -39,6 +40,7 @@ func TestBitcoinRefusesP2PKHAsItsOwnAddressTypeByName(t *testing.T) {
 }
 
 func TestBitcoinRefusesAnUnknownWalletAddressType(t *testing.T) {
+	t.Parallel()
 	for _, configured := range []string{"p2wsh", "bech32", "", "p2tr2"} {
 		parsed, err := parseBitcoinAddressType(configured)
 		if err == nil {
@@ -52,6 +54,7 @@ func TestBitcoinRefusesAnUnknownWalletAddressType(t *testing.T) {
 
 // All three types sign, so this proves the Signable guard is consulted, not that it fires.
 func TestBitcoinAcceptsExactlyTheSignableTypes(t *testing.T) {
+	t.Parallel()
 	for configured := range bitcoinConfiguredTypes {
 		for _, spelling := range []string{
 			configured, strings.ToUpper(configured), " " + configured + " ",
@@ -71,6 +74,7 @@ func TestBitcoinAcceptsExactlyTheSignableTypes(t *testing.T) {
 }
 
 func TestBitcoinDerivationSchemeMatchesItsGenerator(t *testing.T) {
+	t.Parallel()
 	for configured, wantScheme := range bitcoinConfiguredTypes {
 		addressType, err := parseBitcoinAddressType(configured)
 		if err != nil {
@@ -90,6 +94,7 @@ func TestBitcoinDerivationSchemeMatchesItsGenerator(t *testing.T) {
 
 // Compares keys, not path strings: a miscopied purpose constant still prints the right path.
 func TestEachBitcoinSchemeDerivesADistinctKey(t *testing.T) {
+	t.Parallel()
 	seen := map[string]string{}
 	for configured := range bitcoinConfiguredTypes {
 		addressType, err := parseBitcoinAddressType(configured)
@@ -112,6 +117,7 @@ func TestEachBitcoinSchemeDerivesADistinctKey(t *testing.T) {
 
 // Pinned to BIP-49's published test vector; signet shares testnet's base58 prefixes.
 func TestBIP49DerivesTheStandardsPublishedAddress(t *testing.T) {
+	t.Parallel()
 	const bip49VectorAddress = "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
 
 	scheme, generator := bitcoinKeyScheme(

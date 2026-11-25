@@ -17,6 +17,7 @@ import (
 // Admitting a token moves the checkpoint and every asset state to a new revision; a payout pinned to the
 // earlier one keeps its asset, so it is claimed, reserved and sent like any other.
 func TestAPayoutQueuedBeforeATokenAdmissionIsStillPaid(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	node := &treasuryNode{trx: 0, tokens: plentySun}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -165,8 +166,12 @@ func stampEVM(observation chainevm.Observation, hash string, position uint64) ch
 var raceDetector bool
 
 // The race detector slows the write's Go side several times over: its runs check races on a sixth of the dust.
+// n in the budget run (a sixth under the race detector); 20 in the ordinary suite, which runs only the copies.
 func dustCount(n int) int {
-	if raceDetector {
+	switch {
+	case os.Getenv(testutil.BudgetTestsEnv) != "1":
+		return min(n, 20)
+	case raceDetector:
 		return n / 6
 	}
 	return n
@@ -183,6 +188,7 @@ func evmDust(f evmCustomers) chainevm.Observation {
 }
 
 func TestADustBlockToTheTreasuryCommitsInsideTheBSCRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedEVMCustomersOn(t, "97")
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
 		payload: []chainevm.Observation{evmDust(f)}, stamp: stampEVM, prefix: "0x",
@@ -194,6 +200,7 @@ func TestADustBlockToTheTreasuryCommitsInsideTheBSCRun(t *testing.T) {
 
 // A reorg reverts the dust transaction and the next fork includes it again: every stored event is reconciled.
 func TestADustTransactionReincludedAfterAReorgCommitsInsideTheBSCRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedEVMCustomersOn(t, "97")
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12, "b": 13},
 		payload: []chainevm.Observation{evmDust(f)}, stamp: stampEVM, prefix: "0x",
@@ -334,6 +341,7 @@ func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
 
 // One TRC-20 multi-send paying the Tron treasury 40000 times, through Tron's 60 s live run and 90 s lease.
 func TestATRC20MultiSendToTheTronTreasuryCommitsInsideTheTronRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	_, treasuryTopic := tronAddress(t, 0x70)
 	writeTronMultiSend(t, f, slices.Repeat([]string{treasuryTopic}, dustCount(40000)))

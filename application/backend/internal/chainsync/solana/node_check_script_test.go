@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -63,8 +64,15 @@ func runNodeCheckWith(t *testing.T, indent string, answer func(method string, r 
 		_ = encoder.Encode(reply)
 	}))
 	t.Cleanup(node.Close)
-	output, err := exec.Command("bash", append([]string{filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
-		"verify-solana-node.sh"), url(node.URL)}, args...)...).CombinedOutput()
+	cmd := exec.Command("bash", append([]string{filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
+		"verify-solana-node.sh"), url(node.URL)}, args...)...)
+	// The closing 30-read rate observation sleeps 0.1 s a read and is never asserted: a no-op sleep skips its pacing.
+	shim := t.TempDir()
+	if err := os.WriteFile(filepath.Join(shim, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(os.Environ(), "PATH="+shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	output, err := cmd.CombinedOutput()
 	return string(output), err
 }
 

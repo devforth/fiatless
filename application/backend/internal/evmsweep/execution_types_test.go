@@ -24,6 +24,7 @@ func (secretBearingExecutionResolver) ResolveSourceSigner(
 }
 
 func TestNewExecutionStoreRejectsNilDependencies(t *testing.T) {
+	t.Parallel()
 	t.Run("database", func(t *testing.T) {
 		store, err := NewExecutionStore(nil, PolicySet{}, nil)
 		if store != nil || err == nil || !strings.Contains(err.Error(), "database") {
@@ -48,6 +49,7 @@ func TestNewExecutionStoreRejectsNilDependencies(t *testing.T) {
 }
 
 func TestExecutionStoreRejectsSubMicrosecondLease(t *testing.T) {
+	t.Parallel()
 	store, err := NewExecutionStore(
 		&gorm.DB{},
 		PolicySet{},
@@ -69,6 +71,7 @@ func TestExecutionStoreRejectsSubMicrosecondLease(t *testing.T) {
 }
 
 func TestExecutionStoreFormattingRedactsDependencies(t *testing.T) {
+	t.Parallel()
 	const sentinel = "mnemonic-or-key-manager-sentinel"
 	store, err := NewExecutionStore(
 		&gorm.DB{},
@@ -104,6 +107,7 @@ func TestExecutionStoreFormattingRedactsDependencies(t *testing.T) {
 }
 
 func TestNormalizeExecutionNetworks(t *testing.T) {
+	t.Parallel()
 	first := uuid.New()
 	second := uuid.New()
 
@@ -137,6 +141,7 @@ func TestNormalizeExecutionNetworks(t *testing.T) {
 }
 
 func TestValidPreparationLeaseNativeAndOneLegShapes(t *testing.T) {
+	t.Parallel()
 	acquiredAt := time.Unix(1_700_000_000, 0).UTC()
 	base := PreparationLease{
 		ExecutionID:    uuid.New(),
@@ -297,6 +302,7 @@ func TestValidPreparationLeaseNativeAndOneLegShapes(t *testing.T) {
 }
 
 func TestDeriveExecutionIDsIsDomainSeparatedAndDeterministic(t *testing.T) {
+	t.Parallel()
 	itemID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
 	planID := uuid.MustParse("22222222-2222-2222-2222-222222222222")
 	legID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
@@ -341,6 +347,7 @@ func TestDeriveExecutionIDsIsDomainSeparatedAndDeterministic(t *testing.T) {
 }
 
 func TestValidPendingNonceObservation(t *testing.T) {
+	t.Parallel()
 	valid := PendingNonceObservation{
 		PendingNonce:           ^uint64(0),
 		BlockchainID:           uuid.New(),
@@ -436,6 +443,7 @@ func TestValidPendingNonceObservation(t *testing.T) {
 }
 
 func TestNormalizeExecutionErrorReturnsSecretFreeSentinel(t *testing.T) {
+	t.Parallel()
 	const sensitive = "provider-credential-sentinel"
 	got := normalizeExecutionError(fmt.Errorf(
 		"%s: %w",
@@ -448,6 +456,7 @@ func TestNormalizeExecutionErrorReturnsSecretFreeSentinel(t *testing.T) {
 }
 
 func TestPreparedSweepAttemptSignedTransactionBytesReturnsDefensiveCopy(t *testing.T) {
+	t.Parallel()
 	attempt := PreparedSweepAttempt{signedTransactionBytes: []byte{1, 2, 3}}
 
 	first := attempt.SignedTransactionBytes()
@@ -460,6 +469,7 @@ func TestPreparedSweepAttemptSignedTransactionBytesReturnsDefensiveCopy(t *testi
 }
 
 func TestPreparedSweepAttemptFormattingRedactsSignedBytes(t *testing.T) {
+	t.Parallel()
 	const sentinel = "do-not-leak-signed-wire"
 	attempt := PreparedSweepAttempt{
 		ExecutionID:            uuid.New(),

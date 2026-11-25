@@ -34,7 +34,6 @@ func treasuryBranchView(t *testing.T, tx *gorm.DB) string {
 // prove-reversible cannot see this: its up-one re-applies the version before the dump. The rollback leaves the view as
 // the catalog held it before: the head's own text with exactly the BIP49 arm taken out.
 func TestTheNestedSegwitRollbackRestoresTheTreasuryBranch(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	up := migrationBySlug(t, nestedSegwitSlug, "up")
 	version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
 	if err != nil {

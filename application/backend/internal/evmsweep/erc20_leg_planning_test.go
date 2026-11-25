@@ -15,6 +15,7 @@ import (
 )
 
 func TestCalculateERC20PlanUsesStrictThresholdAndRetain(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name             string
 		ceiling, minimum int64
@@ -40,6 +41,7 @@ func TestCalculateERC20PlanUsesStrictThresholdAndRetain(t *testing.T) {
 }
 
 func TestERC20TransferCalldataIsExact(t *testing.T) {
+	t.Parallel()
 	destination := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	amount := new(big.Int).SetUint64(0x1234)
 	data, err := erc20TransferCalldata(destination, amount)
@@ -77,6 +79,7 @@ func TestERC20TransferCalldataIsExact(t *testing.T) {
 }
 
 func TestERC20PlanIDsAreDeterministicAndKindSeparated(t *testing.T) {
+	t.Parallel()
 	itemID, observationID := uuid.New(), uuid.New()
 	planID := erc20PlanID(itemID, observationID)
 	if planID == uuid.Nil || planID != erc20PlanID(itemID, observationID) ||
@@ -93,6 +96,7 @@ func TestERC20PlanIDsAreDeterministicAndKindSeparated(t *testing.T) {
 
 // A new column must join sameERC20PlanEvidence or be excluded here, as the two DB-stamped times are.
 func TestSameERC20PlanEvidenceCoversEveryColumn(t *testing.T) {
+	t.Parallel()
 	if fields := reflect.TypeOf(models.EVMSweepERC20Plan{}).NumField(); fields != 23 {
 		t.Fatalf("EVMSweepERC20Plan has %d fields; sameERC20PlanEvidence covers 21 + 2 excluded", fields)
 	}
@@ -100,6 +104,7 @@ func TestSameERC20PlanEvidenceCoversEveryColumn(t *testing.T) {
 
 // A new column must join sameERC20PlanLeg or be excluded here, or a replay ignores it.
 func TestSameERC20PlanLegCoversEveryColumn(t *testing.T) {
+	t.Parallel()
 	if fields := reflect.TypeOf(models.EVMSweepERC20PlanLeg{}).NumField(); fields != 22 {
 		t.Fatalf("EVMSweepERC20PlanLeg has %d fields; sameERC20PlanLeg covers 22", fields)
 	}

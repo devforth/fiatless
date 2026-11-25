@@ -142,6 +142,7 @@ func (f evmCustomers) openConflicts(t *testing.T) int64 {
 // A stranger's EIP-1559 deposit is reorganised out and re-included a block later, where the base fee (so the
 // effective gas price, so the fee) differs: it is written without a conflict and credits the customer again.
 func TestAReincludedDepositAtAnotherFeeIsCreditedAgain(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	deposit := func(position int64, blockHash, fee string) canonical.Transaction {
 		to := strings.ToLower(f.customerA)
@@ -185,6 +186,7 @@ func TestAReincludedDepositAtAnotherFeeIsCreditedAgain(t *testing.T) {
 
 // Our deposit wallet pays the fee: the reorg reverses the first fee exactly and the re-inclusion posts its own.
 func TestAnOwnSpendReincludedAtAnotherFeePostsTheNewFee(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	customer := strings.ToLower(f.customerA)
 	confirmAndName(t, f.db, f.blockchainID, chainevm.Stream,
@@ -236,6 +238,7 @@ func TestAnOwnSpendReincludedAtAnotherFeePostsTheNewFee(t *testing.T) {
 
 // Only a reverted transaction re-included in a block may change its known outcome, and only to another known one.
 func TestAKnownOutcomeChangesOnlyWithAReinclusionElsewhere(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	to := strings.ToLower(f.customerA)
 	transaction := f.observedAt(t, 100, "0x"+strings.Repeat("e3", 32), chainevm.Observation{
@@ -311,6 +314,7 @@ func TestAKnownOutcomeChangesOnlyWithAReinclusionElsewhere(t *testing.T) {
 
 // Re-included where it fails, a stranger's token transfer credits nothing: the credit the reorg took back stays taken.
 func TestAReinclusionThatFailsKeepsItsCreditTakenBack(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	call := func(position int64, blockHash, fee string, succeeded bool) canonical.Transaction {
 		contract := f.contract
@@ -359,6 +363,7 @@ func TestAReinclusionThatFailsKeepsItsCreditTakenBack(t *testing.T) {
 // Only a reverted transaction takes its new block's fee and events: while an inclusion stands, another block naming
 // the transaction differently is a conflict, even with the first inclusion's events orphaned beside it.
 func TestAnotherBlockWhileTheInclusionStandsIsAConflict(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, fee, value, reason string
 	}{
@@ -417,6 +422,7 @@ func (f evmCustomers) transferAt(
 
 // A re-inclusion takes its block's fee and outcome, nothing else: one naming another party is a conflict.
 func TestAReinclusionNamingAnotherPartyIsAConflict(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name              string
 		sender, recipient func(evmCustomers) string
@@ -445,6 +451,7 @@ func TestAReinclusionNamingAnotherPartyIsAConflict(t *testing.T) {
 
 // Only the node's re-inclusion takes a new fee or re-derives an orphaned event: a history walk that disagrees conflicts.
 func TestAHistoryWalkNeverRetiresAnOrphanedEvent(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, fee, value, reason string
 	}{
@@ -491,6 +498,7 @@ func TestAHistoryWalkNeverRetiresAnOrphanedEvent(t *testing.T) {
 
 // Only a transaction's own re-inclusion retires its orphaned events: another one reusing an event key conflicts.
 func TestAnotherTransactionNeverRetiresAnOrphanedEvent(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	first := "0x" + strings.Repeat("e5", 32)
 	transactionID := writeAsScanner(t, f.db, f.blockchainID,
@@ -631,6 +639,7 @@ func (f tronReorgFixture) confirmAt(t *testing.T, position int64) {
 // Tron burns what bandwidth and energy do not cover at that block, so a re-inclusion costs its own fee; a free
 // payout settles with no fee posting at all, and its reorg must still be projected.
 func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		first, again int64
@@ -716,6 +725,7 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 // Re-included at a fee past its 1.1 TRX hold, the payout posts the fee its block burned beside the incident naming
 // the overrun, as settlement names it.
 func TestATronPayoutReincludedPastItsFeeHoldNamesTheOverrun(t *testing.T) {
+	t.Parallel()
 	f := seedTronNetwork(t)
 	f.txHash = f.broadcastPayout(t)
 	first := f.payoutAt(t, 42, 420_000, true)
@@ -739,6 +749,7 @@ func TestATronPayoutReincludedPastItsFeeHoldNamesTheOverrun(t *testing.T) {
 
 // Reorganised out before it settled, the payout settles once, at the fee its re-inclusion burned.
 func TestAnUnsettledTronPayoutReincludedAtAnotherFeeSettlesThatFeeOnce(t *testing.T) {
+	t.Parallel()
 	f := seedTronNetwork(t)
 	f.txHash = f.broadcastPayout(t)
 	first := f.payoutAt(t, 42, 420_000, true)

@@ -123,6 +123,7 @@ func erc20ObservationNetwork(
 }
 
 func TestEVMSweepERC20BalanceObservationPersistsExactEvidenceAndReplays(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "1500.25", "0.75")
 	tokenBalance := big.NewInt(1_200_000_000)
 	nativeBalance := big.NewInt(500_000_000_000_000_000)
@@ -189,6 +190,7 @@ func TestEVMSweepERC20BalanceObservationPersistsExactEvidenceAndReplays(t *testi
 }
 
 func TestEVMSweepERC20BalanceObservationConflictingReplayKeepsFirstEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "10", "1")
 	firstToken := big.NewInt(9_000_000)
 	first, replayed, err := fixture.store.ObserveERC20Balances(
@@ -224,6 +226,7 @@ func TestEVMSweepERC20BalanceObservationConflictingReplayKeepsFirstEvidence(t *t
 }
 
 func TestEVMSweepERC20BalanceObservationRejectsFutureCheckpointReplay(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "10", "1")
 	tokenBalance := big.NewInt(9_000_000)
 	nativeBalance := big.NewInt(1_000_000_000_000_000_000)
@@ -263,6 +266,7 @@ func TestEVMSweepERC20BalanceObservationRejectsFutureCheckpointReplay(t *testing
 }
 
 func TestEVMSweepERC20BalanceObservationConcurrentFirstWriter(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "10", "1")
 	type observationResult struct {
 		observation models.EVMSweepERC20BalanceObservation
@@ -308,6 +312,7 @@ func TestEVMSweepERC20BalanceObservationConcurrentFirstWriter(t *testing.T) {
 }
 
 func TestEVMSweepERC20BalanceObservationRejectsNodeFailuresWithoutEvidence(t *testing.T) {
+	t.Parallel()
 	overflow := new(big.Int).Lsh(big.NewInt(1), 256)
 	providerSecret := errors.New("provider-secret upstream detail")
 	tests := []struct {
@@ -361,6 +366,7 @@ func TestEVMSweepERC20BalanceObservationRejectsNodeFailuresWithoutEvidence(t *te
 }
 
 func TestEVMSweepERC20ObservationNetworkRejectsInvalidProvider(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "1", "1")
 	_, err := evmsweep.NewERC20ObservationNetwork(
 		fixture.asset.BlockchainID, 8453, " Provider Secret ", &fakeERC20BalanceNode{},
@@ -371,6 +377,7 @@ func TestEVMSweepERC20ObservationNetworkRejectsInvalidProvider(t *testing.T) {
 }
 
 func TestEVMSweepERC20BalanceObservationRejectsNegativeProjectionsBeforeRPC(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name, token, native string
 	}{
@@ -402,6 +409,7 @@ func TestEVMSweepERC20BalanceObservationRejectsNegativeProjectionsBeforeRPC(t *t
 }
 
 func TestEVMSweepERC20BalanceObservationRejectsCheckpointAndEffectDrift(t *testing.T) {
+	t.Parallel()
 	t.Run("checkpoint", func(t *testing.T) {
 		fixture := newERC20ObservationFixture(t, "1", "1")
 		node := &fakeERC20BalanceNode{
@@ -453,6 +461,7 @@ func TestEVMSweepERC20BalanceObservationRejectsCheckpointAndEffectDrift(t *testi
 // The reference moves back below its still-canonical block during the RPC: back-pressure, and nothing is written.
 // Observed again, the wallet is read at the new reference.
 func TestEVMSweepERC20BalanceObservationWaitsOutAReferenceRegressionDuringRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "1", "1")
 	advanceERC20FreshnessReference(t, fixture, 1)
 	node := func(regress func()) *fakeERC20BalanceNode {
@@ -477,6 +486,7 @@ func TestEVMSweepERC20BalanceObservationWaitsOutAReferenceRegressionDuringRPC(t 
 }
 
 func TestEVMSweepERC20ProjectionExcludesTokenFeesAndIncludesNativeFees(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "10", "1")
 	seedERC20ObservationEffect(
 		t, fixture, fixture.asset.TokenAssetID, 6, "-3", models.ChainEffectKindFee,

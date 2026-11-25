@@ -13,6 +13,7 @@ import (
 
 // A payout can empty the treasury before a token leg lands, and the leg then writes the treasury's balance from zero.
 func TestEVMSweepERC20LegIsPricedForATreasuryThatHoldsNone(t *testing.T) {
+	t.Parallel()
 	transport := errors.New("dial tcp: i/o timeout")
 	for _, test := range []struct {
 		name         string

@@ -80,6 +80,7 @@ func webhookAPICall(
 }
 
 func TestWebhookEndpointAPILifecycle(t *testing.T) {
+	t.Parallel()
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)
 
 	status, created := webhookAPICall(t, router, http.MethodPost, "/api/v1/webhook-endpoints",
@@ -150,6 +151,7 @@ func TestWebhookEndpointAPILifecycle(t *testing.T) {
 }
 
 func TestWebhookEndpointAPIRejectsUnusableDestinations(t *testing.T) {
+	t.Parallel()
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)
 
 	for _, test := range []struct {
@@ -173,6 +175,7 @@ func TestWebhookEndpointAPIRejectsUnusableDestinations(t *testing.T) {
 
 // The spec's maxLength 255 and varchar(255) count characters: 255 two-byte letters are a description, 256 are not.
 func TestAWebhookDescriptionIsCountedInCharacters(t *testing.T) {
+	t.Parallel()
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)
 	for index, c := range []struct {
 		description string

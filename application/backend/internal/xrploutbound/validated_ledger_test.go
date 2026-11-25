@@ -11,6 +11,7 @@ import (
 
 // rippled spells the index as a number in the result and as a string elsewhere; an unvalidated answer names none.
 func TestTheValidatedLedgerIsReadAsTheNodeSpellsIt(t *testing.T) {
+	t.Parallel()
 	for result, want := range map[string]uint32{
 		`{"ledger_index":4200,"validated":true,"status":"success"}`:   4200,
 		`{"ledger_index":"4201","validated":true,"status":"success"}`: 4201,

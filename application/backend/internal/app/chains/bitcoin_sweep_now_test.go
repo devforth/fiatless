@@ -16,6 +16,7 @@ import (
 // What the network page and the merchant API read from the composed lane: Sweep now for this network only,
 // BITCOIN_SWEEP_MINIMUM_SAT in BTC, and no sweep advertised once a scheduled open has read the switch off.
 func TestTheComposedBitcoinLaneOpensNowShowsItsMinimumAndHonoursTheSwitch(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)

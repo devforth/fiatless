@@ -23,6 +23,7 @@ import (
 	"github.com/gagliardetto/solana-go/programs/token"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // A TRC-20 holder the issuer froze (USDT's blacklist): its transfer simulation reverts, answered as java-tron does;
@@ -106,20 +107,23 @@ func readChargedItem(t *testing.T, core *consolidationCore, item uuid.UUID) char
 	return row
 }
 
-// The lane retries an item one node timeout after its last attempt: once the item is that old, age the attempt.
+// Ages the item and its attempt together (the evidence check refuses the attempt alone) past one node timeout.
 func retryItemNow(t *testing.T, core *consolidationCore, item uuid.UUID, nodeTimeout time.Duration) {
 	t.Helper()
-	testutil.MustExec(t, core.db, `
-		SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM created_at + CAST(? AS INTERVAL) - clock_timestamp()), 0))
-		  FROM evm_sweep_items WHERE id = ?`, fmt.Sprintf("%d microseconds", nodeTimeout.Microseconds()), item)
-	testutil.MustExec(t, core.db, `
-		UPDATE evm_sweep_items SET last_attempt_at = created_at
-		 WHERE id = ? AND status = 'queued' AND last_attempt_at IS NOT NULL`, item)
+	testutil.WithTriggersDisabled(t, core.db, "evm_sweep_items", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE evm_sweep_items AS item SET created_at = aged.at, last_attempt_at = aged.at
+			  FROM (SELECT LEAST(created_at, clock_timestamp() - CAST(? AS INTERVAL) - interval '50 milliseconds') AS at
+			          FROM evm_sweep_items WHERE id = ?) AS aged
+			 WHERE item.id = ? AND item.status = 'queued' AND item.last_attempt_at IS NOT NULL`,
+			fmt.Sprintf("%d microseconds", nodeTimeout.Microseconds()), item, item)
+	})
 }
 
 // A queued item keeps its session open, and no later deposit of the asset is enrolled until it leaves. Each attempt
 // names the token's refusal, and the last sets the wallet aside under that name for an operator.
 func TestATronItemThatCanNeverBeReservedLeavesItsSession(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	blacklisted := testutil.RecordedTronSimulation(t, "tron-mainnet-usdt-transfer-from-blacklisted.json").Answer
 	frozen := &frozenTRC20HolderNode{tronLedgerNode: f.node, holder: f.deposit.Address(),
@@ -192,6 +196,7 @@ func TestATronItemThatCanNeverBeReservedLeavesItsSession(t *testing.T) {
 
 // The node or the scanner failing says nothing about the item, so it spends no attempt.
 func TestBackPressureSpendsNoTronReservationAttempt(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	item := planTronTokenItem(t, f)
 	ctx := context.Background()
@@ -321,6 +326,7 @@ func TestAQuoteOutlivedByASlowNodeSpendsNoTronReservationAttempt(t *testing.T) {
 }
 
 func TestSweepBackPressureIsTheNodeOrTheScannerNeverTheItem(t *testing.T) {
+	t.Parallel()
 	live := context.Background()
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -376,6 +382,7 @@ func solanaTokenAccount(mint, owner solana.PublicKey, state token.AccountState) 
 
 // Solana account reads: a failed read is the node's fault, a frozen token account the item's.
 func TestASolanaAccountReadFailureIsBackPressureButAFrozenAccountIsNot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	owner, mint := solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey()
 	node := func(rpc accountInfoRPC) *SolanaSweepNode {

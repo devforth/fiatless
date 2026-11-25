@@ -72,6 +72,7 @@ func TestATronNodeConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testin
 
 // Each call after a quiet spell pings; a server that answers in between counts no strike, so the channel stays.
 func TestATronChannelQuietBetweenCallsKeepsItsConnection(t *testing.T) {
+	testutil.Budget(t)
 	t.Parallel()
 	proxy := testutil.NewBlackhole(t, tronNode(t, nil))
 	call := headReader(t, proxy.Addr)
@@ -218,6 +219,7 @@ func TestATronNodeThatClosesEveryConnectionIsRedialledAtTheBackoff(t *testing.T)
 
 // A hung node accepts and never answers: the first call waits out grpc's 20 s connect timeout, the next fail at once.
 func TestATronNodeThatNeverAnswersFailsEveryCallAfterTheFirstAtOnce(t *testing.T) {
+	testutil.Budget(t)
 	t.Parallel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -357,6 +359,7 @@ func TestAReplacedTronClientConnServesTheCallStillOpenOnIt(t *testing.T) {
 
 // A stalled call draws GOAWAY too_many_pings, after which grpc-go doubles the keepalive time of the ClientConn.
 func TestATronConnectionAfterTooManyPingsIsStillReplacedWithinTheBound(t *testing.T) {
+	testutil.Budget(t)
 	t.Parallel()
 	stalled := &atomic.Bool{}
 	proxy := testutil.NewBlackhole(t, tronNode(t, stalled))

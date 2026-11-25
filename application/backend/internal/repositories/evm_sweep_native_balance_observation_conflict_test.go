@@ -19,6 +19,7 @@ import (
 )
 
 func TestEVMSweepNativeBalanceObservationRejectsConflictingReplay(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	firstBalance := big.NewInt(1_000_000_000_000_000_000)
 	first, replayed, err := fixture.store.ObserveNativeBalance(
@@ -52,6 +53,7 @@ func TestEVMSweepNativeBalanceObservationRejectsConflictingReplay(t *testing.T) 
 }
 
 func TestEVMSweepNativeBalanceObservationConcurrentReplay(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	type result struct {
 		observation models.EVMSweepBalanceObservation
@@ -102,6 +104,7 @@ func TestEVMSweepNativeBalanceObservationConcurrentReplay(t *testing.T) {
 }
 
 func TestEVMSweepNativeBalanceObservationRejectsDifferentCheckpointReplay(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	otherCheckpoint := fixture.checkpoint
 	otherCheckpoint.ID = uuid.New()
@@ -150,6 +153,7 @@ func nativeObservationTestID(itemID, blockID, policyID uuid.UUID, policyVersion 
 }
 
 func TestEVMSweepNativeBalanceObservationRejectsFutureCheckpointVersionReplay(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	atomic := testutil.MustParseExactAmount(fixture.confirmedRaw)
 	forged := models.EVMSweepBalanceObservation{

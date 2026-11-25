@@ -75,6 +75,7 @@ func serveTronNode(t *testing.T, node api_tronpb.WalletServer) *TronSweepNode {
 }
 
 func TestEnergyEstimateSimulatesTheCallInsteadOfBuildingIt(t *testing.T) {
+	t.Parallel()
 	node := &simulatingTronNode{}
 	sweepNode := serveTronNode(t, node)
 	energy, err := sweepNode.EstimateEnergyAtHead(context.Background(),
@@ -109,6 +110,7 @@ func (n energyAnswerTronNode) TriggerConstantContract(
 
 // Such an answer is the node's, as the payout lane reads it, so the item waits uncharged.
 func TestAnUnusableEnergyAnswerIsTheNodesFailing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, node := range map[string]energyAnswerTronNode{
 		"no energy":                 {},
@@ -144,6 +146,7 @@ func (revertingTronNode) TriggerConstantContract(
 
 // Priced anyway, a transfer that reverts is signed and fails on chain; it must be refused as the item's fault.
 func TestATransferThatRevertsIsRefusedAsTheItemsFault(t *testing.T) {
+	t.Parallel()
 	sweepNode := serveTronNode(t, revertingTronNode{})
 	ctx := context.Background()
 	energy, err := sweepNode.EstimateEnergyAtHead(ctx,
@@ -177,6 +180,7 @@ func (n recordedTronNode) TriggerConstantContract(
 
 // Tron mainnet USDT's transfer returns false when it moves, JST's true; a false that moved nothing logs no Transfer.
 func TestATRC20TransferIsPricedOnlyOnTrueOrItsLoggedTransfer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, name := range []string{
 		"tron-mainnet-usdt-transfer-to-another-holder.json", "trongrid-usdt-transfer-simulation.json",
@@ -213,6 +217,7 @@ func TestATRC20TransferIsPricedOnlyOnTrueOrItsLoggedTransfer(t *testing.T) {
 
 // Either signal alone is a failed call; a successful one carries neither.
 func TestConstantCallOutcomeReadsJavaTronsRevertSignals(t *testing.T) {
+	t.Parallel()
 	for name, extension := range map[string]*api_tronpb.TransactionExtention{
 		"message only": {Result: &api_tronpb.Return{Result: true, Message: []byte("REVERT opcode executed")}},
 		"FAILED ret only": {
@@ -265,6 +270,7 @@ func (n contractInfoTronNode) GetContractInfo(
 // The token's factor, as the payout lane reads it; no contract, a negative factor or no answer is the node's, so the
 // item waits uncharged.
 func TestTheSweepReadsTheTokensEnergyFactor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const usdt = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 	at := func(factor int64) *core_tronpb.SmartContractDataWrapper {
@@ -288,6 +294,7 @@ func TestTheSweepReadsTheTokensEnergyFactor(t *testing.T) {
 
 // A missing fee estimate says nothing about the item, so it must not spend the item's attempt.
 func TestMissingTronFeePricesAreTheNodesFailing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, err := serveTronNode(t, pricelessTronNode{}).FeePricesAtHead(ctx)
 	if err == nil || !sweepBackPressure(ctx, err) {
@@ -296,6 +303,7 @@ func TestMissingTronFeePricesAreTheNodesFailing(t *testing.T) {
 }
 
 func TestTRC20BalanceReadsThroughTheConstantCallToo(t *testing.T) {
+	t.Parallel()
 	node := &simulatingTronNode{}
 	sweepNode := serveTronNode(t, node)
 	if _, err := sweepNode.TRC20BalanceAtHead(context.Background(),

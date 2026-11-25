@@ -18,6 +18,7 @@ import (
 )
 
 func TestNewWorkerWithConfigRejectsBroadcastPersistenceLeaseOverlap(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	networks := map[uuid.UUID]Network{
 		fixture.blockchainID: {
@@ -161,6 +162,7 @@ func TestWorkerDoesNotSendAfterScannerFenceQueuesDuringPreparation(t *testing.T)
 }
 
 func TestWorkerCanceledPrepareUsesFreshPersistenceContext(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")

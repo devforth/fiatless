@@ -30,6 +30,7 @@ const injectedClaimRefusal = "the database refuses the claim of this payout"
 // Every claim took the same payout and failed, so nothing behind it on the network was paid: withdrawals of its token
 // were turned off after it queued, or the database refused the claim's own write. Now it waits for an operator.
 func TestAPayoutItsLaneCannotClaimIsSetAsideAndTheOthersArePaid(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// Breaks the poison's claims; returns how a claim then fails, the code it counts under, and the repair.
@@ -111,6 +112,7 @@ func TestAPayoutItsLaneCannotClaimIsSetAsideAndTheOthersArePaid(t *testing.T) {
 // A serialization failure is the database's, never the payout's: neither a claim nor a settlement it rolls back
 // counts toward setting the payout aside.
 func TestATransientFailureNeverCountsTowardSettingAPayoutAside(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	payout := f.withdrawalID
 	node := &treasuryNode{trx: plentySun, tokens: plentySun}
@@ -166,6 +168,7 @@ func TestATransientFailureNeverCountsTowardSettingAPayoutAside(t *testing.T) {
 
 // Before, a refused settlement only went to the back of the line and was refused again every pass, for good.
 func TestASettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	payouts := []uuid.UUID{f.withdrawalID}
 	for range 9 {

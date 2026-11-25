@@ -227,7 +227,18 @@ func joinFilterRemoved(node map[string]any) float64 {
 // At 100,000 earlier arrivals to one address on stale statistics, the pass never pairs every arrival with every
 // payment, the next payment's follow reads a handful of rows, and the door's count stays fast.
 func TestAPaymentsFollowReadsItsOwnArrivalNotTheAddressHistory(t *testing.T) {
-	const earlier = 100_000
+	testutil.Budget(t)
+	requireFollowReadsItsOwnArrival(t, 100_000)
+}
+
+// The per-commit twin: the same reads and join bounds at 1,000 earlier arrivals.
+func TestAPaymentsFollowReadsItsOwnArrivalAtAThousandEarlierOnes(t *testing.T) {
+	requireFollowReadsItsOwnArrival(t, 1_000)
+}
+
+func requireFollowReadsItsOwnArrival(t *testing.T, earlier int) {
+	t.Helper()
+	arrivedWei := fmt.Sprintf("0.%018d", earlier+1)
 	f := seed(t)
 	f.dustHistory(t, earlier)
 	pair := Pair{DepositWalletID: f.deposit, ChainAssetID: f.native}
@@ -258,7 +269,7 @@ func TestAPaymentsFollowReadsItsOwnArrivalNotTheAddressHistory(t *testing.T) {
 	if err := json.Unmarshal([]byte(plan), &nodes); err != nil {
 		t.Fatal(err)
 	}
-	if removed := joinFilterRemoved(nodes[0]["Plan"].(map[string]any)); removed > earlier {
+	if removed := joinFilterRemoved(nodes[0]["Plan"].(map[string]any)); removed > float64(earlier) {
 		t.Fatalf("the full count's joins filtered out %.0f rows for %d arrivals, pairing them with each other:\n%s",
 			removed, earlier, plan)
 	}
@@ -302,11 +313,11 @@ func TestAPaymentsFollowReadsItsOwnArrivalNotTheAddressHistory(t *testing.T) {
 		SELECT trim_scale(counts.arrived)::text
 		  FROM (SELECT ?::uuid AS deposit_wallet_id, ?::uuid AS chain_asset_id) AS incident
 		 CROSS JOIN LATERAL (`+ArrivalCounts+`) AS counts`, f.deposit, f.native).Row().Scan(&arrived); err != nil ||
-		arrived != "0.000000000000100001" {
-		t.Fatalf("the door's count of the incident: %s after %s, %v; want 100,001 wei inside 30 s", arrived,
-			time.Since(counted).Round(time.Millisecond), err)
+		arrived != arrivedWei {
+		t.Fatalf("the door's count of the incident: %s after %s, %v; want %d wei inside 30 s", arrived,
+			time.Since(counted).Round(time.Millisecond), err, earlier+1)
 	}
-	f.requireFollowed(t, "after the next payment", []Pair{pair}, "0.000000000000100001")
+	f.requireFollowed(t, "after the next payment", []Pair{pair}, arrivedWei)
 }
 
 // A raise pass that cannot finish (here a stale incident's wallet is locked elsewhere) ends at half the cycle, so the

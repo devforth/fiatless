@@ -50,11 +50,6 @@ func TestReadinessNamesARefusedPassEntryByItsPositionAndQuotesNone(t *testing.T)
 // /readyz is unauthenticated: a refusal keeps its own words and loses what it quotes of a URL, of user info or of the
 // database driver. The log line that recorded the failure keeps the whole text.
 func TestReadinessWithholdsTheDriverTextAndURLsARefusalQuotes(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	ownerDB := testutil.NewPostgresDB(t)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
 	_, scheduler := readinessFixture(t, runtimeDB)

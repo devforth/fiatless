@@ -71,6 +71,7 @@ func loadEvictedLeg(t *testing.T, fixture preparedFixture, prepared evmsweep.Pre
 }
 
 func TestAnEvictedEVMSweepLegIsSentAgainByteForByte(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictionFixture(t)
 	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: signed.GasFeeCap()}
 
@@ -98,6 +99,7 @@ func TestAnEvictedEVMSweepLegIsSentAgainByteForByte(t *testing.T) {
 }
 
 func TestAnEVMSweepLegIsSentAgainOnlyWhenTheNodeLostIt(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		node    func(*types.Transaction) *recoveryNode
 		prepare func(*testing.T, preparedFixture, evmsweep.PreparedSweepAttempt)
@@ -171,6 +173,7 @@ func TestAnEVMSweepLegIsSentAgainOnlyWhenTheNodeLostIt(t *testing.T) {
 }
 
 func TestARecentlyBroadcastEVMSweepLegIsNotAskedAbout(t *testing.T) {
+	t.Parallel()
 	fixture, _ := seedBroadcastSweep(t)
 	node := &recoveryNode{}
 	if err := runReconciliation(newRecoveryWorkerWithGrace(t, fixture.db, fixture, node, time.Hour)); err != nil {

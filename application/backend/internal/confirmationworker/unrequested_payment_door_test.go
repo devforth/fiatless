@@ -74,6 +74,7 @@ func (f unrequestedFixture) secondTrail(t *testing.T) string {
 // One payment of a token no customer asked for, to four of them: four incidents, which one call accepts. The base
 // decided them one resolve-arrival each.
 func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
 	                    WHERE id IN (?, ?)`, f.depositA, f.depositB)
@@ -181,6 +182,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 
 // The door decides exactly the arrivals reviewed, another payment's at the same addresses included, or nothing.
 func TestThePaymentDoorDecidesExactlyWhatWasReviewed(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	first := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
@@ -253,6 +255,7 @@ func TestThePaymentDoorDecidesExactlyWhatWasReviewed(t *testing.T) {
 
 // Each figure of the review binds the decision: any one other than the review's refuses it, deciding nothing.
 func TestEachFigureOfTheReviewBindsThePaymentDoor(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
@@ -280,6 +283,7 @@ func TestEachFigureOfTheReviewBindsThePaymentDoor(t *testing.T) {
 // An address whose arrival of the payment was decided alone is no longer the payment's to decide; one decided with a
 // later payment counts the dismissed arrival as resolve-arrival does.
 func TestAnArrivalDecidedAloneLeavesThePayment(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	first := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
@@ -335,6 +339,7 @@ func waitForBlockedSessions(t *testing.T, db *gorm.DB, n int64) {
 // A payment the scanner writes at an address while the door accepts there waits for it and names the customer's
 // wallet, as beside resolve-arrival.
 func TestAPaymentWrittenDuringThePaymentDoorNamesItsCustomer(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	first := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
@@ -392,6 +397,7 @@ func TestAPaymentWrittenDuringThePaymentDoorNamesItsCustomer(t *testing.T) {
 
 // Two identical decisions at once, as a double click sends them: one decides, the other answers with that decision.
 func TestASecondDecisionWhileTheFirstRunsAnswersWithIt(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
@@ -442,6 +448,7 @@ func TestASecondDecisionWhileTheFirstRunsAnswersWithIt(t *testing.T) {
 
 // A confirmation at one of the addresses held open: the door waits for it, finds what it added and refuses.
 func TestThePaymentDoorWaitsForAConfirmationAtOneOfItsAddresses(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	first := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
@@ -489,6 +496,7 @@ func TestThePaymentDoorWaitsForAConfirmationAtOneOfItsAddresses(t *testing.T) {
 
 // What resolve-arrival refuses at one address refuses the whole payment, and the refusal names that customer.
 func TestThePaymentDoorRefusesAtOneAddressAndDecidesNothing(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	// A's history is still being walked; B's, C's and D's are completed.
 	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
@@ -535,6 +543,7 @@ func TestThePaymentDoorRefusesAtOneAddressAndDecidesNothing(t *testing.T) {
 
 // The console's call is decided as the person its audit row names, and only for the decision that row records.
 func TestTheConsoleDecidesAPaymentsArrivalsAsThePersonItAudited(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
@@ -646,6 +655,7 @@ func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
 
 // Each malformed request is refused before any row is read; an unknown payment is named as one.
 func TestThePaymentDoorValidatesItsRequest(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000)}, nil))
@@ -680,6 +690,7 @@ func TestThePaymentDoorValidatesItsRequest(t *testing.T) {
 // On Tron, as resolve-arrival there: the payment door names the address's life before its floor and the other
 // payment's arrival at it, and credits only what the address still holds of it.
 func TestThePaymentDoorNetsTheAddressLifeBeforeItsFloor(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.setHistory(t, "t1", 200, "completed")

@@ -285,6 +285,7 @@ func (f *xrplSweepFixture) sweepToBroadcast(t *testing.T) string {
 
 // Exact accounting: one drop too many fails on chain with tecINSUFFICIENT_RESERVE, burning the fee on every retry.
 func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
 	ctx := context.Background()
@@ -381,6 +382,7 @@ func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 
 // The hash is re-derived from the broadcast bytes: settlement joins on the hash, a rebroadcast sends the bytes.
 func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	hash := fixture.sweepToBroadcast(t)
 
@@ -498,6 +500,7 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 
 // A valid key for the wrong account must be a named custody refusal, not the SDK's retryable signing failure.
 func TestAnXRPConsolidationRefusesAKeyForAnotherAccount(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
 	fixture.enrol(t)
@@ -563,6 +566,7 @@ func (f *xrplSweepFixture) sweepToSignature(
 
 // The plan is immutable, so signing re-checks the live reserve: a trust line may have raised it.
 func TestAReserveThatGrowsBeforeSigningStopsTheSignature(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
 	fixture.enrol(t)
@@ -611,6 +615,7 @@ func TestAReserveThatGrowsBeforeSigningStopsTheSignature(t *testing.T) {
 
 // Bypasses the Go planner and inserts the row directly: the database itself must refuse it.
 func TestAPlanThatWouldBreachTheXRPLReserveIsRefusedByName(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
 	ctx := context.Background()
@@ -650,6 +655,7 @@ func TestAPlanThatWouldBreachTheXRPLReserveIsRefusedByName(t *testing.T) {
 
 // An old rippled or a proxy may omit the reserve parameters; that must not read as a zero reserve.
 func TestAnUnobservedXRPLReserveRefusesBeforeAnythingIsRecorded(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
 
@@ -677,6 +683,7 @@ func TestAnUnobservedXRPLReserveRefusesBeforeAnythingIsRecorded(t *testing.T) {
 
 // A grown reserve (e.g. a new trust line) would be swept below; a fallen one is safe and replays.
 func TestAGrownXRPLReserveRefuses(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
 	ctx := context.Background()
@@ -1005,6 +1012,7 @@ const (
 
 // Settlement needs the fee posting ingestion writes: run the real decoder and compare with what the fixture seeds.
 func TestTheXRPLSweepFixtureSeedsWhatIngestionWrites(t *testing.T) {
+	t.Parallel()
 	source, destination := newXRPLSweepKey(t), newXRPLSweepKey(t)
 	nativeID := uuid.New()
 	decoder, err := chainxrpl.NewDecoder(chainxrpl.Asset{ChainAssetID: nativeID})

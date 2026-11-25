@@ -120,6 +120,7 @@ func (f *fixture) provablyAbsent(t *testing.T) string {
 }
 
 func TestAPayoutReorgedAwayIsReleasedOnceItsWindowCloses(t *testing.T) {
+	t.Parallel()
 	for _, signing := range reorgedSignings {
 		t.Run(signing.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -163,6 +164,7 @@ func TestAPayoutReorgedAwayIsReleasedOnceItsWindowCloses(t *testing.T) {
 }
 
 func TestAPayoutThatReappearsAfterAReorgIsAdopted(t *testing.T) {
+	t.Parallel()
 	for _, signing := range reorgedSignings {
 		t.Run(signing.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -198,6 +200,7 @@ func TestAPayoutThatReappearsAfterAReorgIsAdopted(t *testing.T) {
 
 // Adoption skips a broadcast row, so only the proof keeps a reappeared payout from being released.
 func TestAParkedPayoutThatReappearsIsSettledNotReleased(t *testing.T) {
+	t.Parallel()
 	for _, signing := range reorgedSignings {
 		// A parked row follows only its live hash, the last one signed.
 		if signing.name == "superseded first signing" {
@@ -233,6 +236,7 @@ func TestAParkedPayoutThatReappearsIsSettledNotReleased(t *testing.T) {
 
 // A one-ledger rewind of the window's last ledger brings the payout back: it must settle, not be released and hang.
 func TestAPayoutRewoundAtItsWindowsLastLedgerSettles(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	hash := f.signings(t, false, SendAmbiguous)[0].TxHash
 	f.observeOutcomeAt(t, hash, 12, true, 1008)
@@ -264,6 +268,7 @@ func TestAPayoutRewoundAtItsWindowsLastLedgerSettles(t *testing.T) {
 
 // Released at its window's last ledger, the payout could be re-signed at the next sequence and both signings land.
 func TestAPayoutRewoundAtItsWindowsLastLedgerIsNeverSignedTwice(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	first := f.signings(t, false, SendAmbiguous)[0]
 	f.observeOutcomeAt(t, first.TxHash, 12, true, 1008)

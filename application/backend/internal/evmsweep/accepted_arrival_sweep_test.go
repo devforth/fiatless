@@ -15,6 +15,7 @@ import (
 
 // USDT accepted at the door for a TRX-only Tron address is swept from the next session.
 func TestAnAcceptedArrivalIsSweptFromTheNextSession(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	key := newTronSweepKey(t)
 	walletID, depositID := uuid.New(), uuid.New()

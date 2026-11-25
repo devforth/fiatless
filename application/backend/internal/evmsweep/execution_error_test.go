@@ -11,6 +11,7 @@ import (
 
 // Callers read ErrExecutionConflict as "stop": a transient error mapped to it escalates a healthy leg.
 func TestNormalizeExecutionErrorPreservesRetryability(t *testing.T) {
+	t.Parallel()
 	passthrough := []error{
 		context.Canceled,
 		context.DeadlineExceeded,
@@ -59,6 +60,7 @@ func TestNormalizeExecutionErrorPreservesRetryability(t *testing.T) {
 }
 
 func TestNormalizeExecutionErrorMapsPostgresStates(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		code       string

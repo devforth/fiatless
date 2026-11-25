@@ -19,6 +19,7 @@ import (
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/tasks"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -215,6 +216,7 @@ func (f *drainFixture) bothReserved(t *testing.T) bool {
 // Both funded wallets reserve on the reserve lane's ticks while the scanner drains on their grid: each tick waits out
 // the drain's opening second, named, and back-pressure charges nothing. Without the wait neither ever reserved.
 func TestBSCReserveTicksOnTheScannersGridReserve(t *testing.T) {
+	testutil.Budget(t)
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	f.planAll(t)
 	sweeps := newSweepWorkerWithConfig(t, f.db, f.asset, bscSlowNode{f.world}, &drainResolver{t: t, db: f.db},
@@ -263,6 +265,7 @@ func TestBSCReserveTicksOnTheScannersGridReserve(t *testing.T) {
 // drain's first commit lands before the claim (its gate held the payout, as on nile2 2026-10-14) or between the claim
 // and the reservation guard (the guard refused it, as on 2026-10-13).
 func TestBSCPayoutTicksOnTheScannersGridBroadcast(t *testing.T) {
+	testutil.Budget(t)
 	for _, firstCommit := range []time.Duration{bscFirstCommit, 500 * time.Millisecond} {
 		t.Run("first-commit-"+firstCommit.String(), func(t *testing.T) { runBSCPayoutOnTheGrid(t, firstCommit) })
 	}
@@ -325,6 +328,7 @@ func runBSCPayoutOnTheGrid(t *testing.T, firstCommit time.Duration) {
 // minute. That back-pressure is named, not failed, and spends no claim: whether the claim runs before the drain's first
 // commit (+300 ms) and its locked check after it, or a loaded host runs the claim itself after it.
 func TestBSCPlanningCheckInsideTheDrainWindowIsNotAFailure(t *testing.T) {
+	testutil.Budget(t)
 	for _, claimAt := range []time.Duration{250 * time.Millisecond, 350 * time.Millisecond} {
 		t.Run("claim-at-"+claimAt.String(), func(t *testing.T) { runBSCPlanningInTheDrain(t, claimAt) })
 	}

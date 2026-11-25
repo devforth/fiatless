@@ -9,6 +9,7 @@ import (
 
 // A signed EVM tx never expires, so this exit would free the hold while the tx can still be mined.
 func TestAnEVMLegCanNeverExpireUnsent(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 
 	err := expireUnsent(fixture.db, fixture.lease.ExecutionID)

@@ -215,6 +215,7 @@ func createStoreWithdrawal(t *testing.T, db *gorm.DB, fixture storeFixture) uuid
 }
 
 func TestStoreClaimConcurrentSingleOwnerAndImmutableInputs(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	start := make(chan struct{})
 	type result struct {
@@ -288,6 +289,7 @@ func TestStoreClaimConcurrentSingleOwnerAndImmutableInputs(t *testing.T) {
 }
 
 func TestStoreClaimFailsClosedUntilCanonicalCheckpointFullyRecovers(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
@@ -355,6 +357,7 @@ func TestStoreClaimFailsClosedUntilCanonicalCheckpointFullyRecovers(t *testing.T
 }
 
 func TestStoreClaimFailsClosedWithoutCanonicalCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
@@ -370,6 +373,7 @@ func TestStoreClaimFailsClosedWithoutCanonicalCheckpoint(t *testing.T) {
 }
 
 func TestStoreClaimSerializesDifferentWithdrawalsOnOneSignerLane(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 2, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	start := make(chan struct{})
 	type result struct {
@@ -447,6 +451,7 @@ func TestStoreClaimSerializesDifferentWithdrawalsOnOneSignerLane(t *testing.T) {
 }
 
 func TestStoreClaimUsesDatabaseClock(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	before := databaseTime(t, fixture.db)
 	execution, err := fixture.store.claimAllNetworks(t.Context(), "clock-worker", 73*time.Second)
@@ -467,6 +472,7 @@ func TestStoreClaimUsesDatabaseClock(t *testing.T) {
 }
 
 func TestStoreClaimRequiresActiveRuntimeAndSigner(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name            string
 		runtimeActivate time.Duration
@@ -488,6 +494,7 @@ func TestStoreClaimRequiresActiveRuntimeAndSigner(t *testing.T) {
 }
 
 func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		change func(*testing.T, storeFixture)
@@ -566,6 +573,7 @@ func TestStoreClaimDoesNotReclaimExpiredSigningWork(t *testing.T) {
 }
 
 func TestStoreRenewRejectsStaleFence(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	execution, err := fixture.store.claimAllNetworks(t.Context(), "renew-worker", time.Minute)
 	if err != nil {
@@ -586,6 +594,7 @@ func TestStoreRenewRejectsStaleFence(t *testing.T) {
 }
 
 func TestStorePreBroadcastRetryAndFailureAreFenced(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	first, err := fixture.store.claimAllNetworks(t.Context(), "first-worker", time.Minute)
 	if err != nil {
@@ -632,6 +641,7 @@ func TestStorePreBroadcastRetryAndFailureAreFenced(t *testing.T) {
 }
 
 func TestStorePreBroadcastTransitionRejectsSignedEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	execution, err := fixture.store.claimAllNetworks(t.Context(), "signer-worker", 2*time.Minute)
 	if err != nil {
@@ -656,6 +666,7 @@ func TestStorePreBroadcastTransitionRejectsSignedEvidence(t *testing.T) {
 }
 
 func TestStoreClaimSkipsSignerLaneWithNonterminalNonce(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 2, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	first, err := fixture.store.claimAllNetworks(t.Context(), "first-worker", 2*time.Minute)
 	if err != nil {

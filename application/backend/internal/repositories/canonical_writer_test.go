@@ -240,6 +240,7 @@ func (network canonicalWriterNetwork) transferBatch(
 }
 
 func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	primary := newCanonicalWriterNetwork(t, db, "writer-primary")
 	secondary := newCanonicalWriterNetwork(t, db, "writer-secondary")
@@ -349,6 +350,7 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 }
 
 func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-multi-role")
 	to := "0x" + strings.Repeat("a7", 20)
@@ -419,6 +421,7 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 }
 
 func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-reinclusion")
 	to := "0x" + strings.Repeat("aa", 20)
@@ -517,6 +520,7 @@ func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
 }
 
 func TestCanonicalWriterAllowsZeroEffectEventsAndEmptyBatches(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-zero")
 	writer, err := canonical.NewWriter(db)
@@ -588,6 +592,7 @@ func TestCanonicalWriterRefusesATagPolicyHead(t *testing.T) {
 }
 
 func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-conflict")
 	writer, err := canonical.NewWriter(db, canonical.WithAddressMode(network.blockchainID, canonical.AddressCaseInsensitive))
@@ -651,6 +656,7 @@ func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
 }
 
 func TestCanonicalWriterWriteTxParticipatesInOuterRollback(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-outer-rollback")
 	writer, err := canonical.NewWriter(db)

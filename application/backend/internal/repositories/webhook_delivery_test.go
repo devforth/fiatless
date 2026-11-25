@@ -125,6 +125,7 @@ func webhookScalar(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 }
 
 func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
+	t.Parallel()
 	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
 	eventID := fixture.emitEvent(t, "deposit.confirmed", `{"amount":"100"}`)
 
@@ -183,6 +184,7 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 }
 
 func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
+	t.Parallel()
 	fixture := newWebhookFixture(t, func() int { return http.StatusInternalServerError })
 	eventID := fixture.emitEvent(t, "withdrawal.confirmed", `{"ok":false}`)
 
@@ -211,6 +213,7 @@ func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
 }
 
 func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
+	t.Parallel()
 	fixture := newWebhookFixture(t, func() int { return http.StatusGone })
 	eventID := fixture.emitEvent(t, "withdrawal.confirmed", `{"ok":false}`)
 
@@ -236,6 +239,7 @@ func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
 }
 
 func TestWebhookDeliveryPublishesEventsWithNoEndpoints(t *testing.T) {
+	t.Parallel()
 	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
 	if err := fixture.db.Exec(`
 		UPDATE webhook_endpoints

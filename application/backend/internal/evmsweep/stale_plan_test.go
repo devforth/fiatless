@@ -51,11 +51,18 @@ func shortLeaseTronWorker(t *testing.T, f *tronTRC20SweepFixture, db *gorm.DB) *
 	return worker
 }
 
+// Lapses the network's live leg leases as waiting them out would: both ends move back, so each keeps its length.
 func waitOutTheLegLease(t *testing.T, c *consolidationCore) {
 	t.Helper()
-	testutil.MustExec(t, c.db, `
-		SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM max(lease_expires_at) - clock_timestamp()) + 0.05, 0))
-		  FROM evm_sweep_leg_executions WHERE blockchain_id = ?`, c.blockchainID)
+	testutil.WithTriggersDisabled(t, c.db, "evm_sweep_leg_executions", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE evm_sweep_leg_executions
+			   SET lease_acquired_at = lease_acquired_at - (lease_expires_at - clock_timestamp())
+			                           - interval '50 milliseconds',
+			       lease_expires_at = clock_timestamp() - interval '50 milliseconds'
+			 WHERE blockchain_id = ? AND lease_expires_at > clock_timestamp() - interval '50 milliseconds'`,
+			c.blockchainID)
+	})
 }
 
 // Ages the reserved plan's quote and observation as a production lease would.
@@ -82,6 +89,7 @@ func (f *tronTRC20SweepFixture) treasuryLaneRows(t *testing.T) int64 {
 // One failed reference read must not strand the top-up: the next claim observes the wallet again and signs,
 // although the plan's quote and observation went stale while the lease ran out.
 func TestATronTopUpThatMissedItsClaimSignsOnTheNextOne(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	worker := shortLeaseTronWorker(t, f, f.db)
@@ -109,6 +117,7 @@ func TestATronTopUpThatMissedItsClaimSignsOnTheNextOne(t *testing.T) {
 
 // No failure at all: the first claim comes after the quote's 15 s and still signs.
 func TestATronTopUpClaimedSixteenSecondsAfterItsReservationSigns(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	ageTronPlanEvidence(t, f.consolidationCore, 16*time.Second)
@@ -124,6 +133,7 @@ func TestATronTopUpClaimedSixteenSecondsAfterItsReservationSigns(t *testing.T) {
 // A top-up that misses its claim twice gives the treasury back at once rather than holding it another lease; nothing
 // was signed, so the next session plans the wallet again.
 func TestATronTopUpThatMissesTwiceGivesTheTreasuryBackAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	other := tokenOnlyWallet(t, f, 7)
 	f.reserve(t)
@@ -181,6 +191,7 @@ func TestATronTopUpThatMissesTwiceGivesTheTreasuryBackAtOnce(t *testing.T) {
 // Fresh evidence that no longer holds the plan's money ends the plan on its first claim: the token it would sweep
 // left the wallet (a reorged deposit), so the next session plans what is there.
 func TestATronPlanItsWalletNoLongerFundsEndsOnItsFirstClaim(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	f.advanceHead(t)
@@ -202,6 +213,7 @@ func TestATronPlanItsWalletNoLongerFundsEndsOnItsFirstClaim(t *testing.T) {
 
 // Once bytes of a leg exist its plan never ends this way: the lane leaves it, and the schema refuses the skip.
 func TestASignedLegsPlanIsNeverEndedAsUnsigned(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	ctx := context.Background()
@@ -257,6 +269,7 @@ func TestASignedLegsPlanIsNeverEndedAsUnsigned(t *testing.T) {
 
 // A claim that outlived its lease ends nothing: the leg is another claim's now.
 func TestAReclaimedLegsPlanIsNotEndedByTheClaimItReplaced(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	ctx := context.Background()

@@ -110,6 +110,7 @@ func (f *treasuryFixture) adjustments(t *testing.T, asset uuid.UUID) []string {
 // A Count credits the gap once; the branch never posts what it covered (without the pin the ledger reads 200),
 // only what lies above it.
 func TestACountCreditsTheGapOnceAndPinsIt(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	before, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "100"},
@@ -161,6 +162,7 @@ func TestACountCreditsTheGapOnceAndPinsIt(t *testing.T) {
 }
 
 func TestTheCountRefusesWhatItCannotCount(t *testing.T) {
+	t.Parallel()
 	t.Run("no reading", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
 		_, err := f.countTreasury(t, f.assetID, 50, "1")
@@ -295,6 +297,7 @@ func TestTheCountRefusesWhatItCannotCount(t *testing.T) {
 // The checker's P2: a key holder cannot put a Count on a console user through another row of theirs. The row must be
 // the console's record of this very Count, a few minutes old at most.
 func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
 	f.readTreasury(t, f.assetID, 50, "5")
 	type row struct {
@@ -364,6 +367,7 @@ func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
 // The checker's P4: an EVM treasury the ledger already counts in full has no gap to credit, so its first Count is
 // a start: no adjustment and no audit event of its own, only the pin and the gate. Outside spends then post.
 func TestAZeroGapStartsEVMCounting(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, evmTreasury)
 	swept, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "1"},
@@ -434,6 +438,7 @@ func TestAZeroGapStartsEVMCounting(t *testing.T) {
 // The checker's P1 and P1b: the pin leaves the treasury's side to the Count, not the debit of our other address.
 // Hidden below the pin, that debit never posts, and the ledger counts the money it moved twice.
 func TestThePinLeavesOurOtherAddressesDebitToTheBranch(t *testing.T) {
+	t.Parallel()
 	t.Run("EVM before its first Count", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, evmTreasury)
 		f.track(t, 10, "2")
@@ -484,6 +489,7 @@ func TestThePinLeavesOurOtherAddressesDebitToTheBranch(t *testing.T) {
 
 // On a gate the catch-up opened, a Count credits what no history showed and moves only the pin.
 func TestACountBelowAnOpenGateOnlyMovesThePin(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "100"},
@@ -509,6 +515,7 @@ func TestACountBelowAnOpenGateOnlyMovesThePin(t *testing.T) {
 
 // A legacy Bitcoin treasury has no branch: each outside top-up is a new gap, counted again; no gate opens.
 func TestAFamilyWithoutTheBranchCountsEachTopUp(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
 	f.readTreasury(t, f.assetID, 50, "0.001")
 	if _, err := f.countTreasury(t, f.assetID, 50, "0.001"); err != nil {
@@ -535,6 +542,7 @@ func TestAFamilyWithoutTheBranchCountsEachTopUp(t *testing.T) {
 
 // XRPL's opening balance cannot be proven from history, so its gate never opens alone: the first Count opens it.
 func TestTheFirstCountOpensAnUnprovenXRPLTreasury(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, xrplTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "296.99994"},
@@ -580,6 +588,7 @@ func TestTheFirstCountOpensAnUnprovenXRPLTreasury(t *testing.T) {
 
 // Effects are stored lowercase and the main wallet in EIP-55: after its first Count EVM counts like Tron.
 func TestEVMCountsOutsideMovementsAfterItsFirstCount(t *testing.T) {
+	t.Parallel()
 	network := treasuryNetwork{
 		namespace: "eip155", reference: "11155111", decimals: 18,
 		treasury: "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA", ours: "0x2D23690a2960674D90E421DC123ed6FF022d5102",
@@ -650,6 +659,7 @@ func lowerASCII(value string) string {
 
 // Tests run as the schema owner; the reader, the worker and the Count run as fiatless_runtime.
 func TestTheCustodyAndTheCountRunAsTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "8"},
@@ -687,6 +697,7 @@ func TestTheCustodyAndTheCountRunAsTheRuntimeRole(t *testing.T) {
 
 // Two operators on one gap: the second waits for the first's lock and finds its count.
 func TestRacingCountsGiveCountStale(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
 	f.readTreasury(t, f.assetID, 50, "5")
 	first, second := f.countRequest(t, f.assetID, 50, "5"), f.countRequest(t, f.assetID, 50, "5")
@@ -738,6 +749,7 @@ func waitForLockWait(t *testing.T, db *gorm.DB) {
 
 // A Count holds the lock the branch takes: the branch waits, then reads the new pin and leaves what it covers.
 func TestTheBranchWaitsForACountAndReadsItsPin(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.readTreasury(t, f.assetID, 20, "0")
 	mustExec(t, f.db, `INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)

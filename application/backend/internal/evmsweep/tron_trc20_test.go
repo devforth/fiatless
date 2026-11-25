@@ -106,6 +106,7 @@ func trc20SigningFixture(
 
 // Naming the contract as recipient sends the tokens to the contract itself: the call succeeds and the funds are gone.
 func TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury(t *testing.T) {
+	t.Parallel()
 	authority, resolved := trc20SigningFixture(
 		t, models.EVMSweepERC20PlanLegKindTokenTransfer,
 	)
@@ -138,6 +139,7 @@ func TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury(t *testing.T) {
 }
 
 func TestTRC20GasTopUpRunsTreasuryToSourceInNativeTRX(t *testing.T) {
+	t.Parallel()
 	authority, resolved := trc20SigningFixture(
 		t, models.EVMSweepERC20PlanLegKindGasTopUp,
 	)
@@ -171,6 +173,7 @@ func TestTRC20GasTopUpRunsTreasuryToSourceInNativeTRX(t *testing.T) {
 }
 
 func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
+	t.Parallel()
 	reference := tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)}
 	now := time.Now().UTC()
 
@@ -291,6 +294,7 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 
 // The schema's tron_resource arm needs every EVM fee field zero, and refuses at INSERT after the node round trip.
 func TestTronTRC20LegShapeMatchesTheSchema(t *testing.T) {
+	t.Parallel()
 	planID := uuid.New()
 	leg := buildTronTRC20PlanLeg(
 		planID, uuid.New(), 1,
@@ -331,6 +335,7 @@ func TestTronTRC20LegShapeMatchesTheSchema(t *testing.T) {
 
 // A wrong prefix matches no item, which looks exactly like an idle lane.
 func TestTokenAssetKeyFollowsTheFamily(t *testing.T) {
+	t.Parallel()
 	if got := TronProfile.tokenAssetKey(trc20TestContract); got != "tron:trc20:"+trc20TestContract {
 		t.Fatalf("Tron token asset key = %q", got)
 	}
@@ -348,6 +353,7 @@ func TestTokenAssetKeyFollowsTheFamily(t *testing.T) {
 
 // Off EIP-155 the only valid fence is 0; the schema refuses any other value at INSERT.
 func TestReplayFenceValidityIsPerFamily(t *testing.T) {
+	t.Parallel()
 	if !validReplayFenceForProfile(EIP155Profile, 56) {
 		t.Fatal("a real EVM chain id was rejected")
 	}
@@ -364,6 +370,7 @@ func TestReplayFenceValidityIsPerFamily(t *testing.T) {
 
 // A deposit that needs a top-up never held TRX, so it is unactivated and the sender pays account creation.
 func TestGasTopUpPricesAccountActivation(t *testing.T) {
+	t.Parallel()
 	prices := TronFeePrices{
 		BandwidthPerByte:   1000,
 		EnergyPerUnit:      420,

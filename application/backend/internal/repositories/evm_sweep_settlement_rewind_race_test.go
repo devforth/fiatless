@@ -272,6 +272,7 @@ func resendsWithTheNonceFree(
 // Another lane holds the item's session row (the broadcast holds it across its node call); the settlement read its
 // candidate and waits on it while the scanner fences and rewinds. The settlement goes first, then the case opens.
 func TestASettlementWaitingOnTheMoneyPathKeepsTheRewindBehindIt(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, transactionID := confirmedUnsettledSweep(t)
 
 	holder := fixture.db.Begin()
@@ -311,6 +312,7 @@ func TestASettlementWaitingOnTheMoneyPathKeepsTheRewindBehindIt(t *testing.T) {
 // The rewind runs between the settlement's read and its locks: the leg stays broadcast, nothing is charged,
 // and the lane sends its bytes again.
 func TestARewindBetweenTheSettlementsReadAndItsLocksLeavesTheLegUnsettled(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, transactionID := confirmedUnsettledSweep(t)
 
 	// Its fence is left out: the settlement read before it, which this ordering stands in for.
@@ -345,6 +347,7 @@ func TestARewindBetweenTheSettlementsReadAndItsLocksLeavesTheLegUnsettled(t *tes
 // The fence lands between the settlement's read and its locks, and the rewind starts behind the settlement: the
 // settlement charges nothing, so the rewind finds no leg its clock would stamp backwards.
 func TestASettlementOnAFencedNetworkChargesNothing(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, transactionID := confirmedUnsettledSweep(t)
 
 	holder := fixture.db.Begin()
@@ -441,6 +444,7 @@ func confirmedSecondNetworkSweep(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUI
 // A network the scanner fenced offers no settlement candidate, so its leg, read first, never heads a pass over every
 // network: the other network's leg settles.
 func TestAFencedNetworkDoesNotHeadTheSettlementQueue(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, _ := confirmedUnsettledSweep(t)
 	second, secondLeg := confirmedSecondNetworkSweep(t, fixture.db)
 	if err := fenceSweepNetwork(fixture.db, fixture.checkpoint.ID); err != nil {
@@ -463,6 +467,7 @@ func TestAFencedNetworkDoesNotHeadTheSettlementQueue(t *testing.T) {
 
 // A transaction that left its confirmed block between the read and the locks is left to the next pass.
 func TestASettlementDoesNotSettleATransactionThatLeftItsConfirmedBlock(t *testing.T) {
+	t.Parallel()
 	for _, change := range []struct {
 		name, set string
 		block     bool

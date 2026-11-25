@@ -16,9 +16,21 @@ import (
 
 // The chain worker Tron, Solana and XRPL share, with the production schedule: planning pages must not spend the claim budget.
 func TestTheChainSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
+	testutil.Budget(t)
+	plansMoreWalletsThanItsClaimBudgetHasPages(t, TronSweepTaskConfig{}.WorkerConfig().PlanningPageSize)
+}
+
+// The per-commit copy: in pages of 10, 201 wallets still outnumber the claim budget's pages.
+func TestTheChainSweepPlansMoreSmallPagesThanItsClaimBudgetHas(t *testing.T) {
+	t.Parallel()
+	plansMoreWalletsThanItsClaimBudgetHasPages(t, 10)
+}
+
+func plansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T, pageSize int) {
+	t.Helper()
 	production := TronSweepTaskConfig{}.WorkerConfig()
 	// One page a claim: only then do the pages outnumber the budget.
-	production.PlanningPagesPerClaim = 1
+	production.PlanningPagesPerClaim, production.PlanningPageSize = 1, pageSize
 	fixture := newTronSweepFixture(t)
 	bulkTronDepositWallets(t, fixture, production.PlanningPageSize*20)
 	wallets := production.PlanningPageSize*20 + 1 // the fixture's funded wallet too
@@ -100,6 +112,7 @@ func TestTheChainSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
 
 // R25-SCALE-8: a claim pages on inside its lease. One page per two-minute lease planned 100,000 wallets in about 13 h.
 func TestAChainPlanningClaimPlansPageAfterPageInsideItsLease(t *testing.T) {
+	testutil.Budget(t)
 	production := TronSweepTaskConfig{}.WorkerConfig()
 	fixture := newTronSweepFixture(t)
 	wallets := production.PlanningPageSize*20 + 1 // the fixture's funded wallet too

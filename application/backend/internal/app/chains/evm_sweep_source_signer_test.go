@@ -27,6 +27,7 @@ const (
 )
 
 func TestRegistryEVMSweepSourceSignerResolver(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	signer := evmSweepResolverDerivedWallet(t, generator, 60, 17)
 	blockchainID := uuid.New()
@@ -88,6 +89,7 @@ func TestRegistryEVMSweepSourceSignerResolver(t *testing.T) {
 }
 
 func TestRegistryEVMSweepSourceSignerResolverRejectsIdentityDrift(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	signer := evmSweepResolverDerivedWallet(t, generator, 60, 17)
 	blockchainID := uuid.New()
@@ -165,6 +167,7 @@ func TestRegistryEVMSweepSourceSignerResolverRejectsIdentityDrift(t *testing.T) 
 }
 
 func TestRegistryEVMSweepSourceSignerResolverRejectsManagerMismatch(t *testing.T) {
+	t.Parallel()
 	const managerSecret = "manager-provider-secret"
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	signer := evmSweepResolverDerivedWallet(t, generator, 60, 17)
@@ -227,6 +230,7 @@ func TestRegistryEVMSweepSourceSignerResolverRejectsManagerMismatch(t *testing.T
 }
 
 func TestRegistryEVMSweepSourceSignerResolverRejectsDerivationMismatch(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	signer := evmSweepResolverDerivedWallet(t, generator, 60, 17)
 	blockchainID := uuid.New()
@@ -287,6 +291,7 @@ func TestRegistryEVMSweepSourceSignerResolverRejectsDerivationMismatch(t *testin
 }
 
 func TestRegistryEVMSweepSourceSignerResolverRejectsManagerIdentityDrift(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	signer := evmSweepResolverDerivedWallet(t, generator, 60, 17)
 	blockchainID := uuid.New()
@@ -308,6 +313,7 @@ func TestRegistryEVMSweepSourceSignerResolverRejectsManagerIdentityDrift(t *test
 }
 
 func TestRegistryEVMSweepSourceSignerResolverFormattingIsRedacted(t *testing.T) {
+	t.Parallel()
 	const secret = "resolver-manager-secret-should-not-escape"
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	manager := &evmSweepResolverManager{
@@ -339,6 +345,7 @@ func TestRegistryEVMSweepSourceSignerResolverFormattingIsRedacted(t *testing.T) 
 }
 
 func TestRegistryEVMSweepSourceSignerResolverWithRealManagerAndDatabase(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	blockchainID := constants.GetEthereumBlockchainID(internalmodels.EthereumTestnetSepolia)
@@ -395,6 +402,7 @@ func TestRegistryEVMSweepSourceSignerResolverWithRealManagerAndDatabase(t *testi
 }
 
 func TestRegistryEVMSweepSourceSignerResolverPreservesContextCancellation(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	signer := evmSweepResolverDerivedWallet(t, generator, 60, 17)
 	blockchainID := uuid.New()
@@ -452,6 +460,7 @@ func TestRegistryEVMSweepSourceSignerResolverPreservesContextCancellation(t *tes
 }
 
 func TestNewRegistryEVMSweepSourceSignerResolverRejectsInvalidConfiguration(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	manager := &evmSweepResolverManager{blockchainID: uuid.New()}
 

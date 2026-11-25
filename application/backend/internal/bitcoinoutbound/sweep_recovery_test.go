@@ -69,6 +69,7 @@ func (f *outboundFixture) consumeSweepReservation(t *testing.T, txID string) {
 }
 
 func TestAConsolidationRecordsItsBytesAndItsAttemptBeforeSending(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -121,6 +122,7 @@ func (f *outboundFixture) sweepWire(t *testing.T) []byte {
 }
 
 func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	first, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	_, secondAddress := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -231,6 +233,7 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 }
 
 func TestACrashedConsolidationResendsItsExactBytes(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -283,6 +286,7 @@ func TestACrashedConsolidationResendsItsExactBytes(t *testing.T) {
 }
 
 func TestARefusedConsolidationRecordsItsRefusal(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -319,6 +323,7 @@ func TestARefusedConsolidationRecordsItsRefusal(t *testing.T) {
 
 // Tests connect as the owner, so a missing grant passes everything else and fails in production.
 func TestTheSweepAttemptTableIsWritableByTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
 		func(runtime *gorm.DB) {

@@ -282,7 +282,6 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 
 // Excluded rows carry far larger amounts, so a leaking filter cannot hit the expected total by accident.
 func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewDepositWalletAddress11"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 
@@ -322,7 +321,6 @@ func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
 }
 
 func TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewBlockTimeWalletAddr123"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 
@@ -358,7 +356,6 @@ func TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime(t *testing.T) {
 
 // One signed row per transaction: a transfer and its fee collapse into one amount.
 func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	address := "TWalletTransactionsWalletAddr45678"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 
@@ -425,7 +422,6 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 // A reorg orphans events: a re-inclusion at another key keeps the old one beside the live one, and a reverted
 // transaction has only orphaned ones. Both stay listed; only live events count.
 func TestWalletTransactionsCountOnlyNonOrphanedEvents(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	address := "TWalletTransactionsOrphanAddr12345"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 
@@ -464,7 +460,6 @@ func TestWalletTransactionsCountOnlyNonOrphanedEvents(t *testing.T) {
 }
 
 func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewRollbackWalletAddress1"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "5")
@@ -532,8 +527,6 @@ func balanceViewDeclaration(t *testing.T, name string) string {
 
 // The rates join needs coins.code: coins.symbol is not unique, so it could price at another asset's rate.
 func TestTheBalanceViewNamesTheCoinItIsDenominatedIn(t *testing.T) {
-	t.Cleanup(startPostgres(t))
-
 	address := "TBalanceViewCoinCodeWallet99999999"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "7")
@@ -557,8 +550,6 @@ func TestTheBalanceViewNamesTheCoinItIsDenominatedIn(t *testing.T) {
 
 // EVM stores checksummed addresses but emits lowercase effects; on base58 chains case is identity.
 func TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155(t *testing.T) {
-	t.Cleanup(startPostgres(t))
-
 	t.Run("eip155 folds", func(t *testing.T) {
 		checksummed := "0xAbC0000000000000000000000000000000000123"
 		f := seedBalanceFixture(t, "eip155", "11155111", checksummed)
@@ -603,7 +594,6 @@ func TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155(t *testing.T) {
 
 // The views run with their owner's privileges, so the console reads them without the money tables.
 func TestTheConsoleReadsTheViewAndNotTheMoneyTables(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewConsoleWalletAddress12"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "77")

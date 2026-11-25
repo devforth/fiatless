@@ -219,6 +219,7 @@ func TestOutboundBroadcastAttemptUsesWallClockInsideTransaction(t *testing.T) {
 }
 
 func TestOutboundNonceObservationAndAllocationUseWallClock(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	const owner = "nonce-observation-worker"

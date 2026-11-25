@@ -157,6 +157,7 @@ func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 }
 
 func TestBuildTRC20TransferEncodesTheCall(t *testing.T) {
+	t.Parallel()
 	signer := newLocalSigner(t)
 	contract := testAddress(t, 0xaa)
 	request := baseRequest(t, signer)
@@ -281,6 +282,7 @@ func TestBuildRefusesUnsafeRequests(t *testing.T) {
 }
 
 func TestBuildRefusesASignatureFromAnotherKey(t *testing.T) {
+	t.Parallel()
 	signer := newLocalSigner(t)
 	signer.mangle = true
 
@@ -291,6 +293,7 @@ func TestBuildRefusesASignatureFromAnotherKey(t *testing.T) {
 }
 
 func TestBuildPropagatesSignerFailure(t *testing.T) {
+	t.Parallel()
 	signer := newLocalSigner(t)
 	signer.fail = errors.New("hardware signer unavailable")
 
@@ -304,6 +307,7 @@ func TestBuildPropagatesSignerFailure(t *testing.T) {
 }
 
 func TestBuildIsDeterministicExceptForTheSignature(t *testing.T) {
+	t.Parallel()
 	signer := newLocalSigner(t)
 	request := baseRequest(t, signer)
 
@@ -334,6 +338,7 @@ func equalBytes(left, right []byte) bool {
 
 // The node unpacks the contract by its type_url; anypb's UnmarshalTo applies the same check locally.
 func TestBuiltContractsCarryTheTypeURLTheNodeUnpacksBy(t *testing.T) {
+	t.Parallel()
 	signer := newLocalSigner(t)
 	native := baseRequest(t, signer)
 	contract := testAddress(t, 0xaa)

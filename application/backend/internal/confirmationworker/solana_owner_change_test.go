@@ -166,6 +166,7 @@ func (f solanaCustomers) tokenBalances(t *testing.T) (string, string) {
 // A stranger empties its own token account and hands it to a customer with SetAuthority. Nothing of ours moved,
 // so the ledger stays at 0, and the customer's next real deposit is credited in full.
 func TestAStrangersOwnerChangeDebitsNoDepositWallet(t *testing.T) {
+	t.Parallel()
 	f := seedSolanaCustomers(t)
 	stranger, customer := f.stranger, f.customer
 	program := string(assetidentity.SolanaOriginalTokenProgram)

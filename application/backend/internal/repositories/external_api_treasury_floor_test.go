@@ -201,6 +201,7 @@ func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixt
 
 // Every sweep leaves its deposit account's base reserve, so a payout of what counted it would wait for good.
 func TestAvailableXRPLeavesOutEachCreditedDepositAccountsReserve(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedXRPLFloorNetwork(t, db)
 	fixture.credit(t, db, fixture.NativeAssetID, "100")
@@ -220,6 +221,7 @@ func TestAvailableXRPLeavesOutEachCreditedDepositAccountsReserve(t *testing.T) {
 
 // The treasury's account reserve is XRP no payout can ever take; unobserved, it could be all of it.
 func TestAvailableXRPLeavesOutTheTreasurysAccountReserve(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedXRPLFloorNetwork(t, db)
 	fixture.credit(t, db, fixture.NativeAssetID, "100")
@@ -244,6 +246,7 @@ func TestAvailableXRPLeavesOutTheTreasurysAccountReserve(t *testing.T) {
 
 // The treasury may never fall below its rent-exempt minimum, token payouts included, so SOL shows it kept.
 func TestAvailableSOLLeavesOutTheTreasurysRentExemptMinimum(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedTreasuryFloorNetwork(t, db, "solana", "EtWTRABZaYq6iMfeYKouRu166VU2xqa1", 9)
 	fixture.credit(t, db, fixture.NativeAssetID, "1")
@@ -268,6 +271,7 @@ func TestAvailableSOLLeavesOutTheTreasurysRentExemptMinimum(t *testing.T) {
 }
 
 func TestAvailableSOLBelowTheRentExemptMinimumIsNothing(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedTreasuryFloorNetwork(t, db, "solana", "EtWTRABZaYq6iMfeYKouRu166VU2xqa1", 9)
 	fixture.credit(t, db, fixture.NativeAssetID, "0.00089087")

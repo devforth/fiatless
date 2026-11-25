@@ -294,6 +294,7 @@ func (f *newsFixture) skip(t *testing.T, sessionID uuid.UUID, reason string) {
 
 // Observed on Nile: skipped while its deposit was pending, then confirmed, the wallet waited out the hour.
 func TestADepositConfirmedAfterItsWalletWasSkippedIsPlannedAtTheNextSession(t *testing.T) {
+	t.Parallel()
 	for _, network := range newsNetworks(t) {
 		t.Run(network.name, func(t *testing.T) {
 			f := newNewsFixture(t, network, "0.000001")
@@ -326,6 +327,7 @@ func TestADepositConfirmedAfterItsWalletWasSkippedIsPlannedAtTheNextSession(t *t
 
 // A reorg of a deposit that never confirmed moves no confirmed balance; its re-confirmation does.
 func TestAReorgedPendingDepositIsPlannedOnlyOnceItConfirmsAgain(t *testing.T) {
+	t.Parallel()
 	for _, network := range newsNetworks(t) {
 		t.Run(network.name, func(t *testing.T) {
 			f := newNewsFixture(t, network, "0.000001")
@@ -355,6 +357,7 @@ func TestAReorgedPendingDepositIsPlannedOnlyOnceItConfirmsAgain(t *testing.T) {
 
 // A reorg that takes back a confirmed transfer moves the confirmed balance: here the debit that emptied the wallet.
 func TestAReorgOfAConfirmedTransferAfterTheSkipPlansTheWallet(t *testing.T) {
+	t.Parallel()
 	for _, network := range newsNetworks(t) {
 		t.Run(network.name, func(t *testing.T) {
 			f := newNewsFixture(t, network, "0.000001")
@@ -380,6 +383,7 @@ func TestAReorgOfAConfirmedTransferAfterTheSkipPlansTheWallet(t *testing.T) {
 
 // Only the asset's own confirmed balance is news: a token deposit confirming does not re-plan the TRX skip.
 func TestAConfirmationInAnotherAssetDoesNotReplanTheWallet(t *testing.T) {
+	t.Parallel()
 	f := newNewsFixture(t, newsNetworks(t)[0], "0.000001")
 	tokenKey := TronProfile.tokenAssetKey(trc20SweepFixtureContract)
 	token := provisioning.DeriveCanonicalAssetID(f.blockchainID, tokenKey)
@@ -474,6 +478,7 @@ func (l *tronNewsLane) tick(t *testing.T) string {
 
 // The below-threshold skip has the same hole: a deposit pending while the wallet sat under its minimum lifts it.
 func TestADepositThatLiftsAWalletOverItsMinimumIsSweptOnceItConfirms(t *testing.T) {
+	t.Parallel()
 	lane := newTronNewsLane(t, "1")
 	lane.creditDeposit(t, lane.nativeAsset, "0.5")
 	lane.holds("0.5")

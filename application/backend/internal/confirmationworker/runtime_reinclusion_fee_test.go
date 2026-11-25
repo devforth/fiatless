@@ -189,6 +189,7 @@ func evmFee(price int64) (raw string, charged string) {
 }
 
 func TestAnEIP1559PayoutReincludedAtAnotherBaseFeeReconfirms(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		price int64
@@ -214,6 +215,7 @@ func TestAnEIP1559PayoutReincludedAtAnotherBaseFeeReconfirms(t *testing.T) {
 // Reorged again after its fee changed: the settled fee's chain already ends credited, so that credit is the second
 // case's reversal, and the third inclusion's fee is what the ledger charges.
 func TestAPayoutReorgedAgainAfterItsFeeChangedStaysExact(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		price int64
@@ -242,6 +244,7 @@ func TestAPayoutReorgedAgainAfterItsFeeChangedStaysExact(t *testing.T) {
 
 // Tron burns what the sender's bandwidth and energy do not cover at that block, so a re-inclusion costs its own fee.
 func TestATronPayoutReincludedAtAnotherFeeReconfirms(t *testing.T) {
+	t.Parallel()
 	orphan := confirmationworker.SeedSettledTronLane(t, false)
 	db := orphan.DB()
 	inclusion := readInclusion(t, db, orphan.TransactionID())

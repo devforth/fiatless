@@ -47,6 +47,7 @@ func (w *recordedTronWallet) TriggerConstantContract(
 // log passes, a fresh treasury no transaction has created passes, and the blacklisted holder's revert refuses, as
 // the blacklist refuses the transfer of 1 unit that confirms it.
 func TestTheTreasuryProbeReadsTronMainnetsRecordedAnswers(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]bool{tronProbeHolder: false, tronProbeFresh: false, tronProbeBlacklisted: true} {
 		t.Run(name, func(t *testing.T) {
 			recorded := testutil.RecordedTronSimulation(t, name)
@@ -145,6 +146,7 @@ func plannedLegs(t *testing.T, core *consolidationCore, item uuid.UUID) int64 {
 // The issuer froze the Tron treasury or paused the token: every pass probes once, holds the token by name and
 // charges nothing; the first pass the token accepts the treasury's transfer again plans the wallet.
 func TestATronTokenThatRefusesTheTreasuryWaitsUnchargedThenResumes(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	node.refuse(t, trc20SweepFixtureContract)
@@ -193,6 +195,7 @@ func TestATronTokenThatRefusesTheTreasuryWaitsUnchargedThenResumes(t *testing.T)
 // A TRC-20 that refuses any transfer of nothing but moves 1 unit is not frozen: the treasury's transfer of 1 unit
 // answers the refusal of nothing, so nothing is held and the wallet is planned.
 func TestATronTokenThatRefusesOnlyATransferOfNothingIsNotHeld(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	node.refuse(t, trc20SweepFixtureContract)
@@ -212,6 +215,7 @@ func TestATronTokenThatRefusesOnlyATransferOfNothingIsNotHeld(t *testing.T) {
 
 // The lane runs as fiatless_runtime, so the hold is written and lifted with that role's grants, not the owner's.
 func TestTheTreasuryHoldRunsAsTheRoleItActuallyHas(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	item := planTronTokenItem(t, f)
 	runtime := runtimeLogin(t, f.db)
@@ -287,6 +291,7 @@ func TestATronTreasuryProbeTheNodeDoesNotAnswerHoldsNothing(t *testing.T) {
 // A pass probes the tokens queued when it reads its targets. One queued after that, as while it probes the others,
 // sits the pass out unprobed and uncharged; the next pass asks, finds the freeze and holds it.
 func TestATronTokenQueuedDuringThePassWaitsForTheNextPassToAsk(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	node.refuse(t, trc20SweepFixtureContract)
@@ -325,6 +330,7 @@ func TestATronTokenQueuedDuringThePassWaitsForTheNextPassToAsk(t *testing.T) {
 // A payout lane lifts the row while the pass's probe is in flight (the payout lanes lift unconditionally): the pass saw
 // the treasury refusing, so the token still sits it out.
 func TestATronPassThatSawTheTreasuryRefusingHoldsTheTokenThoughItsRowIsLifted(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	node.refuse(t, trc20SweepFixtureContract)
@@ -381,6 +387,7 @@ func planTronTokenOnly(t *testing.T, f *tronTRC20SweepFixture) uuid.UUID {
 // A row a payout lane keeps for a native asset (Solana's, XRPL's or Bitcoin's dry run) holds no sweep: the hold is a
 // token's alone, and native sweeps never wait on it.
 func TestARefusalOfTheNativeAssetHoldsNoSweep(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.requestAsset(t, f.nativeAsset)
 	f.creditDeposit(t, f.nativeAsset, "5")
@@ -427,6 +434,7 @@ func (f *tronTRC20SweepFixture) listSecondToken(t *testing.T, contract string) (
 
 // USDT refuses the treasury while another token accepts it: only USDT waits, and the other token is planned.
 func TestATokenThatRefusesTheTreasuryHoldsOnlyItself(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	const other = "TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9"
 	otherAsset, worker := f.listSecondToken(t, other)
@@ -465,6 +473,7 @@ func TestATokenThatRefusesTheTreasuryHoldsOnlyItself(t *testing.T) {
 // The reservation's re-read holds a token's wallets only, as the candidate query does: a payout lane's row for any
 // other asset (a Solana dry run's, say) holds no sweep.
 func TestOnlyATokensRefusalHoldsItsReservation(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	for asset, want := range map[uuid.UUID]error{f.nativeAsset: nil, f.tokenAsset: ErrTreasuryHold} {
 		testutil.MustExec(t, f.db, `INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id) VALUES (?, ?)`,
@@ -484,6 +493,7 @@ func refusedAtText(t *testing.T, f *tronTRC20SweepFixture) string {
 // An earlier freeze's row stands and the token accepts the treasury again; the payout lane records a re-freeze it saw
 // at the head while the hold's probe is in flight. The pass lifts only the row it read, so the newer refusal stands.
 func TestTheTronHoldsLiftKeepsARefusalRecordedDuringItsProbe(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	item := planTronTokenItem(t, f)
@@ -521,6 +531,7 @@ func TestTheTronHoldsLiftKeepsARefusalRecordedDuringItsProbe(t *testing.T) {
 // A refusal recorded after the candidate query, while the wallet is planned: the reservation reads it and leaves the
 // wallet queued, uncharged.
 func TestATronTokenHeldWhileItsWalletIsPlannedIsNeitherReservedNorCharged(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	item := planTronTokenItem(t, f)
@@ -553,6 +564,7 @@ func TestATronTokenHeldWhileItsWalletIsPlannedIsNeitherReservedNorCharged(t *tes
 // A token whose wallets a following session drains beside an earlier one is probed once a pass, not once a session:
 // the probe answers for the token, and each extra probe spends the node's rate.
 func TestATokenTwoSessionsDrainIsProbedOnceAPass(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	node.refuse(t, trc20SweepFixtureContract)

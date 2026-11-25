@@ -187,7 +187,6 @@ func TestEverySharedGoFileHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
 }
 
 func TestEverySharedSQLFunctionHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	var functions []struct {
 		Name   string `gorm:"column:name"`

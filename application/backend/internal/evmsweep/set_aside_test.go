@@ -121,6 +121,7 @@ func expirePlanningLease(t *testing.T, fixture *tronSweepFixture, sessionID uuid
 // Every page holding one inconsistent wallet failed, so a session stopped there every time; now the wallet waits
 // for an operator after Threshold such claims and the lane, restarted or not, plans the other nine.
 func TestAWalletThatBreaksEveryPlanningPageIsSetAsideAndTheOthersArePlanned(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	wallets := tenTronWallets(t, fixture, false)
 	poison := wallets[4]
@@ -163,6 +164,7 @@ func TestAWalletThatBreaksEveryPlanningPageIsSetAsideAndTheOthersArePlanned(t *t
 }
 
 func TestTheConsoleReturnsASetAsideWalletToPlanning(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	wallets := tenTronWallets(t, fixture, false)
 	poison := wallets[4]
@@ -228,6 +230,7 @@ func reserveAll(t *testing.T, fixture *tronSweepFixture, worker *TronSweepWorker
 }
 
 func TestAWalletWhoseHoldIsRefusedIsSetAsideAndTheOthersAreReserved(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	wallets := tenTronWallets(t, fixture, true)
 	poison := wallets[4]
@@ -259,6 +262,7 @@ func TestAWalletWhoseHoldIsRefusedIsSetAsideAndTheOthersAreReserved(t *testing.T
 
 // Without the case the next session would enrol the wallet again and fail it the same way, forever.
 func TestASetAsideWalletIsPlannedAgainOnlyOnceTheConsoleReturnsIt(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	tenTronWallets(t, fixture, false)
 	poison := fixture.depositID
@@ -353,6 +357,7 @@ func refusePreparation(t *testing.T, db *gorm.DB, depositID uuid.UUID) (lift fun
 // A reserved wallet whose preparation claim rolled back was first in line on every claim of the lane; now it waits
 // for an operator after quarantine.Threshold claims, and the other nine are prepared.
 func TestAWalletWhosePreparationKeepsFailingIsSetAsideAndTheOthersArePrepared(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	wallets := tenTronWallets(t, fixture, true)
 	poison := wallets[4]
@@ -492,6 +497,7 @@ func waitForLockWaiters(t *testing.T, db *gorm.DB, n int64, done <-chan struct{}
 // A head whose own claim matches nothing answered ErrNoPreparation on every claim, silently, and starved the
 // wallets behind it: it is counted, set aside, and the others are prepared.
 func TestAHeadThatRefusesItsOwnClaimIsSetAsideAndTheOthersArePrepared(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	poison := tenTronWallets(t, fixture, true)[4]
 	ctx := context.Background()
@@ -536,6 +542,7 @@ func TestAHeadThatRefusesItsOwnClaimIsSetAsideAndTheOthersArePrepared(t *testing
 
 // Two claims race for one head; the loser's ErrNoPreparation is the race's, never the wallet's.
 func TestTheLoserOfAPreparationRaceIsNotCounted(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	fixture.sweepToReservation(t)
 	store, err := NewTronExecutionStore(runtimeLogin(t, fixture.db), tronSweepPolicies(t),
@@ -581,6 +588,7 @@ func (revertAnswer) Error() string  { return "execution reverted: the holder is 
 func (revertAnswer) ErrorCode() int { return 3 }
 
 func TestOnlyAFailureAboutTheWalletCountsTowardSettingItAside(t *testing.T) {
+	t.Parallel()
 	live := context.Background()
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -629,6 +637,7 @@ func TestOnlyAFailureAboutTheWalletCountsTowardSettingItAside(t *testing.T) {
 // A blacklist or a pause is the token's own answer to the wallet's transfer: the item and its case name it, and
 // nothing else is named so.
 func TestOnlyTheTokensRefusalIsNamedAsIt(t *testing.T) {
+	t.Parallel()
 	outage := errors.New("dial tcp: connection refused")
 	for _, tc := range []struct {
 		name string
@@ -653,6 +662,7 @@ func TestOnlyTheTokensRefusalIsNamedAsIt(t *testing.T) {
 // error keeps the node's answer, so the refusal is still named, and charged as an answer. reth answers USDT's assert
 // -32003 "EVM error: InvalidFEOpcode".
 func TestARecordedRefusalIsNamedThroughTheProductsClient(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"ethereum-mainnet-usdt-call-from-blacklisted.json", "ethereum-mainnet-usdc-call-from-blacklisted.json",
 		"ethereum-mainnet-usdt-call-overdrawn-reth.json",
@@ -689,6 +699,7 @@ func TestARecordedRefusalIsNamedThroughTheProductsClient(t *testing.T) {
 }
 
 func TestOnlyAConflictOfTheLegItselfCountsTowardSettingItsWalletAside(t *testing.T) {
+	t.Parallel()
 	laneIndex := &pgconn.PgError{Code: "23505", ConstraintName: "uq_evm_sweep_nonce_allocations_one_nonterminal"}
 	for _, tc := range []struct {
 		name   string
@@ -717,6 +728,7 @@ func TestOnlyAConflictOfTheLegItselfCountsTowardSettingItsWalletAside(t *testing
 }
 
 func TestOnlyAConflictOfTheCaseItselfCountsTowardSettingASweepCaseAside(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -740,6 +752,7 @@ func TestOnlyAConflictOfTheCaseItselfCountsTowardSettingASweepCaseAside(t *testi
 
 // A serialization failure is the database's, never the wallet's: it never counts toward setting one aside.
 func TestATransientFailureNeverCountsTowardSettingAWalletAside(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	wallets := tenTronWallets(t, fixture, false)
 	poison := wallets[4]

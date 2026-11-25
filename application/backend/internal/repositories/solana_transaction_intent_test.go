@@ -135,6 +135,7 @@ func (f *solanaIntentFixture) count(t *testing.T) int64 {
 
 // Solana has no nonce: two signings with different blockhashes can both land, paying twice.
 func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
+	t.Parallel()
 	f := seedSolanaIntentFixture(t)
 	if err := f.sign(t, solanaIntent{
 		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,
@@ -158,6 +159,7 @@ func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
 // Past last_valid_block_height, and the 32 blocks the scanner may rewind above the block after it, the old tx can
 // never land, so re-signing is safe (version 154).
 func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
+	t.Parallel()
 	f := seedSolanaIntentFixture(t)
 	if err := f.sign(t, solanaIntent{
 		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,
@@ -176,6 +178,7 @@ func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
 
 // Solana expires a blockhash after 150 blocks; a longer stored window would call a dead tx live.
 func TestTheSolanaWindowCannotExceedTheProtocolsOwn(t *testing.T) {
+	t.Parallel()
 	for name, intent := range map[string]solanaIntent{
 		"already closed": {signedAtHeight: 100_000, lastValid: 100_000, seed: 1},
 		"behind":         {signedAtHeight: 100_000, lastValid: 99_999, seed: 1},
@@ -196,6 +199,7 @@ func TestTheSolanaWindowCannotExceedTheProtocolsOwn(t *testing.T) {
 
 // base58 pubkeys are case significant.
 func TestSolanaPubkeysAreNotCaseFolded(t *testing.T) {
+	t.Parallel()
 	f := seedSolanaIntentFixture(t)
 	if !strings.ContainsAny(solanaSource, "ABCDEFGHJKLMNPQRSTUVWXYZ") ||
 		!strings.ContainsAny(solanaSource, "abcdefghijkmnopqrstuvwxyz") {
@@ -209,6 +213,7 @@ func TestSolanaPubkeysAreNotCaseFolded(t *testing.T) {
 }
 
 func TestASolanaIntentIsImmutable(t *testing.T) {
+	t.Parallel()
 	f := seedSolanaIntentFixture(t)
 	if err := f.sign(t, solanaIntent{
 		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,

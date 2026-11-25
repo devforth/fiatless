@@ -103,6 +103,7 @@ func (f admissionFixture) admitContract(
 
 // A manifest is a full snapshot, not a delta: the new revision must carry the native asset forward.
 func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 
 	admitted := fixture.admitContract(t, "0x1111111111111111111111111111111111111111")
@@ -142,6 +143,7 @@ func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 }
 
 func TestAdmittedAssetIsInertUntilEnabled(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	admitted := fixture.admitContract(t, "0x2222222222222222222222222222222222222222")
 
@@ -160,6 +162,7 @@ func TestAdmittedAssetIsInertUntilEnabled(t *testing.T) {
 }
 
 func TestAdmitAssetIsIdempotent(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	const contract = "0x3333333333333333333333333333333333333333"
 
@@ -185,6 +188,7 @@ func TestAdmitAssetIsIdempotent(t *testing.T) {
 }
 
 func TestSuccessiveAdmissionsAccumulate(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	fixture.admitContract(t, "0x4444444444444444444444444444444444444444")
 	third := fixture.admitContract(t, "0x5555555555555555555555555555555555555555")
@@ -205,6 +209,7 @@ func TestSuccessiveAdmissionsAccumulate(t *testing.T) {
 }
 
 func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	erc20, err := assets.NewEVMERC20("0x6666666666666666666666666666666666666666")
 	if err != nil {
@@ -280,6 +285,7 @@ func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
 }
 
 func TestStagedRevisionBlocksAdmission(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 
 	staged := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
@@ -350,6 +356,7 @@ func (f admissionFixture) checkpointRevision(t *testing.T, id uuid.UUID) int64 {
 
 // Publishing without adopting is a chain-wide outage a restart cannot fix, so both are one transaction.
 func TestAdmissionAdoptsTheRevisionAtomically(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
 	if got := fixture.checkpointRevision(t, checkpoint); got != 1 {
@@ -380,6 +387,7 @@ func TestAdmissionAdoptsTheRevisionAtomically(t *testing.T) {
 }
 
 func TestAdmissionRefusesWhileAScannerHoldsTheLease(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
 	if err := fixture.db.Exec(`
@@ -458,6 +466,7 @@ func (f admissionFixture) admitConcurrently(t *testing.T, contract string) (<-ch
 
 // A scanner tick commits a block holding its checkpoint row, and the block's foreign key key-shares the network row.
 func TestAnAdmissionNeverMakesTheScannerWait(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
 	testutil.MustExec(t, fixture.db, `
@@ -503,6 +512,7 @@ func TestAnAdmissionNeverMakesTheScannerWait(t *testing.T) {
 // A wallet activation share-locks its assets' states and then locks the checkpoint. An admission waits for the states
 // before it takes the checkpoint, so the activation never waits on it.
 func TestAnAdmissionQueuesBehindAWalletActivation(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
 
@@ -542,6 +552,7 @@ func TestAnAdmissionQueuesBehindAWalletActivation(t *testing.T) {
 }
 
 func TestAdmissionRefusesAHaltedCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
 	if err := fixture.db.Exec(`

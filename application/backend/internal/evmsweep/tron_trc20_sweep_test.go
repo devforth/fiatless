@@ -369,6 +369,7 @@ func (f *tronTRC20SweepFixture) settle(t *testing.T) SweepSettlementResult {
 
 // The token leg must be re-observed after the top-up: the plan's own observation predates it.
 func TestATRC20SweepToppedUpByTheTreasuryTransfersTheToken(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 
@@ -408,6 +409,7 @@ func TestATRC20SweepToppedUpByTheTreasuryTransfersTheToken(t *testing.T) {
 
 // Refused before any key is used: signing first leaves signed bytes and a reconciliation case behind.
 func TestATronTokenLegIsNotSignedWithoutAFreshObservation(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	gasHash := f.broadcastNext(t, "gas_top_up")
@@ -479,6 +481,7 @@ func (f *tronTRC20SweepFixture) rejectTokenLegBeforeSend(t *testing.T) (*Prepare
 }
 
 func TestAPreSendRefusalNamesItsCause(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	_, err := f.rejectTokenLegBeforeSend(t)
 	if !strings.Contains(err.Error(), ErrExecutionConflict.Error()) {

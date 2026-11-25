@@ -46,6 +46,7 @@ const tronSigningTestTreasury = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
 // tronoutbound signs from signer.Address(), not Request.From, so a wrong key moves another wallet's funds.
 func TestTronSigningRefusesAForeignSigner(t *testing.T) {
+	t.Parallel()
 	signed, signer := buildRealTronTransaction(t, tronSigningTestTreasury, 1_000_000)
 	input := TronSigningInput{
 		Signed:       signed,
@@ -77,6 +78,7 @@ func TestTronSigningRefusesAForeignSigner(t *testing.T) {
 
 // Each refusal happens before any statement runs, so the error names the missing value.
 func TestTronSigningRefusesIncompleteEvidence(t *testing.T) {
+	t.Parallel()
 	signed, signer := buildRealTronTransaction(t, tronSigningTestTreasury, 1_000_000)
 	execution := preparationExecutionRow{
 		BlockchainID:  uuid.New(),
@@ -126,6 +128,7 @@ func TestTronSigningRefusesIncompleteEvidence(t *testing.T) {
 
 // The signed-intent trigger's tron arm requires ref_block_number, expiration_ms and from_address.
 func TestTronProtocolIdentityCarriesWhatTheTriggerReads(t *testing.T) {
+	t.Parallel()
 	signed, signer := buildRealTronTransaction(t, tronSigningTestTreasury, 1_000_000)
 
 	encoded, err := marshalTronProtocolIdentity(signed)
@@ -149,6 +152,7 @@ func TestTronProtocolIdentityCarriesWhatTheTriggerReads(t *testing.T) {
 
 // Refuse before the trigger does: its refusal rolls back the allocation and the worker retries into it.
 func TestIdentityMarshalRefusesAMissingKey(t *testing.T) {
+	t.Parallel()
 	// A hand-built document standing in for a future builder change.
 	for _, missing := range []string{"ref_block_number", "expiration_ms", "from_address"} {
 		document := map[string]any{

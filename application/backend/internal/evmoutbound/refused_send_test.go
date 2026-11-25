@@ -154,6 +154,7 @@ func requireOnlyPayoutBytes(t *testing.T, node *fakeOutboundNode, prepared Prepa
 
 // CR-4: bytes a node was once given are public, so a short project ledger no longer holds back their re-send.
 func TestBytesANodeWasGivenGoOutAgainWhateverTheProjectsLedger(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	node := evictionNode(reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes()))
 	// 0 posted against the payout's 1.25 held.
@@ -183,6 +184,7 @@ func TestBytesANodeWasGivenGoOutAgainWhateverTheProjectsLedger(t *testing.T) {
 // CR-4 and CR-2: bytes no node was given wait while the project is short or frozen, named for why and refunded;
 // past the bound the case parks under that name and the lane sends them, so the network is held only that long.
 func TestAProjectRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		short func(preparationFixture)
@@ -248,6 +250,7 @@ func TestAProjectRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.
 
 // Neither the scanner's back-pressure nor an admission the payout's own rows refuse ever parks a case.
 func TestOnlyTheProjectsRefusalsParkACase(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		block func(reconciliationFixture)
@@ -302,6 +305,7 @@ func (n *actingNode) HeaderByNumber(ctx context.Context, number *big.Int) (*type
 
 // The first send's refusal names why too: a freeze that lands while the payout is signed.
 func TestAFirstSendRefusedForAFreezeNamesIt(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -343,6 +347,7 @@ func TestAFirstSendRefusedForAFreezeNamesIt(t *testing.T) {
 
 // A deferral that parked its case replays as itself, and under no other refusal.
 func TestAParkedRefusalReplaysExactly(t *testing.T) {
+	t.Parallel()
 	fixture := seedNeverSentReconciliation(t, func(fixture preparationFixture) {
 		reverseFunding(t, fixture.db, fixture.tokenAssetID)
 	})
@@ -374,6 +379,7 @@ func TestAParkedRefusalReplaysExactly(t *testing.T) {
 
 // The schema refunds a refused send only beside the attempt that recorded the same refusal under this claim.
 func TestTheSchemaRefundsARefusedSendOnlyUnderItsOwnRecordedRefusal(t *testing.T) {
+	t.Parallel()
 	const refund = `
 		UPDATE outbound_reconciliation_cases
 		   SET status = 'retry', attempt_count = attempt_count - 1,

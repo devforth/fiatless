@@ -14,6 +14,7 @@ import (
 )
 
 func TestEVMSweepNativePlanFreshnessConstraintsAndGenerations(t *testing.T) {
+	t.Parallel()
 	fixture := newNativePlanFixture(t)
 	valid := newValidNativePlan(fixture)
 
@@ -78,6 +79,7 @@ func TestEVMSweepNativePlanFreshnessConstraintsAndGenerations(t *testing.T) {
 }
 
 func TestEVMSweepERC20PlanFreshnessConstraintsAndGenerations(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20PlanFixture(t)
 	valid := newValidERC20Plan(fixture)
 

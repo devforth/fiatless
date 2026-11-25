@@ -243,6 +243,7 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 }
 
 func TestABitcoinWithdrawalSignsAndBroadcasts(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -304,6 +305,7 @@ func TestABitcoinWithdrawalSignsAndBroadcasts(t *testing.T) {
 }
 
 func TestARejectedSendRequeuesAndKeepsTheCoins(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -334,6 +336,7 @@ func TestARejectedSendRequeuesAndKeepsTheCoins(t *testing.T) {
 }
 
 func TestARetrySpendsTheSameCoins(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	// A second coin, so the retry could choose differently.
@@ -390,6 +393,7 @@ func (f *outboundFixture) reservedOutpoints(t *testing.T, reservationID uuid.UUI
 }
 
 func TestAnUnknownSendAlsoRequeues(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -466,6 +470,15 @@ func TestACrashAfterSendingIsRecovered(t *testing.T) {
 	`, prepared.SignedTransactionIntentID); got != "ambiguous,accepted" {
 		t.Fatalf("the stranded send and its re-send are %s, want ambiguous,accepted", got)
 	}
+
+	// And it settles to the same terminal accounting as a payout that never crashed.
+	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	if err := f.store.SettleNext(context.Background(), "settler"); err != nil {
+		t.Fatalf("settle the recovered withdrawal: %v", err)
+	}
+	if got := f.terminalAccounting(t); got != settledAccounting() {
+		t.Fatalf("a recovered crash ends at %+v, want %+v", got, settledAccounting())
+	}
 }
 
 func TestACrashBeforeSigningIsRequeued(t *testing.T) {
@@ -529,6 +542,7 @@ func TestAStrandedLastAttemptIsRequeuedWithNothingElseToClaim(t *testing.T) {
 
 // Both states on purpose: requeue and resend check expiry with separate predicates.
 func TestALiveSigningLeaseIsNotStolen(t *testing.T) {
+	t.Parallel()
 	for name, signed := range map[string]bool{
 		"before signing": false,
 		"after signing":  true,
@@ -596,6 +610,7 @@ func (f *outboundFixture) awaitLapsedLease(t *testing.T) {
 }
 
 func TestSigningRefusesAnUnfundedTreasury(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	// Exactly the payment, nothing for the fee: past the claim gate (amount only), refused by signing.
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 500_000)
@@ -652,6 +667,7 @@ func (f *outboundFixture) worker(t *testing.T, node Node, fees FeeSource) *Worke
 }
 
 func TestAFailedSigningReleasesTheClaim(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	// Past the gate, refused by signing: this key is not the network's bound signer.
@@ -770,6 +786,7 @@ func (f *outboundFixture) ingest(t *testing.T) {
 }
 
 func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
+	t.Parallel()
 	// Bitcoin settles without a fee effect: no address pays the fee, so the proof is the scanner's recorded fee.
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -847,6 +864,7 @@ func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
 }
 
 func TestSettlementRefusesASpendItDidNotSign(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -886,6 +904,7 @@ func (f *outboundFixture) spentOutpoints(t *testing.T, reservationID uuid.UUID) 
 }
 
 func TestEveryBitcoinWithdrawalSettlesNotJustTheFirst(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.fund(t, "0x"+nonPalindromicTxID, 1, 900_000)
@@ -937,6 +956,7 @@ func TestEveryBitcoinWithdrawalSettlesNotJustTheFirst(t *testing.T) {
 }
 
 func TestAReservationSpentByTwoTransactionsIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 300_000)
 	f.fund(t, "0x"+nonPalindromicTxID, 1, 300_000)

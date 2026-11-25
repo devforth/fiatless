@@ -106,6 +106,7 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 }
 
 func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.signAndLoseTheAnswer(t)
@@ -134,6 +135,7 @@ func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
 }
 
 func TestFencingNeverPreemptsAnAdoptableWithdrawal(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	sent := f.signAndLoseTheAnswer(t)
@@ -156,6 +158,7 @@ func TestFencingNeverPreemptsAnAdoptableWithdrawal(t *testing.T) {
 }
 
 func TestFencingIgnoresAWithdrawalThatNeverSigned(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)

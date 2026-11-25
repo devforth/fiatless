@@ -130,6 +130,7 @@ func TestDynamicEVMMetadataV1RejectsUnsafeInputs(t *testing.T) {
 }
 
 func TestCanonicalDynamicEVMRejectsLegacyMetadata(t *testing.T) {
+	t.Parallel()
 	chain := &evmChain{
 		cfg:      evmConfig{Mode: config.ModeTestnet},
 		registry: registry.NewRegistry(),

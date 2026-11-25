@@ -162,6 +162,7 @@ func TestACrashAfterSubmittingAdoptsTheTransactionItFinds(t *testing.T) {
 }
 
 func TestATefAlreadyParksAndThenSettles(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -195,6 +196,7 @@ func TestATefAlreadyParksAndThenSettles(t *testing.T) {
 
 // A rejection can describe a duplicate copy while the first copy is landing.
 func TestARequeuedWithdrawalWhoseTransactionLandedIsAdopted(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -234,6 +236,7 @@ func TestARequeuedWithdrawalWhoseTransactionLandedIsAdopted(t *testing.T) {
 
 // Asserted on the database directly: the lane selects the landed hash, so it could never write the wrong one.
 func TestAdoptionMayOnlyCarryTheHashThatLanded(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	landed, err := f.store.PrepareSignedTransaction(
@@ -282,6 +285,7 @@ func TestAdoptionMayOnlyCarryTheHashThatLanded(t *testing.T) {
 }
 
 func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// attempt_count moves only on a fenced claim, so lower max_attempts and let the claim spend it.
 	mustExec(t, f.db, `
@@ -327,6 +331,7 @@ func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 
 // While a recovery is open a dead last send waits queued, holding nothing, and fails once the recovery is accepted.
 func TestAnExhaustedSignedWithdrawalWaitsForAnOpenRecovery(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp()
@@ -354,6 +359,7 @@ func TestAnExhaustedSignedWithdrawalWaitsForAnOpenRecovery(t *testing.T) {
 }
 
 func TestAQueuedWithdrawalWithAttemptsLeftIsNotTouched(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.park(t)
 	f.ingestThrough(t, closedAfter(1020))
@@ -371,6 +377,7 @@ func TestAQueuedWithdrawalWithAttemptsLeftIsNotTouched(t *testing.T) {
 
 // A live lease may be a worker between its submit and its record.
 func TestALiveLeaseIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(
@@ -389,6 +396,7 @@ func TestALiveLeaseIsLeftAlone(t *testing.T) {
 
 // Unreachable on XRPL (validated ledgers are final), but a reverted row must still never be adopted.
 func TestARevertedTransactionIsNotALanding(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(

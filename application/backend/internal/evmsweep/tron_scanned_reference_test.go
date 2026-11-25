@@ -19,6 +19,7 @@ import (
 // The payout lane's rule on a sweep leg (TRON-38): the node's head bounds the scanner's lag, the scanner's block is
 // the reference. The fixture's policy confirms at 1, so its gate admits a node no higher than the scanner.
 func TestATronSweepLegSignsAgainstTheBlockItsScannerStored(t *testing.T) {
+	t.Parallel()
 	for name, head := range map[string]int64{"the scanner's height": 1, "past the gate's lag": 2} {
 		t.Run(name, func(t *testing.T) {
 			f := newTronSweepFixture(t)

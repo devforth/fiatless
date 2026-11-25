@@ -32,6 +32,7 @@ func (node *hookedNativePlanningNode) EstimateGasAtCanonicalHash(
 }
 
 func TestEVMSweepNativeLegPlanningConcurrentIdentical(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),
@@ -113,6 +114,7 @@ func TestEVMSweepNativeLegPlanningConcurrentIdentical(t *testing.T) {
 }
 
 func TestEVMSweepNativeLegPlanningConcurrentConflictingFeeEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),
@@ -207,6 +209,7 @@ func TestEVMSweepNativeLegPlanningConcurrentConflictingFeeEvidence(t *testing.T)
 }
 
 func TestEVMSweepNativeLegPlanningRejectsEffectMutationDuringFeeRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),
@@ -242,6 +245,7 @@ func TestEVMSweepNativeLegPlanningRejectsEffectMutationDuringFeeRPC(t *testing.T
 }
 
 func TestEVMSweepNativeLegPlanningRejectsCheckpointStaleDuringFeeRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),

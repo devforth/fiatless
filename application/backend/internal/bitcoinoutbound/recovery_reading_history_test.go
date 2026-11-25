@@ -127,6 +127,7 @@ const historyOwed = "on Bitcoin outbound test the treasury's history walk still 
 // Before: with a history page imported and not replayed, the reading recorded itself, never asked about the coin the
 // replay then added and the old database's send spent, and the accept let the payout go out again. Now it waits.
 func TestTheRecoveryMempoolReadingWaitsForTheHistoryTheIngesterOwes(t *testing.T) {
+	t.Parallel()
 	for _, replayFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "history owed", true: "history replayed first"}[replayFirst], func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -179,6 +180,7 @@ func TestTheRecoveryMempoolReadingWaitsForTheHistoryTheIngesterOwes(t *testing.T
 // A treasury whose history walk has not completed, whether not yet started, running or failed, may still owe a coin
 // the old database spent: the reading waits for it, and recovery-status names the walk and its door.
 func TestTheRecoveryMempoolReadingWaitsForTheTreasurysHistoryWalk(t *testing.T) {
+	t.Parallel()
 	for _, walk := range []struct{ status, named string }{
 		{"pending", "the walk is pending (fiatless history shows it)"},
 		{"running", "the walk is running (fiatless history shows it)"},
@@ -225,6 +227,7 @@ func TestTheRecoveryMempoolReadingWaitsForTheTreasurysHistoryWalk(t *testing.T) 
 
 // With no payout waiting there, the accept does not wait for the network's reading, and status names no wait for it.
 func TestRecoveryStatusNamesTheTreasurysWalkOnlyWhereTheAcceptWaitsForTheReading(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	mustExec(t, f.db, `DELETE FROM withdrawals WHERE id = ?`, f.withdrawalID)
 	f.treasuryWalk(t, "pending")
@@ -244,6 +247,7 @@ func TestRecoveryStatusNamesTheTreasurysWalkOnlyWhereTheAcceptWaitsForTheReading
 // A reading cut short keeps its position only over the coin set it began on: a history page landing while it waits,
 // or a walk that completed in between, may add a coin before the position, so it starts over at the first coin.
 func TestAResumedRecoveryMempoolReadingStartsOverWhenTheTreasurysHistoryMoves(t *testing.T) {
+	t.Parallel()
 	for _, moved := range []string{"nothing moves", "a history page lands", "a walk completes"} {
 		t.Run(moved, func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -315,6 +319,7 @@ func (n *besideNode) MempoolSpenders(ctx context.Context, outpoints []Outpoint) 
 // The statement that records the reading checks the coin set again: a history page imported, or a walk completed,
 // while the last page was asked leaves it unrecorded, to be read again from the first coin.
 func TestTheRecoveryMempoolReadingIsNotRecordedOverHistoryThatMovedWhileItRead(t *testing.T) {
+	t.Parallel()
 	for _, moved := range []string{"a history page lands", "a walk completes"} {
 		t.Run(moved, func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -375,6 +380,7 @@ func scannedRows(node map[string]any) float64 {
 // coins again, and the reading grew with the square of the dust. Now a page reads its own coins only, in the plan
 // PostgreSQL makes for the values and in the generic plan a prepared statement settles on.
 func TestARecoveryMempoolReadingPageReadsOnlyItsOwnCoinsOverDustOfOneAmount(t *testing.T) {
+	t.Parallel()
 	const coins = 20_000
 	f := newOutboundFixture(t)
 	f.dustCoins(t, coins, 330)

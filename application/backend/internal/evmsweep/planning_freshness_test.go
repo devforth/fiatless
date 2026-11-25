@@ -8,6 +8,7 @@ import (
 )
 
 func TestNextPlanGenerationForObservationOrdersCanonicalEvidence(t *testing.T) {
+	t.Parallel()
 	observationID := uuid.MustParse("11111111-1111-4111-8111-111111111111")
 	blockID := uuid.MustParse("22222222-2222-4222-8222-222222222222")
 	replacementObservationID := uuid.MustParse("33333333-3333-4333-8333-333333333333")

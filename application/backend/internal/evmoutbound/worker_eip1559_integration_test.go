@@ -15,6 +15,7 @@ import (
 const eip1559TestGasLimit = uint64(21_000)
 
 func TestWorkerEIP1559BuildsRoundedDynamicFees(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -51,6 +52,7 @@ func TestWorkerEIP1559BuildsRoundedDynamicFees(t *testing.T) {
 }
 
 func TestWorkerEIP1559RejectsCapsBeforeSend(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		maxPerGas int64

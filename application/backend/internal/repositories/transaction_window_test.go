@@ -12,6 +12,7 @@ import (
 // created_to is exclusive, as the contract says: a transaction at the boundary is in the window it opens, not the one
 // it closes, so adjacent windows never both list it.
 func TestABoundaryTransactionIsInExactlyOneOfTwoAdjacentWindows(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)

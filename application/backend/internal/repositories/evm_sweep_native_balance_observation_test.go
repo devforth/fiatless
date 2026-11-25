@@ -93,6 +93,7 @@ func nativeObservationNetwork(
 }
 
 func TestEVMSweepNativeBalanceObservationPersistsBothCeilingsAndReplays(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1.5")
 	nodeBalance, _ := new(big.Int).SetString("1200000000000000000", 10)
 	node := &fakeNativeBalanceNode{
@@ -152,6 +153,7 @@ func TestEVMSweepNativeBalanceObservationPersistsBothCeilingsAndReplays(t *testi
 }
 
 func TestEVMSweepNativeBalanceObservationAcceptsHealthyCheckpointAdvance(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	position := fixture.block.Position + 1
 	hash := "0x" + strings.Repeat("2", 64)
@@ -195,6 +197,7 @@ func TestEVMSweepNativeBalanceObservationAcceptsHealthyCheckpointAdvance(t *test
 }
 
 func TestEVMSweepNativeBalanceObservationRejectsIdentityAndRPCFailuresWithoutEvidence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		node func(nativeObservationFixture) *fakeNativeBalanceNode
@@ -250,6 +253,7 @@ func TestEVMSweepNativeBalanceObservationRejectsIdentityAndRPCFailuresWithoutEvi
 }
 
 func TestEVMSweepNativeBalanceObservationRejectsCheckpointFenceDuringRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
 		chainID: big.NewInt(8453), balance: big.NewInt(1_000_000_000_000_000_000),
@@ -281,6 +285,7 @@ func TestEVMSweepNativeBalanceObservationRejectsCheckpointFenceDuringRPC(t *test
 }
 
 func TestEVMSweepNativeBalanceObservationFailsClosedOnNegativeProjection(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "-0.1")
 	node := &fakeNativeBalanceNode{chainID: big.NewInt(8453), balance: big.NewInt(1)}
 
@@ -297,6 +302,7 @@ func TestEVMSweepNativeBalanceObservationFailsClosedOnNegativeProjection(t *test
 }
 
 func TestEVMSweepNativeBalanceObservationIncludesConfirmedHistoryAndFees(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	seedConfirmedNativeObservationEffect(
 		t, fixture.db, fixture.asset, fixture.wallet, fixture.block, fixture.policyID,
@@ -329,6 +335,7 @@ func TestEVMSweepNativeBalanceObservationIncludesConfirmedHistoryAndFees(t *test
 }
 
 func TestEVMSweepNativeBalanceObservationRejectsEffectMutationDuringRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
 		chainID: big.NewInt(8453), balance: big.NewInt(1_100_000_000_000_000_000),

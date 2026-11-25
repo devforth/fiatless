@@ -149,6 +149,7 @@ func TestSelectCanonicalTerminalVerifier(t *testing.T) {
 // R19B DOC-6: the reference tells a mainnet operator what provider_boundary_block meets, in the order the code meets
 // it (the node_state refusal below, then the unprovable history with a key): adding a key is no fix.
 func TestTheReferenceNamesWhatProviderBoundaryBlockMeetsOnMainnetInOrder(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "production", "production.env.reference"))
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +168,7 @@ func TestTheReferenceNamesWhatProviderBoundaryBlockMeetsOnMainnetInOrder(t *test
 // The deciding refusal first: no key would let provider_boundary_block complete mainnet history, so mainnet names
 // node_state rather than asking for the key.
 func TestMainnetNamesNodeStateBeforeAnyEtherscanKey(t *testing.T) {
+	t.Parallel()
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
@@ -190,6 +192,7 @@ func TestMainnetNamesNodeStateBeforeAnyEtherscanKey(t *testing.T) {
 
 // Only node_state drops the key; a verifier that asks Etherscan still refuses to compose without one.
 func TestAnEtherscanVerifierStillNeedsItsKey(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain := loadEVMChain(t, db, evmCompositionNode(t), map[string]string{
@@ -212,6 +215,7 @@ func TestAnEtherscanVerifierStillNeedsItsKey(t *testing.T) {
 
 // The verifier is chosen first: one left empty or misspelled is named, not refused as a missing Etherscan key.
 func TestATerminalVerifierLeftEmptyIsNamedBeforeAnyIndexerKey(t *testing.T) {
+	t.Parallel()
 	for verifier, want := range map[string]string{
 		"":           "EVM_CANONICAL_TERMINAL_VERIFIER is empty",
 		"node-state": `EVM_CANONICAL_TERMINAL_VERIFIER names no verifier`,

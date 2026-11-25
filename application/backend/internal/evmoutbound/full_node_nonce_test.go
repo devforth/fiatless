@@ -140,6 +140,7 @@ func requireSentAtOne(t *testing.T, fixture preparationFixture, withdrawalID uui
 // followed reorg depth, and go out at nonce 1 once it has; a node that cannot answer at the confirmed block holds the
 // network named too. The node is asked below the state it keeps on every tick the payouts wait.
 func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *testing.T) {
+	t.Parallel()
 	for name, unreadable := range map[string]bool{
 		"the node answers at the confirmed block":           false,
 		"the node cannot answer at the confirmed block yet": true,
@@ -207,6 +208,7 @@ func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *tes
 // MINED at nonce 0 (pending and latest both 1, cursor 0) on a node without state at the proof block held the payout
 // for good, with no drift row, failing every tick. Now the network waits named, and pays once the chain moves on.
 func TestAMinedOutsideNonceOnAFullNodeIsAdopted(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -281,6 +283,7 @@ func (n *hangingStateNode) CallContext(ctx context.Context, result any, method s
 // A node that never answers below the followed reorg depth still answers at the confirmed block on the same tick, so
 // the network waits named on an answer that sinks instead of failing every tick.
 func TestANodeThatHangsBelowTheReorgDepthStillAnswersAtTheConfirmedBlock(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -303,6 +306,7 @@ func TestANodeThatHangsBelowTheReorgDepthStillAnswersAtTheConfirmedBlock(t *test
 // An adoption whose read at the confirmed block the node refuses, or holds until the caller gives up: the network
 // waits named, sending nothing and spending no attempt, and pays once the node answers there.
 func TestAnAdoptionTheConfirmedBlockDoesNotAnswerForSendsNothing(t *testing.T) {
+	t.Parallel()
 	for name, unanswered := range map[string]func(*fakeOutboundNode, common.Hash) NodeRPC{
 		"the node refuses the read": func(node *fakeOutboundNode, confirmed common.Hash) NodeRPC {
 			return &prunedStateNode{fakeOutboundNode: node, pruned: map[common.Hash]bool{confirmed: true}}
@@ -338,6 +342,7 @@ func TestAnAdoptionTheConfirmedBlockDoesNotAnswerForSendsNothing(t *testing.T) {
 
 // One slow answer below the reorg depth costs a tick, not the wait for the answer kept at the confirmed block to sink.
 func TestAnAnswerBelowTheReorgDepthAfterASlowOneIsAdoptedOnTheNextTick(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -365,6 +370,7 @@ func TestAnAnswerBelowTheReorgDepthAfterASlowOneIsAdoptedOnTheNextTick(t *testin
 
 // A stale pending answer at an older kept answer's nonce still waits: a newer kept answer shows that nonce taken.
 func TestAStalePendingAnswerAtAnOlderProofsNonceStillWaits(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 2)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -431,6 +437,7 @@ func TestAKeptAnswerAtAStalePendingCountIsNotAdoptedWhileTheConfirmedBlockShowsI
 
 // One state per network, naming its canonical blocks: the ones a rewind orphaned at the same positions are left out.
 func TestTheTreasuryNonceStateNamesOnlyCanonicalBlocks(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
 	hashes := rewindPayoutChain(t, fixture.db, fixture.blockchainID, proofTip, proofTip+1)
@@ -455,6 +462,7 @@ func TestTheTreasuryNonceStateNamesOnlyCanonicalBlocks(t *testing.T) {
 // it has sunk below the followed reorg depth. Until then (R8) the door refuses, the schema neither replaces the
 // payout's nonce nor releases its holds, and the payout is not read again.
 func TestTheConsumedNonceDoorTakesItsProofOnAFullNode(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 1)
@@ -528,6 +536,7 @@ func fillSendsSince(t *testing.T, node *fakeOutboundNode, since int, hash string
 // and ends only once the proof read at the confirmed block has sunk below the followed reorg depth (R8: not on the
 // tick after it is read). The node is never asked below the state it keeps.
 func TestAGapFillOnAFullNodeIsSentAgainUntilItsProofSinks(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 1)
 	empty := evictionNode(signed)
@@ -583,6 +592,7 @@ func TestAGapFillOnAFullNodeIsSentAgainUntilItsProofSinks(t *testing.T) {
 // (d) A rewind that orphans the block a proof was read at: nothing acts on that proof, though by its position it
 // would have sunk, and a fresh one is read at the new confirmed block and acted on once it sinks.
 func TestARewindThatOrphansAProofsBlockLetsOnlyAFreshProofCount(t *testing.T) {
+	t.Parallel()
 	t.Run("the gate", func(t *testing.T) {
 		fixture := seedPreparationFixture(t)
 		hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 2)

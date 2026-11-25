@@ -263,6 +263,7 @@ func settleSweepLeg(
 }
 
 func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	contract := erc20SweepTokenContract(t, fixture)
 	revision := publishSweepERC20AllowlistRevision(t, fixture, contract)
@@ -357,6 +358,7 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 
 // One hold covers both legs: the leg whose charge takes the pair past it names the excess, and only that leg.
 func TestATwoLegSweepNamesTheExcessOnTheLegThatTookItsHoldPast(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	contract := erc20SweepTokenContract(t, fixture)
 	revision := publishSweepERC20AllowlistRevision(t, fixture, contract)

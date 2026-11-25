@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
-	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -21,12 +20,6 @@ func (n *moneyNetwork) overTheFeeLimit(t *testing.T, payout uuid.UUID) {
 
 // A payout waiting on its fee limit counts queued and mid-claim; one whose claim signed, sent or not, does not.
 func TestTheFeeLimitGaugeCountsPayoutsWaitingOnTheirFee(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	db, n := evmMoneyNetwork(t)
 	series := fmt.Sprintf(`fiatless_withdrawals_over_the_fee_limit{network_id="%s"}`, n.blockchainID)
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
@@ -69,12 +62,6 @@ func TestTheFeeLimitGaugeCountsPayoutsWaitingOnTheirFee(t *testing.T) {
 
 // Every scrape runs it: finished payouts only grow, so the planner's own choice must leave them unread.
 func TestTheFeeLimitGaugeReadsOnlyLivePayouts(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	const finished, readBudget = 2000, 100
 	db, n := evmMoneyNetwork(t)
 	n.history(t, finished)

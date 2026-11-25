@@ -94,6 +94,7 @@ func linkPayout(t *testing.T, fixture preparationFixture) {
 // A reorg took the payout's block and another transaction took its nonce: the door that fails the payout on that
 // proof ends its reorg case too, and the payout queued behind it is paid. Linked, the payout is confirming.
 func TestTheConsumedNonceDoorEndsTheReorgCaseOfThePayoutItFails(t *testing.T) {
+	t.Parallel()
 	for _, linked := range []bool{false, true} {
 		t.Run(map[bool]string{false: "broadcast", true: "linked"}[linked], func(t *testing.T) {
 			fixture, prepared, signed := evictedPayoutFixture(t)
@@ -133,6 +134,7 @@ func TestTheConsumedNonceDoorEndsTheReorgCaseOfThePayoutItFails(t *testing.T) {
 
 // Linked and still on chain, a payout is not waiting on its nonce, whatever the node says about it.
 func TestTheConsumedNonceDoorLeavesALinkedPayoutNoReorgTook(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, _ := evictedPayoutFixture(t)
 	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, prepared.TxHash, "detected")
 	linkPayout(t, fixture)
@@ -145,6 +147,7 @@ func TestTheConsumedNonceDoorLeavesALinkedPayoutNoReorgTook(t *testing.T) {
 
 // While its nonce is free the exact bytes can still land, so the operator's door leaves an EVM case to its lane.
 func TestTheReorgCaseDoorLeavesAnEVMCaseWhoseNonceIsFree(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, _ := evictedPayoutFixture(t)
 	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, prepared.TxHash, "detected")
 	reorgOutDetectedPayout(t, fixture.db, fixture.blockchainID, prepared.TxHash)

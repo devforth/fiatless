@@ -32,6 +32,7 @@ func (f staticNetworkFixture) BlockchainIDs() []uuid.UUID         { return f.ids
 func (f staticNetworkFixture) Init(Deps) (bool, error)            { return true, nil }
 
 func TestEnabledBlockchainIDsUsesInitializedRuntimeSet(t *testing.T) {
+	t.Parallel()
 	staticOnly := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	runtimeA := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	runtimeB := uuid.MustParse("30000000-0000-0000-0000-000000000003")

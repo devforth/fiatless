@@ -11,6 +11,7 @@ import (
 // Count is the only mode: a snapshot under any other confirms nothing whatever its counts say, and a count confirms
 // at exactly its required depth, the inclusion block being the first.
 func TestOnlyACountSnapshotConfirms(t *testing.T) {
+	t.Parallel()
 	inclusion, required := int64(100), int64(6)
 	now := time.Now().UTC()
 	snapshot := func(mode models.ConfirmationPolicyMode) *models.ChainTransaction {

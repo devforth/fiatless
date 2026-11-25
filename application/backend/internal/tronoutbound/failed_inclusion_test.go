@@ -10,6 +10,7 @@ import (
 )
 
 func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
+	t.Parallel()
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
 
@@ -99,6 +100,7 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 }
 
 func TestASuccessfulTronTransactionStillSettlesUnchanged(t *testing.T) {
+	t.Parallel()
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
 

@@ -33,7 +33,6 @@ func TestTheDismissalCoverDownDropsWhatItsUpCreated(t *testing.T) {
 
 // The upgrade covers each earlier dismissal's listed arrivals as it counted them; money a reorg took covers nothing.
 func TestUpgradingCoversWhatEachEarlierDismissalSaw(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TDismissalCoverTreasury0000000001", "TDismissalCoverDeposit00000000001")
 	const stranger = "TDismissalCoverStranger0000000001"
 	// Ahead of every row's created_at, which is immutable: the order is what counts.

@@ -33,6 +33,7 @@ type outboundSettlementScenario struct {
 }
 
 func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	fixture := seedOutboundAssetFixture(t, db)
@@ -99,6 +100,7 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 }
 
 func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name               string
 		principalAsset     func(outboundAssetFixture) uuid.UUID
@@ -196,6 +198,7 @@ func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *test
 }
 
 func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -255,6 +258,7 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 }
 
 func TestEVMFeeSettlementRejectsWrongAssetAccountAndNetwork(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(

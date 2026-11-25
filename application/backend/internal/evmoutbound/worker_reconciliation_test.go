@@ -18,6 +18,7 @@ import (
 )
 
 func TestWorkerReconcileNextResolvesExactObservedTransactionWithoutSend(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	observed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	node := &fakeOutboundNode{
@@ -43,6 +44,7 @@ func TestWorkerReconcileNextResolvesExactObservedTransactionWithoutSend(t *testi
 }
 
 func TestWorkerReconcileNextRebroadcastsOnlyExactPersistedBytes(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	node := &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000)}
 
@@ -64,6 +66,7 @@ func TestWorkerReconcileNextRebroadcastsOnlyExactPersistedBytes(t *testing.T) {
 }
 
 func TestWorkerReconcileNextDoesNotRebroadcastAfterCheckpointFence(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	node := &checkpointFencingNode{
 		fakeOutboundNode: &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000)},
@@ -97,6 +100,7 @@ func TestWorkerReconcileNextDoesNotRebroadcastAfterCheckpointFence(t *testing.T)
 }
 
 func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		node     func(*testing.T, reconciliationFixture) *fakeOutboundNode
@@ -168,6 +172,7 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 }
 
 func TestWorkerReconcileNextPersistsAmbiguousExactRebroadcast(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	node := &fakeOutboundNode{
 		nonce: 7, gasPrice: big.NewInt(1_000_000_000), sendErr: errors.New("send outcome unknown"),
@@ -200,6 +205,7 @@ func TestWorkerReconcileNextPersistsAmbiguousExactRebroadcast(t *testing.T) {
 }
 
 func TestWorkerReconcileNextDoesNotClaimUnwiredNetwork(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	node := &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000)}
 	worker, err := newWorker(
@@ -236,6 +242,7 @@ func TestWorkerReconcileNextDoesNotClaimUnwiredNetwork(t *testing.T) {
 }
 
 func TestNewWorkerWithConfigRejectsOwnerThatCannotReconcile(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	_, err := NewWorkerWithConfig(
 		fixture.store,

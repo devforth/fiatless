@@ -13,6 +13,7 @@ import (
 )
 
 func TestVerifySweepBroadcastEvidenceAssetsAndFees(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input func(*testing.T, SourceSignerIdentity) PersistedTransferInput
@@ -62,6 +63,7 @@ func TestVerifySweepBroadcastEvidenceAssetsAndFees(t *testing.T) {
 }
 
 func TestVerifySweepBroadcastEvidenceRejectsTamperingAndOversize(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*sweepBroadcastState)
@@ -154,6 +156,7 @@ func TestVerifySweepBroadcastEvidenceRejectsTamperingAndOversize(t *testing.T) {
 }
 
 func TestSweepBroadcastValidationUsesExactSQLContract(t *testing.T) {
+	t.Parallel()
 	if sweepBroadcastAcceptedContext !=
 		`{"exact_persisted_bytes":true,"network_send_attempted":true,"phase":"accepted"}` ||
 		sweepBroadcastRejectedContext !=
@@ -222,6 +225,7 @@ func TestSweepBroadcastValidationUsesExactSQLContract(t *testing.T) {
 }
 
 func TestVerifySweepBroadcastTerminalReplay(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	tests := []struct {
 		status string
@@ -294,6 +298,7 @@ func TestVerifySweepBroadcastTerminalReplay(t *testing.T) {
 }
 
 func TestExpiredInitialReadinessUsesSuppliedDatabaseTime(t *testing.T) {
+	t.Parallel()
 	state, _ := broadcastEvidenceFixture(
 		t,
 		func(_ *testing.T, identity SourceSignerIdentity) PersistedTransferInput {

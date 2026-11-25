@@ -20,6 +20,7 @@ import (
 )
 
 func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -125,6 +126,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 }
 
 func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -195,6 +197,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 }
 
 func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	ownerStore := newExternalStore(t, db, fixture.NetworkID)

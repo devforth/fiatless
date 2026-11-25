@@ -383,6 +383,7 @@ func TestATopUpWithoutAReorgDepthWaitsNamedForAPayout(t *testing.T) {
 // the claim's reads and its signing and a sunk answer there reaches the pending count: the claim still waits and keeps
 // its own answer at its reference.
 func TestATopUpAdoptsNoProofAboveItsReference(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	f.outsideNonceAboveTheCursor(t)
 	reference := int64(drainChainLength + 1 - drainRequired)
@@ -417,6 +418,7 @@ func TestATopUpAdoptsNoProofAboveItsReference(t *testing.T) {
 // the node contradicts itself or says nothing, and with none it has shown nothing spent. The top-up adopts nothing,
 // keeps no answer of its own, and waits named.
 func TestATopUpAdoptsNothingWhileItsReferenceDoesNotReadThePendingCount(t *testing.T) {
+	t.Parallel()
 	fewer := uint64(2)
 	for name, tc := range map[string]struct {
 		node *drainHookedNonceReads

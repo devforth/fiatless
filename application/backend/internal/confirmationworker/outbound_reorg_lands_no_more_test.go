@@ -34,6 +34,7 @@ const landsNoMoreState = `
 // holds, it fails a confirmed payout (failed_by_operator, withdrawal.failed), leaves a failed one failed, keeps the
 // reversal of its settlement, so the project has its amount and fee back, and thaws the network.
 func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		succeeded bool

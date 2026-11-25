@@ -15,6 +15,7 @@ import (
 
 // Each signing's window is past only on a healthy scanner's word, as the payout's proof of absence reads it.
 func TestAnotherSequenceWaitsForAHealthyScannerPastTheOldWindow(t *testing.T) {
+	t.Parallel()
 	for _, state := range testutil.UnhealthyCheckpoints {
 		t.Run(state.Name, func(t *testing.T) {
 			f := newFixture(t)
@@ -40,6 +41,7 @@ func TestAnotherSequenceWaitsForAHealthyScannerPastTheOldWindow(t *testing.T) {
 
 // The ledger right after the window is not yet past it: the scanner may still rewind that one.
 func TestAnotherSequenceWaitsOneLedgerPastTheOldWindow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(
@@ -59,6 +61,7 @@ func TestAnotherSequenceWaitsOneLedgerPastTheOldWindow(t *testing.T) {
 
 // A landed signing consumed its sequence and paid; past its window, another sequence would pay twice.
 func TestALandedSigningRefusesAnotherSequencePastItsWindow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -125,6 +128,7 @@ func (n *scriptedNode) Submit(_ context.Context, blob string) (SendOutcome, stri
 
 // A payout re-signed below its dead sequence (tef, then tefMAX_LEDGER from a node ahead) re-signs at its live one.
 func TestAPayoutLiveBelowADeadSigningResignsItsLiveSequence(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	a := f.withdrawalID
 	b := f.seedWithdrawal(t)

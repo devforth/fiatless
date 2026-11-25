@@ -15,6 +15,7 @@ import (
 
 // No node relays an output below its script's dust limit, so such a payout is refused before anything is stored.
 func TestABitcoinPayoutBelowItsDestinationsDustLimitIsRefusedAtCreation(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)

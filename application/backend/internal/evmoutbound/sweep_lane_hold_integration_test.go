@@ -274,6 +274,7 @@ func waitForDatabaseLockWait(t *testing.T, db *gorm.DB, queryFragment string) {
 }
 
 func TestStoreClaimsRefuseActiveSweepSignerLane(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		claim func(storeFixture) (*Execution, error)
@@ -329,6 +330,7 @@ func TestStoreClaimsRefuseActiveSweepSignerLane(t *testing.T) {
 }
 
 func TestStoreClaimRechecksSweepLaneAfterSharedAdvisoryLock(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
@@ -389,6 +391,7 @@ func TestStoreClaimRechecksSweepLaneAfterSharedAdvisoryLock(t *testing.T) {
 }
 
 func TestPrepareSignedAttemptRejectsForeignSweepLaneWithoutSigning(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "10")
@@ -435,6 +438,7 @@ func TestPrepareSignedAttemptRejectsForeignSweepLaneWithoutSigning(t *testing.T)
 }
 
 func TestPrepareSignedAttemptOwnLaneKeepsCheckpointLockAheadOfAccounts(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "10")
@@ -522,6 +526,7 @@ func TestPrepareSignedAttemptOwnLaneKeepsCheckpointLockAheadOfAccounts(t *testin
 }
 
 func TestCanonicalSendAuthorizationDeniesCombinedSweepAndWithdrawalHolds(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	var nativeAccount struct {
 		ID uuid.UUID `gorm:"column:id"`

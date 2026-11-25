@@ -68,6 +68,7 @@ func seedEtherOnlyCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 }
 
 func TestATokenTheCustomerDidNotAskForIsNoPayment(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	customerC, _ := seedEtherOnlyCustomer(t, f)
 	transaction := f.call(t, "0x"+strings.Repeat("c9", 32), f.stranger, []chainevm.LogObservation{
@@ -118,6 +119,7 @@ func TestATokenTheCustomerDidNotAskForIsNoPayment(t *testing.T) {
 
 // One call pays C both: every read names the ether alone, and Home counts only the ether arriving.
 func TestAPaymentNamesOnlyTheAssetsTheCustomerAskedFor(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomers(t)
 	customerC, depositC := seedEtherOnlyCustomer(t, f)
 	transaction := f.call(t, "0x"+strings.Repeat("c8", 32), f.stranger, []chainevm.LogObservation{

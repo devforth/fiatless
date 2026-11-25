@@ -92,7 +92,6 @@ func TestEveryRollbackTakesTheSessionLockFirst(t *testing.T) {
 
 // `migrate down 1` runs only the head's down, so the head must carry the evidence fence itself.
 func TestTheHeadRollbackRefusesToDestroyEvidenceOnItsOwn(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	dir := testutil.MigrationsDir(t)
 	head := highestOnDiskMigrationVersion(t, dir)
 	db := testutil.NewPostgresDB(t)

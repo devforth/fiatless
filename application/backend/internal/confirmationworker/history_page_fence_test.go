@@ -217,6 +217,7 @@ func fencedAmountList(record *repositories.ExternalTransactionRecord) []map[stri
 // W1-C1: a token re-walk page at a block the scanner no longer keeps used to leave its credit observed at those
 // coordinates, shown by getTransaction and never posted or announced. Now the page waits for the canonical block.
 func TestAStaleTokenPageIsRefusedAndTheCreditPostsFromTheCanonicalBlock(t *testing.T) {
+	t.Parallel()
 	const before, between, after = "before the rewind", "after the rewind", "after the new block"
 	for _, tc := range []struct {
 		name, pageHash, pageAt string
@@ -287,6 +288,7 @@ func TestAStaleTokenPageIsRefusedAndTheCreditPostsFromTheCanonicalBlock(t *testi
 // W1-C2: a token-only transfer the scanner never stored, which a lagging provider reports in the block the scanner
 // orphaned, used to be confirmed by position, credited and announced there. Now only the canonical block is taken.
 func TestAHistoryCreatedTransactionInAnOrphanedBlockIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomersOn(t, "97")
 	f.liveBlock(t, fencedOld, "orphaned")
 	newID := f.liveBlock(t, fencedNew, "canonical")
@@ -317,6 +319,7 @@ func TestAHistoryCreatedTransactionInAnOrphanedBlockIsRefused(t *testing.T) {
 // W4-TREASURY: a treasury re-walk page that read an outside inflow from a block the scanner does not hold used to
 // create it there, and the open funding gate posted it: 12 TRX no canonical block carries. Now the page is refused.
 func TestATreasuryPageFromABlockTheScannerDoesNotHoldPostsNothing(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
@@ -372,6 +375,7 @@ func TestATreasuryPageFromABlockTheScannerDoesNotHoldPostsNothing(t *testing.T) 
 // index 1) and again from the canonical block (index 0) used to be credited under both keys once the scanner
 // re-included it: twice in the ledger, customer_payments and getTransaction. Now the fork read is refused.
 func TestATransferReadAtTwoBlocksIsCreditedOnce(t *testing.T) {
+	t.Parallel()
 	const forkB = "0x" + "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
 	f := seedEVMCustomersOn(t, "97")
 	// The scanner committed block 100 before the address was tracked, so it stored no transfer row.

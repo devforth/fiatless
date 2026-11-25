@@ -38,6 +38,7 @@ func (f *fixture) scannedAfterTheMargin(t *testing.T, ledgers int) {
 // expires by ledger: the old database's send, valid 20 ledgers past the one it read, could still land after a network
 // that paused came back with only a few ledgers. Now both wait for 21 ledgers closed after the margin.
 func TestTheAcceptAndFailPayoutWaitForTheLedgersAnXRPLSendLivesNotItsMinutes(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	point := f.now(t)

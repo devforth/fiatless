@@ -24,6 +24,7 @@ const (
 )
 
 func TestBuildSignedTransactionNetworksAssetsAndFees(t *testing.T) {
+	t.Parallel()
 	signer := testWallet(t, strings.Repeat("1", 64))
 	amount, ok := new(big.Int).SetString("123456789012345678901234", 10)
 	if !ok {
@@ -143,6 +144,7 @@ func TestBuildSignedTransactionNetworksAssetsAndFees(t *testing.T) {
 }
 
 func TestBuildSignedTransactionRejectsInvalidRequests(t *testing.T) {
+	t.Parallel()
 	signer := testWallet(t, strings.Repeat("1", 64))
 	tooLarge := new(big.Int).Lsh(big.NewInt(1), 256)
 
@@ -221,6 +223,7 @@ func TestBuildSignedTransactionRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestBuildSignedTransactionRejectsSignerAndWireTampering(t *testing.T) {
+	t.Parallel()
 	first := testWallet(t, strings.Repeat("1", 64))
 	second := testWallet(t, strings.Repeat("2", 64))
 	request := validLegacyRequest()
@@ -300,6 +303,7 @@ func TestBuildSignedTransactionRejectsSignerAndWireTampering(t *testing.T) {
 }
 
 func TestBuildSignedTransactionConcurrentDeterminism(t *testing.T) {
+	t.Parallel()
 	signer := testWallet(t, strings.Repeat("1", 64))
 	request := validLegacyRequest()
 	want, err := BuildSignedTransaction(signer, request)

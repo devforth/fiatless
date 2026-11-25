@@ -18,6 +18,7 @@ import (
 // A batch paying an outside payee, a customer address and change, through the real decoder. Bitcoin names no sender,
 // so only who funds the batch decides whether the customer is paid.
 func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
+	t.Parallel()
 	const (
 		treasury = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
 		customer = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0g"

@@ -126,6 +126,7 @@ func testSweepPlanningViews(
 
 // Each view is corrupted on its own: swapping all four at once passes a check that looks at only one.
 func TestSweepWorkerRefusesPlanningViewsForAnotherNetwork(t *testing.T) {
+	t.Parallel()
 	blockchainID := uuid.New()
 	const provider = "worker-test"
 	// Same blockchain, different chain id: a foreign blockchain id would trip the identity check alone.
@@ -177,6 +178,7 @@ func TestSweepWorkerRefusesPlanningViewsForAnotherNetwork(t *testing.T) {
 
 // A misspelled column is not a compile error: run both selectors against the empty live schema.
 func TestSweepLaneSelectorsParseAgainstTheLiveSchema(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	networks := []uuid.UUID{uuid.New()}
 
@@ -212,6 +214,7 @@ func TestSweepLaneSelectorsParseAgainstTheLiveSchema(t *testing.T) {
 
 // NewSweepWorker refuses bad duration bounds with one opaque error, so the shipped defaults must construct.
 func TestSweepTaskConfigProjectsWorkerBoundsThatConstruct(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	policies, err := NewPolicySet(nil)
 	if err != nil {

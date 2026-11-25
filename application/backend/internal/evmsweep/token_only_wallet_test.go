@@ -118,6 +118,7 @@ func (f *tronTRC20SweepFixture) signedIntents(t *testing.T, kind string) int64 {
 
 // A deposit wallet opened for the token alone: its top-up's TRX names no wallet, and the ledger owns it by the link.
 func TestATokenOnlyWalletSignsItsTokenLegOnItsTopUp(t *testing.T) {
+	t.Parallel()
 	for _, requestsTRX := range []bool{false, true} {
 		name := "token only"
 		if requestsTRX {
@@ -162,6 +163,7 @@ func TestATokenOnlyWalletSignsItsTokenLegOnItsTopUp(t *testing.T) {
 
 // A top-up the first plan never spent still sits at the address: the next plan pays the token leg from it.
 func TestATokenOnlyWalletIsNotToppedUpTwice(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	first := f.itemID(t)
@@ -212,6 +214,7 @@ func TestATokenOnlyWalletIsNotToppedUpTwice(t *testing.T) {
 
 // A fee past the top-up leaves the address owing: the next sweep tops up in full, and that alone pays its token leg.
 func TestAFeePastTheTopUpDoesNotStopTheNextSweep(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	gasHash := f.broadcastNext(t, "gas_top_up")

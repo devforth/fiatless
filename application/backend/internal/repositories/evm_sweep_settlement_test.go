@@ -126,6 +126,7 @@ func sweepScalar(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 }
 
 func TestEVMSweepSettlementLinksBeforeConfirmation(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	transactionID := seedSweepCanonicalTransaction(
 		t, fixture, prepared.TxHash, "detected",
@@ -179,6 +180,7 @@ func TestEVMSweepSettlementLinksBeforeConfirmation(t *testing.T) {
 }
 
 func TestEVMSweepSettlementWaitsForCanonicalFeePosting(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	transactionID := seedSweepCanonicalTransaction(
 		t, fixture, prepared.TxHash, "detected",
@@ -212,6 +214,7 @@ func TestEVMSweepSettlementWaitsForCanonicalFeePosting(t *testing.T) {
 }
 
 func TestEVMSweepSettlementRejectsForeignSender(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	transactionID := seedSweepCanonicalTransaction(
 		t, fixture, prepared.TxHash, "detected",
@@ -237,6 +240,7 @@ func TestEVMSweepSettlementRejectsForeignSender(t *testing.T) {
 }
 
 func TestEVMSweepSettlementIgnoresUnwiredNetworks(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
 
@@ -255,6 +259,7 @@ func TestEVMSweepSettlementIgnoresUnwiredNetworks(t *testing.T) {
 
 // Confirmed before the lane links it: the confirming step links it and posts the credit, once; the lane settles.
 func TestEVMSweepConfirmedBeforeItsLaneLinksItIsCreditedOnceAndSettles(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	const principalAtomic = "500000000000000000"
 	const feeAtomic = "21000000000000"
@@ -339,6 +344,7 @@ func TestEVMSweepConfirmedBeforeItsLaneLinksItIsCreditedOnceAndSettles(t *testin
 
 // Past its hold a leg settles at the chain's fee and names the excess at the deposit wallet; run as the lane's role.
 func TestAnEVMSweepFeePastItsHoldSettlesAndNamesTheOverrun(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweepChargedPastItsHold(t)
 
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -373,6 +379,7 @@ func TestAnEVMSweepFeePastItsHoldSettlesAndNamesTheOverrun(t *testing.T) {
 
 // Past the hold only beside the incident naming exactly this leg's excess; Go classifies the refusal by its message.
 func TestTheSchemaChargesASweepFeePastItsHoldOnlyBesideItsIncident(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweepChargedPastItsHold(t)
 	var charge struct {
 		PostingID     uuid.UUID `gorm:"column:posting_id"`
@@ -457,6 +464,7 @@ func seedBroadcastSweepChargedPastItsHold(t *testing.T) (preparedFixture, evmswe
 }
 
 func TestEVMSweepSettlementLinkRejectsForeignEvidence(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 
 	err := fixture.db.Exec(`
@@ -480,6 +488,7 @@ func TestEVMSweepSettlementLinkRejectsForeignEvidence(t *testing.T) {
 }
 
 func TestEVMSweepTransactionLinksAreImmutable(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
 	if _, err := settleSweepOnce(t, fixture); err != nil {

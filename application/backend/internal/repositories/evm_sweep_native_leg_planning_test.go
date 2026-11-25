@@ -137,6 +137,7 @@ func (node *fakeNativePlanningNode) SuggestGasTipCap(context.Context) (*big.Int,
 }
 
 func TestEVMSweepNativeLegPlanningUsesLowerCeilingAndPersistsEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "2")
 	nodeCeiling := big.NewInt(1_500_000_000_000_000_000)
 	observation := observeNativePlanningBalance(t, fixture, nodeCeiling)
@@ -247,6 +248,7 @@ func TestEVMSweepNativeLegPlanningUsesLowerCeilingAndPersistsEvidence(t *testing
 }
 
 func TestEVMSweepNativeLegPlanningSkipsZeroAndThresholdEqualityWithoutRPC(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		confirmed   string
@@ -297,6 +299,7 @@ func TestEVMSweepNativeLegPlanningSkipsZeroAndThresholdEqualityWithoutRPC(t *tes
 }
 
 func TestEVMSweepNativeLegPlanningPostFeeBelowThreshold(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "0.010000000000042")
 	ceiling := big.NewInt(10_000_000_000_042_000)
 	observation := observeNativePlanningBalance(t, fixture, ceiling)
@@ -321,6 +324,7 @@ func TestEVMSweepNativeLegPlanningPostFeeBelowThreshold(t *testing.T) {
 }
 
 func TestEVMSweepNativeLegPlanningReplays(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(2_000_000_000_000_000_000),
@@ -360,6 +364,7 @@ func TestEVMSweepNativeLegPlanningReplays(t *testing.T) {
 }
 
 func TestEVMSweepNativeLegPlanningProviderErrorLeavesNoEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),

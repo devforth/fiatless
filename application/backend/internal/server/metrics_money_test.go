@@ -24,12 +24,6 @@ func unsweptSeries(n *moneyNetwork) string {
 
 // A control deposit an hour old that nothing handles, so each case's value says whether its own deposit counted.
 func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	policed := func(t *testing.T) (*gorm.DB, *moneyNetwork) {
 		db, n := evmMoneyNetwork(t)
 		n.sweepPolicy(t)
@@ -152,12 +146,6 @@ func unlandedSeries(n *moneyNetwork) string {
 
 // A control payout broadcast an hour ago never lands, so each case's value says whether its own payout counted.
 func TestTheUnlandedGaugeAgesABroadcastPayoutNotOnChain(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	withControl := func(t *testing.T) (*gorm.DB, *moneyNetwork) {
 		db, n := evmMoneyNetwork(t)
 		n.payout(t, "broadcast", 2*time.Hour, time.Hour, n.hash())
@@ -265,12 +253,6 @@ func laneSeries(n *moneyNetwork, lane string) string {
 
 // Per lane: owed work alone ages from the oldest item, a finish restarts the clock, and finishing alone is silent.
 func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	type laneWork struct {
 		lane string
 		// owe seeds work created ago; finish seeds work finished ago, created earlier.
@@ -409,12 +391,6 @@ func lagSeries(name string, n *moneyNetwork, checkpoint moneyCheckpoint) string 
 }
 
 func TestTheScannerLagAndReadinessGauges(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	t.Run("a stream behind the node's head reports blocks and the age of its newest block", func(t *testing.T) {
 		db, n := evmMoneyNetwork(t)
 		behind := n.checkpoint(t, 5, 20*time.Minute, false)
@@ -497,12 +473,6 @@ func TestTheScannerLagAndReadinessGauges(t *testing.T) {
 
 // Each gauge must stay one indexed read as the money tables grow: no plan may read a network's finished history.
 func TestEveryMoneyGaugeReadsTheMoneyTablesByIndex(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	// pageSlack covers an index's depth: a probe reads its root and a leaf before the rows it keeps.
 	const history, readBudget, pageSlack = 2000, 100, 5
 	db, n := evmMoneyNetwork(t)

@@ -12,6 +12,7 @@ import (
 // Round 29: account_info's ledger_index of 4,000,000,000 against a scanner at 1,000 signed a payment valid for
 // centuries. The window now starts at the node's ledger only within MaxLedgerLead of the scanner's, else nothing signs.
 func TestASigningWindowNeverStartsFarPastTheScannersLedger(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		node uint32
@@ -53,6 +54,7 @@ func TestASigningWindowNeverStartsFarPastTheScannersLedger(t *testing.T) {
 
 // No scanner ledger to count from is the same wait, never a failed signing, whatever the node answers.
 func TestASigningWindowWaitsWhileItsNetworkHasNoScannerLedger(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for _, node := range []uint32{5, 1000} {
 		if _, err := WindowStart(f.db, uuid.New(), node); !errors.Is(err, ErrLedgerAheadOfScanner) {
@@ -64,6 +66,7 @@ func TestASigningWindowWaitsWhileItsNetworkHasNoScannerLedger(t *testing.T) {
 // The reviewer's withheld payment: signed at the lead's edge, it is provably absent once the scanner reads past its
 // window, so its sequence is free again instead of held until ledger 4,000,000,020.
 func TestAWithheldPaymentIsProvablyAbsentOnceTheScannerReadsPastItsWindow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -105,6 +108,7 @@ func (n *leadingNode) TrustLine(context.Context, string, string, string) (TrustL
 // Back-pressure: the payout waits queued, unclaimed, and no cycle fails, then goes out once the node and the scanner
 // agree again. Nothing the far node said is recorded: the forward-only readings would have stayed at its ledger.
 func TestAPayoutWaitsUnchargedWhileItsNodeIsFarPastTheScanner(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &leadingNode{reserveNode: reserveNode{balance: 50_000_000}, validated: 4_000_000_000}
 	recorded := func() string {
@@ -154,6 +158,7 @@ func (n *rewindingNode) Simulate(context.Context, map[string]any) (string, error
 
 // A node that agreed with the scanner at the read and not at the signing is the same back-pressure: refunded.
 func TestAScannerThatMovesBackUnderASigningSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &rewindingNode{leadingNode: leadingNode{reserveNode: reserveNode{balance: 50_000_000}, validated: 1000},
 		rewind: func() { f.ingestThrough(t, 900) }}
@@ -169,6 +174,7 @@ func TestAScannerThatMovesBackUnderASigningSpendsNoAttempt(t *testing.T) {
 
 // A trust line read far past the scanner is refused before the forward-only row could hold it there.
 func TestATrustLineReadFarPastTheScannerIsNotRecorded(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	node := &leadingNode{validated: 4_000_000_000}
 	if _, err := observeLine(context.Background(), f.store, node, f.blockchainID, f.issuedAssetID,

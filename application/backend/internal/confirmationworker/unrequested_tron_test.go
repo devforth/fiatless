@@ -223,6 +223,7 @@ func (f tronUnrequested) resolve(t *testing.T, customer, outcome string) (ops.Re
 // T1 is paid TRX and T2 the token, each what it did not ask for: each opens an incident, and accepting T1's credits
 // it, matched exactly.
 func TestATronAddressPaidAnAssetItDidNotRequestOpensAnIncident(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	paidT1 := f.confirm(t, 100, f.stranger, trxTransfer(f.addresses["t1"], "2000000"))
 	f.confirm(t, 101, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t2"], 7_500_000))
@@ -249,6 +250,7 @@ func TestATronAddressPaidAnAssetItDidNotRequestOpensAnIncident(t *testing.T) {
 
 // The listing window on Tron: a TRC-20 payment to T2 is raised once the token is active.
 func TestATronTokenPaidDuringItsListingWindowIsRaisedOnceEnabled(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	fixture := unrequestedFixture{evmCustomers: evmCustomers{db: f.db, blockchainID: f.blockchainID}}
 	fixture.admit(t, f.token)
@@ -267,6 +269,7 @@ func TestATronTokenPaidDuringItsListingWindowIsRaisedOnceEnabled(t *testing.T) {
 // The tron-topup attack: accepting a stranger's 2 TRX at a USDT-only address credits 2, and none of our own TRX
 // moves there joins the customer's transactions, deposits or balance.
 func TestAcceptingAnUnrequestedNativeArrivalLeavesOurOwnTransfersOut(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1, treasuryTopic := f.addresses["t1"], f.topics["treasury"]
 	paidUSDT := f.confirm(t, 100, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t1"], 10_000_000))
@@ -364,6 +367,7 @@ func TestAcceptingAnUnrequestedNativeArrivalLeavesOurOwnTransfersOut(t *testing.
 
 // The dismiss-reorg attack on Tron: once a reorg takes the dismissed 10 USDT at T2, a new 3 opens an incident for 3.
 func TestATronDismissalStopsCountingOnceAReorgTakesWhatItCovered(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	fixture := unrequestedFixture{evmCustomers: evmCustomers{db: f.db, blockchainID: f.blockchainID}}
 	dismissed := f.confirm(t, 100, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t2"], 10_000_000))

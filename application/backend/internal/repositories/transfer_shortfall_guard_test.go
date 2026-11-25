@@ -17,6 +17,7 @@ import (
 // A fee-on-transfer token: the treasury paid the whole principal and the destination got less. The ledger posts what
 // the treasury paid, and only beside the treasury incident naming exactly what the destination lacks.
 func TestAShortPrincipalIsPostedOnlyBesideItsIncident(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(

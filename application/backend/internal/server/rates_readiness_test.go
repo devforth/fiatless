@@ -12,11 +12,6 @@ import (
 )
 
 func TestRateProviderOutageDoesNotDisableCustodyReadiness(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
 	runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))
 	router, scheduler := readinessFixture(t, runtimeDB)
 	cycle := 100 * time.Millisecond

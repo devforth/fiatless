@@ -48,6 +48,7 @@ func newHistoryStore(t *testing.T, fixture canonicalIngestFixture, writer *testH
 }
 
 func TestHistorySQLStoreExactClaimAtomicPageAndFairYield(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	wantedID := fixture.insertHistoryJob(t, "evm_txlist", true)
 	unsupportedID := fixture.insertHistoryJob(t, "unsupported_stream", true)
@@ -134,6 +135,7 @@ func TestHistorySQLStoreExactClaimAtomicPageAndFairYield(t *testing.T) {
 }
 
 func TestHistorySQLStoreRollsBackPayloadWhenCursorCannotCommit(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	fixture.insertHistoryJob(t, "evm_txlist", true)
 	if err := fixture.db.Exec(`CREATE TABLE history_page_rollback_records (job_id UUID PRIMARY KEY)`).Error; err != nil {
@@ -175,6 +177,7 @@ func TestHistorySQLStoreRollsBackPayloadWhenCursorCannotCommit(t *testing.T) {
 }
 
 func TestHistorySQLStoreAggregatesCompletionAcrossStreams(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	firstID := fixture.insertHistoryJob(t, "evm_txlist", true)
 	secondID := fixture.insertHistoryJob(t, "evm_txlistinternal", true)
@@ -230,6 +233,7 @@ func TestHistorySQLStoreAggregatesCompletionAcrossStreams(t *testing.T) {
 }
 
 func TestHistorySQLStoreFencesLeaseAndRedactsTerminalFailure(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	fixture.insertHistoryJob(t, "evm_txlist", true)
 	store := newHistoryStore(t, fixture, &testHistoryPageWriter{})

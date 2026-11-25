@@ -16,6 +16,7 @@ import (
 // A restored database may plan a sweep on balances its old self already moved: no leg is claimed while a recovery
 // is open, and a lapsed lease is not re-taken past the gate either.
 func TestASweepLegIsNotClaimedWhileARecoveryIsOpen(t *testing.T) {
+	t.Parallel()
 	f := newXRPLSweepFixture(t)
 	ctx := context.Background()
 	f.enrol(t)

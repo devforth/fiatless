@@ -18,6 +18,7 @@ import (
 // A sweep's final send reads its fee account's posted total by key, not every posting once per broadcast: 2,000 more
 // postings on the account are not read, whatever the evidence says.
 func TestSweepBroadcastSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	testutil.MustExec(t, f.db, `
 		WITH audit AS (
@@ -135,6 +136,7 @@ func sweepsWaitingForNativeFunds(t *testing.T, db *gorm.DB, blockchainID uuid.UU
 // A project short of TRX for one two-leg hold fails every wallet alike: each waits uncharged, planned once, and the
 // next reserve tick after the treasury is funded takes them with nobody pressing Retry.
 func TestANativeShortageHoldsEverySweepUnchargedUntilTheProjectIsFunded(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.worker.nodeTimeout = 3 * time.Second
 	wallets := []uuid.UUID{f.depositID, tokenOnlyWallet(t, f, 7), tokenOnlyWallet(t, f, 8)}

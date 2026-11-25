@@ -31,6 +31,7 @@ func coinReads(t *testing.T, tx *gorm.DB) int64 {
 // as many as each takes: by network or by address alone, each read every coin and sorted them (25.9 s for 500 held
 // payouts past 1,000,000).
 func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("seeds 20,000 coins")
 	}

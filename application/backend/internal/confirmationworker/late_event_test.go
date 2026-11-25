@@ -9,6 +9,7 @@ import (
 )
 
 func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-event-test")
 	if err != nil {
@@ -98,6 +99,7 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 
 // The treasury's late event posts only once its walk is complete: before that, its branch is closed.
 func TestAProvisionalEventOnAMainWalletTransactionIsPromoted(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-event-test")
 	if err != nil {

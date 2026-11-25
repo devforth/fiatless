@@ -242,6 +242,7 @@ func (f tronOutboundFixture) scalar(t *testing.T, query string, args ...any) int
 }
 
 func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 
@@ -287,6 +288,7 @@ func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
 
 // Tron has no nonce: nothing on chain stops two signed transactions from both landing.
 func TestTronRefusesASecondLiveSigning(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 	if _, err := fixture.store.PrepareSignedTransaction(
@@ -339,6 +341,7 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 }
 
 func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 	prepared, err := fixture.store.PrepareSignedTransaction(
@@ -412,6 +415,7 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 
 // Expiry alone proves nothing: a transaction can land right up to its expiration.
 func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 	prepared, err := fixture.store.PrepareSignedTransaction(
@@ -443,6 +447,7 @@ func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 }
 
 func TestTronAcceptedSendLeavesSigning(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 	prepared, err := fixture.store.PrepareSignedTransaction(
@@ -476,6 +481,7 @@ func TestTronAcceptedSendLeavesSigning(t *testing.T) {
 }
 
 func TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	// Runtime identities are immutable, so ask for a network that never had one.
 	unscanned := uuid.New()
@@ -556,6 +562,7 @@ func tronConfirmationPolicyID(t *testing.T, fixture tronOutboundFixture) uuid.UU
 
 // Recovery runs on a timer without the lease, so its filter alone keeps it off a send in flight.
 func TestTronRecoveryWaitsForTheProof(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 	prepared, err := fixture.store.PrepareSignedTransaction(
@@ -617,6 +624,7 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 }
 
 func TestTronRecoveryIgnoresOtherNetworks(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 	prepared, err := fixture.store.PrepareSignedTransaction(
@@ -709,6 +717,7 @@ func (f tronOutboundFixture) observeTronInclusion(
 }
 
 func TestTronWithdrawalSettles(t *testing.T) {
+	t.Parallel()
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
 	prepared, err := fixture.store.PrepareSignedTransaction(

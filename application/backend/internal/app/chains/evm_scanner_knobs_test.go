@@ -30,12 +30,14 @@ import (
 const knobDynamicChainID int64 = 42161
 
 func TestEachEVMNetworkCarriesItsOwnScannerPrefetchDepth(t *testing.T) {
+	t.Parallel()
 	_, depths := prefetchKnobNetworks(t, "4", "24")
 	requirePrefetchDepths(t, depths, map[int64]int{evmSepoliaChainID: 4, 97: 24, knobDynamicChainID: 16})
 }
 
 // As an int field it failed the configuration read, which leaves out every EVM network.
 func TestAPrefetchDepthThatIsNotANumberLeavesOutOnlyItsNetwork(t *testing.T) {
+	t.Parallel()
 	chain, depths := prefetchKnobNetworks(t, "eight", "24")
 	requirePrefetchDepths(t, depths, map[int64]int{97: 24, knobDynamicChainID: 16})
 	failures := chain.NetworkFailures()
@@ -106,6 +108,7 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 }
 
 func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
+	t.Parallel()
 	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
 	if err != nil {
 		t.Fatal(err)

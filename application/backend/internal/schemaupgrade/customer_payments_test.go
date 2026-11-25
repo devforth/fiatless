@@ -95,7 +95,6 @@ func readPayments(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) []paymentRo
 }
 
 func TestCustomerPaymentsListAnExternalCreditToADepositWallet(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc",
 		"TCustomerPaymentsTreasuryAddress01", "TCustomerPaymentsDepositAddress001")
 	payer := "TCustomerPaymentsExternalPayer0001"
@@ -121,7 +120,6 @@ func TestCustomerPaymentsListAnExternalCreditToADepositWallet(t *testing.T) {
 
 // Each excluded movement carries its own amount, so a leak names itself.
 func TestCustomerPaymentsLeaveOutTheGatewaysOwnMoney(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	treasury := "TCustomerPaymentsTreasuryAddress02"
 	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, "TCustomerPaymentsDepositAddress002")
 	payer := "TCustomerPaymentsExternalPayer0002"
@@ -164,7 +162,6 @@ func TestCustomerPaymentsLeaveOutTheGatewaysOwnMoney(t *testing.T) {
 
 // EVM stores senders lowercase and wallets in EIP-55.
 func TestCustomerPaymentsExcludeATreasurySenderInAnyCaseOnEIP155(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	treasury := "0xAbC0000000000000000000000000000000000123"
 	deposit := "0xDeF0000000000000000000000000000000000456"
 	f := seedPaymentFixture(t, "eip155", "11155111", treasury, deposit)
@@ -259,7 +256,6 @@ func TestEachDownRestoresTheViewBeforeItVerbatim(t *testing.T) {
 }
 
 func TestTheConsoleReadsCustomerPaymentsAndNotTheMoneyTables(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc",
 		"TCustomerPaymentsTreasuryAddress03", "TCustomerPaymentsDepositAddress003")
 	f.transfer(t, f.depositAddress, "77", "TCustomerPaymentsExternalPayer0003")

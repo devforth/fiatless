@@ -12,6 +12,7 @@ import (
 // BTCSWEEP-AF1: a lapsed worker's re-send committed after another replica closed the stranded sends and before its
 // claim. The claim's re-drive closes it unknown under the run's lock instead of failing on the open-attempt index.
 func TestALateSendOfALapsedWorkerIsClosedByTheNextClaim(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	_, runID := f.heldConsolidation(t,
 		&scriptedNode{outcome: SendAmbiguous, err: errors.New("read tcp: connection reset by peer")}, &stubFees{rate: 10})

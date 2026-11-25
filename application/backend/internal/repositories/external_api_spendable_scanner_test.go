@@ -27,6 +27,7 @@ type scannerGateNetwork struct {
 // Every family's balance reads its scanner as the payout reservation guard does: while it is healthy and each way it
 // stops, the API, the treasury page and the guard give one answer, and no other network's answer moves.
 func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	xrpl := seedXRPLFloorNetwork(t, db)
 	observeTreasuryReserve(t, db, xrpl.BlockchainID, 0)
@@ -226,6 +227,7 @@ func requirePayoutReads(t *testing.T, payout spendGateFixture, admits bool) {
 // A payout made now carries the network's newest revision, which the guard refuses until the scanner adopts it: the
 // balance and the treasury page read that revision too, not the one an older payout was made under.
 func TestABalanceIsNotSpendableUntilItsScannerAdoptsTheNetworksRevision(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	payout := seedPayableTreasury(t, db)
 	requireReads := func(t *testing.T, admits bool) {
@@ -263,6 +265,7 @@ func TestABalanceIsNotSpendableUntilItsScannerAdoptsTheNetworksRevision(t *testi
 // A restore's recovery holds every payout claim until the operator accepts it: the balance, the treasury page and the
 // payout's waiting reason read the hold's own answer.
 func TestABalanceIsNotSpendableWhileARestoresRecoveryIsOpen(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	payout := seedPayableTreasury(t, db)
 	payout.queue(t)
@@ -301,6 +304,7 @@ func TestABalanceIsNotSpendableWhileARestoresRecoveryIsOpen(t *testing.T) {
 // A reorg that freezes the network's native account holds every payout there, a token's included, since its fee is
 // paid in the native asset: the token's balance reads what the payout claim's own freeze reads.
 func TestATokenIsNotSpendableWhileItsNetworksFeeAccountIsFrozen(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	fixture.credit(t, db, fixture.NativeAssetID, "10")

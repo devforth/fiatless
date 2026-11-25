@@ -13,7 +13,6 @@ const reinclusionFeeSlug = "_a_reincluded_sweep_leg_records_its_fee"
 
 // A re-inclusion's fee is written only as its case resolves on the chain's word, as a whole, finite, unsigned amount.
 func TestAReincludedSweepFeeIsRecordedOnlyByTheReinclusionThatEndsItsCase(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	const constraint = "ck_evm_sweep_canonical_reorg_cases_reinclusion_fee"
 	var definition string

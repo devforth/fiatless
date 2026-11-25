@@ -24,7 +24,6 @@ func TestRefusalArmCoverage(t *testing.T) {
 			"under FIATLESS_REFUSAL_LOG; scripts/ci/refusal-arms.sh does both")
 	}
 
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	inventory, constraints, schemaFunctions := schemaRefusalInventory(t, db)

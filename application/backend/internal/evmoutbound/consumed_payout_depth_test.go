@@ -17,6 +17,7 @@ import (
 
 // A lane that does not know the depth its scanner follows would read nonce evidence at the count alone.
 func TestAWorkerWithoutTheScannersReorgDepthIsRefused(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	networks := map[uuid.UUID]Network{fixture.blockchainID: {
 		Provider: preparationProviderID, Node: &fakeOutboundNode{},
@@ -39,6 +40,7 @@ func TestAWorkerWithoutTheScannersReorgDepthIsRefused(t *testing.T) {
 // CR-1: a block the confirmation count buries but a followed reorg can still take proves nothing yet. The proof read
 // there is kept, and counts once one more block sinks it below the depth; it is not read again meanwhile.
 func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	// Block 1 is confirmed by a one-block count, and the nonce is taken there; the scanner follows one block of reorg.
@@ -81,6 +83,7 @@ func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
 // The schema records a proof at a confirmed block, and takes a payout's nonce only on one that names a depth and has
 // sunk below it.
 func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	tip := int64(testReorgDepth + 1)
 	// A count of two: the tip is not confirmed yet.
@@ -163,6 +166,7 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 // A rewind lowers the scanner's next block, so a proof once below the depth can stand above it again: it no longer
 // fails a payout, while one still below does.
 func TestAProofARewindLeftAboveTheDepthNoLongerFailsAPayout(t *testing.T) {
+	t.Parallel()
 	for name, older := range map[string]bool{"only that proof": false, "an older proof below the depth too": true} {
 		t.Run(name, func(t *testing.T) {
 			fixture := seedReconciliationFixture(t)

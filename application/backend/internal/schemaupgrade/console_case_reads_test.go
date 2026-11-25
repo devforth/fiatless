@@ -99,7 +99,6 @@ func (f *paymentFixture) anotherCustomer(t *testing.T, index int, address string
 // Arrivals per payment and asset, closed ones per decision, each with the coin asked for and no address; the decider
 // only when the console's route says the viewer reads the audit trail.
 func TestTheConsoleListsArrivalsPerPaymentAsItsOwnRole(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleCaseReadTreasury000000001", "TConsoleCaseReadDeposit0000000001")
 	token := f.tokenCoin(t, "USDC")
 	second := f.anotherCustomer(t, 2, "TConsoleCaseReadDeposit0000000002")
@@ -179,7 +178,6 @@ func TestTheConsoleListsArrivalsPerPaymentAsItsOwnRole(t *testing.T) {
 
 // Open, closed or every incident, newest first, with its block; the acknowledger only when the viewer reads the trail.
 func TestTheConsoleListsTreasuryIncidentsByStateAsItsOwnRole(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleCaseReadTreasury000000002", "TConsoleCaseReadDeposit0000000009")
 	raise := func(amount string, hoursAgo int) uuid.UUID {
 		moved := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", f.walletAddress, amount)
@@ -254,7 +252,6 @@ func (f *paymentFixture) confirmedPayout(t *testing.T, asset uuid.UUID, amount, 
 // Payments in by their block's UTC day and payouts out by their completion's, per asset and named by its coin; the
 // window's edges, a pending payment and another network's money stay out.
 func TestTheConsoleSumsANetworksMoneyInAndOutPerUTCDayAsItsOwnRole(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleCaseReadTreasury000000003", "TConsoleCaseReadDeposit0000000004")
 	token := f.tokenCoin(t, "USDT")
 	pay := func(amount, at string) {
@@ -329,7 +326,6 @@ func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 			t.Errorf("the %s link names %q, which docs/runbooks/lane-backlog-alerts.md has no heading for", kind, heading)
 		}
 	}
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	for _, check := range []string{"ck_treasury_incidents_kind", "ck_deposit_gap_incidents_kind"} {
 		var definition string

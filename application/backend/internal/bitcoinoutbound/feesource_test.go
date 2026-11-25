@@ -35,6 +35,7 @@ func nodeWith(t *testing.T, response string) (*NodeRPC, *stubCaller) {
 }
 
 func TestEstimateSmartFeeReadsCoresUnit(t *testing.T) {
+	t.Parallel()
 	// 0.00012 BTC/kvB is 12 sat/vB: 0.00012 * 100_000_000 / 1000.
 	node, caller := nodeWith(t, `{"feerate":0.00012,"blocks":6}`)
 	btcPerKvB, err := node.EstimateSmartFee(context.Background(), 6)
@@ -63,6 +64,7 @@ func TestEstimateSmartFeeReadsCoresUnit(t *testing.T) {
 }
 
 func TestNoEstimateIsUnavailableNotFree(t *testing.T) {
+	t.Parallel()
 	node, _ := nodeWith(t, `{"errors":["Insufficient data or no feerate found"],"blocks":0}`)
 	if _, err := node.EstimateSmartFee(context.Background(), 6); err == nil {
 		t.Fatal("a response with no feerate was accepted")
@@ -81,6 +83,7 @@ func TestNoEstimateIsUnavailableNotFree(t *testing.T) {
 }
 
 func TestAnAbsurdEstimateIsRefusedNotClamped(t *testing.T) {
+	t.Parallel()
 	node, _ := nodeWith(t, `{"feerate":0.05,"blocks":6}`) // 5000 sat/vB
 	source, err := NewPolicyFeeSource(node, bitcoinutxo.FeeRatePolicy{
 		ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 500,
@@ -115,6 +118,7 @@ func TestAQuietNetworkIsClampedUpToTheFloor(t *testing.T) {
 }
 
 func TestAnUnusablePolicyIsRefusedAtComposition(t *testing.T) {
+	t.Parallel()
 	node, _ := nodeWith(t, `{"feerate":0.00012,"blocks":6}`)
 	for name, policy := range map[string]bitcoinutxo.FeeRatePolicy{
 		"ceiling below floor": {ConfirmationTarget: 6, MinimumSatPerVByte: 100, MaximumSatPerVByte: 10},

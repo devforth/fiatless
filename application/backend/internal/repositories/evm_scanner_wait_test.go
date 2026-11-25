@@ -14,6 +14,7 @@ import (
 
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
+	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum"
@@ -84,8 +85,8 @@ func TestTheReserveWaitUnderARewind(t *testing.T) {
 		heal     time.Duration
 		poll     time.Duration
 	}{
-		{"persistent/native", "native", 0, bscSweepPoll},
-		{"persistent/token", "token", 0, bscSweepPoll},
+		{"persistent/native", "native", 0, 6 * time.Second},
+		{"persistent/token", "token", 0, 6 * time.Second},
 		{"healed/native", "native", 1500 * time.Millisecond, bscSweepPoll},
 		{"healed/token", "token", 1500 * time.Millisecond, bscSweepPoll},
 		{"capped", "native", 0, 15 * time.Minute},
@@ -95,6 +96,8 @@ func TestTheReserveWaitUnderARewind(t *testing.T) {
 }
 
 func runReserveWaitUnderARewind(t *testing.T, standard string, heal, poll time.Duration) {
+	_, tick := tasks.Pace(poll)
+	budget := min(tick/2, evmoutbound.MaxScannerWait)
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	f.planAll(t)
 	sweeps := newSweepWorkerWithConfig(t, f.db, f.asset, f.world, &drainResolver{t: t, db: f.db},
@@ -150,12 +153,12 @@ func runReserveWaitUnderARewind(t *testing.T, standard string, heal, poll time.D
 		if status != "queued" || reservedAt >= 0 || evidence <= reference || !strings.Contains(logs.String(), gaveUp) {
 			t.Fatalf("not left queued and named while the evidence sat above the reference:\n%s", report)
 		}
-		if took < 4*time.Second || took > 6500*time.Millisecond {
-			t.Fatalf("the tick waited %s, want its 5 s budget:\n%s", took, report)
+		if took < budget-300*time.Millisecond || took > budget+3*time.Second {
+			t.Fatalf("the tick waited %s, want its %s budget:\n%s", took, budget, report)
 		}
 		return
 	}
-	if status != "reserved" || reservedAt > reference || evidence > reference || took > 5*time.Second {
+	if status != "reserved" || reservedAt > reference || evidence > reference || took > budget {
 		t.Fatalf("not reserved in the same tick on evidence at or below the reference:\n%s", report)
 	}
 }
@@ -169,7 +172,7 @@ func TestThePayoutGuardWait(t *testing.T) {
 		heal  time.Duration
 		retry time.Duration
 	}{
-		{"persistent", 0, bscPayoutRetry},
+		{"persistent", 0, 3 * time.Second},
 		{"healed", 1500 * time.Millisecond, bscPayoutRetry},
 		{"capped", 0, time.Hour},
 	} {
@@ -227,6 +230,7 @@ const fallBehindSQL = `
 	UPDATE chain_sync_checkpoints SET scanner_lag = ?, observed_position = next_position - 1 + ? WHERE id = ?`
 
 func runPayoutGuardWait(t *testing.T, heal, retry time.Duration) {
+	budget := min(retry/3, evmoutbound.MaxScannerWait)
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	node := &estimateHookNode{drainWorld: f.world}
 	worker := f.payoutWorkerOver(t, node, retry)
@@ -272,12 +276,12 @@ func runPayoutGuardWait(t *testing.T, heal, retry time.Duration) {
 			!strings.Contains(logs.String(), gaveUp) {
 			t.Fatalf("a payout the guard refused throughout was not deferred clean, refunded and named:\n%s", report)
 		}
-		if took < 4*time.Second || took > 6500*time.Millisecond {
-			t.Fatalf("the tick waited %s, want its 5 s budget:\n%s", took, report)
+		if took < budget-300*time.Millisecond || took > budget+3*time.Second {
+			t.Fatalf("the tick waited %s, want its %s budget:\n%s", took, budget, report)
 		}
 		return
 	}
-	if sent != 1 || spent != 1 || len(f.world.Sent()) != 1 || took > 5*time.Second {
+	if sent != 1 || spent != 1 || len(f.world.Sent()) != 1 || took > budget {
 		t.Fatalf("a payout whose guard healed was not sent once in the same tick, on one attempt:\n%s", report)
 	}
 }
@@ -287,19 +291,20 @@ func runPayoutGuardWait(t *testing.T, heal, retry time.Duration) {
 // deferred unsent, as before, and named.
 func TestThePayoutSendGateWait(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		heal time.Duration
+		name        string
+		heal, retry time.Duration
 	}{
-		{"persistent", 0},
-		{"healed", 1500 * time.Millisecond},
+		{"persistent", 0, 3 * time.Second},
+		{"healed", 1500 * time.Millisecond, bscPayoutRetry},
 	} {
-		t.Run(tc.name, func(t *testing.T) { runPayoutSendGateWait(t, tc.heal) })
+		t.Run(tc.name, func(t *testing.T) { runPayoutSendGateWait(t, tc.heal, tc.retry) })
 	}
 }
 
-func runPayoutSendGateWait(t *testing.T, heal time.Duration) {
+func runPayoutSendGateWait(t *testing.T, heal, retry time.Duration) {
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
-	worker := f.payoutWorkerOver(t, f.world, bscPayoutRetry)
+	worker := f.payoutWorkerOver(t, f.world, retry)
+	budget := min(retry/3, evmoutbound.MaxScannerWait)
 	payout := f.queuePayout(t, "0.05")
 	// Inside the signing transaction, after the reservation guard passed: it commits with the signed bytes.
 	testutil.MustExec(t, f.db, fmt.Sprintf(`
@@ -336,12 +341,13 @@ func runPayoutSendGateWait(t *testing.T, heal time.Duration) {
 	if heal == 0 {
 		gaveUp := `msg="an EVM payout gave up waiting for the scanner this tick" network_id=` +
 			f.asset.BlockchainID.String() + ` gate=scanner_lag required=12 scanner_lag=12 step=send`
-		if sent != 0 || len(f.world.Sent()) != 0 || deferred != 1 || !strings.Contains(logs.String(), gaveUp) {
+		if sent != 0 || len(f.world.Sent()) != 0 || deferred != 1 || !strings.Contains(logs.String(), gaveUp) ||
+			took < budget-300*time.Millisecond || took > budget+3*time.Second {
 			t.Fatalf("a send the gate refused throughout was not deferred unsent and named:\n%s", report)
 		}
 		return
 	}
-	if sent != 1 || spent != 1 || deferred != 0 || len(f.world.Sent()) != 1 || took > 5*time.Second {
+	if sent != 1 || spent != 1 || deferred != 0 || len(f.world.Sent()) != 1 || took > budget {
 		t.Fatalf("a send whose gate healed did not go out once in the same tick, on one attempt:\n%s", report)
 	}
 }

@@ -140,6 +140,7 @@ func newTwoLegSigningFixture(t *testing.T) twoLegSigningFixture {
 
 // Nothing downstream can check the role: a wrong key still yields a valid signature.
 func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 
 	lease, err := fixture.store.ClaimPreparation(
@@ -214,6 +215,7 @@ func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
 
 // Before the top-up lands the token leg cannot pay for gas: it would revert and waste the fee.
 func TestTwoLegSweepRefusesTheTokenLegUntilItsTopUpSettles(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 
 	first, err := fixture.store.ClaimPreparation(
@@ -249,6 +251,7 @@ func TestTwoLegSweepRefusesTheTokenLegUntilItsTopUpSettles(t *testing.T) {
 
 // Address and index-0 wallet row are derived separately; elsewhere drift shows only as ErrCustodyIdentity.
 func TestTheFixtureTreasuryKeyMatchesItsPersistedAddress(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	metadata := sweepWalletMeta(t, db, fixture.BlockchainID)

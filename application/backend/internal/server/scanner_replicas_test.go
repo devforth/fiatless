@@ -221,12 +221,7 @@ func (r *tronReplicas) sample(t *testing.T) scannerAlertInputs {
 
 // Before the fix, contended runs cleared the shared streak and every claim refreshed the age: only one replica paged.
 func TestEveryScannerAlertSeesAHungTronNodeWhateverTheReplicaCount(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
+	testutil.Budget(t)
 	for _, replicas := range []int{1, 2, 3} {
 		t.Run(fmt.Sprintf("%d replicas", replicas), func(t *testing.T) {
 			r := startTronReplicas(t, replicas, true)
@@ -279,12 +274,7 @@ func TestEveryScannerAlertSeesAHungTronNodeWhateverTheReplicaCount(t *testing.T)
 
 // Every step at the head asks the node: a chain making no blocks is not a stalled one.
 func TestAQuietTronChainPagesNoScannerAlertWhateverTheReplicaCount(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
+	testutil.Budget(t)
 	for _, replicas := range []int{1, 3} {
 		t.Run(fmt.Sprintf("%d replicas", replicas), func(t *testing.T) {
 			r := startTronReplicas(t, replicas, false)

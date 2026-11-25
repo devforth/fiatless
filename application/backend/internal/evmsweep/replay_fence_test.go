@@ -4,6 +4,7 @@ import "testing"
 
 // eip155_chain_id allows only NULL or a positive value, so Go's zero (no fence) must be stored as NULL.
 func TestStoredReplayFenceTurnsZeroIntoNull(t *testing.T) {
+	t.Parallel()
 	if got := storedReplayFence(0); got != nil {
 		t.Fatalf("zero produced %v, want nil", *got)
 	}
@@ -20,6 +21,7 @@ func TestStoredReplayFenceTurnsZeroIntoNull(t *testing.T) {
 
 // A stored NULL must not match a derived EVM chain id: chain id zero signs for every EVM chain.
 func TestSameReplayFenceBindsBothDirections(t *testing.T) {
+	t.Parallel()
 	fence := func(value int64) *int64 { return &value }
 
 	for name, testCase := range map[string]struct {
@@ -42,6 +44,7 @@ func TestSameReplayFenceBindsBothDirections(t *testing.T) {
 }
 
 func TestChainIDFromAgreesWithStoredReplayFence(t *testing.T) {
+	t.Parallel()
 	evmChainID, err := EIP155Profile.chainIDFrom("56")
 	if err != nil {
 		t.Fatalf("derive an EVM chain id: %v", err)
@@ -70,6 +73,7 @@ func TestChainIDFromAgreesWithStoredReplayFence(t *testing.T) {
 }
 
 func TestSameOptionalFenceComparesValuesNotAddresses(t *testing.T) {
+	t.Parallel()
 	first, second := int64(56), int64(56)
 	if &first == &second {
 		t.Fatal("the test's own premise is broken: the pointers are identical")

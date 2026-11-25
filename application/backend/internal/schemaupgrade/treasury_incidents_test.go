@@ -11,7 +11,6 @@ import (
 
 // The worker appends incidents, the console acknowledges each once, and nothing else changes one.
 func TestATreasuryIncidentIsAcknowledgedOnceAndOtherwiseImmutable(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLiveFixture(t)
 	transactionID := f.recordTransaction(t, f.db, "detected", tronHash())
 	incidentID := uuid.New()

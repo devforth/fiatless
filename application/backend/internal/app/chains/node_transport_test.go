@@ -75,6 +75,7 @@ func TestMainnetHoldsEveryNodeURLToOneTransportRule(t *testing.T) {
 
 // The client puts ETHERSCAN_API_KEY in every request's query, so mainnet takes https alone, whatever the host.
 func TestMainnetEtherscanTakesHTTPSAlone(t *testing.T) {
+	t.Parallel()
 	for url, admitted := range map[string]bool{
 		"https://api.etherscan.io/v2/api": true, "http://127.0.0.1:8080/v2/api": false,
 		"http://api.etherscan.io/v2/api": false,

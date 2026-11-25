@@ -23,7 +23,6 @@ var runtimeUnwritableTables = map[string]string{
 }
 
 func TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	var unwritable []string
@@ -183,7 +182,6 @@ func deleteWithheld() map[string]string {
 }
 
 func TestRuntimePrivilegeComplementIsExactForEveryVerb(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
@@ -232,7 +230,6 @@ func TestRuntimePrivilegeComplementIsExactForEveryVerb(t *testing.T) {
 
 // Migration 47: a column grant reopens a withheld table without showing in the table checks above.
 func TestOnlyTheConsoleReachesTheSecondFactorSecret(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	for _, column := range []string{"twofa_secret", "twofa_last_step"} {

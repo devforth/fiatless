@@ -126,6 +126,7 @@ func (f *tronTRC20SweepFixture) runLane(t *testing.T, ticks int) {
 
 // Revisions only add assets: a sweep reserved under the old one still signs, and the network's queue moves on.
 func TestAReservedSweepOutlivesATokenAdmission(t *testing.T) {
+	t.Parallel()
 	for _, admit := range []bool{false, true} {
 		name := "no admission"
 		if admit {
@@ -160,6 +161,7 @@ func TestAReservedSweepOutlivesATokenAdmission(t *testing.T) {
 
 // A session queued before the admission plans and reserves under its own revision; nothing fails it as drift.
 func TestASessionQueuedBeforeATokenAdmissionStillPlans(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	ctx := context.Background()
 	if err := f.worker.QueueSessions(ctx); err != nil {
@@ -188,6 +190,7 @@ func TestASessionQueuedBeforeATokenAdmissionStillPlans(t *testing.T) {
 
 // An admitted revision is not drift, so it must not stand in front of a session that did drift.
 func TestAnAdmissionDoesNotHideADriftedSession(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	ctx := context.Background()
 	queued := map[string]string{}

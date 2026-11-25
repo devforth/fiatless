@@ -8,6 +8,7 @@ import (
 
 // Every named asset sweeps by itself at the controller's minimum, which the lane accepts; anything else waits.
 func TestEveryDefaultSweepPolicyIsTheNamedOneAndTheLaneAcceptsIt(t *testing.T) {
+	t.Parallel()
 	native, erc20, trc20, spl := models.AssetStandardNative, models.AssetStandardEVMERC20,
 		models.AssetStandardTronTRC20, models.AssetStandardSolanaSPL
 	for _, c := range []struct {

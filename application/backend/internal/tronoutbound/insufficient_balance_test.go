@@ -8,6 +8,7 @@ import (
 )
 
 func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := newAdoptionFixture(t)
 	// The queued withdrawal is immutable, so drain the balance instead: a debit per credit nets it to zero.
 	debitAudit := uuid.New()

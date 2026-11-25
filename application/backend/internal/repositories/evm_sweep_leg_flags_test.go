@@ -28,6 +28,7 @@ func signedSweepLeg(t *testing.T, prepared evmsweep.PreparedSweepAttempt) *types
 }
 
 func TestAnUnderpricedEVMSweepLegIsNotSentAgainFromReconciliation(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		aboveCap int64
 		sent     int
@@ -42,7 +43,8 @@ func TestAnUnderpricedEVMSweepLegIsNotSentAgainFromReconciliation(t *testing.T) 
 				pending: prepared.Nonce,
 				baseFee: new(big.Int).Add(signed.GasFeeCap(), big.NewInt(tc.aboveCap)),
 			}
-			runSweepLaneTask(t, newRecoveryWorker(t, fixture.db, fixture, node),
+			// A grace past the run: under load its eviction pass would send again what the reconciliation just sent.
+			runSweepLaneTask(t, newRecoveryWorkerWithGrace(t, fixture.db, fixture, node, time.Minute),
 				"canonical-evm-sweep-reconciliation")
 			if len(node.sent) != tc.sent {
 				t.Fatalf("sent %d times, want %d", len(node.sent), tc.sent)
@@ -71,6 +73,7 @@ func spikeTicks(t *testing.T, db *gorm.DB, fixture preparedFixture, node *recove
 
 // A fee that stays too low is back-pressure: the case keeps waiting, spends nothing and moves nothing.
 func TestAnEVMSweepLegThatStaysUnderpricedKeepsItsBudget(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	signed := signedSweepLeg(t, prepared)
 	node := &recoveryNode{pending: prepared.Nonce, baseFee: aboveCap(signed, 1)}
@@ -88,6 +91,7 @@ func TestAnEVMSweepLegThatStaysUnderpricedKeepsItsBudget(t *testing.T) {
 
 // A spike longer than the whole budget spends none of it; once the fee falls under the cap the exact bytes go out.
 func TestATransientBaseFeeSpikeNeverStrandsAnAmbiguousSweepLeg(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	signed := signedSweepLeg(t, prepared)
 	node := &recoveryNode{pending: prepared.Nonce, baseFee: aboveCap(signed, 1)}
@@ -117,14 +121,15 @@ func TestATransientBaseFeeSpikeNeverStrandsAnAmbiguousSweepLeg(t *testing.T) {
 
 // The spike arrives on the claim that reaches the budget: that claim is refunded too, never escalated.
 func TestAFeeSpikeOnTheLastSweepAttemptStillSpendsNothing(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	for {
 		lease := claimSweepReconciliationLease(t, fixture)
-		if _, err := fixture.store.RetrySweepReconciliation(t.Context(), lease, time.Millisecond,
+		if _, err := fixture.store.RetrySweepReconciliation(t.Context(), lease, recoveryRetryDelay,
 			"reconciliation_nonce_ahead"); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
 		if lease.AttemptCount == lease.MaxAttempts-1 {
 			break
 		}
@@ -139,6 +144,7 @@ func TestAFeeSpikeOnTheLastSweepAttemptStillSpendsNothing(t *testing.T) {
 
 // The refund is the only way an attempt comes back, and it needs its own proof that nothing was sent.
 func TestTheSchemaRefundsASweepClaimOnlyWhenBackPressureSentNothing(t *testing.T) {
+	t.Parallel()
 	const refund = `
 		UPDATE evm_sweep_reconciliation_cases
 		   SET status = 'retry', attempt_count = attempt_count - 1,
@@ -221,6 +227,7 @@ func escalateSweepOnAnUnderpricedFee(t *testing.T, fixture preparedFixture, prep
 }
 
 func TestAnEscalatedUnderpricedSweepLegIsSentAgainOnceTheFeeFalls(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		node func(*testing.T, preparedFixture, *types.Transaction) *recoveryNode
 		sent int
@@ -278,6 +285,7 @@ func TestAnEscalatedUnderpricedSweepLegIsSentAgainOnceTheFeeFalls(t *testing.T) 
 
 // A case escalated on any code no longer owns the leg: its exact bytes go out while the nonce is ours.
 func TestAnEscalatedSweepLegOnAnyCodeIsSentAgain(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	escalateSweepByRefusedResends(t, fixture, prepared)
 	before := loadRecoveredSweep(t, fixture, prepared)
@@ -304,6 +312,7 @@ func TestAnEscalatedSweepLegOnAnyCodeIsSentAgain(t *testing.T) {
 
 // Evidence that no longer proves itself stays the operator's, even when its bytes still decode.
 func TestASweepLegEscalatedOnInvalidEvidenceIsNotSentAgain(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	testutil.MustExec(t, fixture.db,
 		`ALTER TABLE evm_sweep_signed_transaction_intents DISABLE TRIGGER evm_sweep_signed_intents_immutable`)
@@ -372,6 +381,7 @@ func aboveCap(signed *types.Transaction, by int64) *big.Int {
 }
 
 func TestABroadcastEVMSweepLegBelowTheBaseFeeIsFlaggedNotSent(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		held  bool
 		above int64
@@ -422,6 +432,7 @@ func TestABroadcastEVMSweepLegBelowTheBaseFeeIsFlaggedNotSent(t *testing.T) {
 
 // Its nonce taken at the scanner's block, not yet at a confirmed one: flagged for an operator, not released.
 func TestAnEVMSweepLegWhoseNonceWentElsewhereIsFlaggedNotReleased(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictionFixture(t)
 	hashes := deepenSweepConfirmations(t, fixture, 2, fixture.block.Position+1)
 	node := &recoveryNode{noncesAt: map[common.Hash]uint64{
@@ -452,6 +463,7 @@ func TestAnEVMSweepLegWhoseNonceWentElsewhereIsFlaggedNotReleased(t *testing.T) 
 
 // Stuck below the base fee, then its nonce went elsewhere: each is its own flag.
 func TestAnEVMSweepLegCarriesAFlagForEachReason(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictionFixture(t)
 	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, 1), found: signed}
 	worker := newRecoveryWorker(t, fixture.db, fixture, node)
@@ -470,6 +482,7 @@ func TestAnEVMSweepLegCarriesAFlagForEachReason(t *testing.T) {
 
 // A mined transaction is not a stuck one.
 func TestAMinedEVMSweepLegIsNeverFlagged(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictionFixture(t)
 	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, 1), found: signed, mined: true}
 	if err := runReconciliation(newRecoveryWorker(t, fixture.db, fixture, node)); err != nil {
@@ -483,6 +496,7 @@ func TestAMinedEVMSweepLegIsNeverFlagged(t *testing.T) {
 
 // Its reconciliation case holds generation 1; the flag sits beside it.
 func TestAnEVMSweepLegReconciledEarlierIsFlaggedBesideItsCase(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	signed := signedSweepLeg(t, prepared)
 	runSweepLaneTask(t, newRecoveryWorker(t, fixture.db, fixture, &recoveryNode{found: signed}),
@@ -502,6 +516,7 @@ func TestAnEVMSweepLegReconciledEarlierIsFlaggedBesideItsCase(t *testing.T) {
 }
 
 func TestAFlaggedEVMSweepLegClosesItsFlagOnceItLands(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		closed bool
 		reason string
@@ -557,6 +572,7 @@ func TestAFlaggedEVMSweepLegClosesItsFlagOnceItLands(t *testing.T) {
 }
 
 func TestTheSchemaHoldsAnAttentionCaseBesideALegToItsShape(t *testing.T) {
+	t.Parallel()
 	const insert = `
 		INSERT INTO evm_sweep_reconciliation_cases (
 			id, blockchain_id, evm_sweep_leg_execution_id, signed_transaction_intent_id,

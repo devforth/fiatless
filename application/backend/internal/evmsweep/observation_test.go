@@ -10,6 +10,7 @@ import (
 
 // A wrong zero here silently skips a funded wallet, so every boundary is asserted.
 func TestHeadBalanceIsConsistent(t *testing.T) {
+	t.Parallel()
 	n := func(i int64) *big.Int { return big.NewInt(i) }
 	for _, tc := range []struct {
 		name            string
@@ -35,6 +36,7 @@ func TestHeadBalanceIsConsistent(t *testing.T) {
 
 // A new column must join sameNativeBalanceObservation or be excluded here, or a replay ignores it.
 func TestSameNativeBalanceObservationCoversEveryColumn(t *testing.T) {
+	t.Parallel()
 	if fields := reflect.TypeOf(models.EVMSweepBalanceObservation{}).NumField(); fields != 16 {
 		t.Fatalf("EVMSweepBalanceObservation has %d fields; sameNativeBalanceObservation covers 16", fields)
 	}

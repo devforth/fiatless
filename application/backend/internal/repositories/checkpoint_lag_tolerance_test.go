@@ -20,6 +20,7 @@ const spendGateAdmitted = "non-signing worker"
 // A scanner fewer blocks behind its node than the confirmation count has stored every block the policy confirms at
 // the node's head, so a lane may act; one block more, or a NULL lag, a fence, a halt or an error, and none may.
 func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		lag     *int64
@@ -80,6 +81,7 @@ func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
 
 // What the rule protects, block by block: at a lag it accepts, the newest block confirmed at the node is stored.
 func TestTheAcceptedLagNeverLeavesAConfirmedBlockUnseen(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	seedDrainPolicy(t, fixture.db, fixture.blockchainID)
 	for lag := int64(0); lag <= drainRequired+2; lag++ {
@@ -112,6 +114,7 @@ func TestTheAcceptedLagNeverLeavesAConfirmedBlockUnseen(t *testing.T) {
 
 // The lanes and the reservation trigger run as fiatless_runtime, so the rule's function must be callable by it.
 func TestTheRuntimeRoleCanAskTheLagRule(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	seedDrainPolicy(t, fixture.db, fixture.blockchainID)
 	fixture.exec(t, `UPDATE chain_sync_checkpoints SET scanner_lag = 1, observed_position = 1 WHERE blockchain_id = ?`,

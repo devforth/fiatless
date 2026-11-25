@@ -11,6 +11,7 @@ import (
 
 // CHECK (eip155_chain_id > 0) passes on NULL, so this pairing trigger is what keeps an EVM replay fence.
 func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 
@@ -58,6 +59,7 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 
 // Zero is what an unset int64 serialises to; as a fence it would pair with every EVM network.
 func TestZeroIsNotAValidReplayFence(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	// With the identity in place the pairing trigger passes, leaving the CHECK as the only refusal.

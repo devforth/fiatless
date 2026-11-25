@@ -18,6 +18,7 @@ import (
 // providers (PublicNode, BlastAPI's reth, dRPC) answer -32003 "EVM error: InvalidFEOpcode". Either fails the payout by
 // name on its first attempt, rather than spending all ten and ending attempts_exhausted.
 func TestUSDTsAssertFailsThePayoutAtOnceAsGethAndRethAnswerIt(t *testing.T) {
+	t.Parallel()
 	for name, answer := range map[string]testutil.RecordedRPCError{
 		"geth": {Code: -32000, Message: "invalid opcode: INVALID"},
 		"reth": testutil.RecordedEthCallError(t, "ethereum-mainnet-usdt-estimategas-overdrawn-reth.json"),
@@ -42,6 +43,7 @@ func TestUSDTsAssertFailsThePayoutAtOnceAsGethAndRethAnswerIt(t *testing.T) {
 
 // The token's own answer, recorded from mainnet, is its refusal; an answer the node gives about itself is not.
 func TestOnlyTheTokensOwnAnswerIsItsRefusal(t *testing.T) {
+	t.Parallel()
 	for _, recorded := range []string{
 		"ethereum-mainnet-usdt-self-transfer-zero-from-blacklisted.json",
 		"ethereum-mainnet-usdc-self-transfer-zero-from-blacklisted.json",

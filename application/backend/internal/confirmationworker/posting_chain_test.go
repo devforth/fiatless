@@ -55,6 +55,7 @@ func reversalChain(t *testing.T, db *gorm.DB, root uuid.UUID) []string {
 // and the scanner halted on the next rewind. Earlier cycles are written as the ledger writes them; the last one runs
 // through the live scanner and the confirmation lane.
 func TestAnEffectReorgedAndConfirmedAgainAnyNumberOfTimesKeepsTheScannerRunning(t *testing.T) {
+	t.Parallel()
 	for _, cycles := range []int{33, 64} {
 		t.Run(fmt.Sprintf("%d cycles", cycles), func(t *testing.T) {
 			f := seedEVMCustomersOn(t, "97")
@@ -129,6 +130,7 @@ func TestAnEffectReorgedAndConfirmedAgainAnyNumberOfTimesKeepsTheScannerRunning(
 // A cycle is the one chain the walk refuses. No posting the ledger writes can form one, so this one is written with
 // the posting triggers off: a reversal of itself.
 func TestAReversalChainThatCyclesIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomersOn(t, "97")
 	deposit := chainevm.Observation{From: f.stranger, To: new(f.contract), ValueAtomic: "0",
 		Logs:   []chainevm.LogObservation{erc20TransferLog(0, f.contract, f.stranger, f.customerB, 5_000_000)},

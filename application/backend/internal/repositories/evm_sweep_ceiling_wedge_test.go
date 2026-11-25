@@ -14,6 +14,7 @@ import (
 
 // An EVM leg cannot expire unsent, so one signed above the base fee would wedge its hold for good.
 func TestTwoLegSweepTokenLegIsNotSignedAboveItsFeeCeiling(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	ageTwoLegPlanEvidence(t, fixture, 10*time.Minute)
@@ -112,6 +113,7 @@ func TestATokenLegTheChainMovedPastGivesItsFeeHoldBack(t *testing.T) {
 }
 
 func TestAnIdleUnpreparableTickIsNotAnError(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	worker := newSweepWorkerOverNode(
 		t, fixture.db, fixture.asset, &unobservableSweepNode{}, fixture.resolver,

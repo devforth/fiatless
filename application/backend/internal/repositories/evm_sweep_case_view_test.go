@@ -100,6 +100,7 @@ func sweepCaseText(t *testing.T, db *gorm.DB, query string, args ...any) string 
 }
 
 func TestTheSweepCaseViewListsEachCaseInAttentionWithNoAddress(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		arrange  func(*testing.T, preparedFixture, evmsweep.PreparedSweepAttempt)
 		reason   string
@@ -178,6 +179,7 @@ func TestTheSweepCaseViewListsEachCaseInAttentionWithNoAddress(t *testing.T) {
 
 // A case still being worked, and one a landing resolved, need nobody.
 func TestTheSweepCaseViewLeavesOutCasesNoPersonNeeds(t *testing.T) {
+	t.Parallel()
 	t.Run("still retrying", func(t *testing.T) {
 		fixture, _ := driveSweepToReconciliation(t)
 		if raw, cases, total := viewSweepCases(t, fixture.db); len(cases) != 0 || total != 0 {

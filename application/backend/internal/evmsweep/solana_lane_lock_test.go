@@ -50,6 +50,7 @@ func seedSolanaSweepNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 
 // acquire_evm_address_lane_lock fails closed (23514) for any namespace it does not admit.
 func TestTheAddressLaneMutexAdmitsSolana(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedSolanaSweepNetwork(t, db)
 
@@ -79,6 +80,7 @@ func TestTheAddressLaneMutexAdmitsSolana(t *testing.T) {
 
 // lock_timeout turns a blocked second session into a fast, deterministic 55P03.
 func TestTheSolanaAddressLaneIsAMutex(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedSolanaSweepNetwork(t, db)
 

@@ -16,7 +16,6 @@ const ownSpendVerdictsVersion = "125_the_own_spend_verdict_is_stored_at_confirma
 // A foreign key holds writers off the table it references until COMMIT: while the upgrade backfills, a replica of the
 // release before keeps writing transactions and assets.
 func TestWritersKeepWritingWhileTheUpgradeBackfills(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	mustExec(t, db, migrationText(t, ownSpendVerdictsVersion+".down.sql"))
 	up := migrationBody(t, ownSpendVerdictsVersion+".up.sql")
@@ -42,7 +41,6 @@ func TestWritersKeepWritingWhileTheUpgradeBackfills(t *testing.T) {
 // Storing a verdict locks nothing of its transaction: a key check's lock on the row waited for a claim holding it, which
 // waited for the posting account the storing worker held (deadlock detected).
 func TestAVerdictIsStoredWhileAClaimHoldsItsTransaction(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TOwnSpendClaimTreasury00000000001", "TOwnSpendClaimDeposit000000000001")
 	paid := f.transfer(t, f.depositAddress, "5", "TOwnSpendClaimOutsider00000000001")
 	claim := f.db.Begin()
@@ -61,7 +59,6 @@ func TestAVerdictIsStoredWhileAClaimHoldsItsTransaction(t *testing.T) {
 // The upgrade stores each confirmed payment's verdict as its confirmation would have, and none for a payment pending
 // or reverted, whose readers ask its transfers.
 func TestUpgradingStoresEachConfirmedPaymentsOwnSpendVerdict(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	const treasury = "TOwnSpendUpgradeTreasury000000001"
 	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, "TOwnSpendUpgradeDeposit0000000001")
 	outside := f.transfer(t, f.depositAddress, "5", "TOwnSpendUpgradeOutsider000000001")

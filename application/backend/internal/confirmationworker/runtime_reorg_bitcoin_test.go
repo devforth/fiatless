@@ -33,6 +33,7 @@ import (
 
 // Coins materialised on confirmation may already be spent, so a fork past the bound must halt, not rewind.
 func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.T) {
+	t.Parallel()
 	lane := seedSettledBitcoinLane(t)
 	db := lane.db
 

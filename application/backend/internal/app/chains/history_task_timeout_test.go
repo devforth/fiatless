@@ -14,6 +14,7 @@ import (
 )
 
 func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
+	t.Parallel()
 	defaults := historybackfill.DefaultConfig()
 	floor := defaults.AttemptTimeout + defaults.ShutdownBudget
 

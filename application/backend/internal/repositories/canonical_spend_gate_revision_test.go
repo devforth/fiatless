@@ -19,6 +19,7 @@ func (f spendGateFixture) publishSecondRevision(t *testing.T) {
 
 // An admission moved the checkpoint on; the payout keeps the revision it was created under.
 func TestSpendGateAdmitsAPayoutFromBeforeTheCheckpointsRevision(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	fixture.publishSecondRevision(t)
 	fixture.exec(t, `UPDATE chain_sync_checkpoints SET allowlist_revision = 2 WHERE blockchain_id = ?`,
@@ -38,6 +39,7 @@ func TestSpendGateAdmitsAPayoutFromBeforeTheCheckpointsRevision(t *testing.T) {
 
 // The scanner has not adopted the revision the payout was created under, so it cannot see its asset.
 func TestSpendGateRefusesAPayoutFromAfterTheCheckpointsRevision(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	fixture.publishSecondRevision(t)
 	fixture.exec(t, `UPDATE chain_asset_states SET allowlist_revision = 2 WHERE blockchain_id = ?`,

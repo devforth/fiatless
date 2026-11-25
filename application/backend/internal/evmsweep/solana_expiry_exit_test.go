@@ -20,6 +20,7 @@ import (
 
 // Past last_valid_block_height (a height, not a slot) without the signature, the exit releases the hold.
 func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	ctx := context.Background()
 	networks := []uuid.UUID{fixture.blockchainID}
@@ -125,6 +126,7 @@ func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 }
 
 func TestASolanaLaneRunsTheExitAndAnIdleTickIsNil(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	if err := fixture.worker.TerminaliseExpired(context.Background()); err != nil {
 		t.Fatalf("TerminaliseExpired on an idle Solana lane = %v, want nil", err)

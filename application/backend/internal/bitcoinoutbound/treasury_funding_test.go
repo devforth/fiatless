@@ -193,6 +193,7 @@ func (f *outboundFixture) signPayout(t *testing.T, coinTxID string) PreparedTran
 // payout can never land, and settlement takes only its own txid, so nothing debits it again. The parked payout's
 // holds keep available below the chain until it is resolved. Our own signed spend is neither posted nor raised.
 func TestABitcoinSpendOfAReservedCoinIsDebitedAndRaised(t *testing.T) {
+	t.Parallel()
 	for _, ours := range []bool{false, true} {
 		name := map[bool]string{false: "a spend we did not sign", true: "our own signed payout"}[ours]
 		t.Run(name, func(t *testing.T) {
@@ -240,6 +241,7 @@ func TestABitcoinSpendOfAReservedCoinIsDebitedAndRaised(t *testing.T) {
 // Only the reserved coin was the payout's: the unreserved one it spent alongside is debited too, and so is the
 // reserved one, because the ledger must not keep money that has left.
 func TestAnOutsideSpendOfAReservedAndAnUnreservedCoinDebitsBoth(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.openTreasuryBranch(t)
 	reserved := "0x" + nonPalindromicTxID
@@ -269,6 +271,7 @@ func TestAnOutsideSpendOfAReservedAndAnUnreservedCoinDebitsBoth(t *testing.T) {
 
 // Confirmed before the gate opened: the catch-up posts it like the rest of the history, and raises nothing.
 func TestABacklogSpendOfAReservedCoinPostsAtTheCatchUp(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	reserved := "0x" + nonPalindromicTxID
 	f.signPayout(t, reserved)
@@ -292,6 +295,7 @@ func TestABacklogSpendOfAReservedCoinPostsAtTheCatchUp(t *testing.T) {
 // Someone else consolidates deposit coins our sweep reserved: the owned deposit debits and the treasury credit
 // both post, so the ledger moves by the fee alone, and the spend of our reserved coins is raised.
 func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -337,6 +341,7 @@ func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T)
 // links it: the confirming step links it, as the runtime role. transaction.confirmed says the fee left, as
 // getTransaction does, the treasury's credit is the link's, once, and the treasury branch raises nothing.
 func TestAConsolidationTheCursorConfirmsBeforeItsLaneLinksItIsLinkedInThatStep(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.openTreasuryBranch(t)
 	worker, settings, consolidation, feeSat := f.landConsolidation(t)
@@ -376,6 +381,7 @@ func TestAConsolidationTheCursorConfirmsBeforeItsLaneLinksItIsLinkedInThatStep(t
 
 // A run its lane refuses to link stays its lane's to refuse: the confirming step links nothing and still confirms.
 func TestAConsolidationItsLaneWouldRefuseIsNotLinkedByTheConfirmingStep(t *testing.T) {
+	t.Parallel()
 	for _, conflict := range []struct {
 		name, refusal, sql string
 	}{
@@ -492,6 +498,7 @@ func confirmedAmounts(t *testing.T, db *gorm.DB, transactionID uuid.UUID) [][]ma
 
 // Linked after it landed, and with the chain's hash spelled differently from its intent: only the link excludes it.
 func TestAConsolidationIsNeverTheTreasuryBranchsEvenWhenItsHashIsSpelledDifferently(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)

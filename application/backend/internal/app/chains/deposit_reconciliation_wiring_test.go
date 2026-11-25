@@ -16,6 +16,7 @@ import (
 // What the running process reconciles, startup schedules: every family composes the deposit reconciliation through
 // the real Provision, and its coverage check fails without it.
 func TestEveryFamilyComposesTheDepositReconciliation(t *testing.T) {
+	t.Parallel()
 	t.Run("evm", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)

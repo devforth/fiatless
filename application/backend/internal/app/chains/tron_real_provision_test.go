@@ -125,6 +125,7 @@ func serveTronNode(t *testing.T, node *tronCompositionNode, options ...grpc.Serv
 
 // A node Provision cannot read is named by its settings, the TLS choice with them, and never by an address's user info.
 func TestAnUnreadableTronNodeIsNamedByItsSettings(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := startTronCompositionNode(t, tronruntime.NileReference)
@@ -153,6 +154,7 @@ func TestAnUnreadableTronNodeIsNamedByItsSettings(t *testing.T) {
 }
 
 func TestOnlyTheUserInfoOfAnAddressIsCut(t *testing.T) {
+	t.Parallel()
 	quoted := errors.New(`invalid target address user:secret@127.0.0.1:1, error info: address user:secret@127.0.0.1:1:443`)
 	for address, want := range map[string]string{
 		"user:secret@127.0.0.1:1": `invalid target address <user info>@127.0.0.1:1, error info: address ` +
@@ -249,6 +251,7 @@ func loadTronChain(
 }
 
 func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference), nil)
@@ -273,6 +276,7 @@ func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
 
 // Composition closes each retry's copy and every chain it leaves out: no Tron channel may stay open after Close.
 func TestAClosedTronChainLeavesNoChannelOpen(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := startTronCompositionNode(t, tronruntime.NileReference)
@@ -299,6 +303,7 @@ func TestAClosedTronChainLeavesNoChannelOpen(t *testing.T) {
 // both settings, both treasuries and the next step: it keeps scanning, offers no deposit address and writes no second
 // custody root. A misspelled word is the seed rule's.
 func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
 		t.Run(string(mode), func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -399,6 +404,7 @@ func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
 }
 
 func TestTronRefusesANodeOnAnotherNetwork(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	// A real genesis (Shasta's): an invented one would be refused as malformed, proving nothing.

@@ -211,6 +211,7 @@ func nativeNonceObservation(
 }
 
 func TestEVMSweepPrepareSignedAttemptPersistsSignedEvidenceWithoutSending(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 
 	attempt, err := fixture.store.PrepareSignedAttempt(
@@ -271,6 +272,7 @@ func TestEVMSweepPrepareSignedAttemptPersistsSignedEvidenceWithoutSending(t *tes
 }
 
 func TestEVMSweepPrepareSignedAttemptRejectsUnboundNonceObservation(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	valid := nativeNonceObservation(t, fixture.db, fixture.lease, 0)
 	tests := []struct {
@@ -508,6 +510,7 @@ func assertPreparedDurableEvidence(
 }
 
 func TestEVMSweepPrepareSignedAttemptReplaysPersistedEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 
 	first, err := fixture.store.PrepareSignedAttempt(
@@ -564,6 +567,7 @@ func TestEVMSweepPrepareSignedAttemptReplaysPersistedEvidence(t *testing.T) {
 }
 
 func TestEVMSweepPrepareSignedAttemptRejectsStaleFenceAndOwner(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*evmsweep.PreparationLease)
@@ -616,6 +620,7 @@ func TestEVMSweepPrepareSignedAttemptRejectsStaleFenceAndOwner(t *testing.T) {
 }
 
 func TestEVMSweepPrepareSignedAttemptPinsSignedExecution(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	if _, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), fixture.lease,
@@ -665,6 +670,7 @@ func TestEVMSweepPrepareSignedAttemptPinsSignedExecution(t *testing.T) {
 }
 
 func TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepReservationERC20Fixture(t, "1")
 	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -719,6 +725,7 @@ func TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg(t *testing.T) 
 
 // Non-zero on purpose: with zero, dropping the observation would pass too, as a fresh cursor starts at zero.
 func TestEVMSweepPrepareSignedAttemptSignsTheObservedNonce(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 
 	attempt, err := fixture.store.PrepareSignedAttempt(
@@ -767,6 +774,7 @@ func TestEVMSweepPrepareSignedAttemptSignsTheObservedNonce(t *testing.T) {
 
 // Absorbing drift would strand the address: next_nonce can never be lowered again.
 func TestEVMSweepPrepareSignedAttemptFailsClosedOnNonceDrift(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	if err := fixture.db.Exec(`
 		INSERT INTO evm_account_nonce_states (
@@ -818,6 +826,7 @@ func TestEVMSweepPrepareSignedAttemptFailsClosedOnNonceDrift(t *testing.T) {
 }
 
 func TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	if err := fixture.db.Exec(`
 		INSERT INTO evm_account_nonce_states (
@@ -863,6 +872,7 @@ func TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence(t *testin
 }
 
 func TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -915,6 +925,7 @@ func TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim(t *testing.T) {
 
 // The runtime has column grants only: an ungranted column fails here with 42501 but passes as schema owner.
 func TestEVMSweepPrepareSignedAttemptRunsAsTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -967,6 +978,7 @@ func TestEVMSweepPrepareSignedAttemptRunsAsTheRuntimeRole(t *testing.T) {
 }
 
 func TestEVMSweepPrepareSignedAttemptRejectsForeignSigner(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	foreignKey, err := crypto.HexToECDSA(strings.Repeat("7", 64))
 	if err != nil {

@@ -112,6 +112,7 @@ func (f *tronTRC20SweepFixture) finishReservedSweep(t *testing.T) {
 // One process, no restart: the lane composes with nothing to sweep, a person turns auto sweep on, and the defaults
 // written then are planned, held, signed, sent and settled by the same lane.
 func TestADefaultWrittenWhileTheLaneRunsIsSweptWithoutARestart(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	switchNetwork(t, f.db, f.blockchainID, false)
 	live := f.composeLive(t)
@@ -138,6 +139,7 @@ func TestADefaultWrittenWhileTheLaneRunsIsSweptWithoutARestart(t *testing.T) {
 // A plan reserved before a person removed the token's policy, or turned the network off, still finishes; then no new
 // session opens for what was stopped.
 func TestLegsPlannedBeforeARemovalOrTheSwitchOffStillFinish(t *testing.T) {
+	t.Parallel()
 	for _, stop := range []string{"removal", "off"} {
 		t.Run(stop, func(t *testing.T) {
 			f := newTronTRC20SweepFixture(t)
@@ -191,6 +193,7 @@ func intPointer(value int) *int { return &value }
 
 // A person's new minimum is the next session's: above the wallet's balance, the token is skipped, not planned.
 func TestAChangedMinimumIsTheNextSessionsWithoutARestart(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.composeLive(t)
 	if _, err := ops.SetSweepPolicy(context.Background(), f.db, ops.SetSweepPolicyRequest{
@@ -227,6 +230,7 @@ func TestAChangedMinimumIsTheNextSessionsWithoutARestart(t *testing.T) {
 
 // The merchant API asks the holder at each listing, so off shows within the tick that read it.
 func TestTheMerchantAPIStopsAdvertisingSweepsWithinOneTickOfTheSwitch(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	live := f.composeLive(t)
 	store, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil,
@@ -269,6 +273,7 @@ func TestTheMerchantAPIStopsAdvertisingSweepsWithinOneTickOfTheSwitch(t *testing
 }
 
 func TestLivePoliciesBindEachFamilyAndRefuseAnotherFamilysReference(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	unmatched := `does not match namespace "tron"`
 	for _, c := range []struct {
@@ -306,6 +311,7 @@ func TestLivePoliciesBindEachFamilyAndRefuseAnotherFamilysReference(t *testing.T
 
 // -race: ticks refresh the holder while every reader takes its own snapshot.
 func TestTheLiveHolderIsReadWhileItIsReplaced(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	live := f.composeLive(t)
 	var readers sync.WaitGroup

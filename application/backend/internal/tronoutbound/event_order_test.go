@@ -9,6 +9,7 @@ import (
 
 // Confirming and its outcome share the settlement's transaction; a merchant must still end at the outcome.
 func TestATronPayoutSettledInOneStepEndsAtItsOutcomeInEveryDeliveryOrder(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		succeeded      bool
 		outcome, state string

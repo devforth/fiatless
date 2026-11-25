@@ -16,6 +16,7 @@ import (
 // Spellings RFC 3986 calls equal each registered a new endpoint with a new secret, so one receiver got every event
 // twice, once under a secret it did not hold.
 func TestSpellingsOfOneURLRegisterOneEndpoint(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	router := newWebhookAPIRouter(t, runtimeRoleDB(t, db), webhookAPISigningKey)
 	status, created := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
@@ -66,6 +67,7 @@ func TestSpellingsOfOneURLRegisterOneEndpoint(t *testing.T) {
 
 // The dialer refused these later; registered, each took one of the 20 active slots and failed every delivery.
 func TestRegistrationRefusesUnusableAndPrivateURLs(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	router := newWebhookAPIRouter(t, db, webhookAPISigningKey)
 	for _, target := range []string{
@@ -126,6 +128,7 @@ func TestAnEndpointMayTakePlainHTTP(t *testing.T) {
 
 // url is immutable, so an endpoint an earlier release stored in another spelling keeps it; that spelling finds it.
 func TestAnEndpointStoredInAnOlderSpellingIsFoundByThatSpelling(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	store := newExternalStore(t, db)
 	old := uuid.New()
@@ -141,6 +144,7 @@ func TestAnEndpointStoredInAnOlderSpellingIsFoundByThatSpelling(t *testing.T) {
 // Two re-registrations of one URL: the second waits for the first and reads its change, so no audit row records a
 // stale before-state and nothing is written twice.
 func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
 	store := newExternalStore(t, db)
@@ -183,6 +187,7 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 
 // Two first registrations of one URL in two spellings: the loser's insert meets the winner's row and answers with it.
 func TestTwoFirstRegistrationsInTwoSpellingsShareOneEndpoint(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
 	holder := db.Begin()
@@ -217,6 +222,7 @@ func TestTwoFirstRegistrationsInTwoSpellingsShareOneEndpoint(t *testing.T) {
 
 // No door revives a disabled endpoint, and the runtime role cannot either: its URL is retired, a new URL registers.
 func TestTheRuntimeRoleCannotReviveADisabledEndpoint(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	runtime := runtimeRoleDB(t, db)
 	router := newWebhookAPIRouter(t, runtime, webhookAPISigningKey)

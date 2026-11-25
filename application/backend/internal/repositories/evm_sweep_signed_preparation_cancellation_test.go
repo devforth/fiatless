@@ -27,6 +27,7 @@ type sweepCancellationState struct {
 }
 
 func TestEVMSweepDatabaseRejectsParentCancellationAfterSigning(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	if _, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), fixture.lease,

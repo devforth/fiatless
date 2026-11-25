@@ -9,7 +9,6 @@ import (
 // A SECURITY INVOKER trigger runs as the writer, so the writer needs EXECUTE on every callee; the suite
 // writes as the schema owner and would stay green. Pairs are derived from the catalog.
 func TestEveryInvokerTriggerHelperIsExecutableByItsWriters(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	type gap struct {

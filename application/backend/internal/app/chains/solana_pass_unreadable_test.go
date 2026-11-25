@@ -21,6 +21,7 @@ import (
 
 // The history lane reads the live scanner's blocks, so it must skip what the operator passed or wait on it forever.
 func TestTheSolanaHistorySourceTakesTheLiveScannersPass(t *testing.T) {
+	t.Parallel()
 	stranger, payer := solanago.Signature{0x31}, solanago.PublicKey{0x41}
 	blockhash := solanago.Hash{0x51}
 	transaction := func(signature solanago.Signature, key string) string {

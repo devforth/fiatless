@@ -71,6 +71,7 @@ func historyContainmentConfig() historybackfill.Config {
 
 // No switch: every chain that composes a runtime composes its history lane.
 func TestEveryChainComposesItsHistoryLane(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		namespace string

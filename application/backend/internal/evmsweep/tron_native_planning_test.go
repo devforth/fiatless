@@ -14,6 +14,7 @@ import (
 
 // The schema's tron_resource arm refuses any non-zero EVM fee field, naming the constraint rather than the field.
 func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
+	t.Parallel()
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
 	fee := &referenceNativeFeeEvidence{
@@ -70,6 +71,7 @@ func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
 
 // Otherwise the fee-shape CHECK's `none` arm refuses the plan.
 func TestTronPlanWithNoFeeIsInert(t *testing.T) {
+	t.Parallel()
 	claim := tronPlanClaimFixture(0)
 	plan, err := buildTronNativePlan(claim, tronPlanNetworkFixture(t), nil)
 	if err != nil {
@@ -92,6 +94,7 @@ func TestTronPlanWithNoFeeIsInert(t *testing.T) {
 }
 
 func TestTronPlanValidationRecomputesConservation(t *testing.T) {
+	t.Parallel()
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
 	fee := &referenceNativeFeeEvidence{
@@ -140,6 +143,7 @@ func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 
 // Without it the failure arrives after a node round trip, as a fee-shape constraint violation.
 func TestTronPlanningNetworkRequiresAPolicyDigest(t *testing.T) {
+	t.Parallel()
 	node := stubTronNode{
 		reference: "0x2b6653dc",
 		prices:    TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210},
@@ -212,6 +216,7 @@ func tronPlanClaimFixture(ceiling int64) nativePlanClaim {
 
 // Stamp the quote with the database clock: a skewed Go clock intermittently fails the planned_at CHECK.
 func TestFeeQuoteRefusesAnUnstampedClock(t *testing.T) {
+	t.Parallel()
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
 

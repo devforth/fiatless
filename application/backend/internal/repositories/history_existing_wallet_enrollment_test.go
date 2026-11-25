@@ -156,6 +156,7 @@ type existingBoundary struct {
 }
 
 func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	activateExistingWalletWithoutHistory(t, fixture)
 	tokenID := addExistingWalletERC20Asset(t, fixture)
@@ -241,6 +242,7 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 }
 
 func TestExistingWalletEnrollmentIsBoundedAndDeterministic(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	activateExistingWalletWithoutHistory(t, fixture)
 	var first models.DepositWallet
@@ -293,6 +295,7 @@ func TestExistingWalletEnrollmentIsBoundedAndDeterministic(t *testing.T) {
 }
 
 func TestExistingWalletEnrollmentConcurrentReplicasCreateOneGeneration(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	activateExistingWalletWithoutHistory(t, fixture)
 	addExistingWalletERC20Asset(t, fixture)
@@ -339,6 +342,7 @@ func TestExistingWalletEnrollmentConcurrentReplicasCreateOneGeneration(t *testin
 }
 
 func TestExistingWalletEnrollmentSkipsAnyPreexistingCanonicalJob(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	activateExistingWalletWithoutHistory(t, fixture)
 	nativeOnly, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
@@ -378,6 +382,7 @@ func TestExistingWalletEnrollmentSkipsAnyPreexistingCanonicalJob(t *testing.T) {
 }
 
 func TestExistingWalletEnrollmentSkipsInactiveAndTerminalHistory(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	runningID := seedActiveHistoryStatusWallet(t, fixture, models.DepositHistorySyncStatusRunning, now.Add(-3*time.Second))
@@ -415,6 +420,7 @@ func TestExistingWalletEnrollmentSkipsInactiveAndTerminalHistory(t *testing.T) {
 }
 
 func TestExistingWalletEnrollmentCheckpointRaceFreezesExactHAndLeavesHPlusOne(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	activateExistingWalletWithoutHistory(t, fixture)
 	enqueuer := existingWalletEnqueuer(t, fixture.blockchainID)
@@ -493,6 +499,7 @@ func TestExistingWalletEnrollmentCheckpointRaceFreezesExactHAndLeavesHPlusOne(t 
 }
 
 func TestExistingWalletEnrollmentRollsBackBadCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	activateExistingWalletWithoutHistory(t, fixture)
 	if err := fixture.db.Exec(
@@ -542,6 +549,7 @@ func TestExistingWalletEnrollmentRollsBackBadCheckpoint(t *testing.T) {
 }
 
 func TestExistingWalletEnrollmentRequiresPositiveLimit(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	enqueuer := existingWalletEnqueuer(t, fixture.blockchainID)
 	for _, limit := range []int{0, -1} {

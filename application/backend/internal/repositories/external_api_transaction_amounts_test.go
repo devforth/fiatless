@@ -19,6 +19,7 @@ import (
 
 // All three cases at once: one alone cannot tell a correct sign from a coincidence.
 func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)
@@ -119,6 +120,8 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 // payment's own wallet sent it is asked once per asset, not once per customer: each asking reads the whole payment,
 // which took minutes per call once per customer.
 func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
+	testutil.Budget(t)
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("seeds 10,000 customers")
 	}
@@ -181,6 +184,7 @@ func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
 }
 
 func TestExternalAPIRevertedWithdrawalMovesNothing(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)

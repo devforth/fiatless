@@ -12,6 +12,7 @@ type secretBearingSigner struct{ secret string }
 func (s secretBearingSigner) Address() string { return "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t" }
 
 func TestAResolvedChainSignerNeverPrintsItsKey(t *testing.T) {
+	t.Parallel()
 	const secret = "hunter2-private-key-bytes"
 	resolved, err := newResolvedSigner(
 		TronProfile, secretBearingSigner{secret: secret}, "local://test/tron", "v1",

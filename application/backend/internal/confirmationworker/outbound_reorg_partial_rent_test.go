@@ -38,6 +38,7 @@ func recordRentPaid(t *testing.T, db *gorm.DB, txID uuid.UUID, lamports int64) {
 // A failed Solana token payout re-included as a success whose address an outsider had funded: it charges the rent
 // the re-inclusion paid, and the hold names the rest, as settlement does.
 func TestASolanaReinclusionThatPaidPartOfItsRentPostsThePart(t *testing.T) {
+	t.Parallel()
 	orphan := settleSolanaLane(t, true, false, destinationRentLamports)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
 	reincludeWithTheOtherOutcome(t, orphan, func(t *testing.T, db *gorm.DB, txID uuid.UUID) {
@@ -64,6 +65,7 @@ func TestASolanaReinclusionThatPaidPartOfItsRentPostsThePart(t *testing.T) {
 // Re-included as a success where the cluster's rent had risen past the hold: it charges what the re-inclusion paid,
 // beside the incident naming the overrun, as settlement does.
 func TestASolanaReinclusionThatPaidRentPastItsHoldPostsItBesideAnIncident(t *testing.T) {
+	t.Parallel()
 	orphan := settleSolanaLane(t, true, false, destinationRentLamports)
 	metaID := uuid.New()
 	testutil.MustExec(t, orphan.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id)

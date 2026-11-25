@@ -30,6 +30,7 @@ func (issuedTreasuryNode) TrustLine(context.Context, string, string, string) (xr
 // The walk cannot prove the treasury's opening XRP, so no issued currency's gate opens by itself: the Count is the
 // way in, and it needs the currency read into custody.
 func TestAnIssuedCurrencyOnAnUnprovenXRPLTreasuryCanBeCounted(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, xrplTreasury)
 	issuer := f.network.foreign
 	usd := provisioning.DeriveCanonicalAssetID(f.blockchainID, "xrpl:USD:"+issuer)

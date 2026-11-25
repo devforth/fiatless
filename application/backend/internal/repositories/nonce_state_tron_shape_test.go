@@ -12,6 +12,7 @@ import (
 
 // Refusals matter too: a loose CHECK would let one account hold two nonce states under two spellings.
 func TestNonceStateAcceptsTronAddresses(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	// The "tron" prefix gets past the network-family trigger, so only the address shape is under test.
 	blockchainID := seedConfirmationBlockchain(t, db, "tron", "testnet")

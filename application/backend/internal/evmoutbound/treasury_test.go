@@ -96,6 +96,7 @@ func apiWaitingReason(t *testing.T, db *gorm.DB, blockchainID, withdrawalID uuid
 
 // An EVM treasury sends one transaction at a time: the payout behind one in flight waits, and the API says why.
 func TestAPayoutBehindAnotherInFlightWaitsOnTheBusyTreasury(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -120,6 +121,7 @@ func TestAPayoutBehindAnotherInFlightWaitsOnTheBusyTreasury(t *testing.T) {
 
 // Behind a payout in flight, one the treasury cannot fund waits for funds: the first confirming frees none.
 func TestAnUnfundablePayoutBehindAnotherInFlightWaitsOnTheTreasury(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "2.0")
@@ -205,6 +207,7 @@ func fund(balance *big.Int) func() {
 }
 
 func TestANativePayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -222,6 +225,7 @@ func TestANativePayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *test
 }
 
 func TestAnERC20PayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
@@ -234,6 +238,7 @@ func TestAnERC20PayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *test
 
 // The treasury pays the fee in the native asset, up to the network's fee ceiling.
 func TestAnERC20PayoutWaitsUntilTheTreasuryCanPayItsFee(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
@@ -245,6 +250,7 @@ func TestAnERC20PayoutWaitsUntilTheTreasuryCanPayItsFee(t *testing.T) {
 
 // C2: not held back; claimed and failed on its first attempt with nothing signed.
 func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFundIt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name           string
 		token          bool
@@ -293,6 +299,7 @@ func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 
 // A transfer the node refuses spends its attempt; the last one ends as withdrawal.attempts_exhausted, as on every lane.
 func TestAnEVMPayoutOutOfAttemptsBeforeSigningEndsAttemptsExhausted(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		node *fakeOutboundNode
@@ -336,6 +343,7 @@ func TestAnEVMPayoutOutOfAttemptsBeforeSigningEndsAttemptsExhausted(t *testing.T
 
 // An unanswered estimate is back-pressure: at a one-attempt budget's edge, cycle after cycle, nothing is spent.
 func TestARateLimitedEstimateSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		node *fakeOutboundNode
@@ -370,6 +378,7 @@ func TestARateLimitedEstimateSpendsNoAttempt(t *testing.T) {
 
 // A ledger the reservation would accept is covered: a stricter gate would release it to be signed.
 func TestTheEVMGateIsNeverStricterThanTheReservation(t *testing.T) {
+	t.Parallel()
 	t.Run("ERC-20: a ledger holding exactly the amount", func(t *testing.T) {
 		fixture := seedPreparationFixture(t)
 		withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
@@ -393,6 +402,7 @@ func TestTheEVMGateIsNeverStricterThanTheReservation(t *testing.T) {
 
 // A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
 func TestATreasuryTheEVMNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	covered := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -426,6 +436,7 @@ func TestATreasuryTheEVMNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T
 
 // A contract whose balanceOf fails holds back its own payouts, not the native ones.
 func TestATokenTheEVMNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	native := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -450,6 +461,7 @@ func TestATokenTheEVMNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
 }
 
 func TestAnIdleEVMCycleAsksTheNodeNothing(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -464,6 +476,7 @@ func TestAnIdleEVMCycleAsksTheNodeNothing(t *testing.T) {
 
 // One worker serves every EVM network: a node outage on one must not stall the others' payouts.
 func TestOneEVMNetworkWhoseTreasuryCannotBeReadDoesNotStallAnother(t *testing.T) {
+	t.Parallel()
 	down := seedPreparationFixture(t)
 	up := seedPreparationNetwork(t, down.db, "8454")
 	stalled := createPreparationWithdrawal(t, down, down.nativeAssetID, "1.0")
@@ -493,6 +506,7 @@ func TestOneEVMNetworkWhoseTreasuryCannotBeReadDoesNotStallAnother(t *testing.T)
 
 // Held back is not head of line: a younger payout the treasury can fund goes first.
 func TestAPayoutTheEVMTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	large := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	small := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "0.2")
@@ -510,6 +524,7 @@ func TestAPayoutTheEVMTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
 
 // The fence: the lane claims nothing while a payout is in flight, even when a stale balance covers it.
 func TestTwoEVMPayoutsThatFitAloneButNotTogetherAreNeverBothSigned(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -574,6 +589,7 @@ func freezeOnClaim(t *testing.T, fixture preparationFixture) (stop func()) {
 
 // A reorg fence freezes an account and lifts: the payout waits unclaimed through it and pays once it thaws.
 func TestAnEVMPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -594,6 +610,7 @@ func TestAnEVMPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *test
 
 // A freeze after the claim is back-pressure: requeued with its attempt refunded, the next claim waits for the thaw.
 func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -629,6 +646,7 @@ func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
 
 // The overview's payable holds back what preparation can: each network's fee ceiling, on the treasury and the ledger.
 func TestThePayoutCeilingIsEachNetworksFeeCeiling(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	ceilings := (&Worker{networks: map[uuid.UUID]Network{networkID: {
 		Policy: NetworkPolicy{MaximumTotalFeeAtomic: big.NewInt(feeCeilingWei)},

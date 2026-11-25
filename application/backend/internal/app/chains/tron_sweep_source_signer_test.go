@@ -56,6 +56,7 @@ func newTronSweepResolverFixture(t *testing.T) tronSweepResolverFixture {
 }
 
 func TestTronResolverProvesTheKeyOwnsTheRecordedAddress(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepResolverFixture(t)
 
 	resolved, err := fixture.resolver.ResolveTronSourceSigner(
@@ -87,6 +88,7 @@ func TestTronResolverProvesTheKeyOwnsTheRecordedAddress(t *testing.T) {
 }
 
 func TestTronResolverRefusesAnAccountModelIdentity(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepResolverFixture(t)
 
 	for name, mutate := range map[string]func(*evmsweep.SourceSignerIdentity){
@@ -126,6 +128,7 @@ func TestTronResolverRefusesAnAccountModelIdentity(t *testing.T) {
 }
 
 func TestTronTreasuryRoleMustBeIndexZero(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepResolverFixture(t)
 
 	treasuryAtSeven := fixture.identity
@@ -138,6 +141,7 @@ func TestTronTreasuryRoleMustBeIndexZero(t *testing.T) {
 }
 
 func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepResolverFixture(t)
 
 	resolved, err := fixture.resolver.ResolveTronSourceSigner(
@@ -198,6 +202,7 @@ func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
 }
 
 func TestTronResolverRefusesMissingDependencies(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	if _, err := NewTronSweepSourceSignerResolver(uuid.Nil, generator); err == nil {
 		t.Fatal("a nil blockchain id was accepted")
@@ -208,6 +213,7 @@ func TestTronResolverRefusesMissingDependencies(t *testing.T) {
 }
 
 func TestResolvedTronSignerRefusesBadEvidence(t *testing.T) {
+	t.Parallel()
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	key, err := generator.CreatePrivateKey(tronSweepCoinType, 0, 0, 3)
 	if err != nil {

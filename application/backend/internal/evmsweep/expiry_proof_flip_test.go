@@ -53,6 +53,7 @@ var provenExpiries = []struct {
 
 // The scanner commits a failed tick after the exit chose its leg and before the leg guard re-reads the checkpoint.
 func TestAScannerTickBetweenTheExpiryChoiceAndItsGuardParksNothing(t *testing.T) {
+	t.Parallel()
 	for _, family := range provenExpiries {
 		t.Run(family.name, func(t *testing.T) {
 			p := family.build(t)
@@ -100,6 +101,7 @@ func TestAScannerTickBetweenTheExpiryChoiceAndItsGuardParksNothing(t *testing.T)
 // The guard refusing a proof a fresh read still admits is a mirror mismatch: the leg parks as expiry_proof_refused,
 // and the exit takes it once the guard agrees.
 func TestALegParkedOnARefusedExpiryProofExpiresOnceTheGuardAgrees(t *testing.T) {
+	t.Parallel()
 	for _, family := range provenExpiries {
 		t.Run(family.name, func(t *testing.T) {
 			p := family.build(t)
@@ -138,6 +140,7 @@ func TestALegParkedOnARefusedExpiryProofExpiresOnceTheGuardAgrees(t *testing.T) 
 
 // Only the code the exit parks with leaves by the exit: a leg parked for any other reason stays with its operator.
 func TestALegParkedForAnotherReasonDoesNotExpire(t *testing.T) {
+	t.Parallel()
 	p := provenExpiries[0].build(t)
 	testutil.MustExec(t, p.db, `
 		UPDATE evm_sweep_leg_executions
@@ -151,6 +154,7 @@ func TestALegParkedForAnotherReasonDoesNotExpire(t *testing.T) {
 
 // Any other refusal parks under its own code, and the exit takes the leg once the database admits it.
 func TestALegTheDatabaseRefusesForAnotherReasonParksUnderItsOwnCode(t *testing.T) {
+	t.Parallel()
 	for _, family := range provenExpiries {
 		t.Run(family.name, func(t *testing.T) {
 			p := family.build(t)
@@ -182,6 +186,7 @@ func TestALegTheDatabaseRefusesForAnotherReasonParksUnderItsOwnCode(t *testing.T
 
 // Bytes landing between the exit's choice and its guard park nothing; the adoption lane takes the leg.
 func TestALandingBetweenTheExpiryChoiceAndItsGuardParksNothing(t *testing.T) {
+	t.Parallel()
 	for _, family := range provenExpiries {
 		t.Run(family.name, func(t *testing.T) {
 			p := family.build(t)
@@ -236,6 +241,7 @@ func TestALandingBetweenTheExpiryChoiceAndItsGuardParksNothing(t *testing.T) {
 
 // The exit closes the leg's case in any open status; the case guard closes a case that way only beside an expired leg.
 func TestAnExpiringLegClosesItsOpenCase(t *testing.T) {
+	t.Parallel()
 	for _, open := range []struct {
 		name, set, sqlState, refusal string
 		parked                       bool
@@ -281,6 +287,7 @@ func TestAnExpiringLegClosesItsOpenCase(t *testing.T) {
 
 // Beside an expired leg its case still resolves only with its evidence kept.
 func TestAnExpiredLegsCaseResolvesOnlyWithItsEvidenceKept(t *testing.T) {
+	t.Parallel()
 	p := provenExpiries[0].build(t)
 	leg := p.anyExecution(t)
 	resolve := func(rewrite string) error {
@@ -316,6 +323,7 @@ func TestAnExpiredLegsCaseResolvesOnlyWithItsEvidenceKept(t *testing.T) {
 
 // A scanner hiccup parked the leg, and its address used to stay unswept for good.
 func TestATronAddressParkedByAScannerHiccupIsSweptAgain(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.sendAmbiguously(t)
 	f.advanceTronChain(t, "1 millisecond")

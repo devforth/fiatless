@@ -38,6 +38,7 @@ func (node *delayedNativeQuoteNode) SuggestGasPrice(ctx context.Context) (*big.I
 }
 
 func TestEVMSweepNativePlanningRejectsExpiredAndFutureObservationWithoutRPC(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		arrange func(*testing.T, nativeObservationFixture) models.EVMSweepBalanceObservation
@@ -172,6 +173,7 @@ func TestEVMSweepNativePlanningExpiresSlowAndRetainedFeeQuotes(t *testing.T) {
 }
 
 func TestEVMSweepNativePlanningSerializesSecondGeneration(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	firstObservation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),

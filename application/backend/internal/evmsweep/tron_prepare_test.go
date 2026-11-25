@@ -54,6 +54,7 @@ func tronRequestFixture(t *testing.T) (preparationAuthority, ResolvedTronSourceS
 
 // Amount and destination come from the locked plan row: the schema's conservation check covers only the plan.
 func TestTronRequestCommitsToTheLockedPlan(t *testing.T) {
+	t.Parallel()
 	authority, resolved := tronRequestFixture(t)
 	now := time.Now().UTC()
 	reference := tronoutbound.ReferenceBlock{Number: 4242, ID: make([]byte, 32)}
@@ -103,6 +104,7 @@ func TestTronRequestCommitsToTheLockedPlan(t *testing.T) {
 }
 
 func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	reference := tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)}
 
@@ -157,6 +159,7 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 }
 
 func TestTronPrepareRefusesAMissingResolver(t *testing.T) {
+	t.Parallel()
 	// An EVM-built store has no Tron resolver: a Tron lease must be refused, not handed an EVM signer.
 	store := &ExecutionStore{policies: PolicySet{}}
 	_, err := store.PrepareTronSignedAttempt(
@@ -168,6 +171,7 @@ func TestTronPrepareRefusesAMissingResolver(t *testing.T) {
 }
 
 func TestTronExecutionStoreRefusesNoDatabase(t *testing.T) {
+	t.Parallel()
 	_, err := NewTronExecutionStore(nil, PolicySet{}, nil)
 	if err == nil ||
 		!strings.Contains(err.Error(), "Tron sweep execution store requires a database") {

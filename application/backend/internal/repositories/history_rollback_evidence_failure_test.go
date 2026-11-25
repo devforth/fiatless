@@ -165,6 +165,7 @@ func assertHistoryRollbackEvidenceAtomicity(
 }
 
 func TestHistoryCommitPagePreservesBothRollbackEvidenceFailureCauses(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	fixture.insertHistoryJob(t, "evm_txlist", true)
 	store, writer := prepareHistoryRollbackEvidenceFailureStore(t, fixture)
@@ -216,6 +217,7 @@ func TestHistoryCommitPagePreservesBothRollbackEvidenceFailureCauses(t *testing.
 }
 
 func TestHistoryWorkerRetriesWhenRollbackEvidenceCannotPersist(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	jobID := fixture.insertHistoryJob(t, "evm_txlist", true)
 	store, writer := prepareHistoryRollbackEvidenceFailureStore(t, fixture)

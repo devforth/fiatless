@@ -64,7 +64,6 @@ func TestTheUnrequestedArrivalDownDropsWhatItsUpCreated(t *testing.T) {
 
 // What arrived before the upgrade is raised by the upgrade itself, our own top-up left out.
 func TestUpgradingRaisesWhatAlreadyArrivedUnrequested(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	const treasury = "TUnrequestedUpgradeTreasury000001"
 	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, "TUnrequestedUpgradeDeposit00000001")
 	// A second customer who requested nothing: whatever arrives there is unrequested.

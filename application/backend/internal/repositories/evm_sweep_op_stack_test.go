@@ -106,6 +106,7 @@ func opStackNativePlanning(
 
 // The native leg leaves the L1 fee on the deposit address: an OP-stack node refuses a send that cannot pay it.
 func TestAnOPStackNativeSweepHoldsItsL1FeeInsideItsMaximum(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
 	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
@@ -170,6 +171,7 @@ func TestAnOPStackNativeSweepHoldsItsL1FeeInsideItsMaximum(t *testing.T) {
 
 // Nothing is planned, and so nothing held or signed, while the L1 fee cannot be priced within the ceiling.
 func TestAnOPStackSweepWhoseL1FeeCannotBeHeldPlansNothing(t *testing.T) {
+	t.Parallel()
 	tight := opStackSweepPolicy()
 	tight.MaximumTotalFeeAtomic = big.NewInt(4_000_000)
 	for _, test := range []struct {
@@ -203,6 +205,7 @@ func TestAnOPStackSweepWhoseL1FeeCannotBeHeldPlansNothing(t *testing.T) {
 
 // Each leg's gas and L1 fee stay within the total ceiling, the top-up's as much as the token leg's.
 func TestAnOPStackTopUpPastTheTotalCeilingPlansNothing(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	observation := observeERC20PlanningBalances(t, fixture, big.NewInt(2_000_000), big.NewInt(0))
 	node := &opStackERC20PlanningNode{
@@ -230,6 +233,7 @@ func TestAnOPStackTopUpPastTheTotalCeilingPlansNothing(t *testing.T) {
 
 // The top-up funds the token leg's L1 fee too, and both legs sign for their gas alone.
 func TestAnOPStackERC20SweepTopsUpTheTokenLegsL1Fee(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
 	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))

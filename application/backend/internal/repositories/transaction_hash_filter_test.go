@@ -14,6 +14,7 @@ import (
 // X3: XRPL rows keep rippled's spelling (bare, upper case), so the merchant's tx_hash filter matches the value as sent
 // or in that spelling; a hash spelled as stored still matches only itself.
 func TestTheTransactionHashFilterFindsAnXRPLHashInAnySpelling(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)

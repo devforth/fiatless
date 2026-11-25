@@ -94,6 +94,7 @@ func TestPersistedNativeTransactionRoundTrips(t *testing.T) {
 }
 
 func TestPersistedTRC20TransactionRoundTrips(t *testing.T) {
+	t.Parallel()
 	contract := persistedWireTestDestination
 	evidence, source := persistedWireFixture(t, &contract, 15_000_000)
 

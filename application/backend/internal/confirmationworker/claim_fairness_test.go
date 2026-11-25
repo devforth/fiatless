@@ -20,6 +20,7 @@ import (
 // The claim must pass, and a step that adds nothing to rewind must not wait for the decision either; only a reorg
 // fence and its rewind wait for it (scan's TestAReorgFenceWaitsForAReaderAlreadyActing).
 func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 
 	held, release := make(chan struct{}), make(chan struct{})
@@ -142,6 +143,7 @@ func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) 
 }
 
 func TestADecisionThatKeepsFailingDoesNotHoldTheQueue(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	linkTransactionToProject(t, fixture)
 
@@ -248,6 +250,7 @@ func requireParkedAtCommit(t *testing.T, result DrainResult, err error, transact
 
 // A late materialisation refused at COMMIT is parked like one refused at its statement, not claimed first forever.
 func TestALateMaterialisationRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	linkTransactionToProject(t, fixture)
 	refuseAtCommit(t, fixture.db, "project_asset_postings", "INSERT",
@@ -270,6 +273,7 @@ func TestALateMaterialisationRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
 
 // A failure before any claim names no transaction: the drain stops at once instead of parking one never claimed.
 func TestAFailureBeforeAnyClaimStopsTheDrain(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	result, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, "live:absent:canonical:v1")
 	var parked *TransactionError

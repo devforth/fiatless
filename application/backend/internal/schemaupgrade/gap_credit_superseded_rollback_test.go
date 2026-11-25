@@ -72,7 +72,6 @@ func gapSupersededArms(t *testing.T) []string {
 // prove-reversible cannot see this: its up-one re-applies the version before the dump. The rollback leaves the guard
 // the head's own text without the two arms, the two constraints as they were, and no trace of the reversal's link.
 func TestTheGapSupersededRollbackRestoresTheGuardAndConstraintsVerbatim(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	up := migrationBySlug(t, gapSupersededSlug, "up")
 	version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
 	if err != nil {

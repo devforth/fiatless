@@ -86,6 +86,7 @@ const (
 // coins and holds now commit first: a refusal spends the attempt, a "not now" waits about a block refunded, and both
 // keep the coins.
 func TestTheNodesDryRunDecidesEveryBitcoinSendOfCommittedBytes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, reason string
 		err          error
@@ -167,6 +168,7 @@ func shownTxID(t *testing.T, raw []byte) string {
 // The node, or a provider in front of it, sends on the bytes it was shown: they land, and the payout settles on them,
 // once, with no version ever signed over the treasury's other coin.
 func TestBytesTheNodeWasShownLandAsTheirPayoutsOnlyPayment(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"min relay fee not met, 100 < 141", "dust"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -214,6 +216,7 @@ func TestBytesTheNodeWasShownLandAsTheirPayoutsOnlyPayment(t *testing.T) {
 // E1, the operator's exit from a payout the node refuses for good: a self-spend of one of its coins confirms, so its
 // bytes can never land, and fail-spent-payout ends it and gives back its other coin.
 func TestAPayoutTheNodeRefusesEndsOnceASelfSpendOfOneOfItsCoinsConfirms(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 300_000)
 	f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 300_000)
@@ -245,6 +248,7 @@ func TestAPayoutTheNodeRefusesEndsOnceASelfSpendOfOneOfItsCoinsConfirms(t *testi
 // A refusal the node keeps giving spends one attempt a claim, each over the same bytes, and the last parks the payout for
 // an operator with its coins and holds: its bytes may still be mined, so nothing gives them back.
 func TestABitcoinPayoutTheNodeKeepsRefusingIsParkedWithItsCoins(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	node := &dryRunNode{reason: "dust"}
@@ -269,6 +273,7 @@ func TestABitcoinPayoutTheNodeKeepsRefusingIsParkedWithItsCoins(t *testing.T) {
 
 // A coin the node calls missing waits six blocks from its first such answer, however old; then it is refused.
 func TestABitcoinCoinTheNodeStillCallsMissingSixBlocksAfterItFirstDidIsRefused(t *testing.T) {
+	t.Parallel()
 	for blocks, want := range map[int64]string{5: dryRunLater, 6: dryRunRefused} {
 		t.Run(fmt.Sprintf("%d blocks after", blocks), func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -295,6 +300,7 @@ func TestABitcoinCoinTheNodeStillCallsMissingSixBlocksAfterItFirstDidIsRefused(t
 
 // A missing answer twice the wait old is an earlier episode, so the wait starts again rather than calling it gone.
 func TestAnOldMissingAnswerStartsTheWaitAgain(t *testing.T) {
+	t.Parallel()
 	for age, want := range map[int64]string{11: dryRunRefused, 12: dryRunLater} {
 		t.Run(fmt.Sprintf("%d blocks old", age), func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -341,6 +347,7 @@ func (n *spentCoinNode) SendRaw(context.Context, []byte) (SendOutcome, string, e
 // long the scanner has held the spend, the next pays from another coin, and the ingested spend parks the first for the
 // spent-coins door, never to be signed over other coins.
 func TestACoinSpentOutsideMakesItsPayoutWaitForTheIngester(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	spent := "0x" + nonPalindromicTxID
 	f.fund(t, spent, 0, 900_000) // the largest, so the first payout selects it
@@ -379,6 +386,7 @@ func TestACoinSpentOutsideMakesItsPayoutWaitForTheIngester(t *testing.T) {
 
 // The node checks the bytes the lane records and sends, and only briefly.
 func TestTheBitcoinDryRunIsTheVersionTheLaneRecordsAndSends(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	node := &dryRunNode{}
@@ -402,6 +410,7 @@ func TestTheBitcoinDryRunIsTheVersionTheLaneRecordsAndSends(t *testing.T) {
 // A dearer version commits over the same coins before the node sees it; one the node will not take, now or at all,
 // waits as a refused send does, and the version the node took before lands as the payout's one payment.
 func TestADearerBitcoinVersionTheNodeRefusesWaitsOverTheSameCoins(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ reason, want string }{
 		"not now": {"insufficient fee, rejecting replacement",
 			"queued 1/10 " + codeFeeBelowNodeFloor + " intents=2 holds=2 coin=reserved cases=0"},
@@ -444,6 +453,7 @@ func TestADearerBitcoinVersionTheNodeRefusesWaitsOverTheSameCoins(t *testing.T) 
 
 // Home's "Ready to pay out" reads 0 for the coin while the node refuses its payouts, even with no custody reading taken.
 func TestABitcoinAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	for vout, sats := range []int64{900_000, 800_000, 700_000, 650_000, 600_000} {
 		f.fund(t, "0x"+nonPalindromicTxID, vout, sats)
@@ -532,6 +542,7 @@ func TestABitcoinAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testi
 
 // One version, at maxfeerate 0 as for the send; the node's reason is its own, and only an answer is one.
 func TestTheBitcoinDryRunAsksTheNodesMempoolOfTheSignedBytes(t *testing.T) {
+	t.Parallel()
 	wire := []byte{0x02, 0x00, 0xab}
 	for _, tc := range []struct {
 		name, reply string

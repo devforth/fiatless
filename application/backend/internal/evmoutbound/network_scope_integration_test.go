@@ -12,6 +12,7 @@ import (
 )
 
 func TestWorkerSettleNextScopesCanonicalSettlementToWiredNetwork(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress,
 	)
@@ -33,6 +34,7 @@ func TestWorkerSettleNextScopesCanonicalSettlementToWiredNetwork(t *testing.T) {
 }
 
 func TestWorkerRecoverExpiredScopesPreparedAttemptToWiredNetwork(t *testing.T) {
+	t.Parallel()
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
 
@@ -50,6 +52,7 @@ func TestWorkerRecoverExpiredScopesPreparedAttemptToWiredNetwork(t *testing.T) {
 }
 
 func TestWorkerRecoverExpiredScopesUnsignedClaimToWiredNetwork(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 
@@ -67,6 +70,7 @@ func TestWorkerRecoverExpiredScopesUnsignedClaimToWiredNetwork(t *testing.T) {
 }
 
 func TestScopedEVMOutboundStoresRejectInvalidNetworkAllowlists(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})

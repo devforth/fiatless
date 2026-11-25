@@ -382,6 +382,7 @@ func (lane consumedNonceLane) reorgInThePayout(t *testing.T) {
 // CR-1: a proof counts only once its block is below the deepest reorg the scanner follows, so the door cannot fail a
 // payout that reorg can still land: it lands, and settles once.
 func TestADeepReorgCannotLandAPayoutTheConsumedNonceDoorFailed(t *testing.T) {
+	t.Parallel()
 	lane := seedConsumedNonceLane(t)
 	lane.nameTheTreasuryWallet(t)
 	const runtimeDepth = 8
@@ -419,6 +420,7 @@ func TestADeepReorgCannotLandAPayoutTheConsumedNonceDoorFailed(t *testing.T) {
 
 // A payout the chain itself failed is linked to its transaction: that transaction confirming again names no landing.
 func TestAPayoutTheChainFailedRaisesNoLandingIncident(t *testing.T) {
+	t.Parallel()
 	payout := settleAnEIP1559PayoutAs(t, true)
 	metaID := uuid.New()
 	testutil.MustExec(t, payout.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
@@ -442,6 +444,7 @@ func TestAPayoutTheChainFailedRaisesNoLandingIncident(t *testing.T) {
 // The defence behind it: a payout failed on a proof whose depth turned out short (the scanner now follows deeper)
 // lands anyway. The confirmation lane names it instead of skipping our own signed hash.
 func TestAFailedPayoutWhoseOwnBytesLandRaisesAnIncident(t *testing.T) {
+	t.Parallel()
 	lane := seedConsumedNonceLane(t)
 	const shortDepth = 1
 	lane.runLanes(t, shortDepth, 2)

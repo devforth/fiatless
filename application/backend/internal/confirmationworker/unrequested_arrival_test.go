@@ -274,6 +274,7 @@ func (f unrequestedFixture) scalar(t *testing.T, query string, args ...any) stri
 // The finder's probe and the refuter's, ported: in one stranger's call C (ether only) is paid the token, and D (the
 // token only) ether and the second token. Nothing posts or tells the merchant; each address and asset opens one incident.
 func TestAnUnrequestedArrivalOpensAnIncidentAndCreditsNothing(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 250_000_000),
@@ -305,6 +306,7 @@ func TestAnUnrequestedArrivalOpensAnIncidentAndCreditsNothing(t *testing.T) {
 // Our own top-up to a token-only address, a zero-value transfer and a token not yet active are not arrivals; a
 // stranger's ether is.
 func TestOnlyAStrangersPaymentOfAnActiveAssetOpensAnIncident(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	mustExec(t, f.db, `
 		UPDATE chain_asset_states
@@ -335,6 +337,7 @@ func TestOnlyAStrangersPaymentOfAnActiveAssetOpensAnIncident(t *testing.T) {
 
 // A reorg that takes one arrival lowers the incident; one that takes the last closes it.
 func TestAReorgLowersOrClosesTheIncident(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	first := f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 7_000_000)}, nil)

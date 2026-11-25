@@ -143,7 +143,6 @@ func (f *ledgerFixture) requireTotals(t *testing.T, when, want string) {
 // back one (two writers at once: bitcoinoutbound, which CI races). Only the postings write it, and the runbook's check
 // and repair find and fix totals that drifted.
 func TestEachLedgerAccountKeepsTheSumOfItsPostings(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLedgerFixture(t, "TLedgerBalanceTreasury00000000001")
 	duplicate := uuid.New()
 
@@ -221,7 +220,6 @@ func TestEachLedgerAccountKeepsTheSumOfItsPostings(t *testing.T) {
 
 // Upgrading sums each account's postings from before the migration, and the totals follow the postings after it.
 func TestUpgradingSumsEachAccountsEarlierPostings(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLedgerFixture(t, "TLedgerUpgradeTreasury00000000001")
 	// The down's own statements, past its guard for a database that holds rows.
 	drops := regexp.MustCompile(`(?m)^(?:DROP|CREATE) [^;]*;`).FindAllString(
@@ -243,7 +241,6 @@ func TestUpgradingSumsEachAccountsEarlierPostings(t *testing.T) {
 // 1,000,000 postings): no function sums an account's postings (closing one, disabled in v1, did too), and a payout's
 // hold reads none of the account's 2,001 postings whether the total refuses it or covers it.
 func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLiveFixture(t)
 	var summing []string
 	if err := f.db.Raw(`

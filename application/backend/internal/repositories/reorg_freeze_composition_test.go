@@ -150,6 +150,7 @@ func readReorgFreezeState(t *testing.T, sweep sweepReorgFixture, payout payoutBe
 
 // Both cases freeze the network's native account, in either order or in one rewind, and it thaws only once both end.
 func TestAPayoutAndASweepOrphanedOnOneNetworkShareTheFreeze(t *testing.T) {
+	t.Parallel()
 	type scenario struct{ oneRewind, sweepFreezesFirst, sweepBackFirst bool }
 	var scenarios []scenario
 	for _, oneRewind := range []bool{true, false} {
@@ -209,6 +210,7 @@ func TestAPayoutAndASweepOrphanedOnOneNetworkShareTheFreeze(t *testing.T) {
 
 // A freeze under either reorg word needs an open case of either kind, and an account such a case fences stays frozen.
 func TestAReorgFreezeUnderEitherWordNeedsAnOpenCaseOfEitherKind(t *testing.T) {
+	t.Parallel()
 	sweep := settleSweepForReorg(t)
 	setAccount := func(status, reason any) error {
 		return sweep.db.Transaction(func(tx *gorm.DB) error {
@@ -234,6 +236,7 @@ func TestAReorgFreezeUnderEitherWordNeedsAnOpenCaseOfEitherKind(t *testing.T) {
 
 // A payout's case that ends last must thaw what it owned last, even under the sweep's word.
 func TestAPayoutCaseEndingLastMustThawTheSweepsFreeze(t *testing.T) {
+	t.Parallel()
 	sweep := settleSweepForReorg(t)
 	payout := broadcastPayoutBesideSweep(t, sweep)
 	if err := rewindTransactions(t, sweep.db, sweep.transactionID); err != nil {

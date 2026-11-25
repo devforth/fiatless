@@ -6,6 +6,7 @@ import "testing"
 // credit and its treasury read family_off. A BIP49 one nests P2WPKH, whose spends nobody alters in flight (BIP141 asks
 // its scriptSig be exactly one push), so it is in the branch as they are; an unbound P2SH address still is not.
 func TestABIP49TreasuryPostsItsOutsideCreditsAsSegwitDoes(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, nestedSegwitTreasury)
 	mustExec(t, f.db, `
 		INSERT INTO chain_signer_bindings (

@@ -70,6 +70,7 @@ func (f *outboundFixture) coinbaseAt(t *testing.T, coin uuid.UUID, position int6
 // a depositor a pool pays in coinbases every few blocks held every other deposit back for good. Each coinbase coin
 // now waits out its 100 blocks, and the run sends the rest.
 func TestAConsolidationLeavesACoinbaseCoinOutUntilItIsAHundredBlocksDeep(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ordinary := "0x" + strings.Repeat("a1", 32)
 	f.fundDeposit(t, 21, ordinary, 0, 400_000)
@@ -107,6 +108,7 @@ func TestAConsolidationLeavesACoinbaseCoinOutUntilItIsAHundredBlocksDeep(t *test
 
 // Nothing to consolidate but coins the node would refuse opens no run.
 func TestOnlyImmatureCoinbaseCoinsOpenNoConsolidation(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	coin, _ := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	f.coinbaseAt(t, coin, 5)
@@ -122,6 +124,7 @@ func TestOnlyImmatureCoinbaseCoinsOpenNoConsolidation(t *testing.T) {
 
 // A treasury coin a coinbase created neither funds a payout nor reads as payable until it is 100 blocks deep.
 func TestATreasuryCoinbaseCoinPaysOutOnlyOnceItMatures(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct {
 		next      int64
 		want      string

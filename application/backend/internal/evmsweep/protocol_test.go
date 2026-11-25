@@ -10,6 +10,7 @@ import (
 
 // Folding base58check yields a string no address equals, so a mutex built on it silently stops excluding.
 func TestAddressFoldingIsAPropertyOfTheChain(t *testing.T) {
+	t.Parallel()
 	const tronAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
 	if got := TronProfile.comparableAddress(tronAddress); got != tronAddress {
@@ -42,6 +43,7 @@ func TestAddressFoldingIsAPropertyOfTheChain(t *testing.T) {
 
 // EqualFold on a Tron pair would let a custody gate pass on a mismatch.
 func TestAddressEqualityIsExactWhereCaseMatters(t *testing.T) {
+	t.Parallel()
 	const lower = "tr7nhqjekqxgtci8q8zy4pl8otszgjlj6t"
 	const mixed = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
@@ -58,6 +60,7 @@ func TestAddressEqualityIsExactWhereCaseMatters(t *testing.T) {
 
 // A `reference::bigint` cast raises 22P02 on a Tron reference and aborts the whole transaction.
 func TestChainIDIsDerivedNotCast(t *testing.T) {
+	t.Parallel()
 	chainID, err := EIP155Profile.chainIDFrom("56")
 	if err != nil || chainID != 56 {
 		t.Fatalf("EIP-155 chain id = %d, %v; want 56, nil", chainID, err)
@@ -78,6 +81,7 @@ func TestChainIDIsDerivedNotCast(t *testing.T) {
 
 // ChainID is only the EIP-155 replay fence, never a general network id.
 func TestPolicyIdentityFieldsAreMutuallyExclusive(t *testing.T) {
+	t.Parallel()
 	// normalized() first, as NewPolicySet does: that is where the freshness defaults are applied.
 	base := AssetPolicy{
 		AssetKey: "eth", MinimumSweepAmount: "0.01", RetainAmount: "0",
@@ -130,6 +134,7 @@ func TestPolicyIdentityFieldsAreMutuallyExclusive(t *testing.T) {
 
 // Policies differing only by namespace must hash apart, or a session could be planned under another family's policy.
 func TestPolicyDigestSeparatesFamilies(t *testing.T) {
+	t.Parallel()
 	evm := AssetPolicy{
 		ChainID: 1, AssetKey: "usdt", MinimumSweepAmount: "1", RetainAmount: "0",
 	}
@@ -152,6 +157,7 @@ func TestPolicyDigestSeparatesFamilies(t *testing.T) {
 }
 
 func TestPolicySetKeysByNetworkNotChainID(t *testing.T) {
+	t.Parallel()
 	set, err := NewPolicySet([]AssetPolicy{
 		{ChainID: 1, AssetKey: "usdt", MinimumSweepAmount: "1", RetainAmount: "0"},
 		{Namespace: TronProfile.Namespace, Reference: "0x2b6653dc",
@@ -182,6 +188,7 @@ func TestPolicySetKeysByNetworkNotChainID(t *testing.T) {
 }
 
 func TestTokenStandardsAreRefusedAcrossFamilies(t *testing.T) {
+	t.Parallel()
 	decimals := 6
 	set, err := NewPolicySet([]AssetPolicy{
 		{ChainID: 1, AssetKey: "usdt", MinimumSweepAmount: "1", RetainAmount: "0"},
@@ -220,6 +227,7 @@ func TestTokenStandardsAreRefusedAcrossFamilies(t *testing.T) {
 
 // An `evm-<n>` code's suffix must equal the runtime reference, which the pattern cannot express.
 func TestChainCodeCrossChecksTheReference(t *testing.T) {
+	t.Parallel()
 	if err := EIP155Profile.validateChainCode("evm-56", "56"); err != nil {
 		t.Fatalf("a consistent evm- code was refused: %v", err)
 	}
@@ -243,6 +251,7 @@ func TestChainCodeCrossChecksTheReference(t *testing.T) {
 }
 
 func TestHashShapesStayDiscriminated(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"1", "56", "0x2b6653dc"} {
 		evm := matchesPOSIX(EIP155Profile.ReferencePattern, value)
 		tron := matchesPOSIX(TronProfile.ReferencePattern, value)
@@ -265,6 +274,7 @@ func TestHashShapesStayDiscriminated(t *testing.T) {
 
 // A family missing from this inner join vanishes, and the drift finaliser then fails its sessions.
 func TestFamilyJoinCoversEveryProfile(t *testing.T) {
+	t.Parallel()
 	clause := familyJoinSQL("family")
 	for namespace, profile := range supportedProfiles {
 		for _, required := range []string{
@@ -294,6 +304,7 @@ func TestFamilyJoinCoversEveryProfile(t *testing.T) {
 }
 
 func TestFamilyAddressExpressionMatchesTheProfiles(t *testing.T) {
+	t.Parallel()
 	expression := familyAddressExpression("family", "signer.main_address")
 	if !strings.Contains(expression, "family.fold_case") ||
 		!strings.Contains(expression, "lower(signer.main_address)") {
@@ -306,6 +317,7 @@ func TestFamilyAddressExpressionMatchesTheProfiles(t *testing.T) {
 
 // An unknown namespace would select every chain's rows; case variants are refused too, as matching is exact.
 func TestUnsupportedNamespaceFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, namespace := range []string{
 		"", "bip122", "cosmos", "EIP155", "SOLANA", "XRPL",
 	} {

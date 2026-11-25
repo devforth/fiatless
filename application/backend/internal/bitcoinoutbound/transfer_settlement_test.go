@@ -29,6 +29,7 @@ func (f *outboundFixture) trySettleAsRuntime(t *testing.T) error {
 // A Bitcoin payout pays by an output of its amount to its destination. A spend of its coins that pays none is refused
 // every pass, holds kept, until an operator rules; the lane then settles it as ruled.
 func TestABitcoinPayoutSettlesOnlyOnAnOutputOfItsAmountToItsDestination(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ outcome, want string }{
 		{"delivered", "confirmed/-: - holds=network_fee:consumed,principal:consumed " +
 			"postings=network_fee:0.0000156,principal:0.005 events=withdrawal.confirmed"},

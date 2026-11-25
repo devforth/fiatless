@@ -33,6 +33,7 @@ import (
 // payout's says what it paid, once, each says what getTransaction does after the link task, and a customer's payment
 // in the same blocks is credited as before.
 func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(t *testing.T) {
+	t.Parallel()
 	for _, network := range []struct {
 		name string
 		// How many blocks the node's head moves past the sends before the scanner reads them: the count or more.
@@ -165,6 +166,7 @@ func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(
 // An ERC-20 call that succeeded and moved nothing fails the payout: from the confirming step on, neither
 // transaction.confirmed nor getTransaction says it paid.
 func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []struct {
 		name                 string
 		delivered, laneFirst bool
@@ -235,6 +237,7 @@ func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
 // A send whose answer was lost confirms before its lane adopts it: a leg's confirmation repeats once linked, a
 // payout's is sent then, and each last one says what getTransaction does.
 func TestASendWhoseAnswerWasLostIsAnnouncedAsItsLaneAdoptsIt(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"sweep leg", "payout"} {
 		t.Run(target, func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
@@ -313,6 +316,7 @@ func TestASendWhoseAnswerWasLostIsAnnouncedAsItsLaneAdoptsIt(t *testing.T) {
 
 // No lane writes it, but a claim on a payout the install cannot see would announce nothing and come back every pass.
 func TestAPayoutLinkedWhereTheInstallCannotSeeItIsNotClaimedLate(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	ctx := context.Background()
 	payouts := f.payoutWorker(t)
@@ -348,6 +352,7 @@ func TestAPayoutLinkedWhereTheInstallCannotSeeItIsNotClaimedLate(t *testing.T) {
 // A payout to one of the install's own customer addresses: while its lane has not adopted it, its customer side alone
 // would read as money in, so its confirmation waits, and the customer address's credit posts at confirmation anyway.
 func TestAPayoutToACustomerAddressIsAnnouncedOnceItsLaneAdoptsIt(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []struct {
 		name            string
 		token, answered bool
@@ -413,6 +418,7 @@ func TestAPayoutToACustomerAddressIsAnnouncedOnceItsLaneAdoptsIt(t *testing.T) {
 // An ERC-20 payout the chain leaves undecided, credited elsewhere (unclear) or skimmed in transit (short), is announced
 // once its outcome is decided: by an operator's ruling, or as the short transfer settles beside its incident.
 func TestAnUndecidedPayoutIsAnnouncedOnceItsOutcomeIsDecided(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []struct {
 		name, ruling, settled string
 		skim                  bool
@@ -494,6 +500,7 @@ func TestAnUndecidedPayoutIsAnnouncedOnceItsOutcomeIsDecided(t *testing.T) {
 // migration queued what it could still announce: the drain returns at once, or after announcing the transaction once
 // in today's key.
 func TestAnEarlierVersionsConfirmationDoesNotSpinTheLatePayoutClaim(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []struct {
 		name, rewrite string
 		announced     int64
@@ -584,6 +591,7 @@ func latePayoutBackfill(t *testing.T) string {
 // nothing when it was not announced, and once it confirms again its last transaction.confirmed says what getTransaction
 // does. Held until its lane adopts it, answered and settled, or reorganised out while only detected.
 func TestARevertTakesBackWhatThePayoutsTransactionWasAnnouncedAs(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []struct {
 		name                       string
 		customer, answered, settle bool

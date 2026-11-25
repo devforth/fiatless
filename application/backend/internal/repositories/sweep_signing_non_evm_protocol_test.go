@@ -9,6 +9,7 @@ import (
 
 // Evaluated, not inserted: on the EVM path the allocator trigger assigns the nonce before the CHECK sees it.
 func TestNonceRequiredExactlyWhenTheProtocolHasOne(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	var definition string

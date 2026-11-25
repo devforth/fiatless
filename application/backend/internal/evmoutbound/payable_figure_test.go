@@ -13,6 +13,7 @@ import (
 // Home's "ready to pay out" and the payout form's "Available": a payout of exactly that amount must pass the fee hold
 // preparation places on the ledger, which is priced up to the network's fee ceiling.
 func TestAPayoutOfThePayableFigurePassesPreparation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		token        bool

@@ -481,6 +481,7 @@ func refusedWith(err error, sqlState, message string) bool {
 
 // A failed transfer still burns its fee: the leg settles for the fee alone, consuming the hold against that posting.
 func TestAFailedConsolidationSettlesFeeOnly(t *testing.T) {
+	t.Parallel()
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
 			fixture := lane.open(t)
@@ -540,6 +541,7 @@ func TestAFailedConsolidationSettlesFeeOnly(t *testing.T) {
 }
 
 func TestASuccessfulConsolidationSettles(t *testing.T) {
+	t.Parallel()
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
 			fixture := lane.open(t)
@@ -572,6 +574,7 @@ func TestASuccessfulConsolidationSettles(t *testing.T) {
 // The scanner's rewind takes a confirmed consolidation back between the settlement's read and its locks: no family
 // settles it, and the leg stays broadcast on its hold.
 func TestAConsolidationTheRewindTookBackIsNotSettled(t *testing.T) {
+	t.Parallel()
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
 			fixture := lane.open(t)
@@ -641,6 +644,7 @@ func TestAConsolidationTheRewindTookBackIsNotSettled(t *testing.T) {
 
 // Only CompleteFinishedSessions writes completed_at, so a lane that never calls it enrols each wallet once.
 func TestTheSameDepositAddressIsConsolidatedTwice(t *testing.T) {
+	t.Parallel()
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
 			fixture := lane.open(t)
@@ -674,6 +678,7 @@ func TestTheSameDepositAddressIsConsolidatedTwice(t *testing.T) {
 
 // The sidecar is replay evidence; an editable or orphaned one would let a second includable transaction be signed.
 func TestASweepSidecarIsImmutableAndBoundToItsIntent(t *testing.T) {
+	t.Parallel()
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
 			fixture := lane.open(t)
@@ -714,6 +719,7 @@ type replayLane interface {
 
 // A second signature is a second includable transaction, so the retry must return the same bytes.
 func TestACrashBetweenSigningAndSubmittingReplaysTheSameEvidence(t *testing.T) {
+	t.Parallel()
 	for _, lane := range []struct {
 		name string
 		open func(t *testing.T) replayLane

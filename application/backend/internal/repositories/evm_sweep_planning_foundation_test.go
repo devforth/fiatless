@@ -48,6 +48,7 @@ var evmSweepPlanningRelations = []string{
 }
 
 func TestEVMSweepQueueSessionPinsPolicyAndReplays(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	ensureSweepFixtureEnabled(t, db, fixture)
@@ -86,6 +87,7 @@ func TestEVMSweepQueueSessionPinsPolicyAndReplays(t *testing.T) {
 }
 
 func TestEVMSweepQueueSessionRejectsStaleOrFutureAllowlistRevision(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name      string
 		activated time.Time
@@ -127,6 +129,7 @@ func TestEVMSweepQueueSessionRejectsStaleOrFutureAllowlistRevision(t *testing.T)
 }
 
 func TestEVMSweepQueueSessionRejectsZeroTreasury(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	ensureSweepFixtureEnabledWithTreasury(t, db, fixture,
@@ -143,6 +146,7 @@ func TestEVMSweepQueueSessionRejectsZeroTreasury(t *testing.T) {
 }
 
 func TestEVMSweepQueueSessionConcurrentActiveAssetHasOneWinner(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	ensureSweepFixtureEnabled(t, db, fixture)
@@ -186,6 +190,7 @@ func TestEVMSweepQueueSessionConcurrentActiveAssetHasOneWinner(t *testing.T) {
 }
 
 func TestEVMSweepQueueSessionRejectsUnavailablePolicy(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	ensureSweepFixtureEnabled(t, db, fixture)
@@ -206,6 +211,7 @@ func TestEVMSweepQueueSessionRejectsUnavailablePolicy(t *testing.T) {
 }
 
 func TestEVMSweepQueueSessionFailsClosedWithoutDeploymentPolicy(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	ensureSweepFixtureEnabled(t, db, fixture)
@@ -225,6 +231,7 @@ func TestEVMSweepQueueSessionFailsClosedWithoutDeploymentPolicy(t *testing.T) {
 }
 
 func TestEVMSweepItemActiveLaneIsPerAsset(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, fixture)
@@ -266,6 +273,7 @@ func TestEVMSweepItemActiveLaneIsPerAsset(t *testing.T) {
 }
 
 func TestEVMSweepItemRejectsZeroSourceAddress(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, fixture)

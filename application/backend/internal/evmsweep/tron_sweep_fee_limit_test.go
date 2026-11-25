@@ -12,6 +12,7 @@ import (
 // TRON_OUTBOUND_FEE_LIMIT_SUN the token's sweep waits unplanned with its item uncharged, as the token's payouts wait;
 // at the limit it plans.
 func TestATronTokenSweepPastThePayoutFeeLimitWaitsUnchargedThenPlans(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	ctx := context.Background()
 	if err := f.worker.QueueSessions(ctx); err != nil {

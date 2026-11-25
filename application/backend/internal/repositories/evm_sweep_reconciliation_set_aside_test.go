@@ -140,6 +140,7 @@ func driveTenSweepsToReconciliation(t *testing.T) (*gorm.DB, outboundAssetFixtur
 
 // One sweep case among ten whose claim keeps conflicting is set aside; the nine others are claimed.
 func TestASweepReconciliationCaseWhoseClaimKeepsFailingIsSetAsideAndTheOthersAreClaimed(t *testing.T) {
+	t.Parallel()
 	db, asset, cases := driveTenSweepsToReconciliation(t)
 	poison := cases[6]
 	testutil.MustExec(t, db, `CREATE FUNCTION test_refuse_sweep_case() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -190,6 +191,7 @@ func TestASweepReconciliationCaseWhoseClaimKeepsFailingIsSetAsideAndTheOthersAre
 // A sweep case whose claim the database refused stayed first in line on every claim of its networks; now it waits
 // for an operator after quarantine.Threshold claims.
 func TestASweepReconciliationCaseWhoseClaimKeepsFailingIsSetAside(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	var caseID uuid.UUID
 	if err := fixture.db.Raw(`SELECT id FROM evm_sweep_reconciliation_cases WHERE evm_sweep_leg_execution_id = ?`,

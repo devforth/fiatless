@@ -13,6 +13,7 @@ import (
 )
 
 func TestAKnownFeeConvergesWithAnObservationThatRecordedNone(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-fee-converge")
 	writer, err := canonical.NewWriter(db)

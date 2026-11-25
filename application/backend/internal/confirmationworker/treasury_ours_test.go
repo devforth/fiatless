@@ -15,6 +15,7 @@ import (
 
 // A payout's treasury movement is the withdrawal's to post; the branch posting it too would debit it twice.
 func TestAPayoutIsNeverPostedByTheTreasuryBranch(t *testing.T) {
+	t.Parallel()
 	t.Run("before settlement, by its signed intent", func(t *testing.T) {
 		fixture := broadcastTronWithdrawal(t)
 		openTreasuryOnPayoutNetwork(t, fixture)

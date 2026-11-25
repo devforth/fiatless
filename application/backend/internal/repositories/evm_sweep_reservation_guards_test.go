@@ -45,6 +45,7 @@ type activeHoldRow struct {
 
 // The signing mutex lives on active_evm_address_lanes via the fee reservation, not on enrolment.
 func TestEVMSweepReservationReservedSourceMutex(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -82,6 +83,7 @@ func TestEVMSweepReservationReservedSourceMutex(t *testing.T) {
 }
 
 func TestEVMSweepReservationDeferredLifecycle(t *testing.T) {
+	t.Parallel()
 	t.Run("reserved item requires active hold", func(t *testing.T) {
 		fixture := newSweepReservationNativeFixture(t, "1")
 		err := fixture.db.Transaction(func(tx *gorm.DB) error {
@@ -222,6 +224,7 @@ func TestEVMSweepReservationDeferredLifecycle(t *testing.T) {
 
 // A session's own status change is checked against its legs: one on chain keeps it from being cancelled.
 func TestEVMSweepSessionCancelledUnderABroadcastLegIsRefused(t *testing.T) {
+	t.Parallel()
 	fixture, _ := seedBroadcastSweep(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	err := fixture.db.Transaction(func(tx *gorm.DB) error {
@@ -243,6 +246,7 @@ func TestEVMSweepSessionCancelledUnderABroadcastLegIsRefused(t *testing.T) {
 }
 
 func TestEVMSweepReservationExactNativeAndERC20Provenance(t *testing.T) {
+	t.Parallel()
 	t.Run("native maximum fee", func(t *testing.T) {
 		fixture := newSweepReservationNativeFixture(t, "1")
 		wrongAmount := fixture.reservation
@@ -313,6 +317,7 @@ func TestEVMSweepReservationExactNativeAndERC20Provenance(t *testing.T) {
 }
 
 func TestEVMSweepReservationRejectsFuturePlanEvidence(t *testing.T) {
+	t.Parallel()
 	t.Run("newer native generation", func(t *testing.T) {
 		fixture := newSweepReservationNativeFixture(t, "1")
 		if err := reserveSweepFee(
@@ -410,6 +415,7 @@ func TestEVMSweepReservationRejectsFuturePlanEvidence(t *testing.T) {
 }
 
 func TestEVMSweepReservationSharedSolvencyAndHoldView(t *testing.T) {
+	t.Parallel()
 	t.Run("view unions active withdrawal and sweep holds", func(t *testing.T) {
 		fixture := newSweepReservationNativeFixture(t, "1")
 		if err := reserveSweepFee(
@@ -503,6 +509,7 @@ func TestEVMSweepReservationSharedSolvencyAndHoldView(t *testing.T) {
 }
 
 func TestEVMSweepReservationActiveLaneUnion(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepReservationERC20Fixture(t, "1")
 	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -841,6 +848,7 @@ func containsString(values []string, want string) bool {
 }
 
 func TestEVMSweepReservationRejectsReleaseAfterSessionCancellation(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,

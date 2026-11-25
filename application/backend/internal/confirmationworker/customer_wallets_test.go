@@ -66,6 +66,7 @@ func restWallets(record *repositories.ExternalTransactionRecord) []statusOutboxW
 
 // Two customer addresses paid by an outside counterparty: each address gets its own amount.
 func TestAConfirmationNamesEachCustomerAddressWithItsOwnAmounts(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	var first struct {
 		ID         uuid.UUID `gorm:"column:id"`
@@ -159,6 +160,7 @@ func revertThroughTheScanner(t *testing.T, fixture lateLinkFixture) {
 
 // A revert with no confirmation since repeats nothing.
 func TestARevertRepeatsOnlyTheConfirmationItUndoes(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
 	revertThroughTheScanner(t, fixture)
@@ -194,6 +196,7 @@ func TestARevertRepeatsOnlyTheConfirmationItUndoes(t *testing.T) {
 
 // A payout to an outside address moved nothing at a customer address, so neither read names one.
 func TestAPayoutsConfirmationNamesNoCustomerAddress(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	mustExec(t, fixture.db, `UPDATE chain_effects SET wallet_id = NULL WHERE id = ?`, fixture.ownedEffectID)
 	seedLinkedPayout(t, fixture, "2.5")
@@ -360,6 +363,7 @@ func walletNets(t *testing.T, db *gorm.DB, transactionID uuid.UUID) []string {
 
 // customer_payments' rule in the event, getTransaction and the console alike; the install's amounts keep every leg.
 func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
+	t.Parallel()
 	const outsider = "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb"
 	outside := func(lateLinkFixture) *string { return ptr(outsider) }
 	noSender := func(lateLinkFixture) *string { return nil }
@@ -624,6 +628,7 @@ func announceAgain(t *testing.T, fixture lateLinkFixture) {
 
 // A credit that posts after the confirmation repeats it, same generation, naming every customer; nothing new, no repeat.
 func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
 	first := restWallets(getTransactionRecord(t, fixture))
@@ -681,6 +686,7 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 // The fixture names no sender, so a late debit at the treasury makes the payment our own spend: the repeat names no one,
 // the revert both confirmations' customers.
 func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
 	first := restWallets(getTransactionRecord(t, fixture))
@@ -706,6 +712,7 @@ func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
 // Late events take the customer's credit back and make the payment our own spend: no customer is credited any more, yet
 // the verdict the first confirmation stored is restated, so readers asking it by key see the change.
 func TestALateEventThatEndsEveryCreditRestatesTheStoredVerdict(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
 	first := restWallets(getTransactionRecord(t, fixture))
@@ -788,6 +795,7 @@ func permutations(events []deliveredEvent) [][]deliveredEvent {
 // of the real payloads, delivered in every order and each twice, must end at what getTransaction showed after that
 // prefix's newest event.
 func TestCreditsSetFromTheNewestEventEndWhereTheChainDid(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
 	truth := []map[creditKey]string{restCredits(t, fixture)}

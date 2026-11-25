@@ -282,6 +282,7 @@ func sweepTransactionNet(t *testing.T, db *gorm.DB, transactionID uuid.UUID) *bi
 }
 
 func TestEVMSweepReorgFencesSettledLegAndResolvesOnExactReappearance(t *testing.T) {
+	t.Parallel()
 	fixture := settleSweepForReorg(t)
 	fee := new(big.Rat)
 	if _, ok := fee.SetString(exactAtomic(t, sweepReorgFeeAtomic).String()); !ok {
@@ -339,6 +340,7 @@ func TestEVMSweepReorgFencesSettledLegAndResolvesOnExactReappearance(t *testing.
 }
 
 func TestEVMSweepReorgEmitsIntegratorEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := settleSweepForReorg(t)
 	reorgSweepTransaction(t, fixture)
 
@@ -367,6 +369,7 @@ func TestEVMSweepReorgEmitsIntegratorEvidence(t *testing.T) {
 }
 
 func TestEVMSweepReorgCaseRequiresASettledLeg(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	err := db.Exec(`
@@ -396,6 +399,7 @@ func TestEVMSweepReorgCaseRequiresASettledLeg(t *testing.T) {
 }
 
 func TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount(t *testing.T) {
+	t.Parallel()
 	fixture := settleSweepForReorg(t)
 	reorgSweepTransaction(t, fixture)
 	var reorgCase struct {
@@ -431,6 +435,7 @@ func TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount(t *t
 
 // Hand-inserted: the runtime writes case and fence together, so nothing else reaches this refusal.
 func TestEVMSweepReorgCaseMustFenceItsPrincipalAccount(t *testing.T) {
+	t.Parallel()
 	fixture := settleSweepForReorg(t)
 	var former struct {
 		BlockID   uuid.UUID `gorm:"column:inclusion_block_id"`

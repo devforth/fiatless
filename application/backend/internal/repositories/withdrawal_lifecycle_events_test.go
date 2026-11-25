@@ -86,6 +86,7 @@ func requireMoney(t *testing.T, payload map[string]any, assetID uuid.UUID, amoun
 }
 
 func TestEveryWithdrawalTransitionWritesItsEvent(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	withdrawalID := seedExhaustibleWithdrawal(t, db, fixture, 0, 10)
@@ -149,6 +150,7 @@ func TestEveryWithdrawalTransitionWritesItsEvent(t *testing.T) {
 }
 
 func TestAWithdrawalEventCannotOutliveARolledBackTransition(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	withdrawalID := seedExhaustibleWithdrawal(t, db, fixture, 0, 10)
@@ -204,6 +206,7 @@ type lifecycleRollback struct{}
 func (*lifecycleRollback) Error() string { return "abandon the lifecycle transition" }
 
 func TestExhaustedAttemptsAnnounceThemselves(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	withdrawalID := seedExhaustibleWithdrawal(t, db, fixture, 10, 10)
@@ -231,6 +234,7 @@ func TestExhaustedAttemptsAnnounceThemselves(t *testing.T) {
 }
 
 func TestARepeatedStatusEmitsOneEvent(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	withdrawalID := seedExhaustibleWithdrawal(t, db, fixture, 0, 10)
@@ -267,6 +271,7 @@ func TestARepeatedStatusEmitsOneEvent(t *testing.T) {
 
 // Tests run as the schema owner; a trigger that works for it can still fail for the runtime role.
 func TestTheRuntimeRoleCanWriteLifecycleEvents(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	withdrawalID := seedExhaustibleWithdrawal(t, db, fixture, 0, 10)

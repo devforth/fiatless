@@ -9,7 +9,6 @@ import (
 // The console's wallet views (and customer_payments) meet each effect at its own wallet, not at every wallet of the
 // network; EVM wallets keep EIP-55 while their effects are lowercase.
 func TestTheWalletViewsMeetEachEffectOnceNotOncePerWallet(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	const wallets, effects = 200, 2000
 	for _, family := range []struct{ namespace, reference, treasury, address string }{
 		{"eip155", "11155111", "0xAbC0000000000000000000000000000000000999", `'0xAB' || lpad(to_hex(n), 38, '0')`},

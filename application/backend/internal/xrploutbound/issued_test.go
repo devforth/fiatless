@@ -200,6 +200,7 @@ func (f *issuedFixture) prepare(t *testing.T, execution *Execution) (PreparedTra
 }
 
 func TestAnIssuedWithdrawalSignsAnAmountObjectExactly(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.payable(t)
 	execution := f.claimIssued(t)
@@ -265,6 +266,7 @@ func TestAnIssuedWithdrawalSignsAnAmountObjectExactly(t *testing.T) {
 
 // Every condition is permanent, so each must be named, and refused before the key is touched.
 func TestEveryTrustLineRefusalHasItsOwnName(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct {
 		requiresAuthorization bool
 		arrange               func(t *testing.T, f *issuedFixture)
@@ -365,6 +367,7 @@ func TestEveryTrustLineRefusalHasItsOwnName(t *testing.T) {
 }
 
 func TestAnUnobservedReserveIsNotSolvent(t *testing.T) {
+	t.Parallel()
 	for name, arrange := range map[string]func(t *testing.T, f *issuedFixture){
 		"never observed": func(t *testing.T, f *issuedFixture) {
 			f.trustLine(t, treasuryAddress, exactIssuedAmount, exactIssuedAmount, false, false, true)
@@ -395,6 +398,7 @@ func TestAnUnobservedReserveIsNotSolvent(t *testing.T) {
 
 // The Go check is for the message; the trigger must refuse on its own.
 func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.payable(t)
 	execution := f.claimIssued(t)
@@ -433,6 +437,7 @@ func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
 }
 
 func TestTheDatabaseRefusesAnAmountTheWithdrawalIsNotFor(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.payable(t)
 	execution := f.claimIssued(t)
@@ -491,6 +496,7 @@ func (n *issuedNode) Submit(context.Context, string) (SendOutcome, string, error
 func (n *issuedNode) Simulate(context.Context, map[string]any) (string, error) { return "", nil }
 
 func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	// No seeded evidence: the refusal must come from this cycle's node reads.
 	node := &issuedNode{
@@ -543,6 +549,7 @@ func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
 }
 
 func TestTheIssuedCurrencySchemaIsInstalled(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	for _, relation := range []string{

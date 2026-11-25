@@ -12,11 +12,6 @@ import (
 
 // Ready, as a halt is, and named: a recovery that holds every payout clears only when an operator accepts it.
 func TestReadinessNamesAnOpenRecovery(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	owner := testutil.NewPostgresDB(t)
 	router, _ := readinessFixture(t, openRuntimeDatabase(t, owner))
 	const named = "a point-in-time recovery (%s) holds every payout, sweep and new deposit address until an " +

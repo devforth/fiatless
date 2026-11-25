@@ -36,6 +36,7 @@ func (f *treasuryFixture) requireConfirmations(t *testing.T, required int) {
 
 // No count, no confirmed depth: the reading is withheld rather than taken where a reorg may reach.
 func TestABitcoinReadingNeedsACountPolicy(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, segwitTreasury)
 	f.record(t, treasuryTransaction{position: 900, effects: []treasuryEffect{{address: f.network.treasury, amount: "1"}}})
 	f.record(t, treasuryTransaction{position: 990, stalled: true, effects: []treasuryEffect{

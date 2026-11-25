@@ -118,6 +118,7 @@ func (f *tronTRC20SweepFixture) heldOnChain(address string, native bool) *big.In
 // treasury is credited 150; the wallet then reads 0 on chain and in the ledger. If a decoder later records the same
 // 50, the ledger counts it twice, and the reconciliation raises that as the ledger above the chain.
 func TestACreditedDepositGapIsSweptWholeAndTheTreasuryCreditEqualsIt(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	firstBlock := f.blockID
 	f.node.token[f.deposit.Address()] = big.NewInt(150_000_000)
@@ -195,6 +196,7 @@ func TestACreditedDepositGapIsSweptWholeAndTheTreasuryCreditEqualsIt(t *testing.
 
 // The native leg moves a credited gap too: its ceiling is the whole balance, not the decoded part.
 func TestACreditedNativeGapIsInTheSweepsCeiling(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	// 10 decoded at block 1; the node holds 20.
 	f.reconcilePair(t, 1, func(address string, native bool) *big.Int {

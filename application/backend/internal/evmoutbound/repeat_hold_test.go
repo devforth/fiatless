@@ -139,6 +139,7 @@ func TestAnEVMClaimLeavesAPayoutAnOutflowAlreadyPaidQueued(t *testing.T) {
 
 // A repeated payout first in line holds back nothing behind it: the claim passes it by.
 func TestAPayoutQueuedBehindARepeatedOneIsClaimed(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	seedOutflowIncident(t, fixture, storeDestination, "1.25", "1250000")
 	behind := uuid.New()
@@ -159,6 +160,7 @@ func TestAPayoutQueuedBehindARepeatedOneIsClaimed(t *testing.T) {
 // R30-MONEY-1: the EVM claim waits on its signer lane's lock between reading its candidate and writing it; a hold
 // committed meanwhile, as hold-payout-sends commits one before the runbook's check, leaves the payout queued.
 func TestAnEVMClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
+	t.Parallel()
 	for name, hold := range map[string]func(t *testing.T, fixture storeFixture){
 		"payout sends": func(t *testing.T, fixture storeFixture) {
 			if _, err := ops.HoldPayoutSends(context.Background(), fixture.db, ops.PayoutSendHoldRequest{

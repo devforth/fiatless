@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -218,13 +219,16 @@ func TestTheProcessStillStopsOnItsOwnFailures(t *testing.T) {
 		name    string
 		breakIt func(t *testing.T, admin *gorm.DB, cfg *config.Config)
 		want    string
+		// Bounds the unreachable database's retries; every other case fails well inside the default 3 s.
+		bound time.Duration
 	}{
 		{
 			name: "its database does not answer",
 			breakIt: func(_ *testing.T, _ *gorm.DB, cfg *config.Config) {
 				cfg.Database.DSN = "postgres://fiatless_runtime:unused@127.0.0.1:1/fiatless?sslmode=verify-full"
 			},
-			want: "connect to postgres",
+			want:  "connect to postgres",
+			bound: 500 * time.Millisecond,
 		},
 		{
 			name: "its schema is not the one it was built for",
@@ -255,8 +259,7 @@ func TestTheProcessStillStopsOnItsOwnFailures(t *testing.T) {
 				t.Fatalf("load the configuration: %v", err)
 			}
 			test.breakIt(t, admin, cfg)
-			// Bounds the unreachable database's retries; every other case fails well inside it.
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(test.bound, 3*time.Second))
 			defer cancel()
 			application, err := New(ctx, cfg)
 			if application != nil {

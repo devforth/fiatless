@@ -237,6 +237,7 @@ func newLifecycleEVMNode(t *testing.T, to string, position int64, blockTime time
 }
 
 func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "evm-lifecycle")

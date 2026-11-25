@@ -18,6 +18,7 @@ import (
 )
 
 func TestEVMSweepPlanningStoreClaimsOnceAndFencesReclaim(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	session := newQueuedSweepSession(t, db, fixture)
@@ -90,6 +91,7 @@ func TestEVMSweepPlanningStoreClaimsOnceAndFencesReclaim(t *testing.T) {
 }
 
 func TestEVMSweepPlanningStoreTransitionsCompletedPlanningToPlanned(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	newSweepDepositWallet(t, db, fixture)
@@ -125,6 +127,7 @@ func TestEVMSweepPlanningStoreTransitionsCompletedPlanningToPlanned(t *testing.T
 }
 
 func TestEVMSweepPlanningStorePagesAtomicallyWithoutExecution(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	for range 3 {
@@ -191,6 +194,7 @@ func TestEVMSweepPlanningStorePagesAtomicallyWithoutExecution(t *testing.T) {
 }
 
 func TestEVMSweepPlanningStoreFreezesCutoffAndEligibility(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	valid := newSweepDepositWallet(t, db, fixture)
@@ -240,6 +244,7 @@ func TestEVMSweepPlanningStoreFreezesCutoffAndEligibility(t *testing.T) {
 }
 
 func TestEVMSweepPlanningStoreKeepsEarlierAssetRequestAcrossRevision(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, fixture)
@@ -289,6 +294,7 @@ func TestEVMSweepPlanningStoreKeepsEarlierAssetRequestAcrossRevision(t *testing.
 }
 
 func TestEVMSweepPlanningStoreRejectsInconsistentCustodyIdentity(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name   string
 		mutate func(*testing.T, *gorm.DB, models.DepositWallet)
@@ -352,6 +358,7 @@ func TestEVMSweepPlanningStoreRejectsInconsistentCustodyIdentity(t *testing.T) {
 }
 
 func TestEVMSweepPlanningStoreEnrolsNativeAndTokenAtOneAddress(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, fixture)
@@ -421,6 +428,7 @@ func TestEVMSweepPlanningStoreEnrolsNativeAndTokenAtOneAddress(t *testing.T) {
 }
 
 func TestEVMSweepPlanningStoreRollsBackItemWhenCursorUpdateFails(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	newSweepDepositWallet(t, db, fixture)
@@ -455,6 +463,7 @@ func TestEVMSweepPlanningStoreRollsBackItemWhenCursorUpdateFails(t *testing.T) {
 }
 
 func TestEVMSweepPlanningStorePolicyDriftFailsSessionAndReleasesLanes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	for range 2 {
@@ -501,6 +510,7 @@ func TestEVMSweepPlanningStorePolicyDriftFailsSessionAndReleasesLanes(t *testing
 }
 
 func TestEVMSweepPlanningStoreReplicaPolicyMismatchDoesNotMutateSession(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	newSweepDepositWallet(t, db, fixture)
@@ -552,6 +562,7 @@ func TestEVMSweepPlanningStoreReplicaPolicyMismatchDoesNotMutateSession(t *testi
 }
 
 func TestEVMSweepPlanningStoreCheckpointUnavailabilityRemainsRetryable(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	newSweepDepositWallet(t, db, fixture)
@@ -608,6 +619,7 @@ func TestEVMSweepPlanningStoreCheckpointUnavailabilityRemainsRetryable(t *testin
 }
 
 func TestEVMSweepPlanningStoreFinalizesExhaustedSessionAndReleasesLanes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	for range 2 {
@@ -677,6 +689,7 @@ func TestEVMSweepPlanningStoreFinalizesExhaustedSessionAndReleasesLanes(t *testi
 }
 
 func TestEVMSweepPlanningStoreAllowlistDriftFailsQueuedSession(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	session := newQueuedSweepSession(t, db, fixture)
@@ -699,6 +712,7 @@ func TestEVMSweepPlanningStoreAllowlistDriftFailsQueuedSession(t *testing.T) {
 }
 
 func TestEVMSweepPlanningStoreBoundsTheLease(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	newQueuedSweepSession(t, db, fixture)
@@ -791,6 +805,7 @@ func newPlannerDepositWallet(
 }
 
 func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	quiet := newSweepDepositWallet(t, db, fixture)
@@ -906,6 +921,7 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 // behind it, and the late-event claim's promotion. The skipped wallet waits out its hold in every session, the one Sweep
 // now queues included, and is planned after it; a credited gap or an accepted arrival does not wait.
 func TestABalanceMovedWithNoNewEffectOrConfirmationWaitsOutTheQuietPeriod(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	accepted := newSweepDepositWallet(t, db, fixture)

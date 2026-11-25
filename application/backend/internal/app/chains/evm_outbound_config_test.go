@@ -42,6 +42,7 @@ func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 }
 
 func TestEVMOutboundConfigResolveExactPolicySet(t *testing.T) {
+	t.Parallel()
 	config := validEVMOutboundConfig("[" + validEVMOutboundPolicyJSON(1) + "," + validEVMOutboundPolicyJSON(56) + "]")
 	policies, enabled, refused, err := config.resolve([]int64{56, 1})
 	if err != nil {
@@ -72,6 +73,7 @@ func TestEVMOutboundConfigResolveExactPolicySet(t *testing.T) {
 }
 
 func TestEVMOutboundConfigRejectsUnsafePolicyAndCoverage(t *testing.T) {
+	t.Parallel()
 	valid := validEVMOutboundPolicyJSON(1)
 	tests := []struct {
 		name     string
@@ -103,6 +105,7 @@ func TestEVMOutboundConfigRejectsUnsafePolicyAndCoverage(t *testing.T) {
 
 // Unreadable as a whole, the document turns payouts off; which network each entry meant is unknowable.
 func TestAnUnreadableEVMOutboundPolicyDocumentTurnsOffPayoutsOnly(t *testing.T) {
+	t.Parallel()
 	valid := validEVMOutboundPolicyJSON(1)
 	for name, raw := range map[string]string{
 		"a trailing comma":      "[" + valid + ",]",
@@ -121,6 +124,7 @@ func TestAnUnreadableEVMOutboundPolicyDocumentTurnsOffPayoutsOnly(t *testing.T) 
 
 // A policy problem refuses its own network, never the others; a policy for no runtime chain is ignored.
 func TestEVMOutboundConfigRefusesOnlyTheNetworkWhosePolicyIsWrong(t *testing.T) {
+	t.Parallel()
 	valid1, valid56 := validEVMOutboundPolicyJSON(1), validEVMOutboundPolicyJSON(56)
 	for _, test := range []struct {
 		name, policies, reason string
@@ -172,6 +176,7 @@ func TestEVMOutboundConfigRefusesOnlyTheNetworkWhosePolicyIsWrong(t *testing.T) 
 }
 
 func TestEVMOutboundConfigRejectsDuplicateJSONMembers(t *testing.T) {
+	t.Parallel()
 	valid := validEVMOutboundPolicyJSON(1)
 	tests := []struct {
 		name string
@@ -206,6 +211,7 @@ func TestEVMOutboundConfigRejectsDuplicateJSONMembers(t *testing.T) {
 
 // Skipped like any entry that does not decode, never carried as a policy for chain 0.
 func TestAnEVMOutboundPolicyWithoutAValidChainIDIsSkipped(t *testing.T) {
+	t.Parallel()
 	valid := validEVMOutboundPolicyJSON(56)
 	for name, entry := range map[string]string{
 		"left out": strings.Replace(valid, `"chain_id":56,`, "", 1),

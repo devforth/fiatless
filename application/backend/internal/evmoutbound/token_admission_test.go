@@ -30,6 +30,7 @@ func adoptANewerRevision(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
 
 // A queued payout created before an admission is claimed, reserved, signed and sent as before.
 func TestAnEVMPayoutQueuedBeforeATokenAdmissionIsStillPaid(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	payout := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -45,6 +46,7 @@ func TestAnEVMPayoutQueuedBeforeATokenAdmissionIsStillPaid(t *testing.T) {
 
 // A payout in reconciliation when the admission lands is still reconciled: its exact bytes go out again.
 func TestAnEVMPayoutInReconciliationAcrossATokenAdmissionIsStillSent(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	adoptANewerRevision(t, fixture.db, fixture.blockchainID)

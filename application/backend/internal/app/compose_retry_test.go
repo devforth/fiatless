@@ -368,7 +368,7 @@ func TestANodeThatNeverAnswersAtBootLeavesOutOnlyItsChain(t *testing.T) {
 func TestANodeThatStopsAnsweringMidCompositionLeavesOutOnlyItsNetwork(t *testing.T) {
 	chainBound, readBound := composeAttemptTimeout, scan.ProvisionReadTimeout
 	t.Cleanup(func() { composeAttemptTimeout, scan.ProvisionReadTimeout = chainBound, readBound })
-	composeAttemptTimeout, scan.ProvisionReadTimeout = 20*time.Second, 2*time.Second
+	composeAttemptTimeout, scan.ProvisionReadTimeout = 20*time.Second, time.Second
 	// A healthy composition asks the network's node 14 times; the first is Init's preflight, bounded on its own.
 	for answers := int64(1); answers < 14; answers++ {
 		t.Run(fmt.Sprintf("its node after %d answers", answers), func(t *testing.T) {

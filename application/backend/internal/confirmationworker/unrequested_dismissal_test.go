@@ -15,6 +15,7 @@ import (
 // The dismiss-reorg attack: once a reorg takes the dismissed 10, a new 3 opens an incident and a dismissal of it
 // covers exactly the 3.
 func TestADismissalStopsCountingOnceAReorgTakesWhatItCovered(t *testing.T) {
+	t.Parallel()
 	for _, network := range evmNetworks {
 		t.Run(network.name, func(t *testing.T) {
 			f := seedUnrequestedOn(t, network.reference)
@@ -61,6 +62,7 @@ func TestADismissalStopsCountingOnceAReorgTakesWhatItCovered(t *testing.T) {
 
 // A dismissed payment the chain includes again stays dismissed; nothing is covered twice.
 func TestADismissedPaymentIncludedAgainStaysDismissed(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	observation := chainevm.Observation{TxHash: fmt.Sprintf("0x%064x", 0xd15), From: f.stranger, To: new(f.caller),
 		ValueAtomic: "0", FeeAtomic: "21000000000000", Input: "0x", Succeeded: true,
@@ -93,6 +95,7 @@ func TestADismissedPaymentIncludedAgainStaysDismissed(t *testing.T) {
 
 // What a dismissal covered is evidence: not even the runtime role rewrites or erases it.
 func TestADismissalsCoverIsNeverRewritten(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.transferAt(t, 100, f.stranger, f.customerD, "1000000000000000000"))
 	if _, decided, err := f.resolve(t, f.incident(t, f.depositD, f.native, "open"), ops.ArrivalDismiss); err != nil || !decided {

@@ -43,6 +43,7 @@ func payoutFailure(t *testing.T, fixture canonicalSettlementFixture) string {
 
 // An ERC-20 that returns false without reverting moved nothing: its payout fails, its principal goes back, its fee posts.
 func TestAnERC20ThatReturnsFalseSettlesAsAProtocolFailure(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, false, true, testSignerAddress)
 	result, err := settleAsRuntime(t, fixture)
 	if err != nil || !result.Settled || result.Status != models.WithdrawalStatusFailed {
@@ -58,6 +59,7 @@ func TestAnERC20ThatReturnsFalseSettlesAsAProtocolFailure(t *testing.T) {
 // A fee-on-transfer token: the treasury paid the amount, the destination got less. The payout is delivered at what the
 // treasury paid, and a treasury incident names what the destination lacks.
 func TestAnERC20ThatSkimsInTransitPaysThePayoutBesideAnIncident(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, false, true, testSignerAddress)
 	testutil.RecordShortPayoutTransfer(t, fixture.broadcast.db, fixture.transaction.ID, "1.2")
 	treasury := seedTreasuryWallet(t, fixture.broadcast.db, fixture.transaction.BlockchainID)
@@ -90,6 +92,7 @@ func TestAnERC20ThatSkimsInTransitPaysThePayoutBesideAnIncident(t *testing.T) {
 // The treasury paid and nobody was credited: no settlement is right by itself, so it is refused, every pass, until an
 // operator rules on the evidence; the lane then settles as ruled.
 func TestAnERC20PayoutTheChainLeftUnclearSettlesOnlyAsRuled(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		outcome, failure                 string
 		status                           models.WithdrawalStatus

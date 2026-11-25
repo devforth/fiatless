@@ -20,6 +20,7 @@ import (
 )
 
 func TestEVMSweepNativeBalanceObservationSelectsCountReferenceOffByOne(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	blocks := seedNativeObservationReferenceBlocks(
 		t, fixture, 4, 2, models.ChainFinalityConfirmed,
@@ -49,6 +50,7 @@ func TestEVMSweepNativeBalanceObservationSelectsCountReferenceOffByOne(t *testin
 
 // Count is the only mode: under a tag head the schema still admits, the observation waits and asks the node nothing.
 func TestEVMSweepNativeBalanceObservationWaitsUnderATagPolicyHead(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		mode   models.ConfirmationPolicyMode
 		target models.ConfirmationPhase
@@ -76,6 +78,7 @@ func TestEVMSweepNativeBalanceObservationWaitsUnderATagPolicyHead(t *testing.T) 
 
 // The reference moves back below its still-canonical block during the RPC: back-pressure, and nothing is written.
 func TestEVMSweepNativeBalanceObservationRejectsReferenceRegressionDuringRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	blocks := seedNativeObservationReferenceBlocks(t, fixture, 3, 2, models.ChainFinalityProvisional)
 	setNativeObservationReferenceCheckpoint(t, fixture, blocks, 3, 2, false, false)

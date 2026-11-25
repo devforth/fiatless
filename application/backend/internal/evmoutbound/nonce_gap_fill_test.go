@@ -60,6 +60,7 @@ func requireGapFillRefusal(t *testing.T, err error, code string) {
 // treasury that the lane signs through its own signer, recorded before it is sent, and ended once the nonce is taken
 // below the followed reorg depth.
 func TestAGapBelowAWaitingPayoutIsFilledThroughTheDoor(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	// The chain's nonce is 6: nonce 6 is empty, below the payout's 7.
 	node := evictionNode(signed)
@@ -141,6 +142,7 @@ func fillSendsAfterTick(t *testing.T, fixture preparationFixture, node *fakeOutb
 
 // The lane signs nothing unless the nonce is the empty one at the scanner's newest block.
 func TestTheLaneRefusesAGapFillForANonceThatIsNotTheEmptyOne(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		chainNonce uint64
 		code       string
@@ -172,6 +174,7 @@ func TestTheLaneRefusesAGapFillForANonceThatIsNotTheEmptyOne(t *testing.T) {
 
 // The door refuses a nonce the gateway ever signed (its bytes may still land), and anything not below a waiting payout.
 func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
+	t.Parallel()
 	// Payout A at 7 failed on a proven consumed nonce; payout B then went out at 8.
 	stuck := stuckPayouts()["in reconciliation"](t)
 	fixture := stuck.fixture
@@ -229,6 +232,7 @@ func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
 
 // The schema holds the same line whoever writes: never a nonce the gateway signed, and signed bytes never change.
 func TestTheSchemaKeepsAGapFillToAnEmptyNonce(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, _ := evictedPayoutFixture(t)
 	auditID := uuid.New()
 	testutil.MustExec(t, fixture.db, `

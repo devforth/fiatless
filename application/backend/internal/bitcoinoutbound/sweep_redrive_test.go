@@ -87,6 +87,7 @@ func (f *outboundFixture) maxSweepAttempts(t *testing.T, runID uuid.UUID) int {
 
 // Longer than the attempt budget without an answer or a fee estimate; the healthy node then gets the same bytes.
 func TestANodeOutageNeverRetiresACoinHoldingConsolidation(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAmbiguous, err: errors.New("read tcp: connection reset by peer")}
 	fees := &stubFees{rate: 10}
@@ -120,6 +121,7 @@ func TestANodeOutageNeverRetiresACoinHoldingConsolidation(t *testing.T) {
 
 // A node still starting refuses every call; that is back-pressure, so the budget outlasts any restart.
 func TestANodeStillStartingSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	worker, runID := fixture.heldConsolidation(t, node, &stubFees{rate: 10})
@@ -146,6 +148,7 @@ func TestANodeStillStartingSpendsNoAttempt(t *testing.T) {
 
 // Evicted or lost in a restart: the same bytes go out again once the interval passes, and only then.
 func TestADroppedConsolidationIsSentAgainUntilTheChainHasIt(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	ctx := context.Background()
@@ -193,6 +196,7 @@ func TestADroppedConsolidationIsSentAgainUntilTheChainHasIt(t *testing.T) {
 
 // Two workers never hold one version's send open at once.
 func TestOneSendOfAVersionIsOpenAtATime(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	_, runID := fixture.heldConsolidation(t,
 		&scriptedNode{outcome: SendAmbiguous, err: errors.New("connection reset")}, &stubFees{rate: 10})
@@ -211,6 +215,7 @@ func TestOneSendOfAVersionIsOpenAtATime(t *testing.T) {
 }
 
 func TestAConsolidationOnChainIsNotSentAgain(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	worker, runID := fixture.heldConsolidation(t, node, &stubFees{rate: 10})
@@ -231,6 +236,7 @@ func TestAConsolidationOnChainIsNotSentAgain(t *testing.T) {
 
 // A refused resend is replaced only by a dearer version: the same rate would sign the same bytes.
 func TestARefusedResendIsRepricedOnlyAboveTheRefusedRate(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	fees := &stubFees{rate: 10}
@@ -266,6 +272,7 @@ func TestARefusedResendIsRepricedOnlyAboveTheRefusedRate(t *testing.T) {
 
 // A run that once re-signed cheaper is re-priced only above its dearest version, which may be the one in mempools.
 func TestARepriceIsDearerThanEveryVersionNotJustTheLatest(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	worker, runID := fixture.heldConsolidation(t, node, &stubFees{rate: 12})
@@ -304,6 +311,7 @@ func TestARepriceIsDearerThanEveryVersionNotJustTheLatest(t *testing.T) {
 
 // A dearer version the coins cannot pay for is a wait: the old bytes go out again instead.
 func TestARepriceTheCoinsCannotAffordResendsTheOldBytes(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	fees := &stubFees{rate: 10}
@@ -332,6 +340,7 @@ func TestARepriceTheCoinsCannotAffordResendsTheOldBytes(t *testing.T) {
 
 // The stored bytes are what a resend trusts, so bytes that no longer match their digest never leave.
 func TestStoredBytesThatDoNotMatchTheirDigestAreNeverSent(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	worker, runID := fixture.heldConsolidation(t, node, &stubFees{rate: 10})
@@ -357,6 +366,7 @@ func TestStoredBytesThatDoNotMatchTheirDigestAreNeverSent(t *testing.T) {
 
 // An accepted version that waited past the bound is replaced once fees rise past its rate, and only then.
 func TestAStaleConsolidationIsRepricedWhenTheEstimateRises(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAccepted}
 	fees := &stubFees{rate: 10}
@@ -473,6 +483,7 @@ func TestAConsolidationEveryNodeRefusedGivesItsCoinsBack(t *testing.T) {
 
 // One lost answer means the bytes may be in a mempool: the coins stay held however many refusals follow.
 func TestAConsolidationThatMayHaveBeenSentKeepsItsCoinsPastItsBudget(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAmbiguous, err: errors.New("context deadline exceeded")}
 	worker, runID := fixture.heldConsolidation(t, node, &stubFees{rate: 10})
@@ -500,6 +511,7 @@ func TestAConsolidationThatMayHaveBeenSentKeepsItsCoinsPastItsBudget(t *testing.
 
 // A coin every version spends went elsewhere, so none can confirm: the rest go back at once.
 func TestAConsolidationWhoseCoinWentElsewhereGivesTheRestBack(t *testing.T) {
+	t.Parallel()
 	for _, sent := range []SendOutcome{SendAmbiguous, SendAccepted} {
 		t.Run(string(sent), func(t *testing.T) {
 			fixture := newOutboundFixture(t)
@@ -531,6 +543,7 @@ func TestAConsolidationWhoseCoinWentElsewhereGivesTheRestBack(t *testing.T) {
 
 // Our own version spends the coins too: that settles the run, it is never a conflict.
 func TestALandedConsolidationIsSettledNotRetired(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	worker, runID := fixture.heldConsolidation(t, &scriptedNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	var (
@@ -613,6 +626,7 @@ func TestTheReleaseGuardAdmitsOnlyAConsolidationThatCannotLand(t *testing.T) {
 
 // The interrupted send may have gone out, so a refusal of the resend is the resend's alone.
 func TestARecoveredSendIsNeverRecordedAsRefused(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -650,6 +664,7 @@ func TestARecoveredSendIsNeverRecordedAsRefused(t *testing.T) {
 
 // Linking at detection is what lets the credit post, so a run mid-resend or awaiting adoption links too.
 func TestAConsolidationDetectedWhileItsRunIsSigningIsLinked(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	node := &scriptedNode{outcome: SendAmbiguous, err: errors.New("connection reset")}
 	worker, runID := fixture.heldConsolidation(t, node, &stubFees{rate: 10})
@@ -667,6 +682,7 @@ func TestAConsolidationDetectedWhileItsRunIsSigningIsLinked(t *testing.T) {
 
 // A run out of attempts that holds no coins gives the network's only slot back.
 func TestAnExhaustedRunWithoutCoinsGivesTheSlotBack(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"queued", "signing"} {
 		t.Run(state, func(t *testing.T) {
 			fixture := newOutboundFixture(t)
@@ -703,6 +719,7 @@ func TestAnExhaustedRunWithoutCoinsGivesTheSlotBack(t *testing.T) {
 
 // Queued, signing and broadcast can each hold the network's only slot, so each one is alerted.
 func TestEveryStateAConsolidationCanStallInIsAlerted(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.yml")
 	if err != nil {
 		t.Fatalf("read the alert rules: %v", err)

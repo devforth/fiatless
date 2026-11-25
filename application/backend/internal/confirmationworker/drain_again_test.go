@@ -44,6 +44,7 @@ func (r *poisonedBacklog) state() (backlog, runs int) {
 // R26-SCALE-AGAIN-ERR: one transaction that fails every claim does not hold the lane to a run per cycle: the runs that
 // confirmed something behind it start again at once, as the scheduler drives them.
 func TestAParkedTransactionDoesNotStopTheConfirmationTaskRunningAgain(t *testing.T) {
+	t.Parallel()
 	runner := &poisonedBacklog{backlog: 40, poison: uuid.New()}
 	task := DrainTask("confirmation-again", 10*time.Second, time.Hour, runner, uuid.New(), "live", 5)
 	scheduler, err := gocron.NewScheduler()
@@ -69,6 +70,7 @@ func TestAParkedTransactionDoesNotStopTheConfirmationTaskRunningAgain(t *testing
 
 // A run whose every claim failed confirmed nothing: it waits out its cycle rather than fail again at once.
 func TestARunThatOnlyParkedWaitsOutItsCycle(t *testing.T) {
+	t.Parallel()
 	stuck := &TransactionError{TransactionID: uuid.New(), Err: errors.New("a refused write")}
 	other := &TransactionError{TransactionID: uuid.New(), Err: errors.New("a refused write")}
 	for _, test := range []struct {
@@ -94,6 +96,7 @@ func TestARunThatOnlyParkedWaitsOutItsCycle(t *testing.T) {
 // A run that panics after one that filled its limit waits out its cycle: the runner recovers the panic and asks Again,
 // so the earlier run's flag, kept, would run a transaction that panics again at once, in a loop.
 func TestARunThatPanicsAfterAFullOneWaitsOutItsCycle(t *testing.T) {
+	t.Parallel()
 	runner := &scriptedRunner{errors: []error{nil, nil}}
 	task := DrainTask("confirmation", time.Second, time.Hour, runner, uuid.New(), "live", 2)
 	if err := task.Do(context.Background()); err != nil || !task.Again() {

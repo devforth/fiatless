@@ -67,6 +67,7 @@ func (f *xrplSweepFixture) nextSession(t *testing.T) {
 }
 
 func TestAConsolidationTheTreasuryCannotReceiveWaitsUnchargedByName(t *testing.T) {
+	t.Parallel()
 	for _, refusal := range []struct {
 		name, reason string
 		policies     func(*testing.T) PolicySet
@@ -122,6 +123,7 @@ func TestAConsolidationTheTreasuryCannotReceiveWaitsUnchargedByName(t *testing.T
 
 // A payment of at least the base reserve creates the treasury account, so an unfunded treasury holds it back not.
 func TestAConsolidationThatCreatesTheTreasuryIsSent(t *testing.T) {
+	t.Parallel()
 	f := newXRPLSweepFixture(t)
 	f.node.accountErrs = map[string]error{f.treasury.address: xrplAccountNotFound()}
 	f.sweepToBroadcast(t)
@@ -132,6 +134,7 @@ func TestAConsolidationThatCreatesTheTreasuryIsSent(t *testing.T) {
 
 // Exactly the base reserve creates the account; a drop less is tecNO_DST_INSUF_XRP. A read that failed is no answer.
 func TestTheBaseReserveIsTheLeastAConsolidationCreatesTheTreasuryWith(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		amount int64
 		err    error
@@ -153,6 +156,7 @@ func TestTheBaseReserveIsTheLeastAConsolidationCreatesTheTreasuryWith(t *testing
 
 // The flags reach the refusal from rippled's own answer, through the production node readers.
 func TestTheProductionXRPLNodeReadsTheTreasurysFlags(t *testing.T) {
+	t.Parallel()
 	const treasury = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -248,6 +252,7 @@ func (f *xrplSweepFixture) writeFailedInclusion(t *testing.T, txHash string, pos
 
 // The chain failed the sweep (tec) and burned its fee: the next session must not send it again into the same failure.
 func TestAConsolidationTheChainFailedHoldsItsWalletBack(t *testing.T) {
+	t.Parallel()
 	f := newXRPLSweepFixture(t)
 	first := f.sweepToBroadcast(t)
 	f.writeFailedInclusion(t, first, 42, "5b", "5c")

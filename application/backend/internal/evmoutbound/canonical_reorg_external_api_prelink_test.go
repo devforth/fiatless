@@ -12,6 +12,7 @@ import (
 )
 
 func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
 	)

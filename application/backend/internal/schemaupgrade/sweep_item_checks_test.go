@@ -12,7 +12,6 @@ const sweepItemChecksSlug = "_a_large_sweep_session_checks_one_item_and_a_cut_sp
 // An item's checks are its session's checks narrowed to that item: a change to one copy alone fails here, so neither
 // can drift from the other.
 func TestTheItemChecksAreTheSessionChecksForOneItem(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	body := func(name string) string {
 		t.Helper()

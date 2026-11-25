@@ -57,6 +57,7 @@ var reorgAttempts = []struct {
 }
 
 func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
+	t.Parallel()
 	for _, attempt := range reorgAttempts {
 		t.Run(attempt.name, func(t *testing.T) {
 			orphan := confirmationworker.SeedSettledTronLane(t, attempt.resign)
@@ -347,6 +348,7 @@ func solanaReorgConfig(owner string) solanaruntime.Config {
 }
 
 func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
+	t.Parallel()
 	for _, lane := range []struct {
 		name            string
 		spl             bool
@@ -545,6 +547,7 @@ func xrplReorgConfig(owner string) xrplruntime.Config {
 
 // XRPL allows a one-ledger rewind; its repair is safe only if it reverses postings completely.
 func TestTheXRPLRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
+	t.Parallel()
 	for _, attempt := range reorgAttempts {
 		t.Run(attempt.name, func(t *testing.T) {
 			orphan := confirmationworker.SeedSettledXRPLLane(t, attempt.resign)

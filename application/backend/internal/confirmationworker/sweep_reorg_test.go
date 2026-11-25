@@ -13,6 +13,7 @@ import (
 
 // Some cases are unreachable today; the classifier stays exhaustive so it fails closed if one appears.
 func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
+	t.Parallel()
 	const (
 		hash   = "0xabc"
 		sender = "0xab5801a7d398351b8be11c439e05c5b3259aec9b"
@@ -91,6 +92,7 @@ func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 
 // Both directions: Tron case differences must park, checksummed EVM spellings must not.
 func TestSweepReappearanceRefusesACaseFoldedTronSender(t *testing.T) {
+	t.Parallel()
 	const (
 		hash        = "0x" + "ab" + "cd0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
 		tronSource  = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
@@ -127,6 +129,7 @@ func TestSweepReappearanceRefusesACaseFoldedTronSender(t *testing.T) {
 
 // An open case and a parked one both hold the network's freeze, so each is alerted.
 func TestEveryUnresolvedSweepReorgCaseIsAlerted(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.yml")
 	if err != nil {
 		t.Fatalf("read the alert rules: %v", err)

@@ -114,6 +114,7 @@ func TestASkipHoldsFromWhenItWasMadeNotFromItsEnrolment(t *testing.T) {
 
 // A skip made under another sweep policy holds nothing: a changed minimum plans every wallet it held.
 func TestAChangedSweepPolicyPlansEveryWalletASkipHeld(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.holdSession(t, "below_threshold")
 	f.holdSession(t, "below_threshold")
@@ -137,6 +138,7 @@ func TestAChangedSweepPolicyPlansEveryWalletASkipHeld(t *testing.T) {
 // A credited gap and an accepted arrival move the wallet's confirmed balance with no new effect: either one plans the
 // held wallet at the next session instead of at the end of its hold.
 func TestACreditedGapOrAcceptedArrivalPlansAHeldWallet(t *testing.T) {
+	t.Parallel()
 	for name, move := range map[string]func(*testing.T, *tronSweepFixture){
 		"credited gap": func(t *testing.T, f *tronSweepFixture) {
 			// 10 decoded; the node holds 20.

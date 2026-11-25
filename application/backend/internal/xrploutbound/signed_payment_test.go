@@ -141,6 +141,7 @@ func mustHex(t *testing.T, blob string) []byte {
 }
 
 func TestVerifySignedPaymentRefusesEveryFieldItWasNotAsked(t *testing.T) {
+	t.Parallel()
 	treasury := treasuryWallet(t)
 	for name, asked := range map[string]map[string]any{
 		"native": {
@@ -186,6 +187,7 @@ func TestVerifySignedPaymentRefusesEveryFieldItWasNotAsked(t *testing.T) {
 
 // Through the lane's own entry point: each lie is refused and leaves no intent, hold or sidecar.
 func TestAWithdrawalRefusesSignedBytesThatAreNotItsPayment(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	// The fixture's withdrawal is native and tagged; that is all the lies need to know.

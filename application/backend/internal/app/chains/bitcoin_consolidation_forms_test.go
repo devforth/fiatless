@@ -29,6 +29,7 @@ import (
 
 // Per form: a contended start, allocation, restart, then the restarted process signs; no deposit key is derived here.
 func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndContention(t *testing.T) {
+	t.Parallel()
 	for _, form := range []struct {
 		addressType string
 		prefix      string

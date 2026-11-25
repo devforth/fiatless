@@ -280,6 +280,7 @@ func solanaSettlingLane(t *testing.T) SettlingPayoutLane {
 }
 
 func TestAnXRPLOrSolanaPayoutIsAnnouncedOnceItSettles(t *testing.T) {
+	t.Parallel()
 	for _, family := range []struct {
 		name string
 		lane func(*testing.T) SettlingPayoutLane
@@ -292,6 +293,7 @@ func TestAnXRPLOrSolanaPayoutIsAnnouncedOnceItSettles(t *testing.T) {
 }
 
 func TestARevertedXRPLOrSolanaPayoutIsAnnouncedOnceItSettles(t *testing.T) {
+	t.Parallel()
 	for _, family := range []struct {
 		name string
 		lane func(*testing.T) SettlingPayoutLane

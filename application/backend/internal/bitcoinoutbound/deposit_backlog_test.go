@@ -129,6 +129,7 @@ func (f *outboundFixture) runbookBacklog(t *testing.T) []string {
 // DepositsNotSwept counts Bitcoin: a deposit coin no consolidation took ages from its confirmation, unless a run
 // begun since it arrived signed with room and so left it out on purpose.
 func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	t.Run("a network whose lane never opened a run reports nothing", func(t *testing.T) {
 		f := newOutboundFixture(t)

@@ -30,7 +30,6 @@ func badgeCount(t *testing.T, f *liveFixture, name string, args ...any) string {
 }
 
 func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLiveFixture(t)
 	counts := func() map[string]string {
 		return map[string]string{
@@ -139,7 +138,6 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 // What a deposit toast says comes from this read: money arriving at a treasury from outside, in a block or confirmed in
 // the last half hour, with whether its network counts it by itself; never a hash, a sender or an address.
 func TestTheDepositToastsReadOnlyOutsideMoneyArrivingAtTheTreasury(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	treasury, deposit := "TConsoleToastTreasuryAddress000001", "TConsoleToastDepositAddress0000001"
 	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, deposit)
 

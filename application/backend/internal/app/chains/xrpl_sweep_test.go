@@ -36,6 +36,7 @@ func xrplSweepTestConfig() evmsweep.XRPLSweepTaskConfig {
 
 // One XRPL fee: the sweep lane reads the payout lane's XRPL_OUTBOUND_FEE_DROPS and refuses a zero one by that name.
 func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
+	t.Parallel()
 	chain := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", Sweep: xrplSweepTestConfig(),
 	}, deps: Deps{DB: testutil.NewPostgresDB(t)}}
@@ -47,6 +48,7 @@ func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
 
 // Switched off (on when unset, config.ReadSettings), the lane composes nothing.
 func TestXRPLConsolidationSwitchedOffComposesNothing(t *testing.T) {
+	t.Parallel()
 	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
 	worker, err := bare.buildSweepWorker(uuid.New(), nil)
 	if err != nil {
@@ -58,6 +60,7 @@ func TestXRPLConsolidationSwitchedOffComposesNothing(t *testing.T) {
 }
 
 func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
+	t.Parallel()
 	mainnet := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeMainnet, NodeUrl: "http://127.0.0.1:1",
 		Sweep:    xrplSweepTestConfig(),
@@ -95,6 +98,7 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 }
 
 func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 	seedHistoryNetwork(t, db, networkID, "xrpl-sweep", "XRPL Testnet",
@@ -280,6 +284,7 @@ const (
 )
 
 func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
@@ -354,6 +359,7 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 }
 
 func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 	seedHistoryNetwork(t, db, networkID, "xrpl-unpoliced", "XRPL Testnet",

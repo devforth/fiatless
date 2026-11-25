@@ -167,6 +167,7 @@ func TestAChangeCommittedWhileTheIdleTailLocksItsChunkIsNeverDropped(t *testing.
 // A transaction the chunk's lock found reverted and its read finds detected again stays queued: the custody check
 // reads every transaction still confirming from the queue.
 func TestATransactionDetectedAgainBetweenTheChunksLockAndItsReadStaysQueued(t *testing.T) {
+	t.Parallel()
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(f.db, "late-work-redetected")
 	if err != nil {
@@ -212,6 +213,7 @@ func TestATransactionDetectedAgainBetweenTheChunksLockAndItsReadStaysQueued(t *t
 // transaction and its network, read every transaction of the network per queued row: a burst queued in one statement,
 // as a gate or the tracked-address pass queues one, went quadratic.
 func TestABurstQueuedOnStatisticsFromAOneTransactionNetworkReadsEachTransactionOnce(t *testing.T) {
+	t.Parallel()
 	const burst = 10_000
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	mustExec(t, f.db, `ANALYZE`)
@@ -235,6 +237,7 @@ func TestABurstQueuedOnStatisticsFromAOneTransactionNetworkReadsEachTransactionO
 // it; the idle tail reads its queue and then the transactions: a job that holds one table while it waits for the
 // other deadlocks against one of them (as first written it lost to a write, 40P01, leaving 123 dirty).
 func TestTheQueueKeyMigrationNeverDeadlocksAgainstRunningLanes(t *testing.T) {
+	t.Parallel()
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	restoreCompositeQueueKey(t, f.db)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -285,6 +288,7 @@ func TestTheQueueKeyMigrationNeverDeadlocksAgainstRunningLanes(t *testing.T) {
 
 // A lane that keeps a table in use for the job's whole wait: it refuses, naming the next step, and nothing applies.
 func TestTheQueueKeyMigrationRefusesWhileATableStaysInUse(t *testing.T) {
+	t.Parallel()
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	restoreCompositeQueueKey(t, f.db)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -293,8 +297,14 @@ func TestTheQueueKeyMigrationRefusesWhileATableStaysInUse(t *testing.T) {
 	if _, err := hold.ExecContext(ctx, `BEGIN; SELECT count(*) FROM chain_transactions`); err != nil {
 		t.Fatal(err)
 	}
+	// The file with its 30 s wait cut to 1 s; a changed wait no longer matches and fails here.
+	const wait = "interval '30 seconds'"
+	migration := queueKeyMigration(t)
+	if n := strings.Count(migration, wait); n != 1 {
+		t.Fatalf("migration 123 names %q %d times, want its one wait", wait, n)
+	}
 	started := time.Now()
-	_, err := job.ExecContext(ctx, queueKeyMigration(t))
+	_, err := job.ExecContext(ctx, strings.Replace(migration, wait, "interval '1 second'", 1))
 	took := time.Since(started)
 	_, _ = job.ExecContext(ctx, `ROLLBACK`)
 	_, _ = hold.ExecContext(ctx, `ROLLBACK`)
@@ -303,8 +313,8 @@ func TestTheQueueKeyMigrationRefusesWhileATableStaysInUse(t *testing.T) {
 		!strings.Contains(refusal.Hint, "force 122") {
 		t.Fatalf("the migration answered %v after %s, want 55P03 naming the tables in use and the next step", err, took)
 	}
-	if took < 30*time.Second {
-		t.Fatalf("the migration refused after %s, before its 30 s", took)
+	if took < time.Second {
+		t.Fatalf("the migration refused after %s, before its wait", took)
 	}
 	if got := queueKey(t, f.db); got != compositeQueueKey {
 		t.Fatalf("the refused migration left the queue's key %s, want migration 120's", got)
@@ -398,6 +408,7 @@ func queueBehindPending(t *testing.T, f lateLinkFixture, prefix string, pending,
 // then still walked every pending row ahead of it: 6.3 s behind 1,000,000, so no 4 s EVM run drained anything. A chunk
 // reads one window after where the walk stopped, whatever waits ahead.
 func TestTheIdleTailReadsEachQueuedTransactionOnceOnStatisticsFromAOneTransactionNetwork(t *testing.T) {
+	t.Parallel()
 	const pending, confirmed, chunk = 5 * lateWorkWindow, 5_000, 64
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	queueBehindPending(t, f, "2", pending, confirmed)
@@ -457,6 +468,7 @@ func TestTheIdleTailReadsEachQueuedTransactionOnceOnStatisticsFromAOneTransactio
 // A claim reads its window again: the rest of a full chunk still waits, so one drain posts each transaction in it even
 // with the queue's end right behind them.
 func TestADrainPostsEveryTransactionOfAChunkItClaimedFrom(t *testing.T) {
+	t.Parallel()
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(f.db, "late-work-claim-window")
 	if err != nil {
@@ -484,6 +496,7 @@ func TestADrainPostsEveryTransactionOfAChunkItClaimedFrom(t *testing.T) {
 // The walk outlives a run: each chunk starts where the last one stopped, so the confirmed transactions behind a backlog
 // longer than any run reads are dropped, and the walk starts again from the queue's start once it reaches the end.
 func TestTheIdleTailResumesItsWalkWhereTheLastChunkStopped(t *testing.T) {
+	t.Parallel()
 	const pending, confirmed = 3 * lateWorkWindow, 300
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	queueBehindPending(t, f, "4", pending, confirmed)
@@ -528,6 +541,7 @@ func TestTheIdleTailResumesItsWalkWhereTheLastChunkStopped(t *testing.T) {
 // planned as every event of the network merged with every confirmed transaction, then each against every debit (4
 // million rows read for 2,000 debits). It reads each debit's event and transaction by key.
 func TestTheTrackedAddressPassReadsEachDebitOnceOnStatisticsFromAOneTransactionNetwork(t *testing.T) {
+	t.Parallel()
 	const debits = 2_000
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	mustExec(t, f.db, `ANALYZE`)

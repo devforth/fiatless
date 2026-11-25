@@ -225,6 +225,7 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 }
 
 func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	if execution.AmountDrops != 12_500_000 {
@@ -264,6 +265,7 @@ func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 }
 
 func TestARejectedSendRequeuesForTheSameSequence(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -298,6 +300,7 @@ func TestARejectedSendRequeuesForTheSameSequence(t *testing.T) {
 
 // Settlement must not require a fee effect: on success XRPL folds the fee into the sender's delta.
 func TestXRPLSettlesWithoutAFeeEffect(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(

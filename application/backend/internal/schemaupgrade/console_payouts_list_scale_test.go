@@ -16,7 +16,6 @@ import (
 // console's 60 s wait, and on fresh statistics the default page and a day's window read by index, never the table.
 func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	testutil.Budget(t)
-	t.Cleanup(startPostgres(t))
 	const payouts = 200000
 	f := seedLiveFixture(t)
 	seed := uuid.New()

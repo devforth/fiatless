@@ -7,6 +7,7 @@ import (
 )
 
 func TestAnExhaustedCandidateTheTriggerRefusesCannotBlockTheWindow(t *testing.T) {
+	t.Parallel()
 	window := []exhaustedPreparationCandidate{{ExecutionID: uuid.New()}, {ExecutionID: uuid.New()}}
 	seen := map[uuid.UUID]bool{}
 	for range 200 {

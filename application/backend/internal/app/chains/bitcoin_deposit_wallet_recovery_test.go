@@ -27,6 +27,7 @@ var bitcoinAddressForms = []struct {
 }
 
 func TestBitcoinCreateWalletWithIDRecoversTheSameReservedIdentity(t *testing.T) {
+	t.Parallel()
 	for _, form := range bitcoinAddressForms {
 		t.Run(form.addressType, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -81,6 +82,7 @@ func TestBitcoinCreateWalletWithIDRecoversTheSameReservedIdentity(t *testing.T) 
 
 // Real goroutines never collide, so the winner is held uncommitted until the real contender blocks.
 func TestBitcoinConcurrentCreateWalletWithIDRecoversToOneWallet(t *testing.T) {
+	t.Parallel()
 	for _, form := range bitcoinAddressForms {
 		t.Run(form.addressType, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)

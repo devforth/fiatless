@@ -16,6 +16,7 @@ import (
 )
 
 func TestCanonicalSendAuthorizationSerializesAheadOfScannerFence(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	request := prepared.canonicalSendRequest(fixture.blockchainID)
 	sendEntered := make(chan struct{})
@@ -86,6 +87,7 @@ func TestCanonicalSendAuthorizationSerializesAheadOfScannerFence(t *testing.T) {
 }
 
 func TestCanonicalSendAuthorizationRequiresCaughtUpCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	result := fixture.db.Model(&models.ChainSyncCheckpoint{}).
 		Where("blockchain_id = ? AND stream = ?", fixture.blockchainID, "live:evm:canonical:v1").
@@ -118,6 +120,7 @@ func TestCanonicalSendAuthorizationRequiresCaughtUpCheckpoint(t *testing.T) {
 }
 
 func TestInitialCanonicalSendDeferralIsExactIdempotent(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	for attempt := 1; attempt <= 2; attempt++ {
 		if err := fixture.store.DeferInitialBroadcast(t.Context(), prepared, time.Second, canonicalSendDeferredCode); err != nil {
@@ -137,6 +140,7 @@ func TestInitialCanonicalSendDeferralIsExactIdempotent(t *testing.T) {
 }
 
 func TestCanonicalSendAuthorizationReadsReorgReversalAfterAccountLockWait(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	reversalInserted := make(chan struct{})
 	releaseReversal := make(chan struct{})
@@ -178,6 +182,7 @@ func TestCanonicalSendAuthorizationReadsReorgReversalAfterAccountLockWait(t *tes
 
 // Bytes a node may already hold go out again over reverted funds; bytes no node was given stay refused.
 func TestReconciliationSendAuthorizationRefusesRevertedFundsOnlyForBytesNeverSent(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		seed func(preparationFixture, PreparedSignedAttempt) error
@@ -224,6 +229,7 @@ func TestReconciliationSendAuthorizationRefusesRevertedFundsOnlyForBytesNeverSen
 }
 
 func TestInitialSendAuthorizationDeniesNewRevisionThatDisablesSignedAsset(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	promoteCanonicalSendDisabledRevision(t, fixture)
 	invoked := false
@@ -237,6 +243,7 @@ func TestInitialSendAuthorizationDeniesNewRevisionThatDisablesSignedAsset(t *tes
 }
 
 func TestReconciliationSendAuthorizationDeniesNewRevisionThatDisablesSignedAsset(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	if err := fixture.store.MarkBroadcastAmbiguous(
 		t.Context(), prepared, "seed_revision_drift_reconciliation",
@@ -342,6 +349,7 @@ func prepareCanonicalSendAuthorization(t *testing.T) (preparationFixture, Prepar
 // A send's solvency reads each account's posted total by key, not every posting once per send: 2,000 more postings on
 // the principal account are not read, and the send is still covered.
 func TestCanonicalSendSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	var admission canonicalSendAdmission
 	if err := fixture.db.Raw(`

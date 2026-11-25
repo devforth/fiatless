@@ -53,6 +53,7 @@ func TestTheEVMUnpreparableExitRunsAgainAfterAParkedLeg(t *testing.T) {
 // ready wallet; it reserved one a tick, 8,640 a day. R28-SCALE-POLICY-RELEASE: the tick asks the chain id once, not
 // before every balance read and quote.
 func TestOneEVMReserveTickReservesEveryReadyWallet(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	f.planAll(t)
 	reserve := evmSweepTask(t, f.sweeps, "reserve")

@@ -92,6 +92,7 @@ func (f *fixture) assertWaiting(t *testing.T, withdrawalID uuid.UUID) {
 }
 
 func TestANativePayoutTheReserveCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops - 1}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
@@ -123,6 +124,7 @@ func TestANativePayoutTheReserveCannotFundWaitsWithoutSpendingAnAttempt(t *testi
 
 // Another payout's holds are XRP the balance still shows but will not have.
 func TestAnotherPayoutsHoldsComeOffTheReserveHeadroom(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	first := f.withdrawalID
 	second := f.seedWithdrawal(t)
@@ -171,6 +173,7 @@ func (f *fixture) idle(t *testing.T) {
 }
 
 func TestAnIdleCycleAsksTheNodeNothing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.idle(t)
 	if err := f.store.RecordReserve(context.Background(), ReserveObservation{
@@ -188,6 +191,7 @@ func TestAnIdleCycleAsksTheNodeNothing(t *testing.T) {
 
 // /api/v1/balances subtracts the observed reserve and calls XRP unpayable while there is none.
 func TestAnIdleLaneKeepsTheTreasuryReserveObserved(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.idle(t)
 	node := &reserveNode{balance: 50_000_000}
@@ -223,6 +227,7 @@ func TestAnIdleLaneKeepsTheTreasuryReserveObserved(t *testing.T) {
 
 // A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
 func TestATreasuryTheNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
@@ -259,6 +264,7 @@ func TestATreasuryTheNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
 
 // An account never funded holds no XRP: its payouts wait for funds, named, and the lane stays healthy.
 func TestAnUnfundedTreasuryWaitsForFundsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &reserveNode{readErr: fmt.Errorf(
 		"%w: XRPL account_info failed: actNotFound (Account not found.)", ErrAccountNotFound)}
@@ -283,6 +289,7 @@ func TestAnUnfundedTreasuryWaitsForFundsWithoutSpendingAnAttempt(t *testing.T) {
 }
 
 func TestRippledsActNotFoundReadsAsAnUnfundedAccount(t *testing.T) {
+	t.Parallel()
 	for code, unfunded := range map[string]bool{"actNotFound": true, "slowDown": false} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprintf(w, `{"result":{"error":%q,"error_message":"refused","status":"error"}}`, code)
@@ -301,6 +308,7 @@ func TestRippledsActNotFoundReadsAsAnUnfundedAccount(t *testing.T) {
 
 // A rejected send requeues with its holds; once its window has closed they can never spend.
 func TestTwoRejectedPayoutsDoNotHoldEachOtherBackForever(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	first := f.withdrawalID
 	second := f.seedWithdrawal(t)
@@ -364,6 +372,7 @@ func TestTwoRejectedPayoutsDoNotHoldEachOtherBackForever(t *testing.T) {
 
 // The fee is XRP even when the payment is not.
 func TestAnIssuedPayoutThatCannotFundItsFeeWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	node := &issuedNode{
 		// Base 10 XRP and one object at 2 XRP, then one drop short of the fee.
@@ -396,6 +405,7 @@ func TestAnIssuedPayoutThatCannotFundItsFeeWaitsWithoutSpendingAnAttempt(t *test
 
 // The fence a replica that raced the gate meets: other payouts' XRP holds come off the fee's headroom.
 func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.payable(t)
 	// Its XRP fee hold counts; its issued amount is not XRP and must not.
@@ -456,6 +466,7 @@ func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
 
 // The overview's payable holds back what this gate does: the configured fee on every payout.
 func TestThePayoutCeilingIsTheConfiguredFee(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	ceilings := (&Worker{config: WorkerConfig{NetworkIDs: []uuid.UUID{networkID}, FeeDrops: 20}}).PayoutCeilings()
 	ceiling, ok := ceilings[networkID]

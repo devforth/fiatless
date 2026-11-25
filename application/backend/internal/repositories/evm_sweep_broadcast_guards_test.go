@@ -17,6 +17,7 @@ import (
 func TestEVMSweepBroadcastRejectsWriterSplitStates(
 	t *testing.T,
 ) {
+	t.Parallel()
 	t.Run("terminal and split parent states", func(t *testing.T) {
 		fixture := newPreparedNativeFixture(t)
 		prepared := prepareSignedSweepAttempt(t, fixture)
@@ -132,6 +133,7 @@ func TestEVMSweepBroadcastRejectsWriterSplitStates(
 func TestEVMSweepBroadcastOneAttemptPerReconciliationFence(
 	t *testing.T,
 ) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	prepared := prepareSignedSweepAttempt(t, fixture)
 	caseID := uuid.New()
@@ -194,6 +196,7 @@ func TestEVMSweepBroadcastOneAttemptPerReconciliationFence(
 
 // A person's removal or a network turned off leaves a signed leg to finish; an asset leaving the allowlist does not.
 func TestEVMSweepBroadcastRealInitialLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		withdraw      func(*testing.T, *gorm.DB, outboundAssetFixture)

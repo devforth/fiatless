@@ -14,6 +14,7 @@ import (
 )
 
 func TestEVMSweepNativePlanningRejectsContractAndDelegatedAccounts(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		account   func(nativeObservationFixture) common.Address
@@ -72,6 +73,7 @@ func TestEVMSweepNativePlanningRejectsContractAndDelegatedAccounts(t *testing.T)
 }
 
 func TestEVMSweepERC20PlanningRejectsUnsafeAccountAndTransferReturn(t *testing.T) {
+	t.Parallel()
 	t.Run("delegated source", func(t *testing.T) {
 		fixture := newERC20ObservationFixture(t, "2", "1")
 		observation := observeERC20PlanningBalances(
@@ -137,6 +139,7 @@ func TestEVMSweepERC20PlanningRejectsUnsafeAccountAndTransferReturn(t *testing.T
 
 // Ethereum mainnet USDT's transfer returns nothing; so does any call to an account without code.
 func TestEVMSweepERC20PlanningAcceptsNothingReturnedOnlyByAContract(t *testing.T) {
+	t.Parallel()
 	nothing := testutil.RecordedEthCallOutput(t, "ethereum-mainnet-usdt-transfer-returns-nothing.json")
 	if nothing == nil || len(nothing) != 0 {
 		t.Fatalf("the recorded USDT transfer returned %x, not nothing", nothing)
@@ -189,6 +192,7 @@ func TestEVMSweepERC20PlanningAcceptsNothingReturnedOnlyByAContract(t *testing.T
 }
 
 func TestEVMSweepNativeReplayRevalidatesAccountAdmission(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),
@@ -222,6 +226,7 @@ func TestEVMSweepNativeReplayRevalidatesAccountAdmission(t *testing.T) {
 }
 
 func TestEVMSweepERC20ReplayRevalidatesTransferCall(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
@@ -257,6 +262,7 @@ func TestEVMSweepERC20ReplayRevalidatesTransferCall(t *testing.T) {
 }
 
 func TestEVMSweepAccountAdmissionRedactsRPCFailures(t *testing.T) {
+	t.Parallel()
 	t.Run("native code", func(t *testing.T) {
 		fixture := newNativeObservationFixture(t, "1")
 		observation := observeNativePlanningBalance(

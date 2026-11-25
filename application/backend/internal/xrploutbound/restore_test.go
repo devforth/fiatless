@@ -19,6 +19,7 @@ import (
 // every network held, and the restored lane paid it again at the account's next sequence once accepted. Now it settles
 // on the validated transfer as the lane did.
 func TestARestoredXRPLPayoutSettlesOnTheTransferThatPaidIt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	point := f.now(t)
@@ -141,6 +142,7 @@ func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffDuringTheRecovery(t
 
 // Not final at the point, claimed or sent: an expired send proven absent goes back to the queue and is paid again.
 func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffWhileItsPayoutIsInFlight(t *testing.T) {
+	t.Parallel()
 	for _, sent := range []bool{false, true} {
 		f := newFixture(t)
 		ctx := context.Background()

@@ -13,6 +13,7 @@ import (
 )
 
 func TestReservationDisplayAmountUsesConfiguredDecimals(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		atomic   string
@@ -37,6 +38,7 @@ func TestReservationDisplayAmountUsesConfiguredDecimals(t *testing.T) {
 }
 
 func TestNormalizeReservationErrorKeepsStablePublicErrors(t *testing.T) {
+	t.Parallel()
 	unnamedShortage := &pgconn.PgError{
 		Code: "23514", Message: "insufficient confirmed project asset balance for reservation",
 	}
@@ -88,6 +90,7 @@ func TestNormalizeReservationErrorKeepsStablePublicErrors(t *testing.T) {
 
 // Every ReserveLatest*NativePlan entrypoint must return an identifiable refusal, not the empty-queue result.
 func TestCollapsedNativeReservationRefusesAnInvalidNetwork(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	store := &Store{db: db}
 	// A valid request, so only the zero-value network can cause a refusal.
@@ -148,6 +151,7 @@ func TestCollapsedNativeReservationRefusesAnInvalidNetwork(t *testing.T) {
 
 // Every family's horizon arm refuses by one name: a reworded message still parks the leg as expiry_proof_refused.
 func TestTheLegGuardsExpiryRefusalIsReadByItsName(t *testing.T) {
+	t.Parallel()
 	named := &pgconn.PgError{Code: "55000", Message: "reworded", ConstraintName: expiryPassedConstraint}
 	unnamed := &pgconn.PgError{Code: "55000",
 		Message: "a sweep intent whose expiration the scanner has not passed cannot be terminalized unsent"}

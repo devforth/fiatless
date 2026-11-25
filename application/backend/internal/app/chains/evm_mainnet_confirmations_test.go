@@ -31,6 +31,7 @@ import (
 // Mainnet seeds a built-in EVM network's canonical rows itself, only at a depth approved by value and never below
 // the chain's finality; the signer binding stays the operator's.
 func TestMainnetSeedsABuiltinEVMNetworkAtItsApprovedDepth(t *testing.T) {
+	t.Parallel()
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
 	for _, scenario := range []struct {
@@ -201,6 +202,7 @@ func TestAChangedApprovalIsNamedWhileTheStoredPolicyGoverns(t *testing.T) {
 
 // The approval's ceiling is the console door's own.
 func TestTheApprovalCeilingIsTheConsoleDoors(t *testing.T) {
+	t.Parallel()
 	if maxConfirmationCount != blockchains.MaxRequiredConfirmations {
 		t.Fatalf("approvals stop at %d, the console door at %d", maxConfirmationCount, blockchains.MaxRequiredConfirmations)
 	}
@@ -208,6 +210,7 @@ func TestTheApprovalCeilingIsTheConsoleDoors(t *testing.T) {
 
 // Testnet seeds every EVM network at EVM_CANONICAL_CONFIRMATIONS, read as written and within 1..1000.
 func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
+	t.Parallel()
 	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	for written, refused := range map[string]string{
 		"1":    "",
@@ -242,6 +245,7 @@ func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
 
 // Mainnet seeds no dynamic network (an operator's SQL step) and no unapproved built-in; testnet seeds all.
 func TestMainnetNeverSeedsADynamicEVMNetwork(t *testing.T) {
+	t.Parallel()
 	chain := &evmChain{
 		cfg:             evmConfig{Mode: config.ModeMainnet, CanonicalConfirmations: "12", EthereumConfirmationsApproved: "64"},
 		registry:        registry.NewRegistry(),

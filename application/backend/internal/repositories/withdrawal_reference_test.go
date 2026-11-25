@@ -43,6 +43,7 @@ func countRows(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 
 // The legacy comparison's hole: a key kept for 24 hours alone pays a late retry twice; the reference never does.
 func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -133,6 +134,7 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 
 // round 22b REF-1: the payout is stored with its canonical destination, the lower-case bech32 a retry may not send.
 func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -167,6 +169,7 @@ func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 
 // round 22b REF-2: 255 characters of any width, as the spec's maxLength and varchar(255) count them.
 func TestAReferenceOf255CharactersIsKept(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -198,6 +201,7 @@ func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 
 // The store keeps the API's rule for a reference whoever calls it: nothing blank, padded or longer than 255.
 func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -215,6 +219,7 @@ func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
 
 // Two creates of one reference with different keys: the one holding the row wins, the other answers with it.
 func TestTwoCreatesOfOneReferenceQueueOnePayout(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
@@ -277,6 +282,7 @@ func waitForTwoBlockedSessions(t *testing.T, db *gorm.DB) {
 
 // The column holds what the API takes, unique and fixed once written, for the role that writes it.
 func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)

@@ -15,6 +15,7 @@ import (
 
 // The address is the independent witness: the containment fixture seeds bindings from signerBinding itself.
 func TestBitcoinSignerBindingRecordsTheSchemeItDerives(t *testing.T) {
+	t.Parallel()
 	for _, form := range []struct {
 		addressType string
 		scheme      string
@@ -75,6 +76,7 @@ func TestBitcoinSignerBindingRecordsTheSchemeItDerives(t *testing.T) {
 // from another BIP purpose. It keeps its scanner and coin ingester for the addresses it knows, and writes no second
 // custody root, offers no deposit address and composes neither lane that signs.
 func TestChangingTheBitcoinAddressTypeHaltsBitcoin(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)

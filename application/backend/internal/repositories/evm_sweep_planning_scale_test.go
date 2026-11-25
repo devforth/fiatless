@@ -17,6 +17,7 @@ import (
 
 // A session plans one page per claim, so a claim budget spent by progress capped how many wallets an asset could have.
 func TestTheEVMSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
+	t.Parallel()
 	// As internal/app/chains/evm_sweep_config.go composes the lane.
 	production := evmsweep.SweepTaskConfig{
 		Owner: "fiatless-evm-sweep", LeaseDuration: 2 * time.Minute,
@@ -99,6 +100,7 @@ func TestTheEVMSweepPlansMoreWalletsThanItsClaimBudgetHasPages(t *testing.T) {
 
 // R25-SCALE-8: one claim pages on inside its lease, as composed for production.
 func TestAnEVMPlanningClaimPlansEveryPageInsideItsLease(t *testing.T) {
+	t.Parallel()
 	production := evmsweep.SweepTaskConfig{
 		Owner: "fiatless-evm-sweep", LeaseDuration: 2 * time.Minute,
 		PlanningPageSize: 250, PollInterval: 30 * time.Second,

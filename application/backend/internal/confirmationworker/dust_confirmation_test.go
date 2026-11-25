@@ -105,6 +105,18 @@ func confirmWithin(t *testing.T, run func() (DrainResult, error), runs int, done
 // nothing and its incident holds the whole amount. Split among thousands of customers, it posts each transfer once;
 // among 10,000 who did not ask for it, it is written in the run that reads it and raises each its own incident.
 func TestADustPaymentAndTheDepositBehindItPostInsideTheEVMRuns(t *testing.T) {
+	testutil.Budget(t)
+	dustPaymentAndTheDepositBehindIt(t)
+}
+
+// The per-commit copy, at dustCount's 20 transfers or customers: each posted once, or held by its incidents.
+func TestADustPaymentAndTheDepositBehindItPostEachTransferOnce(t *testing.T) {
+	t.Parallel()
+	dustPaymentAndTheDepositBehindIt(t)
+}
+
+func dustPaymentAndTheDepositBehindIt(t *testing.T) {
+	t.Helper()
 	for _, to := range []string{"customer", "treasury", "unrequested", "customers", "unrequested customers"} {
 		t.Run(to, func(t *testing.T) {
 			f := seedEVMCustomersOn(t, "97")
@@ -196,6 +208,7 @@ func TestADustPaymentAndTheDepositBehindItPostInsideTheEVMRuns(t *testing.T) {
 
 // The full block's 600 deposits confirm, each run reaching at least half its transaction limit inside the 4 s EVM run.
 func TestAnHonestFullBlockConfirmsWellInsideTheEVMRuns(t *testing.T) {
+	testutil.Budget(t)
 	f, traffic := honestFullBlock(t)
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12}, payload: traffic,
 		stamp: stampEVM, prefix: "0x", started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
@@ -234,6 +247,7 @@ func TestAnHonestFullBlockConfirmsWellInsideTheEVMRuns(t *testing.T) {
 
 // A TRC-20 multi-send to a customer who asked for the token posts each transfer inside Tron's 60 s confirmation runs.
 func TestATRC20MultiSendToACustomerPostsInsideTheTronConfirmationRuns(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	n := dustCount(40000)
 	hash := writeTronMultiSend(t, f, slices.Repeat([]string{f.topics["t1"]}, n))
@@ -255,6 +269,7 @@ func TestATRC20MultiSendToACustomerPostsInsideTheTronConfirmationRuns(t *testing
 // A reorg takes back every posting of a confirmed dust payment inside the scanner's rewind, which must not halt the
 // network, and its re-inclusion applies each again: every effect ends posted, reversed and reapplied once.
 func TestAPostedDustPaymentRevertsAndReappliesInsideTheEVMRuns(t *testing.T) {
+	testutil.Budget(t)
 	f := seedEVMCustomersOn(t, "97")
 	n := dustCount(9000)
 	dust := dustPayment(f, f.customerA, n)
@@ -286,6 +301,7 @@ func TestAPostedDustPaymentRevertsAndReappliesInsideTheEVMRuns(t *testing.T) {
 // Posting a payment, taking it back in a rewind and applying it again take as many statements for 450 transfers as
 // for 20.
 func TestAPaymentsPostingsTakeStatementsThatDoNotGrowWithIt(t *testing.T) {
+	t.Parallel()
 	counts := map[int][3]int{}
 	for _, n := range []int{20, 450} {
 		f := seedEVMCustomersOn(t, "97")
@@ -510,6 +526,7 @@ func TestAConfirmationCutAtItsLeaseIsWrittenAgainUnderTwiceTheLease(t *testing.T
 // The grown lease stops at the scanner's reorg fence wait: a confirmation holds the checkpoint shared, so a write grown
 // past it would keep a reorg unfenced longer than any its effects size; a write its effects size past it keeps that.
 func TestAGrownConfirmationLeaseStopsAtTheReorgFenceWait(t *testing.T) {
+	t.Parallel()
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(f.db, "capped-confirmation")
 	if err != nil {
@@ -576,6 +593,7 @@ func TestAClaimEndsWithTheRun(t *testing.T) {
 
 // An effect named twice posts, and is returned, once: a second copy would reapply a reversed posting twice.
 func TestAnEffectNamedTwicePostsOnce(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	paid := f.confirm(t, 100, f.stranger, trxTransfer(f.addresses["t1"], "10000000"))
 	var effect confirmedEffectRow

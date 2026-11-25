@@ -9,6 +9,7 @@ import (
 )
 
 func TestNetworkPolicyDigestIsDeterministic(t *testing.T) {
+	t.Parallel()
 	policy := digestTestNetworkPolicy()
 	want, err := NetworkPolicyDigest(policy, models.WithdrawalFeePolicyNormal)
 	if err != nil {
@@ -29,6 +30,7 @@ func TestNetworkPolicyDigestIsDeterministic(t *testing.T) {
 }
 
 func TestNetworkPolicyDigestCoversEveryMaterialField(t *testing.T) {
+	t.Parallel()
 	base := digestTestNetworkPolicy()
 	baseDigest, err := NetworkPolicyDigest(base, models.WithdrawalFeePolicyNormal)
 	if err != nil {
@@ -69,6 +71,7 @@ func TestNetworkPolicyDigestCoversEveryMaterialField(t *testing.T) {
 }
 
 func TestNetworkPolicyDigestCoversFeeClass(t *testing.T) {
+	t.Parallel()
 	seen := make(map[string]models.WithdrawalFeePolicy)
 	for _, feePolicy := range []models.WithdrawalFeePolicy{
 		models.WithdrawalFeePolicySlow,
@@ -87,6 +90,7 @@ func TestNetworkPolicyDigestCoversFeeClass(t *testing.T) {
 }
 
 func TestNetworkPolicyDigestRejectsInvalidInputs(t *testing.T) {
+	t.Parallel()
 	if _, err := NetworkPolicyDigest(NetworkPolicy{}, models.WithdrawalFeePolicyNormal); err == nil {
 		t.Fatal("expected invalid network policy to be rejected")
 	}

@@ -249,6 +249,7 @@ func TestAnEndedDeliveryExpiresOnlyPastTheReplayWindow(t *testing.T) {
 // Behind 100,000 live deliveries made long ago and 100,000 that ended inside the window, on absent, stale and fresh
 // statistics: an expiry reads a handful of rows and takes only the ten that ended past the window.
 func TestExpiryReadsAHandfulOfRowsBehindLiveAndYoungDeliveries(t *testing.T) {
+	testutil.Budget(t)
 	const crowd = 100_000
 	past := fmt.Sprintf("%d seconds", int64(webhooks.ReplayWindow.Seconds())+60)
 	for _, statistics := range []string{"absent", "stale", "fresh"} {

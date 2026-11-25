@@ -58,6 +58,7 @@ func (n *stillLedgerNode) Submit(_ context.Context, blob string) (SendOutcome, s
 // XRPL-W11-C1: signing again at the live sequence in a ledger that has not moved gives the bytes the payout holds,
 // which the network's byte key refused as a raw duplicate and charged an attempt per cycle. It waits, uncharged.
 func TestASigningInALedgerThatHasNotMovedWaitsUncharged(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	signer := &sequencingSigner{fakeSigner: fakeSigner{address: treasuryAddress}, signed: map[string]signedFields{}}
 	node := &stillLedgerNode{t: t, f: f, signer: signer, sequence: 10, validated: 1000, refuseNext: true}
@@ -142,6 +143,7 @@ func TestACutXRPLSigningSpendsNoAttempt(t *testing.T) {
 // A signing that committed though its cycle never learned it: the cut's deferral refuses it, so it waits for the
 // window's proof; the lane's own release lets the next claim sign only at the same sequence, so one of them lands.
 func TestAnXRPLSigningThatCommittedUnseenIsNeverSignedAtAnotherSequence(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution, err := f.store.Claim(context.Background(), "worker-1", []uuid.UUID{f.blockchainID}, time.Minute)
 	if err != nil {

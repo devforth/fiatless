@@ -13,6 +13,7 @@ import (
 )
 
 func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) {
+	t.Parallel()
 	fixture, lease := claimObservedReconciliationFixture(t, "observed-resolution-worker", time.Minute)
 	before := loadObservedReconciliationSnapshot(t, fixture)
 	originalWire := fixture.prepared.SignedTransactionBytes()
@@ -69,6 +70,7 @@ func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) 
 }
 
 func TestResolveObservedReconciliationConcurrentReplicasCreateOneOutcome(t *testing.T) {
+	t.Parallel()
 	fixture, lease := claimObservedReconciliationFixture(t, "observed-replica-worker", time.Minute)
 	start := make(chan struct{})
 	errs := make(chan error, 2)
@@ -132,6 +134,7 @@ func TestResolveObservedReconciliationRejectsExpiredStaleFence(t *testing.T) {
 }
 
 func TestResolveObservedReconciliationEvidenceConflictsRollBack(t *testing.T) {
+	t.Parallel()
 	t.Run("inactive hold", func(t *testing.T) {
 		fixture, lease := claimObservedReconciliationFixture(t, "hold-conflict-observed-worker", time.Minute)
 		now := databaseTime(t, fixture.db)

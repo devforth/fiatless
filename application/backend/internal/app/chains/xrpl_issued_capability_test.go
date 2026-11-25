@@ -18,6 +18,7 @@ import (
 )
 
 func TestXRPLProvisionAdvertisesExactlyTheComposedLanes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
@@ -44,6 +45,7 @@ func TestXRPLProvisionAdvertisesExactlyTheComposedLanes(t *testing.T) {
 }
 
 func TestXRPLProvisionWithoutAnOutboundLaneAdvertisesNoWithdrawal(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
@@ -71,6 +73,7 @@ func TestXRPLProvisionWithoutAnOutboundLaneAdvertisesNoWithdrawal(t *testing.T) 
 }
 
 func TestXRPLIssuedSweepStaysFalseWithAComposedLane(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain := provisionedXRPLChainWithNativePolicy(t, db, xrplSweepTestNode(t),
@@ -129,6 +132,7 @@ func provisionedXRPLChainWithNativePolicy(
 
 // A person removed the native's policy on an earlier run: its default stays unwritten and nothing sweeps.
 func TestAComposedLaneWithNoPolicyYetStillStarts(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)

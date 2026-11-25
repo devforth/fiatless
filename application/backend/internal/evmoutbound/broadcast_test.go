@@ -27,6 +27,7 @@ type broadcastFixture struct {
 }
 
 func TestAcceptBroadcastHappyPathAndIdempotency(t *testing.T) {
+	t.Parallel()
 	fixture := seedBroadcastFixture(t)
 	before := databaseTime(t, fixture.db)
 	if err := fixture.store.AcceptBroadcast(t.Context(), fixture.prepared, fixture.prepared.TxHash); err != nil {
@@ -42,6 +43,7 @@ func TestAcceptBroadcastHappyPathAndIdempotency(t *testing.T) {
 }
 
 func TestAcceptBroadcastRejectsMismatchedHashAndTokenWithoutMutation(t *testing.T) {
+	t.Parallel()
 	t.Run("provider hash", func(t *testing.T) {
 		fixture := seedBroadcastFixture(t)
 		wrongHash := "0x" + strings.Repeat("f", 64)
@@ -66,6 +68,7 @@ func TestAcceptBroadcastRejectsMismatchedHashAndTokenWithoutMutation(t *testing.
 }
 
 func TestAcceptBroadcastOutboxConflictRollsBackEverything(t *testing.T) {
+	t.Parallel()
 	fixture := seedBroadcastFixture(t)
 	now := databaseTime(t, fixture.db)
 	conflicting := models.OutboxEvent{
@@ -94,6 +97,7 @@ func TestAcceptBroadcastOutboxConflictRollsBackEverything(t *testing.T) {
 }
 
 func TestMarkBroadcastAmbiguousCreatesOneDurableCaseAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	fixture := seedBroadcastFixture(t)
 	const safeCode = "provider_timeout_outcome_unknown"
 	if err := fixture.store.MarkBroadcastAmbiguous(t.Context(), fixture.prepared, safeCode); err != nil {
@@ -108,6 +112,7 @@ func TestMarkBroadcastAmbiguousCreatesOneDurableCaseAndIsIdempotent(t *testing.T
 }
 
 func TestMarkBroadcastAmbiguousRejectsUnsafeCodeWithoutMutation(t *testing.T) {
+	t.Parallel()
 	fixture := seedBroadcastFixture(t)
 	if err := fixture.store.MarkBroadcastAmbiguous(
 		t.Context(), fixture.prepared, "https://user:password@rpc.invalid",
@@ -118,6 +123,7 @@ func TestMarkBroadcastAmbiguousRejectsUnsafeCodeWithoutMutation(t *testing.T) {
 }
 
 func TestBroadcastAcceptedVersusAmbiguousIsOneCoherentTerminalResult(t *testing.T) {
+	t.Parallel()
 	fixture := seedBroadcastFixture(t)
 	start := make(chan struct{})
 	errs := make(chan error, 2)
@@ -172,6 +178,7 @@ func TestBroadcastAcceptedVersusAmbiguousIsOneCoherentTerminalResult(t *testing.
 }
 
 func TestBroadcastResultsNeverExposeSignedBytesOrCredentials(t *testing.T) {
+	t.Parallel()
 	accepted := seedBroadcastFixture(t)
 	if err := accepted.store.AcceptBroadcast(t.Context(), accepted.prepared, accepted.prepared.TxHash); err != nil {
 		t.Fatalf("accept broadcast: %v", err)

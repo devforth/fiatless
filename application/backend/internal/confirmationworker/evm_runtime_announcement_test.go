@@ -13,6 +13,7 @@ import (
 // The EVM runtime's confirmations announce every payout: one to an outside address, whose transaction confirmed before
 // its lane linked it as it settled, is announced once linked. A lane that links as it settles would announce nothing.
 func TestTheEVMRuntimeAnnouncesAPayoutItsLaneLinkedAfterItConfirmed(t *testing.T) {
+	t.Parallel()
 	lane := seedSettledEVMLane(t)
 	db := lane.db
 	bundle, err := evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{

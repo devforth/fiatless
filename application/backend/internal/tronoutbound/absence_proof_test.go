@@ -68,18 +68,23 @@ func TestADroppedTronPayoutWaitsUntilItsBlockIsBelowTheRewindDepth(t *testing.T)
 	fixture.requireRequeued(t)
 }
 
+// One expired payout meets each unhealthy state in turn, healed at the same tip before the next.
 func TestAnUnhealthyTronScannerProvesNoPayoutAbsent(t *testing.T) {
+	fixture := newAdoptionFixture(t)
+	prepared := fixture.signAccepted(t, 2*time.Second)
+	fixture.waitForExpiry(t, prepared.Expiration)
+	tip := fixture.scalar(t, `
+		SELECT next_position - 1 FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`,
+		fixture.blockchainID, chaintron.Stream)
 	for _, state := range testutil.UnhealthyCheckpoints {
 		t.Run(state.Name, func(t *testing.T) {
-			fixture := newAdoptionFixture(t)
-			prepared := fixture.signAccepted(t, 2*time.Second)
-			fixture.waitForExpiry(t, prepared.Expiration)
 			testutil.SetCheckpoint(t, fixture.db, fixture.blockchainID, chaintron.Stream, state.Set)
 			fixture.requireStillHeld(t)
-
-			// The control: the scanner's next successful step makes the same chain a proof.
-			fixture.buryChain(t, 1)
-			fixture.requireRequeued(t)
+			testutil.MoveCheckpoint(t, fixture.db, fixture.blockchainID, chaintron.Stream, tip)
 		})
 	}
+
+	// The control: the scanner's next successful step makes the same chain a proof.
+	fixture.buryChain(t, 1)
+	fixture.requireRequeued(t)
 }

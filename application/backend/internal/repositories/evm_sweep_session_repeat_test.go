@@ -101,6 +101,7 @@ func sweepSessionItems(
 }
 
 func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	networks := []uuid.UUID{fixture.BlockchainID}
@@ -230,6 +231,7 @@ func sweepQueuedWalletsSince(
 
 // Completing it would let a second session plan the address while the first transaction is still landing.
 func TestEVMSweepSessionCompletionRefusesLiveMoney(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 
 	if got := sweepScalar(t, fixture.db, `

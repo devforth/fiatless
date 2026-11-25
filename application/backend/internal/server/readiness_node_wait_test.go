@@ -32,12 +32,6 @@ func (c stubChain) CoverageGaps() []string           { return c.gaps }
 func (c stubChain) SkippedSweeps() []string          { return c.skips }
 
 func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	// Spelled out: the runbook and an operator's alert rules match these names.
 	for _, reason := range []string{
 		"evm_node_response_too_large",

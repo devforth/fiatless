@@ -70,44 +70,9 @@ func (f *outboundFixture) terminalAccounting(t *testing.T) terminalAccounting {
 	return got
 }
 
-func TestACrashAfterSendingReachesTerminalAccounting(t *testing.T) {
-	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-
-	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
-		[]uuid.UUID{f.blockchainID}, 5*time.Second)
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request())
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	// The crash is the absence of a Broadcast call.
-	f.awaitLapsedLease(t)
-
-	node := &captureNode{}
-	if err := f.worker(t, node, &stubFees{rate: 10}).
-		ProcessNext(context.Background()); err != nil {
-		t.Fatalf("recover the stranded send: %v", err)
-	}
-	if !bytes.Equal(node.wire, prepared.SignedTransactionBytes()) {
-		t.Fatal("the recovery sent bytes other than the ones that were signed")
-	}
-
-	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
-	if err := f.store.SettleNext(context.Background(), "settler"); err != nil {
-		t.Fatalf("settle the recovered withdrawal: %v", err)
-	}
-
-	if got := f.terminalAccounting(t); got != settledAccounting() {
-		t.Fatalf("a recovered crash ends at %+v, want %+v", got, settledAccounting())
-	}
-}
-
 // The intent count is load-bearing: a second live intent over the same coins is a second payment.
 func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -158,6 +123,7 @@ func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 }
 
 func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)

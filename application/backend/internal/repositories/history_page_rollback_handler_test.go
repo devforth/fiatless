@@ -63,6 +63,7 @@ func (w *historyRollbackHandlerWriter) HandleHistoryPageRollback(
 }
 
 func TestHistoryCommitPageRunsRecognizedHookOnlyAfterRollback(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	fixture.insertHistoryJob(t, "evm_txlist", true)
 	if err := fixture.db.Exec(`CREATE TABLE history_page_hook_payload (job_id UUID PRIMARY KEY)`).Error; err != nil {

@@ -109,6 +109,7 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 }
 
 func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID, _ := seedChainEventFoundationParents(t, db)
 	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID)
@@ -251,6 +252,7 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 }
 
 func TestChainBlocksRetainReorgCandidatesAndOneCanonicalPosition(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID, _ := seedChainEventFoundationParents(t, db)
 
@@ -305,6 +307,7 @@ func TestChainBlocksRetainReorgCandidatesAndOneCanonicalPosition(t *testing.T) {
 }
 
 func TestAssetAllowlistRevisionCannotBeMutated(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID, _ := seedChainEventFoundationParents(t, db)
 
@@ -336,6 +339,7 @@ func TestAssetAllowlistRevisionCannotBeMutated(t *testing.T) {
 }
 
 func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID, _ := seedChainEventFoundationParents(t, db)
 	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID)

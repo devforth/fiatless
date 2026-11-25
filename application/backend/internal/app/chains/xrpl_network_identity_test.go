@@ -17,6 +17,7 @@ import (
 
 // The runtime tests the check itself; this proves the composition root reaches it.
 func TestXRPLProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
+	t.Parallel()
 	mainnetID, err := strconv.ParseUint(xrplruntime.MainnetReference, 10, 32)
 	if err != nil {
 		t.Fatalf("parse the XRPL mainnet reference: %v", err)

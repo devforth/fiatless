@@ -24,6 +24,7 @@ type erc20ObservationRowFixture struct {
 }
 
 func TestEVMSweepERC20BalanceObservationRejectsInvalidAtomicValues(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationRowFixture(t)
 	insertERC20Observation(t, fixture)
 	for _, column := range []string{
@@ -44,6 +45,7 @@ func TestEVMSweepERC20BalanceObservationRejectsInvalidAtomicValues(t *testing.T)
 }
 
 func TestEVMSweepERC20BalanceObservationRejectsAddressAndAssetShape(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		constraint string
@@ -132,6 +134,7 @@ func TestEVMSweepERC20BalanceObservationRejectsAddressAndAssetShape(t *testing.T
 }
 
 func TestEVMSweepERC20BalanceObservationIsAppendOnly(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationRowFixture(t)
 	insertERC20Observation(t, fixture)
 	for operation, err := range map[string]error{

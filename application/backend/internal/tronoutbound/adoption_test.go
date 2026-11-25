@@ -530,6 +530,7 @@ func TestRecoveryLoopAdoptsWhatItFinds(t *testing.T) {
 }
 
 func TestRevertedTransactionIsNotAdopted(t *testing.T) {
+	t.Parallel()
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
 

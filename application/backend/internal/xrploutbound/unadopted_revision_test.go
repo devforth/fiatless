@@ -13,6 +13,7 @@ import (
 
 // The shared claim takes a payout made before a revision its scanner has not adopted, so the API names no wait for it.
 func TestAnXRPLPayoutsWaitingReasonFollowsItsClaimDuringAnUnadoptedRevision(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	// As XRPL's composition publishes it: its claim waits only for the payout's own revision.

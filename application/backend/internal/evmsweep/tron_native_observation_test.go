@@ -52,6 +52,7 @@ func (node stubTronNode) ReferenceBlockAtHead(
 
 // A Tron node answers at head, so equality would refuse every newer deposit; only head below confirmed is wrong.
 func TestHeadBalanceRuleIsOneSided(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct {
 		head, confirmed *big.Int
 		want            bool
@@ -87,6 +88,7 @@ func TestHeadBalanceRuleIsOneSided(t *testing.T) {
 
 // A decimal chain id never matches the genesis-hash reference a Tron node returns.
 func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
+	t.Parallel()
 	node := stubTronNode{reference: "0x2b6653dc", balance: big.NewInt(0)}
 
 	valid, err := NewTronObservationNetwork(uuid.New(), "0x2b6653dc", "trongrid", node)
@@ -129,6 +131,7 @@ func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
 }
 
 func TestStubTronNodeSatisfiesTheInterface(t *testing.T) {
+	t.Parallel()
 	var node TronSweepRPC = stubTronNode{}
 	if nilInterface(node) {
 		t.Fatal("the stub node reads as nil")

@@ -14,6 +14,7 @@ import (
 
 // Observed on Nile: "Sweep now" planned nothing while 100 TRX sat confirmed at a wallet skipped as its deposit pended.
 func TestSweepNowPlansAWalletWhoseDepositConfirmedAfterItWasSkipped(t *testing.T) {
+	t.Parallel()
 	fixture, deposit, confirm := evmsweep.NewPendingDepositConsoleFixture(t)
 	router := routes.NewRouter()
 	sweeps.NewHandler(fixture.DB, map[uuid.UUID]sweeps.SessionOpener{fixture.NetworkID: fixture.Worker}, nil).

@@ -31,6 +31,7 @@ var mainnetTestMnemonic = func() string {
 
 // The pilot's payout and sweep lanes compose on mainnet, against nodes that answer mainnet identities.
 func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
+	t.Parallel()
 	t.Run("ethereum and bsc", func(t *testing.T) {
 		owner := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, owner)

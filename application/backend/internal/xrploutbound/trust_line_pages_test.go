@@ -211,6 +211,7 @@ func (f *issuedFixture) xrpPayout(t *testing.T) uuid.UUID {
 
 // A stranger's TrustSet or Check toward the treasury links into its owner directory at the stranger's reserve.
 func TestEveryXRPLPayoutIsPaidWhileTheTreasuryHoldsManyLedgerObjects(t *testing.T) {
+	t.Parallel()
 	for name, paged := range map[string][]string{"one page": nil, "two pages": {treasuryAddress}} {
 		t.Run(name, func(t *testing.T) {
 			f := newIssuedFixture(t, false)
@@ -230,6 +231,7 @@ func TestEveryXRPLPayoutIsPaidWhileTheTreasuryHoldsManyLedgerObjects(t *testing.
 
 // A last page may carry marker: null; a node handing back the marker it was asked with would be walked forever.
 func TestTheTrustLineWalkEndsOnANullMarkerAndRefusesAStalledOne(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct{ second, wantErr string }{
 		"a null marker ends the walk":  {second: `null`},
 		"the marker it was asked with": {second: `"page-2"`, wantErr: "returned the marker it was asked with"},
@@ -272,6 +274,7 @@ func TestTheTrustLineWalkEndsOnANullMarkerAndRefusesAStalledOne(t *testing.T) {
 
 // An exchange's wallet, or one holding many offers or tickets.
 func TestAnXRPLDestinationHoldingManyLedgerObjectsIsPaid(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	fake, node := startPagedRippled(t, destinationAddress)
 

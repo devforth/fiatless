@@ -76,6 +76,7 @@ func sweepsWaitingForNativeFunds(t *testing.T, db *gorm.DB, blockchainID uuid.UU
 // EVM charges a reservation's failures, but a project short of native fails every wallet alike: no attempt, no
 // second plan while short, and the next tick after funding reserves.
 func TestAnEVMSweepTheProjectCannotHoldSpendsNoAttemptAndWaits(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
 	node := &reservingSweepNode{

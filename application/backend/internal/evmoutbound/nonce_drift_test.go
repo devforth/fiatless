@@ -85,6 +85,7 @@ func sentNonces(t *testing.T, node *fakeOutboundNode) []uint64 {
 // and the nonce read at the confirmed block reaches it and that block sinks below the followed reorg depth; then the
 // payout is signed at the nonce the chain is really at.
 func TestAnOutOfBandPendingNonceHoldsPayoutsBackUntilItIsSpentDeep(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		mined bool
 		// The node's pending answer once the outside transaction has gone one way or the other.
@@ -151,6 +152,7 @@ func TestAnOutOfBandPendingNonceHoldsPayoutsBackUntilItIsSpentDeep(t *testing.T)
 // An outside treasury transaction mined long before the network's first payout: a node that keeps the account's state
 // below the followed reorg depth proves it there, so the payout goes out on the first tick, above it.
 func TestAnOutsideNonceAlreadyBelowTheReorgDepthIsAdoptedOnTheFirstTick(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -170,6 +172,7 @@ func TestAnOutsideNonceAlreadyBelowTheReorgDepthIsAdoptedOnTheFirstTick(t *testi
 // A stale pending answer below the account nonce the node reports (a lagging backend): signing at it reuses a taken
 // nonce, so the payouts wait named, also once that answer has sunk, and go out at the fresh one.
 func TestAStalePendingAnswerBelowTheAccountNonceWaitsForAFreshOne(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -306,6 +309,7 @@ func TestAStaleCountAtOrBelowTheCursorWaitsWhileTheConfirmedBlockShowsItsNonceTa
 // The cursor path's one read: on each tick while payouts wait, at the confirmed block, and none while nothing waits. An
 // answer there at or below the gateway's next nonce signs at it as before.
 func TestEachPayoutTickReadsTheConfirmedBlockOnceAndSignsAtAFreeCursor(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ cursor, pending, confirmed uint64 }{
 		"the confirmed block at the cursor": {cursor: 2, pending: 2, confirmed: 2},
 		// The gateway's own nonce 4 is not confirmed yet, and the count lags it: no nonce is outside.
@@ -399,7 +403,7 @@ func TestAnUnansweredReadAtTheConfirmedBlockSignsAtTheCursorWarnedOncePerOutage(
 			}
 			// One worker throughout, as a process runs it.
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
-				worker.observationTimeout = 2 * time.Second
+				worker.observationTimeout = 250 * time.Millisecond
 				down(true)
 				cycle(t, worker, 2)
 				if nonces := sentNonces(t, answering); len(nonces) != 1 || nonces[0] != 2 {
@@ -530,6 +534,7 @@ func TestAnAnswerKeptEarlierHoldsThePayoutsWhileTheConfirmedBlockGoesUnread(t *t
 // a count-only one included (the sweep's consumed legs keep those); an answer that shows only lower nonces taken, or
 // one at a block a rewind orphaned, signs.
 func TestPreparationRefusesANonceAKeptAnswerShowsTaken(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		account  uint64
 		depth    uint64
@@ -591,6 +596,7 @@ func TestPreparationRefusesANonceAKeptAnswerShowsTaken(t *testing.T) {
 // A confirmed position the scanner holds no canonical block at leaves an adoption nothing to check: the payouts wait
 // named until it holds one there.
 func TestAnAdoptionWithNoConfirmedBlockToCheckWaits(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned'
@@ -649,6 +655,7 @@ func TestAnAdoptionContradictedByTheNewerConfirmedBlockIsHeld(t *testing.T) {
 
 // R4: a treasury nonce the gateway did not allocate holds back its own network's payouts and no other network's.
 func TestAnEVMTreasuryNonceDriftDoesNotStallAnotherNetwork(t *testing.T) {
+	t.Parallel()
 	drifted := seedPreparationFixture(t)
 	up := seedPreparationNetwork(t, drifted.db, "8454")
 	held := createPreparationWithdrawal(t, drifted, drifted.nativeAssetID, "1.0")
@@ -670,6 +677,7 @@ func TestAnEVMTreasuryNonceDriftDoesNotStallAnotherNetwork(t *testing.T) {
 
 // An existing cursor is protected the same way: a pending nonce above it with no deep proof claims nothing.
 func TestAPendingNonceAboveTheCursorClaimsNothingWithoutADeepProof(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	seedNonceCursor(t, fixture, 3)
@@ -696,6 +704,7 @@ func TestAPendingNonceAboveTheCursorClaimsNothingWithoutADeepProof(t *testing.T)
 // Under the lock the schema's cursor decides: a pending nonce above it is adopted only on a canonical block below the
 // followed reorg depth whose account nonce reaches it, and that answer is kept as the proof.
 func TestPreparationAdoptsAPendingNonceAboveTheCursorOnlyOnADeepProof(t *testing.T) {
+	t.Parallel()
 	type block struct {
 		ID       uuid.UUID `gorm:"column:id"`
 		Position int64     `gorm:"column:position"`
@@ -799,6 +808,7 @@ func (n *proofOrphaningNode) EstimateGas(ctx context.Context, call ethereum.Call
 
 // The gate's proof can stop holding before the lock reads it; that refusal is back-pressure and spends no attempt.
 func TestAProofThatStopsHoldingUnderTheLockSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	seedNonceCursor(t, fixture, 0)
@@ -833,6 +843,7 @@ func TestAProofThatStopsHoldingUnderTheLockSpendsNoAttempt(t *testing.T) {
 // A lane that signs only on evidence at or below its reference block takes no recorded answer from above it, however
 // high: the sweep lane asks at its reference, the payout lane at no bound.
 func TestARecordedNonceProofIsTakenOnlyAtOrBelowThePositionAsked(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 4)
 	for position, account := range map[int64]uint64{1: 2, 3: 3} {
@@ -940,6 +951,7 @@ func TestAnAnswerBelowTheGatewaysOwnLandedNoncesIsNoAnswer(t *testing.T) {
 // It runs on every payout tick while payouts wait and on every top-up preparation: a payout's intents are reached
 // through its withdrawal, never by reading every intent or every landed transaction of the network.
 func TestTheOwnNoncesCheckReachesPayoutIntentsThroughTheirWithdrawal(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	session, statements := testutil.CaptureSQL(db)
 	if err := CheckOwnNonces(session, uuid.New(), "0x"+strings.Repeat("ab", 20), 1, 0); err != nil {

@@ -58,6 +58,7 @@ func loadPayoutLane(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) payoutLan
 }
 
 func TestAnEvictedEVMWithdrawalIsSentAgainByteForByte(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	second := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	networks := []uuid.UUID{fixture.blockchainID}
@@ -103,6 +104,7 @@ func TestAnEvictedEVMWithdrawalIsSentAgainByteForByte(t *testing.T) {
 }
 
 func TestAnEVMWithdrawalIsSentAgainOnlyWhenTheNodeLostIt(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		node    func(*types.Transaction) *fakeOutboundNode
 		prepare func(*testing.T, preparationFixture, PreparedSignedAttempt)

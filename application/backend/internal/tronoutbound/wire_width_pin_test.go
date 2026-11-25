@@ -9,6 +9,7 @@ import (
 
 // Admission refuses a payout past ledger.MaxTransferAtomic: the builder carries exactly that much, native and TRC-20.
 func TestTheBuilderCarriesExactlyTheWireWidthAdmissionAllows(t *testing.T) {
+	t.Parallel()
 	signer := newLocalSigner(t)
 	contract := testAddress(t, 0x33)
 	for standard, request := range map[string]Request{"native": baseRequest(t, signer), "tron_trc20": func() Request {

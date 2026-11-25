@@ -18,6 +18,7 @@ import (
 
 // java-tron answers no constant call without vm.supportConstant: every fee estimate and token read fails.
 func TestATronNodeWithoutConstantCallsIsRefusedOnMainnetAndNamedOnTestnet(t *testing.T) {
+	t.Parallel()
 	unanswered := grpc.UnaryInterceptor(func(
 		ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler,
 	) (any, error) {

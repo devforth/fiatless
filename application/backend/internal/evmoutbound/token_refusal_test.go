@@ -95,6 +95,7 @@ func failure(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) s
 // The issuer blacklists the treasury: a payout of the token fails by name on its first attempt rather than
 // spending ten, payable reads 0, and once the treasury may send again the next payout pays and payable returns.
 func TestAnEVMPayoutOfATokenThatRefusesTheTreasuryFailsAtOnceAndPayableReadsZero(t *testing.T) {
+	t.Parallel()
 	// The same refusals by eth_call, as the head's questions ask them.
 	for recorded, called := range map[string]string{
 		usdtBlacklisted: "ethereum-mainnet-usdt-call-from-blacklisted.json",
@@ -141,6 +142,7 @@ func TestAnEVMPayoutOfATokenThatRefusesTheTreasuryFailsAtOnceAndPayableReadsZero
 // Another worker records the treasury's refusal it saw at a newer head while this payout's estimate is in flight: the
 // passing estimate lifts only a refusal recorded before its claim, so payable stays 0 beside the newer one.
 func TestAPassingEVMPayoutEstimateKeepsARefusalRecordedAfterItsClaim(t *testing.T) {
+	t.Parallel()
 	fixture := seedTokenRefusal(t)
 	refuse := func() {
 		if _, _, err := treasurycustody.TokenRefusal(t.Context(), fixture.db, fixture.blockchainID,
@@ -174,6 +176,7 @@ func TestAPassingEVMPayoutEstimateKeepsARefusalRecordedAfterItsClaim(t *testing.
 // The token refuses only this destination: the payout fails by name at once and the treasury keeps its payable. The
 // head holds exactly the amount, so the refusal is not the treasury's balance.
 func TestAnEVMPayoutToADestinationTheTokenRefusesFailsAtOnceAndKeepsPayable(t *testing.T) {
+	t.Parallel()
 	fixture := seedTokenRefusal(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
 	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), refuse: func(call ethereum.CallMsg) error {
@@ -197,6 +200,7 @@ func TestAnEVMPayoutToADestinationTheTokenRefusesFailsAtOnceAndKeepsPayable(t *t
 
 // The treasury's own estimate goes unanswered: back-pressure, so the payout waits with its attempt refunded.
 func TestAnUnansweredTreasuryEstimateSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := seedTokenRefusal(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
 	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), refuse: func(call ethereum.CallMsg) error {
@@ -239,6 +243,7 @@ func askedAtTheHead(t *testing.T, node *fakeOutboundNode, transfers int) {
 // reverts on the balance, as OpenZeppelin tokens and Ethereum USDT's assert answer it. The payout waits refunded,
 // blaming neither the destination nor the treasury, and pays once the treasury is funded again.
 func TestAnEVMTokenPayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	for name, revert := range map[string]error{
 		"openzeppelin": testutil.RecordedRPCError{Code: 3, Message: "execution reverted: ERC20: transfer amount exceeds balance"},
 		"usdt":         testutil.RecordedRPCError{Code: -32000, Message: "invalid opcode: INVALID"},
@@ -287,6 +292,7 @@ func TestAnEVMTokenPayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAn
 // The estimate reverts on a treasury short at its block, and a refill lands before the head is read: the head holds the
 // amount and passes the transfer, so the payout waits refunded instead of failing, and pays on the next try.
 func TestAnEVMTokenPayoutRefusedOnlyBeforeARefillWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := seedTokenRefusal(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
 	refused := false
@@ -316,6 +322,7 @@ func TestAnEVMTokenPayoutRefusedOnlyBeforeARefillWaitsWithoutSpendingAnAttempt(t
 
 // After a refused estimate a read at the head goes unanswered: back-pressure, so the payout waits refunded.
 func TestAnUnansweredReadAtTheHeadAfterARefusedEstimateSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	unavailable := gethrpc.HTTPError{StatusCode: 429, Status: "429 Too Many Requests"}
 	for name, arm := range map[string]func(node *fakeOutboundNode){
 		"the head":    func(node *fakeOutboundNode) { node.headerErr = unavailable },

@@ -45,6 +45,7 @@ func feeHoldOverruns(t *testing.T, db *gorm.DB, transactionID uuid.UUID) []feeHo
 
 // Past its hold a payout settles at the chain's fee and names the excess at the treasury; run as the lane's role.
 func TestAPayoutChargedPastItsFeeHoldSettlesAndNamesTheOverrun(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, fee, feeAtomic string
 		overrun              string
@@ -93,6 +94,7 @@ func TestAPayoutChargedPastItsFeeHoldSettlesAndNamesTheOverrun(t *testing.T) {
 
 // A fee past its hold that no wallet of ours paid names no payer, so settlement stops there, loudly.
 func TestAFeeOverrunWithNoPayerOfOursIsRefused(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixtureCharging(t, models.ChainTransactionStateConfirmed,
 		true, true, true, testSignerAddress, "0.000125", "125000000000000")
 	_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")

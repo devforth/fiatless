@@ -16,7 +16,7 @@ import (
 func TestARestartComposesANetworkWhoseNodeStopsAnsweringAtItsLastRead(t *testing.T) {
 	chainBound, readBound := composeAttemptTimeout, scan.ProvisionReadTimeout
 	t.Cleanup(func() { composeAttemptTimeout, scan.ProvisionReadTimeout = chainBound, readBound })
-	composeAttemptTimeout, scan.ProvisionReadTimeout = 20*time.Second, 2*time.Second
+	composeAttemptTimeout, scan.ProvisionReadTimeout = 20*time.Second, time.Second
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
 	handler := evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID])

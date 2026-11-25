@@ -252,6 +252,7 @@ func observeERC20PlanningBalances(
 }
 
 func TestEVMSweepERC20LegPlanningUsesLowerCeilingsAndExactLegacyTransfer(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "1500.25", "0.0000000000002")
 	tokenCeiling := big.NewInt(1_200_000_000)
 	nativeCeiling := big.NewInt(180_000)
@@ -341,6 +342,7 @@ func TestEVMSweepERC20LegPlanningUsesLowerCeilingsAndExactLegacyTransfer(t *test
 }
 
 func TestEVMSweepERC20LegPlanningSkipsZeroAndStrictThresholdEqualityWithoutRPC(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		nodeToken   *big.Int
@@ -382,6 +384,7 @@ func TestEVMSweepERC20LegPlanningSkipsZeroAndStrictThresholdEqualityWithoutRPC(t
 }
 
 func TestEVMSweepERC20LegPlanningBuildsExactGasTopUpDependencyWithOneQuote(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "0.00000000000004")
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(50_000),
@@ -453,6 +456,7 @@ func TestEVMSweepERC20LegPlanningBuildsExactGasTopUpDependencyWithOneQuote(t *te
 }
 
 func TestEVMSweepERC20LegPlanningReplaysWithoutRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
@@ -490,6 +494,7 @@ func TestEVMSweepERC20LegPlanningReplaysWithoutRPC(t *testing.T) {
 }
 
 func TestEVMSweepERC20LegPlanningRedactsRPCFailuresWithoutMutation(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"chain", "header", "gas", "quote", "top-up gas"} {
 		t.Run(stage, func(t *testing.T) {
 			confirmedNative := "1"
@@ -536,6 +541,7 @@ func TestEVMSweepERC20LegPlanningRedactsRPCFailuresWithoutMutation(t *testing.T)
 }
 
 func TestEVMSweepERC20LegPlanningRejectsNodeIdentityAndHashPosition(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		node func(models.EVMSweepERC20BalanceObservation) *fakeERC20PlanningNode
@@ -576,6 +582,7 @@ func TestEVMSweepERC20LegPlanningRejectsNodeIdentityAndHashPosition(t *testing.T
 }
 
 func TestEVMSweepERC20LegPlanningRejectsStateDriftDuringRPC(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		mutate  func(*testing.T, erc20ObservationFixture)
@@ -634,6 +641,7 @@ func TestEVMSweepERC20LegPlanningRejectsStateDriftDuringRPC(t *testing.T) {
 }
 
 func TestEVMSweepERC20LegPlanningRejectsPoisonedPersistedPlanWithoutRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
@@ -680,6 +688,7 @@ func TestEVMSweepERC20LegPlanningRejectsPoisonedPersistedPlanWithoutRPC(t *testi
 }
 
 func TestERC20PlanningRPCExcludesExecutionAuthority(t *testing.T) {
+	t.Parallel()
 	rpc := reflect.TypeOf((*evmsweep.ERC20PlanningRPC)(nil)).Elem()
 	want := map[string]bool{
 		"CallAtCanonicalHash":        true,

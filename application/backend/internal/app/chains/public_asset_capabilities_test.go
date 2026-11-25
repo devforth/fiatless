@@ -27,6 +27,7 @@ func (c *publicCapabilityTestChain) PublicAssetCapabilities() []repositories.Run
 }
 
 func TestCollectPublicAssetCapabilitiesMasksDepositWithoutLocalWorker(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	chain := &publicCapabilityTestChain{
 		ids: []uuid.UUID{networkID},
@@ -59,6 +60,7 @@ func TestCollectPublicAssetCapabilitiesMasksDepositWithoutLocalWorker(t *testing
 }
 
 func TestCollectPublicAssetCapabilitiesRejectsForeignAndDuplicateClaims(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	foreignID := uuid.New()
 	foreign := &publicCapabilityTestChain{
@@ -90,6 +92,7 @@ func TestCollectPublicAssetCapabilitiesRejectsForeignAndDuplicateClaims(t *testi
 }
 
 func TestEVMCapabilitiesFailClosedBeforeCanonicalProvision(t *testing.T) {
+	t.Parallel()
 	chain := &evmChain{}
 	if capabilities := chain.PublicAssetCapabilities(); len(capabilities) != 0 {
 		t.Fatalf("unprovisioned EVM capabilities = %#v", capabilities)
@@ -97,6 +100,7 @@ func TestEVMCapabilitiesFailClosedBeforeCanonicalProvision(t *testing.T) {
 }
 
 func TestCollectPublicAssetCapabilitiesReportsEachChainsOwnSweepLane(t *testing.T) {
+	t.Parallel()
 	sweeping, idle := uuid.New(), uuid.New()
 	chain := &publicCapabilityTestChain{
 		ids: []uuid.UUID{sweeping, idle},

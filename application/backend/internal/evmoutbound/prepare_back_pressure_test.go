@@ -16,6 +16,7 @@ import (
 // reorg case freezes the account while the payout estimates. Ordinary on BSC, so it must not spend the attempt:
 // twelve such claims leave the payout queued with nothing spent, and the first clean one pays it.
 func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, statement, code string
 	}{
@@ -71,6 +72,7 @@ func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
 // The send gate saw the scanner inside the count, and a step past it lands before the reservation guard reads the
 // checkpoint again, in the same transaction. That refusal is the same back-pressure: nothing spent, paid on a later claim.
 func TestTheReservationGuardRefusingAfterTheSendGateSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")

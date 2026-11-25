@@ -18,6 +18,7 @@ import (
 // stranger's 10 TRX and a spend of 0.2 no lane of ours made leave 10.20042 there, so accepting the 10 is refused,
 // though the 10 alone would fit.
 func TestAnAcceptCountsALinkedTopUpTheLedgerHasNotPostedYet(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
 	gasHash := f.broadcastNext(t, "gas_top_up")

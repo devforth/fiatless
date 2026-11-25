@@ -101,6 +101,7 @@ func (p evmPayoutReinclusion) remineAs(t *testing.T, succeeded bool) {
 // The round-8 probe: a settled payout whose reorg put its bytes back with the other outcome froze its network for good.
 // Now the payout takes that outcome, the ledger charges what it did, and the network's payouts go on.
 func TestAnEVMPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		succeeded bool
@@ -151,6 +152,7 @@ func TestAnEVMPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 // Where the lane cannot end such a case, the operator's door does: the payout keeps what it settled, re-debited, and
 // the network thaws; the transaction then confirms on its own with no case left to end.
 func TestTheReorgCaseDoorEndsAChangedOutcomesCaseWithItsSettlementRestored(t *testing.T) {
+	t.Parallel()
 	payout := settleAnEIP1559Payout(t)
 	payout.reorg(t, 1)
 	payout.remineAs(t, false)

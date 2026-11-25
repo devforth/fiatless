@@ -57,6 +57,7 @@ func (revertedCall) Error() string  { return "execution reverted" }
 func (revertedCall) ErrorCode() int { return -32000 }
 
 func TestRollupFeeCeilingPricesTheWidestTransferAtTheOracle(t *testing.T) {
+	t.Parallel()
 	policy := testOutboundPolicy()
 	for _, test := range []struct {
 		name        string
@@ -137,6 +138,7 @@ func TestRollupFeeCeilingPricesTheWidestTransferAtTheOracle(t *testing.T) {
 }
 
 func TestTheRollupProbeFillerHasNoZeroByte(t *testing.T) {
+	t.Parallel()
 	for label := 0; label < 64; label++ {
 		filler := incompressible(strings.Repeat("x", label), 68)
 		if len(filler) != 68 || filler[0] < 0x80 || bytes.IndexByte(filler, 0) >= 0 {
@@ -173,6 +175,7 @@ func networkFeeHold(t *testing.T, fixture preparationFixture, withdrawalID uuid.
 }
 
 func TestAnOPStackPayoutHoldsItsL1DataFeeBesideItsGas(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		operatorErr error
@@ -214,6 +217,7 @@ func TestAnOPStackPayoutHoldsItsL1DataFeeBesideItsGas(t *testing.T) {
 }
 
 func TestAnOPStackPayoutWaitsUnclaimedWhileItsL1FeeCannotBeHeld(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		l1Fee  *big.Int
@@ -252,6 +256,7 @@ func TestAnOPStackPayoutWaitsUnclaimedWhileItsL1FeeCannotBeHeld(t *testing.T) {
 }
 
 func TestAnOPStackPayoutAboveTheTotalFeeCeilingIsNeverSigned(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")

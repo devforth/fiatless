@@ -89,6 +89,7 @@ func settleLandedPayout(
 // they go out again while the nonce is free at the scanner's block. A settled payout is never flagged: the case
 // already names it.
 func TestAReorgedOutSettledPayoutIsSentAgainByteForByte(t *testing.T) {
+	t.Parallel()
 	for _, succeeded := range []bool{true, false} {
 		for _, node := range []string{"nonce free", "nonce taken", "fee cap under the base fee"} {
 			t.Run(fmt.Sprintf("succeeded=%t/%s", succeeded, node), func(t *testing.T) {

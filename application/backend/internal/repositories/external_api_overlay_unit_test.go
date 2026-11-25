@@ -11,6 +11,7 @@ import (
 )
 
 func TestMarshalWithdrawalRecordUsesEffectiveAndPersistedStatuses(t *testing.T) {
+	t.Parallel()
 	record := WithdrawalRecord{
 		ID: uuid.New(), NetworkID: uuid.New(), AssetID: uuid.New(),
 		Amount:             testutil.MustParseExactAmount("1"),

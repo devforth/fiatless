@@ -49,6 +49,7 @@ func planNodes(node map[string]any) []map[string]any {
 // The cursor claim walks the pending-by-age index from the oldest or from the last it took, never sorting the
 // backlog, with absent, stale or fresh statistics.
 func TestTheConfirmationClaimReadsTheOldestPendingByIndex(t *testing.T) {
+	t.Parallel()
 	for _, statistics := range []string{"absent", "stale", "fresh"} {
 		t.Run(statistics, func(t *testing.T) {
 			f := seedEVMCustomersOn(t, "97")
@@ -116,6 +117,7 @@ func TestTheConfirmationClaimReadsTheOldestPendingByIndex(t *testing.T) {
 // At one reading the claim continues after the last it took, then starts over from the oldest; a claim that finds
 // nothing, or a new reading, starts from the oldest.
 func TestTheCursorClaimContinuesAfterTheLastAndStartsOverFromTheOldest(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomersOn(t, "97")
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
 		stamp: stampEVM, prefix: "0x", started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}

@@ -15,6 +15,7 @@ import (
 
 // Tron blocks are stored as bare lowercase hex; the observation must persist that spelling.
 func TestTronTRC20ObservationPersistsTheStoredBlockSpelling(t *testing.T) {
+	t.Parallel()
 	treasury, deposit := newTronSweepKey(t), newTronSweepKey(t)
 	core := seedConsolidationChain(t, consolidationSeed{
 		coinCode: "trx", coinName: "Tronix", symbol: "TRX", chainCode: "tron", chainName: "Tron",

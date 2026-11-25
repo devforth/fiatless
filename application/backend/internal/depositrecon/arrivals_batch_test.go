@@ -128,9 +128,20 @@ func TestFollowingManyWalletsAtOnceCountsWhatTheViewCounts(t *testing.T) {
 // One outside payment of an asset nobody asked for, to 10,000 deposit addresses: the raise pass opens each its
 // incident inside its one-minute cycle, then finds nothing left to raise.
 func TestTheRaisePassOpensTenThousandIncidentsOfOnePaymentInsideItsCycle(t *testing.T) {
+	testutil.Budget(t)
+	requireRaisePassOpensAnIncidentEach(t, 10_000, "0.01")
+}
+
+// The per-commit twin: 2,500 addresses still cross the raise pass's chunk twice.
+func TestTheRaisePassOpensAnIncidentForEachAddressOfOnePayment(t *testing.T) {
+	requireRaisePassOpensAnIncidentEach(t, 2_500, "0.0025")
+}
+
+func requireRaisePassOpensAnIncidentEach(t *testing.T, addresses int64, total string) {
+	t.Helper()
 	f := seed(t)
 	f.scanThrough(t, 20)
-	f.addQuietWallets(t, 9999)
+	f.addQuietWallets(t, int(addresses-1))
 	testutil.MustExec(t, f.db, `ANALYZE`)
 	_, eventID := f.transactionIn(t, f.db, 12, true)
 	testutil.MustExec(t, f.db, `
@@ -163,8 +174,8 @@ func TestTheRaisePassOpensTenThousandIncidentsOfOnePaymentInsideItsCycle(t *test
 		Scan(&opened).Error; err != nil {
 		t.Fatal(err)
 	}
-	if opened.Count != 10_000 || opened.Total != "0.01" {
-		t.Fatalf("the raise opened %+v, want 10000 incidents holding 0.000001 each", opened)
+	if opened.Count != addresses || opened.Total != total {
+		t.Fatalf("the raise opened %+v, want %d incidents holding 0.000001 each", opened, addresses)
 	}
 	raise()
 	var stale []Pair

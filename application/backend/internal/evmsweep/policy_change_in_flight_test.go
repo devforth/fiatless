@@ -63,6 +63,7 @@ func sweepTronTopUpThenRestart(t *testing.T, policies []AssetPolicy) (*tronTRC20
 
 // The plan's amounts and fee hold were fixed at reservation; a changed policy applies from the next session.
 func TestAPolicyChangeDoesNotStrandAnInFlightTronSweep(t *testing.T) {
+	t.Parallel()
 	for _, retain := range []string{"1", "0"} {
 		t.Run("token retain "+retain, func(t *testing.T) {
 			f, worker := sweepTronTopUpThenRestart(t, tronFixturePolicies(retain))
@@ -112,6 +113,7 @@ func TestAPolicyChangeDoesNotStrandAnInFlightTronSweep(t *testing.T) {
 // Claimed by network, never by policy: a reserved plan finishes where this replica's set no longer names its asset
 // (a person removed it since), its amounts and hold fixed at reservation, its freshness the family's own.
 func TestAReplicaWithoutTheAssetsPolicyStillFinishesItsReservedPlan(t *testing.T) {
+	t.Parallel()
 	f, worker := sweepTronTopUpThenRestart(t, tronFixturePolicies("0")[:1])
 	if err := worker.ProcessNext(context.Background()); err != nil {
 		t.Fatalf("a replica with no token policy failed its tick: %v", err)
@@ -136,6 +138,7 @@ func setConsolePolicy(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID
 
 // Without the asset's policy a replica cannot tell an old policy from a new one, so it leaves the session alone.
 func TestAReplicaWithoutTheAssetsPolicyLeavesItsSessionAlone(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	ctx := context.Background()
 	for _, policy := range []struct {
@@ -211,6 +214,7 @@ func requireNextXRPSessionRetains(t *testing.T, f *xrplSweepFixture, first strin
 // A planned session's items cannot be reserved under a changed policy: charged, they leave, and the next session
 // applies it.
 func TestAfterAPolicyChangeTheNextXRPSessionAppliesIt(t *testing.T) {
+	t.Parallel()
 	f := newXRPLSweepFixture(t)
 	f.enrol(t)
 	first := f.sessionID.String()
@@ -250,6 +254,7 @@ func TestAfterAPolicyChangeTheNextXRPSessionAppliesIt(t *testing.T) {
 // A queued or planning session of the replaced policy holds no fee and no replica plans it again: it fails, and the
 // next session applies the console's policy.
 func TestAnUnplannedSessionOfAReplacedPolicyGivesWayToTheNext(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"queued", "planning"} {
 		t.Run(state, func(t *testing.T) {
 			f := newXRPLSweepFixture(t)
@@ -312,6 +317,7 @@ func TestAnUnplannedSessionOfAReplacedPolicyGivesWayToTheNext(t *testing.T) {
 
 // The console's change applies at restart: until then the running lane plans its own sessions as before.
 func TestALaneNotYetRestartedKeepsPlanningUnderItsPolicy(t *testing.T) {
+	t.Parallel()
 	f := newXRPLSweepFixture(t)
 	setConsolePolicy(t, f.db, f.blockchainID, f.nativeAsset, "0.000001", consoleRetainXRP)
 	f.enrol(t)
@@ -322,6 +328,7 @@ func TestALaneNotYetRestartedKeepsPlanningUnderItsPolicy(t *testing.T) {
 
 // A replica still on the old policy must not fail the session a restarted replica plans with the console's policy.
 func TestAReplicaOnTheOldPolicyLeavesTheCurrentPolicysSessionAlone(t *testing.T) {
+	t.Parallel()
 	f := newXRPLSweepFixture(t)
 	ctx := context.Background()
 	setConsolePolicy(t, f.db, f.blockchainID, f.nativeAsset, "0.000001", consoleRetainXRP)

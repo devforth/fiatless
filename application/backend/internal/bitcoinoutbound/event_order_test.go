@@ -11,6 +11,7 @@ import (
 
 // Confirming and confirmed share the settlement's transaction; a merchant must still end at confirmed.
 func TestABitcoinPayoutSettledInOneStepEndsConfirmedInEveryDeliveryOrder(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), f.claim(t).Lease, f.signer, f.request())

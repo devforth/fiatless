@@ -37,6 +37,7 @@ func (n *foreignHeadNode) BroadcastRaw(_ context.Context, wire []byte) (bool, st
 // raw_data names its network only by its reference block (TRON-38, round 30 C-12): a head the node names inside the
 // gate's lag still gets the payout signed against the block the scanner stored.
 func TestATronPayoutSignsAgainstTheBlockItsScannerStored(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	// The fixture's policy confirms at 20: a scanner 19 behind the node's head is inside the gate.
 	node := &foreignHeadNode{height: 1 + 19}
@@ -65,6 +66,7 @@ func TestATronPayoutSignsAgainstTheBlockItsScannerStored(t *testing.T) {
 // A head the scanner trails by the gate's lag or more, another network's among them, signs nothing and spends no
 // attempt: the bytes would name a block this scanner never read.
 func TestNothingIsSignedUnderAHeadTheScannerTrailsPastItsGate(t *testing.T) {
+	t.Parallel()
 	for name, height := range map[string]int64{
 		"the gate's lag":         1 + 20,
 		"another network's head": 77_123_456,

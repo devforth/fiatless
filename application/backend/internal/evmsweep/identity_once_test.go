@@ -97,6 +97,7 @@ func TestReservationAsksTheNetworksIdentityOnceABurst(t *testing.T) {
 
 // A leg that signs reads the network's identity on its own run, even inside a burst whose reservation already did.
 func TestALegThatSignsReadsTheNetworksIdentityItself(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.sweepToReservation(t)
 	node := &identityCountingTronNode{stubTronNode: stubTronNode{

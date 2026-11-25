@@ -151,6 +151,7 @@ func TestTheTerminalRefusesASeedTheServerRefuses(t *testing.T) {
 
 // A hand-typed EVM address that fails EIP-55 is no other seed's treasury: the drift text's next step does not exist.
 func TestABuiltinBindingThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T) {
+	t.Parallel()
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	address, path := deriveBuiltinBindingIdentity(t, ethereum, "")
 	digit := byte('1')

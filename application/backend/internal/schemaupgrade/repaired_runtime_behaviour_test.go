@@ -12,19 +12,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-func startPostgres(t *testing.T) func() {
-	t.Helper()
-
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start shared postgres: %v", err)
-	}
-	return cleanup
-}
-
 // Runtime must be able to call each proof, and it must answer false for a withdrawal with no intent.
 func TestTheAbsenceProofsAreCallableByRuntimeAndNotVacuous(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtimeDB *gorm.DB) {
@@ -72,7 +61,6 @@ var runtimeUnreadableTables = []string{
 
 // Both directions: too little and /readyz fails; too much and the console tables leak.
 func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	readable, unreadable := runtimeTableAccess(t, db)
@@ -117,7 +105,6 @@ func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
 
 // The down revokes rather than drops: migrate holds schema_migrations open to record the rollback.
 func TestVersionTenRollbackTakesTheVersionReadAwayAgain(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	readableBefore, _ := runtimeTableAccess(t, db)

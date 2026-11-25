@@ -77,6 +77,7 @@ func TestASolanaSweepWaitsForTheSOLPayoutsInFlightHold(t *testing.T) {
 // so a payout holding SOL between that read and the reservation was counted by neither. The reservation counts again
 // under the lock: the sweep waits that pass, unheld and uncharged, and reserves once the payout's hold is gone.
 func TestASolanaSweepCountsAPayoutHoldTakenAfterItsGateRead(t *testing.T) {
+	t.Parallel()
 	for _, standard := range []models.AssetStandard{models.AssetStandardNative, models.AssetStandardSolanaSPL} {
 		t.Run(string(standard), func(t *testing.T) {
 			f := newSolanaSweepFixture(t, standard, true)

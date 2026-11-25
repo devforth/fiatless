@@ -28,7 +28,6 @@ func opStackFeeMigration(t *testing.T, direction string) (string, int) {
 
 // Only an EVM fee mode holds an L1 fee, and it is a whole, finite, non-negative uint256.
 func TestARollupFeeIsAWholeEVMAmount(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	for _, constraint := range []string{"ck_evm_sweep_native_plans_rollup_fee", "ck_evm_sweep_erc20_plan_legs_rollup_fee"} {
 		var definition string
@@ -61,7 +60,6 @@ func TestARollupFeeIsAWholeEVMAmount(t *testing.T) {
 
 // An EVM leg's maximum is its gas at its price plus the L1 fee it holds, no more and no less.
 func TestAnEVMLegsMaximumIsItsGasAndItsRollupFee(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	for _, constraint := range []string{"ck_evm_sweep_native_plans_fee_shape", "ck_evm_sweep_erc20_plan_legs_fee_shape"} {
 		var definition string

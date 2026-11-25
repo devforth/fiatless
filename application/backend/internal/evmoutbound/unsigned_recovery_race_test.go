@@ -159,7 +159,7 @@ func raceUnsignedRecoveryAgainstPreparation(t *testing.T, maxAttempts int) (prep
 		Scan(&preparer).Error; err != nil || preparer == 0 {
 		t.Fatalf("find the paused preparation: %d %v", preparer, err)
 	}
-	waitForRecoveryLeaseExpiry(t, fixture.db, withdrawalID)
+	sleepOutRecoveryLease(t, fixture.db, withdrawalID)
 
 	restore := pauseUnsignedRecoveryStatement(t, fixture.db, preparer)
 	lock(`SELECT pg_advisory_lock($1)`, racePauseRecoveryKey)
@@ -219,7 +219,7 @@ func TestAHoldCommittedBeforeTheUnsignedRecoveryWritesIsNamedInItsError(t *testi
 	const pauseKey = 7_774_303
 	fixture := seedUnsignedRecoveryFixture(t, 1, unsignedRecoveryTestLease)
 	id := fixture.execution.Lease.WithdrawalID
-	waitForRecoveryLeaseExpiry(t, fixture.db, id)
+	sleepOutRecoveryLease(t, fixture.db, id)
 	// Named to fire before withdrawals_recovery_hold: triggers on one event fire in name order.
 	testutil.MustExec(t, fixture.db, fmt.Sprintf(`
 		CREATE FUNCTION race_pause_exit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -284,7 +284,7 @@ func TestAPreparedAttemptWaitingItsTurnFailsNoRecoveryPass(t *testing.T) {
 		payouts, networks = append(payouts, withdrawalID), append(networks, fixture.blockchainID)
 	}
 	for _, payout := range payouts {
-		waitForRecoveryLeaseExpiry(t, db, payout)
+		sleepOutRecoveryLease(t, db, payout)
 	}
 	for pass := range 2 {
 		// Worker.RecoverExpired's order.
@@ -311,7 +311,7 @@ func TestAnAllocationCommittingDuringTheUnsignedRecoveryKeepsItsPayoutSigning(t 
 	held := fixture.storeFixture
 	held.db = writer
 	allocationID := addNonceAllocation(t, held, lease)
-	waitForRecoveryLeaseExpiry(t, fixture.db, lease.WithdrawalID)
+	sleepOutRecoveryLease(t, fixture.db, lease.WithdrawalID)
 
 	restore := pauseUnsignedRecoveryStatement(t, fixture.db, 0)
 	lock := holdAdvisoryLocks(t, fixture.db)

@@ -113,6 +113,7 @@ func TestATronTokenPayoutPastItsFeeLimitWaitsUnsignedUntilThePriceFalls(t *testi
 
 // Claimed one by one, older token payouts re-due every retry would hold a younger payout back for as long as they wait.
 func TestTokenPayoutsPastTheFeeLimitDoNotHoldBackThePayoutsBehindThem(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	prices := pricedAt(210)
 	token, node := f.usdtPayout(t, &prices)
@@ -146,6 +147,7 @@ func TestTokenPayoutsPastTheFeeLimitDoNotHoldBackThePayoutsBehindThem(t *testing
 
 // A destination that alone costs past the limit waits by itself: the token's payouts elsewhere still go out.
 func TestAPayoutWhoseDestinationAloneIsPastTheFeeLimitWaitsAlone(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, node := f.usdtPayout(t, nil)
 	dear := f.text(t, `SELECT destination_address FROM withdrawals WHERE id = ?`, token.withdrawalID)
@@ -185,6 +187,7 @@ func TestAPayoutWhoseDestinationAloneIsPastTheFeeLimitWaitsAlone(t *testing.T) {
 // The hold covers the fee limit and the bandwidth burned beside it, at today's bandwidth price, and the configured fee
 // limit caps it under any hold.
 func TestATronTokenPayoutLeavesItsHoldTodaysBandwidth(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		energyPrice, bandwidth, hold int64
 		want                         string
@@ -223,6 +226,7 @@ func TestATronTokenPayoutLeavesItsHoldTodaysBandwidth(t *testing.T) {
 // At 210 sun USDD, at factor 0 and in its own context, signs one period's rise and pays, as does a token read at 1.0;
 // the same transfers calling another contract, or charged above the factor read, are priced at the highest and wait.
 func TestATokenPayoutPricedAtItsOwnFactorPaysWhereTheHighestWouldWait(t *testing.T) {
+	t.Parallel()
 	// USDD's base at 1.0, its penalty equal to it.
 	atOne := func(energy Energy) Energy { return Energy{Used: 2 * energy.Used, Penalty: energy.Used} }
 	for name, test := range map[string]struct {
@@ -264,6 +268,7 @@ func TestATokenPayoutPricedAtItsOwnFactorPaysWhereTheHighestWouldWait(t *testing
 
 // A token that refuses a fresh address keeps the destination's figure and one more write from zero.
 func TestATronTokenThatRefusesANewHolderSignsItsOwnFigureAndAWriteFromZero(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, node := f.usdtPayout(t, nil)
 	destination := f.text(t, `SELECT destination_address FROM withdrawals WHERE id = ?`, token.withdrawalID)
@@ -284,6 +289,7 @@ func TestATronTokenThatRefusesANewHolderSignsItsOwnFigureAndAWriteFromZero(t *te
 
 // The fresh-address simulation or the prices the node does not answer: back-pressure, refunded, then paid.
 func TestAnUnansweredFeeLimitReadSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	unavailable := errors.New("rpc error: code = Unavailable desc = connection refused")
 	for name, silence := range map[string]func(*treasuryNode, string){
 		"the new holder's simulation": func(node *treasuryNode, destination string) {

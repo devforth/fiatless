@@ -42,7 +42,6 @@ var nullHoleExemptions = map[string]string{
 }
 
 func TestNoCheckAdmitsARowByEvaluatingToNull(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	var found []string

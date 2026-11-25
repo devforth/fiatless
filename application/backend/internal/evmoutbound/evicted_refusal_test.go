@@ -92,6 +92,7 @@ func TestANodeRefusingAReorgedSettledPayoutDoesNotFailTheLane(t *testing.T) {
 // A broadcast payout the node keeps refusing still reaches the consumed-nonce path once another transaction takes
 // its nonce: the refusal leaves nothing behind that stops the flag.
 func TestARefusedEvictedPayoutIsFlaggedOnceItsNonceIsTaken(t *testing.T) {
+	t.Parallel()
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	rpc := evictionNode(signed)
 	rpc.header = underCap(signed)
@@ -120,6 +121,7 @@ func TestARefusedEvictedPayoutIsFlaggedOnceItsNonceIsTaken(t *testing.T) {
 // One worker serves every EVM network: a node that cannot be reached fails the tick, but another network's
 // evicted payout still goes out in it, whichever of them the tick reaches first.
 func TestAnEvictedPayoutGoesOutWhileAnotherNetworksNodeIsDown(t *testing.T) {
+	t.Parallel()
 	down, _, signedDown := evictedPayoutFixture(t)
 	up := seedPreparationNetwork(t, down.db, "8454")
 	withdrawalID := createPreparationWithdrawal(t, up, up.tokenAssetID, "1.25")

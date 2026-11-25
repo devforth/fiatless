@@ -77,6 +77,7 @@ func (n *wireNode) sentAgain(first []byte) int {
 
 // Signing is deterministic, so the same rate signs the same bytes: they must go out again, not fail on the index.
 func TestAnUnansweredBitcoinSendGoesOutAgain(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name          string
 		rate          int64
@@ -109,6 +110,7 @@ func TestAnUnansweredBitcoinSendGoesOutAgain(t *testing.T) {
 
 // Back-pressure: a node that does not answer a re-send costs the payout nothing, however long it lasts.
 func TestAnUnansweredResendSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
@@ -129,6 +131,7 @@ func TestAnUnansweredResendSpendsNoAttempt(t *testing.T) {
 // A refusal over the node's fee floor or its start is back-pressure, not an answer about the payout's bytes: neither
 // the first send nor any re-send spends an attempt.
 func TestAResendTheNodeRefusesOverItsOwnStateSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	for _, refusal := range []struct {
 		err  error
 		code string
@@ -169,6 +172,7 @@ func TestAResendTheNodeRefusesOverItsOwnStateSpendsNoAttempt(t *testing.T) {
 // The estimate rises every cycle and the node's floor stays above it: each claim signs a dearer version the node
 // refuses, none spends an attempt, and the version the node finally takes goes out.
 func TestARisingEstimateUnderTheNodesFloorSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	for _, refusal := range []struct {
 		err  error
 		code string
@@ -212,6 +216,7 @@ func TestARisingEstimateUnderTheNodesFloorSpendsNoAttempt(t *testing.T) {
 
 // The stored bytes are what a re-send trusts, so bytes that no longer match their digest never leave.
 func TestAResendOfBytesThatNoLongerMatchTheirDigestIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
@@ -232,6 +237,7 @@ func TestAResendOfBytesThatNoLongerMatchTheirDigestIsRefused(t *testing.T) {
 
 // A payout of the whole coin leaves no change: past the rate it was signed at, its coins pay no dearer fee.
 func TestAFeeRiseTheHeldCoinsCannotPayResendsTheSignedBytes(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	// 113 vB at 10 sat/vB is 1130 sat; the 1200 left over pays 10 but not 11.
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 501_200)
@@ -251,6 +257,7 @@ func TestAFeeRiseTheHeldCoinsCannotPayResendsTheSignedBytes(t *testing.T) {
 
 // The fee already held still pays the signed bytes when the project's balance cannot hold a dearer one.
 func TestAFeeRiseTheLedgerCannotHoldResendsTheSignedBytes(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
@@ -271,6 +278,7 @@ func TestAFeeRiseTheLedgerCannotHoldResendsTheSignedBytes(t *testing.T) {
 
 // A higher rate that the leftover pays in full, with no change either way, signs the very bytes already stored.
 func TestAHigherRateThatSignsTheSameBytesSendsTheStoredOnes(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	// 1500 left over: no change at 10 or 11 sat/vB, so both versions would pay 1500.
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 501_500)
@@ -290,6 +298,7 @@ func TestAHigherRateThatSignsTheSameBytesSendsTheStoredOnes(t *testing.T) {
 
 // A cheaper version cannot replace a dearer one in any mempool, so a lower estimate sends the dearest again.
 func TestABitcoinPayoutIsSignedAgainOnlyAboveEveryRate(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
@@ -311,6 +320,7 @@ func TestABitcoinPayoutIsSignedAgainOnlyAboveEveryRate(t *testing.T) {
 
 // Whatever else the node refuses is an answer about the bytes: it spends the attempt, and the budget parks the payout.
 func TestAResendTheNodeRefusesSpendsItsAttempt(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendRejected, err: errors.New("-26: non-mandatory-script-verify-flag")}
@@ -412,6 +422,7 @@ func (f *outboundFixture) recordAttempt(t *testing.T, attemptID uuid.UUID, statu
 // The schema refunds a claim only for the back-pressure its own send recorded: the node's floor or start, whichever
 // Bitcoin version the send carried, or no answer to bytes an earlier claim signed.
 func TestTheSchemaRefundsOnlyTheBackPressureAClaimsOwnSendRecorded(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	const refused = "withdrawal attempt count may change only on a fenced signing claim or a no-send refund"

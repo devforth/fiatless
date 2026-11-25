@@ -63,6 +63,7 @@ func requireStoredAssetCapabilities(
 
 // The withdraw: true assertion keeps this non-vacuous: a store publishing nothing fails it.
 func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
@@ -123,6 +124,7 @@ const splListingMint = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
 // Scope: the chain module is a struct literal (no Solana RPC fake here); only the published value is proved.
 func TestThePublishedListingNeverAdvertisesASolanaSPLDeposit(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	var solana admissionChain

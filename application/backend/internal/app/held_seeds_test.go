@@ -137,6 +137,10 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 		`"admin:metrics","admin:chains","admin:sweep"]}]`, hex.EncodeToString(digest[:])))
 	// Mainnet refuses to start without one.
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
+	// Local fake nodes: the shipped 10 reads a second only paces each start (pkg/httpclient tests the limiter).
+	for _, setting := range []string{"ETHEREUM_RPS", "BSC_RPS", "TRON_RPS"} {
+		t.Setenv(setting, "1000")
+	}
 	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL", "LEAK_CHECK_DYNAMIC"} {
 		t.Setenv(family+"_WALLET_MNEMONIC", seed)
 		t.Setenv(family+"_WALLET_PASSPHRASE", passphrase)

@@ -72,6 +72,7 @@ func getter(client *http.Client, url string, protoMajor int) func(context.Contex
 
 // Every client the app builds dials through one of these two: the restricted transport or the shared one.
 func TestAConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		transport func() http.RoundTripper

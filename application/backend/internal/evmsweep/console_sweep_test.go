@@ -151,6 +151,7 @@ func (h *consoleSweepHarness) shape(t *testing.T, sessionID string) sessionShape
 }
 
 func TestConsoleOpensTheRowTheTickWouldHaveOpened(t *testing.T) {
+	t.Parallel()
 	h := newConsoleSweepHarness(t, true)
 	ctx := context.Background()
 
@@ -207,6 +208,7 @@ func TestConsoleOpensTheRowTheTickWouldHaveOpened(t *testing.T) {
 }
 
 func TestConsoleReturnsTheOpenSessionInsteadOfASecond(t *testing.T) {
+	t.Parallel()
 	h := newConsoleSweepHarness(t, true)
 
 	status, first := h.openNow(t)
@@ -231,6 +233,7 @@ func TestConsoleReturnsTheOpenSessionInsteadOfASecond(t *testing.T) {
 
 // The tick's insert is held uncommitted so the console must wait on the unique index; unheld, they never overlap.
 func TestConsoleRacingTheTickOpensOneSession(t *testing.T) {
+	t.Parallel()
 	h := newConsoleSweepHarness(t, true)
 
 	held := h.DB.Begin()
@@ -312,6 +315,7 @@ func TestConsoleRacingTheTickOpensOneSession(t *testing.T) {
 
 // Each 409 reason on its own fixture; none may leave a session behind.
 func TestConsoleRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, reason string
 		laneEnabled  bool
@@ -372,6 +376,7 @@ func TestConsoleRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 }
 
 func TestConsoleListsSessionsWithItemCounts(t *testing.T) {
+	t.Parallel()
 	h := newConsoleSweepHarness(t, true)
 	ctx := context.Background()
 
@@ -412,6 +417,7 @@ func TestConsoleListsSessionsWithItemCounts(t *testing.T) {
 
 // Thresholds load at composition, so only the capability moves here; removing it stops the very next tick.
 func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
+	t.Parallel()
 	h := newConsoleSweepHarness(t, true)
 	assetPath := "/api/v1/sweeps/assets/" + h.NativeAsset.String()
 	const setBody = `{"sweep_enabled":true,"minimum_sweep_amount":"10.0","reason":"consolidate TRX above 10"}`

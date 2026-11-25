@@ -229,6 +229,7 @@ func eventSequence(t *testing.T, db *gorm.DB, transactionID uuid.UUID) []string 
 // Each family announces a payment once, at its first check, unless that check already meets the policy: Solana and
 // XRPL, at one confirmation, go straight to transaction.confirmed.
 func TestADetectedPaymentIsAnnouncedOnceBeforeItConfirms(t *testing.T) {
+	t.Parallel()
 	for _, family := range detectedFamilies(t) {
 		t.Run(family.name, func(t *testing.T) {
 			n := seedDetectedNetwork(t, family, family.required)
@@ -278,6 +279,7 @@ func TestADetectedPaymentIsAnnouncedOnceBeforeItConfirms(t *testing.T) {
 
 // With no endpoint that takes transaction.detected, the first check records none; one that left it out counts as none.
 func TestNoDetectionIsRecordedWhenNoEndpointTakesIt(t *testing.T) {
+	t.Parallel()
 	n := seedDetectedNetwork(t, detectedFamilies(t)[0], 12)
 	mustExec(t, n.db, `UPDATE webhook_endpoints SET transaction_detected = false`)
 	mustExec(t, n.db, `INSERT INTO webhook_endpoints (id, url, created_by, status, disabled_reason_code)
@@ -296,6 +298,7 @@ func TestNoDetectionIsRecordedWhenNoEndpointTakesIt(t *testing.T) {
 // A payment the chain loses before it confirms is reverted at its detection's generation and names no credit; seen
 // again, it is detected at the next generation and confirms there.
 func TestAPaymentThatLeavesTheChainBeforeItConfirmsIsRevertedAtItsDetectionsGeneration(t *testing.T) {
+	t.Parallel()
 	for _, family := range detectedFamilies(t) {
 		t.Run(family.name, func(t *testing.T) {
 			// Solana and XRPL only detect under a policy an operator raised above one.
@@ -343,6 +346,7 @@ func repositoriesStore(t *testing.T, db *gorm.DB) *repositories.SQLExternalAPISt
 // An outsider's multi-send paying 3,000 customers is announced, every customer named, by the first check's write inside
 // the EVM runs, with the customers seeded after statistics were taken or with none taken.
 func TestADetectionOfAPaymentToThousandsOfCustomersIsWrittenInsideTheEVMRuns(t *testing.T) {
+	testutil.Budget(t)
 	for _, statistics := range []string{"absent", "stale"} {
 		t.Run(statistics, func(t *testing.T) {
 			f := seedEVMCustomersOn(t, "97")
@@ -399,6 +403,7 @@ func raisePolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, required int
 // Through the live scanner: its rewind reverts the payment at the detection's generation, and the fork that carries it
 // again detects it at the next.
 func TestTheLiveScannersReorgEndsADetectionAndTheNextForkDetectsItAgain(t *testing.T) {
+	t.Parallel()
 	f := seedEVMCustomersOn(t, "97")
 	raisePolicy(t, f.db, f.blockchainID, 12)
 	takeDetections(t, f.db)

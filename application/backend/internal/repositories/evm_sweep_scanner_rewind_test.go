@@ -110,6 +110,7 @@ func mineAndScan(ctx context.Context, world *drainWorld, scanner *scan.Scanner[c
 // A sweep leg the scanner has seen included, but not yet confirmed, is reverted by a rewind inside the count and comes
 // back in the sibling block. The leg is sent once, settles once, and nothing is charged or set aside.
 func TestASweepLegIncludedThenRewoundInsideTheCountSettlesOnce(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	ctx := context.Background()
 	scanner := f.canonicalScanner(t)

@@ -17,6 +17,7 @@ import (
 )
 
 func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	assets := seedRuntimeCapabilityStandards(t, db, fixture)
@@ -116,6 +117,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 }
 
 func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	runtime := []repositories.RuntimeAssetCapability{{
@@ -184,6 +186,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 }
 
 func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 
@@ -388,6 +391,7 @@ func approveXRPLIssuerForFixture(
 
 // Both assets are active, sweep-enabled and on the pinned revision; only the composed policy differs.
 func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 

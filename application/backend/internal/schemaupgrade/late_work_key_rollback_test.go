@@ -13,7 +13,6 @@ import (
 
 // prove-reversible cannot see this: its up-one re-applies the key before the dump.
 func TestTheLateWorkKeyRollbackRestoresTheNetworkInTheKey(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	up := migrationBySlug(t, "_the_late_work_queue_checks_its_transaction_by_key", "up")
 	version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
 	if err != nil {

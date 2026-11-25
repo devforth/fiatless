@@ -21,6 +21,7 @@ func baselineTeardownBody(t *testing.T) string {
 
 // Proves only the refusal: it would also pass against a guard that refuses an empty database.
 func TestTheBaselineTeardownRefusesToDestroyMoneyEvidence(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	ensureSweepFixtureEnabled(t, db, fixture)
@@ -55,6 +56,7 @@ func TestTheBaselineTeardownRefusesToDestroyMoneyEvidence(t *testing.T) {
 
 // Must refuse, not deadlock (40P01): both abort, so asserting only failure would pass on the bug.
 func TestTheBaselineTeardownDoesNotRaceALiveQueueWriter(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	ensureSweepFixtureEnabled(t, db, fixture)

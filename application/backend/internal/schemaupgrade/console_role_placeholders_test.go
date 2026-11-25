@@ -42,7 +42,6 @@ func rolePlaceholderLabel(t *testing.T) string {
 
 // A placeholder the console already filled, or one an administrator saved, is not one any more.
 func TestAFilledOrSavedRolePlaceholderIsRetired(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	placeholder := rolePlaceholderLabel(t)
 	mustExec(t, db, `
@@ -103,7 +102,6 @@ func placeholderFenceMigration(t *testing.T, direction string) string {
 
 // The console's own role may not write migration 19's placeholder label.
 func TestTheConsoleRoleCannotWriteTheRolePlaceholderLabel(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	placeholder := rolePlaceholderLabel(t)
 	// A migration may: version 19 wrote its placeholders as the schema owner.
@@ -129,7 +127,6 @@ func TestTheConsoleRoleCannotWriteTheRolePlaceholderLabel(t *testing.T) {
 
 // prove-reversible re-applies the up before it compares, so what the rollback leaves is checked here.
 func TestThePlaceholderFenceRollbackLetsTheConsoleWriteTheLabelAgain(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	// After the head's lock and evidence blocks, which the rollback tests pin.
 	_, rollback, found := strings.Cut(migrationText(t, placeholderFenceMigration(t, "down")), "$evidence$;")
@@ -207,7 +204,6 @@ func consoleNodeBin(t *testing.T) string {
 // The console's own boot, twice, against this schema as fiatless_admin.
 func TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart(t *testing.T) {
 	consoleNodeBin(t)
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	type seeded struct {

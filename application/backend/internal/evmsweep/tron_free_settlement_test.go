@@ -4,6 +4,7 @@ import "testing"
 
 // Zero is a charged fee: the leg, item and hold settle with no posting behind them.
 func TestAFreeTronConsolidationSettlesWithoutAFeePosting(t *testing.T) {
+	t.Parallel()
 	fixture := newTronSweepFixture(t)
 	hash := fixture.sweepToBroadcast(t)
 	fixture.observeOutcome(t, hash, 0, true)

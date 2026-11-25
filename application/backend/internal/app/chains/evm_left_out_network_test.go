@@ -14,6 +14,7 @@ import (
 
 // Readiness names a scanned network no failure claims, so a network left out must claim its own id.
 func TestALeftOutEVMNetworkClaimsItsOwnNetwork(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		mode    config.Mode
 		chainID int64

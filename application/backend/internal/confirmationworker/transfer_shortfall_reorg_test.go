@@ -16,6 +16,7 @@ import (
 // A failed payout a reorg re-included as a success its token skimmed: it confirms at what the treasury paid, beside the
 // incident naming what the destination lacks, as a first settlement of that transfer would.
 func TestAFailedPayoutReincludedShortConfirmsBesideItsIncident(t *testing.T) {
+	t.Parallel()
 	f := seedTronNetwork(t)
 	first := settleTronPayout(t, &f, 42, 420_000, false)
 	metaID, walletID := uuid.New(), uuid.New()
@@ -62,6 +63,7 @@ func TestAFailedPayoutReincludedShortConfirmsBesideItsIncident(t *testing.T) {
 // A failed payout a reorg re-included as a success whose transfer is neither paid nor short: refused every cycle, its
 // case open, until an operator rules; the next cycle settles it as ruled and ends the case.
 func TestAFailedPayoutReincludedUnclearSettlesOnlyAsRuled(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ outcome, after, charged string }{
 		{"delivered", "confirmed/- cases=1/1 frozen=0 confirmed=1 failed=1", "3.265"},
 		{"failed", "failed/protocol_execution_failed cases=1/1 frozen=0 confirmed=0 failed=1", "0.765"},
@@ -108,6 +110,7 @@ func TestAFailedPayoutReincludedUnclearSettlesOnlyAsRuled(t *testing.T) {
 
 // A confirmed payout back on chain keeps its settlement without one, so its case takes no ruling.
 func TestTheSettlementDoorLeavesAConfirmedPayoutsReopenedCase(t *testing.T) {
+	t.Parallel()
 	f := seedTronNetwork(t)
 	settleTronPayoutMoving(t, &f, "2500000")
 	writeAsScanner(t, f.db, f.blockchainID, f.payoutMovingAt(t, 70, 765_000, true, "2400000"))

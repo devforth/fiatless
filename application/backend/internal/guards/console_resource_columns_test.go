@@ -57,7 +57,6 @@ func declaredColumns(source []byte) []string {
 }
 
 func TestConsoleResourceColumnsExistInTheSchema(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	_, thisFile, _, ok := runtime.Caller(0)

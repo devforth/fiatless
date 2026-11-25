@@ -15,6 +15,7 @@ import (
 // USDC (with its reason), at the deposit address alone: the treasury may send, so the token is not held, every
 // charged attempt names the token's refusal, and the last sets the wallet aside by it.
 func TestAnERC20TheIssuerFrozeAtTheDepositAddressIsSetAsideByName(t *testing.T) {
+	t.Parallel()
 	for _, recorded := range []string{
 		"ethereum-mainnet-usdt-call-from-blacklisted.json", "ethereum-mainnet-usdc-call-from-blacklisted.json",
 	} {

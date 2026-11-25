@@ -20,6 +20,7 @@ func durablePtr[T any](value T) *T {
 }
 
 func TestIdempotencyClaimConstraints(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	now := time.Now().UTC()
 	claim := models.IdempotencyKey{
@@ -82,6 +83,7 @@ func TestIdempotencyClaimConstraints(t *testing.T) {
 }
 
 func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	activateExistingWalletWithoutHistory(t, fixture)
 	addExistingWalletERC20Asset(t, fixture)
@@ -235,6 +237,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 }
 
 func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	now := time.Now().UTC()
 	event := models.OutboxEvent{

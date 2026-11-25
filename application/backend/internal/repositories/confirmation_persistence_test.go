@@ -126,6 +126,7 @@ func newDetectedCountTransaction(
 }
 
 func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedConfirmationBlockchain(t, db, "tron-confirmation", "MAINNET")
 	policyID := uuid.New()
@@ -253,6 +254,7 @@ func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
 }
 
 func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedConfirmationBlockchain(t, db, "policy-head", "MAINNET")
 	policyID := uuid.New()
@@ -340,6 +342,7 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 }
 
 func TestConfirmationPersistencePhaseSnapshotsUseNullCounts(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	solanaID := seedConfirmationBlockchain(t, db, "solana-confirmation", "MAINNET")
 	xrplID := seedConfirmationBlockchain(t, db, "xrpl-confirmation", "MAINNET")
@@ -432,6 +435,7 @@ func TestConfirmationPersistencePhaseSnapshotsUseNullCounts(t *testing.T) {
 }
 
 func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	chainA := seedConfirmationBlockchain(t, db, "confirmation-a", "MAINNET")
 	chainB := seedConfirmationBlockchain(t, db, "confirmation-b", "MAINNET")

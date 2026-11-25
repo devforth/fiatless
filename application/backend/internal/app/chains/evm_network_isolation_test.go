@@ -140,6 +140,7 @@ func TestAChainWideVerifierRefusalReportsEveryNetwork(t *testing.T) {
 
 // A network's own node client and indexer are checked alone: missing either leaves out that network only.
 func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) {
+	t.Parallel()
 	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
 	if err != nil {
 		t.Fatal(err)
@@ -449,6 +450,7 @@ func checkpointNextPosition(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) i
 
 // A network the code does not know is refused, never taken for mainnet's chain.
 func TestAnUnknownEVMNetworkIsNeverMainnet(t *testing.T) {
+	t.Parallel()
 	for name, chainID := range map[string]func() int64{
 		"Ethereum": func() int64 { return getEVMChainID("goerli") },
 		"BSC":      func() int64 { return getBSCChainID("chapel") },

@@ -106,6 +106,7 @@ func sweepReconciliationState(
 }
 
 func TestSweepReconciliationObservedExactResolvesWithoutSend(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	lease := claimSweepReconciliationLease(t, fixture)
 
@@ -140,6 +141,7 @@ func TestSweepReconciliationObservedExactResolvesWithoutSend(t *testing.T) {
 }
 
 func TestSweepReconciliationObservedMismatchEscalates(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	lease := claimSweepReconciliationLease(t, fixture)
 
@@ -173,6 +175,7 @@ func TestSweepReconciliationObservedMismatchEscalates(t *testing.T) {
 }
 
 func TestSweepReconciliationNonceDriftRetriesWithoutSend(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		delta    int64
@@ -216,6 +219,7 @@ func TestSweepReconciliationNonceDriftRetriesWithoutSend(t *testing.T) {
 }
 
 func TestSweepReconciliationExactNonceRebroadcastsExactBytes(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	lease := claimSweepReconciliationLease(t, fixture)
 
@@ -287,6 +291,7 @@ func TestSweepReconciliationExactNonceRebroadcastsExactBytes(t *testing.T) {
 }
 
 func TestSweepRebroadcastFinalNonceDriftProvesNoSend(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	authorization := authorizeSweepRebroadcastForTest(t, fixture)
 
@@ -319,6 +324,7 @@ func TestSweepRebroadcastFinalNonceDriftProvesNoSend(t *testing.T) {
 }
 
 func TestSweepRebroadcastSendFailureStaysAmbiguous(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	authorization := authorizeSweepRebroadcastForTest(t, fixture)
 

@@ -168,6 +168,7 @@ func TestOneReserveTickTakesPlannedWalletsBackToBack(t *testing.T) {
 
 // The chain worker marks a run that broadcast or settled a leg, and no run that found none.
 func TestTheChainWorkerMarksTheRunsThatMovedALeg(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.sweepToReservation(t)
 	if moved, err := movedBy(f.worker.ProcessNext); err != nil || !moved {
@@ -192,6 +193,7 @@ func TestTheChainWorkerMarksTheRunsThatMovedALeg(t *testing.T) {
 // A step that marks its run moved and then panics ends its burst: the runner recovers the panic and asks Again, so a
 // kept mark would run the step again at once, in a loop on an unbudgeted burst.
 func TestAStepThatPanicsAfterMarkingItsRunEndsTheBurst(t *testing.T) {
+	t.Parallel()
 	for _, budget := range []time.Duration{0, time.Hour} {
 		task := burst(tasks.Task{Do: func(ctx context.Context) error {
 			markMoved(ctx)
@@ -210,6 +212,7 @@ func TestAStepThatPanicsAfterMarkingItsRunEndsTheBurst(t *testing.T) {
 // R28-SCALE-NODE-BUDGET: the reserve and broadcast bursts take the node's limiter as background, so on EVM and Tron,
 // whose scanner shares the network's one client with the lanes, a scanner request waits behind at most one of theirs.
 func TestTheNodeReadingBurstsGoBehindTheScannerAtTheNodeLimiter(t *testing.T) {
+	t.Parallel()
 	worker := &pacedLaneWorker{left: map[string]int{}, runs: map[string]int{}, background: map[string]bool{}}
 	scheduled := sweepTasks("tron", worker, accountLaneTasks(time.Second))
 	for _, stage := range []string{"reserve", "broadcast"} {

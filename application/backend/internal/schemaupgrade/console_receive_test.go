@@ -58,7 +58,6 @@ func (f *balanceFixture) place(t *testing.T, seeded seededEffect, position int64
 }
 
 func TestTheConsoleReadsWhereToTopUpAsItsOwnRole(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	treasury := "TConsoleReceiveTreasuryAddress0002"
 	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, "TConsoleReceiveDepositAddress00002")
 
@@ -77,7 +76,6 @@ func TestTheConsoleReadsWhereToTopUpAsItsOwnRole(t *testing.T) {
 }
 
 func TestTheConsoleSumsTheQueueOfAnAssetThatWaitsForTreasuryFunds(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLiveFixture(t)
 	codes := consoleStrings(t, "api/overview.ts", "TREASURY_FUNDS_CODES")
 	if len(codes) != 3 {
@@ -133,7 +131,6 @@ func TestTheConsoleSumsTheQueueOfAnAssetThatWaitsForTreasuryFunds(t *testing.T) 
 // merchant and the operator get the treasury's address, and each address shown leaves exactly one audit row.
 func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 	consoleNodeBin(t)
-	t.Cleanup(startPostgres(t))
 	treasury := "tb1qreceiveprobetreasury0000000000000000000"
 	f := seedBalanceFixture(t, "bip122", "00000008819873e925422c1f", treasury)
 	var coinID uuid.UUID
@@ -198,7 +195,6 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 }
 
 func TestTheConsoleReadsTheTreasuryHoldingsItCanProve(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	treasury, deposit := "TConsoleReceiveTreasuryAddress0003", "TConsoleReceiveDepositAddress00003"
 	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, deposit)
 	readings := consoleSQL(t, "api/holdings.ts", "HOLDINGS_SQL")

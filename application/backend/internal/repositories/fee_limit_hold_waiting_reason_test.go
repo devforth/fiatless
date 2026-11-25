@@ -9,6 +9,7 @@ import (
 // reads the token's one row: network_unavailable while it holds, nothing once it lapses or its own payout leaves the
 // queue (MONEYPOLISH-HOLD-ROW).
 func TestAPayoutOfATokenHeldOverItsFeeLimitWaitsAsNetworkUnavailable(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	payout := f.queuePayout(t, "0.05")
 	reason := func() string {

@@ -193,6 +193,7 @@ func claimPreparationWithdrawal(t *testing.T, fixture preparationFixture, withdr
 }
 
 func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	principalAccountID := fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
@@ -342,6 +343,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 }
 
 func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.5")
 	accountID := fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
@@ -415,6 +417,7 @@ func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce
 }
 
 func TestStorePrepareSignedAttemptSignerFailureRollsBackEverything(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "10")
@@ -441,6 +444,7 @@ func TestStorePrepareSignedAttemptSignerFailureRollsBackEverything(t *testing.T)
 }
 
 func TestStorePrepareSignedAttemptInsufficientCombinedNativeBalanceRollsBack(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
@@ -516,6 +520,7 @@ func TestStorePrepareSignedAttemptExpiredAndStaleLeasesRollBack(t *testing.T) {
 }
 
 func TestStorePrepareSignedAttemptBlocksReservationsAfterCheckpointFence(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "10")
@@ -547,6 +552,7 @@ func TestStorePrepareSignedAttemptBlocksReservationsAfterCheckpointFence(t *test
 }
 
 func TestStorePrepareSignedAttemptBlocksReservationsWhileScannerCatchesUp(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "10")
@@ -573,6 +579,7 @@ func TestStorePrepareSignedAttemptBlocksReservationsWhileScannerCatchesUp(t *tes
 }
 
 func TestStorePrepareSignedAttemptSerializesAssetDisableBehindAdmissionLocks(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "10")
@@ -656,6 +663,7 @@ func TestStorePrepareSignedAttemptSerializesAssetDisableBehindAdmissionLocks(t *
 }
 
 func TestValidateSignedAttemptEstimateRejectsUnsafeOrAmbiguousValues(t *testing.T) {
+	t.Parallel()
 	tooLarge := new(big.Int).Lsh(big.NewInt(1), 256)
 	const oneFeeMode = "exactly one EVM fee mode is required"
 	tests := []struct {

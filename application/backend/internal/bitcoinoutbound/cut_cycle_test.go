@@ -26,6 +26,7 @@ func (n *recordingNode) TestMempoolAccept(context.Context, []byte) (string, erro
 // A signing that committed though its cycle never learned it: a cut's deferral refuses it, leaving it to the
 // stranded-send recovery, and after the lane's own release the next claim sends only those bytes again.
 func TestABitcoinSigningThatCommittedUnseenGoesOutOnlyAsItsOwnBytes(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)

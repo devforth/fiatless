@@ -153,6 +153,7 @@ func nativeCharged(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 // Past finality, a settled token payout re-included where its account's address held other lamports charged other
 // rent: the settled rent comes back off and what the re-inclusion charged posts, so books follow custody.
 func TestASolanaReinclusionThatChargedOtherRentPostsWhatItCharged(t *testing.T) {
+	t.Parallel()
 	const fee = int64(5_000)
 	for _, test := range []struct {
 		name          string
@@ -211,6 +212,7 @@ func transactionIncidents(t *testing.T, db *gorm.DB, transactionID uuid.UUID) st
 // Re-included past its hold (the Rent sysvar rose), the rent posts as charged beside the incident naming the
 // overrun, as settlement names it; a later re-inclusion keeps the incident the first one raised.
 func TestASolanaReinclusionThatChargedRentPastItsHoldNamesTheOverrun(t *testing.T) {
+	t.Parallel()
 	const fee = int64(5_000)
 	lamports := func(amount int64) string { return decimal.NewFromInt(amount).Shift(-solanaDecimals).String() }
 	for _, test := range []struct {
@@ -250,6 +252,7 @@ func TestASolanaReinclusionThatChargedRentPastItsHoldNamesTheOverrun(t *testing.
 
 // Reorganised out before it settled, the payout settles once, at the rent its re-inclusion charged.
 func TestAnUnsettledSolanaPayoutReincludedAtOtherRentSettlesThatRentOnce(t *testing.T) {
+	t.Parallel()
 	part := destinationRentLamports - 890_880
 	fixture := seedSolanaNetwork(t, true)
 	execution, err := fixture.store.Claim(context.Background(), "solana-worker",
@@ -284,6 +287,7 @@ func TestAnUnsettledSolanaPayoutReincludedAtOtherRentSettlesThatRentOnce(t *test
 
 // A failed re-inclusion charged no rent: the failure takes the settled rent back, and nothing derives it again.
 func TestASolanaPayoutReincludedAsAFailureKeepsOnlyItsFee(t *testing.T) {
+	t.Parallel()
 	orphan := settleSolanaPayoutThatPaid(t, destinationRentLamports)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
 	chargeRent(t, orphan.db, orphan.transactionID, 0)
@@ -298,6 +302,7 @@ func TestASolanaPayoutReincludedAsAFailureKeepsOnlyItsFee(t *testing.T) {
 
 // Only a payout that held rent re-derives it: a SOL payout's lamport delta is its principal.
 func TestASolanaPayoutThatHeldNoRentReincludesAsItSettled(t *testing.T) {
+	t.Parallel()
 	for _, spl := range []bool{false, true} {
 		orphan := seedSettledSolanaLane(t, spl, 0)
 		settled := nativeCharged(t, orphan.db, orphan.withdrawalID)
@@ -311,6 +316,7 @@ func TestASolanaPayoutThatHeldNoRentReincludesAsItSettled(t *testing.T) {
 
 // A second reorg takes the re-derived rent back with the rest, and its re-inclusion derives the rent again.
 func TestASolanaPayoutReincludedTwiceChargesTheRentOfItsLastInclusion(t *testing.T) {
+	t.Parallel()
 	part := destinationRentLamports - 890_880
 	orphan := settleSolanaPayoutThatPaid(t, destinationRentLamports)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")

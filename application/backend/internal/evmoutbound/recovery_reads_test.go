@@ -15,6 +15,7 @@ import (
 // payout was matched. Now, while a recovery is open, it reads every network whose scanner is current: the drift shows,
 // and once the nodes drop that send the next reading clears it and records the network read.
 func TestAnOpenRecoveryReadsTheTreasuryNonceWhereNoPayoutIsDue(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 	// Pending 1 over a chain nonce of 0: a send no record here names, and no payout waits.

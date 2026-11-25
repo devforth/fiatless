@@ -48,6 +48,7 @@ func (f *fixture) runOnce(t *testing.T, node Node) error {
 
 // A refusal fails by name, its asset unpayable; "not now" and no answer wait unspent; no simulate: state decides.
 func TestTheNodesDryRunDecidesEveryXRPLPayoutBeforeItIsSigned(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, answer, want string
 		submits            int
@@ -98,6 +99,7 @@ func TestTheNodesDryRunDecidesEveryXRPLPayoutBeforeItIsSigned(t *testing.T) {
 // Re-acceptance X1: 0.5 XRP to an address with no account zeroed XRP's ready to pay out. A refusal for the destination's
 // sake fails that payout alone, says what to change, and leaves the asset payable.
 func TestADryRunRefusedForItsDestinationFailsThatPayoutAlone(t *testing.T) {
+	t.Parallel()
 	for answer, want := range map[string]struct{ code, says string }{
 		"tecNO_DST_INSUF_XRP": {"destination_account_below_reserve", "at least the network's base reserve"},
 		"tecNO_DST":           {"destination_account_not_found", "does not exist"},
@@ -133,6 +135,7 @@ func TestADryRunRefusedForItsDestinationFailsThatPayoutAlone(t *testing.T) {
 
 // A refusal leaves its asset unpayable only until a payout of it passes; the issued currency is run too.
 func TestAnAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.treasuryWallet(t)
 	fake, node := startPagedRippled(t)
@@ -166,6 +169,7 @@ func TestAnAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testing.T) 
 
 // The node runs the payment the lane signs, less what a dry run must leave to the node.
 func TestTheNodeRunsThePaymentTheLaneSigns(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	fake, node := startPagedRippled(t)
 	fake.simulateResult = "tesSUCCESS"
@@ -192,6 +196,7 @@ func TestTheNodeRunsThePaymentTheLaneSigns(t *testing.T) {
 
 // The issuer's NoRipple on both lines blocks the payment (tecPATH_DRY once signed); on one line alone it does not.
 func TestAnIssuerThatBlocksRipplingBetweenTheTwoLinesFailsThePayoutBeforeSigning(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		noRipple  []string
@@ -229,6 +234,7 @@ func TestAnIssuerThatBlocksRipplingBetweenTheTwoLinesFailsThePayoutBeforeSigning
 
 // A busy node is no answer, so the payout waits; one that will not run simulate leaves it to the line state.
 func TestAnXRPLNodeThatCannotRunTheDryRunNowIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	for code, busy := range map[string]bool{
 		"slowDown": true, "tooBusy": true, "noNetwork": true, "noCurrent": true, "noClosed": true, "notSynced": true,
 		"notReady": true, "amendmentBlocked": true, "unlBlocked": true, "wrongNetwork": true, "failedToForward": true,
@@ -255,6 +261,7 @@ func TestAnXRPLNodeThatCannotRunTheDryRunNowIsNoAnswer(t *testing.T) {
 
 // A proxy's 403 is a node without simulate; any other HTTP failure is no answer.
 func TestAnXRPLProxyThatWithholdsTheDryRunIsANodeWithoutIt(t *testing.T) {
+	t.Parallel()
 	for status, withheld := range map[int]bool{
 		http.StatusForbidden: true, http.StatusTooManyRequests: false, http.StatusServiceUnavailable: false,
 	} {
@@ -278,6 +285,7 @@ func TestAnXRPLProxyThatWithholdsTheDryRunIsANodeWithoutIt(t *testing.T) {
 
 // An AMM's LP token is an issued currency whose issuer is a pseudo-account, and a pseudo-account's Sequence is 0.
 func TestAPseudoAccountIssuerIsReadByItsAccount(t *testing.T) {
+	t.Parallel()
 	fake, node := startPagedRippled(t)
 	fake.issuerSequence, fake.issuerFlags = 0, lsfDefaultRipple
 
@@ -290,6 +298,7 @@ func TestAPseudoAccountIssuerIsReadByItsAccount(t *testing.T) {
 
 // An answer about another account says nothing about the issuer.
 func TestAnIssuerAnswerAboutAnotherAccountIsNoReading(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
 		if strings.Contains(string(body), `"account_lines"`) {
@@ -315,6 +324,7 @@ func TestAnIssuerAnswerAboutAnotherAccountIsNoReading(t *testing.T) {
 
 // An issuer that cannot be read holds back its own currency's payouts and no other.
 func TestAnIssuerThatCannotBeReadHoldsBackOnlyItsOwnCurrency(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	xrp := f.xrpPayout(t)
 	fake, node := startPagedRippled(t)

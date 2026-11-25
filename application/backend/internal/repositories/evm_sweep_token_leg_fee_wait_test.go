@@ -15,6 +15,7 @@ import (
 // sentinel, which the worker names and ends the run clean on; the bare conflict failed the run at every claim. It
 // signs nothing, spends no attempt past its claim, and signs at the ceiling once the fee is back.
 func TestATokenLegBehindItsTopUpWaitsOutAFeePastItsCeiling(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	ageTwoLegPlanEvidence(t, fixture, 10*time.Minute)

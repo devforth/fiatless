@@ -22,6 +22,7 @@ type erc20PlanFixture struct {
 }
 
 func TestEVMSweepERC20PlanRejectsInvalidPlanValues(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20PlanFixture(t)
 	valid := newValidERC20Plan(fixture)
 	overflow := testutil.MustParseExactAmount(
@@ -92,6 +93,7 @@ func TestEVMSweepERC20PlanRejectsInvalidPlanValues(t *testing.T) {
 }
 
 func TestEVMSweepERC20PlanEnforcesLegShapeOrderAndImmutability(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20PlanFixture(t)
 	plan := newValidERC20Plan(fixture)
 	if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
@@ -204,6 +206,7 @@ func TestEVMSweepERC20PlanEnforcesLegShapeOrderAndImmutability(t *testing.T) {
 }
 
 func TestEVMSweepERC20PlanAcceptsSkipWithoutLegs(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []models.EVMSweepERC20PlanOutcome{
 		models.EVMSweepERC20PlanOutcomeZeroBalance,
 		models.EVMSweepERC20PlanOutcomeBelowThreshold,
@@ -233,6 +236,7 @@ func TestEVMSweepERC20PlanAcceptsSkipWithoutLegs(t *testing.T) {
 }
 
 func TestEVMSweepERC20PlanAcceptsSingleEIP1559TokenLeg(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20PlanFixture(t)
 	plan := newValidERC20Plan(fixture)
 	plan.NativeBalanceCeilingAtomic = testutil.MustParseExactAmount("780000")

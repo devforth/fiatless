@@ -24,6 +24,7 @@ type nativePlanFixture struct {
 }
 
 func TestEVMSweepNativePlanRejectsInvalidRows(t *testing.T) {
+	t.Parallel()
 	fixture := newNativePlanFixture(t)
 	valid := newValidNativePlan(fixture)
 	uint256Overflow := "115792089237316195423570985008687907853269984665640564039457584007913129639936"
@@ -128,6 +129,7 @@ func TestEVMSweepNativePlanRejectsInvalidRows(t *testing.T) {
 }
 
 func TestEVMSweepNativePlanEnforcesIdentityAndImmutability(t *testing.T) {
+	t.Parallel()
 	fixture := newNativePlanFixture(t)
 	plan := newValidNativePlan(fixture)
 	if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {

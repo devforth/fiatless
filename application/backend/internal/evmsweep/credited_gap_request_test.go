@@ -91,6 +91,7 @@ func (f *tronTRC20SweepFixture) landTRXAsIngestion(
 // the native sweep's figure (named and credited) is what the address holds, and the 10 is planned rather than refused
 // as behind the ledger forever.
 func TestACreditedNativeGapRequestsTheCoinSoTheFeeThatSpendsItIsCounted(t *testing.T) {
+	t.Parallel()
 	f := newTronTRC20SweepFixture(t)
 	deposit, treasury := f.deposit.Address(), f.treasury.Address()
 	ctx := context.Background()

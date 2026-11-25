@@ -61,7 +61,6 @@ const clearStatistics = `
 // on fresh ones. Pending airdrops carry no stored verdict.
 func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testing.T) {
 	testutil.Budget(t)
-	t.Cleanup(startPostgres(t))
 	// 2.2 million rows: a server of its own on disk, never a server's memory.
 	testutil.StartOwnDiskPostgres(t)
 	const customers, airdrops, history = 10000, 20, 1000000

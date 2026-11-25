@@ -18,6 +18,7 @@ import (
 )
 
 func TestAnOutsideCreditToTheTreasuryPostsOnceAndBecomesAvailable(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	credit, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.foreign, amount: "-25"},
@@ -48,6 +49,7 @@ func TestAnOutsideCreditToTheTreasuryPostsOnceAndBecomesAvailable(t *testing.T) 
 }
 
 func TestAnOutsideDebitPostsAndRaisesOneIncidentAfterTheGateOpenedAndNoneForTheBacklog(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "100"},
@@ -123,6 +125,7 @@ func TestAnOutsideDebitPostsAndRaisesOneIncidentAfterTheGateOpenedAndNoneForTheB
 // Merchant money is the deposit wallet's alone: the treasury's leg of the same transaction posts to the
 // ledger but never reaches the webhook payload or /transactions.
 func TestTheMixedTransactionLeavesTheWebhookPayloadAndTransactionAmountsAsBefore(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
@@ -206,6 +209,7 @@ func TestTheMixedTransactionLeavesTheWebhookPayloadAndTransactionAmountsAsBefore
 // reads. An untracked address's balance was never the ledger's (a third party's payment to it never posted), so its
 // side stays out. Either way the move leaves the ledger at or below the chain.
 func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testing.T) {
+	t.Parallel()
 	t.Run("treasury to an untracked address stays conservative", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
 		f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
@@ -359,6 +363,7 @@ func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testi
 // The leftover the ledger counts moves out with a third party's payment it never credited: the ledger follows every
 // move of that address from then on, so it stays below the chain by exactly the uncredited payment.
 func TestATrackedLeftoverMixedWithUntrackedMoneyNeverReadsAboveTheChain(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
@@ -389,6 +394,7 @@ func TestATrackedLeftoverMixedWithUntrackedMoneyNeverReadsAboveTheChain(t *testi
 
 // "Already tracked" is read in chain order: a posting at or before the move's block, whenever it arrives.
 func TestOurAddressIsTrackedFromItsFirstPostingInChainOrder(t *testing.T) {
+	t.Parallel()
 	recovery := func(f *treasuryFixture) uuid.UUID {
 		move, _ := f.record(t, treasuryTransaction{position: 21, pending: true, effects: []treasuryEffect{
 			{address: f.network.ours, amount: "-99"},
@@ -447,6 +453,7 @@ func TestOurAddressIsTrackedFromItsFirstPostingInChainOrder(t *testing.T) {
 
 // Only a live posting tracks the address: one a reorg reversed does not, and re-applied it does again.
 func TestOnlyALivePostingTracksOurAddress(t *testing.T) {
+	t.Parallel()
 	for _, reapplied := range []bool{false, true} {
 		t.Run(map[bool]string{false: "reversed", true: "reversed and re-applied"}[reapplied], func(t *testing.T) {
 			f := seedTreasuryNetwork(t, tronTreasury)
@@ -489,6 +496,7 @@ func TestOnlyALivePostingTracksOurAddress(t *testing.T) {
 // Our address's postings are chain_effect postings: a reorg reverses them with the treasury's and re-inclusion
 // re-applies them, whatever has happened to the posting that first tracked the address.
 func TestOurAddressesSideIsReversedAndReappliedLikeTheTreasurys(t *testing.T) {
+	t.Parallel()
 	t.Run("with its transaction", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
 		f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
@@ -572,6 +580,7 @@ func TestOurAddressesSideIsReversedAndReappliedLikeTheTreasurys(t *testing.T) {
 
 // The gate is the asset's coverage certificate: a re-walk for another token, or one that fails, cannot stop it.
 func TestAnOpenAssetKeepsPostingWhileItsTreasuryIsRewalked(t *testing.T) {
+	t.Parallel()
 	for _, failed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "walk pending", true: "walk failed"}[failed], func(t *testing.T) {
 			f := seedTreasuryNetwork(t, tronTreasury)
@@ -620,6 +629,7 @@ func TestAnOpenAssetKeepsPostingWhileItsTreasuryIsRewalked(t *testing.T) {
 // An incident states a movement the ledger took: one raised for an unposted debit would tell the operator the
 // ledger kept money it never took out.
 func TestNoIncidentIsRaisedForADebitTheLedgerHasNotTaken(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
@@ -643,6 +653,7 @@ func TestNoIncidentIsRaisedForADebitTheLedgerHasNotTaken(t *testing.T) {
 
 // A reorged treasury posting that re-confirms while the treasury re-walks is re-applied at once, not stranded.
 func TestAReorgedTreasuryPostingReconfirmedDuringARewalkIsReapplied(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, amount, want string
 	}{
@@ -684,6 +695,7 @@ func TestAReorgedTreasuryPostingReconfirmedDuringARewalkIsReapplied(t *testing.T
 // The candidates are read in one statement and each gate opens in another: the gate's own statement re-reads the
 // walk status, so a re-walk that starts in between opens nothing, and the catch-up stays whole for later.
 func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	// Imported newest first, as Tronscan pages.
 	f.record(t, treasuryTransaction{position: 20, history: true, effects: []treasuryEffect{
@@ -726,6 +738,7 @@ func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
 }
 
 func TestAReorgOfAPostedOutsideCreditReversesIt(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
@@ -762,6 +775,7 @@ func TestAReorgOfAPostedOutsideCreditReversesIt(t *testing.T) {
 // other address: only the treasury's -4 posts (15 - 6 - 4 = 5, below the chain by the 4), and so it does with the
 // address tracked since block 25 (1 + 5 = 6): a credit at our address never posts.
 func TestTheCatchUpPostsTheWholeBacklogInOneTransactionInChainOrder(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		tracked bool
@@ -878,6 +892,7 @@ func TestACatchUpOverTheBoundIsRefusedOnceAndSaysSo(t *testing.T) {
 }
 
 func TestTheGateStaysClosedUntilTheTreasuryHistoryCoversTheAsset(t *testing.T) {
+	t.Parallel()
 	t.Run("history pending", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
 		credit, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
@@ -1032,6 +1047,7 @@ func confirmStalled(t *testing.T, f *treasuryFixture, transactionID uuid.UUID) {
 }
 
 func TestOnlyFamiliesWhoseTreasuryHistoryCertifiesPost(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		network treasuryNetwork
@@ -1092,6 +1108,7 @@ func TestOnlyFamiliesWhoseTreasuryHistoryCertifiesPost(t *testing.T) {
 // otherwise repeats it per effect). Each idle claim must discard at most a few rows per effect, and run no plan node
 // more than a few times per effect.
 func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		counterparty string
 		rows         int
@@ -1189,6 +1206,7 @@ func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
 // Every EVM network, and every other one before its catch-up, has no open gate: its late work never runs the
 // treasury branch (the only reader of wallet_meta there), whichever plan the statistics of the day produce.
 func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	for position := int64(1); position <= 3; position++ {
 		f.record(t, treasuryTransaction{position: position, effects: []treasuryEffect{
@@ -1240,6 +1258,7 @@ func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 
 // Tests run as the schema owner; the worker runs as fiatless_runtime, so prove its grants.
 func TestTheTreasuryBranchRunsAsTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "20"},

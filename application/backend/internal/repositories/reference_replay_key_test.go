@@ -31,6 +31,7 @@ func bareParams(asset uuid.UUID) repositories.CreateWithdrawalParams {
 // Codex F01: a key whose call a payout's external_id answered keeps that answer, so the same key with another body is
 // refused (409 idempotency_key_conflict), never a second payout.
 func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, runtimeRoleDB(t, db), fixture.NetworkID)
@@ -72,6 +73,7 @@ func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 // Round 30's matrix on the per-call key: a retry, another caller with the same key and body, another body, a second
 // key on one payout and that key's next use with another body. One payout in all.
 func TestTheIdempotencyMatrixOnThePerCallKey(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, runtimeRoleDB(t, db), fixture.NetworkID)
@@ -107,6 +109,7 @@ func TestTheIdempotencyMatrixOnThePerCallKey(t *testing.T) {
 
 // The concurrent-create fallback keeps the losing key too: it answered with the winner's payout.
 func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
@@ -153,6 +156,7 @@ func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
 // Codex F02: the console's Retry carries external_id console:<submission id>, so past its key's 24 hours it replays
 // the first payout instead of queuing a second.
 func TestAConsoleRetryAfterItsKeyExpiredReplaysThePayout(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)

@@ -17,6 +17,7 @@ import (
 )
 
 func TestEVMSweepSignedPreparationOneLegERC20(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
 	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
@@ -127,6 +128,7 @@ func TestEVMSweepSignedPreparationOneLegERC20(t *testing.T) {
 }
 
 func TestEVMSweepClaimPreparationOrdersTwoLegPlansByAge(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepReservationERC20Fixture(t, "1")
 	fixture.reservation.CreatedAt = time.Now().UTC().
 		Add(-2 * time.Minute).

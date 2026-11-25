@@ -13,6 +13,7 @@ import (
 // R26-MONEY-7: while the network's newest activated revision is unadopted the EVM claim takes nothing, so a payout made
 // under the older revision waits as network_unavailable, as the balance reads it, and goes out once the scanner adopts.
 func TestAPayoutWaitsAsNetworkUnavailableWhileItsNetworksRevisionIsUnadopted(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	payout := f.queuePayout(t, "0.05")
 	store, err := evmoutbound.NewStore(f.db)

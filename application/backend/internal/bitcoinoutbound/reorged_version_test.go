@@ -18,6 +18,7 @@ import (
 
 // Scanning, reverting and settling a payout's versions, as the scanner and the lane run them: as fiatless_runtime.
 func TestAReorganisedOutVersionThePayoutDoesNotRecordOpensNoCase(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	first, second := f.twoVersions(t)
@@ -37,6 +38,7 @@ func TestAReorganisedOutVersionThePayoutDoesNotRecordOpensNoCase(t *testing.T) {
 
 // Competing blocks can swap back and forth: the other version reorganised out leaves the recorded one's case as it was.
 func TestAnotherVersionReorganisedOutBesideAnOpenCaseLeavesTheCase(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	first, second := f.twoVersions(t)
@@ -54,6 +56,7 @@ func TestAnotherVersionReorganisedOutBesideAnOpenCaseLeavesTheCase(t *testing.T)
 }
 
 func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	first, second := f.twoVersions(t)

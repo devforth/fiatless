@@ -30,6 +30,7 @@ func consoleSetAsideItems(t *testing.T, db *gorm.DB) int64 {
 // Before, a case resolved by hand while set aside stayed listed, and the payout whose bytes landed was not adopted
 // until Retry; resolve-case now ends the case, so adoption takes it.
 func TestAPayoutWhoseSetAsideCaseIsResolvedByHandIsAdoptedOnItsLanding(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	escalateByRefusedResends(t, fixture)
 	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "detected")
@@ -68,6 +69,7 @@ func TestAPayoutWhoseSetAsideCaseIsResolvedByHandIsAdoptedOnItsLanding(t *testin
 
 // Before, the payout failed but its set-aside cases stayed listed and kept the alert up until Retry.
 func TestTheConsumedNonceDoorEndsThePayoutsSetAsideCases(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())

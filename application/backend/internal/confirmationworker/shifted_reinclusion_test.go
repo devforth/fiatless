@@ -29,6 +29,7 @@ func shiftedOnForkB(observation chainevm.Observation, hash string, position uint
 
 // Each shifted key meets an orphaned event of another transfer: 450 are superseded in as many statements as 20.
 func TestAMultiSendReincludedAtShiftedLogIndexesIsWrittenInStatementsThatDoNotGrowWithIt(t *testing.T) {
+	t.Parallel()
 	var counts []int
 	for _, n := range []int{20, 450} {
 		f := seedEVMCustomersOn(t, "97")
@@ -84,6 +85,18 @@ func TestAMultiSendReincludedAtShiftedLogIndexesIsWrittenInStatementsThatDoNotGr
 // Requested, unrequested and customer A's repeated transfers re-included at shifted log indexes: written inside the
 // BSC runs, then each requested transfer credited once; superseded keys keep their reversed credits, retired.
 func TestAMultiSendReincludedAtShiftedLogIndexesPostsOnce(t *testing.T) {
+	testutil.Budget(t)
+	multiSendReincludedAtShiftedLogIndexes(t)
+}
+
+// The per-commit copy, at dustCount's 20 transfers to each kind of address.
+func TestASmallMultiSendReincludedAtShiftedLogIndexesPostsOnce(t *testing.T) {
+	t.Parallel()
+	multiSendReincludedAtShiftedLogIndexes(t)
+}
+
+func multiSendReincludedAtShiftedLogIndexes(t *testing.T) {
+	t.Helper()
 	f := seedEVMCustomersOn(t, "97")
 	n := dustCount(1000)
 	requested := seedCustomers(t, f, "c1", n, f.native, f.token)

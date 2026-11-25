@@ -101,6 +101,7 @@ func seedConsolidation(t *testing.T) consolidationFixture {
 }
 
 func TestAConsolidationSignsOverExactlyItsReservedCoins(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -113,6 +114,7 @@ func TestAConsolidationSignsOverExactlyItsReservedCoins(t *testing.T) {
 }
 
 func TestAConsolidationCannotLeaveReservedCoinsBehind(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -124,6 +126,7 @@ func TestAConsolidationCannotLeaveReservedCoinsBehind(t *testing.T) {
 }
 
 func TestAConsolidationCannotInventInputValue(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -136,6 +139,7 @@ func TestAConsolidationCannotInventInputValue(t *testing.T) {
 
 // The miner takes whatever the outputs do not account for.
 func TestAConsolidationBalancesToTheSatoshi(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -148,6 +152,7 @@ func TestAConsolidationBalancesToTheSatoshi(t *testing.T) {
 }
 
 func TestAConsolidationCannotCostMoreThanItMoves(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -160,6 +165,7 @@ func TestAConsolidationCannotCostMoreThanItMoves(t *testing.T) {
 
 // Below 1 sat/vbyte nodes refuse to relay, yet the send would report success.
 func TestAConsolidationMeetsTheRelayFloor(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -171,6 +177,7 @@ func TestAConsolidationMeetsTheRelayFloor(t *testing.T) {
 }
 
 func TestASweepRunCannotClaimAWithdrawalsCoins(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("d4", 32)
 	if err := fixture.insertUTXO(txid, 0, 500_000); err != nil {
@@ -186,6 +193,7 @@ func TestASweepRunCannotClaimAWithdrawalsCoins(t *testing.T) {
 
 // signing is exempt: a run is claimed with no coins and selects them a statement later.
 func TestASweepRunThatHasSentMustNameItsCoins(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	if _, err := fixture.sweepRun(t, nil, "signing"); err != nil {
 		t.Fatalf("a claim into signing with no coins yet was refused: %v", err)
@@ -205,6 +213,7 @@ func TestASweepRunThatHasSentMustNameItsCoins(t *testing.T) {
 }
 
 func TestOnlyOneConsolidationRunsAtATime(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	second := "0x" + strings.Repeat("f6", 32)
 	if err := fixture.insertUTXO(second, 0, 300_000); err != nil {
@@ -218,6 +227,7 @@ func TestOnlyOneConsolidationRunsAtATime(t *testing.T) {
 
 // Released coins could go to a withdrawal that the still-valid sweep bytes then invalidate.
 func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -264,6 +274,7 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 
 // CREATE OR REPLACE restates the whole guard, so the withdrawal half must be proved, not assumed.
 func TestTheWithdrawalReleaseGuardStillWorks(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinSigningFixture(t)
 	if err := fixture.signIntent(t, fixture.intent(1, "07")); err != nil {
 		t.Fatalf("sign the withdrawal: %v", err)
@@ -278,6 +289,7 @@ func TestTheWithdrawalReleaseGuardStillWorks(t *testing.T) {
 }
 
 func TestASweepIntentIsImmutable(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
@@ -299,6 +311,7 @@ func TestASweepIntentIsImmutable(t *testing.T) {
 
 // A node answers in bare hex; accepting both spellings would give one transaction two identities.
 func TestATxidMustBeThisDeploymentsSpelling(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	for name, txid := range map[string]string{
 		"bare hex":  strings.Repeat("c3", 32),
@@ -333,6 +346,7 @@ func assertRefusedBecause(t *testing.T, err error, fragments ...string) {
 }
 
 func TestASweepLinkIsImmutable(t *testing.T) {
+	t.Parallel()
 	fixture := seedConsolidation(t)
 	txid := "0x" + strings.Repeat("c3", 32)
 	intentID, err := fixture.signSweep(t, sweepIntent{

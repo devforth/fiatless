@@ -65,7 +65,6 @@ func TestTheStrandedDeliveryRollbackRestoresEachPriorDefinition(t *testing.T) {
 
 // A delivery an older build put back to pending at its last attempt is dead-lettered by the upgrade, and replay sends it.
 func TestUpgradingDeadLettersWhatAnOlderBuildStranded(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	down, _ := strandedDeliveryMigration(t, "down")
 	up, _ := strandedDeliveryMigration(t, "up")

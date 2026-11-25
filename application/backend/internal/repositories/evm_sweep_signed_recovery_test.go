@@ -286,6 +286,7 @@ func loadRecoveredSweep(t *testing.T, fixture preparedFixture, prepared evmsweep
 }
 
 func TestAnEscalatedEVMSweepCaseAdoptsItsLandedTransaction(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	escalateSweepByRefusedResends(t, fixture, prepared)
 	before := loadRecoveredSweep(t, fixture, prepared)
@@ -325,6 +326,7 @@ func TestAnEscalatedEVMSweepCaseAdoptsItsLandedTransaction(t *testing.T) {
 
 // The node may have pruned the transaction; the scanner has not.
 func TestALandedEVMSweepIsAdoptedWithoutAskingTheNode(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
 	node := &recoveryNode{pending: prepared.Nonce + 1}
@@ -342,6 +344,7 @@ func TestALandedEVMSweepIsAdoptedWithoutAskingTheNode(t *testing.T) {
 }
 
 func TestAnEscalatedEVMSweepCaseIgnoresARevertedOrForeignLanding(t *testing.T) {
+	t.Parallel()
 	for name, land := range map[string]func(*testing.T, preparedFixture, evmsweep.PreparedSweepAttempt){
 		"reverted": func(t *testing.T, fixture preparedFixture, prepared evmsweep.PreparedSweepAttempt) {
 			seedRevertedSweepTransaction(t, fixture, prepared.TxHash)
@@ -371,6 +374,7 @@ func TestAnEscalatedEVMSweepCaseIgnoresARevertedOrForeignLanding(t *testing.T) {
 
 // Evidence that cannot say what landed stays with the operator, and the lane stays healthy.
 func TestAnEscalatedSweepWithInvalidEvidenceIsLeftToTheOperator(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	testutil.MustExec(t, fixture.db,
 		`ALTER TABLE evm_sweep_signed_transaction_intents DISABLE TRIGGER evm_sweep_signed_intents_immutable`)
@@ -411,6 +415,7 @@ func escalateSweepCase(t *testing.T, fixture preparedFixture, prepared evmsweep.
 
 // The schema pins the one exit: the exact landing, with everything the operator saw left in place.
 func TestAnEscalatedSweepCaseResolvesOnlyOnItsExactLandedTransaction(t *testing.T) {
+	t.Parallel()
 	const resolve = `
 		UPDATE evm_sweep_reconciliation_cases
 		   SET status = 'resolved', resolution_code = 'observed_exact_transaction',
@@ -476,6 +481,7 @@ func TestAnEscalatedSweepCaseResolvesOnlyOnItsExactLandedTransaction(t *testing.
 }
 
 func TestAResolvedSweepCaseKeepsItsAttentionEvidenceWhole(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := driveSweepToReconciliation(t)
 	escalateSweepCase(t, fixture, prepared)
 	landSweep(t, fixture, prepared)

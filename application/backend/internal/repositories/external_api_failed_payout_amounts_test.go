@@ -15,6 +15,7 @@ import (
 // Parity with transaction.confirmed: a transaction that failed on chain moved no principal, even before
 // its payout settles failed; one whose outcome is unknown still counts.
 func TestGetTransactionLeavesOutAPayoutWhoseTransactionFailedOnChain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		succeeded any

@@ -15,6 +15,7 @@ import (
 
 // A host clock ahead of the database would drag every later event of the address or payout to its time.
 func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	outer := runtimeRoleDB(t, db).Begin()
@@ -96,6 +97,7 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 }
 
 func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)

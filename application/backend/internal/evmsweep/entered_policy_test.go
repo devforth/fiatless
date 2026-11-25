@@ -8,6 +8,7 @@ import (
 )
 
 func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T) {
+	t.Parallel()
 	six, nine, eighteen := 6, 9, 18
 
 	for _, test := range []struct {

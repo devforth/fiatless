@@ -119,6 +119,7 @@ func evmSweepAdmittedAssets(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) i
 }
 
 func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
+	t.Parallel()
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
 
 	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 0 {
@@ -166,6 +167,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 
 // Scope: the operator's admission; TestMainnetComposesThePilotMoneyLanes composes the whole mainnet chain.
 func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
+	t.Parallel()
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
 	assetID := operatorEnableEVMSweepAsset(t, db, blockchainID)
 
@@ -289,6 +291,7 @@ func operatorEnableUnpolicedEVMToken(
 }
 
 func TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames(t *testing.T) {
+	t.Parallel()
 	const unpolicedContract = "0x00000000000000000000000000000000000000BE"
 
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
@@ -354,6 +357,7 @@ func addEVMSweepCompositionNetwork(t *testing.T, chain *evmChain, db *gorm.DB, c
 }
 
 func TestAnUnpolicedAssetLeavesOnlyItsNetworkOutOfTheSweepLane(t *testing.T) {
+	t.Parallel()
 	chain, db, healthyID := evmSweepCompositionFixture(t, config.ModeTestnet)
 	enterEVMNativeSweepPolicy(t, db, healthyID)
 	const otherChainID int64 = 10
@@ -389,6 +393,7 @@ func TestAnUnpolicedAssetLeavesOnlyItsNetworkOutOfTheSweepLane(t *testing.T) {
 }
 
 func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
+	t.Parallel()
 	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
 
 	worker, _, err := chain.buildSweepWorker(context.Background(), nil)
@@ -401,6 +406,7 @@ func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 }
 
 func TestEVMSweepDisabledComposesNothing(t *testing.T) {
+	t.Parallel()
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
 	chain.cfg.Sweep = evmSweepConfig{PollInterval: 30 * time.Second}
 
@@ -431,6 +437,7 @@ func dynamicSweepResolverForTest(
 }
 
 func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
+	t.Parallel()
 	chain, _, readyID := evmSweepCompositionFixture(t, config.ModeTestnet)
 
 	const unreadyChainID int64 = 999
@@ -476,6 +483,7 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 // Sweeping prices its transfers with the payout policies: with payouts off every network skips its lane, and the
 // chain still takes deposits, naming each skip where readiness shows them.
 func TestAnEVMChainWhoseEveryNetworkSkipsSweepingStillTakesDeposits(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{

@@ -56,6 +56,7 @@ func testSigner(t *testing.T, key *btcec.PrivateKey, treasury string) *TreasuryS
 }
 
 func TestTheSignedTransactionSpendsTheExactOutpoints(t *testing.T) {
+	t.Parallel()
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
 	signer := testSigner(t, key, treasury)
@@ -98,6 +99,7 @@ func TestTheSignedTransactionSpendsTheExactOutpoints(t *testing.T) {
 }
 
 func TestTheTxIDIsInThisDeploymentsSpelling(t *testing.T) {
+	t.Parallel()
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
 	signer := testSigner(t, key, treasury)
@@ -121,6 +123,7 @@ func TestTheTxIDIsInThisDeploymentsSpelling(t *testing.T) {
 }
 
 func TestTheFeeIsReportedFromTheBuiltTransaction(t *testing.T) {
+	t.Parallel()
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
 	signer := testSigner(t, key, treasury)
@@ -146,6 +149,7 @@ func TestTheFeeIsReportedFromTheBuiltTransaction(t *testing.T) {
 }
 
 func TestACoinTheSignerCannotSpendIsRefused(t *testing.T) {
+	t.Parallel()
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
 	signer := testSigner(t, key, treasury)
@@ -166,6 +170,7 @@ func TestACoinTheSignerCannotSpendIsRefused(t *testing.T) {
 }
 
 func TestScriptForRefusesAnotherNetworksAddress(t *testing.T) {
+	t.Parallel()
 	key := testKey(1)
 	treasury, _ := taprootAddress(t, key)
 	signer := testSigner(t, key, treasury)
@@ -177,6 +182,7 @@ func TestScriptForRefusesAnotherNetworksAddress(t *testing.T) {
 
 // Fee bumps reuse the outpoints; without BIP125 signalling, nodes without full-RBF refuse the replacement.
 func TestSignedInputsOptIntoReplaceByFee(t *testing.T) {
+	t.Parallel()
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
 	signer := testSigner(t, key, treasury)
@@ -262,6 +268,7 @@ func verifyEveryInput(t *testing.T, wireBytes []byte, coins []bitcoinutxo.Candid
 
 // Distinct addresses and values: identical coins hide a signer that reuses one input's prevout.
 func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
+	t.Parallel()
 	treasuryKey := testKey(1)
 	treasury, treasuryScript := wrappedSegwitAddress(t, treasuryKey)
 	base, err := NewTreasurySigner(treasuryKey, treasury, kernel.BitcoinSignet,
@@ -342,6 +349,7 @@ func ownedAddress(
 
 // The mixed case matters: a sizer assuming one script type per tx passes every single-form case.
 func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
+	t.Parallel()
 	for _, form := range []struct {
 		name  string
 		forms []btcaddress.BitcoinAddressType

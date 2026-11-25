@@ -46,6 +46,7 @@ func withdrawalStatus(t *testing.T, db *gorm.DB, id uuid.UUID) string {
 }
 
 func TestAnUnsignableWithdrawalIsFailedOnceItsAttemptsAreSpent(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	spent := seedExhaustibleWithdrawal(t, db, fixture, 10, 10)
@@ -88,6 +89,7 @@ func TestAnUnsignableWithdrawalIsFailedOnceItsAttemptsAreSpent(t *testing.T) {
 
 // A signed tx can still confirm, so reaping it would orphan a payment on its way.
 func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	signed := seedExhaustibleWithdrawal(t, db, fixture, 9, 10)

@@ -60,7 +60,6 @@ func TestTheDeliveryTotalsRollbackRestoresEachPriorDefinition(t *testing.T) {
 
 // What failed before the upgrade is counted by it; the api's role then counts what fails after.
 func TestUpgradingCountsTheDeliveriesThatAlreadyEnded(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	down, _ := deliveryTotalsMigration(t, "down")
 	up, _ := deliveryTotalsMigration(t, "up")

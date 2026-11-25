@@ -105,6 +105,7 @@ func (f adoptionFixture) settlementState(t *testing.T, withdrawalID uuid.UUID) s
 // Settlement takes the highest signing generation first. A refused candidate is recorded and set aside,
 // so it never comes first again while another payout waits, whichever fence refused it.
 func TestARefusedSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T) {
+	t.Parallel()
 	for _, atCommit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("refused at commit=%t", atCommit), func(t *testing.T) {
 			f := newAdoptionFixture(t)

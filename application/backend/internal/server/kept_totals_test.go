@@ -34,12 +34,6 @@ func keptTotalsNetwork(t *testing.T) (*gorm.DB, *moneyNetwork, uuid.UUID) {
 
 // Past the series bound a pass reads only the first networks, so it never counts as complete and the age alert fires.
 func TestAKeptTotalsPassPastTheSeriesBoundIsNeverComplete(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	db, n := evmMoneyNetwork(t)
 	bound := metricsMaxSeries / len(keptTotalsChecks)
 	testutil.MustExec(t, db, `
@@ -59,12 +53,6 @@ func TestAKeptTotalsPassPastTheSeriesBoundIsNeverComplete(t *testing.T) {
 // Each kept total written past its trigger is counted against its own network and kept table alone; with nothing
 // written past them, every series of every network reads 0.
 func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	for _, drift := range []struct{ kept, write, repair string }{
 		{"project_asset_account_balances",
 			`INSERT INTO project_asset_account_balances (project_asset_account_id, posted)

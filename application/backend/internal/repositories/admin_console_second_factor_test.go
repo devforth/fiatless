@@ -29,6 +29,7 @@ func consoleSpendStepSQL(t *testing.T) string {
 }
 
 func TestATOTPStepIsSpentOnceAndOnlyForward(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	spend := consoleSpendStepSQL(t)
 	ctx := context.Background()

@@ -10,6 +10,7 @@ import (
 )
 
 func TestPolicySetValidatesAndDigestsDeterministically(t *testing.T) {
+	t.Parallel()
 	entries := []AssetPolicy{
 		{ChainID: 56, AssetKey: "native", MinimumSweepAmount: "0.01", RetainAmount: "0"},
 		{ChainID: 1, AssetKey: "evm:erc20:0x1111111111111111111111111111111111111111", MinimumSweepAmount: "1", RetainAmount: "0"},
@@ -38,6 +39,7 @@ func TestPolicySetValidatesAndDigestsDeterministically(t *testing.T) {
 }
 
 func TestPolicySetRejectsInvalidAndDuplicateEntries(t *testing.T) {
+	t.Parallel()
 	valid := AssetPolicy{ChainID: 1, AssetKey: "native", MinimumSweepAmount: "0.01", RetainAmount: "0"}
 	for _, test := range []struct {
 		name   string
@@ -86,6 +88,7 @@ func TestPolicySetRejectsInvalidAndDuplicateEntries(t *testing.T) {
 }
 
 func TestPolicySetFailsClosedForMissingOrExcessPrecision(t *testing.T) {
+	t.Parallel()
 	set, err := NewPolicySet([]AssetPolicy{{
 		ChainID: 1, AssetKey: "native", MinimumSweepAmount: "0.0000001", RetainAmount: "0",
 	}})
@@ -107,6 +110,7 @@ func TestPolicySetFailsClosedForMissingOrExcessPrecision(t *testing.T) {
 }
 
 func TestPolicySetRejectsValuesOutsideEVMAmountBounds(t *testing.T) {
+	t.Parallel()
 	set, err := NewPolicySet([]AssetPolicy{{
 		ChainID: 1, AssetKey: "native",
 		MinimumSweepAmount: "115792089237316195423570985008687907853269984665640564039457584007913129639936",
@@ -133,6 +137,7 @@ func TestPolicySetRejectsValuesOutsideEVMAmountBounds(t *testing.T) {
 }
 
 func TestPolicySetNormalizesFreshnessAndDigestsEveryField(t *testing.T) {
+	t.Parallel()
 	base := AssetPolicy{
 		ChainID: 1, AssetKey: "native", MinimumSweepAmount: "1", RetainAmount: "0",
 	}
@@ -181,6 +186,7 @@ func TestPolicySetNormalizesFreshnessAndDigestsEveryField(t *testing.T) {
 }
 
 func TestPolicySetRejectsUnsafeFreshness(t *testing.T) {
+	t.Parallel()
 	base := AssetPolicy{
 		ChainID: 1, AssetKey: "native", MinimumSweepAmount: "1", RetainAmount: "0",
 	}

@@ -289,6 +289,7 @@ func newOutboundReservation(
 }
 
 func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	tokenAccount := createOutboundAccount(t, db, fixture, fixture.TokenAssetID)
@@ -393,6 +394,7 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 }
 
 func TestOutboundReservationsSerializeConcurrentSpend(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	account := createOutboundAccount(t, db, fixture, fixture.TokenAssetID)
@@ -451,6 +453,7 @@ func TestOutboundReservationsSerializeConcurrentSpend(t *testing.T) {
 }
 
 func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	const owner = "evm-withdrawal-worker"

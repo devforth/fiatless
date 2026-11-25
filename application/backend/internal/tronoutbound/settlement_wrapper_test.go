@@ -7,6 +7,7 @@ import (
 )
 
 func TestSettlementAbsorbsTheIdleOutcomeAndNothingElse(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	worker := f.worker(t)
 

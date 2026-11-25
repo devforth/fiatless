@@ -8,6 +8,7 @@ import (
 )
 
 func TestADurationBindsAsAPostgresInterval(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	for _, window := range []time.Duration{
 		time.Microsecond, 1500 * time.Millisecond, 90 * time.Second, 36 * time.Hour,

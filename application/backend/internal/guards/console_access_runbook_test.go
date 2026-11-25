@@ -37,7 +37,6 @@ func consoleAccessSQL(t *testing.T, marker string, vars map[string]string) strin
 
 // Each door, run as the runbook says (the console's own role), restores what it names and leaves its audit row.
 func TestTheConsoleAccessRunbookDoorsWorkAsTheConsoleRole(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	owner := uuid.New()
 	// Full access saved away, and the last security admin locked out with two live sessions.

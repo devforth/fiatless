@@ -50,6 +50,7 @@ func (f *fixture) payableOf(t *testing.T, assetID uuid.UUID) string {
 // The issuer froze the treasury's line (Individual Freeze): no retry or funding can send it, so the payout fails by
 // name at once, however much the line holds.
 func TestAPayoutFromATreasuryLineTheIssuerFrozeFailsOnItsFirstAttempt(t *testing.T) {
+	t.Parallel()
 	for name, balance := range map[string]string{"enough on the line": exactIssuedAmount, "too little": "1"} {
 		t.Run(name, func(t *testing.T) {
 			newIssuedFixture(t, false).frozenLinePayoutFailsAtOnce(t, balance)
@@ -82,6 +83,7 @@ func (f *issuedFixture) frozenLinePayoutFailsAtOnce(t *testing.T, balance string
 
 // A treasury with no line of the currency holds none of it: the payout waits to be funded, spending no attempt.
 func TestAnIssuedPayoutWaitsWhileTheTreasuryHasNoLine(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '10 years' WHERE id = ?`,
 		f.fixture.withdrawalID)
@@ -99,6 +101,7 @@ func TestAnIssuedPayoutWaitsWhileTheTreasuryHasNoLine(t *testing.T) {
 
 // The gate admitted the payout on its line, and the line was gone by signing: still a wait for funds, never a failure.
 func TestATreasuryLineGoneBySigningIsAWaitForFunds(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.payable(t)
 	execution := f.claimIssued(t)
@@ -114,6 +117,7 @@ func TestATreasuryLineGoneBySigningIsAWaitForFunds(t *testing.T) {
 
 // A line the gate refuses for anything but its balance sends nothing; a balance below the probe's unit still counts.
 func TestNothingIsPayableFromATreasuryLineThatRefusesToSend(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct {
 		requiresAuthorization, frozen, peerFrozen, authorized bool
 		balance, want                                         string
@@ -140,6 +144,7 @@ func TestNothingIsPayableFromATreasuryLineThatRefusesToSend(t *testing.T) {
 
 // Read at ledger 1000 with 100 USD; a 40 USD payout settles at 1007. The line still says 100 until it is read again.
 func TestTheIssuedPayableLeavesOutWhatAPayoutTookAfterTheLineWasRead(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.treasuryWallet(t)
 	f.trustLine(t, treasuryAddress, "1000", "100", false, false, true)

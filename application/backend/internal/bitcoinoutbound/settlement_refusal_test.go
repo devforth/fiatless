@@ -14,6 +14,7 @@ const injectedRefusal = "the ledger refuses this settlement"
 // Settlement takes the oldest consumed reservation first. A refused one is recorded and set aside,
 // so the payouts behind it settle.
 func TestARefusedBitcoinSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.fund(t, "0x"+nonPalindromicTxID, 1, 400_000)

@@ -14,6 +14,7 @@ import (
 
 // A halted, fenced, stale or failing scanner may rewind the ledgers it read past the window and find the payout there.
 func TestAnUnhealthyXRPLScannerProvesNoPayoutAbsent(t *testing.T) {
+	t.Parallel()
 	for _, state := range testutil.UnhealthyCheckpoints {
 		t.Run(state.Name, func(t *testing.T) {
 			f := newFixture(t)

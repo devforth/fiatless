@@ -68,6 +68,7 @@ func seedReconciliationFixture(t *testing.T) reconciliationFixture {
 }
 
 func TestStoreClaimReconciliationConcurrentSingleOwnerAndDefensiveEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	before := databaseTime(t, fixture.db)
 	start := make(chan struct{})
@@ -160,6 +161,7 @@ func TestStoreClaimReconciliationConcurrentSingleOwnerAndDefensiveEvidence(t *te
 }
 
 func TestStoreRenewReconciliationReloadsAuthorityAndRejectsStaleFence(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "renew-reconciler", 30*time.Second)
 	if err != nil {
@@ -186,6 +188,7 @@ func TestStoreRenewReconciliationReloadsAuthorityAndRejectsStaleFence(t *testing
 }
 
 func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "retry-reconciler", time.Minute)
 	if err != nil {
@@ -281,6 +284,7 @@ func TestStoreClaimReconciliationRecoversExpiredRunningLeaseAtomically(t *testin
 }
 
 func TestStoreRetryReconciliationEscalatesAtMaxAttemptsAndKeepsEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	originalWire := fixture.prepared.SignedTransactionBytes()
 	var finalLease ReconciliationLease
@@ -332,6 +336,7 @@ func TestStoreRetryReconciliationEscalatesAtMaxAttemptsAndKeepsEvidence(t *testi
 }
 
 func TestStoreClaimReconciliationEscalatesMalformedImmutableEvidence(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedPreparedReconciliationBase(t)
 	originalWire := prepared.SignedTransactionBytes()
 	now := databaseTime(t, fixture.db)
@@ -374,6 +379,7 @@ func TestStoreClaimReconciliationEscalatesMalformedImmutableEvidence(t *testing.
 }
 
 func TestStoreReconciliationValidationDoesNotEchoCredentials(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	unsafeOwner := "https://user:password@rpc.invalid"
 	_, err := fixture.store.claimReconciliationAllNetworks(t.Context(), unsafeOwner, time.Minute)
@@ -411,6 +417,7 @@ func TestStoreReconciliationValidationDoesNotEchoCredentials(t *testing.T) {
 }
 
 func TestStoreClaimReconciliationForNetworksIsFailClosed(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	for _, networkIDs := range [][]uuid.UUID{nil, {}, {uuid.Nil}} {
 		if _, err := fixture.store.ClaimReconciliationForNetworks(

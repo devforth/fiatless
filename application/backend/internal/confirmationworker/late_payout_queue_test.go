@@ -23,6 +23,7 @@ import (
 // payout, and one queued for its announcement reads its own rows, on statistics from before the payouts, none, and
 // fresh ones.
 func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
+	t.Parallel()
 	const payouts = 6000
 	fixture := settledOutsideTronPayout(t)
 	db := fixture.db
@@ -128,6 +129,7 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 // of them for a payout whose transaction has not landed (48,622 buffers, 91-349 ms at 1,000,000). By hash alone it
 // reads the payout's own, on statistics from before the payouts, none and fresh ones.
 func TestAPayoutsStatusMoveReadsOnlyItsOwnTransaction(t *testing.T) {
+	t.Parallel()
 	const payouts = 6000
 	fixture := settledOutsideTronPayout(t)
 	db := fixture.db
@@ -208,6 +210,7 @@ func TestAPayoutsStatusMoveReadsOnlyItsOwnTransaction(t *testing.T) {
 // bytes (by network and hash, every payout of the network was read for each), and no announcement probe reads every
 // announcement (an EXISTS without OFFSET 0 was hashed over its whole table once per chunk).
 func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
+	t.Parallel()
 	const payouts, announcements, chunk = 6000, 20000, 256
 	fixture := settledOutsideTronPayout(t)
 	db := fixture.db
@@ -280,6 +283,7 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 // A role given to a settled payout's transaction after its late work was read makes it announced: the history walk of
 // a customer address made at its destination names the credit there.
 func TestARoleAddedAfterTheLateWorkWasReadQueuesTheAnnouncement(t *testing.T) {
+	t.Parallel()
 	fixture := settledOutsideTronPayout(t)
 	read := lateLinkFixture{db: fixture.db, transactionID: fixture.transactionID}
 	if events := transactionEvents(t, read, ""); len(events) != 0 || lateWorkQueued(t, fixture.db, fixture.transactionID) {
@@ -301,6 +305,7 @@ func TestARoleAddedAfterTheLateWorkWasReadQueuesTheAnnouncement(t *testing.T) {
 // announced: a settled payout to a customer address whose confirmation was held; not one still held, which its status
 // move queues, nor one to an outside address, nor one announced already.
 func TestTheMigrationQueuesThePayoutsItCouldStillAnnounce(t *testing.T) {
+	t.Parallel()
 	backfill := latePayoutBackfill(t)
 	for _, customer := range []bool{true, false} {
 		t.Run(map[bool]string{true: "customer address", false: "outside address"}[customer], func(t *testing.T) {

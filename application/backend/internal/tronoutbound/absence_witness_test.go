@@ -64,6 +64,7 @@ func nileWitness(t *testing.T, index *fakeTronscan) *TronscanWitness {
 
 // Only this network's Tronscan, past the block the proof stands on and holding none of the sends, lets a payout end.
 func TestOnlyTronscanPastTheProofHoldingNoSendConfirmsItAbsent(t *testing.T) {
+	t.Parallel()
 	sends := []string{strings.Repeat("aa", 32), strings.Repeat("bb", 32)}
 	for name, test := range map[string]struct {
 		index fakeTronscan
@@ -92,6 +93,7 @@ func TestOnlyTronscanPastTheProofHoldingNoSendConfirmsItAbsent(t *testing.T) {
 
 // Indexed first, every send asked after, each time anew; the network's genesis once.
 func TestTronscanIsAskedEachSendAfterItsNewestBlock(t *testing.T) {
+	t.Parallel()
 	index := &fakeTronscan{genesis: nileGenesis, latest: 101}
 	witness := nileWitness(t, index)
 	sends := []string{strings.Repeat("aa", 32), strings.Repeat("bb", 32)}
@@ -102,6 +104,18 @@ func TestTronscanIsAskedEachSendAfterItsNewestBlock(t *testing.T) {
 	}
 	if want := []string{"genesis", "latest", "tx:aaaa", "tx:bbbb", "latest", "tx:aaaa", "tx:bbbb"}; !slices.Equal(index.calls, want) {
 		t.Fatalf("asked %v, want %v", index.calls, want)
+	}
+}
+
+// Another network's Tronscan is refused at every ask: its first refusal is not remembered as a check passed.
+func TestATronscanOfAnotherNetworkIsRefusedEachTimeItIsAsked(t *testing.T) {
+	t.Parallel()
+	witness := nileWitness(t, &fakeTronscan{genesis: mainnetGenesis, latest: 101})
+	for ask := 1; ask <= 2; ask++ {
+		if err := witness.ConfirmAbsent(context.Background(), 100, []string{strings.Repeat("aa", 32)}); !errors.Is(
+			err, ErrTronscanOtherNetwork) {
+			t.Fatalf("ask %d of another network's Tronscan = %v, want %v", ask, err, ErrTronscanOtherNetwork)
+		}
 	}
 }
 
@@ -122,53 +136,62 @@ func (f adoptionFixture) workerAsking(t *testing.T, witness AbsenceWitness) *Wor
 // is behind holds as one that knows the send; one past the proof that does not know it ends the payout.
 func TestAPayoutTheNodeHidesIsNeitherSignedAgainNorFailedWhileTronscanHoldsIt(t *testing.T) {
 	for _, lastAttempt := range []bool{false, true} {
-		for name, index := range map[string]*fakeTronscan{
-			"knows the send":     {genesis: nileGenesis, latest: 1 << 40},
-			"is behind":          {genesis: nileGenesis, latest: 1},
-			"cannot answer":      {genesis: nileGenesis, latest: 1 << 40, lookupErr: errors.New("connection reset")},
-			"of another network": {genesis: mainnetGenesis, latest: 1 << 40},
-		} {
-			t.Run(fmt.Sprintf("Tronscan %s, last attempt %v", name, lastAttempt), func(t *testing.T) {
-				f := newAdoptionFixture(t)
-				prepared := f.signAccepted(t, 2*time.Second)
-				if lastAttempt {
-					f.spendAttempts(t)
-				}
-				f.waitForExpiry(t, prepared.Expiration)
-				if name == "knows the send" {
-					index.known = map[string]bool{prepared.TxHash: true}
-				}
-				worker := f.workerAsking(t, nileWitness(t, index))
+		t.Run(fmt.Sprintf("last attempt %v", lastAttempt), func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			prepared := f.signAccepted(t, 2*time.Second)
+			if lastAttempt {
+				f.spendAttempts(t)
+			}
+			f.waitForExpiry(t, prepared.Expiration)
+			// A held recovery changes nothing, so one expired payout meets each Tronscan in turn.
+			var (
+				worker *Worker
+				index  *fakeTronscan
+			)
+			for _, held := range []struct {
+				name  string
+				index *fakeTronscan
+			}{
+				{"knows the send", &fakeTronscan{genesis: nileGenesis, latest: 1 << 40,
+					known: map[string]bool{prepared.TxHash: true}}},
+				{"is behind", &fakeTronscan{genesis: nileGenesis, latest: 1}},
+				{"cannot answer", &fakeTronscan{genesis: nileGenesis, latest: 1 << 40,
+					lookupErr: errors.New("connection reset")}},
+				{"of another network", &fakeTronscan{genesis: mainnetGenesis, latest: 1 << 40}},
+			} {
+				// A fresh witness each time: one keeps its first network check.
+				index = held.index
+				worker = f.workerAsking(t, nileWitness(t, index))
 				if err := worker.RecoverExpired(context.Background()); err != nil {
-					t.Fatalf("recover: %v", err)
+					t.Fatalf("Tronscan %s: recover: %v", held.name, err)
 				}
 				if err := worker.ProcessNext(context.Background()); err != nil {
-					t.Fatalf("a cycle after the held recovery: %v", err)
+					t.Fatalf("Tronscan %s: a cycle after the held recovery: %v", held.name, err)
 				}
 				if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
 					f.withdrawalID); got != "broadcast/1" || f.activeHolds(t) != 2 {
-					t.Fatalf("last attempt %v: the payout is %s with %d holds, want broadcast/1 with both",
-						lastAttempt, got, f.activeHolds(t))
+					t.Fatalf("Tronscan %s: the payout is %s with %d holds, want broadcast/1 with both",
+						held.name, got, f.activeHolds(t))
 				}
 				if got := f.scalar(t, `SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?`,
 					f.withdrawalID); got != 1 {
-					t.Fatalf("%d intents, want the first alone", got)
+					t.Fatalf("Tronscan %s: %d intents, want the first alone", held.name, got)
 				}
+			}
 
-				// Tronscan past the proof, holding none of its sends: the payout ends as the node's proof says.
-				index.known, index.lookupErr, index.genesis, index.latest = nil, nil, nileGenesis, 1<<40
-				if err := worker.RecoverExpired(context.Background()); err != nil {
-					t.Fatalf("recover once Tronscan agrees: %v", err)
-				}
-				want := "queued - expired_without_inclusion attempts=1 fence=1 lease=none ready"
-				if lastAttempt {
-					want = "failed - attempts_exhausted attempts=1 fence=1 lease=none not-ready"
-				}
-				if got := f.text(t, withdrawalState, f.withdrawalID); got != want || f.activeHolds(t) != 0 {
-					t.Fatalf("once Tronscan agrees the payout is %q with %d holds, want %q with none",
-						got, f.activeHolds(t), want)
-				}
-			})
-		}
+			// Tronscan past the proof, holding none of its sends: the payout ends as the node's proof says.
+			index.known, index.lookupErr, index.genesis, index.latest = nil, nil, nileGenesis, 1<<40
+			if err := worker.RecoverExpired(context.Background()); err != nil {
+				t.Fatalf("recover once Tronscan agrees: %v", err)
+			}
+			want := "queued - expired_without_inclusion attempts=1 fence=1 lease=none ready"
+			if lastAttempt {
+				want = "failed - attempts_exhausted attempts=1 fence=1 lease=none not-ready"
+			}
+			if got := f.text(t, withdrawalState, f.withdrawalID); got != want || f.activeHolds(t) != 0 {
+				t.Fatalf("once Tronscan agrees the payout is %q with %d holds, want %q with none",
+					got, f.activeHolds(t), want)
+			}
+		})
 	}
 }

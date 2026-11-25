@@ -19,6 +19,7 @@ var bareColumnPattern = regexp.MustCompile(`^\w+$`)
 
 // A negative INSERT test passes on a misspelled column (42703), so every test INSERT's columns must exist.
 func TestNoTestInsertNamesAMissingColumn(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	var rows []struct {

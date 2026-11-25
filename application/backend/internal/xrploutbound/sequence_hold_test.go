@@ -56,6 +56,7 @@ func (f *fixture) signAtSevenAfterTheWindow(t *testing.T) PreparedTransaction {
 }
 
 func TestAPayoutWhoseSequenceTheTreasuryUsedUnseenIsHeldForAnOperator(t *testing.T) {
+	t.Parallel()
 	closed := closedAfter(1020)
 	const (
 		requeued = "queued - holds=0 cases=none"
@@ -99,6 +100,7 @@ func TestAPayoutWhoseSequenceTheTreasuryUsedUnseenIsHeldForAnOperator(t *testing
 
 // The operator's ruling that the sequence was not this payout's ends the hold: the payout is signed at the next one.
 func TestAnOperatorsRulingReleasesTheSequenceHold(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.park(t)
 	f.ingestThrough(t, closedAfter(1020))
@@ -168,6 +170,7 @@ func (n *unseenLandingNode) Submit(ctx context.Context, blob string) (SendOutcom
 }
 
 func TestAPayoutWhoseLedgerWasReadWithoutItIsHeldNotPaidAgain(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		// Payouts in signing order; their sequences are 10, 11, ...
@@ -222,6 +225,7 @@ func TestAPayoutWhoseLedgerWasReadWithoutItIsHeldNotPaidAgain(t *testing.T) {
 
 // The claim checks too: a rejected send's window that closes while its payout waits queued is no stranded payout.
 func TestAQueuedPayoutWhoseSequenceTheTreasuryUsedIsHeldAtItsClaim(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name               string
 		sequence           uint32

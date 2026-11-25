@@ -296,6 +296,7 @@ func (f adoptionFixture) waitsThenPays(
 }
 
 func TestATRXPayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	// Not due, so unread: it must not be marked as waiting on the treasury.
 	token := f.seedTRC20Payout(t)
@@ -309,6 +310,7 @@ func TestATRXPayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing
 }
 
 func TestATRC20PayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	payout := f.seedTRC20Payout(t)
 	f.park(t, f.withdrawalID)
@@ -330,6 +332,7 @@ func TestATRC20PayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testi
 
 // The treasury pays the fee in TRX: the held fee, which covers the call's fee limit and bandwidth.
 func TestATRC20PayoutWaitsUntilTheTreasuryCanPayItsFee(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	payout := f.seedTRC20Payout(t)
 	f.park(t, f.withdrawalID)
@@ -347,6 +350,7 @@ func fmtReads(reads []treasuryRead) string {
 
 // C2: not held back; claimed and failed on its first attempt with nothing signed.
 func TestATronPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFundIt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		seed func(t *testing.T, f adoptionFixture) uuid.UUID
@@ -383,6 +387,7 @@ func TestATronPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 
 // A ledger that covers the payout exactly is covered: a stricter gate would release it to be signed.
 func TestTheTronGateIsNeverStricterThanTheReservation(t *testing.T) {
+	t.Parallel()
 	t.Run("TRX: amount plus the held fee", func(t *testing.T) {
 		f := newAdoptionFixture(t)
 		f.setLedger(t, f.assetID, "3.6")
@@ -404,6 +409,7 @@ func TestTheTronGateIsNeverStricterThanTheReservation(t *testing.T) {
 
 // A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
 func TestATreasuryTheTronNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	// Readable, but its fee is TRX: it waits too, and is not marked as a treasury hold.
 	token := f.seedTRC20Payout(t)
@@ -435,6 +441,7 @@ func TestATreasuryTheTronNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.
 
 // A contract whose balanceOf fails holds back its own payouts, not the TRX ones.
 func TestATokenTheTronNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token := f.seedTRC20Payout(t)
 	node := &treasuryNode{trx: plentySun, tokens: plentySun,
@@ -456,6 +463,7 @@ func TestATokenTheTronNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
 }
 
 func TestAnIdleTronCycleAsksTheNodeNothing(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	f.park(t, f.withdrawalID)
 	node := &treasuryNode{trx: plentySun}
@@ -536,6 +544,7 @@ func (n *racingNode) NowBlock(ctx context.Context) (*api.BlockExtention, error) 
 // The race the fence is for: another replica signs between this worker's gate and its signing. Contention, so the
 // claim goes back with its attempt refunded and the cycle does not fail.
 func TestAPayoutWhoseGateRacedAnotherReplicaIsReleasedByTheFence(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	second := f.seedPayout(t, f.assetID, "2.5")
 	const oneFits = nativePayoutSun + treasuryMaximumFeeSun
@@ -649,6 +658,7 @@ func (f adoptionFixture) holdSweepFee(t *testing.T, blockchainID uuid.UUID, sun 
 
 // A two-leg TRC-20 consolidation's top-up leaves the treasury: its fee hold comes off the headroom.
 func TestATronConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	const sweepFee = 7_000_000
 	f.holdSweepFee(t, f.blockchainID, sweepFee, "active")
@@ -661,6 +671,7 @@ func TestATronConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
 
 // Held back is not head of line: a younger payout the treasury can fund goes first.
 func TestAPayoutTheTronTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	small := f.seedPayout(t, f.assetID, "0.5")
 	// 0.5 TRX and its fee fit; the older 2.5 TRX and its fee do not.
@@ -675,6 +686,7 @@ func TestAPayoutTheTronTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
 
 // The overview's payable holds back what this gate does: the held fee, for a token payout too.
 func TestThePayoutCeilingIsTheHeldFeeForATokenPayoutToo(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	ceilings := (&Worker{config: WorkerConfig{
 		NetworkIDs: []uuid.UUID{networkID}, MaximumFeeSun: big.NewInt(15_400_000), FeeLimitSun: 15_000_000,

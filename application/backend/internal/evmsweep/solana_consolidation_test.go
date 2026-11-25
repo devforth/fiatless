@@ -310,6 +310,7 @@ func (f *solanaSweepFixture) reserveUntilError(t *testing.T) error {
 
 // Asserted off the broadcast bytes: the treasury pays the fee, so nothing is subtracted from the swept amount.
 func TestASolanaConsolidationSweepsTheWholeBalance(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	hash := fixture.sweepToBroadcast(t)
 
@@ -391,6 +392,7 @@ func TestASolanaConsolidationSweepsTheWholeBalance(t *testing.T) {
 
 // Ingestion records the fee payer as sender; comparing it to the source would fail silently as a conflict.
 func TestASolanaConsolidationSettlesAgainstTheFeePayer(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	hash := fixture.sweepToBroadcast(t)
 	fixture.observeOutcome(t, hash, 10_000, true)
@@ -421,6 +423,7 @@ func TestASolanaConsolidationSettlesAgainstTheFeePayer(t *testing.T) {
 
 // The intent table is immutable, so mutations go straight to the replay's verifier.
 func TestSolanaPersistedEvidenceRefusesMutatedBytes(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	hash := fixture.sweepToBroadcast(t)
 	wire := append([]byte(nil), fixture.broadcaster.lastWire...)
@@ -475,6 +478,7 @@ func TestSolanaPersistedEvidenceRefusesMutatedBytes(t *testing.T) {
 
 // The account rent must be inside the hold and the create instruction in the signed bytes.
 func TestASolanaSPLConsolidationCreatesTheTreasuryTokenAccount(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardSolanaSPL, false)
 	hash := fixture.sweepToBroadcast(t)
 
@@ -555,6 +559,7 @@ func TestASolanaSPLConsolidationCreatesTheTreasuryTokenAccount(t *testing.T) {
 }
 
 func TestASolanaSPLConsolidationPaysNoRentForAnExistingAccount(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardSolanaSPL, true)
 	fixture.sweepToBroadcast(t)
 
@@ -569,6 +574,7 @@ func TestASolanaSPLConsolidationPaysNoRentForAnExistingAccount(t *testing.T) {
 
 // A frozen, foreign-mint or Token-2022 account must be an error, not an empty wallet skipped forever.
 func TestASolanaConsolidationRefusesAnUnusableTokenAccount(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardSolanaSPL, true)
 	fixture.node.splBalanceErr = solanaoutbound.ErrDestinationAccountUnusable
 
@@ -591,6 +597,7 @@ func TestASolanaConsolidationRefusesAnUnusableTokenAccount(t *testing.T) {
 
 // Solana has no chain id: identity is the CAIP-2 reference, checked before any money decision.
 func TestTheSolanaLaneRefusesAWrongCluster(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	// A different cluster's genesis prefix: well-formed, and not ours.
 	fixture.node.reference = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"[:32]
@@ -607,6 +614,7 @@ func TestTheSolanaLaneRefusesAWrongCluster(t *testing.T) {
 
 // An echo of different bytes cannot be settled against, so the send is ambiguous, not a success.
 func TestASolanaConsolidationRefusesAClusterEcho(t *testing.T) {
+	t.Parallel()
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	fixture.broadcaster.echoOwnSignature = false
 	fixture.broadcaster.signature = solana.Signature{1, 2, 3}.String()
@@ -627,6 +635,7 @@ func TestASolanaConsolidationRefusesAClusterEcho(t *testing.T) {
 
 // A hand-set digest would not move when the base fee changes.
 func TestTheSolanaFeePolicyDigestFollowsItsInputs(t *testing.T) {
+	t.Parallel()
 	if SolanaFeePolicyDigest(5000) == SolanaFeePolicyDigest(6000) {
 		t.Fatal("two different base fees hash to one policy digest")
 	}
@@ -655,6 +664,7 @@ var _ = solanarpc.CommitmentFinalized
 
 // Token keys off EIP-155 embed case-significant base58, so they cannot be required lowercase.
 func TestATokenSweepPolicyIsConstructibleOffEIP155(t *testing.T) {
+	t.Parallel()
 	for name, policy := range map[string]AssetPolicy{
 		"an SPL mint": {
 			Namespace: SolanaProfile.Namespace, Reference: solanaSweepFixtureReference,
@@ -712,6 +722,7 @@ func TestATokenSweepPolicyIsConstructibleOffEIP155(t *testing.T) {
 }
 
 func TestTheSolanaSweepWorkerRefusesAnIncoherentComposition(t *testing.T) {
+	t.Parallel()
 	store, executions := validationOnlyStores(t)
 	solanaExecutions := &ExecutionStore{
 		db: executions.db, solanaResolver: solanaSweepFixtureResolver{
@@ -778,6 +789,7 @@ func TestTheSolanaSweepWorkerRefusesAnIncoherentComposition(t *testing.T) {
 }
 
 func TestASolanaFeeCeilingRefusesAnUnusableBaseFee(t *testing.T) {
+	t.Parallel()
 	const unusableBaseFee = "lamports per signature is not usable"
 	for _, test := range []struct {
 		name        string

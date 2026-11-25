@@ -14,6 +14,7 @@ import (
 
 // A UTXO's identity is its outpoint: two rows for one coin let two withdrawals reserve the same money.
 func TestOneOutpointIsOneRow(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("a1", 32)
 
@@ -33,6 +34,7 @@ func TestOneOutpointIsOneRow(t *testing.T) {
 }
 
 func TestAnOutpointCanOnlyBeReservedOnce(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("b2", 32)
 	if err := fixture.insertUTXO(txid, 0, 250_000); err != nil {
@@ -51,6 +53,7 @@ func TestAnOutpointCanOnlyBeReservedOnce(t *testing.T) {
 }
 
 func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	subject := "0x" + strings.Repeat("c3", 32)
 	other := "0x" + strings.Repeat("c4", 32)
@@ -88,6 +91,7 @@ func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
 }
 
 func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	held := "0x" + strings.Repeat("d1", 32)
 	free := "0x" + strings.Repeat("d2", 32)
@@ -132,6 +136,7 @@ func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
 }
 
 func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("d4", 32)
 	if err := fixture.insertUTXO(txid, 0, 77_000); err != nil {
@@ -157,6 +162,7 @@ func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
 }
 
 func TestASpentCoinCannotComeBack(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("e5", 32)
 	if err := fixture.insertUTXO(txid, 0, 5_000); err != nil {
@@ -185,6 +191,7 @@ func TestASpentCoinCannotComeBack(t *testing.T) {
 }
 
 func TestAReservationCannotOutliveItsCoins(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("a7", 32)
 	if err := fixture.insertUTXO(txid, 0, 30_000); err != nil {
@@ -232,6 +239,7 @@ func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 }
 
 func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("b8", 32)
 	if err := fixture.insertUTXO(txid, 0, 40_000); err != nil {
@@ -264,6 +272,7 @@ func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
 }
 
 func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	withdrawal := fixture.seedWithdrawal(t)
 
@@ -306,6 +315,7 @@ func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
 }
 
 func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	withdrawal := fixture.seedWithdrawal(t)
 
@@ -341,6 +351,7 @@ func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
 }
 
 func TestTheUTXOSetRequiresProvenance(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	err := fixture.db.Exec(`
 		INSERT INTO bitcoin_utxos (
@@ -360,6 +371,7 @@ func TestTheUTXOSetRequiresProvenance(t *testing.T) {
 
 // Bitcoin txids are stored 0x-prefixed lowercase; another spelling would be a second identity for one coin.
 func TestTheTxidStaysOnOneSpelling(t *testing.T) {
+	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	bare := strings.Repeat("ab", 32)
 	for name, txid := range map[string]string{

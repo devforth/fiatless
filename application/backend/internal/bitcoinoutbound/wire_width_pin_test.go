@@ -9,6 +9,7 @@ import (
 
 // Admission refuses a payout past ledger.MaxTransferAtomic: the signer carries exactly that many satoshis.
 func TestTheSignerCarriesExactlyTheWireWidthAdmissionAllows(t *testing.T) {
+	t.Parallel()
 	most := ledger.MaxTransferAtomic("bitcoin", "native")
 	if _, err := satoshisFromAtomic(most.String()); err != nil {
 		t.Fatalf("the admitted maximum %s is refused: %v", most, err)

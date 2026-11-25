@@ -74,7 +74,6 @@ func TestTheHashAloneMigrationRefusesAServerOlderThanPostgreSQL18(t *testing.T) 
 	}
 
 	// The same guard admits PostgreSQL 18, as the schema owner every test database is migrated by.
-	t.Cleanup(startPostgres(t))
 	if err := testutil.NewPostgresDB(t).Exec(guard).Error; err != nil {
 		t.Fatalf("the guard on PostgreSQL 18: %v", err)
 	}

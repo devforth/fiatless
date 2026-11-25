@@ -63,6 +63,7 @@ func assertPostgresRefusal(t *testing.T, err error, wantCode, wantFragment strin
 }
 
 func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.park(t)
 
@@ -86,6 +87,7 @@ func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
 }
 
 func TestAParkedSendSettlesWhenItLands(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	prepared := f.park(t)
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
@@ -100,6 +102,7 @@ func TestAParkedSendSettlesWhenItLands(t *testing.T) {
 }
 
 func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
+	t.Parallel()
 	t.Run("the chain is not ingested past the window", func(t *testing.T) {
 		f := newFixture(t)
 		f.park(t)
@@ -163,6 +166,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 }
 
 func TestTheDatabaseRefusesAnUnprovenUnpark(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.park(t)
 	err := f.db.Exec(`
@@ -178,6 +182,7 @@ func TestTheDatabaseRefusesAnUnprovenUnpark(t *testing.T) {
 }
 
 func TestASecondSequenceIsRefusedWhileTheFirstIsOnChain(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(

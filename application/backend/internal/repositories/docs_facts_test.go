@@ -48,6 +48,7 @@ type docsFacts struct {
 }
 
 func TestDocsFactsMatchTheCode(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	attempts, err := docsDeliveryMaxAttempts(db)
@@ -110,6 +111,7 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 }
 
 func TestDocsFactsRefuseWhatTheyCannotRead(t *testing.T) {
+	t.Parallel()
 	facts, err := json.Marshal(docsFacts{WebhookMaxAttempts: 12, WalletFinal: []string{"active"}})
 	if err != nil {
 		t.Fatal(err)

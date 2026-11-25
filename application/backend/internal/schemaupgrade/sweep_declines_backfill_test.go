@@ -28,7 +28,6 @@ func sweepDeclineBackfill(t *testing.T) string {
 // An upgrade keeps a person's earlier removal, or the network's default would undo it at the lane's first tick: only
 // a removal still the asset's newest policy change, and only while the asset has no policy, is recorded.
 func TestAnUpgradeRecordsTheRemovalsMadeBeforeAutoSweep(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedBalanceFixture(t, "tron", "2b6653dc", liveTreasury)
 	backfill := sweepDeclineBackfill(t)
 	event := func(action, actor, reason, age string) {

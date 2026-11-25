@@ -10,7 +10,6 @@ import (
 
 // A main wallet reports wallet_meta's status; a deposit wallet its own, even under a completed root.
 func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	treasury := "TBalanceViewTreasuryMainWalletAddr1"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", treasury)
 	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", treasury, "5")
@@ -86,7 +85,6 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 
 // The positive control proves the refusal is the trigger's, not a misspelled column's.
 func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	treasury := "TBalanceViewTreasuryForTheTrigger1"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", treasury)
 	var metaID uuid.UUID

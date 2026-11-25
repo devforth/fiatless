@@ -16,6 +16,7 @@ import (
 // Settlement takes a confirmed transaction first. One whose evidence it refuses is recorded and set aside,
 // so the next candidate is reached: here a younger payout's detected transaction is linked.
 func TestARefusedEVMSettlementDoesNotHoldBackTheNextCandidate(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, true, true,
 		"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 	db := fixture.broadcast.db

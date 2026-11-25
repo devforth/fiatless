@@ -9,6 +9,7 @@ import (
 )
 
 func TestCalculateNativePlanUsesStrictThresholdWithoutUnderflow(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		ceiling     string
@@ -62,6 +63,7 @@ var maxEVMUint256 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.N
 
 // A new column must join sameNativePlanEvidence or be excluded here, as the two DB-stamped times are.
 func TestSameNativePlanEvidenceCoversEveryColumn(t *testing.T) {
+	t.Parallel()
 	if fields := reflect.TypeOf(models.EVMSweepNativePlan{}).NumField(); fields != 30 {
 		t.Fatalf("EVMSweepNativePlan has %d fields; sameNativePlanEvidence covers 28 + 2 excluded", fields)
 	}

@@ -48,6 +48,7 @@ func adoptionLanes() []adoptionLane {
 }
 
 func TestALandedAmbiguousSendIsAdoptedAndSettles(t *testing.T) {
+	t.Parallel()
 	for _, lane := range adoptionLanes() {
 		t.Run(lane.name, func(t *testing.T) {
 			f := lane.open(t)
@@ -94,6 +95,7 @@ func TestALandedAmbiguousSendIsAdoptedAndSettles(t *testing.T) {
 }
 
 func TestAReorgedOrForeignHashIsNeverAdopted(t *testing.T) {
+	t.Parallel()
 	for _, lane := range adoptionLanes() {
 		t.Run(lane.name+"/reverted", func(t *testing.T) {
 			f := lane.open(t)

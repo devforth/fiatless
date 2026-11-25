@@ -12,6 +12,7 @@ import (
 // After a restore a transfer the restored database never signed may be a payout recovery-match-payout settles: the
 // treasury branch posts nothing while the recovery is open, so the ledger takes it once, either way.
 func TestTheTreasuryBranchPostsNothingWhileARecoveryIsOpen(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "100"},
@@ -48,6 +49,7 @@ func TestTheTreasuryBranchPostsNothingWhileARecoveryIsOpen(t *testing.T) {
 
 // A gate opened during a recovery would read a backlog the branch is holding back as history.
 func TestNoTreasuryGateOpensWhileARecoveryIsOpen(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "100"},

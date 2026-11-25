@@ -41,6 +41,7 @@ func evmSigningIdentityFixture() SourceSignerIdentity {
 }
 
 func TestASigningIdentityIsValidatedAgainstItsOwnFamily(t *testing.T) {
+	t.Parallel()
 	if !validSourceSignerIdentity(TronProfile, tronSigningIdentityFixture()) {
 		t.Fatal("a well-formed Tron signing identity was refused")
 	}

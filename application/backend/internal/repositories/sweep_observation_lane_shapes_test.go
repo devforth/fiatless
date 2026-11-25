@@ -26,6 +26,7 @@ func seedLaneRuntimeIdentity(
 
 // Replicas on old and new code must compute the same key, or a rolling deploy splits the mutex.
 func TestTheLaneLockKeyIsTheOneEveryReplicaComputes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	seedLaneRuntimeIdentity(t, db, fixture.BlockchainID, "eip155", "8453")
@@ -67,6 +68,7 @@ func TestTheLaneLockKeyIsTheOneEveryReplicaComputes(t *testing.T) {
 
 // An unvalidated address would still take a lock, just one no other caller computes.
 func TestTheLaneLockRefusesTheAddressesNoLaneMayHold(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	seedLaneRuntimeIdentity(t, db, fixture.BlockchainID, "eip155", "8453")
@@ -107,6 +109,7 @@ func TestTheLaneLockRefusesTheAddressesNoLaneMayHold(t *testing.T) {
 }
 
 func TestTheLaneLockRefusesAnUnknownFamilyAtRuntime(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	err := db.Exec(

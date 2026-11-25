@@ -50,6 +50,7 @@ func (f *tronSweepFixture) custodyReason(t *testing.T) string {
 
 // A sweep's reserved fee is held back from the treasury's payable, as the Tron payout gate holds it back.
 func TestThePayableHoldsBackASweepsReservedFee(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.sweepToReservation(t)
 	reserved := decimal.RequireFromString(f.text(t, `
@@ -88,6 +89,7 @@ func TestThePayableHoldsBackASweepsReservedFee(t *testing.T) {
 // A sweep leg that landed posts once its lane links it: until then a Count waits, and a leg that needs a person
 // names itself, because nothing would post the treasury's credit.
 func TestALandedSweepLegBlocksTheCountAndNamesItself(t *testing.T) {
+	t.Parallel()
 	t.Run("unlinked, then linked and unposted", func(t *testing.T) {
 		f := newTronSweepFixture(t)
 		f.landedLeg(t)

@@ -66,6 +66,7 @@ func (f adoptionFixture) rule(t *testing.T, withdrawalID uuid.UUID, outcome stri
 // A fee-on-transfer TRC-20: the treasury paid the 7.5 and the destination got 7.4. The payout is delivered at what the
 // treasury paid, and an incident at the treasury names the 0.1 the destination lacks.
 func TestATRC20ThatSkimsInTransitPaysThePayoutBesideAnIncident(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)
 	txID := f.landTokenPayoutCrediting(t, token, "7.4")
@@ -87,6 +88,7 @@ func TestATRC20ThatSkimsInTransitPaysThePayoutBesideAnIncident(t *testing.T) {
 // With no wallets row at the treasury the shortfall names nobody: refused, holds kept, until an operator rules it
 // delivered, which stands in for the incident.
 func TestAShortfallNoWalletOfOursCanNameSettlesOnlyAsRuled(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token := f.seedTRC20Payout(t)
 	f.park(t, f.withdrawalID)
@@ -126,6 +128,7 @@ func requireRefusal(t *testing.T, err error, message string) {
 // A ruling decides only what the chain left undecided, on a payout whose settlement was refused, and leaves no audit
 // event when it is refused. As the role the CLI runs as.
 func TestTheSettlementDoorRulesOnlyARefusedPayoutTheChainLeftUndecided(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)
 	f.landTokenPayoutCrediting(t, token, "7.5")

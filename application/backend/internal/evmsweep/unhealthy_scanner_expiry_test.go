@@ -37,6 +37,7 @@ var expiryProofLanes = []struct {
 
 // A halted, fenced, stale or failing scanner may rewind what it read past the horizon and find the bytes there.
 func TestAnUnhealthyXRPLOrSolanaScannerProvesNoExpiry(t *testing.T) {
+	t.Parallel()
 	for _, lane := range expiryProofLanes {
 		for _, state := range testutil.UnhealthyCheckpoints {
 			t.Run(lane.name+"/"+state.Name, func(t *testing.T) {
@@ -66,6 +67,7 @@ func TestAnUnhealthyXRPLOrSolanaScannerProvesNoExpiry(t *testing.T) {
 
 // The lanes' rule for a lagging scanner: a block short of the count proves the expiry, the count itself does not.
 func TestAnXRPLOrSolanaScannerInsideTheCountProvesExpiry(t *testing.T) {
+	t.Parallel()
 	const required = 3
 	for _, lane := range expiryProofLanes {
 		t.Run(lane.name, func(t *testing.T) {

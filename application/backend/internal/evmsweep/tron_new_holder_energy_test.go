@@ -36,6 +36,7 @@ func (n *newHolderEnergyNode) EstimateEnergyAtHead(
 // A payout can empty the treasury before a token leg lands, and USDT then charges the leg a new holder's energy: a
 // fee limit priced for a holder runs out of energy and burns.
 func TestATronTokenLegIsPricedForATreasuryThatHoldsNone(t *testing.T) {
+	t.Parallel()
 	transport := &TronSweepRPCError{cause: errors.New("unavailable")}
 	// Mainnet USDT at its highest factor, 34000: 64,285 energy into a holder, 130,285 into a new one.
 	usdtIntoNewHolder := tronoutbound.Energy{Used: 130_285, Penalty: 100_635}

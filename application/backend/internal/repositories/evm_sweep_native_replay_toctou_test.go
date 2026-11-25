@@ -34,6 +34,7 @@ func (node *nativeReplayAdmissionHookNode) CodeAtCanonicalHash(
 }
 
 func TestEVMSweepNativeReplayRejectsCheckpointMutationDuringAdmission(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),
@@ -67,6 +68,7 @@ func TestEVMSweepNativeReplayRejectsCheckpointMutationDuringAdmission(t *testing
 }
 
 func TestEVMSweepNativeReplayRejectsNewerGenerationDuringAdmission(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	firstObservation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),

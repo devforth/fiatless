@@ -18,6 +18,7 @@ import (
 // for the kept row: each writes an effect or orphans an event of its own. Whether the first commits or rolls back, the
 // kept movement is its history (migration 143): a recount that summed before its lock would keep the first's absence.
 func TestTwoWritersAtOnceKeepEachWalletMovement(t *testing.T) {
+	t.Parallel()
 	writes := []string{"writes an effect", "orphans an event"}
 	for _, first := range writes {
 		for _, second := range writes {

@@ -3,18 +3,10 @@ package server
 import (
 	"testing"
 	"time"
-
-	"fiatless/internal/testutil"
 )
 
 // history-resume leaves the dead generation dead; once a newer one exists the wallet is no operator work.
 func TestADeadHistoryJobANewerGenerationReplacedIsNotCounted(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	db, n := evmMoneyNetwork(t)
 	resumed := n.depositWallet(t)
 	n.historyJob(t, resumed, "dead", 3*time.Hour, 2*time.Hour)

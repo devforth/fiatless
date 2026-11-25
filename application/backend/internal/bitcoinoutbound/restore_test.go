@@ -101,6 +101,7 @@ const payoutPostings = `
 // settled a Bitcoin payout on its transfer; accepting with that transfer still in the mempool let the lane pay it again
 // over other coins. Now the restored database settles it as the lane did and waits for the mempool's reading.
 func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain(t *testing.T) {
+	t.Parallel()
 	for _, inFlight := range []bool{false, true} {
 		t.Run(map[bool]string{false: "confirmed before the accept", true: "in the mempool at the accept"}[inFlight],
 			func(t *testing.T) {
@@ -242,6 +243,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 // A payout queued between sends still holds money for versions of its own that may land: the match door leaves it to
 // its lane and settle-spent-payout, and changes nothing.
 func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -343,6 +345,7 @@ func TestTheLedgerRefusesARecoveredBitcoinFeeAnotherSendersCoinHelpedPay(t *test
 // The door names that shape before the ledger refuses it: a transfer that paid the payout and took from the treasury
 // exactly its amount and fee, while another address's coin went in and out to a third, is a payment by hand.
 func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
 	coin := "0x" + strings.Repeat("ab", 32)
@@ -394,6 +397,7 @@ func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing
 // accepted the treasury branch posts its credit where the treasury is counted; elsewhere the gap is that credit, settled,
 // for a Count.
 func TestRecoveryStatusNamesAConsolidationTheOldInstanceSentAfterThePoint(t *testing.T) {
+	t.Parallel()
 	for _, counted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "treasury not counted", true: "treasury counted"}[counted], func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -527,6 +531,7 @@ func (f *outboundFixture) treasuryCoins(t *testing.T, count int) {
 // treasury coin, available or reserved, page by page: a version of ours in the mempool does not hold it, another
 // transaction does until it leaves; a recorded reading is not read again.
 func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
 	f.treasuryCoins(t, 1_200)
@@ -584,6 +589,7 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 // statistics and on fresh ones, each page by its keyset in the treasury's coin index, whether the amounts differ or are
 // all one.
 func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testing.T) {
+	testutil.Budget(t)
 	const coins = 200_000
 	for _, oneAmount := range []bool{false, true} {
 		t.Run(map[bool]string{false: "amounts", true: "one amount"}[oneAmount], func(t *testing.T) {
@@ -655,6 +661,7 @@ func (n *cuttingNode) MempoolSpenders(_ context.Context, outpoints []Outpoint) (
 // and the recovery stayed open. Now a reading cut short resumes past the clean pages it read; a stranger's spend sends
 // it back to the first coin, since its change, once confirmed, may hold the next one's.
 func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
 	f.treasuryCoins(t, 1_200)

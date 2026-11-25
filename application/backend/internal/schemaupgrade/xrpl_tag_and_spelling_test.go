@@ -57,7 +57,6 @@ func swapOnce(t *testing.T, text, from, old, replacement string) string {
 // prove-reversible cannot see this: its up-one re-applies 152 and 153 before the dump. Their rollbacks must leave the
 // catalog as it stood before them: the head's own text with exactly what the two versions changed taken back.
 func TestTheXRPLTagAndSpellingRollbacksRestoreTheCatalog(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	up := migrationBySlug(t, xrplTagSlug, "up")
 	version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
 	if err != nil {
@@ -95,7 +94,6 @@ func TestTheXRPLTagAndSpellingRollbacksRestoreTheCatalog(t *testing.T) {
 
 // 153 respells no stored row: one in the old spelling is refused by name, and rippled's own passes.
 func TestTheXRPLSpellingRefusesAnOldSpelledRowByName(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	text := migrationText(t, migrationBySlug(t, xrplSpellingSlug, "up"))
 	start, end := strings.Index(text, "DO $spelling$"), strings.Index(text, "$spelling$;")
 	if start < 0 || end < start {

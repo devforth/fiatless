@@ -21,6 +21,7 @@ import (
 )
 
 func TestValidateDynamicNativeDecimals(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name              string
 		runtimeDecimals   int
@@ -71,6 +72,7 @@ func TestValidateDynamicNativeDecimals(t *testing.T) {
 
 // Named as such: a runtime refusing an empty network set reads like a configuration bug.
 func TestADisagreeingOnlyNetworkLeavesNothingToCompose(t *testing.T) {
+	t.Parallel()
 	chain := dynamicDecimalsFixture(t, 18, intPtr(6), 18)
 	_, err := chain.validateDynamicNativeDecimals(context.Background(), []evmruntime.Network{{
 		BlockchainID: chain.dynamicRuntime[dynamicDecimalsChainID].blockchainID, ChainID: dynamicDecimalsChainID,

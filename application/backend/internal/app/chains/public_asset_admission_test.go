@@ -260,6 +260,7 @@ type admissionRuntimes struct {
 
 // One database, stores built over the whole enabled slice: per-family collection hides whole-set bugs.
 func TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
@@ -320,6 +321,7 @@ func TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability(t *testing.
 }
 
 func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
@@ -378,6 +380,7 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 }
 
 func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
+	t.Parallel()
 	chain := &bitcoinChain{
 		cfg: bitcoinConfig{Mode: config.ModeTestnet}, bundle: &bitcoinruntime.Bundle{},
 		withdrawalWorker: &bitcoinoutbound.Worker{}, sweepWorker: &bitcoinoutbound.Worker{},
@@ -403,6 +406,7 @@ func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
 
 // Scope: injected bundle and worker, so this checks only the mapping; the matrix covers real composition.
 func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
+	t.Parallel()
 	chain := &solanaChain{
 		cfg: solanaConfig{Mode: config.ModeTestnet}, bundle: &solanaruntime.Bundle{},
 		withdrawalWorker: &solanaoutbound.Worker{}, assetRevision: admissionRevision,

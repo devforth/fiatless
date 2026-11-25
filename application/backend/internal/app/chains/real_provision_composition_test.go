@@ -113,6 +113,7 @@ func loadSolanaChain(
 }
 
 func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), nil)
@@ -141,6 +142,7 @@ func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
 }
 
 func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +182,7 @@ func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 
 // Pins zero values nobody should flip by accident; update it consciously when either path lands.
 func TestSolanaPublishesNoCapabilityItHasNoPathFor(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), nil)

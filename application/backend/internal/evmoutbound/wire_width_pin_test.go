@@ -9,6 +9,7 @@ import (
 
 // Admission refuses a payout past ledger.MaxTransferAtomic: the builder carries exactly that much, native and ERC-20.
 func TestTheBuilderCarriesExactlyTheWireWidthAdmissionAllows(t *testing.T) {
+	t.Parallel()
 	for _, chain := range []string{"ethereum", "bsc", "evm-8453"} {
 		for _, standard := range []string{"native", "evm_erc20"} {
 			most := ledger.MaxTransferAtomic(chain, standard)

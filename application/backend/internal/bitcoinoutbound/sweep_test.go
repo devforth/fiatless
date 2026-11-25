@@ -112,6 +112,7 @@ func (f *outboundFixture) sweepSettings() SweepSettings {
 }
 
 func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	_, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	_, secondAddress := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -178,6 +179,7 @@ func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
 }
 
 func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	_, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	_, secondAddress := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -319,6 +321,7 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 }
 
 func TestASweepWaitsWhenTheCoinsAreNotWorthMoving(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 20_000)
 
@@ -372,6 +375,7 @@ func TestASweepWithNoDepositCoinsIsQuiet(t *testing.T) {
 }
 
 func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	settings := fixture.sweepSettings()
@@ -391,6 +395,7 @@ func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
 }
 
 func TestARefusedSweepKeepsItsCoins(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
@@ -479,6 +484,7 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 }
 
 func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	settings := fixture.sweepSettings()
@@ -504,6 +510,7 @@ func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 }
 
 func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fund(t, "0x"+strings.Repeat("c3", 32), 0, 900_000)
 
@@ -524,6 +531,7 @@ func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
 
 // As on every other family: a deposit wallet is consolidated only once its history completed.
 func TestOnlyWalletsWhoseHistoryCompletedAreConsolidated(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	ctx, settings := context.Background(), fixture.sweepSettings()
 	_, pending := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 600_000)
@@ -579,6 +587,7 @@ func (f *outboundFixture) sweepCycles(t *testing.T, worker *Worker, cycles int) 
 
 // One transaction holds 200 inputs; the rest wait for the next run instead of stopping every run.
 func TestMoreDepositCoinsThanOneTransactionHoldsStillConsolidate(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 50_000)
 	fixture.moreDepositCoins(t, address, 200, 50_000)
@@ -599,6 +608,7 @@ func TestMoreDepositCoinsThanOneTransactionHoldsStillConsolidate(t *testing.T) {
 
 // A stranger's dust sorts last; left in, 199 dust inputs cost more than the real coin brings.
 func TestDustCannotCrowdOutARealDeposit(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 100_000)
 	fixture.moreDepositCoins(t, address, 201, 300)
@@ -617,6 +627,7 @@ func TestDustCannotCrowdOutARealDeposit(t *testing.T) {
 
 // Dust alone is a wait like any sweep not worth making, not a failed delivery.
 func TestDustAloneWaitsWithoutSpendingAttempts(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 300)
 	fixture.moreDepositCoins(t, address, 3, 300)
@@ -637,6 +648,7 @@ func TestDustAloneWaitsWithoutSpendingAttempts(t *testing.T) {
 }
 
 func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 20_000)
 

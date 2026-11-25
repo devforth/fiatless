@@ -30,6 +30,7 @@ type crossFamilyAllocationResult struct {
 }
 
 func TestEVMSweepSignedPreparationRejectsCrossFamilyNonceLane(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	state := createCrossFamilyNonceState(t, fixture, "0")
 
@@ -85,6 +86,7 @@ func TestEVMSweepSignedPreparationRejectsCrossFamilyNonceLane(t *testing.T) {
 }
 
 func TestEVMSweepSignedPreparationBlocksWithdrawalAfterSweepNonceAllocation(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	state := createCrossFamilyNonceState(t, fixture, "5")
 	sweepAllocationID := uuid.New()
@@ -133,6 +135,7 @@ func TestEVMSweepSignedPreparationBlocksWithdrawalAfterSweepNonceAllocation(t *t
 }
 
 func TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles(t *testing.T) {
+	t.Parallel()
 	fixture := newPreparedNativeFixture(t)
 	state := createCrossFamilyNonceState(t, fixture, "11")
 

@@ -104,6 +104,7 @@ func requireOrphaned(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, hash str
 }
 
 func TestARestartedEVMRuntimeFollowsAForkOfItsAnchoredTip(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		name := "a running scanner"
 		if restart {
@@ -130,6 +131,7 @@ func TestARestartedEVMRuntimeFollowsAForkOfItsAnchoredTip(t *testing.T) {
 
 // The reorg of a settled payout's block is projected by the restarted runtime, as by a running one.
 func TestARestartedTronRuntimeProjectsTheReorgOfItsAnchoredPayout(t *testing.T) {
+	t.Parallel()
 	orphan := confirmationworker.SeedSettledTronLane(t, false)
 	db := orphan.DB()
 	inclusion := readInclusion(t, db, orphan.TransactionID())
@@ -160,6 +162,7 @@ func TestARestartedTronRuntimeProjectsTheReorgOfItsAnchoredPayout(t *testing.T) 
 }
 
 func TestARestartedBitcoinRuntimeRewindsAForkOfItsAnchoredTip(t *testing.T) {
+	t.Parallel()
 	lane := seedSettledBitcoinLane(t)
 	db := lane.db
 	network := bitcoinruntime.Network{
@@ -199,6 +202,7 @@ func TestARestartedBitcoinRuntimeRewindsAForkOfItsAnchoredTip(t *testing.T) {
 
 // Halted at boot, a network provisions as a running process keeps it, and clear-halt alone resumes it.
 func TestAHaltedEVMNetworkComesBackThroughClearHaltWithoutASecondRestart(t *testing.T) {
+	t.Parallel()
 	db, node, blockchainID, bundle := scanEVMLaneToTheTip(t)
 	node.mutex.Lock()
 	headers, blocks, head := maps.Clone(node.headers), maps.Clone(node.blocks), node.head

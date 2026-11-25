@@ -705,6 +705,7 @@ func (fixture sweepWorkerFixture) enableReconciliation(
 }
 
 func TestSweepWorkerProcessNextBroadcastsExactPreparedBytes(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.node.mutateSend = true
 
@@ -740,6 +741,7 @@ func TestSweepWorkerProcessNextBroadcastsExactPreparedBytes(t *testing.T) {
 }
 
 func TestSweepWorkerPreCallbackAuthorizationRejectionNeverSends(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.store.broadcastPreCallbackErr = ErrInitialBroadcastRejected
 
@@ -753,6 +755,7 @@ func TestSweepWorkerPreCallbackAuthorizationRejectionNeverSends(t *testing.T) {
 }
 
 func TestSweepWorkerCallbackErrorIsAmbiguousAndRedacted(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	const secret = "https://user:mnemonic-secret@rpc.invalid"
 	fixture.node.sendErr = errors.New(secret)
@@ -778,6 +781,7 @@ func TestSweepWorkerCallbackErrorIsAmbiguousAndRedacted(t *testing.T) {
 }
 
 func TestSweepWorkerStaleObservationAuthorityNeverSignsOrSends(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.store.currentCheckpointVersion++
 
@@ -811,6 +815,7 @@ func TestSweepWorkerATokenLegWaitingOutTheFeeFailsNoCycle(t *testing.T) {
 }
 
 func TestSweepWorkerInitialNodeDriftAndErrorsNeverPrepareOrSend(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*fakeSweepWorkerNode)
@@ -889,6 +894,7 @@ func TestSweepWorkerInitialNodeDriftAndErrorsNeverPrepareOrSend(t *testing.T) {
 }
 
 func TestSweepWorkerInitialProviderHashMismatchIsAmbiguous(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.node.sendHash = common.HexToHash(
 		"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
@@ -908,6 +914,7 @@ func TestSweepWorkerInitialProviderHashMismatchIsAmbiguous(t *testing.T) {
 }
 
 func TestSweepWorkerClaimedUnwiredNetworkNeverTouchesNode(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	foreign := fixture.lease
 	foreign.BlockchainID = uuid.New()
@@ -925,6 +932,7 @@ func TestSweepWorkerClaimedUnwiredNetworkNeverTouchesNode(t *testing.T) {
 }
 
 func TestSweepWorkerReconciliationResolvesExactObservedWithoutSend(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.enableReconciliation(fixture.prepared.Nonce)
 	fixture.node.lookupErr = nil
@@ -955,6 +963,7 @@ func TestSweepWorkerReconciliationResolvesExactObservedWithoutSend(t *testing.T)
 }
 
 func TestSweepWorkerReconciliationRebroadcastsOnlyOnExactNonce(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.enableReconciliation(
 		fixture.prepared.Nonce,
@@ -1074,6 +1083,7 @@ func TestSweepWorkerReconciliationFinalNonceDriftAndErrorNeverSend(
 }
 
 func TestSweepWorkerReconciliationRetriesLookupErrorsWithoutNonceOrSend(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.enableReconciliation(fixture.prepared.Nonce)
 	fixture.node.lookupErr = errors.New("https://user:password@rpc.invalid")
@@ -1090,6 +1100,7 @@ func TestSweepWorkerReconciliationRetriesLookupErrorsWithoutNonceOrSend(t *testi
 }
 
 func TestSweepWorkerReconciliationReadFailuresRetryWithoutSend(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		mutate   func(*fakeSweepWorkerNode)
@@ -1171,6 +1182,7 @@ func TestSweepWorkerReconciliationReadFailuresRetryWithoutSend(t *testing.T) {
 }
 
 func TestSweepWorkerReconciliationObservedMismatchNeverSends(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.enableReconciliation(fixture.prepared.Nonce)
 	destination := common.HexToAddress(
@@ -1200,6 +1212,7 @@ func TestSweepWorkerReconciliationObservedMismatchNeverSends(t *testing.T) {
 }
 
 func TestSweepWorkerReconciliationRawSendFailuresAreAmbiguous(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*fakeSweepWorkerNode)
@@ -1277,6 +1290,7 @@ func TestSweepWorkerCancellationAfterPrepareUsesBoundedUncancelledBroadcast(
 }
 
 func TestSweepWorkerRecoverExpiredPerformsNoNodeCall(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 
 	if err := fixture.worker.RecoverExpired(t.Context()); err != nil {
@@ -1301,6 +1315,7 @@ func TestSweepWorkerRecoverExpiredPerformsNoNodeCall(t *testing.T) {
 }
 
 func TestSweepWorkerObservationTimeoutNeverPreparesOrSends(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.node.waitForContext = true
 	fixture.worker.observationTimeout = 10 * time.Millisecond
@@ -1319,6 +1334,7 @@ func TestSweepWorkerObservationTimeoutNeverPreparesOrSends(t *testing.T) {
 }
 
 func TestSweepWorkerRedactsNodeAndErrorSecrets(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	const secret = "https://operator:mnemonic-secret@rpc.invalid"
 	nodeError := &SweepWorkerNodeError{cause: errors.New(secret)}
@@ -1357,6 +1373,7 @@ func TestSweepWorkerRedactsNodeAndErrorSecrets(t *testing.T) {
 }
 
 func TestNewSweepWorkerRejectsUnsafeCallbackBudgetAndTypedNilNode(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	config := SweepWorkerConfig{
 		Owner:              fixture.lease.Owner,
@@ -1406,6 +1423,7 @@ func TestNewSweepWorkerRejectsUnsafeCallbackBudgetAndTypedNilNode(t *testing.T) 
 }
 
 func TestSweepWorkerSettleNextScopesToWiredNetworks(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.store.claimErr = ErrNoPreparation
 
@@ -1432,6 +1450,7 @@ func TestSweepWorkerSettleNextScopesToWiredNetworks(t *testing.T) {
 }
 
 func TestSweepWorkerSettleNextTreatsNoWorkAsIdle(t *testing.T) {
+	t.Parallel()
 	fixture := newSweepWorkerFixture(t)
 	fixture.store.claimErr = ErrNoPreparation
 	fixture.store.settleErr = ErrNoSweepSettlement
@@ -1444,6 +1463,7 @@ func TestSweepWorkerSettleNextTreatsNoWorkAsIdle(t *testing.T) {
 // The EVM worker marks a run that broadcast or settled a leg, so its lane runs again at once; a run that only linked a
 // leg, or found none, marks nothing.
 func TestSweepWorkerMarksTheRunsThatMovedALeg(t *testing.T) {
+	t.Parallel()
 	broadcast := newSweepWorkerFixture(t)
 	if moved, err := movedBy(broadcast.worker.ProcessNext); err != nil || !moved {
 		t.Fatalf("a run that broadcast the leg marked itself moved %t (%v)", moved, err)

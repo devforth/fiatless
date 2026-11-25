@@ -21,6 +21,7 @@ import (
 )
 
 func TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder(t *testing.T) {
+	t.Parallel()
 	for _, historyFirst := range []bool{true, false} {
 		name := "node_first"
 		if historyFirst {
@@ -204,6 +205,7 @@ func evmConvergenceUint256Word(value string) string {
 
 // A repeated page is normal (lease expiry, Etherscan row windows); it must be recognised, not re-written.
 func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "evm-duplicate-page")
 	tokenID, contract := seedCanonicalEVMToken(t, network)
@@ -289,6 +291,7 @@ func canonicalEVMLedgerSnapshot(
 
 // Production has no order: both writers can read "absent" before either writes.
 func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "evm-concurrent-arrival")
 	tokenID, contract := seedCanonicalEVMToken(t, network)

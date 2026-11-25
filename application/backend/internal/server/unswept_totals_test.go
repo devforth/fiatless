@@ -44,11 +44,6 @@ func unsweptDisagreements(t *testing.T, db *gorm.DB) []map[string]any {
 // kind before and after a credit confirmed, a leg the chain failed and its resolution, policies set and removed, and
 // credits deleted. After each, the credits the gauge reads are the ones the week's history owes, and its age is theirs.
 func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
 	db, n := evmMoneyNetwork(t)
 	rng := rand.New(rand.NewPCG(28, 142))
 	token := n.admitToken(t)

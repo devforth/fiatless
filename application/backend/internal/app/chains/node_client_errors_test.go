@@ -26,6 +26,7 @@ import (
 // key: its errors never show the key (round 29 SEC-R29-SECRETS-01, Codex B-07: they reached the api log,
 // task_health.last_error and the console's Observer role), and it follows no redirect (Codex B-06).
 func TestNoNodeClientShowsItsURLKeyOrFollowsARedirect(t *testing.T) {
+	t.Parallel()
 	const key = "provider-key-5e1f"
 	ctx := context.Background()
 	calls := map[string]func(base string) error{

@@ -142,6 +142,7 @@ func loadAdoptedPayout(t *testing.T, fixture reconciliationFixture) adoptedPayou
 }
 
 func TestAnEscalatedEVMWithdrawalCaseAdoptsItsLandedTransaction(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	escalateByRefusedResends(t, fixture)
 	before := loadAdoptedPayout(t, fixture)
@@ -203,6 +204,7 @@ func closeCaseByHand(t *testing.T, fixture reconciliationFixture, outcome string
 
 // resolve-case closes the case, not the payout: its exact bytes landing later still settle it.
 func TestAPayoutWhoseCaseWasClosedByHandSettlesWhenItsBytesLand(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{ops.CaseResolved, ops.CaseCancelled} {
 		t.Run(outcome, func(t *testing.T) {
 			fixture := seedReconciliationFixture(t)
@@ -237,6 +239,7 @@ func TestAPayoutWhoseCaseWasClosedByHandSettlesWhenItsBytesLand(t *testing.T) {
 
 // Closed by hand before anything landed: nothing else sends the payout, so the lane does while its nonce is ours.
 func TestAPayoutWhoseCaseWasClosedByHandIsSentAgainUntilItLands(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	escalateByRefusedResends(t, fixture)
 	closeCaseByHand(t, fixture, ops.CaseResolved)
@@ -260,6 +263,7 @@ func TestAPayoutWhoseCaseWasClosedByHandIsSentAgainUntilItLands(t *testing.T) {
 
 // The node may have pruned the transaction; the scanner has not.
 func TestALandedEVMWithdrawalIsAdoptedWithoutAskingTheNode(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "detected")
 	node := &fakeOutboundNode{nonce: 8, gasPrice: big.NewInt(1_000_000_000)}
@@ -279,6 +283,7 @@ func TestALandedEVMWithdrawalIsAdoptedWithoutAskingTheNode(t *testing.T) {
 }
 
 func TestAnEVMWithdrawalIsNeverAdoptedOnAnythingButItsExactLanding(t *testing.T) {
+	t.Parallel()
 	for name, land := range map[string]func(*testing.T, reconciliationFixture){
 		"reverted": func(t *testing.T, fixture reconciliationFixture) {
 			landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "reverted")
@@ -312,6 +317,7 @@ func TestAnEVMWithdrawalIsNeverAdoptedOnAnythingButItsExactLanding(t *testing.T)
 
 // Evidence that cannot say what landed stays with the operator, and the lane stays healthy.
 func TestAnEscalatedWithdrawalWithInvalidEvidenceIsLeftToTheOperator(t *testing.T) {
+	t.Parallel()
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	setRecoveryTrigger(t, fixture.db, "signed_transaction_intents_immutable", false)
 	t.Cleanup(func() {
@@ -346,6 +352,7 @@ func TestAnEscalatedWithdrawalWithInvalidEvidenceIsLeftToTheOperator(t *testing.
 
 // The schema pins the escalated exit: an audited resolution, the attention evidence untouched.
 func TestAnEscalatedWithdrawalCaseResolvesOnlyWithAnAuditEvent(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	escalateByRefusedResends(t, fixture)
 	err := fixture.db.Exec(`

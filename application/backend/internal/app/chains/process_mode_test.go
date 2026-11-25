@@ -38,6 +38,7 @@ func TestRootModeOverridesEnvironmentAcrossEveryChain(t *testing.T) {
 }
 
 func TestDisabledChainsDefensivelyApplyInjectedModeDuringInit(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		chain Chain
@@ -63,6 +64,7 @@ func TestDisabledChainsDefensivelyApplyInjectedModeDuringInit(t *testing.T) {
 }
 
 func TestApplyProcessModeRejectsUnknownModeWithoutMutation(t *testing.T) {
+	t.Parallel()
 	chain := &tronChain{cfg: tronConfig{Mode: config.ModeMainnet}}
 	if err := chain.ApplyProcessMode(config.Mode("staging")); err == nil {
 		t.Fatal("unknown root mode was accepted")

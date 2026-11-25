@@ -54,6 +54,7 @@ func advanceConfirmationCheckpoint(t *testing.T, db *gorm.DB, id uuid.UUID, next
 }
 
 func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "confirmation-count")
 	controlled := "0x" + strings.Repeat("aa", 20)

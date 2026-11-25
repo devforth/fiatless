@@ -15,13 +15,18 @@ import (
 // Behind 100,000 deliveries that ended long ago, on absent, stale and fresh statistics: the per-status count reads
 // the live deliveries alone, and the failed ones come from their running total.
 func TestTheDeliveryCountReadsOnlyWhatIsLive(t *testing.T) {
-	const ended = 100_000
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-	for _, statistics := range []string{"absent", "stale", "fresh"} {
+	testutil.Budget(t)
+	requireDeliveryCountOfLive(t, 100_000, "absent", "stale", "fresh")
+}
+
+// The per-commit copy: each live status's value behind 20 ended deliveries.
+func TestTheDeliveryCountNamesEachLiveStatus(t *testing.T) {
+	requireDeliveryCountOfLive(t, 20, "absent")
+}
+
+func requireDeliveryCountOfLive(t *testing.T, ended int, statistics ...string) {
+	t.Helper()
+	for _, statistics := range statistics {
 		t.Run(statistics, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			for _, table := range []string{"outbox_events", "webhook_deliveries"} {

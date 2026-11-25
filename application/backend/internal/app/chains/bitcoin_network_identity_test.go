@@ -12,6 +12,7 @@ import (
 
 // The runtime tests the check itself; this proves the composition root reaches it.
 func TestBitcoinProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 

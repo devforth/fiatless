@@ -20,7 +20,6 @@ import (
 
 // Each asset of this mode's networks, its state and capabilities; sweeping only while the network's auto sweep is on.
 func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedBalanceFixture(t, "tron", "2b6653dc", "TConsoleCatalogTreasury0000000001")
 	token := f.tokenCoin(t, "USDC")
 	mustExec(t, f.db, `
@@ -98,7 +97,6 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 // The console lists exactly the pairs the backend's rate store decides on, with its enabled flags, and only the
 // observation the store would count: never one for an old instrument or one two coins share.
 func TestTheConsoleReadsEachPriceSourceAsTheRateStoreDoes(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	suffix := uuid.NewString()[:8]
 	coin := func(code, sources string) uuid.UUID {

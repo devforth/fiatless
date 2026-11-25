@@ -80,6 +80,7 @@ func (f *fixture) reorgCase(t *testing.T) string {
 
 // The absence proof that requeues or fails a reorged-out payout ends its reorg case in the same transaction.
 func TestAnXRPLPayoutReorgedOutEndsItsReorgCaseWithItsAbsenceProof(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		spent      bool

@@ -151,6 +151,7 @@ func (f *outboundFixture) reservedCoins(t *testing.T) []consolidationCoin {
 }
 
 func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)

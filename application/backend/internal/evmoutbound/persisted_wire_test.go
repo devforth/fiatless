@@ -12,6 +12,7 @@ import (
 )
 
 func TestVerifyPersistedSignedTransaction(t *testing.T) {
+	t.Parallel()
 	signer := testWallet(t, strings.Repeat("3", 64))
 	request := validLegacyRequest()
 	signed, err := BuildSignedTransaction(signer, request)
@@ -43,6 +44,7 @@ func TestVerifyPersistedSignedTransaction(t *testing.T) {
 }
 
 func TestVerifyPersistedSignedTransactionAssetsAndFeeModes(t *testing.T) {
+	t.Parallel()
 	signer := testWallet(t, strings.Repeat("3", 64))
 	expectedSource := strings.ToLower(signer.GetAddress().Hex())
 
@@ -95,6 +97,7 @@ func TestVerifyPersistedSignedTransactionAssetsAndFeeModes(t *testing.T) {
 }
 
 func TestVerifyPersistedSignedTransactionRejectsTampering(t *testing.T) {
+	t.Parallel()
 	signer := testWallet(t, strings.Repeat("3", 64))
 	request := validLegacyRequest()
 	signed, err := BuildSignedTransaction(signer, request)
@@ -167,6 +170,7 @@ func TestVerifyPersistedSignedTransactionRejectsTampering(t *testing.T) {
 }
 
 func TestVerifyPersistedSignedTransactionRejectsWireBounds(t *testing.T) {
+	t.Parallel()
 	signer := testWallet(t, strings.Repeat("3", 64))
 	source := strings.ToLower(signer.GetAddress().Hex())
 	request := validLegacyRequest()
@@ -196,6 +200,7 @@ func TestVerifyPersistedSignedTransactionRejectsWireBounds(t *testing.T) {
 }
 
 func TestPersistedSignedTransactionFormattingIsRedacted(t *testing.T) {
+	t.Parallel()
 	const marker = "prebroadcast-wire-must-not-escape"
 	wire := []byte(marker)
 	digest := sha256.Sum256(wire)

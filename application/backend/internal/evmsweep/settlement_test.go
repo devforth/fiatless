@@ -10,6 +10,7 @@ import (
 
 // EqualFold suits EVM only: base58check spellings that differ in case are different addresses.
 func TestSweepSettlementSenderMatchesIsFamilyAware(t *testing.T) {
+	t.Parallel()
 	const (
 		tronSource  = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 		tronFolded  = "tr7nhqjekqxgtci8q8zy4pl8otszgjlj6t"
@@ -109,6 +110,7 @@ func TestSweepSettlementSenderMatchesIsFamilyAware(t *testing.T) {
 
 // Two base58check treasuries differing only in case are different; folding would sweep to a stale one.
 func TestObservationSessionTreasuryComparesExactly(t *testing.T) {
+	t.Parallel()
 	base := planningSessionRow{
 		SessionID:    uuid.New(),
 		BlockchainID: uuid.New(),

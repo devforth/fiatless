@@ -38,6 +38,7 @@ func (f admissionFixture) secondNetwork(t *testing.T, reference string) admissio
 // the allocation lane does during an address burst. Five admissions per network run beside them: every one lands,
 // and no activation loses a deadlock to one.
 func TestAdmissionsLandBesideBackToBackWalletActivations(t *testing.T) {
+	t.Parallel()
 	one := newAdmissionFixture(t)
 	two := one.secondNetwork(t, "98766")
 	checkpoints := map[uuid.UUID]uuid.UUID{
@@ -129,6 +130,7 @@ func TestAdmissionsLandBesideBackToBackWalletActivations(t *testing.T) {
 // A payout's send gate key-shares the checkpoint and then share-locks the asset states, the reverse of an admission.
 // The payout waits on the admission first, so a deadlock would cost the payout; the admission must give way instead.
 func TestAPayoutHoldingTheCheckpointNeverLosesADeadlockToAnAdmission(t *testing.T) {
+	t.Parallel()
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
 	observer := runtimeRoleDB(t, f.db)

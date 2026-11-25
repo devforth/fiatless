@@ -15,6 +15,7 @@ var knownRedundantIndexes = map[string]string{
 
 // Redundant: a non-unique index whose keys prefix a UNIQUE index with the same predicate.
 func TestNoRedundantIndexes(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	var rows []struct {
 		TableName string `gorm:"column:table_name"`

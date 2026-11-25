@@ -38,6 +38,7 @@ func consoleSessionSQL(t *testing.T) map[string]string {
 }
 
 func TestTheConsoleSessionStoreRunsAsTheConsoleRoleAndKeepsEndedSessionsOut(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	sql := consoleSessionSQL(t)
 	ctx := context.Background()

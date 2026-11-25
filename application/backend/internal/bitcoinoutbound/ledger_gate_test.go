@@ -76,6 +76,7 @@ func (f *outboundFixture) cycles(t *testing.T, worker *Worker, count int) {
 
 // A precondition, not a delivery: the first attempt fails by name, nothing signed, whatever the coins.
 func TestABitcoinPayoutTheLedgerCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
+	t.Parallel()
 	for name, coinSat := range map[string]int64{"funded treasury": 900_000, "empty treasury": 0} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -100,6 +101,7 @@ func TestABitcoinPayoutTheLedgerCannotCoverFailsOnItsFirstAttempt(t *testing.T) 
 
 // The fee is paid from the same coins: a treasury holding the amount alone cannot fund the payout.
 func TestABitcoinPayoutTheTreasuryCannotFundWithItsFeeWaitsUnclaimed(t *testing.T) {
+	t.Parallel()
 	// One taproot input to a taproot destination at 10 sat/vB: 10 * (12 + 58 + 43) = 1130 sat.
 	for name, testCase := range map[string]struct {
 		coinSat int64
@@ -125,6 +127,7 @@ func TestABitcoinPayoutTheTreasuryCannotFundWithItsFeeWaitsUnclaimed(t *testing.
 
 // Neither a fee read the node cannot answer nor a held-back payout is a delivery.
 func TestAFeeEstimateOutageSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	fees := &stubFees{err: errors.New("estimatesmartfee: Insufficient data")}
@@ -148,6 +151,7 @@ func TestAFeeEstimateOutageSpendsNoAttempt(t *testing.T) {
 
 // A requeued send can still confirm and Bitcoin never proves it will not: the holds stay, nothing fails.
 func TestARequeuedBitcoinPayoutKeepsItsHoldsWhenTheLedgerFallsShort(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
@@ -216,6 +220,7 @@ func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
 
 // A reorg fence freezes an account and lifts: the payout waits unclaimed through it and pays once it thaws.
 func TestABitcoinPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.setFrozen(t, true)
@@ -235,6 +240,7 @@ func TestABitcoinPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *t
 
 // A freeze after the claim is back-pressure: the claim goes back refunded, and the next one waits for the thaw.
 func TestABitcoinPayoutFrozenAfterItsClaimIsDeferredAndWaits(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	stop := freezeOnClaim(t, f.db)
@@ -265,6 +271,7 @@ func TestABitcoinPayoutFrozenAfterItsClaimIsDeferredAndWaits(t *testing.T) {
 
 // A scanner fallen behind between the claim's gate and the reservation guard is back-pressure: refunded, paid later.
 func TestABitcoinPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	stop := testutil.FallBehindAtReservation(t, f.db)
@@ -292,6 +299,7 @@ func TestABitcoinPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t 
 
 // The overview's payable prices coins as this gate does, at the configured ceiling rate.
 func TestThePayoutCeilingPricesCoinsAsTheGateDoes(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	ceilings := (&Worker{
 		config:      WorkerConfig{NetworkIDs: []uuid.UUID{networkID}},

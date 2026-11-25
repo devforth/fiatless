@@ -17,6 +17,7 @@ import (
 
 // The treasury read for its reserve is its custody too: its whole balance at the validated ledger.
 func TestAReserveReadingRecordsTheTreasurysCustody(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &reserveNode{balance: 311_999_890}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -81,6 +82,7 @@ func (f *fixture) custodyOf(t *testing.T, assetID uuid.UUID) string {
 
 // An issued currency's custody is the treasury's own line at the validated ledger, whichever lane reads the treasury.
 func TestTheTreasurysIssuedLineIsItsCustody(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct {
 		line TrustLine
 		want string
@@ -120,6 +122,7 @@ func TestTheTreasurysIssuedLineIsItsCustody(t *testing.T) {
 
 // A due payout's gate reads the line custody just read, not the node a second time.
 func TestAPayoutCycleReadsTheTreasurysLineOnce(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	node := &issuedNode{
 		// The reserve cannot fund the fee, so the payout waits and the cycle reads no other line.
@@ -140,6 +143,7 @@ func TestAPayoutCycleReadsTheTreasurysLineOnce(t *testing.T) {
 
 // The issuer creates its own currency: it holds none on a line, and nothing reads one.
 func TestAnIssuingTreasuryReadsNoCustodyOfItsOwnCurrency(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixtureOf(t, treasuryAddress, false)
 	node := &issuedNode{
 		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1},
@@ -181,6 +185,7 @@ func (n *destinationLineNode) TrustLine(ctx context.Context, address, currency, 
 
 // An unreadable destination line spends nothing; a destination with no account is an answer and spends it. As runtime.
 func TestAnUnreadableDestinationLineSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, want string
 		err        error
@@ -239,6 +244,7 @@ func TestAnUnreadableDestinationLineSpendsNoAttempt(t *testing.T) {
 
 // One currency's line that cannot be read holds back no other currency's custody, and no payout.
 func TestAnUnreadableLineStopsNoOtherCustodyAndNoPayout(t *testing.T) {
+	t.Parallel()
 	for _, lane := range []string{"observer", "payout lane"} {
 		t.Run(lane, func(t *testing.T) {
 			f := newIssuedFixture(t, false)

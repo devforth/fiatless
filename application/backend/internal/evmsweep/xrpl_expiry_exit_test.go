@@ -13,6 +13,7 @@ import (
 
 // Once the scanner passes LastLedgerSequence without the hash, the exit releases the hold.
 func TestAnXRPLRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
 	networks := []uuid.UUID{fixture.blockchainID}

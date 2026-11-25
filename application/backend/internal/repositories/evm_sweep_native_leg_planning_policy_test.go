@@ -16,6 +16,7 @@ import (
 )
 
 func TestEVMSweepNativeLegPlanningRejectsFeePolicyDriftWithoutRPC(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),
@@ -93,6 +94,7 @@ func TestEVMSweepNativeLegPlanningRejectsFeePolicyDriftWithoutRPC(t *testing.T) 
 }
 
 func TestEVMSweepNativeLegPlanningRejectsDifferentExactHashPosition(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),

@@ -15,6 +15,7 @@ import (
 )
 
 func TestEVMSweepNativeLegPlanningPersistsEIP1559FeeEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	nodeCeiling := big.NewInt(800_000_000_000_000_000)
 	observation := observeNativePlanningBalance(t, fixture, nodeCeiling)
@@ -96,6 +97,7 @@ func TestEVMSweepNativeLegPlanningPersistsEIP1559FeeEvidence(t *testing.T) {
 }
 
 func TestEVMSweepNativeLegPlanningRejectsInvalidNodeIdentityAndHeaderWithoutMutation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		node            func() *fakeNativePlanningNode
@@ -163,6 +165,7 @@ func TestEVMSweepNativeLegPlanningRejectsInvalidNodeIdentityAndHeaderWithoutMuta
 }
 
 func TestEVMSweepNativeLegPlanningRejectsWrongObservationIDWithoutFallback(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),

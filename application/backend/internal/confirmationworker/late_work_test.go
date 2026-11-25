@@ -20,6 +20,7 @@ import (
 // the late claims read only the queue, so a change that queued nothing would leave its money unposted for good. Each
 // case reads the transaction once with nothing late (and drops it), then makes the one change.
 func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) {
+	t.Parallel()
 	for _, change := range []struct {
 		name string
 		// Before the first pass: an effect, at an address, nothing yet makes late work of.
@@ -151,6 +152,7 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 // Migration 120 queues what may hold late work on the day it applies, or that work would never be read: a confirmed
 // transaction with an owned effect nobody posted is queued; one whose own effects are all posted is not.
 func TestTheMigrationQueuesTheLateWorkItFinds(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "120_the_idle_tail_reads_only_what_changed.up.sql"))
 	if err != nil {
 		t.Fatal(err)
@@ -445,6 +447,7 @@ func TestALateWorkChunkPastItsCutIsHalvedAndNeverFails(t *testing.T) {
 
 // A chunk is halved when it took over the target and doubled when a full one took under a quarter of it.
 func TestALateWorkChunkFollowsItsDuration(t *testing.T) {
+	t.Parallel()
 	processor := &Processor{}
 	for _, step := range []struct {
 		size, want int64
@@ -470,6 +473,7 @@ func TestALateWorkChunkFollowsItsDuration(t *testing.T) {
 // The custody evaluation left the money lane: an idle pass evaluates nothing, and the custody task's run reports a
 // cut as its own failure, where the idle tail only logged it.
 func TestTheCustodyEvaluationIsItsOwnTask(t *testing.T) {
+	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
 	f.readTreasury(t, f.assetID, 50, "1")
 	if err := f.processor.ProcessNext(t.Context(), f.blockchainID, f.stream); !errors.Is(err, ErrNoTransaction) {

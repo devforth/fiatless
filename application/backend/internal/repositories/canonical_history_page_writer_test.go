@@ -134,6 +134,7 @@ func (fixture *canonicalHistoryPageFixture) nextDelivery(t *testing.T) {
 }
 
 func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalHistoryPageFixture(t)
 
 	emptyCursor := []byte(`{"page":0}`)

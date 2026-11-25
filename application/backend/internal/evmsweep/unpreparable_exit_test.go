@@ -22,6 +22,7 @@ type unpreparableLane interface {
 
 // A leg whose preparation ran out of attempts holds its fee and its address lane until the lane itself ends it.
 func TestEveryLaneEndsALegWhosePreparationRanOutOfAttempts(t *testing.T) {
+	t.Parallel()
 	for _, lane := range []struct {
 		name string
 		open func(t *testing.T) unpreparableLane
@@ -100,7 +101,7 @@ func exhaustPreparation(t *testing.T, c *consolidationCore) uuid.UUID {
 			t.Fatalf("claimed %d times, past the attempt ceiling", claims+1)
 		}
 		executionID = claimed.ExecutionID
-		time.Sleep(lease + 50*time.Millisecond)
+		waitOutTheLegLease(t, c)
 	}
 	if got := c.scalar(t, `
 		SELECT count(*) FROM evm_sweep_leg_executions

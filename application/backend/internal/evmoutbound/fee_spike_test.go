@@ -52,6 +52,7 @@ func underCap(signed *types.Transaction) *types.Header {
 
 // A spike longer than the whole budget spends none of it; once the fee falls under the cap the exact bytes go out.
 func TestATransientBaseFeeSpikeNeverStrandsAnAmbiguousPayout(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	node := underpricedNode(signed, 1)
@@ -88,6 +89,7 @@ func TestATransientBaseFeeSpikeNeverStrandsAnAmbiguousPayout(t *testing.T) {
 
 // The spike arrives on the claim that reaches the budget: that claim is refunded too, never escalated.
 func TestAFeeSpikeOnTheLastAttemptStillSpendsNothing(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	for {
 		lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "budget-walker", time.Minute)
@@ -118,6 +120,7 @@ func TestAFeeSpikeOnTheLastAttemptStillSpendsNothing(t *testing.T) {
 
 // The refund is the only way an attempt comes back, and it needs its own proof that nothing was sent.
 func TestTheSchemaRefundsAReconciliationClaimOnlyWhenBackPressureSentNothing(t *testing.T) {
+	t.Parallel()
 	const refund = `
 		UPDATE outbound_reconciliation_cases
 		   SET status = 'retry', attempt_count = attempt_count - 1,
@@ -186,6 +189,7 @@ func escalateOnAnUnderpricedFee(t *testing.T, fixture reconciliationFixture) {
 }
 
 func TestAnEscalatedUnderpricedPayoutIsSentAgainOnceTheFeeFalls(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		node func(*types.Transaction) *fakeOutboundNode
 		sent int
@@ -245,6 +249,7 @@ func TestAnEscalatedUnderpricedPayoutIsSentAgainOnceTheFeeFalls(t *testing.T) {
 
 // A node that cannot answer for longer than the whole budget spends none of it; once it answers the bytes go out.
 func TestANodeOutageLongerThanTheBudgetSpendsNoReconciliationAttempt(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		down func(*fakeOutboundNode)
 		code string
@@ -292,6 +297,7 @@ func TestANodeOutageLongerThanTheBudgetSpendsNoReconciliationAttempt(t *testing.
 
 // Evidence that no longer proves itself stays the operator's, even when its bytes still decode.
 func TestAPayoutEscalatedOnInvalidEvidenceIsNotSentAgain(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	setRecoveryTrigger(t, fixture.db, "signed_transaction_intents_immutable", false)
 	testutil.MustExec(t, fixture.db, `UPDATE signed_transaction_intents SET signed_transaction_sha256 = ? WHERE id = ?`,
@@ -319,6 +325,7 @@ func TestAPayoutEscalatedOnInvalidEvidenceIsNotSentAgain(t *testing.T) {
 
 // A case escalated on any code no longer owns the payout: its exact bytes go out while the nonce is ours.
 func TestAnEscalatedPayoutOnAnyCodeIsSentAgainOnceTheNodeTakesIt(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		node func(*types.Transaction) *fakeOutboundNode
 		sent int

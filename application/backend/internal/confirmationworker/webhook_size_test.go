@@ -71,6 +71,7 @@ func confirmedEventBytes(t *testing.T, customers int, reference string) int {
 // webhooks/index.md and the webhook spec: a customer paid in one asset adds about 200 bytes with a 36-character
 // external_id and up to 1.7 KB with one of 255 characters, so a payment's event grows with the customers it pays.
 func TestATransactionConfirmedWeighsWhatTheWebhookDocsSay(t *testing.T) {
+	t.Parallel()
 	const customers = 400
 	one := confirmedEventBytes(t, 0, "")
 	for _, c := range []struct {

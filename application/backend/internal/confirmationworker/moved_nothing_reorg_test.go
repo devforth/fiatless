@@ -26,6 +26,7 @@ func settleTronPayoutMoving(t *testing.T, f *tronReorgFixture, valueSun string) 
 
 // A Tron success that moved nothing is a failure through every reorg; the receipt's success alone never confirms it.
 func TestATronPayoutThatMovedNothingKeepsThatOutcomeThroughAReorg(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, first, again string
 		charged, after     string
@@ -55,6 +56,7 @@ func TestATronPayoutThatMovedNothingKeepsThatOutcomeThroughAReorg(t *testing.T) 
 
 // Re-included and not yet confirmed, a success that moved nothing did not land the other way: its case waits.
 func TestASettledPayoutReincludedMovingNothingKeepsItsCase(t *testing.T) {
+	t.Parallel()
 	f := seedTronNetwork(t)
 	settleTronPayoutMoving(t, &f, "0")
 	writeAsScanner(t, f.db, f.blockchainID, f.payoutMovingAt(t, 70, 765_000, true, "0"))

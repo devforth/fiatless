@@ -10,6 +10,7 @@ import (
 )
 
 func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress,
 	)

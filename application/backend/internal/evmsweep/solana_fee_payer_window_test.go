@@ -69,6 +69,7 @@ func (f *solanaSweepFixture) reservedSweeps(t *testing.T, asset uuid.UUID) int64
 // filled it, so the native sweep the treasury could pay starved. The held token sits the pass out instead; it is
 // asked again each pass and sweeps once the treasury is funded.
 func TestAHeldSolanaTokenCannotCrowdThePayableSweepsOutOfTheWindow(t *testing.T) {
+	t.Parallel()
 	f := newSolanaSweepFixture(t, models.AssetStandardNative, false)
 	ctx := context.Background()
 	if err := f.worker.QueueSessions(ctx); err != nil {

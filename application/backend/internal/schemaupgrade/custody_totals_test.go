@@ -101,7 +101,6 @@ func (f *ledgerFixture) custodyTotals(t *testing.T, address string) string {
 
 // Only the triggers write a total; the runbook's checks find one written past them, and its repair restores it.
 func TestTheCustodyTotalsAreWrittenOnlyByTheirTriggers(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLedgerFixture(t, "TCustodyTotalsTreasury0000000001")
 	mustExec(t, f.db, `ALTER TABLE project_asset_postings DISABLE TRIGGER project_asset_postings_reference_guard`)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -167,7 +166,6 @@ func TestTheCustodyTotalsAreWrittenOnlyByTheirTriggers(t *testing.T) {
 // Upgrading sums the history from before the migration: counted effects only, and the treasury's postings with their
 // reversals but without a credited gap's; after it, the writers keep both.
 func TestUpgradingSumsEachAddresssAndTreasurysHistory(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLedgerFixture(t, "TCustodyUpgradeTreasury000000001")
 	mustExec(t, f.db, `ALTER TABLE project_asset_postings DISABLE TRIGGER project_asset_postings_reference_guard`)
 	drops := regexp.MustCompile(`(?m)^DROP [^;]*;`).FindAllString(
@@ -275,7 +273,6 @@ func (f *ledgerFixture) ledgerAudit(t *testing.T) uuid.UUID {
 // scale test), and an update of all 20,000 finds its changed rows by grouping the old and new rows (a cached one-row
 // plan joining the two compared every pair: 32 s).
 func TestBigEffectWritesAfterAOneRowStartStayLinear(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLedgerFixture(t, "TCustodyPlanTreasury000000000001")
 	plain, err := f.db.DB()
 	if err != nil {
@@ -330,7 +327,6 @@ func TestBigEffectWritesAfterAOneRowStartStayLinear(t *testing.T) {
 // The recovery's probe of a payout's broadcast attempts (evmoutbound lockWithdrawal) reads them by the payout's index,
 // whatever the statistics say: 20,000 attempts of other payouts, on statistics from before them, absent and fresh.
 func TestAPayoutsBroadcastAttemptsAreFoundByIndex(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLedgerFixture(t, "TCustodyAttemptsTreasury00000001")
 	mustExec(t, f.db, `ANALYZE outbound_broadcast_attempts`)
 	mustExec(t, f.db, `ALTER TABLE outbound_broadcast_attempts SET (autovacuum_enabled = false)`)

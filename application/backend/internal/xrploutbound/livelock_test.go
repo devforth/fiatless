@@ -177,6 +177,7 @@ func (f *fixture) drainSettlement(t *testing.T) {
 // A signs 10 and is dropped; B signs 11 (terPRE_SEQ). A must re-sign at 10, the lowest free sequence:
 // one past the highest live neighbour never applies, and both withdrawals exhaust their attempts.
 func TestADeadNeighbourDoesNotPushTheSequenceUpForever(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	a := f.withdrawalID
 	b := f.seedWithdrawal(t)

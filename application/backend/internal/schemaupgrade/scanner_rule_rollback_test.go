@@ -42,7 +42,6 @@ func TestTheSharedScannerRuleKeepsEveryClauseOfTheGuard(t *testing.T) {
 
 // The lanes' pre-gates spell the live rule's health test as sqlfrag.HealthyCheckpoint: the two hold the same clauses.
 func TestTheLanesHealthyCheckpointIsTheLiveRulesHealthTest(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	var rule string
 	if err := db.Raw(`SELECT prosrc FROM pg_proc WHERE proname = 'canonical_checkpoint_admits_spend'`).

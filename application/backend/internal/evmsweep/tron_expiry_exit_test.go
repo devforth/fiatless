@@ -15,6 +15,7 @@ import (
 // Tron's expiry proof is the scanned chain's clock: a block stamped past the expiration, never the wall clock.
 
 func TestATronSentLegExpiresOnChainTimeNotTheWallClock(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.sendAmbiguously(t)
 	executionID := f.tronExecution(t)
@@ -88,6 +89,7 @@ func TestAStaleTronScannerProvesNoExpiry(t *testing.T) {
 
 // A block past the expiration proves nothing once the chain holds the bytes: that leg is adopted instead.
 func TestALandedTronLegIsAdoptedNotExpired(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	hash := f.sendAmbiguously(t)
 	executionID := f.tronExecution(t)
@@ -104,6 +106,7 @@ func TestALandedTronLegIsAdoptedNotExpired(t *testing.T) {
 
 // A block past the expiration proves nothing while the scanner could still rewind it: the bytes could land on the new branch.
 func TestATronExpiryWaitsUntilItsBlockIsBelowTheRewindDepth(t *testing.T) {
+	t.Parallel()
 	f := newTronSweepFixture(t)
 	f.sendAmbiguously(t)
 	executionID := f.tronExecution(t)
@@ -121,6 +124,7 @@ func TestATronExpiryWaitsUntilItsBlockIsBelowTheRewindDepth(t *testing.T) {
 
 // A halted or fenced scanner may be about to orphan the very block the proof reads.
 func TestAnUnhealthyTronScannerProvesNoExpiry(t *testing.T) {
+	t.Parallel()
 	for _, state := range testutil.UnhealthyCheckpoints {
 		t.Run(state.Name, func(t *testing.T) {
 			f := newTronSweepFixture(t)

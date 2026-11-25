@@ -24,6 +24,7 @@ func named(names ...string) []tasks.Task {
 
 // Anti-vacuity: a checker that rejects everything passes every rejection test.
 func TestCoverageAcceptsTheExactSet(t *testing.T) {
+	t.Parallel()
 	expected := canonicalScannerTasks("bitcoin", "net-1")
 	if err := validateCanonicalTaskCoverage(
 		"Bitcoin", named(expected...), expected); err != nil {
@@ -37,6 +38,7 @@ func TestCoverageAcceptsTheExactSet(t *testing.T) {
 }
 
 func TestCoverageRejectsAMissingLoop(t *testing.T) {
+	t.Parallel()
 	expected := append(canonicalScannerTasks("solana", "net-1"),
 		(&solanaoutbound.Worker{}).TaskNames(solanaoutbound.TaskConfig{})...)
 	short := named(expected[:len(expected)-1]...)
@@ -50,6 +52,7 @@ func TestCoverageRejectsAMissingLoop(t *testing.T) {
 }
 
 func TestCoverageRejectsAnExtraTask(t *testing.T) {
+	t.Parallel()
 	expected := canonicalScannerTasks("bitcoin", "net-1")
 	withExtra := named(append(append([]string{}, expected...),
 		"bitcoin-blocks-extra")...)
@@ -60,6 +63,7 @@ func TestCoverageRejectsAnExtraTask(t *testing.T) {
 }
 
 func TestCoverageRejectsASubstitution(t *testing.T) {
+	t.Parallel()
 	expected := canonicalScannerTasks("xrpl", "net-1")
 	swapped := named(expected[0], expected[1], expected[3], "canonical-xrpl-watchdog-net-2")
 	err := validateCanonicalTaskCoverage("XRPL", swapped, expected)
@@ -72,6 +76,7 @@ func TestCoverageRejectsASubstitution(t *testing.T) {
 }
 
 func TestCoverageRejectsADuplicate(t *testing.T) {
+	t.Parallel()
 	expected := canonicalScannerTasks("tron", "net-1")
 	doubled := named(expected[0], expected[0], expected[1], expected[2])
 	err := validateCanonicalTaskCoverage("Tron", doubled, expected)
@@ -85,6 +90,7 @@ func TestCoverageRejectsADuplicate(t *testing.T) {
 }
 
 func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
+	t.Parallel()
 	bitcoinWorker := &bitcoinoutbound.Worker{}
 	sweepSettings := bitcoinoutbound.SweepSettings{Enabled: true}
 	for name, lane := range map[string]struct {
@@ -149,6 +155,7 @@ func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
 
 // No lane reads a poll setting: each paces itself from its own constant.
 func TestEveryLanePollsWithoutASetting(t *testing.T) {
+	t.Parallel()
 	bitcoin := &bitcoinoutbound.Worker{}
 	evm := &evmChain{withdrawalWorker: &evmoutbound.Worker{}}
 	for name, scheduled := range map[string][]tasks.Task{

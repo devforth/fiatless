@@ -9,6 +9,7 @@ import (
 	"time"
 
 	chaintron "fiatless/internal/chainsync/tron"
+	"fiatless/internal/testutil"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 
 	"github.com/google/uuid"
@@ -63,6 +64,7 @@ func seedTronCustomersUnanalyzed(t *testing.T, f tronUnrequested, n int) []strin
 // A TRC-20 multi-send of a token nobody asked for to 10,000 Tron customers confirms inside one of Tron's runs, and
 // raises each customer its own incident of the 1 unit it received.
 func TestATRC20MultiSendToManyCustomersRaisesEachIncidentInsideATronRun(t *testing.T) {
+	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	n := dustCount(10000)
 	hash := writeTronMultiSend(t, f, seedTronCustomers(t, f, n))
@@ -89,6 +91,7 @@ func TestATRC20MultiSendToManyCustomersRaisesEachIncidentInsideATronRun(t *testi
 // read no requested token there before it): the write waits for the accept, then names that address's credit, and only
 // it, once; the confirmation posts it once and raises every other address its incident.
 func TestAWriteToManyAddressesWaitsForAnAcceptAtOneOfThemAndNamesOnlyIt(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	topics := slices.Insert(seedTronCustomers(t, f, 1500), 700, f.topics["t2"])
 	logs := make([]chaintron.LogObservation, len(topics))

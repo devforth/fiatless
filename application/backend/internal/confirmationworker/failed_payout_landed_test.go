@@ -14,6 +14,7 @@ import (
 // Before: only an EVM payout's landing was named, so on Tron, XRPL, Solana and Bitcoin a payout failed on a proof that
 // turned out wrong was paid by the treasury while the ledger had given its holds back, and nothing said so.
 func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		network          treasuryNetwork
 		protocol, scheme string

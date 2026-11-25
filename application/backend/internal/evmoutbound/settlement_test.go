@@ -27,6 +27,7 @@ type canonicalSettlementFixture struct {
 }
 
 func TestProcessNextCanonicalWithdrawalSuccessSettlesExactPrincipalAndFee(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress)
 
 	result, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
@@ -47,6 +48,7 @@ func TestProcessNextCanonicalWithdrawalSuccessSettlesExactPrincipalAndFee(t *tes
 }
 
 func TestProcessNextCanonicalWithdrawalFailedReceiptConsumesOnlyFee(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, false, false, true, testSignerAddress)
 
 	result, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
@@ -69,6 +71,7 @@ func TestProcessNextCanonicalWithdrawalFailedReceiptConsumesOnlyFee(t *testing.T
 }
 
 func TestProcessNextCanonicalWithdrawalLinksDetectedTransactionOnce(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress)
 
 	result, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
@@ -94,6 +97,7 @@ func TestProcessNextCanonicalWithdrawalLinksDetectedTransactionOnce(t *testing.T
 }
 
 func TestProcessNextCanonicalWithdrawalEvidenceConflictRollsBack(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		includeTransfer bool
@@ -122,6 +126,7 @@ func TestProcessNextCanonicalWithdrawalEvidenceConflictRollsBack(t *testing.T) {
 }
 
 func TestProcessNextCanonicalWithdrawalConcurrentSingleSettlement(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress)
 	start := make(chan struct{})
 	errs := make(chan error, 2)

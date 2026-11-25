@@ -15,6 +15,7 @@ import (
 )
 
 func TestProjectAssetAccountClosureIsDisabledInV1(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
@@ -35,6 +36,7 @@ func TestProjectAssetAccountClosureIsDisabledInV1(t *testing.T) {
 }
 
 func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "zero-balance-close-reorg")
 	controlled := "0x" + strings.Repeat("ca", 20)

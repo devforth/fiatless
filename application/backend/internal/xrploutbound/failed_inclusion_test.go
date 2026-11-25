@@ -29,6 +29,7 @@ func (f *fixture) broadcastAccepted(t *testing.T) PreparedTransaction {
 }
 
 func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	prepared := f.broadcastAccepted(t)
 	f.observeOutcome(t, prepared.TxHash, prepared.FeeDrops, false)
@@ -117,6 +118,7 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 }
 
 func TestASuccessfulXRPLPaymentStillSettlesUnchanged(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	prepared := f.broadcastAccepted(t)
 	f.observeOutcome(t, prepared.TxHash, prepared.FeeDrops, true)

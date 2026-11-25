@@ -158,6 +158,7 @@ func provisionedEVMCapabilityBundle(
 
 // Scope: the chain module is hand-assembled (Init cannot run two dynamic networks here); the bundle and sweep composition are real.
 func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	sweeping := seedDynamicBindingNetwork(t, db, evmSweepCompositionChainID)
 	skipped := seedDynamicBindingNetwork(t, db, evmSkippedSweepChainID)

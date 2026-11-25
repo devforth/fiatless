@@ -108,6 +108,7 @@ func TestAPayoutUnderTheNodesFeeFloorWaitsUnclaimed(t *testing.T) {
 }
 
 func TestTheFeeFloorIsTheBaseFeeScaledByTheLoadTheNodeEnforces(t *testing.T) {
+	t.Parallel()
 	for state, want := range map[string]uint64{
 		`"load_base":256,"load_factor":256,`: 10,
 		// Rounded up: one fee level over is a drop more.

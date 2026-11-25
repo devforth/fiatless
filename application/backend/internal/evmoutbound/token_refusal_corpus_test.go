@@ -17,6 +17,7 @@ import (
 // Each pilot token's recorded mainnet refusal of a transfer its sender cannot pay fails the payout by name on its
 // first attempt. Ethereum USDT's SafeMath assert answers -32000 "invalid opcode: INVALID", not a revert.
 func TestEveryPilotTokensRecordedRefusalFailsThePayoutByNameAtOnce(t *testing.T) {
+	t.Parallel()
 	type corpusHolder struct {
 		Holder string `json:"holder"`
 		Fresh  string `json:"fresh"`

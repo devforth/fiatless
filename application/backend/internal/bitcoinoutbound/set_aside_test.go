@@ -16,6 +16,7 @@ import (
 
 // A settlement the ledger refused was taken again on every pass, for good; now it waits for an operator.
 func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	refusedID := f.withdrawalID
@@ -69,6 +70,7 @@ func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
 
 // One payout among ten whose spend paid nobody is refused until set aside; the nine others settle around it.
 func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	payouts := []uuid.UUID{f.withdrawalID}
 	for range 9 {

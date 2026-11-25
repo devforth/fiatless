@@ -29,6 +29,7 @@ const (
 
 // Fees are added back from the ledger's own postings: if amounts ever counted one, it would count twice.
 func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testing.T) {
+	t.Parallel()
 	fixture, prepared := seedBroadcastSweep(t)
 	db := fixture.db
 	networkID := fixture.asset.BlockchainID
@@ -132,6 +133,7 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 // The treasury's gas top-up pays the customer address but no customer, whichever side of confirmation the sweep
 // links it.
 func TestAGasTopUpNamesNoCustomer(t *testing.T) {
+	t.Parallel()
 	for name, linkFirst := range map[string]bool{"linked after confirmation": false, "linked before": true} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newTwoLegSigningFixture(t)
@@ -178,6 +180,7 @@ func TestAGasTopUpNamesNoCustomer(t *testing.T) {
 
 // The filter is <> 'fee', not = 'balance_delta': Bitcoin has other kinds an allowlist would drop.
 func TestExternalAPIFeeEffectOnADepositWalletIsNotMovement(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)
@@ -206,6 +209,7 @@ func TestExternalAPIFeeEffectOnADepositWalletIsNotMovement(t *testing.T) {
 
 // Tests run as the schema owner, so only this catches a table the runtime role cannot SELECT.
 func TestExternalAPIAmountsTablesAreReadableByTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	for _, table := range []string{
 		"chain_effects", "chain_events", "deposit_wallets", "withdrawals",

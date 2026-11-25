@@ -30,6 +30,7 @@ const (
 )
 
 func TestSignPersistedTransferAssetsAndFees(t *testing.T) {
+	t.Parallel()
 	signer := boundaryTestWallet(t, strings.Repeat("4", 64))
 	identity := boundaryTestIdentity(signer)
 	resolved := boundaryTestResolved(t, signer)
@@ -128,6 +129,7 @@ func TestSignPersistedTransferAssetsAndFees(t *testing.T) {
 }
 
 func TestSignPersistedTransferRejectsIdentityAndSignerMismatches(t *testing.T) {
+	t.Parallel()
 	signer := boundaryTestWallet(t, strings.Repeat("4", 64))
 	otherSigner := boundaryTestWallet(t, strings.Repeat("5", 64))
 	identity := boundaryTestIdentity(signer)
@@ -214,6 +216,7 @@ func TestSignPersistedTransferRejectsIdentityAndSignerMismatches(t *testing.T) {
 }
 
 func TestSignPersistedOneLegERC20RejectsPersistedShapeTampering(t *testing.T) {
+	t.Parallel()
 	signer := boundaryTestWallet(t, strings.Repeat("4", 64))
 	identity := boundaryTestIdentity(signer)
 
@@ -261,6 +264,7 @@ func TestSignPersistedOneLegERC20RejectsPersistedShapeTampering(t *testing.T) {
 }
 
 func TestNewResolvedSourceSignerRequiresStructuredSecretFreeEvidence(t *testing.T) {
+	t.Parallel()
 	signer := boundaryTestWallet(t, strings.Repeat("4", 64))
 	if _, err := NewResolvedSourceSigner(
 		signer,
@@ -342,6 +346,7 @@ func TestNewResolvedSourceSignerRequiresStructuredSecretFreeEvidence(t *testing.
 }
 
 func TestSignPersistedTransferRejectsPoisonedAuthorityAndPlanBindings(t *testing.T) {
+	t.Parallel()
 	signer := boundaryTestWallet(t, strings.Repeat("4", 64))
 
 	tests := []struct {
@@ -456,6 +461,7 @@ func TestSignPersistedTransferRejectsPoisonedAuthorityAndPlanBindings(t *testing
 }
 
 func TestSweepSignerAndSignedTransactionFormattingIsRedacted(t *testing.T) {
+	t.Parallel()
 	const (
 		privateKeyMarker = "private-key-marker-should-never-escape"
 		mnemonicMarker   = "mnemonic marker should never escape"

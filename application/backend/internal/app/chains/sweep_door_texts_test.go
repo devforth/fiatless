@@ -16,6 +16,7 @@ import (
 
 // Both modes mount the console's sweep door, and enable-asset never withdrew a sweep capability.
 func TestTheUnpolicedSweepRefusalNamesADoorThatExistsInItsMode(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	for _, network := range []struct {

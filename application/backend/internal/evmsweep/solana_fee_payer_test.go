@@ -253,6 +253,7 @@ func (f *solanaSweepFixture) anotherDepositWallet(t *testing.T) *solanaSweepKey 
 
 // A consolidation already held for is a fee the treasury will pay too: the next waits its turn rather than sign.
 func TestASolanaSweepWaitsForTheFeesOtherSweepsHold(t *testing.T) {
+	t.Parallel()
 	f := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	f.anotherDepositWallet(t)
 	f.fundTreasury(nil, solanaRentFloor+2*solanaConsolidationFee-1)
@@ -277,6 +278,7 @@ func TestASolanaSweepWaitsForTheFeesOtherSweepsHold(t *testing.T) {
 
 // The first sweep of a mint also pays the treasury's token account rent, so it waits until that is there too.
 func TestAFirstSolanaTokenSweepWaitsForTheTreasurysTokenAccountRent(t *testing.T) {
+	t.Parallel()
 	f := newSolanaSweepFixture(t, models.AssetStandardSolanaSPL, false)
 	need := solanaRentFloor + solanaConsolidationFee + uint64(solanaSweepFixtureRent)
 	f.fundTreasury(nil, need-1)

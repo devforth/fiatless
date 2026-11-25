@@ -57,6 +57,7 @@ func transferFeePolicy() NetworkPolicy {
 }
 
 func TestEstimateTransferFeeLegacyExactRoundingAndCaps(t *testing.T) {
+	t.Parallel()
 	policy := transferFeePolicy()
 	policy.MaximumFeePerGasAtomic = big.NewInt(1_252)
 	policy.MaximumTotalFeeAtomic = big.NewInt(31_552_904)
@@ -125,6 +126,7 @@ func TestEstimateTransferFeeLegacyExactRoundingAndCaps(t *testing.T) {
 }
 
 func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
+	t.Parallel()
 	policy := transferFeePolicy()
 	policy.GasHeadroomBPS = 11_001
 	policy.MaximumFeePerGasAtomic = big.NewInt(1_406)
@@ -192,6 +194,7 @@ func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
 }
 
 func TestEstimateTransferFeeRejectsInvalidHeaderPolicyAndFeePolicy(t *testing.T) {
+	t.Parallel()
 	validHeader := &types.Header{Number: big.NewInt(1)}
 	tooLargePosition := new(big.Int).Lsh(big.NewInt(1), 63)
 	const badRequest = "invalid EVM fee-estimation request"
@@ -237,6 +240,7 @@ func TestEstimateTransferFeeRejectsInvalidHeaderPolicyAndFeePolicy(t *testing.T)
 }
 
 func TestEstimateTransferFeePropagatesNodeErrors(t *testing.T) {
+	t.Parallel()
 	estimateErr := errors.New("estimate unavailable")
 	gasPriceErr := errors.New("gas price unavailable")
 	gasTipErr := errors.New("gas tip unavailable")
@@ -276,6 +280,7 @@ func TestEstimateTransferFeePropagatesNodeErrors(t *testing.T) {
 // A provider's rate limit is back-pressure even answered in JSON-RPC; the node's own answer, a revert naming a rate
 // limit included, refuses the transfer.
 func TestARateLimitedEstimateIsNoRefusal(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		answer  rpcAnswer
 		refused bool
@@ -310,6 +315,7 @@ func TestARateLimitedEstimateIsNoRefusal(t *testing.T) {
 }
 
 func TestTransferFeeQuoteCanPriceMultipleLegsWithOneProviderRead(t *testing.T) {
+	t.Parallel()
 	header := &types.Header{Number: big.NewInt(42), BaseFee: big.NewInt(100)}
 	node := &transferFeeNodeStub{gasTip: big.NewInt(3)}
 	quote, err := ObserveTransferFeeQuote(t.Context(), node, header)

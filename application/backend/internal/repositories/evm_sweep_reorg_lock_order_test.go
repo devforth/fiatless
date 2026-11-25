@@ -44,6 +44,7 @@ func rewindAsTheScanner(db *gorm.DB, processor *confirmationworker.Processor, tr
 // A case resolution locks a reorg freeze's accounts in id order. The scanner freezing a token sweep leg's two
 // accounts must take them in that order too: principal first deadlocks with it, and the rewind fails.
 func TestASweepReorgFreezeLocksItsAccountsInTheThawsOrder(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	// The swept token's account sorts after the native one, the order a principal-first freeze reverses.
@@ -116,6 +117,7 @@ func topUpTransaction(t *testing.T, fixture twoLegSigningFixture) uuid.UUID {
 
 // The freeze fences both of the leg's accounts or none: a swept token with no account refuses the rewind whole.
 func TestASweepReorgFreezeRefusesALegWithAMissingAccount(t *testing.T) {
+	t.Parallel()
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	processor, err := confirmationworker.NewProcessor(fixture.db, "reorg-lock-order-scanner")

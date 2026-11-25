@@ -197,6 +197,7 @@ func (f *drainFixture) requireTokenWaits(t *testing.T, lanes time.Duration) {
 // freeze already stands; USDT checks only the sender, so the plan's simulation passes. The probe at the plan's own
 // block holds the token: nothing is reserved on that block and nothing reaches the frozen treasury.
 func TestATokenIsNotReservedOnAPlanBlockWhereItsTreasuryIsFrozen(t *testing.T) {
+	t.Parallel()
 	for _, race := range []bool{false, true} {
 		t.Run(map[bool]string{false: "control", true: "race"}[race], func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR UPDATE")
@@ -235,6 +236,7 @@ func TestATokenIsNotReservedOnAPlanBlockWhereItsTreasuryIsFrozen(t *testing.T) {
 // The same split with USDC's blacklist, which refuses transfers to the treasury too: the plan's simulation would
 // revert and charge the wallet for the treasury's freeze. The probe at the plan's block holds it, uncharged.
 func TestAUSDCWalletIsNotChargedForAFreezeOnlyItsPlanBlockShows(t *testing.T) {
+	t.Parallel()
 	for _, race := range []bool{false, true} {
 		t.Run(map[bool]string{false: "control", true: "race"}[race], func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR UPDATE")
@@ -329,7 +331,8 @@ func TestABackPressureRetryDoesNotReserveATokenHeldDuringTheWait(t *testing.T) {
 // asks at an older, accepting block. The pass lifts only the row it read, so the fresher refusal stands: payable reads
 // 0 beside it and the wallet waits.
 func TestTheHoldsLiftKeepsARefusalRecordedDuringItsProbe(t *testing.T) {
-	for _, race := range []bool{false, true} {
+	// The control (refusal recorded before the pass) is TestARefreezeSeenAtTheHeadIsNotLiftedByABlockOlderThanIt.
+	for _, race := range []bool{true} {
 		t.Run(map[bool]string{false: "control", true: "race"}[race], func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR UPDATE")
 			f.planAll(t)
@@ -396,6 +399,7 @@ func TestTheHoldsLiftKeepsARefusalRecordedDuringItsProbe(t *testing.T) {
 // lifts the row between the hold pass and the candidate query. The plan's block still refuses, so the USDC wallet
 // is held, not charged.
 func TestAPayoutLiftBeforeTheCandidateDoesNotChargeAUSDCWallet(t *testing.T) {
+	t.Parallel()
 	for _, race := range []bool{false, true} {
 		t.Run(map[bool]string{false: "control", true: "race"}[race], func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR UPDATE")

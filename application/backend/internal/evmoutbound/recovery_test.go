@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -26,6 +28,7 @@ type recoveryPreparedFixture struct {
 }
 
 func TestRecoverExpiredPreparedAttemptUsesDBClockAndPreservesEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 
 	if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
@@ -46,6 +49,7 @@ func TestRecoverExpiredPreparedAttemptUsesDBClockAndPreservesEvidence(t *testing
 }
 
 func TestRecoverExpiredPreparedAttemptIsReplicaSafe(t *testing.T) {
+	t.Parallel()
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
 	second, err := NewStore(fixture.db)
@@ -77,6 +81,7 @@ func TestRecoverExpiredPreparedAttemptIsReplicaSafe(t *testing.T) {
 }
 
 func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttempts(t *testing.T) {
+	t.Parallel()
 	t.Run("accepted withdrawal", func(t *testing.T) {
 		fixture := seedRecoveryPreparedFixture(t, 5*time.Minute)
 		if err := fixture.store.AcceptBroadcast(
@@ -155,6 +160,7 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 }
 
 func TestRecoverExpiredPreparedAttemptMalformedEvidenceRequestsAttentionWithoutLeaks(t *testing.T) {
+	t.Parallel()
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	const secret = "recovery-signed-wire-super-secret"
 	setRecoveryTrigger(t, fixture.db, "signed_transaction_intents_immutable", false)
@@ -193,6 +199,7 @@ func TestRecoverExpiredPreparedAttemptMalformedEvidenceRequestsAttentionWithoutL
 }
 
 func TestRecoverExpiredPreparedAttemptStructuralCorruptionReturnsSafeErrorWithoutMutation(t *testing.T) {
+	t.Parallel()
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	const secret = "recovery-structural-secret"
 	setRecoveryTrigger(t, fixture.db, "outbound_broadcast_attempts_identity_guard", false)
@@ -217,6 +224,7 @@ func TestRecoverExpiredPreparedAttemptStructuralCorruptionReturnsSafeErrorWithou
 // One payout whose prepared rows contradict each other is named every cycle, but the prepared attempt on another of the
 // worker's networks and its unsigned claims still recover behind it.
 func TestAContradictoryPreparedAttemptHoldsNoRecoveryBehindIt(t *testing.T) {
+	t.Parallel()
 	corrupt := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	other := prepareRecoveryFixture(t, seedPreparationNetwork(t, corrupt.db, "10"), recoveryTestLease)
 	setRecoveryTrigger(t, corrupt.db, "outbound_broadcast_attempts_identity_guard", false)
@@ -276,8 +284,22 @@ func prepareRecoveryFixture(
 	return recoveryPreparedFixture{preparationFixture: fixture, execution: execution, prepared: prepared}
 }
 
-// Must really wait: the schema refuses backdating a lease.
+// Lapses every lease the wait would have, both ends moved back past the fence that refuses backdating one.
 func waitForRecoveryLeaseExpiry(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
+	t.Helper()
+	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE withdrawals
+			   SET lease_acquired_at = lease_acquired_at - (lease_expires_at - clock_timestamp())
+			                           - interval '50 milliseconds',
+			       lease_expires_at = clock_timestamp() - interval '50 milliseconds'
+			 WHERE lease_expires_at > clock_timestamp()
+			   AND lease_expires_at <= (SELECT lease_expires_at FROM withdrawals WHERE id = ?)`, withdrawalID)
+	})
+}
+
+// Really waits: for a test whose other session holds the payout's row, which ALTER TABLE would wait behind.
+func sleepOutRecoveryLease(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
 	t.Helper()
 	if err := db.Exec(`
 		SELECT pg_sleep(

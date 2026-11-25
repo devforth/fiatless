@@ -140,6 +140,7 @@ func (f *xrplIntentFixture) count(t *testing.T) int64 {
 
 // XRPL includes at most one transaction per sequence, so a re-sign at the same one cannot pay twice.
 func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
+	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
 		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
@@ -158,6 +159,7 @@ func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
 
 // Two sequences are two includable transactions: XRPL would accept both and pay twice.
 func TestADifferentSequenceIsRefusedWhileTheWindowIsOpen(t *testing.T) {
+	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
 		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
@@ -180,6 +182,7 @@ func TestADifferentSequenceIsRefusedWhileTheWindowIsOpen(t *testing.T) {
 
 // Past LastLedgerSequence the first transaction can never be included, and ledger indexes do not drift.
 func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
+	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
 		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
@@ -200,6 +203,7 @@ func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
 }
 
 func TestTheLedgerWindowMustBeForwardLookingAndBounded(t *testing.T) {
+	t.Parallel()
 	for name, intent := range map[string]xrplIntent{
 		"already closed": {sequence: 42, signedAtLedger: 1000, lastLedger: 1000, seed: 1},
 		"behind":         {sequence: 42, signedAtLedger: 1000, lastLedger: 999, seed: 1},
@@ -220,6 +224,7 @@ func TestTheLedgerWindowMustBeForwardLookingAndBounded(t *testing.T) {
 
 // Classic addresses are base58 and case significant.
 func TestXRPLAddressesAreNotCaseFolded(t *testing.T) {
+	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if !strings.ContainsAny(xrplSource, "ABCDEFGHJKLMNPQRSTUVWXYZ") ||
 		!strings.ContainsAny(xrplSource, "abcdefghijkmnopqrstuvwxyz") {
@@ -233,6 +238,7 @@ func TestXRPLAddressesAreNotCaseFolded(t *testing.T) {
 }
 
 func TestAnXRPLIntentIsImmutable(t *testing.T) {
+	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
 		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
@@ -254,6 +260,7 @@ func TestAnXRPLIntentIsImmutable(t *testing.T) {
 
 // XRPL would accept it and burn the fee while moving nothing.
 func TestAPaymentToItselfIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	err := f.sign(t, xrplIntent{
 		sequence: 42, signedAtLedger: 1000, lastLedger: 1020,
@@ -286,6 +293,7 @@ func (f *xrplIntentFixture) ingestThrough(t *testing.T, ledger int64) {
 
 // A load-balanced node can be ahead of what this deployment has read; signing on its word could pay twice.
 func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing.T) {
+	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
 		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
@@ -309,6 +317,7 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing
 }
 
 func TestAnXRPLAccountReserveObservationOnlyMovesForward(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedConfirmationBlockchain(t, db, "xrplreserve", "testnet")
 	const account = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"

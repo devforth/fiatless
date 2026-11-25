@@ -77,6 +77,7 @@ func (f *fixture) sequences(t *testing.T, withdrawalID uuid.UUID) []int64 {
 }
 
 func TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(
@@ -96,6 +97,7 @@ func TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen(t *testing.T) {
 
 // A load-balanced rippled pool can report a ledger this deployment has not ingested yet.
 func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(
@@ -115,6 +117,7 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *t
 }
 
 func TestARetryReusesItsOwnLiveSequenceWhateverTheNodeSays(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	first, err := f.store.PrepareSignedTransaction(
@@ -141,6 +144,7 @@ func TestARetryReusesItsOwnLiveSequenceWhateverTheNodeSays(t *testing.T) {
 }
 
 func TestTwoWithdrawalsNeverShareOneSequence(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	second := f.seedWithdrawal(t)
 
@@ -175,6 +179,7 @@ func TestTwoWithdrawalsNeverShareOneSequence(t *testing.T) {
 // Proves only that concurrent signings get different sequences: the shared account's row lock
 // serializes them anyway, so this would still pass with lockSequenceLane deleted.
 func TestConcurrentSigningsContendForOneSequence(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.seedWithdrawal(t)
 
@@ -214,6 +219,7 @@ func TestConcurrentSigningsContendForOneSequence(t *testing.T) {
 }
 
 func TestAnAllocationSkipsOnlySequencesThatAreStillLive(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	neighbour := f.seedWithdrawal(t)
 
@@ -244,6 +250,7 @@ func TestAnAllocationSkipsOnlySequencesThatAreStillLive(t *testing.T) {
 }
 
 func TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	neighbour := f.seedWithdrawal(t)
 
@@ -273,6 +280,7 @@ func TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo(t *testing.T) 
 
 // Deliberately no Go-side refusal: the trigger names the reason, and a second copy would drift.
 func TestALandedTransactionLeavesTheRefusalToTheDatabase(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -294,6 +302,7 @@ func TestALandedTransactionLeavesTheRefusalToTheDatabase(t *testing.T) {
 }
 
 func TestTheSequenceLaneKeyNeverChanges(t *testing.T) {
+	t.Parallel()
 	network := uuid.MustParse("11111111-2222-3333-4444-555555555555")
 	got := sequenceLaneKey(network, treasuryAddress)
 	want := "xrpl-outbound-sequence:11111111-2222-3333-4444-555555555555:" + treasuryAddress

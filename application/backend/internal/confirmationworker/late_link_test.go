@@ -36,6 +36,7 @@ type lateLinkFixture struct {
 
 // The foreign effect never posts: a claim on "unposted" rather than "owned and unposted" would loop forever.
 func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-link-test")
 	if err != nil {
@@ -132,6 +133,7 @@ func requireOwnedArmsAgree(t *testing.T, db *gorm.DB, transactionID uuid.UUID, w
 
 // Half the goroutines bypass the worker's SKIP LOCKED, so the database alone must refuse a second posting.
 func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	linkTransactionToProject(t, fixture)
 
@@ -195,6 +197,7 @@ func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 // A transaction holds a row per role, as a payout to a customer address is the payout's and the deposit's: each of its
 // effects is still read once and posted once.
 func TestATransactionWithTwoRolesPostsEachEffectOnce(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	linkTransactionToProject(t, fixture)
 	mustExec(t, fixture.db, `
@@ -378,6 +381,7 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 }
 
 func TestALateLinkedTransactionIsAlsoNotified(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-link-notify-test")
 	if err != nil {
@@ -416,6 +420,7 @@ func TestALateLinkedTransactionIsAlsoNotified(t *testing.T) {
 
 // Only owned effects count: the counterparty leg must not appear.
 func TestTheConfirmationEventCarriesWhatMoved(t *testing.T) {
+	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "confirmed-payload-test")
 	if err != nil {

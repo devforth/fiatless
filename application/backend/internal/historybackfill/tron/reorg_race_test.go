@@ -593,8 +593,8 @@ func TestARewindWaitsForACommittingHistoryPageAndRevertsWhatItWrote(t *testing.T
 			finished = true
 		default:
 			var blocked int64
-			if err := lane.db.Raw(`SELECT count(*) FROM pg_locks WHERE NOT granted
-				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Row().Scan(&blocked); err != nil {
+			if err := lane.db.Raw(`SELECT count(*) FROM pg_locks AS lock JOIN pg_stat_activity AS session
+				ON session.pid = lock.pid WHERE NOT lock.granted AND session.datname = current_database()`).Row().Scan(&blocked); err != nil {
 				t.Fatal(err)
 			}
 			waited = blocked > 0

@@ -30,6 +30,7 @@ func (h *consoleSweepHarness) sweepState(t *testing.T) map[string]any {
 
 // Off stops the tick, never a person's Sweep now; on names what still needs a minimum. One audit row each.
 func TestConsoleTurnsAutoSweepOffAndOnAndSweepNowStillOpens(t *testing.T) {
+	t.Parallel()
 	h := newConsoleSweepHarness(t, true)
 	ctx := context.Background()
 
@@ -101,6 +102,7 @@ const longReason = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
 
 // What the network page shows: who chose each minimum, what a person stopped, when money last moved.
 func TestTheNetworkPageReadsEachPolicysSourceTheDeclinesAndTheLastSweep(t *testing.T) {
+	t.Parallel()
 	settled := evmsweep.NewSettledSweepFixture(t)
 	router := routes.NewRouter()
 	sweeps.NewHandler(settled.DB, nil, nil).Register(router)
@@ -150,6 +152,7 @@ func TestTheNetworkPageReadsEachPolicysSourceTheDeclinesAndTheLastSweep(t *testi
 
 // Bitcoin keeps its minimum in BITCOIN_SWEEP_MINIMUM_SAT: the lane's own figure shows where a policy would.
 func TestALaneKeepingItsOwnMinimumShowsItAsTheNativesDefault(t *testing.T) {
+	t.Parallel()
 	fixture := evmsweep.NewConsoleSweepFixture(t)
 	router := routes.NewRouter()
 	sweeps.NewHandler(fixture.DB, nil, map[uuid.UUID]string{fixture.NetworkID: "0.001"}).Register(router)

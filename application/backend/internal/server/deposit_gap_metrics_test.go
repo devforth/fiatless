@@ -14,12 +14,6 @@ import (
 
 // Open incidents count by kind, a closed one does not, and only a wallet whose last read failed counts as unread.
 func TestMetricsExportOpenDepositGapsAndUnreadWallets(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	ownerDB := testutil.NewPostgresDB(t)
 	network := seedHaltedCheckpoint(t, ownerDB)
 	native := provisioning.DeriveCanonicalAssetID(network, "native")

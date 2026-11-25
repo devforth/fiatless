@@ -44,6 +44,7 @@ func waitFor(t *testing.T, what string, done <-chan error) {
 
 // The pass waits on the wallet's lock behind a confirmation held open, then counts both payments.
 func TestThePassWaitsForAConfirmationAndCountsIt(t *testing.T) {
+	t.Parallel()
 	f := seedEnabledAfterPayment(t)
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -68,6 +69,7 @@ func TestThePassWaitsForAConfirmationAndCountsIt(t *testing.T) {
 
 // A confirmation waits behind the pass held open, then counts both payments.
 func TestAConfirmationWaitsForThePassAndCountsIt(t *testing.T) {
+	t.Parallel()
 	f := seedEnabledAfterPayment(t)
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -94,6 +96,7 @@ func TestAConfirmationWaitsForThePassAndCountsIt(t *testing.T) {
 
 // Two replicas' passes open one incident: the second waits on the wallet's lock and finds the first's.
 func TestTwoReplicasRaiseAMissingIncidentOnce(t *testing.T) {
+	t.Parallel()
 	f := seedEnabledAfterPayment(t)
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -134,6 +137,7 @@ func seedStaleIncident(t *testing.T) unrequestedFixture {
 
 // The pass waits behind the door held open, then finds the money decided; the 7 is posted once.
 func TestThePassWaitsForTheDoorAndRaisesNothingItDecided(t *testing.T) {
+	t.Parallel()
 	f := seedStaleIncident(t)
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -164,6 +168,7 @@ func TestThePassWaitsForTheDoorAndRaisesNothingItDecided(t *testing.T) {
 // The door refuses the 10 the stale row reads, naming the 7; run with the 7, it waits behind the pass held open and
 // decides its count. The 7 is posted once.
 func TestTheDoorWaitsForThePassAndDecidesItsCount(t *testing.T) {
+	t.Parallel()
 	f := seedStaleIncident(t)
 	incident := f.incident(t, f.depositC, f.token, "open")
 	_, _, err := f.resolveSeen(t, incident, ops.ArrivalAccept, "10")

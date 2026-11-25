@@ -119,6 +119,7 @@ func (f tronReorgFixture) reincludeAt(
 // A settled payout its reorg put back with the other outcome takes it: the ledger charges what that inclusion did,
 // the merchant is told, and the accounts the reorg froze thaw.
 func TestATronPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name              string
 		first, again      int64
@@ -173,6 +174,7 @@ func TestATronPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 // A payout whose outcome changed can be reorganised again: each re-inclusion leaves the ledger exact, and each change
 // of outcome reaches the merchant, the second withdrawal.confirmed or withdrawal.failed included.
 func TestATronPayoutWhoseOutcomeChangedIsReorganisedAgainExactly(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name             string
 		succeeded, third bool
@@ -209,6 +211,7 @@ func TestATronPayoutWhoseOutcomeChangedIsReorganisedAgainExactly(t *testing.T) {
 // Re-included and reorganised out again before it confirmed: the first reorg's case still covers the transaction, the
 // door leaves it while its bytes are off chain whatever outcome they last carried, and their next inclusion ends it.
 func TestAReinclusionReorgedOutBeforeItConfirmsKeepsItsCase(t *testing.T) {
+	t.Parallel()
 	for _, other := range []bool{false, true} {
 		t.Run(fmt.Sprintf("re-included with the other outcome=%t", other), func(t *testing.T) {
 			f := seedTronNetwork(t)
@@ -258,6 +261,7 @@ func TestAReinclusionReorgedOutBeforeItConfirmsKeepsItsCase(t *testing.T) {
 // A change of outcome a deferred check refuses at COMMIT parks its transaction for the cycle, as a refusal at its
 // statement does, so the network's confirmations go on; once the check admits it, the payout takes the outcome.
 func TestAChangeOfOutcomeRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
+	t.Parallel()
 	f := seedTronNetwork(t)
 	first := settleTronPayout(t, &f, 42, 420_000, true)
 	f.rewind(t, first.Block)
@@ -346,6 +350,7 @@ func reincludeWithTheOtherOutcome(
 
 // The generic lanes settle alike, so the Solana payout carries a rent root and the XRPL one does not.
 func TestAGenericLanePayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
+	t.Parallel()
 	for _, lane := range []struct {
 		name              string
 		settle            func(t *testing.T, succeeded bool) laneOrphan
@@ -390,6 +395,7 @@ func TestAGenericLanePayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 
 // A failed Solana token payout re-included as a success whose CreateIdempotent found the account open paid no rent.
 func TestASolanaReinclusionThatPaidNoRentPostsNone(t *testing.T) {
+	t.Parallel()
 	orphan := settleSolanaLane(t, true, false, destinationRentLamports)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
 	reincludeWithTheOtherOutcome(t, orphan, testutil.RecordPayoutTransferToAnOpenAccount)
@@ -454,6 +460,7 @@ func exec(query string, args ...any) func(tx *gorm.DB) error {
 // Only the payout's own transaction, confirmed again with the other outcome under its open case, changes a settled
 // payout's status, and nothing else about the payout changes with it.
 func TestASettledPayoutChangesOutcomeOnlyWithItsReinclusion(t *testing.T) {
+	t.Parallel()
 	flipped := pendingOutcomeChange(t, false)
 	same := pendingOutcomeChange(t, true)
 	untouched := seedTronNetwork(t)
@@ -503,6 +510,7 @@ func TestASettledPayoutChangesOutcomeOnlyWithItsReinclusion(t *testing.T) {
 
 // A hold a failed payout released is consumed again only by that payout's re-inclusion as succeeded.
 func TestAReleasedHoldIsConsumedOnlyByAReinclusionThatSucceeded(t *testing.T) {
+	t.Parallel()
 	consume := func(f tronReorgFixture) []func(tx *gorm.DB) error {
 		postingID := uuid.New()
 		return []func(tx *gorm.DB) error{
@@ -549,6 +557,7 @@ func TestAReleasedHoldIsConsumedOnlyByAReinclusionThatSucceeded(t *testing.T) {
 
 // A hold an abandoned attempt released stays released, whatever attempt then landed and settled.
 func TestAHoldAnAbandonedAttemptReleasedIsNeverConsumed(t *testing.T) {
+	t.Parallel()
 	orphan := seedSettledSolanaLane(t, true, destinationRentLamports, 0)
 	postingID := uuid.New()
 	err := tryAsRuntime(t, orphan.db,
@@ -593,6 +602,7 @@ const redebitTheCase = `
 
 // A case over a settled payout resolves only once the payout carries the outcome its transaction confirmed with.
 func TestASettledPayoutsCaseResolvesOnlyWithTheOutcomeItsTransactionCarries(t *testing.T) {
+	t.Parallel()
 	f := pendingOutcomeChange(t, false)
 	reappear := exec(`
 		UPDATE outbound_canonical_reorg_cases
@@ -615,6 +625,7 @@ func TestASettledPayoutsCaseResolvesOnlyWithTheOutcomeItsTransactionCarries(t *t
 
 // Back as it settled, a settled payout's transaction ends its case by confirming: the door leaves that case alone.
 func TestTheDoorLeavesASettledCaseWhoseTransactionCameBackAsItSettled(t *testing.T) {
+	t.Parallel()
 	f := pendingOutcomeChange(t, true)
 	var caseID uuid.UUID
 	if err := f.db.Raw(`SELECT id FROM outbound_canonical_reorg_cases WHERE withdrawal_id = ?`, f.withdrawalID).
@@ -637,6 +648,7 @@ func TestTheDoorLeavesASettledCaseWhoseTransactionCameBackAsItSettled(t *testing
 // By hand, a case whose transaction came back with the other outcome ends only once the payout's settlement stands
 // again as it was: its standing reversals would otherwise outlive the case.
 func TestAChangedOutcomesCaseEndsByHandOnlyWithItsSettlementRestored(t *testing.T) {
+	t.Parallel()
 	f := pendingOutcomeChange(t, false)
 	audit := uuid.New()
 	supersede := []func(tx *gorm.DB) error{

@@ -39,6 +39,7 @@ func (f *fixture) settleAsRuntime(t *testing.T) error {
 // the currency mints it to the destination, and a payout to the issuer redeems it from the treasury's line. That one
 // side of the amount is the payout's whole transfer.
 func TestAnXRPLPayoutWhoseIssuerIsASideSettlesOnItsOneLine(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, issuer, moved string
 	}{
@@ -83,6 +84,7 @@ func TestAnXRPLPayoutWhoseIssuerIsASideSettlesOnItsOneLine(t *testing.T) {
 // The treasury paid and the destination got nothing: refused every pass, holds kept, until an operator rules it failed;
 // then the principal goes back and the fee posts.
 func TestAnXRPPayoutTheChainLeftUnclearFailsOnlyAsRuled(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.credited = "0"
 	execution := f.claim(t)

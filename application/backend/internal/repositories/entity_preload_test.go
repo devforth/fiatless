@@ -14,6 +14,7 @@ import (
 
 // Also pins that JOIN-based active reads keep the child's id/name/symbol, not the parent's.
 func TestEntityReadsPreloadParents(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	repos := repositories.NewRepositories(db)
 	ctx := context.Background()

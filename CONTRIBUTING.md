@@ -1,10 +1,25 @@
 # Contributing
 
-Run backend tests with `go test -p 4 -count=1` (the default `-p` starves this
-host); `docs/V1-DEFINITION-OF-DONE.md` section 6 is the release gate.
-`go test -short ./...` needs neither Docker nor PostgreSQL: every test that
-needs a database skips, the rest run. The repository-wide checks (family
-literal pins, refusal pins, the race manifest, grants) live in
+Backend tests run in three tiers, each from `application/backend`;
+`docs/V1-DEFINITION-OF-DONE.md` section 6 is the release gate.
+
+- `go test -short ./...` needs neither Docker nor PostgreSQL: every test that
+  needs a database skips, the rest run.
+- The ordinary suite: `go test -p 8 -count=1 $(../../.github/ci/test-shard.sh 0 1)`
+  starts the longest packages first, as go test starts them in the order
+  given. On a 16-core host on 2026-11-25 it took 7 minutes, as long as its
+  longest package, `internal/repositories` (`./...` took 21 before the tests ran
+  in parallel, 9 after).
+  CI runs it in four shards balanced by `.github/ci/test-weights.txt`; refresh
+  the weights as `test-shard.sh` says once package times move.
+- The budget tests below, alone and one at a time, as CI's budget job runs them
+  on every push.
+
+A database test calls `t.Parallel()` first unless it changes process-wide state
+(`t.Setenv`, `slog.SetDefault`, `tasks.UseHeartbeats`, a package variable,
+`testutil.StartOwnPostgres`) or must beat a lease, quote or run window that a
+loaded host can overrun. The repository-wide checks (family literal pins,
+refusal pins, the race manifest, grants) live in
 `application/backend/internal/guards`.
 
 Locally, suites can share one PostgreSQL instead of starting a container per

@@ -8,6 +8,7 @@ import (
 
 // Staked bandwidth makes a transfer free: nothing is charged, so no fee posts and the fee hold is released.
 func TestAFreeTronWithdrawalSettles(t *testing.T) {
+	t.Parallel()
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
 	fixture.observeOutcome(t, prepared.TxHash, 0, true)

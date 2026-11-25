@@ -243,6 +243,7 @@ func (f *outboundFixture) custodyAt(t *testing.T, position int64) string {
 
 // A late refusal never stands over another replica's accepted resend, on the last attempt or an early one.
 func TestALostAcceptanceNeverGivesTheCoinsBack(t *testing.T) {
+	t.Parallel()
 	for _, race := range []int{1, 20} {
 		t.Run("on attempt "+strconv.Itoa(race), func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -324,6 +325,7 @@ func TestALostAcceptanceNeverGivesTheCoinsBack(t *testing.T) {
 
 // Only a send that outlived its worker's lease is closed: inside the lease the worker records its own answer.
 func TestASendInsideItsLeaseIsLeftToItsWorker(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -351,6 +353,7 @@ func TestASendInsideItsLeaseIsLeftToItsWorker(t *testing.T) {
 
 // A retired run's version that lands anyway is linked once its spend is ingested, and its credit posts.
 func TestARetiredRunsVersionThatLandsAnywayIsCredited(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -387,6 +390,7 @@ func TestARetiredRunsVersionThatLandsAnywayIsCredited(t *testing.T) {
 
 // The next run over the same coins at the same rate signs the same bytes; that live run takes the link.
 func TestTheLiveRunThatSignedTheSameBytesTakesTheLink(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -428,6 +432,7 @@ func TestTheLiveRunThatSignedTheSameBytesTakesTheLink(t *testing.T) {
 
 // A malleated twin that replaces a linked version in a reorg retires the run instead of settling it.
 func TestAMalleatedTwinRetiresTheRunWhoseVersionItReplaced(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)

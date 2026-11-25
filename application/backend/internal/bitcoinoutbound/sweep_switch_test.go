@@ -156,6 +156,7 @@ func (f *outboundFixture) runsInFlight(t *testing.T) string {
 
 // The scheduled open reads the switch each run; a person's Sweep now opens past it.
 func TestAScheduledOpenWaitsWhileAutoSweepIsOffAndSweepNowDoesNot(t *testing.T) {
+	t.Parallel()
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})

@@ -24,7 +24,6 @@ func TestTheSpendRuleRollbackSpellsTheLegacyEVMNetworksAgain(t *testing.T) {
 // The arm moved, not changed: an EVM network that predates runtime identities still waits for a healthy lane, and a
 // network with neither an identity, a typed lane nor an EVM chain code is not gated.
 func TestTheSpendRuleGatesALegacyEVMNetworkByName(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 	network := func(code string) uuid.UUID {
 		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()

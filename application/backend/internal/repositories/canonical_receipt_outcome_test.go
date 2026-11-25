@@ -12,6 +12,7 @@ import (
 )
 
 func TestCanonicalWriterPersistsNullableReceiptOutcome(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		suffix  string
@@ -57,6 +58,7 @@ func TestCanonicalWriterPersistsNullableReceiptOutcome(t *testing.T) {
 }
 
 func TestCanonicalWriterRejectsConflictingReceiptOutcome(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-receipt-conflict")
 	writer, err := canonical.NewWriter(db,
@@ -92,6 +94,7 @@ func TestCanonicalWriterRejectsConflictingReceiptOutcome(t *testing.T) {
 }
 
 func TestCanonicalWriterEnrichesUnknownReceiptOutcomeWithoutErasure(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-receipt-enrichment")
 	writer, err := canonical.NewWriter(db,
@@ -136,6 +139,7 @@ func TestCanonicalWriterEnrichesUnknownReceiptOutcomeWithoutErasure(t *testing.T
 }
 
 func TestCanonicalWriterPreservesEVMReceiptOutcomeAcrossHistoryLiveConvergence(t *testing.T) {
+	t.Parallel()
 	for _, historyFirst := range []bool{true, false} {
 		name := "node_first"
 		if historyFirst {

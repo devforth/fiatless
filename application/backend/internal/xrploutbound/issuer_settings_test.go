@@ -16,6 +16,7 @@ const lsfDefaultRipple = 0x00800000
 // holders delivers, so none of the currency is payable and its payout fails by name before signing. Through the real
 // node client, as the runtime role.
 func TestAnIssuerSettingThatStopsHolderPaymentsFailsThePayoutBeforeSigning(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, want, simulated string
 		flags, transferRate   uint32
@@ -74,6 +75,7 @@ func TestAnIssuerSettingThatStopsHolderPaymentsFailsThePayoutBeforeSigning(t *te
 
 // An issuer answer that names no account would read as no freeze and no fee.
 func TestAnIssuerAnswerWithoutAValidatedAccountIsNoReading(t *testing.T) {
+	t.Parallel()
 	for name, info := range map[string]string{
 		"no account data": `{"result":{"account_data":{},"ledger_index":950,"validated":true,"status":"success"}}`,
 		"not validated": `{"result":{"account_data":{"Sequence":7,"Flags":0},"ledger_index":950,` +

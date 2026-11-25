@@ -67,6 +67,7 @@ func (f *fixture) due(t *testing.T, withdrawalID uuid.UUID) {
 
 // The verdict's probe: a rejected send requeues with its holds, then an outside debit leaves the re-sign short.
 func TestARejectedPayoutTheLedgerNoLongerCoversKeepsItsHoldsUntilItsSendIsProvablyAbsent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -124,6 +125,7 @@ func TestARejectedPayoutTheLedgerNoLongerCoversKeepsItsHoldsUntilItsSendIsProvab
 
 // Held back means waiting for the treasury; a payout the ledger cannot cover waits for nothing.
 func TestAPayoutTheLedgerCannotCoverFailsAtOnceWhileTheReserveIsShort(t *testing.T) {
+	t.Parallel()
 	for name, debit := range map[string]string{
 		// 1000 XRP less 995: short of the 12.5 payout.
 		"debited below it": "995",
@@ -153,6 +155,7 @@ func TestAPayoutTheLedgerCannotCoverFailsAtOnceWhileTheReserveIsShort(t *testing
 
 // Never stricter than the reservation: exactly the principal and its fee is covered, so it waits for the treasury.
 func TestALedgerHoldingExactlyThePayoutAndItsFeeWaitsForTheTreasury(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// 1000 XRP less 987.499988: 12.5 and the 12-drop fee, nothing more.
 	f.adjust(t, f.assetID, "debit", "987.499988")
@@ -177,6 +180,7 @@ func TestALedgerHoldingExactlyThePayoutAndItsFeeWaitsForTheTreasury(t *testing.T
 
 // The label names the gate's wait; a payout a drop short of its fee is not waiting for the treasury, whenever it is due.
 func TestAPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// 1000 XRP less 987.499989: a drop short of the fixture's 12.5 and its fee, plenty for 1 XRP and its fee.
 	f.adjust(t, f.assetID, "debit", "987.499989")
@@ -197,6 +201,7 @@ func TestAPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.T) 
 
 // A freeze committed after the ledger check still reads as a freeze under the lock; a missing account as a shortfall.
 func TestLockAccountsTellsAFrozenAccountFromAMissingOne(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	lock := func(lease outbound.Lease) (accounts map[uuid.UUID]uuid.UUID, err error) {
 		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -262,6 +267,7 @@ func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
 
 // A frozen account is a reorg fence that lifts: the payout waits unclaimed, spending nothing, and pays after.
 func TestAPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.setFrozen(t, f.assetID, true)
 	node := &reserveNode{balance: 50_000_000}
@@ -289,6 +295,7 @@ func TestAPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.
 
 // A freeze after the claim is released, not failed: the claim's attempt is gone, the next one waits for the thaw.
 func TestAPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	stop := freezeOnClaim(t, f.db)
 	node := &reserveNode{balance: 50_000_000}
@@ -319,6 +326,7 @@ func TestAPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 
 // A scanner fallen behind between the claim's gate and the reservation guard is back-pressure: refunded, paid later.
 func TestAPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	stop := testutil.FallBehindAtReservation(t, f.db)
 	node := &reserveNode{balance: 50_000_000}
@@ -347,6 +355,7 @@ func TestAPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testin
 
 // Its own holds are released before it reserves again, so they never count against a re-sign.
 func TestARejectedPayoutReSignsAgainstTheLedgerItAlreadyHolds(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -377,6 +386,7 @@ func TestARejectedPayoutReSignsAgainstTheLedgerItAlreadyHolds(t *testing.T) {
 
 // An account never funded holds nothing, but that is no reason to keep a payout the ledger cannot cover.
 func TestAnUnfundedTreasuryStillFailsAPayoutTheLedgerCannotCover(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	uncovered := f.withdrawalID
 	// 10 XRP left: the 12.5 payout is short, the 5 XRP one is not.
@@ -401,6 +411,7 @@ func TestAnUnfundedTreasuryStillFailsAPayoutTheLedgerCannotCover(t *testing.T) {
 
 // The treasury's own line is the issued money it can pay: short of it, a payout waits unclaimed and named.
 func TestAnIssuedPayoutTheTreasuryLineCannotCoverWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	node := &issuedNode{
 		// Reserve 10 + 2 XRP, 1 XRP above it: the issued fee fits, the 12.5 XRP native payout does not.
@@ -433,6 +444,7 @@ func TestAnIssuedPayoutTheTreasuryLineCannotCoverWaitsWithoutSpendingAnAttempt(t
 
 // Another in-flight issued payout's principal is money the line still shows but will not have.
 func TestAnotherIssuedPayoutsHoldComesOffTheTreasuryLine(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.payable(t)
 	first := f.withdrawalID
@@ -480,6 +492,7 @@ func TestAnotherIssuedPayoutsHoldComesOffTheTreasuryLine(t *testing.T) {
 // The issuer creates its own currency: as the treasury it holds no line, and nothing holds its payouts back, not even
 // its own Global Freeze or transfer fee, which bind only payments between holders.
 func TestATreasuryThatIssuesTheCurrencyIsNeverShortOfIt(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixtureOf(t, treasuryAddress, false)
 	node := &issuedNode{
 		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 13_000_000, OwnerCount: 1},
@@ -502,6 +515,7 @@ func TestATreasuryThatIssuesTheCurrencyIsNeverShortOfIt(t *testing.T) {
 
 // The XRP account pays the fee: frozen, it fences an issued payout as surely as the principal's own would.
 func TestAnIssuedPayoutWhoseXRPAccountIsFrozenWaitsUnclaimed(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	f.setFrozen(t, f.assetID, true)
 	node := &issuedNode{
@@ -532,6 +546,7 @@ func TestAnIssuedPayoutWhoseXRPAccountIsFrozenWaitsUnclaimed(t *testing.T) {
 
 // The fee hold is XRP: a ledger that cannot hold it fails the payout, however short the treasury's line.
 func TestAnIssuedPayoutTheXRPLedgerCannotCoverFailsAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newIssuedFixture(t, false)
 	// 1000 XRP less 999.999989: one drop short of the 12-drop fee.
 	f.adjust(t, f.assetID, "debit", "999.999989")
@@ -559,6 +574,7 @@ func TestAnIssuedPayoutTheXRPLedgerCannotCoverFailsAtOnce(t *testing.T) {
 
 // A held-back code describes an unclaimed wait; a rejected send is a different reason to be queued.
 func TestAHeldBackCodeDoesNotOutliveTheClaim(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops - 1}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {

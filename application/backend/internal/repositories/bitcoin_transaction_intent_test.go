@@ -109,6 +109,7 @@ func (f bitcoinSigningFixture) intent(seed byte, txByte string) bitcoinIntent {
 
 // Nothing else would catch a mismatch: the transaction would simply be signed and sent.
 func TestABitcoinIntentMustSpendExactlyItsReservation(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*bitcoinIntent){
 		"fewer inputs than reserved": func(i *bitcoinIntent) { i.inputCount = 2 },
 		"a different total": func(i *bitcoinIntent) {
@@ -133,6 +134,7 @@ func TestABitcoinIntentMustSpendExactlyItsReservation(t *testing.T) {
 
 // On a UTXO chain the fee is inputs minus outputs: any unrecorded surplus goes to the miner.
 func TestTheBitcoinValueIdentityIsEnforced(t *testing.T) {
+	t.Parallel()
 	f := seedBitcoinSigningFixture(t)
 	intent := f.intent(1, "b1")
 	intent.changeSat = 380_000 // 500000 + 380000 + 10000 <> 900000
@@ -147,6 +149,7 @@ func TestTheBitcoinValueIdentityIsEnforced(t *testing.T) {
 
 // Safe on Bitcoin: two transactions over the same outpoints exclude each other on chain.
 func TestReSigningTheSameCoinsIsAllowed(t *testing.T) {
+	t.Parallel()
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
 		t.Fatalf("first signing: %v", err)
@@ -165,6 +168,7 @@ func TestReSigningTheSameCoinsIsAllowed(t *testing.T) {
 
 // Disjoint outpoints: unlike a fee bump, the chain cannot stop both from paying.
 func TestSigningDifferentCoinsForOneWithdrawalIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
 		t.Fatalf("first signing: %v", err)
@@ -191,6 +195,7 @@ func TestSigningDifferentCoinsForOneWithdrawalIsRefused(t *testing.T) {
 
 // Signed bytes never expire, so released coins could be spent twice; only consuming may end it.
 func TestSignedCoinsCannotBeReleased(t *testing.T) {
+	t.Parallel()
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
 		t.Fatalf("signing: %v", err)
@@ -228,6 +233,7 @@ func TestSignedCoinsCannotBeReleased(t *testing.T) {
 }
 
 func TestABitcoinIntentIsImmutable(t *testing.T) {
+	t.Parallel()
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
 		t.Fatalf("signing: %v", err)

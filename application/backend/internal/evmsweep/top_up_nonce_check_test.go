@@ -85,6 +85,7 @@ func TestEachLegReadsItsNonceAtTheConfirmedBlock(t *testing.T) {
 // treasury nonce, a deposit address's count after a restore. A depth the database cannot hold is refused when the lane
 // is built.
 func TestEveryLegCarriesTheReorgDepthItsAdoptionNeeds(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"gas_top_up", "native_transfer", "token_transfer"} {
 		t.Run(kind, func(t *testing.T) {
 			fixture := newSweepWorkerFixture(t)

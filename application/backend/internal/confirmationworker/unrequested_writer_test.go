@@ -86,6 +86,7 @@ func (f tronUnrequested) look(t *testing.T, customer string) (uuid.UUID, string,
 // spend's write is in flight when the door starts. The door waits for it and refuses, so the ledger never counts the
 // 4.5 the address no longer holds.
 func TestASpendTheScannerIsWritingWhenAnAcceptStartsIsCounted(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.confirm(t, 100, f.stranger, trxTransfer(t1, "10000000"))
@@ -126,6 +127,7 @@ func TestASpendTheScannerIsWritingWhenAnAcceptStartsIsCounted(t *testing.T) {
 // TRX before it): the insert waits for the accept, then names the customer's wallet, so the ledger debits it. A free
 // transfer: its one effect at T1 is the trigger's to name, with no later effect the writer itself would name.
 func TestAPaymentWrittenWhileAnAcceptRequestsTheAssetNamesTheWallet(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	transaction := f.observe(t, 101, t1, trxTransfer(f.stranger, "4000000"))
@@ -225,6 +227,7 @@ func (f tronUnrequested) writePage(t *testing.T, customer string, page int, tran
 // A history still being walked may hold a spend before the floor that nothing has read yet: an accept waits for the
 // walk to complete, then nets the earlier life whole.
 func TestAnAcceptWaitsForAHistoryStillRunning(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.setHistory(t, "t1", 200, "running")
@@ -257,6 +260,7 @@ func TestAnAcceptWaitsForAHistoryStillRunning(t *testing.T) {
 // dismissal of the 1 reviewed is refused: the payment undecided now is not the one reviewed. Looking again, the
 // operator sees the new one and decides it.
 func TestADismissalOfTheReviewedAmountRefusesAPaymentNeverReviewed(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	seen := f.confirm(t, 100, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t2"], 1_000_000))
 	incident, amount, review := f.look(t, "t2")
@@ -304,6 +308,7 @@ func TestADismissalOfTheReviewedAmountRefusesAPaymentNeverReviewed(t *testing.T)
 // version 105: the ledger counts 10 at T1, which holds 5.5. The effects sum to what the node holds, yet the
 // reconciliation raises the ledger above the chain by what the ledger itself counts.
 func TestTheReconciliationRaisesWhatTheLedgerCountsAboveTheChain(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	t1 := f.addresses["t1"]
 	f.confirm(t, 100, f.stranger, trxTransfer(t1, "10000000"))

@@ -194,6 +194,7 @@ func newSweepWorkerWithConfig(
 
 // A queued item keeps its session open, so an unobservable one must leave after bounded attempts.
 func TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	node := &unobservableSweepNode{}
 	worker := newSweepWorkerOverNode(

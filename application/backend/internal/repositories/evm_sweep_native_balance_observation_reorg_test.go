@@ -46,6 +46,7 @@ func (*nativeObservationReorgSource) Block(context.Context, uint64) (scan.BlockE
 }
 
 func TestEVMSweepNativeBalanceObservationRejectsCanonicalReorgDuringRPCGap(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	oldAnchorHash := *fixture.block.BlockHash

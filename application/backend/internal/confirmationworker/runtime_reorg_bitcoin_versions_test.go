@@ -30,6 +30,7 @@ import (
 // A payout signs twice over one coin (a lost answer, then a dearer version the node accepts), two miners find the
 // next block at once with one version each, and the other branch wins: the real worker, runtime, rewind and settlement.
 func TestABitcoinPayoutEndsByWhicheverVersionLandsAcrossAReorg(t *testing.T) {
+	t.Parallel()
 	const lost, recorded = 0, 1
 	for _, race := range []struct {
 		name                string

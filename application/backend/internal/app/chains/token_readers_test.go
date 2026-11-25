@@ -111,6 +111,7 @@ func TestTheCLIRefusesANodeThatServesAnotherNetwork(t *testing.T) {
 }
 
 func TestTheCLIHasNoTokenReaderForANetworkItCannotRead(t *testing.T) {
+	t.Parallel()
 	for _, network := range []uuid.UUID{constants.GetXRPLBlockchainID(models.XRPLTestnet), uuid.New()} {
 		if err := openReader(t, network); !errors.Is(err, ErrNoTokenReader) || !strings.Contains(err.Error(), network.String()) {
 			t.Errorf("reader of %s: %v, want ErrNoTokenReader naming it", network, err)

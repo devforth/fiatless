@@ -70,6 +70,7 @@ func runtimeStore(t *testing.T, runtime *gorm.DB) *Store {
 // A case whose claim the database refused stayed first in line on every claim of its lane; now it waits for an
 // operator after quarantine.Threshold claims, and the cases of the nine other networks are claimed.
 func TestAReconciliationCaseWhoseClaimKeepsFailingIsSetAsideAndTheOthersAreClaimed(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	var networks, cases []uuid.UUID
 	for index := range 10 {
@@ -135,6 +136,7 @@ func TestAReconciliationCaseWhoseClaimKeepsFailingIsSetAsideAndTheOthersAreClaim
 
 // Adoption runs ahead of every reconciliation tick, so a landed case it could not adopt came first every time.
 func TestALandedPayoutWhoseAdoptionKeepsFailingIsSetAside(t *testing.T) {
+	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "detected")
 	repair := refuseLaneItem(t, fixture.db, "outbound_reconciliation_cases", fixture.caseID, "NEW.status = 'resolved'")
@@ -183,6 +185,7 @@ func TestALandedPayoutWhoseAdoptionKeepsFailingIsSetAside(t *testing.T) {
 
 // One landed case among ten whose adoption keeps rolling back is set aside; the nine others are adopted.
 func TestALandedPayoutWhoseAdoptionKeepsFailingIsSetAsideAndTheOthersAreAdopted(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	var networks, cases []uuid.UUID
 	for index := range 10 {
@@ -242,6 +245,7 @@ func TestALandedPayoutWhoseAdoptionKeepsFailingIsSetAsideAndTheOthersAreAdopted(
 // now it waits for an operator after quarantine.Threshold claims, and the payouts of the nine other networks are
 // claimed.
 func TestAnEVMPayoutItsLaneCannotLoadIsSetAsideAndTheOthersAreClaimed(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	var payouts []uuid.UUID
 	for index := range 10 {
@@ -317,6 +321,7 @@ func TestAnEVMPayoutItsLaneCannotLoadIsSetAsideAndTheOthersAreClaimed(t *testing
 
 // Only failures in a row count: a claim that loads the payout ends its run.
 func TestAnEVMClaimThatLoadsItsPayoutEndsItsRunOfFailures(t *testing.T) {
+	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	payout := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	setDestination := func(destination string) {
@@ -349,6 +354,7 @@ func TestAnEVMClaimThatLoadsItsPayoutEndsItsRunOfFailures(t *testing.T) {
 
 // A settlement the ledger refused was retried behind every other candidate, for good.
 func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
+	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, true, true,
 		"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 	db := fixture.broadcast.db
@@ -451,6 +457,7 @@ func seedLandedPayout(t *testing.T, db *gorm.DB, reference, credited string) (ne
 
 // One payout among ten whose transfer paid nobody is refused until set aside; the nine others settle around it.
 func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	var networks, payouts []uuid.UUID
 	for index := range 10 {
@@ -498,6 +505,7 @@ func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *te
 
 // A serialization failure or a lost lease is back-pressure, never the payout's or the case's: it never counts.
 func TestATransientFailureOrALostLeaseNeverCountsTowardSettingAnEVMItemAside(t *testing.T) {
+	t.Parallel()
 	serialization := func(err error) bool {
 		var refusal *pgconn.PgError
 		return errors.As(err, &refusal) && refusal.Code == "40001"

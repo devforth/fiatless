@@ -173,13 +173,10 @@ func TestAHistoryJobWhoseOutcomeKeepsFailingIsSetAside(t *testing.T) {
 		name, refusedStatus, code string
 		end                       func(context.Context, *historybackfill.SQLStore, historybackfill.Job) error
 	}{
+		// A yield shares this set-aside; TestASuccessEndsAHistoryJobsRunAndALostLeaseNeverCounts pins its own code.
 		{"completion", "completed", "history_completion_refused",
 			func(ctx context.Context, store *historybackfill.SQLStore, job historybackfill.Job) error {
 				return store.Complete(ctx, job)
-			}},
-		{"yield", "pending", "history_yield_refused",
-			func(ctx context.Context, store *historybackfill.SQLStore, job historybackfill.Job) error {
-				return store.Yield(ctx, job)
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

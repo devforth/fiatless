@@ -14,6 +14,7 @@ func enabledTronSweepConfig() evmsweep.TronSweepTaskConfig {
 
 // A lane switched off reads nothing and refuses nothing.
 func TestTronSweepSwitchedOffIsInert(t *testing.T) {
+	t.Parallel()
 	enabled, err := resolveTronSweepPolicies(evmsweep.TronSweepTaskConfig{})
 	if err != nil || enabled {
 		t.Fatalf("the zero configuration: enabled=%t err=%v", enabled, err)
@@ -22,6 +23,7 @@ func TestTronSweepSwitchedOffIsInert(t *testing.T) {
 
 // Anti-vacuity for the refusals around it.
 func TestValidTronSweepConfigurationResolves(t *testing.T) {
+	t.Parallel()
 	enabled, err := resolveTronSweepPolicies(enabledTronSweepConfig())
 	if err != nil || !enabled {
 		t.Fatalf("a valid enabled configuration: enabled=%t err=%v", enabled, err)

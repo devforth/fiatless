@@ -113,6 +113,7 @@ func (f historyActivationFixture) allocation() walletallocation.Allocation {
 }
 
 func TestWalletActivationAtomicallyFreezesHistoryBoundaryAndEnqueuesStreams(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	store := fixture.allocationStore(t)
 	job := fixture.claim(t, store, "activation-enqueuer")
@@ -177,6 +178,7 @@ func TestWalletActivationAtomicallyFreezesHistoryBoundaryAndEnqueuesStreams(t *t
 }
 
 func TestWalletActivationRollsBackWhenLiveCheckpointIsUnavailable(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	if err := fixture.db.Delete(&models.ChainSyncCheckpoint{}, "id = ?", fixture.checkpointID).Error; err != nil {
 		t.Fatal(err)
@@ -205,6 +207,7 @@ func TestWalletActivationRollsBackWhenLiveCheckpointIsUnavailable(t *testing.T) 
 }
 
 func TestWalletActivationCheckpointRaceProducesExactHAndHPlusOneHandoff(t *testing.T) {
+	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	store := fixture.allocationStore(t)
 	job := fixture.claim(t, store, "activation-race")

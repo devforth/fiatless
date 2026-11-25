@@ -108,6 +108,7 @@ var databaseRoleAdminReads = append(
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	type ownedObject struct {
@@ -327,6 +328,7 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 
 // The runtime may write the sweep tables but never DELETE or TRUNCATE them; the console may not touch them.
 func TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	for _, table := range databaseRoleSweepTables {
@@ -355,6 +357,7 @@ func TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin(t *testing.T) {
 }
 
 func TestDatabaseRoleBoundaryUsesRealRoleLogins(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -401,6 +404,7 @@ func TestDatabaseRoleBoundaryUsesRealRoleLogins(t *testing.T) {
 }
 
 func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	got := databaseRoleReadableRelations(t, db, testutil.PostgresAdminRole)
 	want := append([]string(nil), databaseRoleAdminReads...)
@@ -452,6 +456,7 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 // Round 30 F09 and F21: the runtime wrote a row shaped as a person's console decision and held UPDATE and DELETE on the
 // append-only trail, which only its trigger stopped; the console could read every wallet's raw history cursor.
 func TestDatabaseRoleBoundaryKeepsTheConsoleNamespaceAndTheTrailToTheirWriters(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	write := func(as *gorm.DB, action string) error {
 		return as.Session(&gorm.Session{NewDB: true}).Exec(`
@@ -502,6 +507,7 @@ func TestDatabaseRoleBoundaryKeepsTheConsoleNamespaceAndTheTrailToTheirWriters(t
 // Round 30 R30-SECACC-01: the console's enrolment statement, as twoFactor.ts holds it, run as the console's login. It
 // fills only an empty slot, under the password the sign-in started with, spending its code, beside its own audit row.
 func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "twoFactor.ts"))
 	if err != nil {
 		t.Fatal(err)
@@ -573,6 +579,7 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 }
 
 func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	asset := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, asset)
@@ -666,6 +673,7 @@ func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsTheRuntimeRole(t *testing.
 }
 
 func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	asset := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, asset)

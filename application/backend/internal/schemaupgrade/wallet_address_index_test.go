@@ -13,7 +13,6 @@ import (
 
 // A page of 100 payments at 100k eip155 wallets, stored EIP-55, asks each sender and payer by index.
 func TestAnEIP155PaymentsPageProbesTheWalletsByIndex(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedPaymentFixture(t, "eip155", "11155111",
 		"0xAbC0000000000000000000000000000000000123", "0xDeF0000000000000000000000000000000000456")
 	var metaID uuid.UUID

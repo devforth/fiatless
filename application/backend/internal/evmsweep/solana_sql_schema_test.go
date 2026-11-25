@@ -35,6 +35,7 @@ type addressUnionConstraint struct {
 
 // The CHECKs are discovered, not listed, and each is evaluated rather than string-matched.
 func TestEveryMultiChainAddressCheckAdmitsSolana(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	constraints := multiChainAddressChecks(t, db)
 
@@ -92,6 +93,7 @@ func TestEveryMultiChainAddressCheckAdmitsSolana(t *testing.T) {
 
 // Losing `destination_address <> source_address` lets a sweep pay a fee to move nothing.
 func TestSelfTransferBranchSurvivedTheSolanaWidening(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	checked := 0

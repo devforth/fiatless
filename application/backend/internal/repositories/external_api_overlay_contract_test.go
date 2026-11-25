@@ -8,6 +8,7 @@ import (
 )
 
 func TestExternalAPIRequestedAssetWithoutAccountIsNotSpendable(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)

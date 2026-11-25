@@ -142,6 +142,7 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 
 // No hold setting: a send holds its fee limit plus a TRC-20 call's bandwidth, and at least an activating TRX payout.
 func TestTheHoldFollowsTheFeeLimit(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	for feeLimit, want := range map[int64]int64{
 		15_000_000: 15_400_000, 1_000_000: 1_400_000, 700_000: 1_100_000, 0: 1_100_000,
@@ -158,6 +159,7 @@ func TestTheHoldFollowsTheFeeLimit(t *testing.T) {
 }
 
 func TestReferenceBlockRequiresCompleteEvidence(t *testing.T) {
+	t.Parallel()
 	complete := &api.BlockExtention{
 		Blockid:     make([]byte, 32),
 		BlockHeader: &core.BlockHeader{RawData: &core.BlockHeaderRaw{Number: 42}},
@@ -201,6 +203,7 @@ func TestReferenceBlockRequiresCompleteEvidence(t *testing.T) {
 }
 
 func TestBroadcastRawRefusesUnusableBytes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	disconnected := NewNodeRPC(nil)
 

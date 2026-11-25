@@ -126,6 +126,7 @@ func requireArrivalRefusal(t *testing.T, err error, code string) {
 // The door, from the terminal: C's token becomes requested, the worker posts the payment once, the merchant is told,
 // getTransaction answers, and a deposit of it now is an ordinary one. A second accept changes nothing.
 func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	paidC := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 250_000_000)}, nil))
@@ -214,6 +215,7 @@ func (f unrequestedFixture) block(t *testing.T, position int64) canonical.BlockR
 
 // Dismissing credits nothing, and only money that arrives after it opens a new incident.
 func TestDismissingCreditsNothingAndOnlyNewMoneyOpensAgain(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.transferAt(t, 100, f.stranger, f.customerD, "1000000000000000000"))
 	first := f.incident(t, f.depositD, f.native, "open")
@@ -252,6 +254,7 @@ func TestDismissingCreditsNothingAndOnlyNewMoneyOpensAgain(t *testing.T) {
 
 // Each refusal names why; a stale incident with nothing left is resolved, so the alert clears.
 func TestTheArrivalDoorRefusesWhatItCannotDecide(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.transferAt(t, 100, f.stranger, f.customerD, "1000000000000000000"))
 	dismissed := f.incident(t, f.depositD, f.native, "open")
@@ -306,6 +309,7 @@ func TestTheArrivalDoorRefusesWhatItCannotDecide(t *testing.T) {
 // Two operators accept at once: the second waits for the first and finds its decision; a worker run meanwhile posts
 // nothing, and the next one posts once.
 func TestRacingAcceptsCreditOnce(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
@@ -354,6 +358,7 @@ func TestRacingAcceptsCreditOnce(t *testing.T) {
 
 // Two replicas' workers after an accept: one holds the payment's late claim, the other passes it by; it posts once.
 func TestTwoWorkersPostAnAcceptedArrivalOnce(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
@@ -388,6 +393,7 @@ func TestTwoWorkersPostAnAcceptedArrivalOnce(t *testing.T) {
 // The worker confirms a second payment while the door accepts the 40 the operator saw: the door waits for it and
 // refuses, naming 42, and writes nothing; accepting the 42 then credits both, once.
 func TestAnAcceptWaitingOnAConfirmationIsRefusedUntilTheOperatorSeesIt(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
@@ -455,6 +461,7 @@ func TestAnAcceptWaitingOnAConfirmationIsRefusedUntilTheOperatorSeesIt(t *testin
 // The operator saw dust; a stranger's 500 confirmed before the command ran. The dismissal is refused, naming
 // 500.000001, and writes nothing; the money stays open until a dismissal of what is there now covers it.
 func TestADismissalOfMoneyThatArrivedAfterTheOperatorLookedIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 1)}, nil))
@@ -492,6 +499,7 @@ func TestADismissalOfMoneyThatArrivedAfterTheOperatorLookedIsRefused(t *testing.
 // The command starts while the incident reads the dust and a confirmation of a 500 holds the wallet's lock: the door
 // waits for it, then refuses, naming 500.000001, and covers nothing.
 func TestADismissalWaitingOnAConfirmationIsRefused(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 1)}, nil))
@@ -544,6 +552,7 @@ func TestADismissalWaitingOnAConfirmationIsRefused(t *testing.T) {
 // payment still confirming undecided, and its confirmation opens a new incident that a second accept credits. Nothing
 // is left uncounted.
 func TestAPaymentWrittenWhileTheDoorAcceptsIsRaisedAgain(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	// Dust dismissed first: the acceptance credits it too, so it no longer offsets what arrives after.
 	f.confirmPayment(t, f.payAt(t, 99, f.stranger, []chainevm.LogObservation{
@@ -606,6 +615,7 @@ func TestAPaymentWrittenWhileTheDoorAcceptsIsRaisedAgain(t *testing.T) {
 // confirms, not the money the door just covered. (An accept holds the asset's writes at the address too: a payment
 // written meanwhile names the wallet, TestAPaymentWrittenWhileAnAcceptRequestsTheAssetNamesTheWallet.)
 func TestAConfirmationWaitingOnTheDoorCountsWhatTheDoorLeft(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
@@ -650,6 +660,7 @@ func TestAConfirmationWaitingOnTheDoorCountsWhatTheDoorLeft(t *testing.T) {
 
 // A decided incident is evidence: not even the runtime role rewrites it.
 func TestADecidedIncidentIsNeverRewritten(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.transferAt(t, 100, f.stranger, f.customerD, "1000000000000000000"))
 	incident := f.incident(t, f.depositD, f.native, "open")
@@ -666,6 +677,7 @@ func TestADecidedIncidentIsNeverRewritten(t *testing.T) {
 // The door holds the payments before the wallet's lock, so a worker confirming one of them while the door waits
 // passes it by. One still confirming was not decided: once it confirms it is raised again, not credited.
 func TestAWorkerPassesByAPaymentTheDoorHolds(t *testing.T) {
+	t.Parallel()
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
@@ -728,6 +740,7 @@ func TestAWorkerPassesByAPaymentTheDoorHolds(t *testing.T) {
 // On Ethereum and BSC: accepting a stranger's ether at token-only D credits it alone, not our top-up or the leftover
 // D swept back, nor its fee.
 func TestAcceptingUnrequestedEtherLeavesOurOwnTransfersOut(t *testing.T) {
+	t.Parallel()
 	for _, network := range evmNetworks {
 		t.Run(network.name, func(t *testing.T) {
 			f := seedUnrequestedOn(t, network.reference)

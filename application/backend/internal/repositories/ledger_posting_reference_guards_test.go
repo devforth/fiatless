@@ -23,6 +23,7 @@ func insertPosting(db *gorm.DB, posting models.ProjectAssetPosting) error {
 }
 
 func TestChainEffectPostingMustMatchTheCanonicalEffect(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -67,6 +68,7 @@ func TestChainEffectPostingMustMatchTheCanonicalEffect(t *testing.T) {
 }
 
 func TestWithdrawalSettlementPostingMustBeADebit(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -94,6 +96,7 @@ func TestWithdrawalSettlementPostingMustBeADebit(t *testing.T) {
 
 // Reachable only while the withdrawal is still broadcast with its transaction linked; the fixture sits there.
 func TestWithdrawalSettlementNeedsTheWithdrawalTransactionRole(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedSettlementWithoutTransactionRole(t, db, fixture)
@@ -194,6 +197,7 @@ func seedSettlementWithoutTransactionRole(
 }
 
 func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -243,6 +247,7 @@ func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
 }
 
 func TestWithdrawalFeeNeedsAWellFormedRawFee(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -285,6 +290,7 @@ func TestWithdrawalFeeNeedsAWellFormedRawFee(t *testing.T) {
 
 // Controls here are refusals by the next arm down: a settling rent posting needs a landed Solana intent.
 func TestRentSettlementArms(t *testing.T) {
+	t.Parallel()
 	// Six decimals, the token's precision: more would be refused for precision and pass for the wrong reason.
 	rentAmount := testutil.MustParseExactAmount("0.002039")
 
@@ -338,6 +344,7 @@ func TestRentSettlementArms(t *testing.T) {
 
 // An OP-stack L1 fee past its hold is posted as the chain charged it, beside the incident naming exactly the excess.
 func TestAPayoutFeePastItsHoldIsPostedOnlyBesideItsIncident(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -394,6 +401,7 @@ func TestAPayoutFeePastItsHoldIsPostedOnlyBesideItsIncident(t *testing.T) {
 
 // Nothing else notices a posting whose hold stays active: the reservation points at the posting, not back.
 func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -420,6 +428,7 @@ func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
 
 // The non-deferrable FK refuses first (23503), so the deferred trigger arm never runs.
 func TestOperatorAdjustmentAuditArmIsTakenByTheForeignKey(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
@@ -451,6 +460,7 @@ func TestOperatorAdjustmentAuditArmIsTakenByTheForeignKey(t *testing.T) {
 }
 
 func TestReversalMustInvertItsOriginal(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
@@ -484,6 +494,7 @@ func TestReversalMustInvertItsOriginal(t *testing.T) {
 // Both ELSE arms are dead: an immediate CHECK closes the value set before the deferred trigger runs.
 // Two CHECKs refuse an unknown source_type; the one named is declaration order (ck_ first in pg_dump).
 func TestUnreachablePostingSourceArmsAreTheTableCheck(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(

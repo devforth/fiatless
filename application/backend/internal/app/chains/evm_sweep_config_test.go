@@ -48,6 +48,7 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 
 // The policies are read live (evmsweep's live policy tests); an enabled lane needs none to compose.
 func TestSweepingWithNoPolicyIsTheDefaultNotARefusal(t *testing.T) {
+	t.Parallel()
 	enabled, err := validEVMSweepConfig().resolve()
 	if err != nil || !enabled {
 		t.Fatalf("an enabled lane: enabled=%t err=%v", enabled, err)
@@ -56,6 +57,7 @@ func TestSweepingWithNoPolicyIsTheDefaultNotARefusal(t *testing.T) {
 
 // Another replica may own the lane: switched off here, it composes nothing and refuses nothing.
 func TestPoliciesWithThisReplicasSwitchOffAreNotAMistake(t *testing.T) {
+	t.Parallel()
 	config := validEVMSweepConfig()
 	config.Enabled = false
 	enabled, err := config.resolve()

@@ -14,6 +14,7 @@ import (
 
 // Valid JSON one byte past the ceiling was cut and reported as malformed JSON; it is refused by name.
 func TestAnAnswerPastTheCeilingIsNamedNotReadAsMalformed(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int{maxResponseBytes, maxResponseBytes + 1} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			body, end := `{"result":{"status":"success","validated":true,"ledger_index":7,"account_data":{"Sequence":3,`+

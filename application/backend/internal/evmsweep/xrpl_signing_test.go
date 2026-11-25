@@ -153,6 +153,7 @@ func mustDecodeHex(t *testing.T, blob string) []byte {
 
 // Before the bytes are persisted: each lie is refused after signing and leaves no intent behind.
 func TestAnXRPConsolidationRefusesSignedBytesThatAreNotItsPlan(t *testing.T) {
+	t.Parallel()
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
 	fixture.enrol(t)
@@ -224,6 +225,7 @@ func xrplPersistedState(
 }
 
 func TestPersistedXRPLSweepBytesAreDecodedAgainstTheirPlan(t *testing.T) {
+	t.Parallel()
 	deposit, treasury := newXRPLSweepKey(t), newXRPLSweepKey(t)
 	plan := &models.EVMSweepNativePlan{
 		SourceAddress: deposit.address, DestinationAddress: treasury.address,

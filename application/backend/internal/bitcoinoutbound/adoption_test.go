@@ -12,6 +12,7 @@ import (
 )
 
 func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -91,6 +92,7 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 }
 
 func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -153,6 +155,7 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 
 // A cheaper retry must not shrink the hold: the dearer original may be the one that lands.
 func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	ctx := context.Background()
@@ -242,6 +245,7 @@ func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
 }
 
 func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
@@ -268,6 +272,7 @@ func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
 }
 
 func TestAdoptionRefusesATransactionThisWithdrawalDidNotSign(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 

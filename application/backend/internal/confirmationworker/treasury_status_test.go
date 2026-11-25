@@ -13,6 +13,7 @@ import (
 
 // One place the console reads, per network and asset: counted since when, or why not.
 func TestTreasuryFundingSaysWhyItIsNotCounted(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		network treasuryNetwork
@@ -160,6 +161,7 @@ func TestTheCatchUpRefusalRunsAsTheRuntimeRole(t *testing.T) {
 // An XRPL walk proves [floor, boundary] only. Its gate opens once the node's own balance reading adds up to the
 // walked history: money from before the floor is missing from the sum, so such a treasury never opens.
 func TestAnXRPLTreasuryWalkedFromAFloorOpensNoGate(t *testing.T) {
+	t.Parallel()
 	t.Run("funded before the floor", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, xrplTreasury)
 		// Its 500 XRP arrived before the floor; the walk found only the later 400 it sent.

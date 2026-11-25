@@ -89,6 +89,7 @@ func (f spendGateFixture) exec(t *testing.T, query string, args ...any) {
 }
 
 func TestSpendGateAdmitsAHealthyNonEVMCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
 		UPDATE chain_sync_checkpoints SET stream = 'live:tron:canonical:v1'
@@ -102,6 +103,7 @@ func TestSpendGateAdmitsAHealthyNonEVMCheckpoint(t *testing.T) {
 }
 
 func TestSpendGateRefusesAStaleNonEVMCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
 		UPDATE chain_sync_checkpoints
@@ -116,6 +118,7 @@ func TestSpendGateRefusesAStaleNonEVMCheckpoint(t *testing.T) {
 }
 
 func TestSpendGateRefusesAHaltedNonEVMCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
 		UPDATE chain_sync_checkpoints
@@ -131,6 +134,7 @@ func TestSpendGateRefusesAHaltedNonEVMCheckpoint(t *testing.T) {
 }
 
 func TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
 		INSERT INTO chain_runtime_identities (
@@ -149,6 +153,7 @@ func TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint(t *testing.T) {
 }
 
 func TestSpendGateRefusesAmbiguousCanonicalLanes(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
 		INSERT INTO chain_sync_checkpoints (
@@ -177,6 +182,7 @@ func TestSpendGateRefusesAmbiguousCanonicalLanes(t *testing.T) {
 
 // The guard key-shares the canonical lane while the reservation is written: nothing removes it under the payout.
 func TestSpendGateHoldsTheCanonicalLaneWhileTheReservationIsWritten(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	// Fires after the guard, by name, and waits there for the test.
 	fixture.exec(t, `
@@ -211,6 +217,7 @@ func TestSpendGateHoldsTheCanonicalLaneWhileTheReservationIsWritten(t *testing.T
 // Before: a payout an operator's hold on payout sends kept unclaimed read no waiting reason. Now it reads why, as the
 // recovery hold's do, and the reason goes once the hold is released.
 func TestAPayoutHeldByAnOperatorsHoldOnSendsSaysWhyItWaits(t *testing.T) {
+	t.Parallel()
 	fixture := seedSpendGateFixture(t)
 	before := fixture.waitingReason(t)
 	if before == "network_unavailable" {
@@ -232,6 +239,7 @@ func TestAPayoutHeldByAnOperatorsHoldOnSendsSaysWhyItWaits(t *testing.T) {
 }
 
 func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	// Built by hand: a chain code is immutable, so the network must be non-canonical from the start.
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()

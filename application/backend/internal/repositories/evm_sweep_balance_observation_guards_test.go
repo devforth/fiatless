@@ -17,6 +17,7 @@ import (
 )
 
 func TestEVMSweepBalanceObservationRejectsInvalidAtomicValues(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
 		chainID: mustBigInt("8453"), balance: mustBigInt("1"),
@@ -71,6 +72,7 @@ func TestEVMSweepBalanceObservationRejectsInvalidAtomicValues(t *testing.T) {
 }
 
 func TestEVMSweepBalanceObservationIsAppendOnly(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
 		chainID: mustBigInt("8453"), balance: mustBigInt("1"),
@@ -100,6 +102,7 @@ func TestEVMSweepBalanceObservationIsAppendOnly(t *testing.T) {
 }
 
 func TestEVMSweepBalanceObservationRejectsBrokenForeignKeys(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
 		chainID: mustBigInt("8453"), balance: mustBigInt("1"),

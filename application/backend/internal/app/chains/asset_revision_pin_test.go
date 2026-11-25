@@ -201,6 +201,7 @@ func createWithdrawal(
 }
 
 func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
@@ -292,6 +293,7 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 
 // Staged deterministically: the admission fires on startup's first node call, between Provision's two revision reads.
 func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
@@ -382,6 +384,7 @@ func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
 }
 
 func TestPinAssetRevisionBoundaries(t *testing.T) {
+	t.Parallel()
 	if pinned, err := pinAssetRevision("XRPL", 0, 1); err != nil || pinned != 1 {
 		t.Fatalf("a fresh deployment was refused its own first revision: %d, %v", pinned, err)
 	}

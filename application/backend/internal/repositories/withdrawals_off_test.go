@@ -16,6 +16,7 @@ import (
 
 // Payouts of an active asset that are off, by its row or by its network's lane, are named as such.
 func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	withdraw := func(store *repositories.SQLExternalAPIStore, asset uuid.UUID) error {

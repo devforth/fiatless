@@ -16,6 +16,7 @@ import (
 // Behind 100,000 dust payments, each detected and confirmed and due to another endpoint: a claim's detection checks
 // and the lane's lease recovery read a handful of rows, on absent, stale and fresh statistics, auto and generic plans.
 func TestTheDetectionChecksReadAHandfulOfRowsBehindDust(t *testing.T) {
+	testutil.Budget(t)
 	const dust = 100_000
 	for _, statistics := range []string{"absent", "stale", "fresh"} {
 		t.Run(statistics, func(t *testing.T) {

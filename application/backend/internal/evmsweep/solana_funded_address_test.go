@@ -32,6 +32,7 @@ func (fundedAddressRPC) GetMinimumBalanceForRentExemption(
 
 // Round 22b: such an address is missing, not unusable, or one outsider's transfer stops every sweep of the mint.
 func TestATokenAccountAddressAnOutsiderFundedReadsMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	owner, mint := solana.NewWallet().PublicKey().String(), solana.NewWallet().PublicKey().String()
 	for _, test := range []struct {

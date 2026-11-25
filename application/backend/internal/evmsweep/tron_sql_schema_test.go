@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 
 // A misspelled column is not a compile error: run the raw SQL against the live schema with an unknown id.
 func TestTronWorkerQueriesParseAgainstTheLiveSchema(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	// networkIDs too: with an empty list the session-closing query silently does nothing.
 	network := uuid.New()
@@ -49,6 +50,7 @@ func TestTronWorkerQueriesParseAgainstTheLiveSchema(t *testing.T) {
 }
 
 func TestTronExpiredUnsentCandidateQueryParses(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -65,6 +67,7 @@ func TestTronExpiredUnsentCandidateQueryParses(t *testing.T) {
 
 // A broken replay loader makes a signed retry look like fresh work, and the lane would sign again.
 func TestTronPersistedAttemptQueryParses(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
 	err := db.Transaction(func(tx *gorm.DB) error {

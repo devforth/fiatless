@@ -9,6 +9,7 @@ import (
 
 // Base58 includes 'T', so only length separates Tron (34 chars) from Solana (35+).
 func TestTheThreeAddressBandsDoNotOverlap(t *testing.T) {
+	t.Parallel()
 	profiles := map[string]ProtocolProfile{
 		"EVM":    EIP155Profile,
 		"Tron":   TronProfile,
@@ -47,6 +48,7 @@ func TestTheThreeAddressBandsDoNotOverlap(t *testing.T) {
 }
 
 func TestTheSolanaProfileRefusesWhatASweepMustNeverName(t *testing.T) {
+	t.Parallel()
 	accepted := "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 	if !SolanaProfile.canonicalStoredAddress(accepted) {
 		t.Fatalf("%q is not a canonical stored Solana address", accepted)
@@ -76,6 +78,7 @@ func TestTheSolanaProfileRefusesWhatASweepMustNeverName(t *testing.T) {
 
 // Token-2022 transfer hooks and fees change the arriving amount, so it is refused at policy validation.
 func TestSolanaSweepsTheOriginalTokenProgramOnly(t *testing.T) {
+	t.Parallel()
 	if !sweepableStandards[models.AssetStandardSolanaSPL][SolanaProfile.Namespace] {
 		t.Fatal("the original SPL Token Program is not sweepable on Solana")
 	}
@@ -103,6 +106,7 @@ func TestSolanaSweepsTheOriginalTokenProgramOnly(t *testing.T) {
 
 // A prefix that disagrees with ingestion matches no row, and the lane silently finds nothing to sweep.
 func TestTheSolanaAssetKeyPrefixMatchesTheCanonicalIdentity(t *testing.T) {
+	t.Parallel()
 	const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 	want := "solana:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA:" + mint
 	if got := SolanaProfile.tokenAssetKey(mint); got != want {
@@ -116,6 +120,7 @@ func TestTheSolanaAssetKeyPrefixMatchesTheCanonicalIdentity(t *testing.T) {
 }
 
 func TestASolanaSweepPolicyIsResolvable(t *testing.T) {
+	t.Parallel()
 	profile, err := profileFor(SolanaProfile.Namespace)
 	if err != nil {
 		t.Fatalf("the Solana namespace is not a supported sweep protocol: %v", err)

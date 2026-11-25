@@ -183,6 +183,7 @@ func (f *drainFixture) readTreasury(t *testing.T) {
 // asked once a pass at the block the plan then reads, and its wallet is planned. Each pilot ERC-20's recorded answer
 // to a holder's transfer of nothing to itself passes, Ethereum USDT's empty return included.
 func TestATokenThatAcceptsTheTreasuryIsProbedAtThePlansBlockThenPlanned(t *testing.T) {
+	t.Parallel()
 	for _, recorded := range []string{
 		"ethereum-mainnet-usdt-self-transfer-zero-from-holder.json",
 		"ethereum-mainnet-usdc-self-transfer-zero-from-holder.json",
@@ -238,7 +239,7 @@ func requireProbedThenPlanned(t *testing.T, f *drainFixture) {
 // issuer lifts it, the token sweeps by itself, once.
 func TestAFrozenUSDTTreasuryHoldsItsSweepsAndNothingElse(t *testing.T) {
 	logs := captureSweepLaneLog(t)
-	f := newDrainFixture(t, 450*time.Millisecond, "FOR NO KEY UPDATE")
+	f := newDrainFixture(t, 100*time.Millisecond, "FOR NO KEY UPDATE")
 	payouts := f.payoutWorker(t)
 	f.readTreasury(t)
 	if got := f.tokenPayable(t, payouts); got != "3" {
@@ -447,9 +448,11 @@ func requireHoldLoggedOnce(t *testing.T, logs string) {
 // A pause refuses every transfer, the treasury's own included: each of the token's wallets waits with no attempt
 // spent, and the first pass after the unpause sweeps each, once, with no operator.
 func TestAPausedTokenWaitsUnchargedAndSweepsOnceItResumes(t *testing.T) {
+	t.Parallel()
 	for _, recorded := range []string{usdtPaused, usdcPaused} {
 		t.Run(recorded, func(t *testing.T) {
-			f := newDrainFixture(t, 450*time.Millisecond, "FOR NO KEY UPDATE")
+			t.Parallel()
+			f := newDrainFixture(t, 100*time.Millisecond, "FOR NO KEY UPDATE")
 			second := newSweepDepositWallet(t, f.db, f.asset)
 			f.seedDeposit(t, second, f.asset.TokenAssetID, 6, "2")
 			wallets := []uuid.UUID{f.tokenWallet.ID, second.ID}
@@ -504,7 +507,8 @@ func TestAPausedTokenWaitsUnchargedAndSweepsOnceItResumes(t *testing.T) {
 // A probe the node does not answer records no refusal: the native sweep goes on, the token's wallet waits uncharged
 // rather than plan unprobed, and once the node answers it is swept, each send once.
 func TestATreasuryProbeTheNodeDoesNotAnswerHoldsNothing(t *testing.T) {
-	f := newDrainFixture(t, 450*time.Millisecond, "FOR NO KEY UPDATE")
+	t.Parallel()
+	f := newDrainFixture(t, 100*time.Millisecond, "FOR NO KEY UPDATE")
 	f.world.refuseTransfers(refusedSender(sweepTreasuryAddress, errors.New("dial tcp: connection refused")))
 	nativeSettled := func() bool { return f.itemStatus(t, f.nativeWallet.ID, f.asset.NativeAssetID) == "settled" }
 	f.scanner.start()

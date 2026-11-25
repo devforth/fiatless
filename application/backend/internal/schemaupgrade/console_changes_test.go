@@ -899,7 +899,6 @@ func liveTables(f *liveFixture) []liveTable {
 
 // Rolled back: silent. Committed: exactly one {"t": table}, and not before COMMIT. Bookkeeping: silent.
 func TestEveryConsoleTableNotifiesOnceAfterCommitAndNeverForBookkeeping(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	f := seedLiveFixture(t)
 	listener := listenAsTheConsole(t, f.db)
 	cases := liveTables(f)
@@ -984,7 +983,6 @@ func TestTheNotifyingTablesAreExactlyTheConsoleTopicTables(t *testing.T) {
 		t.Fatalf("TABLE_TOPICS parsed to %q: empty or repeated, so the comparison would prove nothing", topicTables)
 	}
 
-	t.Cleanup(startPostgres(t))
 	if notifying := notifyingTables(t, testutil.NewPostgresDB(t)); !slices.Equal(notifying, topicTables) {
 		t.Errorf("tables with a console trigger = %q\nTABLE_TOPICS in liveTopics.ts = %q\n"+
 			"A table only in TABLE_TOPICS never moves its topics; one only in the database wakes no page.",

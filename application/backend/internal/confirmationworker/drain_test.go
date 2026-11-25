@@ -35,6 +35,7 @@ func (r *scriptedRunner) ProcessNext(_ context.Context, blockchainID uuid.UUID, 
 }
 
 func TestDrainRejectsInvalidConfiguration(t *testing.T) {
+	t.Parallel()
 	runner := &scriptedRunner{}
 	for _, test := range []struct {
 		name            string
@@ -58,6 +59,7 @@ func TestDrainRejectsInvalidConfiguration(t *testing.T) {
 }
 
 func TestDrainStopsWhenCaughtUp(t *testing.T) {
+	t.Parallel()
 	blockchainID := uuid.New()
 	runner := &scriptedRunner{errors: []error{nil, nil, fmt.Errorf("queue empty: %w", ErrNoTransaction), errors.New("must not be called")}}
 
@@ -77,6 +79,7 @@ func TestDrainStopsWhenCaughtUp(t *testing.T) {
 }
 
 func TestDrainYieldsAtLimit(t *testing.T) {
+	t.Parallel()
 	runner := &scriptedRunner{errors: []error{nil, nil, errors.New("must not be called")}}
 
 	result, err := Drain(context.Background(), runner, uuid.New(), "live", 2)
@@ -92,6 +95,7 @@ func TestDrainYieldsAtLimit(t *testing.T) {
 }
 
 func TestDrainPropagatesOperationalError(t *testing.T) {
+	t.Parallel()
 	operationalErr := errors.New("database unavailable")
 	runner := &scriptedRunner{errors: []error{nil, operationalErr}}
 
@@ -105,6 +109,7 @@ func TestDrainPropagatesOperationalError(t *testing.T) {
 }
 
 func TestDrainParksAFailedTransactionAndKeepsGoing(t *testing.T) {
+	t.Parallel()
 	stuck := uuid.New()
 	failure := &TransactionError{TransactionID: stuck, Err: errors.New("project asset account is closed")}
 	runner := &scriptedRunner{errors: []error{failure, nil, ErrNoTransaction}}
@@ -194,6 +199,7 @@ func TestTheConfirmationTaskRunsAgainAtOnceOnlyWhileItsRunsFillUp(t *testing.T) 
 }
 
 func TestDrainChecksContextBeforeEveryInvocation(t *testing.T) {
+	t.Parallel()
 	t.Run("already canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

@@ -43,6 +43,7 @@ func (f *outboundFixture) failSpent(t *testing.T, attested bool) (ops.FailedSpen
 // The C4 regression: a transaction the payout never signed spends its coin. Settlement and fail-payout refuse it, and
 // before fail-spent-payout it kept both holds for good.
 func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -102,6 +103,7 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 
 // One of two coins spent elsewhere: the payout is parked at once, and the door gives the other coin back.
 func TestTheSpentCoinsDoorGivesBackTheCoinsNoTransactionSpent(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 300_000)
 	f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 300_000)
@@ -175,6 +177,7 @@ func TestTheSpentCoinsDoorEndsAQueuedOrStrandedPayoutButNotOneALiveClaimHolds(t 
 
 // A coin the node takes ends its missing episode: reserving it clears the answer.
 func TestACoinTheNodeTakesForgetsItWasCalledMissing(t *testing.T) {
+	t.Parallel()
 	f := newOutboundFixture(t)
 	coin := f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	mustExec(t, f.db, `UPDATE bitcoin_utxos SET node_missing_since_position = 1 WHERE id = ?`, coin)
@@ -187,6 +190,7 @@ func TestACoinTheNodeTakesForgetsItWasCalledMissing(t *testing.T) {
 
 // The door refuses while any version of the payout can still land, and for a payout with no signed coins.
 func TestTheSpentCoinsDoorRefusesWithoutAForeignConfirmedSpend(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		attested bool

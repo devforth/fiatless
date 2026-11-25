@@ -53,7 +53,6 @@ var chainhashAdoption = []struct {
 
 // Both ways: a converted family must match pkg/chainhash, and an unconverted one must still differ.
 func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	var converted, pending []string

@@ -37,6 +37,7 @@ func (n settlementOnlyNode) Simulate(context.Context, map[string]any) (string, e
 }
 
 func TestSettlementAbsorbsTheIdleOutcomeAndNothingElse(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	worker, err := NewWorker(f.store, settlementOnlyNode{t: t}, f.signer, WorkerConfig{
 		Owner: "xrpl-settlement", ProviderID: "rippled",

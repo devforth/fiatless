@@ -13,6 +13,7 @@ import (
 )
 
 func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
+	t.Parallel()
 	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
 
 	t.Run("no outbound lane advertises no withdrawal", func(t *testing.T) {
@@ -76,6 +77,7 @@ func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 }
 
 func TestTronProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
+	t.Parallel()
 	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
 
 	t.Run("no outbound lane advertises no withdrawal", func(t *testing.T) {

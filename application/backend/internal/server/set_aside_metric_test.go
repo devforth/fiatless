@@ -13,12 +13,6 @@ import (
 
 // Only an item waiting for an operator counts: one still failing may yet recover on its own.
 func TestTheSetAsideMetricCountsOnlyItemsWaitingForAnOperator(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	ownerDB := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	mustSeed(t, ownerDB, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Metric', 'MTR', true)`,

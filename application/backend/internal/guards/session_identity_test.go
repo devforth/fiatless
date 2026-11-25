@@ -9,7 +9,6 @@ import (
 // The role harness uses SET ROLE, which changes current_user but not session_user, so a branch on
 // session_user is never tested as deployed. The two-argument pg_has_role defaults to current_user.
 func TestNoSchemaObjectBranchesOnSessionUser(t *testing.T) {
-	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	// Comments are stripped: prose naming session_user is not a branch on it.

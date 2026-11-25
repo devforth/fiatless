@@ -11,6 +11,7 @@ import (
 // The task's error is stored in task_health and logged: a node's free-text error_message, which can quote a keyed
 // path, never reaches it; its error code does.
 func TestANodesErrorMessageNeverReachesTheError(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"result":{"error":"slowDown","error_message":` +
 			`"see https://node.example/v1/KEY-0f9e8d7c","status":"error"}}`))

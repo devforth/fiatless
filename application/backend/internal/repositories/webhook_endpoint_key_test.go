@@ -48,6 +48,7 @@ func webhookCallAs(t *testing.T, router *routes.Router, keyID, method, target, b
 // Round 29 SA-02 and SA-03: registering a URL again gave any manage key the live secret, unrecorded, and a
 // rotation or a disable named no key. Run as the runtime role, so the audit rows need only its grants.
 func TestARegistrationAgainReturnsNoSecretAndEachChangeNamesItsKey(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	router := newWebhookAPIRouter(t, runtimeRoleDB(t, db), webhookAPISigningKey)
 	const url = "https://merchant.example.com/hooks/fiatless"

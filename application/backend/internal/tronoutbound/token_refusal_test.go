@@ -108,6 +108,7 @@ func (f adoptionFixture) refusalFixture(t *testing.T) (trc20Payout, string) {
 // The issuer froze or paused the token on the treasury: its payout fails by name unsigned, burning no fee, and payable
 // reads 0; once the token lets the treasury send again, the next payout pays and payable reads the treasury again.
 func TestAPayoutOfATokenThatRefusesTheTreasuryFailsUnsignedAndPayableReadsZero(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)
 	node := &treasuryNode{trx: plentySun, tokens: plentySun, simulate: func(string) error { return tokenRevert }}
@@ -139,6 +140,7 @@ func TestAPayoutOfATokenThatRefusesTheTreasuryFailsUnsignedAndPayableReadsZero(t
 // The token refuses only this destination, as a recipient blacklist does: the payout fails by name unsigned and the
 // treasury, which may send, keeps its payable. It holds exactly the amount, so the refusal is not the treasury's.
 func TestAPayoutToADestinationTheTokenRefusesFailsUnsignedAndKeepsPayable(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, destination := f.refusalFixture(t)
 	node := &treasuryNode{trx: plentySun, tokens: tokenPayoutAtomic, simulate: func(recipient string) error {
@@ -164,6 +166,7 @@ func TestAPayoutToADestinationTheTokenRefusesFailsUnsignedAndKeepsPayable(t *tes
 // The gate's reading predates a spend from the treasury: the head refuses the amount while the treasury's own transfer
 // passes. The treasury is short, the destination is not refused, so the payout waits refunded and pays once funded.
 func TestATRC20PayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, destination := f.refusalFixture(t)
 	node := &treasuryNode{trx: plentySun, tokens: plentySun}
@@ -194,6 +197,7 @@ func TestATRC20PayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAnAtte
 // The head balance read after a refused transfer, or after the treasury's own refused one, goes unanswered:
 // back-pressure, refunded like the simulation's, and nothing blames the treasury.
 func TestAnUnansweredHeadBalanceAfterARefusedTransferSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	unavailable := errors.New("rpc error: code = Unavailable desc = connection refused")
 	for name, own := range map[string]bool{"the transfer": false, "the treasury's own transfer": true} {
 		t.Run(name, func(t *testing.T) {
@@ -229,6 +233,7 @@ func TestAnUnansweredHeadBalanceAfterARefusedTransferSpendsNoAttempt(t *testing.
 // landing), or drained so that its own transfer is refused too. The balance is read straight after the refusal, so the
 // payout waits refunded, blaming neither the destination nor the treasury.
 func TestATRC20PayoutShortAtItsSimulationWaitsWhateverTheTreasurysOwnTransferAnswers(t *testing.T) {
+	t.Parallel()
 	for name, left := range map[string]int64{"refilled at its own transfer": tokenPayoutAtomic - 1, "drained": 0} {
 		t.Run(name, func(t *testing.T) {
 			f := newAdoptionFixture(t)
@@ -261,6 +266,7 @@ func TestATRC20PayoutShortAtItsSimulationWaitsWhateverTheTreasurysOwnTransferAns
 // The token refuses this destination, and a spend drains the treasury after its balance was read whole: its own
 // transfer is refused for the balance, not by the token, so the payout waits refunded and nothing blames the treasury.
 func TestATreasuryDrainedBeforeItsOwnTransferIsNotBlamedForTheTokensRefusal(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, destination := f.refusalFixture(t)
 	asked := 0
@@ -291,6 +297,7 @@ func TestATreasuryDrainedBeforeItsOwnTransferIsNotBlamedForTheTokensRefusal(t *t
 // The payout's simulation is refused on a treasury short at its head, and a refill lands before the balance is read:
 // the balance holds the amount and the transfer, asked again, passes, so the payout pays on its first attempt.
 func TestATRC20PayoutRefusedOnlyBeforeARefillPays(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, destination := f.refusalFixture(t)
 	refused := false
@@ -314,6 +321,7 @@ func TestATRC20PayoutRefusedOnlyBeforeARefillPays(t *testing.T) {
 
 // A simulation the node does not answer is back-pressure: the payout waits with its attempt refunded, then pays.
 func TestAnUnansweredTransferSimulationSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
 	unavailable := errors.New("rpc error: code = Unavailable desc = connection refused")
 	for name, simulate := range map[string]func(string, string) error{
 		"the transfer": func(string, string) error { return unavailable },
@@ -365,6 +373,7 @@ func TestAnUnansweredTransferSimulationSpendsNoAttempt(t *testing.T) {
 
 // A transfer that simulated cleanly can still succeed on chain with no Transfer: the payout fails, never confirms.
 func TestATronSuccessThatMovedNothingSettlesFailed(t *testing.T) {
+	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)
 	node := &treasuryNode{trx: plentySun, tokens: plentySun}
@@ -408,6 +417,7 @@ func TestATronSuccessThatMovedNothingSettlesFailed(t *testing.T) {
 
 // The schema refuses what a settlement trusting the receipt alone would write: a Tron principal with no transfer.
 func TestTheLedgerRefusesATronPrincipalWithoutItsTransfer(t *testing.T) {
+	t.Parallel()
 	for name, moved := range map[string]bool{"moved nothing": false, "its transfer": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newAdoptionFixture(t)

@@ -15,6 +15,7 @@ import (
 
 // Two explicit transactions, not goroutines: a goroutine race measures connection setup and hides the bug.
 func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
+	t.Parallel()
 	const quota = 20
 	db := testutil.NewPostgresDB(t)
 	store := newExternalStore(t, db)
@@ -101,6 +102,7 @@ const insertWebhookEndpointSQL = `
 	) VALUES ($1, $2, NULL, 1, 'active', 'quota-test', now(), now())`
 
 func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
+	t.Parallel()
 	status := http.StatusInternalServerError
 	fixture := newWebhookFixture(t, func() int { return status })
 	store := newExternalStore(t, fixture.db)

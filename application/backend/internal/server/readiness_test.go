@@ -33,12 +33,6 @@ const (
 )
 
 func TestReadinessAnswersFromRealState(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	t.Run("a heart-beating money lane is ready", func(t *testing.T) {
 		runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))
 		router, _ := readinessFixture(t, runtimeDB)
@@ -280,12 +274,6 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 
 // Each arm rewrites only the recorded version: the comparison is under test, not a downgraded schema.
 func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	t.Run("a database recorded at the shipped head is ready", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
 		installSchemaMigrationsRow(t, ownerDB, schemahead.Version, false)

@@ -22,6 +22,7 @@ type activeNativeReservationEdgeFixture struct {
 }
 
 func TestEVMSweepReservationActiveReplayRejectsReservedByConflict(t *testing.T) {
+	t.Parallel()
 	edge := newActiveNativeReservationEdgeFixture(
 		t, uuid.New(), "reservation-edge-owner",
 	)
@@ -55,6 +56,7 @@ func TestEVMSweepReservationActiveReplayRejectsReservedByConflict(t *testing.T) 
 }
 
 func TestEVMSweepReservationTokenCollisionIsGlobalAcrossItems(t *testing.T) {
+	t.Parallel()
 	edge := newActiveNativeReservationEdgeFixture(
 		t, uuid.New(), "global-token-native-owner",
 	)

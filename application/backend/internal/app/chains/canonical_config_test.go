@@ -43,6 +43,7 @@ func TestEVMInitUsesInjectedProcessMode(t *testing.T) {
 }
 
 func TestEVMInitRejectsUnvalidatedInjectedMode(t *testing.T) {
+	t.Parallel()
 	chain := &evmChain{}
 	if _, err := chain.Init(Deps{Mode: config.Mode("staging")}); err == nil {
 		t.Fatal("EVM admitted an unvalidated injected process mode")
@@ -73,6 +74,7 @@ func setOptionalEnv(t *testing.T, key string, value *string) {
 }
 
 func TestCanonicalEVMTasksNeverFallBackBeforeProvision(t *testing.T) {
+	t.Parallel()
 	chain := &evmChain{}
 	if tasks := chain.Tasks(); tasks != nil {
 		t.Fatalf("canonical tasks before provisioning = %#v; want nil", tasks)
@@ -80,6 +82,7 @@ func TestCanonicalEVMTasksNeverFallBackBeforeProvision(t *testing.T) {
 }
 
 func TestValidateCanonicalEVMTasksIncludesOutboundWorkers(t *testing.T) {
+	t.Parallel()
 	networkID := uuid.New()
 	names := []string{
 		"canonical-evm-live-" + networkID.String(),

@@ -16,6 +16,7 @@ import (
 // The runbook's way out of asset_not_depositable, from the terminal: enable-asset refuses an active asset, so the
 // deposit door turns its deposits on, audited, and the accept then credits the customer once.
 func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurnsThemOn(t *testing.T) {
+	t.Parallel()
 	for _, network := range []struct{ name, reference string }{{"ethereum", "11155111"}, {"bsc", "97"}} {
 		t.Run(network.name, func(t *testing.T) {
 			f := seedUnrequestedOn(t, network.reference)
@@ -83,6 +84,7 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 
 // The same way out on Tron: a TRC-20 payment to a TRX-only address, the token enabled for payouts alone.
 func TestATronTokenArrivalWithDepositsOffIsAcceptedOnceTheDepositDoorTurnsThemOn(t *testing.T) {
+	t.Parallel()
 	f := seedTronUnrequested(t)
 	mustExec(t, f.db, `UPDATE chain_asset_states SET deposit_enabled = false WHERE chain_asset_id = ?`, f.token)
 	f.confirm(t, 100, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t2"], 7_500_000))

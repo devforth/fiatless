@@ -14,6 +14,7 @@ import (
 )
 
 func TestSendErrorClassification(t *testing.T) {
+	t.Parallel()
 	for name, testCase := range map[string]struct {
 		err  error
 		want SendOutcome
@@ -55,6 +56,7 @@ func TestSendErrorClassification(t *testing.T) {
 // Round 30 Codex C-05: the answers were mapped by count alone, so an answer as long as the question that repeated or
 // left out an outpoint read as a mempool spending none of the coins asked about.
 func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
+	t.Parallel()
 	first, second, spender := strings.Repeat("a1", 32), strings.Repeat("b2", 32), strings.Repeat("c3", 32)
 	asked := []Outpoint{{TxID: "0x" + first, Vout: 0}, {TxID: "0x" + second, Vout: 3}}
 	answer := func(txid string, vout uint32, spender string) string {

@@ -46,6 +46,7 @@ func payment(from, to string, drops string, sequence uint32) map[string]any {
 }
 
 func TestSignProducesABlobAndItsHash(t *testing.T) {
+	t.Parallel()
 	signer := deterministicSigner(t, 3)
 	destination := deterministicSigner(t, 5).Address()
 	if signer.Address() == destination {
@@ -79,6 +80,7 @@ func TestSignProducesABlobAndItsHash(t *testing.T) {
 }
 
 func TestSignedHashIsBareUppercaseHex(t *testing.T) {
+	t.Parallel()
 	signer := deterministicSigner(t, 3)
 	_, hash, err := signer.Sign(payment(
 		signer.Address(), deterministicSigner(t, 5).Address(), "1000", 1))
@@ -97,6 +99,7 @@ func TestSignedHashIsBareUppercaseHex(t *testing.T) {
 }
 
 func TestSignerRefusesUnusableInput(t *testing.T) {
+	t.Parallel()
 	if _, err := NewKeySigner(nil); err == nil {
 		t.Fatal("a nil key was accepted")
 	}
@@ -115,6 +118,7 @@ func TestSignerRefusesUnusableInput(t *testing.T) {
 }
 
 func TestAddressIsAClassicRAddress(t *testing.T) {
+	t.Parallel()
 	address := deterministicSigner(t, 3).Address()
 	if !strings.HasPrefix(address, "r") || len(address) < 25 || len(address) > 35 {
 		t.Fatalf("derived %q, which is not a classic r-address", address)

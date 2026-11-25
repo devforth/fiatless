@@ -14,6 +14,7 @@ import (
 )
 
 func TestEVMSweepNativePlanningRejectsOlderGenerationReplay(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeObservationFixture(t, "1")
 	firstObservation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_000_000_000_000_000_000),
@@ -53,6 +54,7 @@ func TestEVMSweepNativePlanningRejectsOlderGenerationReplay(t *testing.T) {
 }
 
 func TestEVMSweepERC20PlanningRejectsOlderGenerationReplay(t *testing.T) {
+	t.Parallel()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	firstObservation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),

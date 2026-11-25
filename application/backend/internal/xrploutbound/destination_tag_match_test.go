@@ -16,6 +16,7 @@ import (
 // that payout's tag and its destination; a row recorded before the tag was stored pays none on its tag. The payout's
 // own signed transaction pays it by its hash whatever the row recorded.
 func TestAnXRPLTransferPaysOnlyThePayoutWhoseTagItNamed(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request(7, 1000))

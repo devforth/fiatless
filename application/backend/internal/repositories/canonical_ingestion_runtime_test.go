@@ -118,6 +118,7 @@ func (f canonicalIngestFixture) insertHistoryJob(t *testing.T, stream string, in
 }
 
 func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	jobID := fixture.insertHistoryJob(t, "evm_txlist", true)
 
@@ -158,6 +159,7 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 }
 
 func TestCanonicalCheckpointHeadsAndHealthConstraints(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	now := time.Now().UTC()
 	if err := fixture.db.Model(&models.ChainSyncCheckpoint{}).
@@ -189,6 +191,7 @@ func TestCanonicalCheckpointHeadsAndHealthConstraints(t *testing.T) {
 }
 
 func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
+	t.Parallel()
 	fixture := newCanonicalIngestFixture(t)
 	event := models.ChainEvent{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID,

@@ -27,6 +27,7 @@ type unsignedRecoveryFixture struct {
 }
 
 func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 
 	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery-worker"); err != nil {
@@ -101,6 +102,7 @@ func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(
 
 // The lifecycle trigger's data plus why and how many attempts: one payout event shape, written as the runtime role.
 func TestTheRetryScheduledEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -144,6 +146,7 @@ func TestTheRetryScheduledEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T
 }
 
 func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 	second, err := NewStore(fixture.db)
@@ -175,6 +178,7 @@ func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {
 }
 
 func TestRecoverExpiredUnsignedClaimFailsAtMaximumAttempts(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 1, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 	before := databaseTime(t, fixture.db)
@@ -230,6 +234,7 @@ func TestRecoverExpiredUnsignedClaimFailsAtMaximumAttempts(t *testing.T) {
 }
 
 func TestRecoverExpiredUnsignedClaimRejectsPartialEvidenceWithoutLeaks(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 	allocationID := addNonceAllocation(t, fixture.storeFixture, fixture.execution.Lease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
@@ -259,6 +264,7 @@ func TestRecoverExpiredUnsignedClaimRejectsPartialEvidenceWithoutLeaks(t *testin
 }
 
 func TestRecoverExpiredUnsignedClaimNoWorkIsIdempotent(t *testing.T) {
+	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
@@ -281,6 +287,7 @@ func TestRecoverExpiredUnsignedClaimNoWorkIsIdempotent(t *testing.T) {
 }
 
 func TestRecoverExpiredUnsignedClaimSkipsPreparedEvidenceAlreadyInReconciliation(t *testing.T) {
+	t.Parallel()
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
 	if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "prepared-recovery"); err != nil {
@@ -293,6 +300,7 @@ func TestRecoverExpiredUnsignedClaimSkipsPreparedEvidenceAlreadyInReconciliation
 }
 
 func TestRecoverExpiredUnsignedClaimOutboxConflictRollsBackTransition(t *testing.T) {
+	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 	now := databaseTime(t, fixture.db)

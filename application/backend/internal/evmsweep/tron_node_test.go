@@ -14,6 +14,7 @@ const tronNodeTestAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
 // Encoding all 21 bytes queries a different, empty address: the read returns zero and the item is silently skipped.
 func TestBalanceOfCalldataDropsTheTronPrefix(t *testing.T) {
+	t.Parallel()
 	address, err := tronaddress.NewTronAddressFromBase58(tronNodeTestAddress)
 	if err != nil {
 		t.Fatalf("decode the test address: %v", err)
@@ -48,6 +49,7 @@ func TestBalanceOfCalldataDropsTheTronPrefix(t *testing.T) {
 }
 
 func TestBalanceOfCalldataRefusesAMalformedAddress(t *testing.T) {
+	t.Parallel()
 	// Padding an empty address would query the zero address and silently read zero.
 	_, err := tronBalanceOfCalldata(&tronaddress.TronAddress{})
 	if err == nil ||
@@ -58,6 +60,7 @@ func TestBalanceOfCalldataRefusesAMalformedAddress(t *testing.T) {
 
 // A corrupted string decodes cleanly, so only the round trip catches it.
 func TestAddressDecodeRoundTripsBecauseBase58HasNoChecksumCheck(t *testing.T) {
+	t.Parallel()
 	decoded, err := decodeTronSweepAddress(tronNodeTestAddress)
 	if err != nil {
 		t.Fatalf("decode a valid address: %v", err)
@@ -84,6 +87,7 @@ func TestAddressDecodeRoundTripsBecauseBase58HasNoChecksumCheck(t *testing.T) {
 
 // A reverted constant call still fills ConstantResult; parsing it would yield a plausible balance.
 func TestConstantCallOutcomeRefusesAFailedCall(t *testing.T) {
+	t.Parallel()
 	if err := tronConstantCallOutcome(&api_tronpb.TransactionExtention{}); err == nil {
 		t.Fatal("a call with no result status was accepted")
 	}
@@ -101,6 +105,7 @@ func TestConstantCallOutcomeRefusesAFailedCall(t *testing.T) {
 }
 
 func TestNetworkReferenceMatchesTheProfileShape(t *testing.T) {
+	t.Parallel()
 	// The mainnet genesis prefix, which is what a mainnet node would return.
 	const mainnet = "0x2b6653dc"
 	if !matchesPOSIX(TronProfile.ReferencePattern, mainnet) {
@@ -118,6 +123,7 @@ func TestNetworkReferenceMatchesTheProfileShape(t *testing.T) {
 
 // SetBytes on a short return invents a smaller balance, so the sweep would leave funds behind.
 func TestTRC20BalanceWordWidthIsExact(t *testing.T) {
+	t.Parallel()
 	word := make([]byte, 32)
 	word[31] = 0x7b // 123
 	if got := new(big.Int).SetBytes(word); got.Int64() != 123 {
@@ -133,6 +139,7 @@ func TestTRC20BalanceWordWidthIsExact(t *testing.T) {
 
 // A block id starts with the block number, zero at genesis everywhere; the network id is Blockid[28:].
 func TestNetworkReferenceTakesTheLastFourBytesOfTheGenesisBlockID(t *testing.T) {
+	t.Parallel()
 	// Zero block number, 24 bytes of hash, then the four-byte network identifier.
 	genesis := make([]byte, 32)
 	copy(genesis[4:28], []byte("nile-genesis-header-hash"))

@@ -227,6 +227,7 @@ func netOf(t *testing.T, feeAtomic string) *big.Rat {
 
 // A leg re-included as failed takes that outcome, as a failed first inclusion does, and the network thaws.
 func TestASweepLegReincludedAsFailedTakesThatOutcomeAndThawsTheNetwork(t *testing.T) {
+	t.Parallel()
 	sweep := settleAndReorgSweep(t)
 	const reincludedFee = "25000000000000"
 	block := advanceNativeFreshnessReference(t, sweep.prepared.nativeObservationFixture, 3)
@@ -262,6 +263,7 @@ func TestASweepLegReincludedAsFailedTakesThatOutcomeAndThawsTheNetwork(t *testin
 
 // The exact bytes re-included elsewhere at another fee settle the leg again, and the ledger charges that fee.
 func TestASweepLegReincludedElsewhereAtAnotherFeeSettlesWithThatFee(t *testing.T) {
+	t.Parallel()
 	sweep := settleAndReorgSweep(t)
 	const reincludedFee = "30000000000000"
 	block := advanceNativeFreshnessReference(t, sweep.prepared.nativeObservationFixture, 3)
@@ -280,6 +282,7 @@ func TestASweepLegReincludedElsewhereAtAnotherFeeSettlesWithThatFee(t *testing.T
 
 // Its exact bytes go out again while the nonce is unconsumed, never flagged; their late return ends the case.
 func TestAReorgedSweepLegIsSentAgainAndItsLateReturnThawsTheNetwork(t *testing.T) {
+	t.Parallel()
 	sweep := settleAndReorgSweep(t)
 	var signed types.Transaction
 	if err := signed.UnmarshalBinary(sweep.attempt.SignedTransactionBytes()); err != nil {
@@ -321,6 +324,7 @@ func (sendRefusal) ErrorCode() int { return -32000 }
 
 // A node refusing a reorged leg's bytes leaves the case paging, not the lane failing and the replica unready.
 func TestANodeRefusingAReorgedSweepLegDoesNotFailTheLane(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		sendErr error
@@ -358,6 +362,7 @@ func TestANodeRefusingAReorgedSweepLegDoesNotFailTheLane(t *testing.T) {
 
 // A nonce another transaction took leaves nothing to send: the audited door ends the case and thaws the network.
 func TestTheReorgDoorEndsASweepCaseWhoseBytesCannotLand(t *testing.T) {
+	t.Parallel()
 	sweep := settleAndReorgSweep(t)
 	var signed types.Transaction
 	if err := signed.UnmarshalBinary(sweep.attempt.SignedTransactionBytes()); err != nil {
@@ -417,6 +422,7 @@ func TestTheReorgDoorEndsASweepCaseWhoseBytesCannotLand(t *testing.T) {
 
 // A case parked on diverging evidence is no longer absorbing: the door ends it.
 func TestTheReorgDoorEndsAParkedSweepCase(t *testing.T) {
+	t.Parallel()
 	sweep := settleAndReorgSweep(t)
 	caseID := sweepReorgCaseID(t, sweep)
 	testutil.MustExec(t, sweep.reorg.db, `
@@ -447,6 +453,7 @@ func TestTheReorgDoorEndsAParkedSweepCase(t *testing.T) {
 
 // The schema's side of the door: a superseded case names its audit row, and ends only once its leg has moved.
 func TestASupersededSweepReorgCaseNamesItsAuditAndMovesItsLegFirst(t *testing.T) {
+	t.Parallel()
 	sweep := settleAndReorgSweep(t)
 	caseID := sweepReorgCaseID(t, sweep)
 	db := sweep.reorg.db

@@ -54,6 +54,7 @@ func (f admissionFixture) erc20Admission(t *testing.T, contract string) provisio
 // The CLI's transaction reads its clock first, then reaches the network lock only after another admission
 // published: that revision is newer than its clock, so it runs again in a fresh transaction rather than refusing.
 func TestAnAdmissionThatBeganBeforeAnotherPublishedRunsAgain(t *testing.T) {
+	t.Parallel()
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
 	coin := f.coinCode(t)
@@ -97,6 +98,7 @@ func TestAnAdmissionThatBeganBeforeAnotherPublishedRunsAgain(t *testing.T) {
 // Another admission publishes while this one waits for the network lock, on every attempt. Out of attempts, the
 // error says so and names a revision published after it began; that revision is live, not staged.
 func TestAnAdmissionOvertakenOnEveryAttemptSaysWhatOvertookIt(t *testing.T) {
+	t.Parallel()
 	f := newAdmissionFixture(t)
 	f.seedCheckpoint(t, "live:evm:canonical:v1")
 	slow := runtimeRoleDB(t, f.db)
@@ -139,6 +141,7 @@ func TestAnAdmissionOvertakenOnEveryAttemptSaysWhatOvertookIt(t *testing.T) {
 
 // A scanner tick holds the checkpoint lease for a moment; the CLI waits it out as the console does.
 func TestTheCLIAdmissionWaitsOutAScannerTick(t *testing.T) {
+	t.Parallel()
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
 	var lease struct {
@@ -174,6 +177,7 @@ func TestTheCLIAdmissionWaitsOutAScannerTick(t *testing.T) {
 // A payout broadcasting holds the checkpoint key-shared for longer than an admission waits for it (half a second),
 // on every attempt. The admission backs off before each new attempt and, out of attempts, says it gave up.
 func TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo(t *testing.T) {
+	t.Parallel()
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
 	payout := f.db.Begin()
@@ -222,6 +226,7 @@ func TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo(t *testing.T) {
 // The API queues an address pinned at revision 1, then a listing adopts revision 2 on every asset state before
 // the allocation lane runs. The native asset is still listed, so the address activates, as the runtime role.
 func TestAnAddressQueuedBeforeAListingStillActivates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newAdmissionFixture(t)
 	f.seedCheckpoint(t, "live:evm:canonical:v1")
