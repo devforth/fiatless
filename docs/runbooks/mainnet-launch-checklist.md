@@ -189,11 +189,11 @@ out pages someone.
   `scripts/release/verify-production-contract.sh` refuses the local key on
   every production surface, an override that would turn the demo stack to
   mainnet, and an image build context that could carry it.
-- **`WEBHOOK_SIGNING_KEY`.** Required: a mainnet process refuses to start
-  without it, because no webhook would be delivered. Generate it once
-  (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`) and keep it: every
-  endpoint's secret derives from it, so changing it breaks every integrator's
-  signature check at once.
+- **`WEBHOOK_SIGNING_KEY`.** Required: the api and every command refuse to
+  start without it on any network, because no webhook would be delivered.
+  Generate it once (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`)
+  and keep it: every endpoint's secret derives from it, so changing it breaks
+  every integrator's signature check at once.
 - Everything else secret comes from your secret manager, as
   `production.env.reference` lists it.
 - **Or keep a secret in a file.** Write it into the service's secrets
@@ -258,7 +258,7 @@ accepts; past either a number is a typo.
 The policy is written once and cannot be changed in place: a later approval
 changes nothing, because the stored policy governs. That holds after a rotation
 too: an approval that is missing, out of range or misspelled still leaves the
-network out, even once its head is a `safe_tag` or `finalized_tag` policy. Only
+network out. Only
 a valid approval that differs from a stored count is merely warned: the start
 logs one `WARN` naming the network, the setting and both counts, and refuses
 nothing. On Tron that is `TRON_CANONICAL_CONFIRMATIONS` with its approval. Set
