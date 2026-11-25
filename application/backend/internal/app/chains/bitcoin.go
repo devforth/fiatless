@@ -71,6 +71,9 @@ type bitcoinChain struct {
 	esplora *historybitcoin.EsploraDiscovery
 
 	assetRevision int64
+
+	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
+	halt *provisioning.TreasuryHalt
 }
 
 func (c *bitcoinChain) Name() string { return "Bitcoin" }
@@ -97,18 +100,35 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 	}
 	c.deps = d
 
-	addressType, err := parseBitcoinAddressType(c.cfg.AddressType)
+	if err := c.newManager(d.Repos); err != nil {
+		return false, err
+	}
+	signer, err := c.signerBinding()
 	if err != nil {
 		return false, err
 	}
-
-	_, keyGen := bitcoinKeyScheme(addressType, c.cfg.Mnemonic, c.cfg.Passphrase)
-
-	c.manager = bitcoin.NewWalletManager(keyGen, d.Repos, c.network(), addressType)
-	if err := c.manager.Init(); err != nil {
-		return false, fmt.Errorf("initialize bitcoin wallet manager: %w", c.seed().custodyRoot(err))
+	// Before the custody root: a seed or address type that derives another treasury must not write a second one.
+	c.halt, err = treasuryHalt(d.Context, d.DB, bitcoinruntime.Namespace+":"+c.canonicalReference(),
+		constants.GetBitcoinBlockchainID(c.network()), signer, c.seed())
+	if err != nil {
+		return false, err
+	}
+	if c.halt == nil {
+		if err := c.manager.Init(); err != nil {
+			return false, fmt.Errorf("initialize bitcoin wallet manager: %w", c.seed().custodyRoot(err))
+		}
 	}
 	return true, nil
+}
+
+func (c *bitcoinChain) newManager(repos *repositories.Repositories) error {
+	addressType, err := parseBitcoinAddressType(c.cfg.AddressType)
+	if err != nil {
+		return err
+	}
+	_, keyGen := bitcoinKeyScheme(addressType, c.cfg.Mnemonic, c.cfg.Passphrase)
+	c.manager = bitcoin.NewWalletManager(keyGen, repos, c.network(), addressType)
+	return nil
 }
 
 func (c *bitcoinChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
@@ -251,6 +271,9 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.halt != nil {
+		signer = nil
+	}
 	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
 	revisionBefore, err := newestActivatedAllowlistRevision(
 		ctx, c.deps.DB, constants.GetBitcoinBlockchainID(c.network()))
@@ -329,6 +352,9 @@ func (c *bitcoinChain) buildSweepWorker(
 	networkID uuid.UUID, node bitcoinoutbound.Caller,
 ) (*bitcoinoutbound.Worker, bitcoinoutbound.SweepNetwork, error) {
 	var network bitcoinoutbound.SweepNetwork
+	if c.halt != nil {
+		return nil, network, nil
+	}
 	if !c.cfg.Sweep.Enabled {
 		if c.cfg.Mode == config.ModeMainnet && c.cfg.Outbound.Enabled {
 			return nil, network, errors.New(
@@ -425,7 +451,7 @@ func (r *managerKeyResolver) KeyFor(address string) (*btcec.PrivateKey, error) {
 func (c *bitcoinChain) buildWithdrawalWorker(
 	networkID uuid.UUID, node bitcoinoutbound.Caller,
 ) (*bitcoinoutbound.Worker, error) {
-	if !c.cfg.Outbound.Enabled {
+	if !c.cfg.Outbound.Enabled || c.halt != nil {
 		return nil, nil
 	}
 	if c.manager == nil {
@@ -536,7 +562,7 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 		AllowlistRevision: c.assetRevision,
 		// The scanner follows the checkpoint's revision; the public API must read the same one.
 		LiveRevision:      c.bundle.Revision,
-		DepositEnabled:    true,
+		DepositEnabled:    c.halt == nil,
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
 		SweepEnabled:      spendable && c.sweepWorker != nil,
 		// One asset, no policy rows: the key set is "native", and an empty set would publish nothing.
@@ -590,12 +616,15 @@ func (c *bitcoinChain) SweepMinimums() map[uuid.UUID]string {
 	return map[uuid.UUID]string{c.sweepNetwork.BlockchainID: minimum.String()}
 }
 
+func (c *bitcoinChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
+
 var (
 	_ SweepSessionOpenerProvider    = (*bitcoinChain)(nil)
 	_ SweepMinimumProvider          = (*bitcoinChain)(nil)
 	_ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
 	_ ActivationHookProvider        = (*bitcoinChain)(nil)
 	_ LiveRevisionProvider          = (*bitcoinChain)(nil)
+	_ TreasuryHaltReporter          = (*bitcoinChain)(nil)
 )
 
 func (c *bitcoinChain) canonicalReference() string {
@@ -633,7 +662,6 @@ func (c *bitcoinChain) signerBinding() (*provisioning.SignerBinding, error) {
 		CoinType:           utils.BitcoinCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
-		Mainnet:            c.cfg.Mode == config.ModeMainnet,
 		ChangeReason:       "initial Bitcoin custody binding",
 	}, nil
 }

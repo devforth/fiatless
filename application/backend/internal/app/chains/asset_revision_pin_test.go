@@ -42,7 +42,7 @@ func provisionedXRPLChain(
 	return chain
 }
 
-// Stops before Provision: a mainnet arm must seed the custody binding in between, as mainnet never invents one.
+// Stops before Provision, so a caller can stage rows, such as a reviewed custody binding, in between.
 func loadXRPLChain(
 	t *testing.T, chain *xrplChain, db *gorm.DB, nodeURL string,
 	overrides map[string]string, mode config.Mode,

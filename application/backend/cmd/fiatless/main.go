@@ -98,7 +98,7 @@ func main() {
 // The operator commands' inputs from packages ops cannot import; set-sweep-policy checks the console door's rules.
 func operatorDependencies(cfg *config.Config, database *gorm.DB) ops.Dependencies {
 	return ops.Dependencies{
-		TokenReaders: chains.TokenReaders(cfg.Mode), Treasuries: chains.Treasuries(cfg.Mode),
+		TokenReaders: chains.TokenReaders(cfg.Mode), Treasuries: chains.Treasuries(cfg, database),
 		ReanchorNodes: chains.ReanchorNodes(cfg, database), SweepPolicyRules: evmsweep.ValidateEnteredPolicy,
 	}
 }

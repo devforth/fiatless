@@ -123,7 +123,7 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 	})
 }
 
-// The audited mainnet step: mainnet never writes a binding or the canonical rows itself.
+// The binding and canonical rows a first start writes, staged as a reviewed install writes them.
 func auditMainnetEVM(t *testing.T, owner *gorm.DB, chainIDs map[uuid.UUID]int64) {
 	t.Helper()
 	profiles := map[int64]string{1: ethereumEnvSignerProfile, 56: bscEnvSignerProfile}

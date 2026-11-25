@@ -8,10 +8,9 @@ import (
 
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/config"
-	"fiatless/internal/repositories"
+	"fiatless/internal/constants"
+	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-
-	"github.com/sethvargo/go-envconfig"
 )
 
 // The address is the independent witness: the containment fixture seeds bindings from signerBinding itself.
@@ -72,56 +71,65 @@ func TestBitcoinSignerBindingRecordsTheSchemeItDerives(t *testing.T) {
 	}
 }
 
-func TestChangingTheBitcoinAddressTypeIsRefusedOnceWalletsExist(t *testing.T) {
+// Another address type derives another treasury, so Bitcoin halts: every address allocated before the change derives
+// from another BIP purpose. It keeps its scanner and coin ingester for the addresses it knows, and writes no second
+// custody root, offers no deposit address and composes neither lane that signs.
+func TestChangingTheBitcoinAddressTypeHaltsBitcoin(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
+	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
+	configured := func(addressType string) map[string]string {
+		return map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": addressType,
+			"BITCOIN_OUTBOUND_ENABLED": "true", "BITCOIN_SWEEP_ENABLED": "true"}
+	}
 
-	original := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL,
-		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
-	seedBitcoinSignerBinding(t, db, original)
+	original := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, configured("p2wpkh"))
 	if err := original.Provision(context.Background()); err != nil {
 		t.Fatalf("the original p2wpkh deployment failed to provision: %v", err)
+	}
+	if original.withdrawalWorker == nil || original.sweepWorker == nil {
+		t.Fatal("the original deployment composed no lane that signs; the halt below would prove nothing")
 	}
 	bound, err := original.signerBinding()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bound.DerivationScheme != "bip84" {
-		t.Fatalf("p2wpkh bound scheme %q, want bip84", bound.DerivationScheme)
-	}
 
-	// Init directly: the fixture helper treats an Init failure as a broken fixture.
-	changed := &bitcoinChain{}
-	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target: changed.Config(),
-		Lookuper: envconfig.MapLookuper(map[string]string{
-			"BITCOIN_WALLET_MNEMONIC":     mainnetTestMnemonic,
-			"BITCOIN_NODE_URL":            node.URL,
-			"BITCOIN_WALLET_ADDRESS_TYPE": "p2tr",
-		}),
-	}); err != nil {
-		t.Fatalf("process the changed Bitcoin configuration: %v", err)
+	changed := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, configured("p2tr"))
+	derived, err := changed.signerBinding()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	enabled, err := changed.Init(Deps{
-		Context: context.Background(), Mode: config.ModeMainnet,
-		DB: db, Repos: repositories.NewRepositories(db),
-	})
-	if err == nil {
-		t.Fatalf("a deployment that changed BITCOIN_WALLET_ADDRESS_TYPE initialized "+
-			"against a database bound to the previous one (enabled=%v); every address "+
-			"allocated before the change derives from a different BIP purpose, so its "+
-			"coins would be unspendable by anything this process can produce", enabled)
+	halts := changed.TreasuryHalts()
+	if len(halts) != 1 || halts[0].Bound != bound.MainAddress || halts[0].Derived != derived.MainAddress ||
+		halts[0].Network != "bip122:"+bitcoinruntime.SignetReference ||
+		!strings.Contains(halts[0].Error(), `scheme "bip84" != configured "bip86"`) ||
+		!strings.Contains(halts[0].Error(), "BITCOIN_WALLET_MNEMONIC and BITCOIN_WALLET_PASSPHRASE") {
+		t.Fatalf("halts = %+v, want Bitcoin bound to %s (bip84), deriving %s (bip86)", halts, bound.MainAddress,
+			derived.MainAddress)
 	}
-
-	if !strings.Contains(err.Error(), "custody root") {
-		t.Fatalf("initialization failed with %v, want the custody-root refusal — a "+
-			"different failure would mean the scheme change is refused by accident "+
-			"rather than by the identity this chain is bound to", err)
+	if err := changed.Provision(context.Background()); err != nil {
+		t.Fatalf("the halted deployment was left out: %v", err)
 	}
-	if !strings.Contains(err.Error(), bound.MainAddress) {
-		t.Fatalf("the refusal does not name the bound treasury %s: %v",
-			bound.MainAddress, err)
+	if changed.bundle == nil || changed.ingester == nil || changed.withdrawalWorker != nil || changed.sweepWorker != nil {
+		t.Fatal("the halted deployment stopped reading or composed a lane that signs")
+	}
+	names := taskNames(changed)
+	requireTask(t, names, "canonical-bitcoin-live-")
+	requireTask(t, names, "bitcoin-utxo-ingest-")
+	requireNoTask(t, names, "withdrawal")
+	requireNoTask(t, names, "sweep")
+	if err := changed.ValidateTasks(changed.Tasks()); err != nil {
+		t.Fatalf("the halted schedule failed its own coverage check: %v", err)
+	}
+	if caps := changed.PublicAssetCapabilities(); len(caps) != 1 || caps[0].DepositEnabled ||
+		caps[0].WithdrawalEnabled || caps[0].SweepEnabled {
+		t.Fatalf("the halted deployment advertises %+v", caps)
+	}
+	var roots []string
+	if err := db.Raw(`SELECT main_wallet FROM wallet_meta WHERE blockchain_id = ?`,
+		constants.GetBitcoinBlockchainID(models.BitcoinSignet)).Scan(&roots).Error; err != nil ||
+		len(roots) != 1 || roots[0] != bound.MainAddress {
+		t.Fatalf("custody roots %v (%v), want only the bound treasury %s", roots, err, bound.MainAddress)
 	}
 }

@@ -175,7 +175,7 @@ out pages someone.
   pilot runs on, not a fault.
 - **Each treasury is its seed's first address,** index 0:
   `m/44'/195'/0'/0/0` on Tron, `m/44'/60'/0'/0/0` on Ethereum and BSC.
-  Section 4 binds it, and payouts draw on it.
+  The first start binds it (section 4), and payouts draw on it.
 - **An external signer comes after the pilot.** MPC, an HSM or a signing
   service replaces the seeds then. Until then keep the host and its secrets to
   the people who may move these funds.
@@ -206,8 +206,8 @@ out pages someone.
   bare or in double quotes (a `$name` it cannot resolve becomes empty, with
   only a warning) and cuts a bare value at ` #`. A secret holding either
   reaches the process changed, and nothing names the cause: a changed
-  passphrase derives another treasury, so `bind-treasury` refuses it as
-  another seed or passphrase; a changed `DATABASE_PASSWORD` fails
+  passphrase derives another treasury, which a first start binds and a later
+  start halts its network on (section 4); a changed `DATABASE_PASSWORD` fails
   PostgreSQL's sign-in; a changed `ADMINFORTH_BOOTSTRAP_PASSWORD` fails the
   first console sign-in. Write each secret as `KEY='value'`, which compose
   passes as written. A value holding a single quote cannot be written so
@@ -324,21 +324,20 @@ address (a host name, a compose service name included, is not one), or plain
 alone. No client follows a redirect, so set the URL the server answers at
 itself: one that redirects fails each call with `refused redirect`.
 
-## 4. Deploy, bind each treasury, recreate the api
+## 4. Deploy and check each treasury
 
 1. **Deploy** as [production-deploy-and-rollback.md](production-deploy-and-rollback.md)
-   describes. On a fresh database this first start writes the network catalog
-   and leaves Tron, Ethereum and BSC out: `/readyz` answers `degraded`, its
-   `chains` check naming each because it `requires an explicitly provisioned
-   ... signer binding`. That is expected: each treasury is bound once, in
-   step 2. For Ethereum and BSC the refusal also names the address this
-   process derives, its path and its profile: a third derivation to compare
-   with, never a substitute for the two tools below.
-2. **Bind each treasury.** On an offline machine, derive each seed's index-0
-   address (section 2) with two independent tools and compare them character
-   by character. Then, with two people present, run this once per network in
-   the `api` container, which holds the seeds, replacing `<blockchain_id>`
-   from the table below, `<treasury_address>`, `<you>` and `<why>`:
+   describes. On a fresh database this first start writes the network catalog,
+   binds each network's treasury, the index-0 address its seed and passphrase
+   derive, and composes Tron, Ethereum and BSC with what section 3 lists. A
+   binding is immutable and says where that network's funds live from then
+   on, so check each one before anything is sent to it.
+2. **Check each treasury before you fund it.** On an offline machine, derive
+   each seed's index-0 address (section 2) with two independent tools and
+   compare them character by character. Then, with two people present, run
+   this once per network in the `api` container, which holds the seeds,
+   replacing `<blockchain_id>` from the table below, `<treasury_address>`,
+   `<you>` and `<why>`:
 
    ```sh
    docker compose --env-file /path/to/operator.env -f compose.yml exec api \
@@ -354,55 +353,62 @@ itself: one that redirects fails each call with `refused redirect`.
 
    Enter the address as both tools print it: on Ethereum and BSC in its
    EIP-55 mixed case, on Tron in Base58. The command derives index 0 from the
-   seed and passphrase the `api` holds, as the `api` does, and binds only that
-   address, with its signer profile, coin type and path, recording you and
-   your reason on the row and in `audit_events` (`chain_signer_binding.bind`).
-   It binds nothing, and says why, when:
+   seed and passphrase the `api` holds, as the `api` does. It prints `already
+   bound to <treasury_address>; nothing changed` when the first start bound
+   the address your tools derived: that treasury may be funded. It changes
+   nothing, and says why, when:
 
    - the address fails its checksum (EIP-55 on Ethereum and BSC, Base58Check
      on Tron): a typo, so copy it again;
    - the seed derives another address. The refusal names both: if both tools
      print the one you entered, the `api` holds another seed or passphrase
-     than the one you reviewed. Correct the secret, recreate the `api` with
-     `docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`
-     (a `restart` or a plain `up -d` can keep the old value), and
-     run it again;
+     than the one you reviewed, and the first start bound a treasury that is
+     not your backup's. Send nothing to it: correct the secret, recreate the
+     launch database and deploy again;
    - the seed is not spelled as section 2 says, or is a published test
-     phrase, naming its setting;
-   - the network is already bound to another address, or is not in the
-     catalog yet (step 1 writes it).
+     phrase, naming its setting.
 
-   Running it again for a network bound to that address changes nothing. The
-   row is immutable: no command or statement edits or deletes it. At every
-   start, the first and every later one, a seed or passphrase that derives
-   another treasury leaves the network out, naming the two settings it read
-   and each field that differs, stored against derived: recreate the `api`
-   with the seed and passphrase that derive the stored one. A seed that is
-   not a valid phrase (a misspelled or missing word), or not spelled as
-   section 2 says, is refused before anything is derived, naming its
-   setting: restore the reviewed seed and recreate the `api` with `up -d --force-recreate api`.
-   Neither refusal shows a word of the seed. A stored address that fails its
-   own checksum, typed by hand, is refused as mistyped when bound, because no
-   seed derives it: before the deployment takes any deposit, recreate the
-   launch database and bind with the command; never edit the row
-   ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
-3. **Recreate** the `api`:
+   On a network no start has bound yet, the same command binds the address
+   itself, with its signer profile, coin type and path, recording you and
+   your reason on the row and in `audit_events` (`chain_signer_binding.bind`):
+   a scripted install binds so before the start that would. It covers every
+   network, those added from the console included. The row is immutable: no
+   command or statement edits or deletes it.
+3. **A later start on another seed halts that network.** At every later
+   start, a seed or passphrase that derives another treasury than the bound
+   one halts that network alone: it keeps crediting the deposit addresses it
+   handed out, and issues no new one, pays nothing and sweeps nothing, while
+   every other network runs. `/readyz` stays `ready`; its `money_lanes` check
+   names the network, the bound treasury and the one the seed derives, and
+   the log names the two settings it read and each field that differs,
+   stored against derived. Restore the seed and passphrase that derive the
+   bound treasury and recreate the `api` (a `restart` or a plain `up -d` can
+   keep the old value):
 
    ```sh
    docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
    ```
 
-   Left alone, the process composes the bound networks again within five
-   minutes and restarts itself. Each network now seeds what section 3 lists
-   and composes deposits, payouts and sweeping, and `/readyz`'s `chains`
-   check names no network. One it still names says why: an approval missing,
-   misspelled or out of range; a seed that derives another treasury or is no
-   valid phrase; a treasury address mistyped when it was bound by hand; a node
-   on another network or out of reach, each named by its setting (`the node at
-   BSC_NODE_URL failed its chain id check: EVM RPC chain ID 1 differs from
-   configured 56`, `the node at TRON_NODE_ADDRESS is on another network`, `the
-   node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS) could not be read`). What
-   to keep as evidence of each network's activation is listed in
+   A seed that is not a valid phrase (a misspelled or missing word), or not
+   spelled as section 2 says, is refused before anything is derived, naming
+   its setting, and leaves its network out: restore the reviewed seed and
+   recreate the `api` with `up -d --force-recreate api`. Neither shows a
+   word of the seed. A stored address that fails its own checksum, typed by
+   hand, halts its network as mistyped, because no seed derives it: before
+   the deployment takes any deposit, recreate the launch database and let
+   the start or the command bind it; never edit the row
+   ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
+
+   `/readyz`'s `chains` check names any network left out, with why: an
+   approval missing, misspelled or out of range; a seed that is no valid
+   phrase; a node on another network or out of reach, each named by its
+   setting (`the node at BSC_NODE_URL failed its chain id check: EVM RPC chain
+   ID 1 differs from configured 56`, `the node at TRON_NODE_ADDRESS is on
+   another network`, `the node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS)
+   could not be read`). Fix each and recreate the `api` with `up -d
+   --force-recreate api`; left alone, the process composes it again within
+   five minutes and restarts itself. What to keep as evidence of each
+   network's activation is listed in
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    section 8 and Evidence to retain.
 
@@ -504,7 +510,8 @@ Before you take traffic, all of these must hold:
   sweep lane could not start is named there with why, while the check stays
   `ok`; fix each and recreate the `api` with `up -d --force-recreate api`. A
   first start that composed nothing also answers `ready`, saying `no chain
-  is enabled` there: that is not acceptance.
+  is enabled` there: that is not acceptance. Nor is a network it names as
+  `halted by a treasury binding this seed does not derive` (section 4).
 - `GET /api/v1/networks` lists Tron, Ethereum and Binance Smart Chain, each
   `MAINNET` and each with the `required_confirmation_count` section 3
   approved.

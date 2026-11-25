@@ -231,11 +231,12 @@ Operator actions (each records an audit_events row):
                -reason <text>       why the asset may be paid out
 
   bind-treasury
-               Bind a network's treasury, its seed's index-0 address, which
-               mainnet never binds by itself. Binds nothing unless the address
-               passes its checksum (EIP-55 on Ethereum and BSC, Base58Check on
-               Tron) and is the one the seed in this environment derives. Tron,
-               Ethereum and BSC; the binding is immutable.
+               Bind a network's treasury, its seed's index-0 address, with your
+               name and reason before the start that would bind it by itself,
+               or check that the bound treasury is the address you expect.
+               Binds nothing unless the address passes its checksum and is the
+               one the seed in this environment derives. Every network, those
+               added from the console included; the binding is immutable.
                -chain <uuid>        blockchain id
                -address <address>   the treasury your two offline tools derived
                -operator <name>     who is accountable

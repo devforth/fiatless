@@ -174,55 +174,79 @@ func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
 	requireNoSecret(t, outputs, mistyped)
 }
 
-// The binding refusals name the treasury this process derives and never what it derives it from: EVM's before any
-// treasury is bound, and EVM's and Tron's with a passphrase that derives other treasuries than the bound ones.
-func TestABindingRefusalNamesNoSecret(t *testing.T) {
-	for name, scenario := range map[string]struct {
-		passphrase string
-		bound      bool
-		refusal    string
-	}{
-		"before binding":     {app.LeakCheckPassphrase, false, "requires an explicitly provisioned mainnet signer binding"},
-		"another passphrase": {app.LeakCheckPassphrase + "-typo", true, "differs from configured custody identity"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			application, _, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, scenario.passphrase,
-				scenario.bound)
-			response := httptest.NewRecorder()
-			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-			outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
-			var refusals []string
-			for _, failure := range application.ChainFailures {
-				outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
-				if strings.Contains(failure.Err.Error(), scenario.refusal) {
-					refusals = append(refusals, failure.Err.Error())
-				}
-			}
-			generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, scenario.passphrase)
-			treasury, err := evm_wallet.NewWalletManager(generator, nil,
-				constants.GetEthereumBlockchainID(models.EthereumMainnet), utils.EthereumCoinType).GetMainWallet()
+// The first start binds the treasuries this process derives; a later passphrase that derives others halts Ethereum,
+// BSC and Tron, and readiness stays ready naming both treasuries of each. Neither says what derives them.
+func TestATreasuryHaltNamesNoSecret(t *testing.T) {
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
+	tronNetwork := constants.GetTronBlockchainID(models.TronMainnet)
+	treasuries := func(passphrase string) map[uuid.UUID]string {
+		t.Helper()
+		generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, passphrase)
+		out := map[uuid.UUID]string{}
+		for _, network := range []uuid.UUID{ethereum, bsc} {
+			main, err := evm_wallet.NewWalletManager(generator, nil, network, utils.EthereumCoinType).GetMainWallet()
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Not vacuous: Ethereum and BSC are each refused naming the treasury this process derives.
-			if len(refusals) != 2 || !strings.Contains(refusals[0], treasury.GetAddress().String()) ||
-				!strings.Contains(refusals[1], treasury.GetAddress().String()) {
-				t.Fatalf("binding refusals %q, want Ethereum's and BSC's naming %s", refusals, treasury.GetAddress())
+			out[network] = main.GetAddress().String()
+		}
+		main, err := tron.NewWalletManager(generator, nil, models.TronMainnet).GetMainWallet()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[tronNetwork] = main.GetAddress().String()
+		return out
+	}
+	for name, scenario := range map[string]struct {
+		passphrase string
+		bound      bool
+	}{
+		"the first start":    {app.LeakCheckPassphrase, false},
+		"another passphrase": {app.LeakCheckPassphrase + "-typo", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			application, owner, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, scenario.passphrase,
+				scenario.bound)
+			response := httptest.NewRecorder()
+			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			readiness := response.Body.String()
+			outputs := map[string]string{"GET /readyz": readiness, "process log": processLog()}
+			for _, failure := range application.ChainFailures {
+				outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
 			}
-			// And Tron, once its treasury is bound, naming the passphrase setting and the treasury it derives.
-			if scenario.bound {
-				tronTreasury, err := tron.NewWalletManager(generator, nil, models.TronMainnet).GetMainWallet()
-				if err != nil {
-					t.Fatal(err)
+			var refusals []string
+			for _, chain := range application.Chains {
+				for _, halt := range chain.(chains.TreasuryHaltReporter).TreasuryHalts() {
+					outputs["halted: "+halt.Network] = halt.Error()
+					refusals = append(refusals, halt.Error())
 				}
-				tronRefusal := outputs["left out: Tron"]
-				if !strings.Contains(tronRefusal, "TRON_WALLET_PASSPHRASE") ||
-					!strings.Contains(tronRefusal, `"`+tronTreasury.GetAddress().String()+`"`) {
-					t.Fatalf("Tron's refusal %q does not name TRON_WALLET_PASSPHRASE and %s", tronRefusal,
-						tronTreasury.GetAddress())
-				}
-				refusals = append(refusals, tronRefusal)
 			}
+			derived, reviewed := treasuries(scenario.passphrase), treasuries(app.LeakCheckPassphrase)
+			if !scenario.bound {
+				// Not vacuous: each network is bound to the treasury this process derives, and none halts.
+				for network, treasury := range derived {
+					var stored string
+					if err := owner.Raw(`SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?`,
+						network).Scan(&stored).Error; err != nil || stored != treasury {
+						t.Fatalf("the first start bound %s to %q (%v), want %s", network, stored, err, treasury)
+					}
+				}
+				if len(refusals) != 0 {
+					t.Fatalf("the first start halted %v", refusals)
+				}
+			} else {
+				// Not vacuous: each network is halted, named with the bound treasury and the one this process derives.
+				if len(refusals) != 3 {
+					t.Fatalf("halts %q, want Ethereum, BSC and Tron halted", refusals)
+				}
+				for network, treasury := range derived {
+					if want := "bound to treasury " + reviewed[network] + ", and this seed derives " + treasury; !strings.Contains(readiness, want) {
+						t.Fatalf("readiness %s does not say %q", readiness, want)
+					}
+				}
+			}
+			generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, scenario.passphrase)
 			// What a key, the seed or a hash of it would look like; a word or character count of the seed.
 			secrets := []string{scenario.passphrase, hex.EncodeToString(bip39.NewSeed(app.LeakCheckSeed, scenario.passphrase))}
 			for _, coin := range []uint32{utils.EthereumCoinType, utils.TronCoinType} {
@@ -246,9 +270,9 @@ func TestABindingRefusalNamesNoSecret(t *testing.T) {
 	}
 }
 
-// After the pilot's first start its wallet namespaces exist too. A restart with another passphrase or a misspelled
-// seed is refused naming the settings, the bound and derived treasuries and the next step, and never what derives
-// them, on Ethereum and on Tron.
+// After the pilot's first start its wallet namespaces exist too. A restart with another passphrase halts, and one with
+// a misspelled seed is refused, naming the settings, the bound and derived treasuries and the next step, and never
+// what derives them, on Ethereum and on Tron.
 func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	tronNetwork := constants.GetTronBlockchainID(models.TronMainnet)
@@ -297,6 +321,12 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 					if slices.Contains(failure.Networks, network) {
 						refusals[network] += failure.Err.Error()
 					}
+				}
+			}
+			for _, chain := range application.Chains {
+				for _, halt := range chain.(chains.TreasuryHaltReporter).TreasuryHalts() {
+					outputs["halted: "+halt.Network] = halt.Error()
+					refusals[halt.BlockchainID] += halt.Error()
 				}
 			}
 			treasuries := func(passphrase string) map[uuid.UUID]string {

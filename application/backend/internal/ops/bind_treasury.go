@@ -13,12 +13,10 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
-	"fiatless/pkg/utils"
 )
 
-// The binding the server verifies at startup, derived from this process's seed, and the settings it read.
-type TreasuryDeriver func(ctx context.Context, blockchainID uuid.UUID) (
-	binding provisioning.SignerBinding, settings string, err error)
+// The binding the server writes at its first start and verifies at every later one, derived from this process's seed.
+type TreasuryDeriver func(ctx context.Context, blockchainID uuid.UUID) (provisioning.DerivedTreasury, error)
 
 var ErrTreasuryNotDerived = errors.New("the address is not the treasury this environment's seed derives")
 
@@ -37,7 +35,8 @@ type BoundTreasury struct {
 	AuditEventID uuid.UUID
 }
 
-// Writes the row mainnet never writes by itself, and only the one its seed derives: the row is immutable.
+// Writes the row a start would write from the same seed, with an operator and a reason, and only that one: the row is
+// immutable. Run again, it checks the stored row against the address entered.
 func BindTreasury(
 	ctx context.Context, db *gorm.DB, request BindTreasuryRequest, derive TreasuryDeriver,
 ) (BoundTreasury, error) {
@@ -54,14 +53,11 @@ func BindTreasury(
 	if _, err := terminalOperator(operator); err != nil {
 		return BoundTreasury{}, fmt.Errorf("%w; nothing was bound", err)
 	}
-	derived, settings, err := derive(ctx, request.BlockchainID)
+	treasury, err := derive(ctx, request.BlockchainID)
 	if err != nil {
 		return BoundTreasury{}, fmt.Errorf("%w; nothing was bound", err)
 	}
-	check := provisioning.CheckEVMAddress
-	if derived.CoinType == utils.TronCoinType {
-		check = provisioning.CheckTronAddress
-	}
+	derived, settings, check := treasury.Binding, treasury.Settings, treasury.Check
 	if err := check(request.Address); err != nil {
 		return BoundTreasury{}, fmt.Errorf("the address you entered, %v: copy it again as both of your tools print "+
 			"it; nothing was bound", err)
@@ -179,7 +175,7 @@ func runBindTreasury(
   audit event:  %s
 
 The binding is immutable. Recreate the api (up -d --force-recreate api) to compose
-the network; left alone, it composes it within five minutes and restarts itself.
+the network if it does not run yet.
 `, bound.Network, bound.Binding.MainAddress, blockchainID, bound.Settings, bound.Binding.MainDerivationPath,
 		bound.Binding.Profile, bound.AuditEventID)
 	return nil

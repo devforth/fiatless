@@ -27,11 +27,15 @@ const (
 )
 
 func derivesFor(network uuid.UUID, binding provisioning.SignerBinding, settings string) TreasuryDeriver {
-	return func(_ context.Context, id uuid.UUID) (provisioning.SignerBinding, string, error) {
+	check := provisioning.CheckEVMAddress
+	if binding.CoinType == 195 {
+		check = provisioning.CheckTronAddress
+	}
+	return func(_ context.Context, id uuid.UUID) (provisioning.DerivedTreasury, error) {
 		if id != network {
-			return provisioning.SignerBinding{}, "", fmt.Errorf("network %s is not the one this seed serves", id)
+			return provisioning.DerivedTreasury{}, fmt.Errorf("network %s is not the one this seed serves", id)
 		}
-		return binding, settings, nil
+		return provisioning.DerivedTreasury{Binding: binding, Settings: settings, Check: check}, nil
 	}
 }
 
@@ -100,8 +104,8 @@ func TestBindTreasuryBindsOnlyTheAddressTheSeedDerives(t *testing.T) {
 	if err != nil || !strings.HasPrefix(out, "bound the Ethereum (MAINNET) treasury to "+evmTreasury) {
 		t.Fatalf("bind the derived treasury printed %q, %v", out, err)
 	}
-	// The launch checklist's verb (step 4.3), the one every other operator text uses.
-	if !strings.Contains(out, "Recreate the api (up -d --force-recreate api) to compose\nthe network") {
+	// The verb every other operator text uses.
+	if !strings.Contains(out, "Recreate the api (up -d --force-recreate api) to compose\nthe network if it does not run") {
 		t.Fatalf("bind-treasury does not say to recreate the api: %q", out)
 	}
 	var stored models.ChainSignerBinding
@@ -217,8 +221,8 @@ func TestBindTreasuryNamesWhatItCannotDo(t *testing.T) {
 		!strings.Contains(err.Error(), "is not in this database yet: start the api once") {
 		t.Fatalf("bind before the catalog exists = %v, want the first start named", err)
 	}
-	refused := func(context.Context, uuid.UUID) (provisioning.SignerBinding, string, error) {
-		return provisioning.SignerBinding{}, "", errors.New("ETHEREUM_WALLET_MNEMONIC is empty in this environment")
+	refused := func(context.Context, uuid.UUID) (provisioning.DerivedTreasury, error) {
+		return provisioning.DerivedTreasury{}, errors.New("ETHEREUM_WALLET_MNEMONIC is empty in this environment")
 	}
 	if _, err := bindAtTheCLI(t, catalogDB(t), refused, ethereum, evmTreasury); err == nil ||
 		!strings.Contains(err.Error(), "ETHEREUM_WALLET_MNEMONIC is empty in this environment; nothing was bound") {

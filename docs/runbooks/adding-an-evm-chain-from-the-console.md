@@ -112,17 +112,20 @@ On startup the backend loads every active `blockchains` row with network
 `EVM`, and for each one: decodes the metadata, resolves the three profiles,
 asks the node for `eth_chainId`, derives the treasury address from the signer
 profile at the chosen coin type, writes the immutable `chain_signer_bindings`
-row (testnet does this itself; mainnet requires a reviewed row), seeds the
+row at its first start, in both modes ([signer-binding-provisioning.md](signer-binding-provisioning.md)
+says how to check it before funding the treasury, or bind it first), seeds the
 `eip155:<chain id>` runtime identity, the confirmation policy
 (`EVM_CANONICAL_CONFIRMATIONS`) and allowlist revision 1 with the native
 asset, and schedules the live, confirmation and watchdog tasks. A row that
 fails any of these steps only leaves its own network out: metadata or
 profiles that do not resolve (for example a missing indexer key), a node that
-is unreachable or answers for another chain, a signer binding that differs,
-no valid outbound policy while payouts are on, or a runtime that cannot be
-provisioned. The backend starts with every other
-network and chain, `/readyz` answers `degraded` naming the network and why,
-and the next restart tries it again.
+is unreachable or answers for another chain, no valid outbound policy while
+payouts are on, or a runtime that cannot be provisioned. The backend starts
+with every other network and chain, `/readyz` answers `degraded` naming the
+network and why, and the next restart tries it again. A signer binding its
+seed does not derive halts the network instead: it keeps scanning and
+crediting the addresses it handed out, issues no new one, pays nothing and
+sweeps nothing, and `/readyz` stays `ready`, naming it on `money_lanes`.
 
 Restart every replica. Where you changed a setting, such as an
 `EVM_OUTBOUND_POLICIES_JSON` entry, recreate it instead with `docker compose

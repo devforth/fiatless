@@ -1,6 +1,7 @@
 package provisioning
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -16,8 +17,8 @@ import (
 	"fiatless/pkg/utils"
 )
 
-// Immutable by trigger: a wrong address binds the network forever to funds this deployment
-// may not control, which is why mainnet never auto-activates one.
+// Immutable by trigger: the first start writes it from the seed, and a later seed that derives another treasury
+// halts the network instead of signing for funds it does not hold.
 type SignerBinding struct {
 	// The custody system, not the chain: "local" (in-process mnemonic) or a KMS identifier.
 	Profile          string
@@ -26,18 +27,35 @@ type SignerBinding struct {
 	// Must describe each other so an audit can re-derive and compare.
 	MainAddress        string
 	MainDerivationPath string
-	// Mainnet switches off auto-activation.
-	Mainnet      bool
-	ChangeReason string
+	ChangeReason       string
+}
+
+// A network whose bound treasury this process's seed does not derive. It keeps crediting the addresses it knows and
+// issues none, pays nothing and sweeps nothing until the seed that derives Bound returns.
+type TreasuryHalt struct {
+	BlockchainID uuid.UUID
+	// CAIP-2, as /readyz names networks.
+	Network        string
+	Bound, Derived string
+	// Each field that differs, or why no seed derives Bound.
+	Reason error
+}
+
+func (h *TreasuryHalt) Error() string { return h.Reason.Error() }
+func (h *TreasuryHalt) Unwrap() error { return h.Reason }
+
+// What a seed derives for one network's treasury, the settings it was read from, and how its family spells an
+// address, so a copy that fails its own checksum is named as a typo.
+type DerivedTreasury struct {
+	Binding  SignerBinding
+	Settings string
+	Check    func(address string) error
 }
 
 var (
 	signerProfileShape = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,99}$`)
 	signerSchemeShape  = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 )
-
-var ErrSignerBindingRequired = errors.New(
-	"mainnet network requires an explicitly provisioned signer binding")
 
 // Usually a changed mnemonic; continuing would issue deposit addresses nobody holds keys for.
 var ErrSignerBindingMismatch = errors.New(
@@ -99,7 +117,28 @@ func (binding SignerBinding) validate() error {
 	return nil
 }
 
-// A differing row is refused, never overwritten; a missing one activates on testnet only.
+// The halt for a stored binding this seed does not derive; nil when none is stored yet or it is this seed's.
+func TreasuryHaltFor(
+	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, configured SignerBinding,
+) (*TreasuryHalt, error) {
+	if db == nil {
+		return nil, errors.New("comparing a treasury binding requires a database")
+	}
+	var stored []models.ChainSignerBinding
+	if err := db.WithContext(ctx).Where("blockchain_id = ?", blockchainID).Limit(1).Find(&stored).Error; err != nil {
+		return nil, fmt.Errorf("load signer binding: %w", err)
+	}
+	if len(stored) == 0 {
+		return nil, nil
+	}
+	if err := verifySignerBinding(stored[0], configured, blockchainID); err != nil {
+		return &TreasuryHalt{BlockchainID: blockchainID, Bound: stored[0].MainAddress,
+			Derived: strings.TrimSpace(configured.MainAddress), Reason: err}, nil
+	}
+	return nil, nil
+}
+
+// A differing row is refused, never overwritten; a missing one is written from the seed, in both modes.
 func seedSignerBinding(
 	tx *gorm.DB, blockchainID uuid.UUID, binding *SignerBinding, owner string,
 ) error {
@@ -120,14 +159,6 @@ func seedSignerBinding(
 		return fmt.Errorf("load signer binding: %w", err)
 	}
 
-	if binding.Mainnet {
-		return fmt.Errorf(
-			"%w: blockchain %s has no chain_signer_bindings row. Provision one from a "+
-				"reviewed custody identity before enabling withdrawals; see "+
-				"docs/runbooks/signer-binding-provisioning.md",
-			ErrSignerBindingRequired, blockchainID)
-	}
-
 	// Database time: a CHECK compares activated_at to the server-defaulted created_at.
 	databaseNow, err := dbclock.Transaction(tx)
 	if err != nil {
@@ -142,7 +173,7 @@ func seedSignerBinding(
 		MainAddress:        strings.TrimSpace(binding.MainAddress),
 		MainDerivationPath: strings.TrimSpace(binding.MainDerivationPath),
 		ActivatedAt:        databaseNow,
-		CreatedBy:          firstNonBlank(owner, defaultOwner) + ":testnet-auto",
+		CreatedBy:          firstNonBlank(owner, defaultOwner) + ":first-start",
 		ChangeReason:       binding.ChangeReason,
 		CreatedAt:          databaseNow,
 	}
@@ -187,8 +218,9 @@ func verifySignerBinding(
 		return fmt.Errorf(
 			"%w: blockchain %s is bound to a different custody identity (%s). The stored "+
 				"binding is where this network's funds actually are; it is immutable and "+
-				"must not be edited. If the wallet mnemonic changed, the running "+
-				"configuration cannot sign for existing deposits",
+				"must not be edited. The running configuration cannot sign for it, so the "+
+				"network credits only the addresses it knows and issues none, pays nothing "+
+				"and sweeps nothing until the seed that derives it returns",
 			ErrSignerBindingMismatch, blockchainID, strings.Join(drift, "; "))
 	}
 	return nil

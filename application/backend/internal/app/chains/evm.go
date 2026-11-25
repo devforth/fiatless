@@ -26,6 +26,7 @@ import (
 	"fiatless/internal/chainsync/evm/provisioning"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -130,6 +131,8 @@ type evmChain struct {
 
 	// Networks, or payouts and sweeping, left out of this process, with why.
 	networkFailures []error
+	// Networks whose bound treasury is not their seed's: scanned, with no address, payout or sweep.
+	halts map[uuid.UUID]chainprovisioning.TreasuryHalt
 
 	// Each dynamic network's indexer dials through its own transport.
 	indexerTransports []*http.Transport
@@ -252,6 +255,7 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	c.dynamicSweepResolver = make(map[int64]*registryEVMSweepSourceSignerResolver)
 	c.dynamicRuntime = make(map[int64]dynamicEVMRuntime)
 	c.canonicalRPC = make(map[int64]*eth_client.EthereumClient)
+	c.halts = nil
 
 	// Every step of a built-in network is its own (node, key, custody), so a failure leaves out only it.
 	if c.cfg.EthereumMnemonic != "" {
@@ -275,6 +279,7 @@ func (c *evmChain) dropNetwork(chainID int64, err error) {
 	c.reportLeftOut(chainID, err)
 	// Every consumer reads the registry, so this is what takes the network out.
 	c.registry.RemoveEVMManager(chainID)
+	delete(c.halts, c.networkID(chainID))
 }
 
 func (c *evmChain) reportLeftOut(chainID int64, err error) {
@@ -559,6 +564,9 @@ func (c *evmChain) buildSweepWorker(
 	}
 	for chainID, manager := range managers {
 		blockchainID := manager.GetBlockchainID()
+		if _, halted := c.halts[blockchainID]; halted {
+			continue
+		}
 		node, ok := c.canonicalRPC[chainID]
 		if !ok || node == nil {
 			skip(chainID, fmt.Errorf("no raw node client"))
@@ -716,6 +724,9 @@ func (c *evmChain) buildWithdrawalWorker(
 	}
 	networks := make(map[uuid.UUID]evmoutbound.Network)
 	for chainID, manager := range c.registry.GetEVMManagers() {
+		if _, halted := c.halts[manager.GetBlockchainID()]; halted {
+			continue
+		}
 		node, ok := c.canonicalRPC[chainID]
 		if !ok || node == nil {
 			return nil, fmt.Errorf("canonical EVM chain %d has no raw node client", chainID)
@@ -731,6 +742,9 @@ func (c *evmChain) buildWithdrawalWorker(
 			Policy:   policies[chainID],
 			OPStack:  c.opStackNetworks[manager.GetBlockchainID()],
 		}
+	}
+	if len(networks) == 0 {
+		return nil, nil
 	}
 	owner := c.cfg.CanonicalRuntime.Owner
 	if owner == "" {
@@ -774,6 +788,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 	capabilities := make([]repositories.RuntimeAssetCapability, 0, len(networkIDs)*2)
 	for _, networkID := range networkIDs {
 		_, sweeping := c.sweepNetworkIDs[networkID]
+		_, halted := c.halts[networkID]
 		for _, standard := range []models.AssetStandard{
 			models.AssetStandardNative,
 			models.AssetStandardEVMERC20,
@@ -784,8 +799,8 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 				AllowlistRevision: c.assetRevisions[networkID],
 				// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
 				LiveRevision:      live[networkID],
-				DepositEnabled:    true,
-				WithdrawalEnabled: c.withdrawalWorker != nil,
+				DepositEnabled:    !halted,
+				WithdrawalEnabled: c.withdrawalWorker != nil && !halted,
 				SweepEnabled:      c.sweepWorker != nil && sweeping,
 				SweepAssetKeys:    c.sweepAssetKeys[networkID],
 				// The EVM claim pins its checkpoint at the newest activated revision.
@@ -1226,20 +1241,18 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 			"with the new environment; "+
 			"see docs/runbooks/mainnet-launch-checklist.md section 2", spec.name, err, spec.seed.setting, reviewed)
 	}
-	if err := admitBuiltinEVMSignerBinding(
-		d.Context,
-		d.DB,
-		c.cfg.Mode,
-		spec.blockchainID,
-		spec.signerProfile,
-		mainWallet.GetAddress().String(),
-		generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0),
-	); err != nil {
-		return fmt.Errorf("admit %s signer binding from %s and %s: %w", spec.name, spec.seed.setting,
-			spec.seed.passphraseSetting, err)
+	err = admitBuiltinEVMSignerBinding(d.Context, d.DB, spec.blockchainID, spec.signerProfile,
+		mainWallet.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0))
+	from := fmt.Sprintf("admit %s signer binding from %s and %s", spec.name, spec.seed.setting,
+		spec.seed.passphraseSetting)
+	halted := c.halted(spec.chainID, err, from)
+	if err != nil && !halted {
+		return fmt.Errorf("%s: %w", from, err)
 	}
-	if err := manager.Init(); err != nil {
-		return fmt.Errorf("initialize %s wallet manager: %w", spec.name, spec.seed.custodyRoot(err))
+	if !halted {
+		if err := manager.Init(); err != nil {
+			return fmt.Errorf("initialize %s wallet manager: %w", spec.name, spec.seed.custodyRoot(err))
+		}
 	}
 	if err := c.registry.RegisterEVMManager(spec.chainID, manager); err != nil {
 		return fmt.Errorf("register %s wallet manager: %w", spec.name, err)
@@ -1325,6 +1338,7 @@ var (
 	_ NetworkFailureReporter         = (*evmChain)(nil)
 	_ CoverageGapReporter            = (*evmChain)(nil)
 	_ SweepSkipReporter              = (*evmChain)(nil)
+	_ TreasuryHaltReporter           = (*evmChain)(nil)
 	_ io.Closer                      = (*evmChain)(nil)
 	_ tokenReaderOpener              = (*evmChain)(nil)
 )

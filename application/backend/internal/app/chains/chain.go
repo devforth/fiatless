@@ -15,7 +15,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
@@ -131,6 +133,43 @@ type CoverageGapReporter interface {
 // Composed networks whose sweep lane was skipped, with why; named on /readyz money_lanes without failing it.
 type SweepSkipReporter interface {
 	SkippedSweeps() []string
+}
+
+// Composed networks halted by a treasury their seed does not derive; named on /readyz money_lanes without failing it.
+type TreasuryHaltReporter interface {
+	TreasuryHalts() []provisioning.TreasuryHalt
+}
+
+// A stored treasury this seed does not derive halts the network instead of leaving it out: the network keeps
+// crediting the addresses it knows and issues none, pays nothing and sweeps nothing.
+func treasuryHalt(
+	ctx context.Context, db *gorm.DB, network string, blockchainID uuid.UUID, signer *provisioning.SignerBinding,
+	seed seedSetting,
+) (*provisioning.TreasuryHalt, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	halt, err := provisioning.TreasuryHaltFor(ctx, db, blockchainID, *signer)
+	if halt != nil {
+		halt.Network = network
+		halt.Reason = fmt.Errorf("from %s: %w; recreate the api with the seed and passphrase that derive the stored "+
+			"one; see docs/runbooks/mainnet-launch-checklist.md section 4", seed.settings(), halt.Reason)
+		logHalt(halt)
+	}
+	return halt, err
+}
+
+func logHalt(halt *provisioning.TreasuryHalt) {
+	applog.L().Error("treasury binding differs from this seed: the network credits only the addresses it knows and "+
+		"issues none, pays nothing and sweeps nothing", "network", halt.Network, "bound", halt.Bound,
+		"derived", halt.Derived, "reason", halt.Reason)
+}
+
+func haltList(halt *provisioning.TreasuryHalt) []provisioning.TreasuryHalt {
+	if halt == nil {
+		return nil
+	}
+	return []provisioning.TreasuryHalt{*halt}
 }
 
 type ActivationHookProvider interface {

@@ -97,6 +97,9 @@ type tronChain struct {
 
 	assetRevision int64
 
+	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
+	halt *provisioning.TreasuryHalt
+
 	// Named on /readyz: a node flag left unconfirmed, or on testnet one the node lacks.
 	nodeGaps []string
 	// Why the history lane was left out, named on /readyz; empty when it is composed.
@@ -193,6 +196,14 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	c.halt, err = treasuryHalt(ctx, c.deps.DB, tronruntime.Namespace+":"+c.canonicalReference(),
+		constants.GetTronBlockchainID(c.network()), signer, c.seed())
+	if err != nil {
+		return err
+	}
+	if c.halt != nil {
+		signer = nil
+	}
 	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
 	revisionBefore, err := newestActivatedAllowlistRevision(
 		ctx, c.deps.DB, constants.GetTronBlockchainID(c.network()))
@@ -230,8 +241,10 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
 	}
 	// After the binding: a seed that derives another treasury must not leave a second custody root behind.
-	if err := c.manager.Init(); err != nil {
-		return fmt.Errorf("initialize tron wallet manager: %w", c.seed().custodyRoot(err))
+	if c.halt == nil {
+		if err := c.manager.Init(); err != nil {
+			return fmt.Errorf("initialize tron wallet manager: %w", c.seed().custodyRoot(err))
+		}
 	}
 	// Mainnet only, as on EVM: testnet changes a depth through the console's door.
 	if c.network() == models.TronMainnet {
@@ -287,7 +300,7 @@ func (c *tronChain) buildSweepWorker(
 	networkID := bundle.NetworkID()
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if !c.cfg.Sweep.Enabled {
+	if !c.cfg.Sweep.Enabled || c.halt != nil {
 		return nil, nil
 	}
 	if c.grpcClient == nil {
@@ -355,7 +368,7 @@ func (c *tronChain) buildSweepWorker(
 }
 
 func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Worker, error) {
-	if !c.cfg.Outbound.Enabled {
+	if !c.cfg.Outbound.Enabled || c.halt != nil {
 		return nil, nil
 	}
 	if c.grpcClient == nil {
@@ -538,7 +551,6 @@ func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 		CoinType:           utils.TronCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
-		Mainnet:            c.cfg.Mode == config.ModeMainnet,
 		ChangeReason:       "initial Tron custody binding",
 	}, nil
 }
@@ -626,7 +638,7 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			AllowlistRevision: c.assetRevision,
 			// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
 			LiveRevision:      c.bundle.Revision,
-			DepositEnabled:    true,
+			DepositEnabled:    c.halt == nil,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
@@ -634,6 +646,8 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 	}
 	return capabilities
 }
+
+func (c *tronChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
 
 func (c *tronChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	if c.bundle == nil {
@@ -755,6 +769,7 @@ var (
 	_ TokenDescriberProvider        = (*tronChain)(nil)
 	_ tokenReaderOpener             = (*tronChain)(nil)
 	_ CoverageGapReporter           = (*tronChain)(nil)
+	_ TreasuryHaltReporter          = (*tronChain)(nil)
 )
 
 // Tron's solidification depth: shallower blocks can still be forked away. A floor, not a default.

@@ -81,7 +81,7 @@ func provisionSolanaChain(
 	return chain, chain.Provision(context.Background())
 }
 
-// Stops before Provision: a mainnet arm must seed the custody binding in between, as mainnet never invents one.
+// Stops before Provision, so a caller can stage rows, such as a reviewed custody binding, in between.
 func loadSolanaChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string, mode config.Mode,
 ) *solanaChain {

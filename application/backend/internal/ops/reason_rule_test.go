@@ -147,8 +147,8 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 		"bind-treasury": func(operator, reason string) error {
 			_, err := BindTreasury(ctx, db, BindTreasuryRequest{BlockchainID: id, Address: "0x00",
 				Operator: operator, Reason: reason},
-				func(context.Context, uuid.UUID) (provisioning.SignerBinding, string, error) {
-					return provisioning.SignerBinding{}, "", errors.New("no seed in this test")
+				func(context.Context, uuid.UUID) (provisioning.DerivedTreasury, error) {
+					return provisioning.DerivedTreasury{}, errors.New("no seed in this test")
 				})
 			return err
 		},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
+	"fiatless/internal/walletallocation"
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
@@ -233,50 +236,87 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 	}
 }
 
-// A custody refusal is the network's own: it leaves out that network, writes nothing, and stops nothing else.
-func TestABuiltinCustodyRefusalLeavesOutOnlyItsNetwork(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	chain := &evmChain{cfg: evmConfig{
-		EthereumMnemonic: mainnetTestMnemonic,
-		EthereumNodeUrl:  newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
-		BSCMnemonic: mainnetTestMnemonic, BSCNodeUrl: newBuiltinChainIDRPCServer(t, 56).URL, BSCRPS: 1,
-	}}
-	// BSC's binding is provisioned, as mainnet requires; Ethereum's is not.
-	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
-	address, path := deriveBuiltinBindingIdentity(t, bsc, "")
-	now := time.Now().UTC()
-	if err := db.Create(&models.ChainSignerBinding{
-		BlockchainID: bsc, SignerProfile: bscEnvSignerProfile, DerivationScheme: "bip44",
-		CoinType: int64(utils.EthereumCoinType), MainAddress: address, MainDerivationPath: path,
-		ActivatedAt: now, CreatedBy: "test", ChangeReason: "provisioned", CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("provision the BSC binding: %v", err)
-	}
-
-	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeMainnet,
-		DB: db, Repos: repositories.NewRepositories(db),
-		DynamicEVMAdmissionTimeout: time.Second,
-	})
-	if err != nil || !enabled {
-		t.Fatalf("mainnet Init with one unbound network: enabled=%v err=%v, want BSC composed", enabled, err)
-	}
-	if got := chain.RuntimeBlockchainIDs(); len(got) != 1 || got[0] != bsc {
-		t.Fatalf("runtime networks = %v, want only BSC", got)
-	}
-	failures := chain.NetworkFailures()
-	if len(failures) != 1 || !strings.Contains(failures[0].Error(), "network eip155:1:") ||
-		!strings.Contains(failures[0].Error(), "requires an explicitly provisioned mainnet signer binding") {
-		t.Fatalf("failures = %v, want Ethereum left out for its custody refusal", failures)
-	}
+// A treasury another seed derives halts its network alone: it stays composed for its scanner, issues no address and
+// writes no custody root, while the other network binds its own treasury at its first start.
+func TestAnotherSeedsTreasuryHaltsOnlyItsNetwork(t *testing.T) {
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-	var metas int64
-	if err := db.Model(&models.WalletMeta{}).Where("blockchain_id = ?", ethereum).Count(&metas).Error; err != nil {
-		t.Fatal(err)
-	}
-	if metas != 0 {
-		t.Fatalf("the refused network wrote %d wallet namespaces", metas)
+	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
+	for _, halted := range []struct {
+		id               uuid.UUID
+		chainID          int64
+		profile, setting string
+	}{
+		{ethereum, 1, ethereumEnvSignerProfile, "ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE"},
+		{bsc, 56, bscEnvSignerProfile, "BSC_WALLET_MNEMONIC and BSC_WALLET_PASSPHRASE"},
+	} {
+		t.Run(halted.profile, func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			bound, path := deriveBuiltinBindingIdentity(t, halted.id, "another seed's passphrase")
+			derived, _ := deriveBuiltinBindingIdentity(t, halted.id, "")
+			seedBuiltinEVMSignerBinding(t, db, halted.id, halted.profile, bound, path)
+			other := ethereum
+			if halted.id == ethereum {
+				other = bsc
+			}
+
+			chain := &evmChain{cfg: evmConfig{
+				EthereumMnemonic: mainnetTestMnemonic,
+				EthereumNodeUrl:  newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
+				BSCMnemonic: mainnetTestMnemonic, BSCNodeUrl: newBuiltinChainIDRPCServer(t, 56).URL, BSCRPS: 1,
+			}}
+			t.Cleanup(func() { _ = chain.Close() })
+			enabled, err := chain.Init(Deps{
+				Context: context.Background(), Mode: config.ModeMainnet,
+				DB: db, Repos: repositories.NewRepositories(db),
+				DynamicEVMAdmissionTimeout: time.Second,
+			})
+			if err != nil || !enabled || len(chain.NetworkFailures()) != 0 {
+				t.Fatalf("Init = %v, %v, left out %v: want both networks composed", enabled, err,
+					chain.NetworkFailures())
+			}
+			if got := chain.RuntimeBlockchainIDs(); len(got) != 2 {
+				t.Fatalf("runtime networks = %v, want the halted one scanned beside the other", got)
+			}
+			halts := chain.TreasuryHalts()
+			if len(halts) != 1 || halts[0].BlockchainID != halted.id ||
+				halts[0].Network != fmt.Sprintf("eip155:%d", halted.chainID) || halts[0].Bound != bound ||
+				halts[0].Derived != derived || !strings.Contains(halts[0].Error(), halted.setting) {
+				t.Fatalf("halts = %+v, want %s naming %s bound and %s derived from %s", halts, halted.profile, bound,
+					derived, halted.setting)
+			}
+
+			var otherBound string
+			if err := db.Raw(`SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?`, other).
+				Scan(&otherBound).Error; err != nil {
+				t.Fatal(err)
+			}
+			if want, _ := deriveBuiltinBindingIdentity(t, other, ""); otherBound != want {
+				t.Fatalf("the other network bound %q at its first start, want its seed's %s", otherBound, want)
+			}
+			for network, want := range map[uuid.UUID]int64{halted.id: 0, other: 1} {
+				var metas int64
+				if err := db.Model(&models.WalletMeta{}).Where("blockchain_id = ?", network).Count(&metas).Error; err != nil ||
+					metas != want {
+					t.Fatalf("network %s has %d wallet namespaces (%v), want %d", network, metas, err, want)
+				}
+			}
+
+			allocators, err := chain.DepositWalletAllocators()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, allocator := range allocators {
+				if allocator.NetworkID() != halted.id {
+					continue
+				}
+				if _, err := allocator.Allocate(context.Background(), walletallocation.Job{
+					ID: uuid.New(), BlockchainID: halted.id, RequestedAddressType: allocator.AddressType(),
+				}); err == nil || !strings.Contains(err.Error(), "wallet manager not initialized") {
+					t.Fatalf("the halted network's allocator = %v, want its uninitialized manager to refuse", err)
+				}
+			}
+		})
 	}
 }
 
@@ -295,19 +335,12 @@ func TestBuiltinSignerBindingExactReplayUsesStableProfiles(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			address, path := deriveBuiltinBindingIdentity(t, test.blockchainID, "binding-passphrase")
-			for range 2 {
+			for range 3 {
 				if err := admitBuiltinEVMSignerBinding(
-					context.Background(), db, config.ModeTestnet, test.blockchainID,
-					test.profile, address, path,
+					context.Background(), db, test.blockchainID, test.profile, address, path,
 				); err != nil {
 					t.Fatalf("admit exact binding replay: %v", err)
 				}
-			}
-			if err := admitBuiltinEVMSignerBinding(
-				context.Background(), db, config.ModeMainnet, test.blockchainID,
-				test.profile, address, path,
-			); err != nil {
-				t.Fatalf("admit exact pre-provisioned mainnet binding: %v", err)
 			}
 
 			var binding models.ChainSignerBinding
@@ -331,41 +364,25 @@ func TestBuiltinSignerBindingExactReplayUsesStableProfiles(t *testing.T) {
 	}
 }
 
-func TestBuiltinSignerBindingMainnetRequiresExplicitRow(t *testing.T) {
+// No mode decides it: a mainnet network with no binding gets the one its seed derives, marked as the first start's.
+func TestTheFirstStartBindsTheBuiltinTreasuryItsSeedDerives(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	blockchainID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	address, path := deriveBuiltinBindingIdentity(t, blockchainID, "")
 
-	err := admitBuiltinEVMSignerBinding(
-		context.Background(), db, config.ModeMainnet, blockchainID,
-		ethereumEnvSignerProfile, address, path,
-	)
-	if err == nil {
-		t.Fatal("mainnet auto-created a built-in signer binding")
-	}
-	// What to bind and where the statement is: public identities only.
-	for _, want := range []string{
-		"requires an explicitly provisioned mainnet signer binding", `derives main address "` + address + `"`,
-		`at "` + path + `"`, `under signer profile "ethereum-env"`, "docs/runbooks/mainnet-launch-checklist.md section 4",
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("refusal %q does not say %q", err, want)
-		}
-	}
-	var count int64
-	if err := db.Model(&models.ChainSignerBinding{}).
-		Where("blockchain_id = ?", blockchainID).Count(&count).Error; err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("mainnet built-in signer binding rows = %d, want 0", count)
-	}
 	if err := admitBuiltinEVMSignerBinding(
-		context.Background(), db, config.Mode("invalid"), blockchainID,
-		ethereumEnvSignerProfile, address, path,
-	); err == nil {
-		t.Fatal("invalid process mode auto-created a built-in signer binding")
+		context.Background(), db, blockchainID, ethereumEnvSignerProfile, address, path,
+	); err != nil {
+		t.Fatalf("the first start's admission: %v", err)
+	}
+	var binding models.ChainSignerBinding
+	if err := db.First(&binding, "blockchain_id = ?", blockchainID).Error; err != nil {
+		t.Fatalf("no binding was written: %v", err)
+	}
+	if binding.MainAddress != address || binding.MainDerivationPath != path ||
+		binding.SignerProfile != ethereumEnvSignerProfile || binding.CreatedBy != "application:first-start" {
+		t.Fatalf("binding = %+v, want %s at %s by the first start", binding, address, path)
 	}
 }
 
@@ -410,11 +427,19 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 			}
 
 			err := admitBuiltinEVMSignerBinding(
-				context.Background(), db, config.ModeMainnet, blockchainID,
-				bscEnvSignerProfile, address, path,
+				context.Background(), db, blockchainID, bscEnvSignerProfile, address, path,
 			)
 			if err == nil {
 				t.Fatal("built-in signer binding drift was accepted")
+			}
+			// A drift halts the network naming both treasuries; a binding not active yet is refused.
+			var halt *provisioning.TreasuryHalt
+			if errors.As(err, &halt) != (test.name != "future activation") {
+				t.Fatalf("%s: %v, want a halt only for a drift", test.name, err)
+			}
+			if halt != nil && (halt.Bound != binding.MainAddress || halt.Derived != address) {
+				t.Fatalf("halt bound %q derived %q, want %q and %q", halt.Bound, halt.Derived, binding.MainAddress,
+					address)
 			}
 			want := []string{strings.ReplaceAll(test.names, derived, address)}
 			if test.name != "future activation" {
@@ -429,8 +454,9 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 	}
 }
 
-// After the first start the wallet namespace exists too: the binding is still compared first and names each field,
-// and a seed that is no valid phrase is refused by the seed rules, naming its setting, before anything derives.
+// After the first start the wallet namespace exists too: the binding is still compared first, so another passphrase
+// halts the network naming each field, and a seed that is no valid phrase is refused by the seed rules, naming its
+// setting, before anything derives.
 func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -438,6 +464,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 	const reviewed = "reviewed-passphrase"
 	bound, path := deriveBuiltinBindingIdentity(t, ethereum, reviewed)
 	seedBuiltinEVMSignerBinding(t, db, ethereum, ethereumEnvSignerProfile, bound, path)
+	// What the start named: its left-out networks, else its halts.
 	start := func(mnemonic, passphrase string) error {
 		t.Helper()
 		chain := &evmChain{cfg: evmConfig{
@@ -451,7 +478,14 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 		}); err != nil {
 			t.Fatalf("mainnet Init: %v", err)
 		}
-		return errors.Join(chain.NetworkFailures()...)
+		if failures := chain.NetworkFailures(); len(failures) > 0 {
+			return errors.Join(failures...)
+		}
+		var halts []error
+		for _, halt := range chain.TreasuryHalts() {
+			halts = append(halts, &halt)
+		}
+		return errors.Join(halts...)
 	}
 	if err := start(mainnetTestMnemonic, reviewed); err != nil {
 		t.Fatalf("the reviewed secret was refused: %v", err)
@@ -481,7 +515,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 	} {
 		err := start(scenario.mnemonic, scenario.passphrase)
 		if err == nil {
-			t.Fatalf("%s: Ethereum composed", mistake)
+			t.Fatalf("%s: Ethereum composed with nothing named", mistake)
 		}
 		for _, want := range scenario.says {
 			if !strings.Contains(err.Error(), want) {
@@ -504,8 +538,7 @@ func TestBuiltinSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
 		go func() {
 			<-start
 			errs <- admitBuiltinEVMSignerBinding(
-				context.Background(), db, config.ModeTestnet, blockchainID,
-				ethereumEnvSignerProfile, address, path,
+				context.Background(), db, blockchainID, ethereumEnvSignerProfile, address, path,
 			)
 		}()
 	}
@@ -523,67 +556,6 @@ func TestBuiltinSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("built-in signer binding count = %d, want 1", count)
-	}
-}
-
-func TestBuiltinSignerAdmissionFailureDoesNotMutateWalletNamespace(t *testing.T) {
-	tests := []struct {
-		name         string
-		blockchainID uuid.UUID
-		numericID    int64
-		configure    func(*evmChain, string)
-		add          func(*evmChain, Deps) error
-	}{
-		{
-			name: "ethereum", blockchainID: constants.GetEthereumBlockchainID(models.EthereumMainnet),
-			numericID: 1,
-			configure: func(chain *evmChain, nodeURL string) {
-				chain.cfg.EthereumMnemonic = mainnetTestMnemonic
-				chain.cfg.EthereumNodeUrl = nodeURL
-				chain.cfg.EthereumRPS = 1
-				chain.cfg.EtherscanBaseURL = "https://api.etherscan.io/v2/api"
-			},
-			add: (*evmChain).addEthereum,
-		},
-		{
-			name: "bsc", blockchainID: constants.GetBSCBlockchainID(models.BSCMainnet),
-			numericID: 56,
-			configure: func(chain *evmChain, nodeURL string) {
-				chain.cfg.BSCMnemonic = mainnetTestMnemonic
-				chain.cfg.BSCNodeUrl = nodeURL
-				chain.cfg.BSCRPS = 1
-			},
-			add: (*evmChain).addBSC,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			seedBuiltinBindingNetworks(t, db)
-			chain := &evmChain{cfg: evmConfig{Mode: config.ModeMainnet}}
-			test.configure(chain, newBuiltinChainIDRPCServer(t, test.numericID).URL)
-			deps := Deps{
-				Context: context.Background(), DB: db,
-				Repos: repositories.NewRepositories(db),
-			}
-			if err := test.add(chain, deps); err == nil || !strings.Contains(err.Error(), "signer binding") {
-				t.Fatalf("built-in mainnet startup without a signer binding: %v, want the binding refusal", err)
-			}
-
-			var metaCount, walletCount int64
-			if err := db.Model(&models.WalletMeta{}).
-				Where("blockchain_id = ?", test.blockchainID).Count(&metaCount).Error; err != nil {
-				t.Fatal(err)
-			}
-			if err := db.Model(&models.Wallet{}).
-				Joins("JOIN wallet_meta ON wallet_meta.id = wallets.meta_id").
-				Where("wallet_meta.blockchain_id = ?", test.blockchainID).Count(&walletCount).Error; err != nil {
-				t.Fatal(err)
-			}
-			if metaCount != 0 || walletCount != 0 {
-				t.Fatalf("failed admission mutated wallet namespace: metadata=%d wallets=%d", metaCount, walletCount)
-			}
-		})
 	}
 }
 
@@ -641,39 +613,23 @@ func TestDynamicSignerBindingIsImmutableAndExact(t *testing.T) {
 	blockchainID := seedDynamicBindingNetwork(t, db, 137)
 	prepared := []preparedDynamicEVM{bindingFixture(blockchainID, "evm-hot-a", "0x1111111111111111111111111111111111111111")}
 
-	if err := admitDynamicSignerBindings(context.Background(), db, config.ModeTestnet, prepared); err != nil {
+	if err := admitDynamicSignerBindings(context.Background(), db, prepared); err != nil {
 		t.Fatalf("create signer binding: %v", err)
 	}
-	if err := admitDynamicSignerBindings(context.Background(), db, config.ModeTestnet, prepared); err != nil {
+	if err := admitDynamicSignerBindings(context.Background(), db, prepared); err != nil {
 		t.Fatalf("replay signer binding: %v", err)
 	}
 
 	changed := append([]preparedDynamicEVM(nil), prepared...)
 	changed[0].runtime.signer.id = "evm-hot-b"
-	if err := admitDynamicSignerBindings(context.Background(), db, config.ModeTestnet, changed); err == nil {
-		t.Fatal("signer profile drift was accepted")
+	var halt *provisioning.TreasuryHalt
+	if err := admitDynamicSignerBindings(context.Background(), db, changed); !errors.As(err, &halt) {
+		t.Fatalf("signer profile drift = %v, want a halt", err)
 	}
 	if err := db.Model(&models.ChainSignerBinding{}).
 		Where("blockchain_id = ?", blockchainID).
 		Update("signer_profile", "evm-hot-b").Error; err == nil {
 		t.Fatal("database allowed signer binding mutation")
-	}
-}
-
-func TestDynamicSignerBindingMainnetRequiresExplicitRow(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	blockchainID := seedDynamicBindingNetwork(t, db, 8453)
-	prepared := []preparedDynamicEVM{bindingFixture(blockchainID, "evm-hot-a", "0x2222222222222222222222222222222222222222")}
-
-	if err := admitDynamicSignerBindings(context.Background(), db, config.ModeMainnet, prepared); err == nil {
-		t.Fatal("mainnet auto-created a signer binding")
-	}
-	var count int64
-	if err := db.Model(&models.ChainSignerBinding{}).Where("blockchain_id = ?", blockchainID).Count(&count).Error; err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("mainnet signer binding rows = %d, want 0", count)
 	}
 }
 
@@ -691,7 +647,7 @@ func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.
 		bindingFixture(firstID, "evm-hot-a", "0x3333333333333333333333333333333333333333"),
 		bindingFixture(secondID, "evm-hot-b", "0x4444444444444444444444444444444444444444"),
 	}
-	err := admitDynamicSignerBindings(context.Background(), db, config.ModeTestnet, prepared)
+	err := admitDynamicSignerBindings(context.Background(), db, prepared)
 	if err == nil {
 		t.Fatal("wallet namespace drift was accepted")
 	}
@@ -729,7 +685,7 @@ func TestDynamicSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
 	for range workers {
 		go func() {
 			start.Wait()
-			errs <- admitDynamicSignerBindings(context.Background(), db, config.ModeTestnet, prepared)
+			errs <- admitDynamicSignerBindings(context.Background(), db, prepared)
 		}()
 	}
 	start.Done()
@@ -766,7 +722,7 @@ func TestDynamicSignerBindingRejectsFutureActivation(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := admitDynamicSignerBindings(context.Background(), db, config.ModeMainnet, prepared); err == nil {
+	if err := admitDynamicSignerBindings(context.Background(), db, prepared); err == nil {
 		t.Fatal("future signer binding was accepted")
 	}
 }

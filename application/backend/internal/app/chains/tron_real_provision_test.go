@@ -38,7 +38,9 @@ const tronCompositionMnemonic = "test test test test test test test test test te
 type tronCompositionNode struct {
 	api.UnimplementedWalletServer
 	blocks map[int64]*api.BlockExtention
-	head   int64
+	// Each block's transaction records; none when absent.
+	infos map[int64][]*core.TransactionInfo
+	head  int64
 	// java-tron's vm.supportConstant is false.
 	noConstantCalls bool
 }
@@ -65,9 +67,9 @@ func (n *tronCompositionNode) GetBlockByNum2(
 }
 
 func (n *tronCompositionNode) GetTransactionInfoByBlockNum(
-	context.Context, *api.NumberMessage,
+	_ context.Context, request *api.NumberMessage,
 ) (*api.TransactionInfoList, error) {
-	return &api.TransactionInfoList{}, nil
+	return &api.TransactionInfoList{TransactionInfo: n.infos[request.GetNum()]}, nil
 }
 
 func startTronCompositionNode(t *testing.T, reference string, options ...grpc.ServerOption) string {
@@ -77,10 +79,14 @@ func startTronCompositionNode(t *testing.T, reference string, options ...grpc.Se
 
 func startTronNode(t *testing.T, reference string, noConstantCalls bool, options ...grpc.ServerOption) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen for the Tron node: %v", err)
-	}
+	node := tronNodeAt(t, reference)
+	node.noConstantCalls = noConstantCalls
+	return serveTronNode(t, node, options...)
+}
+
+// A genesis block and its child, a block id's last byte its height.
+func tronNodeAt(t *testing.T, reference string) *tronCompositionNode {
+	t.Helper()
 	// Tron's network identity is the genesis id's last four bytes, so the fixture builds a real one.
 	suffix, err := hex.DecodeString(strings.TrimPrefix(reference, "0x"))
 	if err != nil || len(suffix) != 4 {
@@ -88,18 +94,28 @@ func startTronNode(t *testing.T, reference string, noConstantCalls bool, options
 	}
 	genesisID := make([]byte, 32)
 	copy(genesisID[28:], suffix)
-	header := func(number int64, parent []byte) *core.BlockHeader {
-		return &core.BlockHeader{RawData: &core.BlockHeaderRaw{
-			Number: number, ParentHash: parent,
-			Timestamp: time.Now().UTC().Add(-time.Minute).UnixMilli(),
-		}}
-	}
 	nextID := make([]byte, 32)
 	nextID[31] = 1
-	node := &tronCompositionNode{head: 1, noConstantCalls: noConstantCalls, blocks: map[int64]*api.BlockExtention{
-		0: {Blockid: genesisID, BlockHeader: header(0, make([]byte, 32))},
-		1: {Blockid: nextID, BlockHeader: header(1, genesisID)},
+	return &tronCompositionNode{head: 1, blocks: map[int64]*api.BlockExtention{
+		0: {Blockid: genesisID, BlockHeader: tronHeader(0, make([]byte, 32))},
+		1: {Blockid: nextID, BlockHeader: tronHeader(1, genesisID)},
 	}}
+}
+
+func tronHeader(number int64, parent []byte) *core.BlockHeader {
+	return &core.BlockHeader{RawData: &core.BlockHeaderRaw{
+		Number: number, ParentHash: parent,
+		Timestamp: time.Now().UTC().Add(-time.Minute).UnixMilli(),
+	}}
+}
+
+// Built in full before it serves: the server reads the node from its own goroutines.
+func serveTronNode(t *testing.T, node *tronCompositionNode, options ...grpc.ServerOption) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for the Tron node: %v", err)
+	}
 	server := grpc.NewServer(options...)
 	api.RegisterWalletServer(server, node)
 	go func() { _ = server.Serve(listener) }()
@@ -201,7 +217,7 @@ func provisionTronChain(
 	return chain, chain.Provision(context.Background())
 }
 
-// Stops before Provision: a mainnet arm must seed the custody binding in between, as mainnet never invents one.
+// Stops before Provision, so a caller can stage rows, such as a reviewed custody binding, in between.
 func loadTronChain(
 	t *testing.T, db *gorm.DB, nodeAddress string, overrides map[string]string, mode config.Mode,
 ) *tronChain {
@@ -279,10 +295,10 @@ func TestAClosedTronChainLeavesNoChannelOpen(t *testing.T) {
 	}
 }
 
-// A passphrase that derives another treasury is refused naming both settings, both treasuries and the next step,
-// before the first start and after it, and no refused start writes a custody root. A misspelled word is the seed
-// rule's.
-func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
+// The first start binds the treasury in both modes. A later passphrase that derives another one halts Tron, naming
+// both settings, both treasuries and the next step: it keeps scanning, offers no deposit address and writes no second
+// custody root. A misspelled word is the seed rule's.
+func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
 		t.Run(string(mode), func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -296,6 +312,7 @@ func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
 				mnemonic = mainnetTestMnemonic
 			}
 			node := startTronNode(t, reference, false)
+			var started *tronChain
 			start := func(seed, passphrase string) error {
 				t.Helper()
 				chain := &tronChain{}
@@ -309,6 +326,7 @@ func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
 					t.Fatalf("process Tron configuration: %v", err)
 				}
 				t.Cleanup(func() { _ = chain.Close() })
+				started = chain
 				if _, err := chain.Init(Deps{
 					Context: context.Background(), Mode: mode, DB: db, Repos: repositories.NewRepositories(db),
 				}); err != nil {
@@ -328,19 +346,6 @@ func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			refused := func(err error) {
-				t.Helper()
-				for _, want := range []string{
-					`main address "` + bound.MainAddress + `" != configured "` + derived.MainAddress + `"`,
-					"TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE",
-					"recreate the api with the seed and passphrase that derive the stored one",
-					"docs/runbooks/mainnet-launch-checklist.md section 4",
-				} {
-					if err == nil || !strings.Contains(err.Error(), want) {
-						t.Fatalf("refusal %v does not say %q", err, want)
-					}
-				}
-			}
 			roots := func() []string {
 				t.Helper()
 				var roots []string
@@ -351,23 +356,35 @@ func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
 				return roots
 			}
 
-			// Mainnet starts once unbound, as the checklist does, then binds the reviewed treasury; testnet binds
-			// whatever starts first.
-			if mode == config.ModeMainnet {
-				if err := start(mnemonic, "another"); err == nil ||
-					!strings.Contains(err.Error(), "explicitly provisioned") {
-					t.Fatalf("the unbound start ended with %v, want the binding refusal", err)
-				}
-				seedSignerBinding(t, db, network, custody("reviewed"))
-				refused(start(mnemonic, "another"))
-				if written := roots(); len(written) != 0 {
-					t.Fatalf("the refused starts wrote custody roots %v", written)
+			if err := start(mnemonic, "reviewed"); err != nil || started.TreasuryHalts() != nil {
+				t.Fatalf("the first start: %v, halts %v; want the reviewed treasury bound", err, started.TreasuryHalts())
+			}
+			if err := start(mnemonic, "another"); err != nil {
+				t.Fatalf("another passphrase left Tron out: %v, want it halted", err)
+			}
+			halts := started.TreasuryHalts()
+			if len(halts) != 1 || halts[0].Bound != bound.MainAddress || halts[0].Derived != derived.MainAddress ||
+				halts[0].Network != "tron:"+reference {
+				t.Fatalf("halts = %+v, want tron:%s bound to %s, deriving %s", halts, reference, bound.MainAddress,
+					derived.MainAddress)
+			}
+			for _, want := range []string{
+				`main address "` + bound.MainAddress + `" != configured "` + derived.MainAddress + `"`,
+				"TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE",
+				"recreate the api with the seed and passphrase that derive the stored one",
+				"docs/runbooks/mainnet-launch-checklist.md section 4",
+			} {
+				if !strings.Contains(halts[0].Error(), want) {
+					t.Fatalf("halt %q does not say %q", halts[0].Error(), want)
 				}
 			}
-			if err := start(mnemonic, "reviewed"); err != nil {
-				t.Fatalf("the reviewed secret was refused: %v", err)
+			requireTask(t, taskNames(started), "canonical-tron-live-")
+			requireTask(t, taskNames(started), "canonical-tron-confirmation-")
+			for _, capability := range started.PublicAssetCapabilities() {
+				if capability.DepositEnabled || capability.WithdrawalEnabled || capability.SweepEnabled {
+					t.Fatalf("the halted network advertises %+v", capability)
+				}
 			}
-			refused(start(mnemonic, "another"))
 			last := mnemonic[strings.LastIndex(mnemonic, " ")+1:]
 			misspelled := strings.TrimSuffix(mnemonic, last) + last[:len(last)-1]
 			if err := start(misspelled, "reviewed"); err == nil ||

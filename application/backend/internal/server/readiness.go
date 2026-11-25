@@ -117,6 +117,7 @@ type readinessProbe struct {
 	// Asked on every request: a node's missing trace method can be learned at run time.
 	gaps           []chains.CoverageGapReporter
 	sweepSkips     []chains.SweepSkipReporter
+	halts          []chains.TreasuryHaltReporter
 	recoveryLogged atomic.Bool
 }
 
@@ -147,6 +148,9 @@ func newReadinessProbe(a *app.App) readinessCheck {
 			}
 			if reporter, ok := chain.(chains.SweepSkipReporter); ok {
 				probe.sweepSkips = append(probe.sweepSkips, reporter)
+			}
+			if reporter, ok := chain.(chains.TreasuryHaltReporter); ok {
+				probe.halts = append(probe.halts, reporter)
 			}
 		}
 		sort.Strings(probe.lanes)
@@ -494,6 +498,19 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 	if len(skipped) > 0 {
 		detail += "; sweeping nothing on these networks until you fix each and recreate the api: " +
 			strings.Join(skipped, "; ")
+	}
+	var halted []string
+	for _, reporter := range p.halts {
+		for _, halt := range reporter.TreasuryHalts() {
+			halted = append(halted, fmt.Sprintf("network %s is bound to treasury %s, and this seed derives %s",
+				halt.Network, halt.Bound, halt.Derived))
+		}
+	}
+	if len(halted) > 0 {
+		sort.Strings(halted)
+		detail += "; halted by a treasury binding this seed does not derive, each credits only the addresses it " +
+			"knows and issues no deposit address, payout or sweep until the seed that derives its bound treasury " +
+			"returns: " + strings.Join(halted, "; ") + " -- see docs/runbooks/signer-binding-provisioning.md"
 	}
 	return readinessCheckResult{Name: "money_lanes", Status: checkOK, Detail: detail}
 }

@@ -55,11 +55,12 @@ func testnetBinding() *provisioning.SignerBinding {
 		Profile: "local", DerivationScheme: "bip44", CoinType: 195,
 		MainAddress:        "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
 		MainDerivationPath: "m/44'/195'/0'/0/0",
-		Mainnet:            false, ChangeReason: "initial Tron custody binding",
+		ChangeReason:       "initial Tron custody binding",
 	}
 }
 
-func TestATestnetBindingIsActivated(t *testing.T) {
+// One rule in both modes: the first start binds what its seed derives, and every later start finds it there.
+func TestTheFirstStartBindsTheTreasuryItsSeedDerives(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	if err := provisioning.Seed(context.Background(), db,
 		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)},
@@ -81,6 +82,9 @@ func TestATestnetBindingIsActivated(t *testing.T) {
 		t.Fatalf("activated_at %s precedes created_at %s",
 			binding.ActivatedAt, binding.CreatedAt)
 	}
+	if binding.CreatedBy != "test-owner:first-start" {
+		t.Fatalf("created_by = %q, want the owner and the first start", binding.CreatedBy)
+	}
 
 	// Idempotent: provisioning runs on every startup.
 	if err := provisioning.Seed(context.Background(), db,
@@ -88,22 +92,53 @@ func TestATestnetBindingIsActivated(t *testing.T) {
 		"test-owner"); err != nil {
 		t.Fatalf("re-seed with an identical binding: %v", err)
 	}
+	if halt, err := provisioning.TreasuryHaltFor(context.Background(), db, blockchainID, *testnetBinding()); halt != nil ||
+		err != nil {
+		t.Fatalf("the seed that bound the treasury halts its network: %v, %v", halt, err)
+	}
 }
 
-func TestMainnetRefusesToInventABinding(t *testing.T) {
+// A later seed that derives another treasury halts that network, naming both treasuries; a typed one is a typo.
+func TestAStoredTreasuryAnotherSeedDerivesHaltsItsNetwork(t *testing.T) {
 	db, blockchainID := networkFixture(t)
-	binding := testnetBinding()
-	binding.Mainnet = true
+	if halt, err := provisioning.TreasuryHaltFor(context.Background(), db, blockchainID, *testnetBinding()); halt != nil ||
+		err != nil {
+		t.Fatalf("a network nothing bound yet is halted: %v, %v", halt, err)
+	}
+	if err := provisioning.Seed(context.Background(), db,
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)}, "test-owner"); err != nil {
+		t.Fatalf("seed the original binding: %v", err)
+	}
+	another := testnetBinding()
+	another.MainAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+	halt, err := provisioning.TreasuryHaltFor(context.Background(), db, blockchainID, *another)
+	if err != nil || halt == nil {
+		t.Fatalf("another seed's treasury = %v, %v, want a halt", halt, err)
+	}
+	if halt.BlockchainID != blockchainID || halt.Bound != "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7" ||
+		halt.Derived != another.MainAddress || !errors.Is(halt, provisioning.ErrSignerBindingMismatch) ||
+		!strings.Contains(halt.Error(), "credits only the addresses it knows") {
+		t.Fatalf("halt = %+v (%v), want both treasuries and the mismatch", halt, halt.Reason)
+	}
 
-	err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, binding, false)}, "test-owner")
-	if !errors.Is(err, provisioning.ErrSignerBindingRequired) {
-		t.Fatalf("got %v, want ErrSignerBindingRequired", err)
+	typed, typedID := networkFixture(t)
+	now := time.Now().UTC()
+	if err := typed.Create(&models.ChainSignerBinding{
+		BlockchainID: typedID, SignerProfile: "local", DerivationScheme: "bip44", CoinType: 195,
+		MainAddress: mistypedTronTreasury, MainDerivationPath: "m/44'/195'/0'/0/0",
+		ActivatedAt: now, CreatedBy: "operator typed it", ChangeReason: "mainnet pilot treasury", CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	halt, err = provisioning.TreasuryHaltFor(context.Background(), typed, typedID, *testnetBinding())
+	if err != nil || halt == nil || !errors.Is(halt, provisioning.ErrSignerAddressMistyped) ||
+		halt.Bound != mistypedTronTreasury {
+		t.Fatalf("a mistyped stored treasury = %v, %v, want a halt naming the typo", halt, err)
 	}
 	var count int64
-	db.Model(&models.ChainSignerBinding{}).Where("blockchain_id = ?", blockchainID).Count(&count)
-	if count != 0 {
-		t.Fatal("mainnet provisioning wrote a binding it should have refused")
+	if err := db.Model(&models.ChainSignerBinding{}).Where("blockchain_id = ?", blockchainID).Count(&count).Error; err != nil ||
+		count != 1 {
+		t.Fatalf("the halt check left %d bindings (%v), want the stored one alone", count, err)
 	}
 }
 

@@ -15,7 +15,6 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
@@ -31,6 +30,8 @@ type resolvedDynamicSigner struct {
 	id         string
 	mnemonic   string
 	passphrase string
+	// The settings that hold them, as bind-treasury names them.
+	mnemonicEnv, passphraseEnv string
 }
 
 type dynamicEVMRuntime struct {
@@ -122,15 +123,19 @@ func (c *evmChain) admitDynamic(ctx context.Context, d Deps, spec dynamicEVMRunt
 	if err != nil {
 		return fmt.Errorf("compose dynamic EVM sweep signer for %s: %w", spec.blockchainID, err)
 	}
-	if err := admitDynamicSignerBindings(ctx, d.DB, c.cfg.Mode, []preparedDynamicEVM{{
+	err = admitDynamicSignerBindings(ctx, d.DB, []preparedDynamicEVM{{
 		runtime:            spec,
 		mainAddress:        mainWallet.GetAddress().String(),
 		mainDerivationPath: generator.GetDerivationPath(spec.slip44, 0, 0, 0),
-	}}); err != nil {
+	}})
+	halted := c.halted(spec.chainID, err, fmt.Sprintf("signer profile %q", spec.signer.id))
+	if err != nil && !halted {
 		return err
 	}
-	if err := manager.Init(); err != nil {
-		return fmt.Errorf("initialize dynamic EVM wallet manager for %s: %w", spec.blockchainID, err)
+	if !halted {
+		if err := manager.Init(); err != nil {
+			return fmt.Errorf("initialize dynamic EVM wallet manager for %s: %w", spec.blockchainID, err)
+		}
 	}
 	if err := c.registry.RegisterEVMManager(spec.chainID, manager); err != nil {
 		return fmt.Errorf("register dynamic EVM wallet manager for %s: %w", spec.blockchainID, err)
@@ -191,17 +196,14 @@ func (e *dynamicNodeAdmissionError) Unwrap() error {
 	return e.cause
 }
 
+// A stored binding this seed does not derive is returned as a *provisioning.TreasuryHalt, and nothing is written.
 func admitDynamicSignerBindings(
 	ctx context.Context,
 	db *gorm.DB,
-	mode config.Mode,
 	prepared []preparedDynamicEVM,
 ) error {
 	if db == nil {
 		return errors.New("EVM signer admission requires a database")
-	}
-	if mode != config.ModeTestnet && mode != config.ModeMainnet {
-		return fmt.Errorf("EVM signer admission requires mode %q or %q", config.ModeTestnet, config.ModeMainnet)
 	}
 	ordered := append([]preparedDynamicEVM(nil), prepared...)
 	sort.Slice(ordered, func(i, j int) bool {
@@ -234,14 +236,17 @@ func admitDynamicSignerBindings(
 			bound := err == nil
 			if bound {
 				if drift := evmSignerDrift(binding, item); len(drift) > 0 {
+					reason := fmt.Errorf("%w: EVM blockchain %s signer binding differs from configured custody "+
+						"identity (%s): the stored binding is where this network's funds are and is never edited, so "+
+						"recreate the api with the seed and passphrase that derive it; see "+
+						"docs/runbooks/mainnet-launch-checklist.md section 4 (a dynamic network: "+
+						"canonical-evm-runtime-provisioning.md section 2A)",
+						provisioning.ErrSignerBindingMismatch, item.runtime.blockchainID, strings.Join(drift, "; "))
 					if err := provisioning.CheckEVMAddress(binding.MainAddress); err != nil {
-						return provisioning.MistypedBinding(item.runtime.blockchainID, err)
+						reason = provisioning.MistypedBinding(item.runtime.blockchainID, err)
 					}
-					return fmt.Errorf("EVM blockchain %s signer binding differs from configured custody identity (%s): "+
-						"the stored binding is where this network's funds are and is never edited, so recreate the api "+
-						"with the seed and passphrase that derive it; see docs/runbooks/mainnet-launch-checklist.md section 4 "+
-						"(a dynamic network: canonical-evm-runtime-provisioning.md section 2A)",
-						item.runtime.blockchainID, strings.Join(drift, "; "))
+					return &provisioning.TreasuryHalt{BlockchainID: item.runtime.blockchainID,
+						Bound: binding.MainAddress, Derived: item.mainAddress, Reason: reason}
 				}
 				if binding.ActivatedAt.After(databaseNow) {
 					return fmt.Errorf("EVM blockchain %s signer binding is not active yet", item.runtime.blockchainID)
@@ -254,19 +259,12 @@ func admitDynamicSignerBindings(
 			if bound {
 				continue
 			}
-			if mode == config.ModeMainnet {
-				return fmt.Errorf("EVM blockchain %s requires an explicitly provisioned mainnet signer binding: this "+
-					"process derives main address %q at %q under signer profile %q; verify that address with two "+
-					"independent tools, then bind it as docs/runbooks/mainnet-launch-checklist.md section 4 describes "+
-					"(a dynamic network: canonical-evm-runtime-provisioning.md section 2A)",
-					item.runtime.blockchainID, item.mainAddress, item.mainDerivationPath, item.runtime.signer.id)
-			}
 			binding = models.ChainSignerBinding{
 				BlockchainID:     item.runtime.blockchainID,
 				SignerProfile:    item.runtime.signer.id,
 				DerivationScheme: "bip44", CoinType: int64(item.runtime.slip44),
 				MainAddress: item.mainAddress, MainDerivationPath: item.mainDerivationPath,
-				ActivatedAt: databaseNow, CreatedBy: "application:testnet-auto",
+				ActivatedAt: databaseNow, CreatedBy: "application:first-start",
 				ChangeReason: "initial EVM custody binding", CreatedAt: databaseNow,
 			}
 			if err := tx.Create(&binding).Error; err != nil {
@@ -460,6 +458,7 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 		prefetchDepth: resolved.Node.ScannerPrefetchDepth, nodeProfile: resolved.Node.ID,
 		signer: resolvedDynamicSigner{
 			id: resolved.Signer.ID, mnemonic: resolved.Signer.Mnemonic, passphrase: resolved.Signer.Passphrase,
+			mnemonicEnv: resolved.Signer.MnemonicEnv, passphraseEnv: resolved.Signer.PassphraseEnv,
 		},
 		indexer: evmIndexerMeta{
 			Enabled: true, Provider: resolved.Indexer.Provider, BaseURL: resolved.Indexer.BaseURL,

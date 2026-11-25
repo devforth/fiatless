@@ -214,7 +214,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
 				t.Helper()
 				networkID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-				// EVM admits its binding in Init and mainnet never invents one, so seed it before loading.
+				// The binding its first start would write, staged before loading as a reviewed install binds it.
 				address, path := deriveBuiltinBindingIdentity(t, networkID, "")
 				seedBuiltinEVMSignerBinding(t, db, networkID, ethereumEnvSignerProfile, address, path)
 				if err := evmprovisioning.SeedEVMCanonical(
@@ -569,7 +569,7 @@ func requirePublishedSweepMatchesPolicy(
 	t.Fatalf("the native asset on %s is missing from the public listing entirely", networkID)
 }
 
-// Mainnet never invents a binding, so a mainnet fixture must seed one or fail for an unrelated reason.
+// The binding the chain's own seed derives, as its first start or bind-treasury would write it.
 func seedSignerBinding(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, chain signerBindingProvider,
 ) {

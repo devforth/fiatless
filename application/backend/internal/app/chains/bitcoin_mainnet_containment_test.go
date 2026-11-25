@@ -301,7 +301,7 @@ func initBitcoinChain(chain *bitcoinChain, db *gorm.DB, mode config.Mode) error 
 	return nil
 }
 
-// Mainnet never invents a binding, so a mainnet fixture must seed one or fail for an unrelated reason.
+// The binding the chain's own seed derives, as its first start or bind-treasury would write it.
 func seedBitcoinSignerBinding(t *testing.T, db *gorm.DB, chain *bitcoinChain) {
 	t.Helper()
 	seedSignerBinding(t, db, constants.GetBitcoinBlockchainID(models.BitcoinMainnet),

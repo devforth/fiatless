@@ -65,6 +65,9 @@ type solanaChain struct {
 	sweepAssetKeys func() []string
 
 	assetRevision int64
+
+	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
+	halt *provisioning.TreasuryHalt
 }
 
 func (c *solanaChain) Provision(ctx context.Context) error {
@@ -78,6 +81,9 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	signer, err := c.signerBinding()
 	if err != nil {
 		return err
+	}
+	if c.halt != nil {
+		signer = nil
 	}
 	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
 	revisionBefore, err := newestActivatedAllowlistRevision(
@@ -137,7 +143,7 @@ func (c *solanaChain) buildSweepWorker(
 ) (*evmsweep.SolanaSweepWorker, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if !c.cfg.Sweep.Enabled {
+	if !c.cfg.Sweep.Enabled || c.halt != nil {
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
@@ -239,7 +245,7 @@ func (c *solanaChain) ActivationHook() walletallocation.ActivationHook {
 }
 
 func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutbound.Worker, error) {
-	if !c.cfg.Outbound.Enabled {
+	if !c.cfg.Outbound.Enabled || c.halt != nil {
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
@@ -306,8 +312,20 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 
 	keyGen := wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase)
 	c.manager = solana.NewWalletManager(keyGen, d.Repos, c.network())
-	if err := c.manager.Init(); err != nil {
-		return false, fmt.Errorf("initialize solana wallet manager: %w", c.seed().custodyRoot(err))
+	signer, err := c.signerBinding()
+	if err != nil {
+		return false, err
+	}
+	// Before the custody root: a seed that derives another treasury must not write a second one.
+	c.halt, err = treasuryHalt(d.Context, d.DB, solanaruntime.Namespace+":"+c.canonicalReference(),
+		constants.GetSolanaBlockchainID(c.network()), signer, c.seed())
+	if err != nil {
+		return false, err
+	}
+	if c.halt == nil {
+		if err := c.manager.Init(); err != nil {
+			return false, fmt.Errorf("initialize solana wallet manager: %w", c.seed().custodyRoot(err))
+		}
 	}
 	return true, nil
 }
@@ -400,7 +418,7 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			AllowlistRevision: c.assetRevision,
 			// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
 			LiveRevision:      c.bundle.Revision,
-			DepositEnabled:    true,
+			DepositEnabled:    c.halt == nil,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
@@ -454,6 +472,8 @@ func (c *solanaChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenme
 	return solanatokenmeta.NewSPLDescriber(node), func() {}, nil
 }
 
+func (c *solanaChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
+
 var (
 	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
 	_ ActivationHookProvider        = (*solanaChain)(nil)
@@ -461,6 +481,7 @@ var (
 	_ LiveRevisionProvider          = (*solanaChain)(nil)
 	_ TokenDescriberProvider        = (*solanaChain)(nil)
 	_ tokenReaderOpener             = (*solanaChain)(nil)
+	_ TreasuryHaltReporter          = (*solanaChain)(nil)
 )
 
 // Keys are ed25519 but the path is BIP-44 shaped, and "bip44" is what the binding records.
@@ -478,7 +499,6 @@ func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 		CoinType:           utils.SolanaCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
-		Mainnet:            c.cfg.Mode == config.ModeMainnet,
 		ChangeReason:       "initial Solana custody binding",
 	}, nil
 }

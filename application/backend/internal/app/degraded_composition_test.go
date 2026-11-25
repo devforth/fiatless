@@ -63,24 +63,6 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 			reason: "API-key reference is unresolved",
 		},
 		{
-			name: "its signer binding names another custody identity",
-			misconfigure: func(t *testing.T, admin *gorm.DB) {
-				now := time.Now().UTC()
-				if err := admin.Create(&models.ChainSignerBinding{
-					BlockchainID: evmNetworkID(misconfiguredEVMChainID), SignerProfile: "app-signer",
-					DerivationScheme: "bip44", CoinType: 60,
-					MainAddress:        "0x1111111111111111111111111111111111111111",
-					MainDerivationPath: "m/44'/60'/0'/0/0",
-					ActivatedAt:        now, CreatedBy: "test", ChangeReason: "another custody identity",
-					CreatedAt: now,
-				}).Error; err != nil {
-					t.Fatalf("stage the other custody identity: %v", err)
-				}
-			},
-			leftOut: misconfiguredEVMChainID, composed: []int64{healthyEVMChainID},
-			reason: "signer binding differs from configured custody identity",
-		},
-		{
 			name: "its native token disagrees on decimals",
 			misconfigure: func(t *testing.T, admin *gorm.DB) {
 				execAdmin(t, admin, `UPDATE tokens SET decimals = 6 WHERE blockchain_id = ? AND type = ?`,

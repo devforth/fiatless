@@ -102,26 +102,23 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		t.Fatalf("section 3 approves %v, want a depth for each pilot network", approved)
 	}
 
-	// Section 4.1: the first start writes the catalog and leaves each network out until its treasury is bound.
-	first := startMainnet(t)
-	for _, network := range pilot {
-		if !leftOutFor(first, network, "explicitly provisioned") {
-			t.Fatalf("the first start did not leave %s out for its binding: %v", network, first.ChainFailures)
-		}
-	}
+	// Section 4.1: the first start writes the catalog, binds each treasury from its seed, seeds each network at its
+	// approval and composes its three lanes.
+	requirePilotLanes(t, startMainnet(t), pilot)
 
-	// Section 4.2: the checklist's own command, once per network, deriving from the api's environment.
+	// Section 4.2: the checklist's own command, once per network, finds the treasury the operator's tools derived.
 	cli := runtimeConnection(t, admin)
 	for network, address := range treasuries(t, seeds) {
-		runChecklistCommand(t, cli, ops.Dependencies{Treasuries: chains.Treasuries(config.ModeMainnet)},
+		out := runChecklistCommand(t, cli,
+			ops.Dependencies{Treasuries: chains.Treasuries(&config.Config{Mode: config.ModeMainnet}, cli)},
 			doc.command(t, "4.", "bind-treasury", map[string]string{
 				"<blockchain_id>": network.String(), "<treasury_address>": address,
 				"<you>": "launch-checklist-test", "<why>": "mainnet pilot treasury",
 			}))
+		if !strings.Contains(out, "already bound to "+address+"; nothing changed") {
+			t.Fatalf("section 4.2 on %s printed %q, want the first start's binding found", network, out)
+		}
 	}
-
-	// Section 4.3: the restart seeds each network at its approval and composes its three lanes.
-	requirePilotLanes(t, startMainnet(t), pilot)
 	for _, network := range pilot {
 		var depth int64
 		if err := admin.Raw(`
@@ -284,15 +281,6 @@ func startMainnet(t *testing.T) *app.App {
 	}
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 	return application
-}
-
-func leftOutFor(application *app.App, network uuid.UUID, reason string) bool {
-	for _, failure := range application.ChainFailures {
-		if slices.Contains(failure.Networks, network) && strings.Contains(failure.Err.Error(), reason) {
-			return true
-		}
-	}
-	return false
 }
 
 // Deposits, payouts and sweeping on each network, as the merchant API publishes them.

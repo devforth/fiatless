@@ -60,6 +60,9 @@ type xrplChain struct {
 	sweepAssetKeys func() []string
 
 	assetRevision int64
+
+	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
+	halt *provisioning.TreasuryHalt
 }
 
 func (c *xrplChain) Provision(ctx context.Context) error {
@@ -73,6 +76,11 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	signer, err := c.signerBinding()
 	if err != nil {
 		return err
+	}
+	// Where the funds are: a halted network's reserve is the bound treasury's, not this seed's.
+	treasury := signer.MainAddress
+	if c.halt != nil {
+		signer, treasury = nil, c.halt.Bound
 	}
 	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
 	revisionBefore, err := newestActivatedAllowlistRevision(
@@ -118,7 +126,7 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	c.reads = reads
 	// The payout lane reads the treasury itself; without it, mainnet included, a read-only observer does.
 	if worker == nil {
-		observer, err := c.buildReserveObserver(bundle.NetworkID(), signer.MainAddress, reads)
+		observer, err := c.buildReserveObserver(bundle.NetworkID(), treasury, reads)
 		if err != nil {
 			return fmt.Errorf("compose the XRPL treasury reserve observer: %w", err)
 		}
@@ -164,7 +172,7 @@ func (c *xrplChain) ActivationHook() walletallocation.ActivationHook {
 }
 
 func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Worker, error) {
-	if !c.cfg.Outbound.Enabled {
+	if !c.cfg.Outbound.Enabled || c.halt != nil {
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
@@ -217,7 +225,7 @@ func (c *xrplChain) buildSweepWorker(
 ) (*evmsweep.XRPLSweepWorker, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if !c.cfg.Sweep.Enabled {
+	if !c.cfg.Sweep.Enabled || c.halt != nil {
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
@@ -376,8 +384,20 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 	}
 
 	c.manager = xrpl.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), d.Repos, c.network())
-	if err := c.manager.Init(); err != nil {
-		return false, fmt.Errorf("initialize xrpl wallet manager: %w", c.seed().custodyRoot(err))
+	signer, err := c.signerBinding()
+	if err != nil {
+		return false, err
+	}
+	// Before the custody root: a seed that derives another treasury must not write a second one.
+	c.halt, err = treasuryHalt(d.Context, d.DB, xrplruntime.Namespace+":"+c.canonicalReference(),
+		constants.GetXRPLBlockchainID(c.network()), signer, c.seed())
+	if err != nil {
+		return false, err
+	}
+	if c.halt == nil {
+		if err := c.manager.Init(); err != nil {
+			return false, fmt.Errorf("initialize xrpl wallet manager: %w", c.seed().custodyRoot(err))
+		}
 	}
 	return true, nil
 }
@@ -445,7 +465,7 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			AllowlistRevision: c.assetRevision,
 			// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
 			LiveRevision:      c.bundle.Revision,
-			DepositEnabled:    true,
+			DepositEnabled:    c.halt == nil,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
@@ -476,12 +496,15 @@ func (c *xrplChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
 }
 
+func (c *xrplChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
+
 // No TokenDescriberProvider: an issued currency is an issuer plus a code, admitted at the CLI.
 var (
 	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
 	_ ActivationHookProvider        = (*xrplChain)(nil)
 	_ SweepSessionOpenerProvider    = (*xrplChain)(nil)
 	_ LiveRevisionProvider          = (*xrplChain)(nil)
+	_ TreasuryHaltReporter          = (*xrplChain)(nil)
 )
 
 func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
@@ -498,7 +521,6 @@ func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
 		CoinType:           utils.XRPLCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
-		Mainnet:            c.cfg.Mode == config.ModeMainnet,
 		ChangeReason:       "initial XRPL custody binding",
 	}, nil
 }
