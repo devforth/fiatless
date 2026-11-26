@@ -21,7 +21,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
-	"fiatless/internal/walletallocation"
 )
 
 type Deps struct {
@@ -101,8 +100,9 @@ type RuntimeNetworkProvider interface {
 	RuntimeBlockchainIDs() []uuid.UUID
 }
 
-type DepositWalletAllocatorProvider interface {
-	DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error)
+// The customer addresses of every network a chain runs: the public API issues one inside its create transaction.
+type DepositAddressProvider interface {
+	DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error)
 }
 
 // Runs after Init and before any money worker or wallet activation; must be idempotent.
@@ -171,10 +171,6 @@ func haltList(halt *provisioning.TreasuryHalt) []provisioning.TreasuryHalt {
 	return []provisioning.TreasuryHalt{*halt}
 }
 
-type ActivationHookProvider interface {
-	ActivationHook() walletallocation.ActivationHook
-}
-
 // Advertise only workflows this process composed; the API intersects them with chain_asset_states.
 type PublicAssetCapabilityProvider interface {
 	PublicAssetCapabilities() []repositories.RuntimeAssetCapability
@@ -241,10 +237,7 @@ func CollectTokenDescribers(enabled []Chain) map[uuid.UUID]tokenmeta.Describer {
 	return describers
 }
 
-func CollectPublicAssetCapabilities(
-	enabled []Chain,
-	depositWorkerReady bool,
-) ([]repositories.RuntimeAssetCapability, error) {
+func CollectPublicAssetCapabilities(enabled []Chain) ([]repositories.RuntimeAssetCapability, error) {
 	var capabilities []repositories.RuntimeAssetCapability
 	seen := make(map[string]struct{})
 	for _, chain := range enabled {
@@ -269,9 +262,6 @@ func CollectPublicAssetCapabilities(
 					chain.Name(),
 					capability.NetworkID,
 				)
-			}
-			if !depositWorkerReady {
-				capability.DepositEnabled = false
 			}
 			key := capability.NetworkID.String() + "\x00" + string(capability.Standard)
 			if _, duplicate := seen[key]; duplicate {
@@ -310,32 +300,32 @@ func EnabledBlockchainIDs(enabled []Chain) []uuid.UUID {
 	return ids
 }
 
-// The sets must be equal: an allocator for an unscanned network hands out addresses nothing watches.
-func DepositWalletAllocatorRegistry(enabled []Chain) (*walletallocation.Registry, error) {
-	var allocators []*walletallocation.ManagerAllocator
+// The sets must be equal: an address source for an unscanned network hands out addresses nothing watches.
+func CollectDepositAddressSources(enabled []Chain) (map[uuid.UUID]repositories.DepositAddressSource, error) {
+	sources := make(map[uuid.UUID]repositories.DepositAddressSource)
 	for _, chain := range enabled {
-		provider, ok := chain.(DepositWalletAllocatorProvider)
+		provider, ok := chain.(DepositAddressProvider)
 		if !ok {
-			return nil, fmt.Errorf("enabled chain %s has no deposit wallet allocator provider", chain.Name())
+			return nil, fmt.Errorf("enabled chain %s has no deposit address provider", chain.Name())
 		}
-		provided, err := provider.DepositWalletAllocators()
+		provided, err := provider.DepositAddressSources()
 		if err != nil {
-			return nil, fmt.Errorf("build %s deposit wallet allocators: %w", chain.Name(), err)
+			return nil, fmt.Errorf("build %s deposit address sources: %w", chain.Name(), err)
 		}
-		allocators = append(allocators, provided...)
-	}
-	registry, err := walletallocation.NewRegistry(allocators...)
-	if err != nil {
-		return nil, fmt.Errorf("build deposit wallet allocator registry: %w", err)
+		for networkID, source := range provided {
+			if _, duplicate := sources[networkID]; duplicate {
+				return nil, fmt.Errorf("two chains issue deposit addresses on network %s", networkID)
+			}
+			sources[networkID] = source
+		}
 	}
 	expected := EnabledBlockchainIDs(enabled)
-	actual := registry.NetworkIDs()
+	actual := slices.SortedFunc(maps.Keys(sources), func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	if !slices.Equal(expected, actual) {
 		return nil, fmt.Errorf(
-			"deposit wallet allocator networks %v do not match runtime-enabled networks %v",
-			actual, expected)
+			"deposit address networks %v do not match runtime-enabled networks %v", actual, expected)
 	}
-	return registry, nil
+	return sources, nil
 }
 
 func All() []Chain {

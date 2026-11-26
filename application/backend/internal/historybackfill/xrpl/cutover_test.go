@@ -17,13 +17,13 @@ import (
 func TestTheCutoverLedgerItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	// NextPosition 1001, so the frozen boundary is H = 1000.
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
 	// Ownership links first: an effect written before them is dropped.
-	activateXRPLWallet(t, db, networkID, depositWalletID)
+	enrollXRPLWallet(t, db, networkID, depositWalletID)
 
 	const cutoverLedger, liveLedger = 1000, 1001
 	closeTime := time.Now().UTC().Add(-time.Hour)

@@ -11,16 +11,11 @@ import (
 	"fiatless/internal/assets"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/ledger"
-	"fiatless/internal/models"
 	"fiatless/internal/ops"
-	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 func (f admissionFixture) coinCode(t *testing.T) string {
@@ -176,50 +171,5 @@ func TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo(t *testing.T) {
 	}
 	if got := f.checkpointRevision(t, checkpoint); got != 1 {
 		t.Fatalf("checkpoint revision = %d after a refused admission, want 1", got)
-	}
-}
-
-// The API queues an address pinned at revision 1, then a listing adopts revision 2 on every asset state before
-// the allocation lane runs. The native asset is still listed, so the address activates, as the runtime role.
-func TestAnAddressQueuedBeforeAListingStillActivates(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAdmissionFixture(t)
-	f.seedCheckpoint(t, "live:evm:canonical:v1")
-	native := provisioning.DeriveCanonicalAssetID(f.blockchainID, "native")
-	queued, err := newExternalStore(t, f.db, f.blockchainID).CreateQueuedDepositWallet(ctx,
-		externalClaim("queued-before-listing-"+uuid.NewString()), repositories.CreateDepositWalletParams{
-			NetworkID: f.blockchainID, ExternalID: "queued-before-listing-" + uuid.NewString(),
-			AssetIDs: []uuid.UUID{native}, RequestedBy: "listing-test",
-		})
-	if err != nil {
-		t.Fatalf("queue the address: %v", err)
-	}
-	f.admitContract(t, "0x00000000000000000000000000000000000a77e1")
-
-	allocation, err := walletallocation.NewSQLStore(runtimeRoleDB(t, f.db))
-	if err != nil {
-		t.Fatal(err)
-	}
-	job, err := allocation.Claim(ctx, "listing-test", []uuid.UUID{f.blockchainID}, time.Minute)
-	if err != nil || job == nil || job.ID != queued.ResourceID {
-		t.Fatalf("claim the queued address: %+v, %v", job, err)
-	}
-	// What the allocator derives before completing: the custody root and the address's wallet row.
-	address, metaID := "0x"+strings.Repeat("e1", 20), uuid.New()
-	if err := f.db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: "0x" + strings.Repeat("e0", 20), BlockchainID: f.blockchainID,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: job.ID, Address: address, MetaID: metaID, Index: 1, DerivationPath: "m/44'/60'/0'/0/1",
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := allocation.Complete(ctx, *job, walletallocation.Allocation{
-		WalletID: job.ID, Address: address, ActualAddressType: "evm_hex",
-	}); err != nil {
-		t.Fatalf("an address queued before an unrelated listing did not activate: %v", err)
 	}
 }

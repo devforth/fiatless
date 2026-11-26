@@ -26,7 +26,8 @@ func (c *publicCapabilityTestChain) PublicAssetCapabilities() []repositories.Run
 	return append([]repositories.RuntimeAssetCapability(nil), c.capabilities...)
 }
 
-func TestCollectPublicAssetCapabilitiesMasksDepositWithoutLocalWorker(t *testing.T) {
+// Deposits need no worker of this process now: a chain's deposit capability is published as it states it.
+func TestCollectPublicAssetCapabilitiesPublishesTheChainsDeposit(t *testing.T) {
 	t.Parallel()
 	networkID := uuid.New()
 	chain := &publicCapabilityTestChain{
@@ -36,26 +37,13 @@ func TestCollectPublicAssetCapabilitiesMasksDepositWithoutLocalWorker(t *testing
 			DepositEnabled: true, WithdrawalEnabled: true,
 		}},
 	}
-
-	withoutWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, false)
+	collected, err := CollectPublicAssetCapabilities([]Chain{chain})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(withoutWorker) != 1 || withoutWorker[0].DepositEnabled ||
-		!withoutWorker[0].WithdrawalEnabled || withoutWorker[0].SweepEnabled {
-		t.Fatalf("capability without local deposit worker = %#v", withoutWorker)
-	}
-	if !chain.capabilities[0].DepositEnabled {
-		t.Fatal("collector mutated provider-owned capability memory")
-	}
-
-	withWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(withWorker) != 1 || !withWorker[0].DepositEnabled ||
-		!withWorker[0].WithdrawalEnabled || withWorker[0].SweepEnabled {
-		t.Fatalf("capability with local deposit worker = %#v", withWorker)
+	if len(collected) != 1 || !collected[0].DepositEnabled ||
+		!collected[0].WithdrawalEnabled || collected[0].SweepEnabled {
+		t.Fatalf("collected capability = %#v", collected)
 	}
 }
 
@@ -70,7 +58,7 @@ func TestCollectPublicAssetCapabilitiesRejectsForeignAndDuplicateClaims(t *testi
 			DepositEnabled: true,
 		}},
 	}
-	if _, err := CollectPublicAssetCapabilities([]Chain{foreign}, true); err == nil {
+	if _, err := CollectPublicAssetCapabilities([]Chain{foreign}); err == nil {
 		t.Fatal("collector admitted a capability for a foreign network")
 	}
 
@@ -86,7 +74,7 @@ func TestCollectPublicAssetCapabilitiesRejectsForeignAndDuplicateClaims(t *testi
 		ids:          []uuid.UUID{networkID},
 		capabilities: []repositories.RuntimeAssetCapability{duplicate},
 	}
-	if _, err := CollectPublicAssetCapabilities([]Chain{first, second}, true); err == nil {
+	if _, err := CollectPublicAssetCapabilities([]Chain{first, second}); err == nil {
 		t.Fatal("collector admitted duplicate network/standard ownership")
 	}
 }
@@ -116,7 +104,7 @@ func TestCollectPublicAssetCapabilitiesReportsEachChainsOwnSweepLane(t *testing.
 		},
 	}
 
-	collected, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
+	collected, err := CollectPublicAssetCapabilities([]Chain{chain})
 	if err != nil {
 		t.Fatal(err)
 	}

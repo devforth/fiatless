@@ -271,22 +271,12 @@ func TestHistoryWorkerRetriesWhenRollbackEvidenceCannotPersist(t *testing.T) {
 		deposit.HistorySyncFailureCode != nil || deposit.HistorySyncFailureMessage != nil {
 		t.Fatalf("retry terminally failed deposit history: %#v", deposit)
 	}
-	var retryEvents int64
-	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type = 'wallet.history_sync.retry_scheduled'", fixture.walletID.String()).
-		Count(&retryEvents).Error; err != nil {
+	var events int64
+	if err := fixture.db.Model(&models.OutboxEvent{}).Where("aggregate_id = ?", fixture.walletID.String()).
+		Count(&events).Error; err != nil {
 		t.Fatal(err)
 	}
-	if retryEvents != 1 {
-		t.Fatalf("history retry outbox events = %d, want 1", retryEvents)
-	}
-	var failureEvents int64
-	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type = 'wallet.history_sync.failed'", fixture.walletID.String()).
-		Count(&failureEvents).Error; err != nil {
-		t.Fatal(err)
-	}
-	if failureEvents != 0 {
-		t.Fatalf("history failure outbox events = %d, want 0", failureEvents)
+	if events != 0 {
+		t.Fatalf("a history retry sent the merchant %d event(s), want none", events)
 	}
 }

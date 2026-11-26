@@ -23,7 +23,6 @@ import (
 	"fiatless/internal/historybackfill"
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/tasks"
-	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -471,13 +470,6 @@ func (b *Bundle) OPStackNetworks() map[uuid.UUID]bool {
 	return networks
 }
 
-func (b *Bundle) ActivationHook() walletallocation.ActivationHook {
-	if !b.Ready() {
-		return nil
-	}
-	return b.activation
-}
-
 func (b *Bundle) EnqueueExistingWallets(
 	ctx context.Context,
 	limit int,
@@ -743,5 +735,3 @@ func interfaceNil(value any) bool {
 func bigChainID(chainID int64) *big.Int {
 	return big.NewInt(chainID)
 }
-
-var _ walletallocation.ActivationHook = (*historybackfill.ActivationEnqueuer)(nil)

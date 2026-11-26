@@ -123,27 +123,17 @@ func (n *moneyNetwork) hash() string {
 // An active deposit wallet that asked for the native asset, so its credits carry its wallet id.
 func (n *moneyNetwork) depositWallet(t *testing.T) moneyWallet {
 	t.Helper()
-	return n.allocatedWallet(t, 0)
-}
-
-// As depositWallet, its address handed out allocatedAgo.
-func (n *moneyNetwork) allocatedWallet(t *testing.T, allocatedAgo time.Duration) moneyWallet {
-	t.Helper()
 	index := n.next()
 	wallet := moneyWallet{walletID: uuid.New(), depositID: uuid.New(), address: moneyAddress(index)}
 	mustSeed(t, n.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES (?, ?, ?, ?, ?)`,
 		wallet.walletID, wallet.address, n.metaID, index, fmt.Sprintf("m/44h/0h/0h/0/%d", index))
 	mustSeed(t, n.db, `
-		WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 		INSERT INTO deposit_wallets (
 			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
 			status, next_attempt_at, completed_at, requested_by, created_at, updated_at
-		)
-		SELECT ?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, stamp.at, 'money not moving test',
-		       stamp.at - interval '1 hour', stamp.at
-		  FROM stamp`,
-		allocatedAgo.Seconds(), wallet.depositID, n.blockchainID, wallet.walletID,
-		"customer-"+wallet.depositID.String(), wallet.address)
+		) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'money not moving test',
+		          now() - interval '1 hour', now())`,
+		wallet.depositID, n.blockchainID, wallet.walletID, "customer-"+wallet.depositID.String(), wallet.address)
 	mustSeed(t, n.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
 		SELECT ?, blockchain_id, chain_asset_id, allowlist_revision FROM chain_asset_states WHERE chain_asset_id = ?`,
@@ -431,31 +421,6 @@ func (n *moneyNetwork) historyJob(t *testing.T, wallet moneyWallet, status strin
 			createdAgo.Seconds(), uuid.New(), wallet.walletID, n.blockchainID, n.next(), n.revision, status,
 			wallet.depositID)
 	})
-}
-
-// A deposit wallet request still owed an address, created ago.
-func (n *moneyNetwork) queuedAllocation(t *testing.T, ago time.Duration) {
-	t.Helper()
-	mustSeed(t, n.db, `
-		INSERT INTO deposit_wallets (
-			id, blockchain_id, external_id, requested_address_type, status, next_attempt_at, requested_by,
-			created_at, updated_at
-		) VALUES (?, ?, ?, 'default', 'queued', now(), 'money not moving test',
-		          now() - make_interval(secs => ?), now())`,
-		uuid.New(), n.blockchainID, fmt.Sprintf("customer-%d", n.next()), ago.Seconds())
-}
-
-// A deposit wallet request that failed ago, with no address.
-func (n *moneyNetwork) failedAllocation(t *testing.T, ago time.Duration) {
-	t.Helper()
-	mustSeed(t, n.db, `
-		INSERT INTO deposit_wallets (
-			id, blockchain_id, external_id, requested_address_type, status, next_attempt_at, requested_by,
-			failure_code, failure_message, failure_retryable, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, 'default', 'failed', NULL, 'money not moving test', 'money_test',
-		          'money not moving test', false, now() - make_interval(secs => ?),
-		          now() - make_interval(secs => ?) - interval '1 hour', now())`,
-		uuid.New(), n.blockchainID, fmt.Sprintf("customer-%d", n.next()), ago.Seconds(), ago.Seconds())
 }
 
 // size finished rows in every money table, a month old: a gauge that reads them reads the network's history.

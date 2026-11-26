@@ -297,15 +297,6 @@ func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
 				n.historyJob(t, n.depositWallet(t), "completed", ago+time.Hour, ago)
 			},
 		},
-		{
-			lane: "allocations",
-			owe: func(t *testing.T, n *moneyNetwork, ago time.Duration) {
-				n.queuedAllocation(t, ago)
-			},
-			finish: func(t *testing.T, n *moneyNetwork, ago time.Duration) {
-				n.allocatedWallet(t, ago)
-			},
-		},
 	}
 	if len(lanes) != len(stalledLanes) {
 		t.Fatalf("%d lanes are exported but %d are tested", len(stalledLanes), len(lanes))
@@ -378,13 +369,6 @@ func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
 		n.historyJob(t, n.depositWallet(t), "pending", 3*time.Hour, 0)
 		n.historyJob(t, n.depositWallet(t), "dead", 4*time.Hour, 10*time.Minute)
 		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "history"), (3 * time.Hour).Seconds(), ageSlack)
-	})
-
-	t.Run("allocations: a failed request handed out no address", func(t *testing.T) {
-		db, n := evmMoneyNetwork(t)
-		n.queuedAllocation(t, 3*time.Hour)
-		n.failedAllocation(t, 10*time.Minute)
-		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "allocations"), (3 * time.Hour).Seconds(), ageSlack)
 	})
 }
 
@@ -489,7 +473,6 @@ func TestEveryMoneyGaugeReadsTheMoneyTablesByIndex(t *testing.T) {
 	n.transaction(t, n.hash(), "detected", true, time.Hour)
 	n.sweepItem(t, n.depositWallet(t), "queued", "", time.Hour, time.Hour)
 	n.historyJob(t, n.depositWallet(t), "pending", time.Hour, 0)
-	n.queuedAllocation(t, time.Hour)
 	n.overTheFeeLimit(t, n.payout(t, "queued", time.Hour, 0, ""))
 	unbounded := []string{
 		"chain_effects", "chain_events", "chain_transactions", "withdrawals", "signed_transaction_intents",

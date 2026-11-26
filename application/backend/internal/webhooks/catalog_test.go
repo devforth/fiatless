@@ -362,8 +362,8 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		insertOutboxEvent(t, db, "check:mistyped", "transaction.reverted", "chain_transaction", encode(t, mistyped)),
 		insertOutboxEvent(t, db, "check:renamed", "withdrawal.queued", "withdrawal", encode(t, renamed)),
 		insertOutboxEvent(t, db, "check:amountless", "withdrawal.retry_scheduled", "withdrawal", encode(t, amountless)),
-		insertOutboxEvent(t, db, "check:aggregate", "wallet.activated", "withdrawal",
-			encode(t, exampleData(t, catalog, "wallet.activated"))),
+		insertOutboxEvent(t, db, "check:aggregate", "wallet.deposit_credited", "withdrawal",
+			encode(t, exampleData(t, catalog, "wallet.deposit_credited"))),
 	)
 
 	recorder := &recordingTB{TB: t}
@@ -375,7 +375,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		`webhook event withdrawal.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data.amounts[0]: required: missing property "asset_id"`,
 		`webhook event withdrawal.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data.amounts[0]: additionalProperties: unexpected property "chain_asset_id"`,
 		`webhook event withdrawal.retry_scheduled (key check:amountless) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "amounts"`,
-		`webhook event wallet.activated (key check:aggregate) breaks api/fiatless-v1-webhooks.yaml: $.aggregate_type: const: "withdrawal" is not "deposit_wallet"`,
+		`webhook event wallet.deposit_credited (key check:aggregate) breaks api/fiatless-v1-webhooks.yaml: $.aggregate_type: const: "withdrawal" is not "deposit_wallet"`,
 	}
 	sort.Strings(want)
 	got := append([]string(nil), recorder.errors...)

@@ -33,7 +33,8 @@ curl -sS "$FIATLESS_URL/api/v1/networks" \
       "native_symbol": "BTC",
       "testnet": true,
       "explorer_tx_url": "https://mempool.space/signet/tx/{tx_hash}",
-      "confirmations": { "required": 6 }
+      "confirmations": { "required": 6 },
+      "address_type": "p2tr"
     }
   ],
   "next_cursor": null
@@ -111,9 +112,9 @@ Anyone who holds the `secret` can sign events your server will trust. Keep it ou
 
 ## 3. Create a customer address
 
-Send the customer's reference as `external_id`, with the assets to accept.
+Send the customer's reference as `external_id`, with the assets to accept. The answer holds the address.
 
-<!-- run: createWallet 202 WALLET_ID=id -->
+<!-- run: createWallet 201 WALLET_ID=id -->
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/wallets" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
@@ -123,28 +124,20 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
 JSON
 ```
 
-<p class="fl-caption">202 Accepted · Location: /api/v1/wallets/{id}</p>
+<p class="fl-caption">201 Created · Location: /api/v1/wallets/{id}</p>
 
 ```json
 {
   "id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
   "external_id": "8842",
-  "address_type": "p2tr",
-  "address": null,
-  "routing_tag": null,
-  "status": "queued",
-  "history_sync": { "status": "pending", "completed_at": null, "failure": null },
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
   "asset_ids": ["88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"],
-  "failure": null,
-  "created_at": "2026-09-24T09:00:02Z",
-  "updated_at": "2026-09-24T09:00:02Z"
+  "created_at": "2026-09-24T09:00:02Z"
 }
 ```
 
-<StatusRail family="wallet" current="queued" />
-
-Wait for `wallet.activated`, then read the address with `getWallet`. The event carries no address.
+Read it again at any time with `getWallet`.
 
 <!-- run: getWallet 200 -->
 ```sh
@@ -160,14 +153,8 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
   "external_id": "8842",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
   "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
-  "address_type": "p2tr",
-  "routing_tag": null,
-  "status": "active",
-  "history_sync": { "status": "pending", "completed_at": null, "failure": null },
   "asset_ids": ["88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"],
-  "failure": null,
-  "created_at": "2026-09-24T09:00:02Z",
-  "updated_at": "2026-09-24T09:00:04Z"
+  "created_at": "2026-09-24T09:00:02Z"
 }
 ```
 
@@ -175,7 +162,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
 Only assets in `asset_ids` are credited automatically. Another active asset sent to the address waits for the operator: see [Customer addresses](/customer-addresses).
 :::
 
-**Done when** `getWallet` shows `status: "active"` and an `address`.
+**Done when** the customer's `address` is stored on your server.
 
 ## 4. Receive a payment
 

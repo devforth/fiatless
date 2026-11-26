@@ -16,7 +16,6 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 )
 
 // A wallet opened for one SPL token alone: until its history completes no sweep selects it.
@@ -67,37 +66,19 @@ func TestARefusedSolanaHistoryAssetFailsAtOnceAndNamesTheAsset(t *testing.T) {
 	}
 }
 
-// Complete refuses an SPL deposit wallet today (asset_account_activation_required); this does its work past that check.
+// No runtime offers an SPL deposit yet (no token account is created for one); this seeds one as POST would write it.
 func enqueueSolanaTokenHistory(t *testing.T, db *gorm.DB, networkID, tokenID uuid.UUID) uuid.UUID {
 	t.Helper()
-	walletID := seedQueuedDepositWallet(t, db, networkID, tokenID)
+	walletID := seedDepositWallet(t, db, networkID, tokenID)
 	seedLiveCheckpoint(t, db, networkID)
 	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5, false))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}
-	allocations, err := walletallocation.NewSQLStore(db, enqueuer)
-	if err != nil {
-		t.Fatalf("compose the allocation store: %v", err)
-	}
-	ctx := context.Background()
-	job, err := allocations.Claim(ctx, "token-only-test", []uuid.UUID{networkID}, time.Minute)
-	if err != nil || job == nil {
-		t.Fatalf("claim the queued deposit wallet: %v (job %v)", err, job)
-	}
-	allocation := walletallocation.Allocation{
-		WalletID: walletID, Address: walletAddress, ActualAddressType: "solana_base58"}
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`
-			UPDATE deposit_wallets SET wallet_id = id, address = ?, actual_address_type = ?, status = 'active',
-			       next_attempt_at = NULL, lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       completed_at = clock_timestamp()
-			 WHERE id = ?`, allocation.Address, allocation.ActualAddressType, walletID).Error; err != nil {
-			return err
-		}
-		return enqueuer.WalletActivated(ctx, tx, *job, allocation, time.Now())
-	}); err != nil {
-		t.Fatalf("activate the wallet and enqueue its history: %v", err)
+	testutil.SetCreationFloor(t, db, walletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(context.Background(), db, []uuid.UUID{networkID}, 1); err != nil ||
+		enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet's history: %+v, %v", enrolled, err)
 	}
 	return walletID
 }

@@ -210,9 +210,9 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 	if loads != 1 {
 		t.Fatalf("Provision ran the loader %d times, want once", loads)
 	}
-	composed := bundle.ActivationHook()
-	if composed == nil {
-		t.Fatal("the provisioned bundle contributes no activation hook, so this test " +
+	composed := bundle.HistoryLane()
+	if composed == nil || !bundle.HasHistory() {
+		t.Fatal("the provisioned bundle composes no history lane, so this test " +
 			"could not tell a replaced history lane from an absent one")
 	}
 	if bundle.Revision() != 1 {
@@ -233,8 +233,8 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 	if loads != 2 {
 		t.Fatalf("the loader ran %d times; the adopted revision was not loaded", loads)
 	}
-	adopted := bundle.ActivationHook()
-	if adopted == nil {
+	adopted := bundle.HistoryLane()
+	if adopted == nil || !bundle.HasHistory() {
 		t.Fatal("the bundle dropped its history lane while adopting")
 	}
 	if adopted == composed {

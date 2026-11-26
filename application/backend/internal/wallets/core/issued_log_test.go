@@ -2,7 +2,6 @@ package core_test
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -34,7 +33,7 @@ func TestEveryIssuedDepositAddressIsLoggedWithItsIndex(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	for range 2 {
-		if _, err := manager.CreateWalletWithID(context.Background(), uuid.New()); err != nil {
+		if _, err := createWallet(db, manager, uuid.New()); err != nil {
 			t.Fatal(err)
 		}
 	}

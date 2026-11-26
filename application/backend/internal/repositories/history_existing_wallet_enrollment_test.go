@@ -12,23 +12,18 @@ import (
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
-	"fiatless/internal/walletallocation"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm/clause"
 )
 
-func activateExistingWalletWithoutHistory(t *testing.T, fixture historyActivationFixture) {
+// An address from before this deployment, enrolled as an existing wallet: it holds no creation floor.
+func forgetCreationFloor(t *testing.T, fixture historyActivationFixture) {
 	t.Helper()
-	store, err := walletallocation.NewSQLStore(fixture.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	job := fixture.claim(t, store, "legacy-active-"+uuid.NewString())
-	if err := store.Complete(context.Background(), *job, fixture.allocation()); err != nil {
-		t.Fatalf("activate pre-cutover wallet: %v", err)
-	}
+	testutil.MustExec(t, fixture.db, `UPDATE deposit_wallets SET history_floor_position = NULL WHERE id = ?`,
+		fixture.walletID)
 }
 
 func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture) uuid.UUID {
@@ -158,7 +153,7 @@ type existingBoundary struct {
 func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	activateExistingWalletWithoutHistory(t, fixture)
+	forgetCreationFloor(t, fixture)
 	tokenID := addExistingWalletERC20Asset(t, fixture)
 	enqueuer := existingWalletEnqueuer(t, fixture.blockchainID)
 
@@ -212,14 +207,13 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 		deposit.HistorySyncStatus != models.DepositHistorySyncStatusPending {
 		t.Fatalf("cutover enrollment changed deposit lifecycle = %#v", deposit)
 	}
-	var queuedEvents int64
-	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type = 'wallet.history_sync.queued'", fixture.walletID.String()).
-		Count(&queuedEvents).Error; err != nil {
+	var events int64
+	if err := fixture.db.Model(&models.OutboxEvent{}).Where("aggregate_id = ?", fixture.walletID.String()).
+		Count(&events).Error; err != nil {
 		t.Fatal(err)
 	}
-	if queuedEvents != 2 {
-		t.Fatalf("existing wallet queued events = %d, want 2", queuedEvents)
+	if events != 0 {
+		t.Fatalf("enrollment sent the merchant %d event(s), want none", events)
 	}
 
 	second, err := enqueuer.EnqueueExistingWallets(
@@ -244,7 +238,7 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 func TestExistingWalletEnrollmentIsBoundedAndDeterministic(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	activateExistingWalletWithoutHistory(t, fixture)
+	forgetCreationFloor(t, fixture)
 	var first models.DepositWallet
 	if err := fixture.db.First(&first, "id = ?", fixture.walletID).Error; err != nil {
 		t.Fatal(err)
@@ -297,7 +291,7 @@ func TestExistingWalletEnrollmentIsBoundedAndDeterministic(t *testing.T) {
 func TestExistingWalletEnrollmentConcurrentReplicasCreateOneGeneration(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	activateExistingWalletWithoutHistory(t, fixture)
+	forgetCreationFloor(t, fixture)
 	addExistingWalletERC20Asset(t, fixture)
 	enqueuer := existingWalletEnqueuer(t, fixture.blockchainID)
 
@@ -332,19 +326,17 @@ func TestExistingWalletEnrollmentConcurrentReplicasCreateOneGeneration(t *testin
 	if processed != 1 {
 		t.Fatalf("concurrent processed wallets = %d, want 1", processed)
 	}
-	var jobs, events int64
-	fixture.db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", fixture.walletID).Count(&jobs)
-	fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type = 'wallet.history_sync.queued'", fixture.walletID.String()).Count(&events)
-	if jobs != 2 || events != 2 {
-		t.Fatalf("concurrent jobs/events = %d/%d, want 2/2", jobs, events)
+	var jobs int64
+	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", fixture.walletID).
+		Count(&jobs).Error; err != nil || jobs != 2 {
+		t.Fatalf("concurrent jobs = %d (%v), want 2", jobs, err)
 	}
 }
 
 func TestExistingWalletEnrollmentSkipsAnyPreexistingCanonicalJob(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	activateExistingWalletWithoutHistory(t, fixture)
+	forgetCreationFloor(t, fixture)
 	nativeOnly, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
 		BlockchainID: fixture.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4,
@@ -381,7 +373,7 @@ func TestExistingWalletEnrollmentSkipsAnyPreexistingCanonicalJob(t *testing.T) {
 	}
 }
 
-func TestExistingWalletEnrollmentSkipsInactiveAndTerminalHistory(t *testing.T) {
+func TestExistingWalletEnrollmentSkipsRunningAndTerminalHistory(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -395,8 +387,9 @@ func TestExistingWalletEnrollmentSkipsInactiveAndTerminalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result != (historybackfill.ExistingWalletEnrollmentResult{}) {
-		t.Fatalf("inactive/terminal result = %#v", result)
+	// The fixture's wallet alone is pending.
+	if result != (historybackfill.ExistingWalletEnrollmentResult{Processed: 1}) {
+		t.Fatalf("running/terminal result = %#v", result)
 	}
 	for id, want := range map[uuid.UUID]models.DepositHistorySyncStatus{
 		fixture.walletID: models.DepositHistorySyncStatusPending,
@@ -413,16 +406,16 @@ func TestExistingWalletEnrollmentSkipsInactiveAndTerminalHistory(t *testing.T) {
 		}
 	}
 	var jobs int64
-	fixture.db.Model(&models.HistoryBackfillJob{}).Count(&jobs)
+	fixture.db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id <> ?", fixture.walletID).Count(&jobs)
 	if jobs != 0 {
-		t.Fatalf("inactive/terminal enrollment created %d jobs", jobs)
+		t.Fatalf("running/terminal enrollment created %d jobs", jobs)
 	}
 }
 
 func TestExistingWalletEnrollmentCheckpointRaceFreezesExactHAndLeavesHPlusOne(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	activateExistingWalletWithoutHistory(t, fixture)
+	forgetCreationFloor(t, fixture)
 	enqueuer := existingWalletEnqueuer(t, fixture.blockchainID)
 
 	scannerTx := fixture.db.Begin()
@@ -501,7 +494,7 @@ func TestExistingWalletEnrollmentCheckpointRaceFreezesExactHAndLeavesHPlusOne(t 
 func TestExistingWalletEnrollmentRollsBackBadCheckpoint(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	activateExistingWalletWithoutHistory(t, fixture)
+	forgetCreationFloor(t, fixture)
 	if err := fixture.db.Exec(
 		"UPDATE chain_sync_checkpoints SET scanner_stale = TRUE WHERE id = ?", fixture.checkpointID,
 	).Error; err != nil {
@@ -530,13 +523,11 @@ func TestExistingWalletEnrollmentRollsBackBadCheckpoint(t *testing.T) {
 		!strings.Contains(*enrollment.Error, "history_checkpoint_unavailable") {
 		t.Fatalf("bad-checkpoint enrollment = %+v, want no attempt spent and the reason named", enrollment)
 	}
-	var jobs, assets, events int64
+	var jobs, assets int64
 	fixture.db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", fixture.walletID).Count(&jobs)
 	fixture.db.Model(&models.HistoryBackfillJobAsset{}).Where("deposit_wallet_id = ?", fixture.walletID).Count(&assets)
-	fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type = 'wallet.history_sync.queued'", fixture.walletID.String()).Count(&events)
-	if jobs != 0 || assets != 0 || events != 0 {
-		t.Fatalf("bad-checkpoint rollback jobs/assets/events = %d/%d/%d", jobs, assets, events)
+	if jobs != 0 || assets != 0 {
+		t.Fatalf("bad-checkpoint rollback jobs/assets = %d/%d", jobs, assets)
 	}
 	var deposit models.DepositWallet
 	if err := fixture.db.First(&deposit, "id = ?", fixture.walletID).Error; err != nil {

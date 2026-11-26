@@ -362,7 +362,7 @@ func TestTheRunnerAcceptsARegisteredEndpoint(t *testing.T) {
 	log := &docsExchangeLog{}
 	server := httptest.NewServer(log.wrap(router))
 	t.Cleanup(server.Close)
-	install := docsInstall{url: server.URL, home: t.TempDir(), log: log, allocate: func() error { return nil }}
+	install := docsInstall{url: server.URL, home: t.TempDir(), log: log}
 
 	block := `<!-- run: registerWebhookEndpoint %d -->
 ~~~sh

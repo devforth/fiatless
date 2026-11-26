@@ -26,26 +26,22 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
 	assetID := provisioning.DeriveCanonicalAssetID(networkID, "native")
 
-	t.Run("a replica running the allocation worker admits deposits", func(t *testing.T) {
+	t.Run("every replica creates deposit addresses", func(t *testing.T) {
 		application := composeApplication(t)
 
-		if application.DepositWalletAllocationTask == nil {
-			t.Fatal("startup composed no deposit-wallet allocation task, so this " +
-				"replica advertises no deposit on any network and the admission " +
-				"below would prove the opposite of what it claims")
-		}
-		if got := application.DepositWalletAddressTypes[networkID]; got != "p2tr" {
+		if got := application.DepositAddresses[networkID].AddressType; got != "p2tr" {
 			t.Fatalf("startup derived address type %q for signet, want p2tr: the "+
-				"public API admits POST /wallets against exactly this map", got)
+				"public API creates POST /wallets' address from exactly this source", got)
 		}
 
 		store, err := application.PublicAPIStore()
 		if err != nil {
 			t.Fatalf("a composed application could not build its own public API store: %v", err)
 		}
-		if _, err := createDepositWallet(store, networkID, assetID, "composed"); err != nil {
+		created, err := createDepositWallet(store, networkID, assetID, "composed")
+		if err != nil || created.StatusCode != 201 {
 			t.Fatalf("a composed deployment refused a deposit wallet for its own "+
-				"provisioned network: %v", err)
+				"provisioned network: %+v, %v", created, err)
 		}
 
 		// No BITCOIN_OUTBOUND_ENABLED, so withdrawals must be refused; otherwise an admit-everything store passes.
@@ -57,33 +53,6 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 		if !errors.Is(err, repositories.ErrAssetUnavailable) ||
 			!strings.Contains(err.Error(), "runtime") {
 			t.Fatalf("the withdrawal was refused by %v, not by the runtime capability", err)
-		}
-	})
-
-	t.Run("an API-only replica advertises no deposit", func(t *testing.T) {
-		t.Setenv("DEPOSIT_WALLET_WORKER_ENABLED", "false")
-		application := composeApplication(t)
-
-		if application.DepositWalletAllocationTask != nil {
-			t.Fatal("DEPOSIT_WALLET_WORKER_ENABLED=false still composed an allocation task")
-		}
-		// The map survives the switch by design, so the refusal below can only come from the nil task.
-		if got := application.DepositWalletAddressTypes[networkID]; got != "p2tr" {
-			t.Fatalf("the disabled worker also dropped the address type map: %q", got)
-		}
-
-		store, err := application.PublicAPIStore()
-		if err != nil {
-			t.Fatalf("build the public API store: %v", err)
-		}
-		_, err = createDepositWallet(store, networkID, assetID, "api-only")
-		if err == nil {
-			t.Fatal("a replica with no allocation worker admitted a deposit wallet; " +
-				"nothing here would ever derive the address")
-		}
-		if !errors.Is(err, repositories.ErrAssetUnavailable) ||
-			!strings.Contains(err.Error(), "runtime") {
-			t.Fatalf("the deposit wallet was refused by %v, not by the runtime capability", err)
 		}
 	})
 }
@@ -106,7 +75,7 @@ func composeApplication(t *testing.T) *App {
 func createDepositWallet(
 	store *repositories.SQLExternalAPIStore, networkID, assetID uuid.UUID, label string,
 ) (repositories.StoredCommandResponse, error) {
-	return store.CreateQueuedDepositWallet(
+	return store.CreateDepositWallet(
 		context.Background(), storeClaim("deposit-"+label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: "public-api-store-" + label,

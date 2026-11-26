@@ -81,7 +81,7 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 	}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		api, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{f.blockchainID},
-			map[uuid.UUID]string{f.blockchainID: "p2wpkh"}, nil)
+			nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

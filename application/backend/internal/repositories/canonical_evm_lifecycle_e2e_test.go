@@ -29,7 +29,6 @@ import (
 	"fiatless/internal/routes"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	"fiatless/pkg/services/etherscan"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -266,7 +265,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	controlled := controlledAddress
 	external := "0x" + strings.Repeat("b2", 20)
 	wallet := network.seedWallet(t, controlled, false)
-	seedQueuedLifecycleDeposit(t, db, network, wallet.walletID, controlled)
+	seedLifecycleDeposit(t, db, network, wallet.walletID, controlled)
 
 	writer, err := canonical.NewWriter(
 		db,
@@ -329,22 +328,10 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("construct lifecycle activation enqueuer: %v", err)
 	}
-	allocationStore, err := walletallocation.NewSQLStore(db, enqueuer)
-	if err != nil {
-		t.Fatalf("construct lifecycle allocation store: %v", err)
-	}
-	allocationJob, err := allocationStore.Claim(
-		ctx, "evm-lifecycle-allocator", []uuid.UUID{network.blockchainID}, time.Minute,
-	)
-	if err != nil {
-		t.Fatalf("claim lifecycle allocation: %v", err)
-	}
-	if err := allocationStore.Complete(ctx, *allocationJob, walletallocation.Allocation{
-		WalletID:          wallet.walletID,
-		Address:           controlled,
-		ActualAddressType: "evm_hex",
-	}); err != nil {
-		t.Fatalf("activate lifecycle wallet and freeze H: %v", err)
+	testutil.SetCreationFloor(t, db, wallet.walletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(ctx, db, []uuid.UUID{network.blockchainID}, 1); err != nil ||
+		enrolled.Processed != 1 {
+		t.Fatalf("enroll the lifecycle wallet and freeze H: %+v, %v", enrolled, err)
 	}
 	assertLifecycleHistoryBoundary(t, db, wallet.walletID, frozenH, *anchor.BlockHash)
 
@@ -511,7 +498,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	assertLifecyclePublicReadModel(t, db, network, wallet.walletID, transaction.ID, historyIndexer.txHash)
 }
 
-func seedQueuedLifecycleDeposit(
+func seedLifecycleDeposit(
 	t *testing.T,
 	db *gorm.DB,
 	network canonicalWriterNetwork,
@@ -520,20 +507,25 @@ func seedQueuedLifecycleDeposit(
 ) {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
+	addressType := "evm_hex"
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID:                   walletID,
 		BlockchainID:         network.blockchainID,
+		WalletID:             &walletID,
 		ExternalID:           "evm-lifecycle-" + walletID.String(),
-		RequestedAddressType: "evm_hex",
-		Status:               models.DepositWalletStatusQueued,
+		RequestedAddressType: addressType,
+		ActualAddressType:    &addressType,
+		Address:              &address,
+		Status:               models.DepositWalletStatusActive,
 		HistorySyncStatus:    models.DepositHistorySyncStatusPending,
-		MaxAttempts:          4,
-		NextAttemptAt:        &now,
+		AttemptCount:         1,
+		MaxAttempts:          1,
+		CompletedAt:          &now,
 		RequestedBy:          "evm-lifecycle-test",
 		CreatedAt:            now,
 		UpdatedAt:            now,
 	}).Error; err != nil {
-		t.Fatalf("seed queued lifecycle deposit for %s: %v", address, err)
+		t.Fatalf("seed lifecycle deposit for %s: %v", address, err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID:   walletID,
@@ -695,10 +687,13 @@ func assertLifecyclePublicReadModel(
 		t.Fatalf("lifecycle wallet API status=%d body=%s", walletResponse.Code, walletResponse.Body.String())
 	}
 	walletDocument := lifecycleJSONDocument(t, walletResponse)
-	history, ok := walletDocument["history_sync"].(map[string]any)
-	if walletDocument["id"] != walletID.String() || walletDocument["status"] != "active" ||
-		!ok || history["status"] != "completed" || history["completed_at"] == nil {
+	if walletDocument["id"] != walletID.String() || walletDocument["address"] == nil {
 		t.Fatalf("lifecycle wallet API document = %#v", walletDocument)
+	}
+	var history string
+	if err := db.Raw(`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`, walletID).Row().
+		Scan(&history); err != nil || history != "completed" {
+		t.Fatalf("lifecycle wallet history = %q (%v), want completed", history, err)
 	}
 
 	balanceResponse := httptest.NewRecorder()

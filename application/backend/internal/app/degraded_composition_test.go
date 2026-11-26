@@ -104,7 +104,7 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 				fmt.Sprintf("network eip155:%d", test.leftOut), test.reason)
 
 			leftOut := evmNetworkID(test.leftOut)
-			if _, issuing := application.DepositWalletAddressTypes[leftOut]; issuing {
+			if _, issuing := application.DepositAddresses[leftOut]; issuing {
 				t.Fatal("the network left out still hands out deposit addresses nothing watches")
 			}
 			if checkpoints := countWhere(t, admin, "chain_sync_checkpoints", leftOut); checkpoints != 0 {

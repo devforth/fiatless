@@ -40,7 +40,6 @@ import (
 	"fiatless/internal/tokenmeta"
 	evmtokenmeta "fiatless/internal/tokenmeta/evm"
 	"fiatless/internal/treasuryreaders"
-	"fiatless/internal/walletallocation"
 	evm_wallet "fiatless/internal/wallets/evm"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
 	"fiatless/pkg/httpclient"
@@ -217,32 +216,30 @@ func (c *evmChain) RuntimeBlockchainIDs() []uuid.UUID {
 	return ids
 }
 
-func (c *evmChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+func (c *evmChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
 	managers := c.registry.GetEVMManagers()
-	allocators := make([]*walletallocation.ManagerAllocator, 0, len(managers))
+	sources := make(map[uuid.UUID]repositories.DepositAddressSource, len(managers))
 	for _, manager := range managers {
-		reserved, ok := manager.(*evm_wallet.WalletManager)
+		derived, ok := manager.(*evm_wallet.WalletManager)
 		if !ok {
-			return nil, fmt.Errorf("EVM manager for blockchain %s does not support reserved wallet ids", manager.GetBlockchainID())
+			return nil, fmt.Errorf("EVM manager for blockchain %s cannot create deposit wallets", manager.GetBlockchainID())
 		}
 		networkID := manager.GetBlockchainID()
-		allocator, err := walletallocation.NewManagerAllocator(
-			networkID,
-			"evm_hex",
-			func(ctx context.Context, id uuid.UUID) (string, error) {
-				wallet, err := reserved.CreateWalletWithID(ctx, id)
+		if _, duplicate := sources[networkID]; duplicate {
+			return nil, fmt.Errorf("two EVM managers for blockchain %s", networkID)
+		}
+		sources[networkID] = repositories.DepositAddressSource{
+			AddressType: "evm_hex",
+			Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
+				wallet, err := derived.CreateWallet(ctx, tx, id)
 				if err != nil {
 					return "", err
 				}
 				return wallet.GetAddress().String(), nil
 			},
-		)
-		if err != nil {
-			return nil, err
 		}
-		allocators = append(allocators, allocator)
 	}
-	return allocators, nil
+	return sources, nil
 }
 
 func (c *evmChain) Init(d Deps) (bool, error) {
@@ -731,13 +728,6 @@ func (c *evmChain) withdrawalTasks() []tasks.Task {
 		{Name: "canonical-evm-withdrawal-recovery", Timeout: time.Minute, CycleDelay: &recovery, Do: c.withdrawalWorker.RecoverExpired},
 		{Name: "canonical-evm-withdrawal-reconciliation", Timeout: broadcastTimeout, CycleDelay: &reconciliation, Do: c.withdrawalWorker.ReconcileNext},
 	}
-}
-
-func (c *evmChain) ActivationHook() walletallocation.ActivationHook {
-	if c.bundle == nil {
-		return nil
-	}
-	return c.bundle.ActivationHook()
 }
 
 func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
@@ -1280,22 +1270,21 @@ func getBSCChainID(network models.BSCNetwork) int64 {
 }
 
 var (
-	_ Chain                          = (*evmChain)(nil)
-	_ TaskProvider                   = (*evmChain)(nil)
-	_ TaskSetValidator               = (*evmChain)(nil)
-	_ RuntimeNetworkProvider         = (*evmChain)(nil)
-	_ DepositWalletAllocatorProvider = (*evmChain)(nil)
-	_ Provisioner                    = (*evmChain)(nil)
-	_ ActivationHookProvider         = (*evmChain)(nil)
-	_ PublicAssetCapabilityProvider  = (*evmChain)(nil)
-	_ SweepSessionOpenerProvider     = (*evmChain)(nil)
-	_ TokenDescriberProvider         = (*evmChain)(nil)
-	_ NetworkFailureReporter         = (*evmChain)(nil)
-	_ CoverageGapReporter            = (*evmChain)(nil)
-	_ SweepSkipReporter              = (*evmChain)(nil)
-	_ TreasuryHaltReporter           = (*evmChain)(nil)
-	_ io.Closer                      = (*evmChain)(nil)
-	_ tokenReaderOpener              = (*evmChain)(nil)
+	_ Chain                         = (*evmChain)(nil)
+	_ TaskProvider                  = (*evmChain)(nil)
+	_ TaskSetValidator              = (*evmChain)(nil)
+	_ RuntimeNetworkProvider        = (*evmChain)(nil)
+	_ DepositAddressProvider        = (*evmChain)(nil)
+	_ Provisioner                   = (*evmChain)(nil)
+	_ PublicAssetCapabilityProvider = (*evmChain)(nil)
+	_ SweepSessionOpenerProvider    = (*evmChain)(nil)
+	_ TokenDescriberProvider        = (*evmChain)(nil)
+	_ NetworkFailureReporter        = (*evmChain)(nil)
+	_ CoverageGapReporter           = (*evmChain)(nil)
+	_ SweepSkipReporter             = (*evmChain)(nil)
+	_ TreasuryHaltReporter          = (*evmChain)(nil)
+	_ io.Closer                     = (*evmChain)(nil)
+	_ tokenReaderOpener             = (*evmChain)(nil)
 )
 
 // One worker drives every EVM network, so "sweep now" on one of them ticks them all.

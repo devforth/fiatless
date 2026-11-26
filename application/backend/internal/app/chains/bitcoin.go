@@ -26,11 +26,11 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
-	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/bitcoin"
 	btc_address "fiatless/pkg/blockchains/bitcoin/address"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
+	"gorm.io/gorm"
 )
 
 type bitcoinConfig struct {
@@ -129,7 +129,7 @@ func (c *bitcoinChain) newManager(repos *repositories.Repositories) error {
 	return nil
 }
 
-func (c *bitcoinChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+func (c *bitcoinChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
 	mainWallet, err := c.manager.GetMainWallet()
 	if err != nil {
 		return nil, fmt.Errorf("resolve configured bitcoin address type: %w", err)
@@ -138,21 +138,17 @@ func (c *bitcoinChain) DepositWalletAllocators() ([]*walletallocation.ManagerAll
 	if err != nil {
 		return nil, err
 	}
-	allocator, err := walletallocation.NewManagerAllocator(
-		constants.GetBitcoinBlockchainID(c.network()),
-		actualAddressType,
-		func(ctx context.Context, id uuid.UUID) (string, error) {
-			wallet, err := c.manager.CreateWalletWithID(ctx, id)
+	networkID := constants.GetBitcoinBlockchainID(c.network())
+	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
+		AddressType: actualAddressType,
+		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
+			wallet, err := c.manager.CreateWallet(ctx, tx, id)
 			if err != nil {
 				return "", err
 			}
 			return wallet.GetAddress().String(), nil
 		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return []*walletallocation.ManagerAllocator{allocator}, nil
+	}}, nil
 }
 
 // Covers exactly the signable set, so no one can request a deposit address this deployment cannot spend.
@@ -320,13 +316,6 @@ func (c *bitcoinChain) historyDiscovery() (*historybitcoin.EsploraDiscovery, err
 		return nil, fmt.Errorf("compose Bitcoin history discovery: %w", err)
 	}
 	return discovery, nil
-}
-
-func (c *bitcoinChain) ActivationHook() walletallocation.ActivationHook {
-	if c.bundle == nil {
-		return nil
-	}
-	return c.bundle.ActivationHook()
 }
 
 // A separate worker: the withdrawal signer holds no deposit keys, so its bugs cannot reach depositors' coins.
@@ -593,7 +582,6 @@ var (
 	_ SweepSessionOpenerProvider    = (*bitcoinChain)(nil)
 	_ SweepMinimumProvider          = (*bitcoinChain)(nil)
 	_ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
-	_ ActivationHookProvider        = (*bitcoinChain)(nil)
 	_ TreasuryHaltReporter          = (*bitcoinChain)(nil)
 )
 

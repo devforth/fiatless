@@ -587,7 +587,6 @@ html.dark .ledger-card-state { margin: 0; display: inline-flex; align-items: cen
 html.dark .ledger-card-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 8px; }
 html.dark .ledger-card-address { margin: 0; min-width: 0; font-size: 20px; line-height: 28px; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 html.dark .ledger-card-address.s-muted { font-weight: 400; }
-html.dark .ledger-tag { font-size: 14px; font-weight: 400; }
 
 /* Facts in three columns (a transaction, a customer's Details), and a transaction's Evidence. */
 html.dark .ledger-dgrid-wrap { padding: 0 4px 4px; }

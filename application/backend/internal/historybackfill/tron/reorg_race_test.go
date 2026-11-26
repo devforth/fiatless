@@ -25,7 +25,6 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 )
 
 const raceDepositTx = "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
@@ -307,25 +306,16 @@ func (l *raceLane) scanTo(t *testing.T, next int64) []scan.Outcome {
 }
 
 // A reused address: its wallets row is derived only now, so the scanner did not track the earlier blocks.
-func (l *raceLane) allocateAndActivate(t *testing.T) {
+func (l *raceLane) createAndEnroll(t *testing.T) {
 	t.Helper()
-	l.walletID = seedQueuedTronWallet(t, l.db, l.networkID, l.assetID)
+	l.walletID = seedTronWallet(t, l.db, l.networkID, l.assetID)
 	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(l.networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatal(err)
 	}
-	allocations, err := walletallocation.NewSQLStore(l.runtime, enqueuer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	job, err := allocations.Claim(context.Background(), "history-race-allocation", []uuid.UUID{l.networkID}, time.Minute)
-	if err != nil || job == nil {
-		t.Fatalf("claim the queued deposit wallet: %v (job %v)", err, job)
-	}
-	if err := allocations.Complete(context.Background(), *job, walletallocation.Allocation{
-		WalletID: l.walletID, Address: walletAddress, ActualAddressType: "tron_base58",
-	}); err != nil {
-		t.Fatalf("activate the deposit wallet: %v", err)
+	testutil.SetCreationFloor(t, l.runtime, l.walletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(context.Background(), l.runtime, []uuid.UUID{l.networkID}, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet's history: %+v, %v", enrolled, err)
 	}
 }
 
@@ -371,14 +361,16 @@ func (l *raceLane) historyStatus(t *testing.T) string {
 	return status
 }
 
-// Pages refused because a block they read is not the scanner's; each spent no attempt.
+// Deliveries refused since the job's last committed page because a block they read is not the scanner's, while it
+// waits to read them again; each spent no attempt.
 func (l *raceLane) refusals(t *testing.T) int64 {
 	t.Helper()
 	var refused, spent int64
 	if err := l.db.Raw(`
-		SELECT (SELECT count(*) FROM outbox_events WHERE event_type = 'wallet.history_sync.retry_scheduled'
-		           AND payload->>'code' = 'history_block_not_canonical'),
-		       (SELECT COALESCE(max(attempt_count), 0) FROM history_backfill_jobs WHERE deposit_wallet_id = ?)`,
+		SELECT COALESCE(max(delivery_count) FILTER (WHERE status = 'retry'
+		           AND last_error LIKE '%history_block_not_canonical%'), 0),
+		       COALESCE(max(attempt_count), 0)
+		  FROM history_backfill_jobs WHERE deposit_wallet_id = ?`,
 		l.walletID).Row().Scan(&refused, &spent); err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +423,7 @@ func TestAHistoryPageReadBeforeARewindCreditsNothingNoCanonicalBlockCarries(t *t
 			lane := newRaceLane(t, 3)
 			lane.node.switchTo("A", 3)
 			lane.scanTo(t, 4)
-			lane.allocateAndActivate(t)
+			lane.createAndEnroll(t)
 			reorg := func() {
 				lane.node.switchTo("B", 5)
 				if outcomes := lane.scanTo(t, 6); len(outcomes) == 0 || outcomes[0] != scan.OutcomeRewound {
@@ -442,15 +434,17 @@ func TestAHistoryPageReadBeforeARewindCreditsNothingNoCanonicalBlockCarries(t *t
 			if race {
 				view.afterRead = reorg
 			}
-			lane.runHistory(t, lane.historyWorker(t, view))
+			worker := lane.historyWorker(t, view)
+			lane.historyCycle(t, worker)
+			if refused := lane.refusals(t); race != (refused > 0) {
+				t.Fatalf("pages refused %d time(s); want a refusal only when the page commits after the rewind", refused)
+			}
+			lane.runHistory(t, worker)
 			if !race {
 				reorg()
 			}
 			if len(view.reads) == 0 || view.reads[0] != 2 {
 				t.Fatalf("premise: history never read block 2 (reads %v)", view.reads)
-			}
-			if refused := lane.refusals(t); race != (refused > 0) {
-				t.Fatalf("pages refused %d time(s); want a refusal only when the page commits after the rewind", refused)
 			}
 			lane.drain(t)
 			lane.scanTo(t, 6)
@@ -486,7 +480,7 @@ func TestADepositReincludedDuringAHistoryPageIsFollowedByTheScanner(t *testing.T
 			lane.node.fee["B"][3] = test.feeB
 			lane.node.switchTo("A", 3)
 			lane.scanTo(t, 4)
-			lane.allocateAndActivate(t)
+			lane.createAndEnroll(t)
 			rewind := func() {
 				lane.node.switchTo("B", 5)
 				result, err := lane.scanner.RunOnce(context.Background())
@@ -537,7 +531,7 @@ func TestARewindWaitsForACommittingHistoryPageAndRevertsWhatItWrote(t *testing.T
 	lane := newRaceLane(t, 3)
 	lane.node.switchTo("A", 3)
 	lane.scanTo(t, 4)
-	lane.allocateAndActivate(t)
+	lane.createAndEnroll(t)
 	ctx := context.Background()
 	decoder, err := chaintron.NewDecoder(chaintron.Asset{ChainAssetID: lane.assetID, Decimals: 6}, nil)
 	if err != nil {
@@ -624,7 +618,7 @@ func TestAHistoryPageAheadOfTheScannersForkNeverDemotesAConfirmedDeposit(t *test
 	lane := newRaceLane(t, 2)
 	lane.node.switchTo("B", 3)
 	lane.scanTo(t, 4)
-	lane.allocateAndActivate(t)
+	lane.createAndEnroll(t)
 	lane.node.switchTo("A", 5)
 	worker := lane.historyWorker(t, &raceHistoryView{node: lane.node})
 	lane.historyCycle(t, worker)
@@ -646,7 +640,7 @@ func TestAHistoryReadOfAForkBlockWaitsAndThenImportsTheDeposit(t *testing.T) {
 			lane := newRaceLane(t, 3)
 			lane.node.switchTo("A", 5)
 			lane.scanTo(t, 6)
-			lane.allocateAndActivate(t)
+			lane.createAndEnroll(t)
 			view := &raceHistoryView{node: lane.node, fork: fork}
 			worker := lane.historyWorker(t, view)
 			if fork != "A" {

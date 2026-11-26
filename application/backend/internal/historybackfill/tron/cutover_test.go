@@ -16,13 +16,13 @@ import (
 func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedQueuedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID, assetID)
 	// NextPosition 1001, so the frozen boundary is H = 1000.
 	seedTronLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
 	// Ownership links first: an effect written before them is dropped.
-	activateTronWallet(t, db, networkID, depositWalletID)
+	enrollTronWallet(t, db, networkID, depositWalletID)
 
 	const cutoverBlock, liveBlock = 1000, 1001
 	eventTime := time.Now().UTC().Add(-time.Hour)

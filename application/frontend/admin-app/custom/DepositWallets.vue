@@ -42,7 +42,6 @@
                 <span v-if="addressVisible" role="cell" class="ledger-d ledger-party">
                   <template v-if="row.address">
                     <span :title="row.address" class="truncate s-num">{{ shortAddress(row.address) }}</span>
-                    <span v-if="row.routing_tag != null" class="s-muted s-num whitespace-nowrap">tag {{ row.routing_tag }}</span>
                     <CopyValue :value="row.address" :what="`${row.external_id} address, ${networkTitle(row.chain_name, row.network)}`" icon class="ledger-lift" />
                   </template>
                   <span v-else class="s-muted"><span aria-hidden="true">—</span><span class="sr-only">No address yet</span></span>
@@ -87,8 +86,8 @@ import { PAGE_SIZE, pageOf } from "./payoutList";
 import { CUSTOMER_STATUS, customerStatus, failureReason, type CustomerStatus } from "./walletListState";
 
 type Row = {
-  id: string; external_id: string; blockchain_id: string; chain_name: string; network: string; address: string | null; routing_tag?: string | null;
-  status: string; history_sync_status: string | null; history_sync_failure_message?: string | null; failure_message?: string | null; created_at: string;
+  id: string; external_id: string; blockchain_id: string; chain_name: string; network: string; address: string | null;
+  history_sync_status: string | null; history_sync_failure_message?: string | null; created_at: string;
 };
 const core = useCoreStore();
 // The list route and its address key decide what is read; here they only decide what is drawn.

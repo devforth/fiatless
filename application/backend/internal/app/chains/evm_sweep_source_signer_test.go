@@ -360,7 +360,7 @@ func TestRegistryEVMSweepSourceSignerResolverWithRealManagerAndDatabase(t *testi
 		t.Fatalf("initialize real EVM wallet manager: %v", err)
 	}
 	walletID := uuid.New()
-	signer, err := manager.CreateWalletWithID(t.Context(), walletID)
+	signer, err := createWallet(t.Context(), db, manager.CreateWallet, walletID)
 	if err != nil {
 		t.Fatalf("create real managed wallet: %v", err)
 	}

@@ -23,7 +23,6 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	"fiatless/pkg/services/etherscan"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -418,8 +417,8 @@ func TestBundleCompositionIsDeterministicCanonicalAndDefensive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose canonical EVM runtime: %v", err)
 	}
-	if bundle.Ready() || bundle.ActivationHook() != nil || bundle.Tasks() != nil {
-		t.Fatal("unprovisioned runtime exposed readiness, activation, or money-processing tasks")
+	if bundle.Ready() || bundle.Tasks() != nil {
+		t.Fatal("unprovisioned runtime exposed readiness or money-processing tasks")
 	}
 	if _, err := bundle.EnqueueExistingWallets(context.Background(), 1); err == nil ||
 		!errors.Is(err, evmruntime.ErrInvalidConfiguration) {
@@ -439,24 +438,8 @@ func TestBundleCompositionIsDeterministicCanonicalAndDefensive(t *testing.T) {
 	if err := bundle.Provision(context.Background()); err != nil {
 		t.Fatalf("provision canonical EVM runtime: %v", err)
 	}
-	if !bundle.Ready() || bundle.ActivationHook() == nil {
-		t.Fatal("provisioned canonical runtime did not expose readiness and atomic activation")
-	}
-	hook := bundle.ActivationHook()
-	knownErr := hook.WalletActivated(
-		context.Background(), db, walletallocation.Job{BlockchainID: lowID},
-		walletallocation.Allocation{}, time.Now().UTC(),
-	)
-	if knownErr == nil || !strings.Contains(knownErr.Error(), "invalid activated wallet identity") {
-		t.Fatalf("configured activation plan probe error = %v", knownErr)
-	}
-	unknownErr := hook.WalletActivated(
-		context.Background(), db, walletallocation.Job{BlockchainID: uuid.New()},
-		walletallocation.Allocation{}, time.Now().UTC(),
-	)
-	var safe *walletallocation.SafeError
-	if !errors.As(unknownErr, &safe) || safe.Code != "history_plan_unavailable" {
-		t.Fatalf("unconfigured activation plan probe error = %v", unknownErr)
+	if !bundle.Ready() {
+		t.Fatal("provisioned canonical runtime did not expose readiness")
 	}
 	enrollment, err := bundle.EnqueueExistingWallets(context.Background(), 1)
 	if err != nil || enrollment.Processed != 0 || enrollment.Remaining != 0 {
@@ -742,8 +725,8 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 		t.Fatalf("atomic runtime provision error = %v", err)
 	}
 	requirePinnedOn(t, err, secondID)
-	if bundle.Ready() || bundle.Tasks() != nil || bundle.ActivationHook() != nil {
-		t.Fatal("failed atomic provision exposed runtime readiness, tasks, or activation")
+	if bundle.Ready() || bundle.Tasks() != nil {
+		t.Fatal("failed atomic provision exposed runtime readiness or tasks")
 	}
 	var firstCheckpoints, firstBlocks int64
 	if err := db.Model(&models.ChainSyncCheckpoint{}).Where("blockchain_id = ?", firstID).
@@ -784,8 +767,8 @@ func TestProvisionRejectsHistoricalCoverageBeforeAnyCheckpointWrite(t *testing.T
 	if verifier.calls != 1 {
 		t.Fatalf("history coverage verifier calls = %d, want fail-fast 1", verifier.calls)
 	}
-	if bundle.Ready() || bundle.Tasks() != nil || bundle.ActivationHook() != nil {
-		t.Fatal("history coverage failure exposed runtime readiness, tasks, or activation")
+	if bundle.Ready() || bundle.Tasks() != nil {
+		t.Fatal("history coverage failure exposed runtime readiness or tasks")
 	}
 	assertRuntimeHasNoStartupWrites(t, db)
 }
@@ -815,9 +798,8 @@ func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *test
 	if err := bundle.Provision(ctx); err != nil {
 		t.Fatalf("an unprovable terminal verifier blocked deposit provisioning: %v", err)
 	}
-	if !bundle.Ready() || bundle.ActivationHook() == nil || len(bundle.Tasks()) == 0 {
-		t.Fatalf("provisioned runtime exposed ready:%v activation:%v tasks:%d",
-			bundle.Ready(), bundle.ActivationHook() != nil, len(bundle.Tasks()))
+	if !bundle.Ready() || len(bundle.Tasks()) == 0 {
+		t.Fatalf("provisioned runtime exposed ready:%v tasks:%d", bundle.Ready(), len(bundle.Tasks()))
 	}
 	var checkpoints int64
 	if err := db.Model(&models.ChainSyncCheckpoint{}).

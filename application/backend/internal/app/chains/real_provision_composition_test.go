@@ -123,13 +123,9 @@ func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
 	if chain.bundle == nil || !chain.bundle.Ready() {
 		t.Fatal("Provision composed no canonical Solana runtime")
 	}
-	if chain.bundle.HistoryTask() == nil || chain.bundle.ActivationHook() == nil {
+	if chain.bundle.HistoryTask() == nil || !chain.bundle.HasHistory() {
 		t.Fatal("Provision composed no history lane; every deposit wallet would stay " +
 			"at history_sync_status='pending' and never be consolidated")
-	}
-	if chain.ActivationHook() == nil {
-		t.Fatal("the chain contributes no activation hook, so wallet allocation " +
-			"enqueues no history job and the boundary H is never frozen")
 	}
 	requireTask(t, taskNames(chain), "canonical-solana-history-")
 	if err := chain.ValidateTasks(chain.Tasks()); err != nil {

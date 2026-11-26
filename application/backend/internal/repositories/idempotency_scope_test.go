@@ -35,7 +35,7 @@ func TestAnAddressKeyCannotTakeAPayoutsIdempotencyKey(t *testing.T) {
 		})
 	}
 
-	squatted, err := store.CreateQueuedDepositWallet(ctx, claim("payout-8421", "POST /api/v1/wallets"),
+	squatted, err := store.CreateDepositWallet(ctx, claim("payout-8421", "POST /api/v1/wallets"),
 		repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: "squat-8421",
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "wallets-only"})
 	if err != nil {

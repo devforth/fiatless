@@ -22,7 +22,6 @@ import (
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/ops"
-	"fiatless/internal/walletallocation"
 )
 
 var updateOperatorReference = flag.Bool("update", false, "rewrite api/operator.json from the code")
@@ -179,7 +178,7 @@ func parseUsage(usage string) (cliReference, error) {
 
 // Every setting the api reads through config.ReadSettings, with the value it takes when unset.
 func apiSettings(t *testing.T) ([]setting, error) {
-	targets := []any{&config.Config{}, &walletallocation.Config{}, &bitcoinruntime.Config{}}
+	targets := []any{&config.Config{}, &bitcoinruntime.Config{}}
 	for _, chain := range chains.All() {
 		targets = append(targets, chain.Config())
 	}

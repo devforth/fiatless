@@ -26,7 +26,7 @@
           </div>
           <div class="ledger-card-line">
             <p class="ledger-card-address" :class="{ 's-muted': !address }">
-              <span class="sr-only">Address: </span>{{ address || (addressKey ? 'No address yet' : 'Withheld') }}<span v-if="address && tag !== ''" class="s-muted ledger-tag"> tag {{ tag }}</span>
+              <span class="sr-only">Address: </span>{{ address || (addressKey ? 'No address yet' : 'Withheld') }}
             </p>
             <CopyValue v-if="address" :value="address" what="address" />
           </div>
@@ -134,12 +134,9 @@ const now = ref(Date.now());
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const chain = computed(() => text(record.value?._chain_name));
 const network = computed(() => networkTitle(record.value?._chain_name, record.value?._chain_network));
-// The address is absent from the record without its key; an XRPL deposit is the address and its tag.
+// The address is absent from the record without its key.
 const address = computed(() => text(record.value?.address));
-const tag = computed(() => (record.value?.routing_tag === null || record.value?.routing_tag === undefined ? "" : String(record.value.routing_tag)));
-const mark = computed(() => CUSTOMER_STATUS[customerStatus({
-  status: text(record.value?.status), history_sync_status: text(record.value?.history_sync_status) || null,
-})]);
+const mark = computed(() => CUSTOMER_STATUS[customerStatus({ history_sync_status: text(record.value?.history_sync_status) || null })]);
 const details = computed(() => customerDetails(record.value ?? {}));
 const payments = computed(() => records.value.map((row) => paymentRow(row, now.value)));
 const viewAll = computed(() => {

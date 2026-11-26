@@ -473,15 +473,14 @@ function catalogEvents(catalog) {
 }
 
 function eventPage(catalog, family, events, data) {
-  const { title } = FAMILIES[family]
+  const { title, statuses } = FAMILIES[family]
   const out = [
     frontmatter(title),
     `# ${title}`,
     '',
     `Every \`${family}.*\` event: the fields its \`data\` can carry, then each event with an example from the catalog.`,
     '',
-    `<StatusRail family="${family}" />`,
-    '',
+    ...(statuses ? [`<StatusRail family="${family}" />`, ''] : []),
     '## Shared data {#data}',
     '',
     table(fieldRows(catalog, data, { resources: {} })),

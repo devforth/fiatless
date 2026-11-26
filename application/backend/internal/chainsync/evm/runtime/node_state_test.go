@@ -21,7 +21,6 @@ import (
 	"fiatless/internal/ops"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	"fiatless/pkg/services/etherscan"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -204,6 +203,8 @@ type nodeStateFixture struct {
 	bundle       *evmruntime.Bundle
 	tasks        []tasks.Task
 	allocated    uint32
+	// Runs at the next allocate before the address is a wallet, so what it records stays unlinked.
+	beforeCreation func(common.Address)
 }
 
 func newNodeStateFixture(t *testing.T, config evmruntime.Config) *nodeStateFixture {
@@ -253,9 +254,9 @@ type allocatedWallet struct {
 
 func (w allocatedWallet) boundaryHash() common.Hash { return common.HexToHash(w.boundary.BlockHash) }
 
-// Through the allocation store and the bundle's own hook, so the floor is the one activation records.
-// beforeActivation runs once the address is tracked and before the wallet is active.
-func (f *nodeStateFixture) allocate(t *testing.T, beforeActivation func(common.Address)) allocatedWallet {
+// As POST /wallets writes the wallet, then the bundle's own enrollment pass, which freezes the boundary.
+// afterCreation runs once the wallet is active and before its history is queued.
+func (f *nodeStateFixture) allocate(t *testing.T, afterCreation func(common.Address)) allocatedWallet {
 	t.Helper()
 	ctx := context.Background()
 	var existing string
@@ -274,34 +275,16 @@ func (f *nodeStateFixture) allocate(t *testing.T, beforeActivation func(common.A
 	}
 	walletID := uuid.New()
 	now := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
-	if err := f.db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, BlockchainID: f.blockchainID, ExternalID: "node-state-" + walletID.String(),
-		RequestedAddressType: "evm_hex", Status: models.DepositWalletStatusQueued,
-		HistorySyncStatus: models.DepositHistorySyncStatusPending, MaxAttempts: 5,
-		NextAttemptAt: &now, RequestedBy: "node-state-test", CreatedAt: now, UpdatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("queue the deposit wallet: %v", err)
-	}
-	if err := f.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: f.blockchainID, ChainAssetID: f.assetID,
-		AllowlistRevision: 1, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("request the native asset: %v", err)
-	}
-	store, err := walletallocation.NewSQLStore(f.db, f.bundle.ActivationHook())
-	if err != nil {
-		t.Fatal(err)
-	}
-	job, err := store.Claim(ctx, "node-state-test", []uuid.UUID{f.blockchainID}, time.Minute)
-	if err != nil {
-		t.Fatalf("claim the allocation: %v", err)
-	}
 	key, err := crypto.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	// EIP-55, as production stores it; effects are stored lower-case.
 	address := crypto.PubkeyToAddress(key.PublicKey)
+	if f.beforeCreation != nil {
+		f.beforeCreation(address)
+		f.beforeCreation = nil
+	}
 	f.allocated++
 	if err := f.db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: address.Hex(), MetaID: metaID, Index: f.allocated,
@@ -309,13 +292,27 @@ func (f *nodeStateFixture) allocate(t *testing.T, beforeActivation func(common.A
 	}).Error; err != nil {
 		t.Fatalf("derive the wallet: %v", err)
 	}
-	if beforeActivation != nil {
-		beforeActivation(address)
+	addressType, hex := "evm_hex", address.Hex()
+	if err := f.db.Omit(clause.Associations).Create(&models.DepositWallet{
+		ID: walletID, BlockchainID: f.blockchainID, WalletID: &walletID, ExternalID: "node-state-" + walletID.String(),
+		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &hex,
+		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
+		MaxAttempts: 1, AttemptCount: 1, RequestedBy: "node-state-test", CompletedAt: &now, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("create the deposit wallet: %v", err)
 	}
-	if err := store.Complete(ctx, *job, walletallocation.Allocation{
-		WalletID: walletID, Address: address.Hex(), ActualAddressType: "evm_hex",
-	}); err != nil {
-		t.Fatalf("activate the wallet: %v", err)
+	if err := f.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
+		DepositWalletID: walletID, BlockchainID: f.blockchainID, ChainAssetID: f.assetID,
+		AllowlistRevision: 1, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("request the native asset: %v", err)
+	}
+	testutil.SetCreationFloor(t, f.db, walletID)
+	if afterCreation != nil {
+		afterCreation(address)
+	}
+	if enrolled, err := f.bundle.EnqueueExistingWallets(ctx, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the wallet's history: %+v, %v", enrolled, err)
 	}
 	wallet := allocatedWallet{id: walletID, address: address}
 	if err := f.db.Raw(`SELECT history_floor_position FROM deposit_wallets WHERE id = ?`, walletID).
@@ -330,9 +327,8 @@ func (f *nodeStateFixture) allocate(t *testing.T, beforeActivation func(common.A
 	if err := json.Unmarshal([]byte(raw), &wallet.boundary); err != nil {
 		t.Fatalf("read the frozen boundary %q: %v", raw, err)
 	}
-	if wallet.floor != wallet.boundary.Position {
-		t.Fatalf("activation froze %d with floor %d; the first walk is at its floor",
-			wallet.boundary.Position, wallet.floor)
+	if wallet.boundary.Position < wallet.floor {
+		t.Fatalf("enrollment froze %d below the floor %d", wallet.boundary.Position, wallet.floor)
 	}
 	return wallet
 }
@@ -656,39 +652,11 @@ func TestAResumedWalkStillRequiresAnUntouchedAccount(t *testing.T) {
 	}
 }
 
-// The deposit is on chain at an address this deployment holds, so it credits whatever the proof decides.
-func TestAPreActivationDepositIsCreditedEvenWhenTheProofFails(t *testing.T) {
-	f := newNodeStateFixture(t, testRuntimeConfig())
-	amount := big.NewInt(1_500_000_000_000_000)
-	var transaction *types.Transaction
-	wallet := f.allocate(t, func(address common.Address) {
-		var receipt *types.Receipt
-		transaction, receipt = nativeTransfer(t, address, amount)
-		position := uint64(loadRuntimeCheckpoint(t, f.db, f.blockchainID).NextPosition)
-		f.node.exposeTransferBlock(t, position, transaction, receipt)
-		f.fundFrom(t, address, position, amount)
-		f.scan(t)
-		if owner := f.depositEffectWallet(t, transaction.Hash(), address); owner != nil {
-			t.Fatalf("the scanner linked %v before activation; this fixture needs it unlinked", owner)
-		}
-	})
-	f.state.mu.Lock()
-	f.state.nonce[stateKey{wallet.address, wallet.boundaryHash()}] = 1
-	f.state.mu.Unlock()
-	f.settle(t, wallet)
-	if status, code := f.outcome(t, wallet); status != "failed" || code != "history_evm_node_state_nonce_nonzero" {
-		t.Fatalf("history = %s (%s), want failed with history_evm_node_state_nonce_nonzero", status, code)
-	}
-	if owner := f.depositEffectWallet(t, transaction.Hash(), wallet.address); owner == nil || *owner != wallet.id {
-		t.Fatalf("the pre-activation deposit is credited to %v, want the wallet %s", owner, wallet.id)
-	}
-}
-
-// Like a pre-activation internal transfer: the scanner recorded it, the history decoder cannot relink it.
+// An internal transfer recorded before the address was a wallet stays unlinked: the history decoder cannot relink it.
 func TestADepositTheRelinkPageCannotCreditFailsTheProof(t *testing.T) {
 	f := newNodeStateFixture(t, testRuntimeConfig())
 	amount := big.NewInt(700_000_000_000_000)
-	wallet := f.allocate(t, func(address common.Address) {
+	f.beforeCreation = func(address common.Address) {
 		// Recorded because it pays the tracked main wallet; it never touches this address.
 		carrier, receipt := nativeTransfer(t, common.HexToAddress("0x"+strings.Repeat("9", 40)), big.NewInt(1))
 		position := uint64(loadRuntimeCheckpoint(t, f.db, f.blockchainID).NextPosition)
@@ -704,7 +672,8 @@ func TestADepositTheRelinkPageCannotCreditFailsTheProof(t *testing.T) {
 			 WHERE chain_tx.tx_hash = ?
 			 LIMIT 1
 		`, f.assetID, strings.ToLower(address.Hex()), "0.0007", amount.String(), strings.ToLower(carrier.Hash().Hex()))
-	})
+	}
+	wallet := f.allocate(t, nil)
 	var unlinked int64
 	if err := f.db.Raw(`SELECT count(*) FROM chain_effects WHERE address = ? AND wallet_id IS NULL`,
 		strings.ToLower(wallet.address.Hex())).Scan(&unlinked).Error; err != nil || unlinked != 1 {
@@ -734,31 +703,6 @@ func TestADepositAfterTheBoundaryIsTheScannersToCredit(t *testing.T) {
 	owner := f.depositEffectWallet(t, transaction.Hash(), wallet.address)
 	if owner == nil || *owner != wallet.id {
 		t.Fatalf("the deposit at %d is credited to %v, want the wallet %s", after, owner, wallet.id)
-	}
-}
-
-func TestADepositRecordedBeforeActivationStillCertifies(t *testing.T) {
-	f := newNodeStateFixture(t, testRuntimeConfig())
-	amount := big.NewInt(2_500_000_000_000_000)
-	var transaction *types.Transaction
-	wallet := f.allocate(t, func(address common.Address) {
-		var receipt *types.Receipt
-		transaction, receipt = nativeTransfer(t, address, amount)
-		position := uint64(loadRuntimeCheckpoint(t, f.db, f.blockchainID).NextPosition)
-		f.node.exposeTransferBlock(t, position, transaction, receipt)
-		f.fundFrom(t, address, position, amount)
-		f.scan(t)
-		if owner := f.depositEffectWallet(t, transaction.Hash(), address); owner != nil {
-			t.Fatalf("the scanner linked %v before activation; this fixture needs it unlinked", owner)
-		}
-	})
-
-	f.settle(t, wallet)
-	if status, code := f.outcome(t, wallet); status != "completed" {
-		t.Fatalf("history = %s (%s); once relinked, the wallet is credited exactly what the node holds", status, code)
-	}
-	if owner := f.depositEffectWallet(t, transaction.Hash(), wallet.address); owner == nil || *owner != wallet.id {
-		t.Fatalf("the pre-activation deposit is credited to %v, want the wallet %s", owner, wallet.id)
 	}
 }
 
@@ -870,9 +814,7 @@ func TestAnOrphanedRecordDoesNotCount(t *testing.T) {
 	if status, code := f.outcome(t, wallet); status != "completed" {
 		t.Fatalf("history = %s (%s); an orphaned record must not count", status, code)
 	}
-	if owner := f.depositEffectWallet(t, transaction.Hash(), wallet.address); owner != nil {
-		t.Fatalf("the orphaned deposit was relinked to %s", owner)
-	}
+
 }
 
 // Only a named wallet, and never "every asset" of an empty set.

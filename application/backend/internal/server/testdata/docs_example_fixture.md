@@ -21,7 +21,8 @@ curl -sS "$FIATLESS_URL/api/v1/networks" \
       "explorer_tx_url": "https://mempool.space/signet/tx/{tx_hash}",
       "confirmations": {
         "required": 6
-      }
+      },
+      "address_type": "p2tr"
     }
   ],
   "next_cursor": null
@@ -58,7 +59,7 @@ curl -sS "$FIATLESS_URL/api/v1/assets?network=$NETWORK_ID" \
 }
 ```
 
-<!-- run: createWallet 202 WALLET_ID=id -->
+<!-- run: createWallet 201 WALLET_ID=id -->
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/wallets" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
@@ -73,27 +74,15 @@ JSON
 ```json
 {
   "id": "15a61681-92ec-4551-b5c8-39502f26874f",
-  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
   "external_id": "8842",
-  "address_type": "p2tr",
-  "address": null,
-  "routing_tag": null,
-  "status": "queued",
-  "history_sync": {
-    "status": "pending",
-    "completed_at": null,
-    "failure": null
-  },
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
   "asset_ids": [
     "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"
   ],
-  "failure": null,
-  "created_at": "2026-09-24T09:00:00Z",
-  "updated_at": "2026-09-24T09:00:00Z"
+  "created_at": "2026-09-24T09:00:00Z"
 }
 ```
-
-One allocation cycle runs after every block, so the address is ready here.
 
 <!-- run: getWallet 200 -->
 ```sh
@@ -107,20 +96,10 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
   "external_id": "8842",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
   "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
-  "address_type": "p2tr",
-  "routing_tag": null,
-  "status": "active",
-  "history_sync": {
-    "status": "pending",
-    "completed_at": null,
-    "failure": null
-  },
   "asset_ids": [
     "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"
   ],
-  "failure": null,
-  "created_at": "2026-09-24T09:00:00Z",
-  "updated_at": "2026-09-24T09:00:01Z"
+  "created_at": "2026-09-24T09:00:00Z"
 }
 ```
 

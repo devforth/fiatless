@@ -242,9 +242,9 @@ func TestTheTreasuryWalkWaitsForTronscanToIndexItsBoundary(t *testing.T) {
 func TestAFlooredDepositWalletImportsWhatTronscanIndexedLate(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedQueuedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID, assetID)
 	seedTronLiveCheckpoint(t, db, networkID)
-	activateTronWallet(t, db, networkID, depositWalletID)
+	enrollTronWallet(t, db, networkID, depositWalletID)
 	var floor *int64
 	if err := db.Raw(`SELECT history_floor_position FROM deposit_wallets WHERE id = ?`, depositWalletID).
 		Scan(&floor).Error; err != nil || floor == nil || *floor != 1000 {

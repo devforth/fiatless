@@ -198,7 +198,6 @@ type Job struct {
 	WalletID        uuid.UUID
 	BlockchainID    uuid.UUID
 	Address         string
-	RoutingTag      *int64
 	// HistoryFloorPosition is set only when this deployment allocated the address (nothing can lie
 	// below it); nil for an enrolled pre-existing address, which newest-first providers cannot certify.
 	HistoryFloorPosition *int64

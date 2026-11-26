@@ -25,6 +25,7 @@ const (
 	errorCodeAssetUnavailable       errorCode = "asset_unavailable"
 	errorCodeInvalidAmountPrecision errorCode = "invalid_amount_precision"
 	errorCodeAmountBelowDustLimit   errorCode = "amount_below_dust_limit"
+	errorCodeServiceUnavailable     errorCode = "service_unavailable"
 	// Written by the server's authorization middleware, before any handler runs.
 	errorCodePermissionDenied errorCode = "permission_denied"
 )
@@ -124,6 +125,8 @@ func mapStoreError(err error) *codedError {
 		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "asset is not available for this operation", err)
 	case errors.Is(err, repositories.ErrExternalAPIInvalid):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request", err)
+	case errors.Is(err, repositories.ErrServiceUnavailable):
+		return apiError(http.StatusServiceUnavailable, errorCodeServiceUnavailable, "service unavailable; retry later", err)
 	default:
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
 	}

@@ -73,17 +73,7 @@ func seedNativeSweepReservationPlan(
 	}
 	createModel(t, db, &policy)
 
-	nextAttemptAt := now.Add(-time.Minute)
-	wallet := models.DepositWallet{
-		ID: uuid.New(), BlockchainID: blockchainID,
-		ExternalID: "sweep-lane-" + uuid.NewString(), RequestedAddressType: "evm_hex",
-		Status:            models.DepositWalletStatusQueued,
-		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       10, NextAttemptAt: &nextAttemptAt,
-		RequestedBy: "sweep-lane-integration",
-		CreatedAt:   now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute),
-	}
-	createModel(t, db, &wallet)
+	walletID := testutil.SeedDepositWallet(t, db, blockchainID, "sweep-lane-"+uuid.NewString())
 
 	session := models.EVMSweepSession{
 		ID: uuid.New(), BlockchainID: blockchainID,
@@ -100,7 +90,7 @@ func seedNativeSweepReservationPlan(
 	item := models.EVMSweepItem{
 		ID: uuid.New(), SessionID: session.ID,
 		BlockchainID: blockchainID, ChainAssetID: nativeAssetID,
-		DepositWalletID: wallet.ID, SourceAddress: sourceAddress,
+		DepositWalletID: walletID, SourceAddress: sourceAddress,
 		DerivationPath: "m/44'/60'/0'/0/7", Status: models.EVMSweepItemStatusQueued,
 		Metadata:  datatypes.JSON([]byte(`{"test":true}`)),
 		CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute),

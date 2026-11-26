@@ -10,9 +10,6 @@ import (
 
 func (a *App) StartTasks() error {
 	planned := append([]tasks.Task(nil), a.RatesTasks...)
-	if a.DepositWalletAllocationTask != nil {
-		planned = append(planned, *a.DepositWalletAllocationTask)
-	}
 	if a.WebhookDeliveryTask != nil {
 		planned = append(planned, *a.WebhookDeliveryTask)
 	}

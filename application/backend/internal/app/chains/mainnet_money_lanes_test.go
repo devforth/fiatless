@@ -176,7 +176,7 @@ func requireMainnetMoneyLanes(
 		}
 	}
 
-	store := publicAPIStore(t, owner, true, []Chain{chain})
+	store := publicAPIStore(t, owner, []Chain{chain})
 	for _, networkID := range networks {
 		label := admissionChain{name: "mainnet-" + networkID.String()}
 		if err := admitWithdrawal(t, store, label, nativeAssetID(networkID), destination, "pilot"); err != nil {

@@ -148,12 +148,6 @@ type stateCountQuery struct {
 
 var metricsStateQueries = []stateCountQuery{
 	{
-		metric: "fiatless_deposit_wallets",
-		help:   "Deposit wallets by allocation status.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM deposit_wallets GROUP BY status`,
-	},
-	{
 		metric: "fiatless_withdrawals",
 		help:   "Withdrawals by durable status.",
 		label:  "status",

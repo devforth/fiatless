@@ -93,9 +93,6 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	}
 	walletID := created(t, call, "/api/v1/wallets",
 		fmt.Sprintf(`{"network":%q,"external_id":"leak-check","asset_ids":[%q]}`, ethereum, native))
-	if err := application.DepositWalletAllocationTask.Do(ctx); err != nil {
-		t.Fatalf("allocate the customer address: %v", err)
-	}
 	_, wallet := call(http.MethodGet, "/api/v1/wallets/"+walletID, "")
 	var allocated struct {
 		Address *string `json:"address"`
@@ -510,8 +507,10 @@ func created(t *testing.T, call func(method, path, body string) (int, string), p
 	var resource struct {
 		ID string `json:"id"`
 	}
-	if status != http.StatusAccepted || json.Unmarshal([]byte(answer), &resource) != nil || resource.ID == "" {
-		t.Fatalf("POST %s on mainnet = %d %s, want 202 with an id", path, status, answer)
+	// A wallet answers 201 with its address, a payout 202 while it waits to be sent.
+	if (status != http.StatusCreated && status != http.StatusAccepted) || json.Unmarshal([]byte(answer), &resource) != nil ||
+		resource.ID == "" {
+		t.Fatalf("POST %s on mainnet = %d %s, want 201 or 202 with an id", path, status, answer)
 	}
 	return resource.ID
 }

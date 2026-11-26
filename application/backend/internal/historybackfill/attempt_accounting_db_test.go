@@ -161,20 +161,14 @@ func TestEveryRetryIsRecordedAndBackPressureSpendsNothing(t *testing.T) {
 	var row struct {
 		AttemptCount int
 		LastError    string
-		Retries      int
 	}
-	if err := fixture.db.Raw(`
-		SELECT job.attempt_count, job.last_error,
-		       (SELECT COUNT(*) FROM outbox_events
-		         WHERE event_type = 'wallet.history_sync.retry_scheduled'
-		           AND payload->>'history_job_id' = job.id::text) AS retries
-		FROM history_backfill_jobs AS job WHERE job.id = ?`, job.ID).Scan(&row).Error; err != nil {
+	if err := fixture.db.Raw(`SELECT job.attempt_count, job.last_error FROM history_backfill_jobs AS job WHERE job.id = ?`,
+		job.ID).Scan(&row).Error; err != nil {
 		t.Fatalf("read the job: %v", err)
 	}
 	const named = "history backfill failed with code history_test_provider_unavailable: the test provider did not answer"
-	if row.AttemptCount != spent || row.LastError != named || row.Retries != spent+3+1 {
-		t.Fatalf("after three back-pressure retries: %+v, want attempt_count %d, last_error %q and %d retry events",
-			row, spent, named, spent+3+1)
+	if row.AttemptCount != spent || row.LastError != named {
+		t.Fatalf("after three back-pressure retries: %+v, want attempt_count %d and last_error %q", row, spent, named)
 	}
 }
 

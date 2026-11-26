@@ -37,7 +37,7 @@ Money customers sent to their deposit addresses, newest first: search by custome
 Payouts from the treasury: search by reference, filter by status (Queued, Signing, Sent, Confirming, Confirmed, Failed) and network. New payout opens /admin/resource/withdrawals/create. A payout's page says why it waits or failed, offers Top up when the treasury is short, and Fail payout for one that can never be paid.
 
 ## Customers (/admin/resource/deposit_wallets)
-One row per customer id and deposit address, with its network and status: Ready, Syncing, Not ready, or Failed with its reason. A customer's page shows the address and the newest payments. Nothing to press.
+One row per customer id and deposit address, with its network and status: Ready, Syncing, or Failed with its reason. A customer's page shows the address and the newest payments. Nothing to press.
 
 ## Networks (/admin/resource/blockchains)
 This deployment's networks, each scanner's state and the confirmations each needs. Add lists a new EVM network or a token where the page offers it. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, Receive, Sweep now with the last sweep, the Auto sweep switch, and Count… (or Start counting…) for money that reached the treasury outside Fiatless. Its Details list the assets (on chain, deposits and payouts on or off, sweep minimum), one status row (scanner, last block, confirmations with Change, an EVM network's fee limits with Change, sweeping, last sweep, open cases), and under Technical the sync and the identifiers, the treasury among them.

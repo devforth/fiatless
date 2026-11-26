@@ -1331,8 +1331,8 @@ test("every column a session may not read can be neither filtered nor sorted on,
       }
     }
   }
-  // Outside the key list: the XRPL tag (the deposit address's key) and the two actor columns (the audit log's key).
-  assert.equal(aliases, 3, "a column gated by another column's key was added or removed");
+  // Outside the key list: the two actor columns (the audit log's key).
+  assert.equal(aliases, 2, "a column gated by another column's key was added or removed");
 });
 
 test("amplification is what the actor would be granting beyond itself", () => {

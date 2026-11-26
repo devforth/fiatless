@@ -25,6 +25,7 @@ type networkResponse struct {
 	Testnet       bool                         `json:"testnet"`
 	ExplorerTxURL *string                      `json:"explorer_tx_url"`
 	Confirmations networkConfirmationsResponse `json:"confirmations"`
+	AddressType   string                       `json:"address_type"`
 }
 
 type assetCapabilitiesResponse struct {
@@ -47,31 +48,20 @@ type assetResponse struct {
 	Capabilities    assetCapabilitiesResponse `json:"capabilities"`
 }
 
-type walletHistorySyncResponse struct {
-	Status      models.DepositHistorySyncStatus `json:"status"`
-	CompletedAt *time.Time                      `json:"completed_at"`
-	Failure     *asyncFailureResponse           `json:"failure"`
-}
-
 type asyncFailureResponse struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	Retryable bool   `json:"retryable"`
 }
 
+// The same members, in the same order, as the body createWallet stores for a replay.
 type walletResponse struct {
-	ID          uuid.UUID                  `json:"id"`
-	ExternalID  string                     `json:"external_id"`
-	NetworkID   uuid.UUID                  `json:"network_id"`
-	Address     *string                    `json:"address"`
-	AddressType string                     `json:"address_type"`
-	RoutingTag  *string                    `json:"routing_tag"`
-	Status      models.DepositWalletStatus `json:"status"`
-	HistorySync walletHistorySyncResponse  `json:"history_sync"`
-	AssetIDs    []uuid.UUID                `json:"asset_ids"`
-	Failure     *asyncFailureResponse      `json:"failure"`
-	CreatedAt   time.Time                  `json:"created_at"`
-	UpdatedAt   time.Time                  `json:"updated_at"`
+	ID         uuid.UUID   `json:"id"`
+	ExternalID string      `json:"external_id"`
+	NetworkID  uuid.UUID   `json:"network_id"`
+	Address    string      `json:"address"`
+	AssetIDs   []uuid.UUID `json:"asset_ids"`
+	CreatedAt  time.Time   `json:"created_at"`
 }
 
 // Project scoped: there is no per-wallet balance; reconcile a wallet via /transactions?wallet_id=.
@@ -171,10 +161,9 @@ type withdrawalResponse struct {
 
 type createWalletRequest struct {
 	// A code or an id; the handler stores and hashes the id it resolves to.
-	Network     string      `json:"network"`
-	ExternalID  string      `json:"external_id"`
-	AddressType string      `json:"address_type,omitempty"`
-	AssetIDs    []uuid.UUID `json:"asset_ids,omitempty"`
+	Network    string      `json:"network"`
+	ExternalID string      `json:"external_id"`
+	AssetIDs   []uuid.UUID `json:"asset_ids,omitempty"`
 }
 
 type withdrawalDestinationRequest struct {
@@ -210,6 +199,7 @@ func toNetworkResponse(record repositories.ExternalNetworkRecord) networkRespons
 		Testnet:       record.Testnet,
 		ExplorerTxURL: explorer,
 		Confirmations: networkConfirmationsResponse{Required: record.RequiredConfirmations},
+		AddressType:   record.AddressType,
 	}
 }
 
@@ -242,27 +232,13 @@ func toWalletResponse(record repositories.DepositWalletRecord) walletResponse {
 	if assetIDs == nil {
 		assetIDs = make([]uuid.UUID, 0)
 	}
-	addressType := record.RequestedAddressType
-	if record.ActualAddressType != nil {
-		addressType = *record.ActualAddressType
-	}
 	return walletResponse{
-		ID:          record.ID,
-		ExternalID:  record.ExternalID,
-		NetworkID:   record.NetworkID,
-		Address:     record.Address,
-		AddressType: addressType,
-		RoutingTag:  record.RoutingTag,
-		Status:      record.Status,
-		HistorySync: walletHistorySyncResponse{
-			Status:      record.HistorySyncStatus,
-			CompletedAt: record.HistorySyncCompletedAt,
-			Failure:     toFailureResponse(record.HistorySyncFailure),
-		},
-		AssetIDs:  assetIDs,
-		Failure:   walletFailure(record),
-		CreatedAt: record.CreatedAt,
-		UpdatedAt: record.UpdatedAt,
+		ID:         record.ID,
+		ExternalID: record.ExternalID,
+		NetworkID:  record.NetworkID,
+		Address:    record.Address,
+		AssetIDs:   assetIDs,
+		CreatedAt:  record.CreatedAt,
 	}
 }
 
@@ -374,20 +350,6 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 		response.Transaction = &transaction
 	}
 	return response
-}
-
-func walletFailure(record repositories.DepositWalletRecord) *asyncFailureResponse {
-	if failure := toFailureResponse(record.Failure); failure != nil {
-		return failure
-	}
-	if record.Status != models.DepositWalletStatusFailed {
-		return nil
-	}
-	return &asyncFailureResponse{
-		Code:      "wallet_allocation_failed",
-		Message:   "wallet allocation failed",
-		Retryable: false,
-	}
 }
 
 func withdrawalFailure(record repositories.WithdrawalRecord) *asyncFailureResponse {

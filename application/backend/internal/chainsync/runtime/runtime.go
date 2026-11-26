@@ -16,7 +16,6 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/tasks"
-	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -369,13 +368,10 @@ func (b *Bundle[O]) HistoryTask() *tasks.Task {
 	}
 }
 
-// The enqueuer is a plan, not a decoder, so the one composed at startup survives adoptions.
-func (b *Bundle[O]) ActivationHook() walletallocation.ActivationHook {
+// Whether a history lane runs here: a sweep lane needs one, or every wallet stays 'pending' and nothing is swept.
+func (b *Bundle[O]) HasHistory() bool {
 	history := b.currentHistory()
-	if !b.Ready() || history == nil || history.Activation == nil {
-		return nil
-	}
-	return history.Activation
+	return b.Ready() && history != nil && history.Activation != nil
 }
 
 // A failed read of the head, or of a header on a reorg walk: a step cut there was not reading its block.

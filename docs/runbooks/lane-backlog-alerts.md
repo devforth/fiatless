@@ -150,7 +150,6 @@ metric named on this page is one this build actually exports.
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` and `max(fiatless_webhook_oldest_due_delivery_seconds)` | Receiver-side failures, and how far the delivery lane is behind; a few seconds is healthy. `failed` and `superseded` count every delivery that ever ended so; `pending` and `delivering` are what waits now. Delivered deliveries are not counted. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
 | Set-aside items | `sum by (lane) (fiatless_lane_items_quarantined)` | Items a lane stopped retrying after the same failure five times; any non-zero value is human work. |
-| Wallets | `sum by (status) (fiatless_deposit_wallets)` | Allocation volume, for context under the rest. |
 
 ---
 
@@ -1012,7 +1011,6 @@ that keeps finishing others pages elsewhere (**PayoutNotOnChain**,
 | `confirmations` | transactions in a block, detected or confirming | one confirmed | **ScannerBehindHead**, **ScannerHalted**, the network's confirmation lane in `task_health` |
 | `sweeps` | sweep items queued or reserved | one settled | **ConsolidationSessionsNotDraining**, the sweep reconciliation and reorg alerts |
 | `history` | history jobs pending or retry | one completed | **WalletHistoryNeverCompletes** (a job waiting in `retry` names why in its own `last_error`; a wait fails no task), **HistoryBackfillJobsDead**, a node fault in `task_health.last_error` |
-| `allocations` | deposit wallets queued or allocating | one handed its address | the `deposit-wallet-allocation` lane in `task_health`, and a queued wallet's own `last_error`: `history_checkpoint_unavailable` is its network's scanner behind, stale or halted (**ScannerBehindHead**, **ScannerHalted**), a wait that fails no task |
 
 The lane resumes by itself once its cause is fixed, and the alert clears at its
 next finish. Bitcoin consolidation runs are not counted here; they page as

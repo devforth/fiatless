@@ -179,15 +179,6 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 			"canonical ingestion the file says is on by default is not running")
 	}
 
-	if application.DepositWalletAllocationTask == nil {
-		t.Fatal("no deposit-wallet allocation task composed, though " +
-			"DEPOSIT_WALLET_WORKER_ENABLED defaults to true")
-	}
-	if allocation := application.DepositWalletAllocationTask; allocation.CycleDelay == nil ||
-		*allocation.CycleDelay <= 0 || allocation.Timeout <= 0 {
-		t.Fatalf("the deposit-wallet allocation task has no cadence or budget: cycle=%v timeout=%s",
-			allocation.CycleDelay, allocation.Timeout)
-	}
 	provider, ok := application.Chains[0].(chains.TaskProvider)
 	if !ok {
 		t.Fatal("the composed chain contributes no background tasks")
@@ -201,10 +192,10 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 		}
 	}
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
-	if _, ok := application.DepositWalletAddressTypes[ethereum]; !ok {
-		t.Fatalf("the composed deployment cannot allocate a deposit wallet on the "+
+	if _, ok := application.DepositAddresses[ethereum]; !ok {
+		t.Fatalf("the composed deployment cannot create a deposit wallet on the "+
 			"network MODE=%s selects for the mnemonic that enabled it; address "+
-			"types: %v", cfg.Mode, application.DepositWalletAddressTypes)
+			"sources: %v", cfg.Mode, application.DepositAddresses)
 	}
 
 	if _, err := application.PublicAPIStore(); err != nil {

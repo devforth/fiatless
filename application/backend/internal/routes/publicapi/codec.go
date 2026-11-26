@@ -237,8 +237,9 @@ func writeJSON(w http.ResponseWriter, status int, payload any) error {
 	return nil
 }
 
+// 201 for a wallet answered with its address, 202 for a payout queued to be sent.
 func writeStoredCommand(w http.ResponseWriter, stored repositories.StoredCommandResponse) error {
-	if stored.StatusCode != http.StatusAccepted || !json.Valid(stored.Body) {
+	if (stored.StatusCode != http.StatusCreated && stored.StatusCode != http.StatusAccepted) || !json.Valid(stored.Body) {
 		return errors.New("store returned an invalid durable command response")
 	}
 	for key, value := range stored.Headers {
@@ -253,7 +254,7 @@ func writeStoredCommand(w http.ResponseWriter, stored repositories.StoredCommand
 	if stored.Replayed {
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
-	w.WriteHeader(http.StatusAccepted)
+	w.WriteHeader(stored.StatusCode)
 	if _, err := w.Write(stored.Body); err != nil {
 		return fmt.Errorf("write stored durable command response: %w", err)
 	}

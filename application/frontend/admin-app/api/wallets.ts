@@ -5,8 +5,7 @@ import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
 import { CUSTOMER_STATUS } from "../custom/walletListState.js";
 
 // Mirrors customerStatus() in custom/walletListState.ts.
-const STATUS_SQL = `CASE WHEN d.status = 'failed' OR d.history_sync_status = 'failed' THEN 'failed'
-  WHEN d.status <> 'active' THEN 'not_ready'
+const STATUS_SQL = `CASE WHEN d.history_sync_status = 'failed' THEN 'failed'
   WHEN d.history_sync_status = 'completed' THEN 'ready' ELSE 'syncing' END`;
 
 export const BALANCES_SQL = `SELECT wallet_id, chain_asset_id, asset_key, standard, decimals, coin_code, symbol, asset_name, logo_url,
@@ -42,8 +41,7 @@ export function listStatements({ deposit, addressVisible, balancesVisible, sort,
     : "CROSS JOIN (SELECT NULL::timestamptz AS last_activity_at) activity";
   const projection = deposit
     ? `d.id, d.external_id, CASE WHEN $3::boolean THEN d.address END AS address,
-               CASE WHEN $3::boolean THEN d.routing_tag::text END AS routing_tag,
-               d.status, d.history_sync_status, d.history_sync_failure_message, d.failure_message, d.created_at`
+               d.history_sync_status, d.history_sync_failure_message, d.created_at`
     : `w.id, CASE WHEN $3::boolean THEN w.address END AS address, activity.last_activity_at,
                CASE WHEN d.id IS NOT NULL THEN d.history_sync_status WHEN w.address = m.main_wallet THEN m.history_sync_status END AS history_sync_status`;
   const values = deposit ? 4 : 3;

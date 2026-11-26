@@ -12,7 +12,6 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 )
@@ -272,9 +271,16 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// RetryDelay takes the one-based failure number Retry is about to persist.
+// RetryDelay takes the one-based failure number Retry is about to persist: the base, doubling, capped.
 func (w *Worker) RetryDelay(failureCount int) time.Duration {
-	return walletallocation.RetryDelay(failureCount, w.config.RetryBaseDelay, w.config.RetryMaximumDelay)
+	delay := w.config.RetryBaseDelay
+	for step := 1; step < failureCount; step++ {
+		if delay >= w.config.RetryMaximumDelay/2 {
+			return w.config.RetryMaximumDelay
+		}
+		delay *= 2
+	}
+	return min(delay, w.config.RetryMaximumDelay)
 }
 
 // A cancelled attempt is still recorded, detached, on the shutdown budget, or it retries forever.

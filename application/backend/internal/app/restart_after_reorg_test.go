@@ -87,7 +87,7 @@ func TestARestartKeepsAHaltedEVMNetworkForClearHalt(t *testing.T) {
 	if len(restarted.ChainFailures) != 0 {
 		t.Fatalf("the restart left out %v", restarted.ChainFailures)
 	}
-	if _, issuing := restarted.DepositWalletAddressTypes[network]; !issuing {
+	if _, issuing := restarted.DepositAddresses[network]; !issuing {
 		t.Fatal("the halted network composed but issues no deposit address")
 	}
 	live := chainTask(t, restarted, evmChainName, "canonical-evm-live-"+network.String())

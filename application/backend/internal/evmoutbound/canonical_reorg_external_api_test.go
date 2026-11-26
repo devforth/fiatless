@@ -5,6 +5,7 @@ import (
 
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -24,7 +25,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	store, err := repositories.NewSQLExternalAPIStore(
 		fixture.broadcast.db,
 		[]uuid.UUID{networkID},
-		map[uuid.UUID]string{networkID: "evm_hex"},
+		nil,
 		nil,
 	)
 	if err != nil {
@@ -114,20 +115,8 @@ func seedCanonicalReorgExternalAPIWallet(
 	assetID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
-	now := databaseTime(t, fixture.broadcast.db)
-	walletID := uuid.New()
-	createModel(t, fixture.broadcast.db, &models.DepositWallet{
-		ID: walletID, BlockchainID: fixture.transaction.BlockchainID,
-		ExternalID: "canonical-reorg-api", RequestedAddressType: "evm_hex",
-		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "canonical-reorg-api-test",
-		CreatedAt: now, UpdatedAt: now,
-	})
-	createModel(t, fixture.broadcast.db, &models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: fixture.transaction.BlockchainID,
-		ChainAssetID: assetID, AllowlistRevision: 1, CreatedAt: now,
-	})
-	return walletID
+	return testutil.SeedDepositWallet(t, fixture.broadcast.db, fixture.transaction.BlockchainID,
+		"canonical-reorg-api", assetID)
 }
 
 func externalReorgBalanceForAsset(

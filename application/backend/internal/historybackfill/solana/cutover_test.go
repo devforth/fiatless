@@ -13,7 +13,6 @@ import (
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 )
 
 // History owns H inclusive, live H+1 on; weakened to <, the cutover slot is imported by nobody.
@@ -21,13 +20,13 @@ import (
 func TestTheCutoverSlotItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedSolanaNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	// NextPosition 1001, so the frozen boundary is H = 1000.
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
 	// Ownership links first: an effect written before them is dropped.
-	activateSolanaWallet(t, db, networkID, depositWalletID)
+	enrollSolanaWallet(t, db, networkID, depositWalletID)
 
 	const cutoverSlot, liveSlot = 1000, 1001
 	eventTime := time.Now().UTC().Add(-time.Hour)
@@ -100,7 +99,7 @@ func TestTheCutoverSlotItselfIsImported(t *testing.T) {
 	}
 }
 
-func activateSolanaWallet(
+func enrollSolanaWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {
 	t.Helper()
@@ -109,18 +108,8 @@ func activateSolanaWallet(
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}
-	allocations, err := walletallocation.NewSQLStore(db, enqueuer)
-	if err != nil {
-		t.Fatalf("compose the allocation store: %v", err)
-	}
-	job, err := allocations.Claim(
-		context.Background(), "solana-cutover-test", []uuid.UUID{networkID}, time.Minute)
-	if err != nil || job == nil {
-		t.Fatalf("claim the queued deposit wallet: %v (job %v)", err, job)
-	}
-	if err := allocations.Complete(context.Background(), *job, walletallocation.Allocation{
-		WalletID: depositWalletID, Address: walletAddress, ActualAddressType: "solana_base58",
-	}); err != nil {
-		t.Fatalf("activate the deposit wallet: %v", err)
+	testutil.SetCreationFloor(t, db, depositWalletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(context.Background(), db, []uuid.UUID{networkID}, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet's history: %+v, %v", enrolled, err)
 	}
 }

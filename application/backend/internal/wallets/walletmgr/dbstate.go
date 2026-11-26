@@ -86,8 +86,3 @@ func validateMainWallet(wallet *models.Wallet, metaID uuid.UUID, address, deriva
 	}
 	return nil
 }
-
-// Atomic; the wallet meta row must already exist.
-func IncrementLastAddressIndex(ctx context.Context, repositories *repositories.Repositories, blockchainId uuid.UUID, mainWalletAddress string) (uint32, error) {
-	return repositories.WalletMeta.IncrementLastIndex(ctx, blockchainId, mainWalletAddress)
-}

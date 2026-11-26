@@ -31,13 +31,13 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
 	}
 
-	first, err := store.CreateQueuedDepositWallet(
+	first, err := store.CreateDepositWallet(
 		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil {
 		t.Fatalf("create first wallet: %v", err)
 	}
-	replay, err := store.CreateQueuedDepositWallet(
+	replay, err := store.CreateDepositWallet(
 		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil || !replay.Replayed || replay.ResourceID != first.ResourceID {
@@ -49,7 +49,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	secondClaim.ExpiresAt = time.Now().UTC().Add(24 * time.Hour)
 	secondParams := firstParams
 	secondParams.ExternalID = "after-expiry"
-	if _, err := store.CreateQueuedDepositWallet(
+	if _, err := store.CreateDepositWallet(
 		context.Background(), secondClaim, secondParams,
 	); !errors.Is(err, repositories.ErrIdempotencyConflict) {
 		t.Fatalf("pre-expiry conflicting request error = %v", err)
@@ -78,7 +78,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 		t.Fatal("database did not place the key at or after its exact expiry boundary")
 	}
 
-	second, err := store.CreateQueuedDepositWallet(
+	second, err := store.CreateDepositWallet(
 		context.Background(), secondClaim, secondParams,
 	)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 		NetworkID: fixture.NetworkID, ExternalID: "rollback-old",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
 	}
-	first, err := store.CreateQueuedDepositWallet(
+	first, err := store.CreateDepositWallet(
 		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	failedParams := firstParams
 	failedParams.ExternalID = "rollback-invalid"
 	failedParams.AssetIDs = []uuid.UUID{uuid.New()}
-	if _, err := store.CreateQueuedDepositWallet(
+	if _, err := store.CreateDepositWallet(
 		context.Background(), failedClaim, failedParams,
 	); err == nil {
 		t.Fatal("invalid replacement unexpectedly succeeded")
@@ -207,7 +207,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 		NetworkID: fixture.NetworkID, ExternalID: "runtime-old",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
 	}
-	first, err := ownerStore.CreateQueuedDepositWallet(
+	first, err := ownerStore.CreateDepositWallet(
 		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil {
@@ -255,7 +255,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			response, err := runtimeStore.CreateQueuedDepositWallet(
+			response, err := runtimeStore.CreateDepositWallet(
 				context.Background(), secondClaim, secondParams,
 			)
 			responses <- response

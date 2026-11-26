@@ -29,13 +29,13 @@ func TestATokenOnlyTronWalletCompletesItsHistory(t *testing.T) {
 		t.Run(map[bool]string{false: "USDT only", true: "TRX and USDT"}[withTRX], func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			networkID, nativeID, tokenID := seedTronNetworkWithToken(t, db, usdtContract)
-			walletID := seedQueuedTronWallet(t, db, networkID, tokenID)
+			walletID := seedTronWallet(t, db, networkID, tokenID)
 			if withTRX {
 				mustSeed(t, db, &models.DepositWalletRequestedAsset{DepositWalletID: walletID, BlockchainID: networkID,
 					ChainAssetID: nativeID, AllowlistRevision: 1, CreatedAt: time.Now().UTC()})
 			}
 			seedTronLiveCheckpoint(t, db, networkID)
-			activateTronWallet(t, db, networkID, walletID)
+			enrollTronWallet(t, db, networkID, walletID)
 
 			// Below H = 1000: block 900 holds 5 TRX in (the TRX walk), block 950 holds 10 USDT in (the token walk).
 			trx := transferObservation(otherAddress, walletAddress, "5000000")
@@ -93,9 +93,9 @@ func TestARefusedTronHistoryAssetFailsAtOnceAndNamesTheAsset(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	// The key says USDT, the identity another contract: walking it would read the wrong token's history.
 	networkID, nativeID, tokenID := seedTronNetworkWithToken(t, db, otherAddress)
-	walletID := seedQueuedTronWallet(t, db, networkID, tokenID)
+	walletID := seedTronWallet(t, db, networkID, tokenID)
 	seedTronLiveCheckpoint(t, db, networkID)
-	activateTronWallet(t, db, networkID, walletID)
+	enrollTronWallet(t, db, networkID, walletID)
 	worker := newTronConvergenceWorker(t, db, networkID, nativeID, &stubDiscovery{}, &stubBlocks{})
 
 	_, err := worker.RunOnce(context.Background())

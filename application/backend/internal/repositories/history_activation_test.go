@@ -3,7 +3,9 @@ package repositories_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,11 +13,11 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 type historyActivationFixture struct {
@@ -47,13 +49,15 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
+	addressType := "evm_hex"
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, BlockchainID: asset.NetworkID,
-		ExternalID: "history-activation-" + walletID.String(), RequestedAddressType: "evm_hex",
-		Status:            models.DepositWalletStatusQueued,
+		ID: walletID, BlockchainID: asset.NetworkID, WalletID: &walletID,
+		ExternalID: "history-activation-" + walletID.String(), RequestedAddressType: addressType,
+		ActualAddressType: &addressType, Address: &address,
+		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       5, NextAttemptAt: &now, RequestedBy: "history-activation-test",
-		CreatedAt: now, UpdatedAt: now,
+		MaxAttempts:       1, AttemptCount: 1, RequestedBy: "history-activation-test",
+		CompletedAt: &now, CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -76,58 +80,189 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	testutil.SetCreationFloor(t, db, walletID)
 	return historyActivationFixture{
 		db: db, blockchainID: asset.NetworkID,
 		assetID: asset.AssetID, walletID: walletID, address: address, checkpointID: checkpointID,
 	}
 }
 
-func (f historyActivationFixture) allocationStore(t *testing.T) *walletallocation.SQLStore {
-	t.Helper()
+// The history lane's enrollment pass, which alone queues a wallet's history now.
+func (f historyActivationFixture) enroll(ctx context.Context) (historybackfill.ExistingWalletEnrollmentResult, error) {
 	enqueuer, err := historybackfill.NewActivationEnqueuer(
 		historybackfill.EVMActivationPlan(f.blockchainID, time.Minute, 4),
 	)
 	if err != nil {
-		t.Fatalf("construct history activation enqueuer: %v", err)
+		return historybackfill.ExistingWalletEnrollmentResult{}, err
 	}
-	store, err := walletallocation.NewSQLStore(f.db, enqueuer)
-	if err != nil {
-		t.Fatalf("construct allocation store with history hook: %v", err)
-	}
-	return store
+	return enqueuer.EnqueueExistingWallets(ctx, f.db, []uuid.UUID{f.blockchainID}, 5)
 }
 
-func (f historyActivationFixture) claim(t *testing.T, store *walletallocation.SQLStore, owner string) *walletallocation.Job {
+// Another active wallet beside the fixture's, at index, asking for the native asset, with its creation floor.
+func (f historyActivationFixture) addWallet(t *testing.T, index uint32) uuid.UUID {
 	t.Helper()
-	job, err := store.Claim(context.Background(), owner, []uuid.UUID{f.blockchainID}, time.Minute)
-	if err != nil {
-		t.Fatalf("claim deposit allocation: %v", err)
-	}
-	return job
+	walletID := uuid.New()
+	address := fmt.Sprintf("0x%040x", 0x4400+index)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		SELECT ?, ?, id, ?, ? FROM wallet_meta WHERE blockchain_id = ?`,
+		walletID, address, index, fmt.Sprintf("m/44'/60'/0'/0/%d", index), f.blockchainID)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
+		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
+		       next_attempt_at, completed_at, requested_by)
+		VALUES (?, ?, ?, ?, 'evm_hex', 'evm_hex', ?, 'active', 'pending', 1, 1, NULL, clock_timestamp(),
+		        'history-test')`,
+		walletID, f.blockchainID, walletID, "history-wallet-"+walletID.String(), address)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
+		VALUES (?, ?, ?, 1)`, walletID, f.blockchainID, f.assetID)
+	testutil.SetCreationFloor(t, f.db, walletID)
+	return walletID
 }
 
-func (f historyActivationFixture) allocation() walletallocation.Allocation {
-	return walletallocation.Allocation{
-		WalletID: f.walletID, Address: f.address, ActualAddressType: "evm_hex",
-	}
-}
-
-func TestWalletActivationAtomicallyFreezesHistoryBoundaryAndEnqueuesStreams(t *testing.T) {
+// INTAKE-3: a burst of new wallets takes the checkpoint lock once a pass, not once a wallet, and all of them share the
+// boundary frozen under it.
+func TestOneEnrollmentPassFreezesOneBoundaryForAHundredWallets(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	store := fixture.allocationStore(t)
-	job := fixture.claim(t, store, "activation-enqueuer")
-	if err := store.Complete(context.Background(), *job, fixture.allocation()); err != nil {
-		t.Fatalf("complete allocation with history enqueue: %v", err)
+	for index := uint32(2); index <= 100; index++ {
+		fixture.addWallet(t, index)
+	}
+	enqueuer, err := historybackfill.NewActivationEnqueuer(
+		historybackfill.EVMActivationPlan(fixture.blockchainID, time.Minute, 4),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured, statements := testutil.CaptureSQL(fixture.db)
+	result, err := enqueuer.EnqueueExistingWallets(context.Background(), captured, []uuid.UUID{fixture.blockchainID}, 100)
+	if err != nil || result.Processed != 100 || result.Remaining != 0 {
+		t.Fatalf("one pass over a hundred wallets = %+v, %v; want all hundred enrolled", result, err)
+	}
+	locks := 0
+	for _, statement := range *statements {
+		if strings.Contains(statement, "chain_sync_checkpoints") && strings.Contains(statement, "FOR UPDATE") {
+			locks++
+		}
+	}
+	if locks != 1 {
+		t.Fatalf("the pass locked the live checkpoint %d time(s) for a hundred wallets, want once", locks)
+	}
+	var boundaries []string
+	if err := fixture.db.Raw(`
+		SELECT DISTINCT frozen_upper_boundary->>'position' FROM history_backfill_jobs WHERE blockchain_id = ?`,
+		fixture.blockchainID).Scan(&boundaries).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(boundaries) != 1 || boundaries[0] != "100" {
+		t.Fatalf("the hundred wallets were frozen at %v, want the one boundary 100", boundaries)
+	}
+}
+
+// Calls seen with every statement a session runs, once it has run.
+type statementHook struct {
+	gormlogger.Interface
+	seen func(string)
+}
+
+func (h statementHook) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
+	return statementHook{Interface: h.Interface.LogMode(level), seen: h.seen}
+}
+
+func (h statementHook) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	statement, _ := fc()
+	h.seen(statement)
+	h.Interface.Trace(ctx, begin, fc, err)
+}
+
+// B4: a hundred wallets created through POST /wallets' own store in one burst, then one pass of the history lane: it
+// enrolls all hundred, and a block write that arrives while it holds the checkpoint waits no longer than its budget.
+func TestAHundredNewWalletsEnrollInOnePassWithinItsBudget(t *testing.T) {
+	testutil.Budget(t)
+	const createBudget, passBudget = 10 * time.Second, 2 * time.Second
+	fixture := newHistoryActivationFixture(t)
+	if result, err := fixture.enroll(context.Background()); err != nil || result.Processed != 1 {
+		t.Fatalf("enroll the fixture's wallet first: %+v, %v", result, err)
+	}
+	// The fixture's wallet holds index 1.
+	testutil.MustExec(t, fixture.db, `UPDATE wallet_meta SET last_index = 1 WHERE blockchain_id = ?`, fixture.blockchainID)
+	store := newExternalStore(t, fixture.db, fixture.blockchainID)
+	started := time.Now()
+	for customer := 0; customer < 100; customer++ {
+		label := fmt.Sprintf("burst-%d-%s", customer, uuid.NewString())
+		if created, err := store.CreateDepositWallet(context.Background(), externalClaim(label),
+			creationParams(fixture.blockchainID, fixture.assetID, label)); err != nil || created.StatusCode != 201 {
+			t.Fatalf("create wallet %d = %+v, %v", customer, created, err)
+		}
+	}
+	if took := time.Since(started); took > createBudget {
+		t.Fatalf("a hundred POST /wallets took %s, over the budget %s", took, createBudget)
+	}
+
+	enqueuer, err := historybackfill.NewActivationEnqueuer(
+		historybackfill.EVMActivationPlan(fixture.blockchainID, time.Minute, 4),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked, pass := make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	passDB := fixture.db.Session(&gorm.Session{Logger: statementHook{Interface: fixture.db.Logger, seen: func(statement string) {
+		if strings.Contains(statement, "chain_sync_checkpoints") && strings.Contains(statement, "FOR UPDATE") {
+			once.Do(func() { close(locked) })
+		}
+	}}})
+	var result historybackfill.ExistingWalletEnrollmentResult
+	started = time.Now()
+	go func() {
+		var err error
+		result, err = enqueuer.EnqueueExistingWallets(context.Background(), passDB, []uuid.UUID{fixture.blockchainID}, 100)
+		pass <- err
+	}()
+	select {
+	case <-locked:
+	case err := <-pass:
+		t.Fatalf("the pass ended (%v) without locking the live checkpoint", err)
+	case <-time.After(passBudget):
+		t.Fatalf("the pass took no checkpoint lock within %s", passBudget)
+	}
+	// A block write arrives while the pass holds the checkpoint, as the scanner's does, and times its wait.
+	blockWrite := fixture.db.Begin()
+	if blockWrite.Error != nil {
+		t.Fatal(blockWrite.Error)
+	}
+	defer blockWrite.Rollback()
+	waited := time.Now()
+	testutil.MustExec(t, blockWrite, `SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR NO KEY UPDATE`, fixture.checkpointID)
+	wait := time.Since(waited)
+	if err := blockWrite.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-pass; err != nil || result.Processed != 100 || result.Remaining != 0 {
+		t.Fatalf("one pass over a hundred new wallets = %+v, %v; want all hundred enrolled", result, err)
+	}
+	took := time.Since(started)
+	t.Logf("a hundred POST /wallets, then one pass in %s; the block write waited %s", took, wait)
+	if took > passBudget || wait > passBudget {
+		t.Fatalf("the pass took %s and held a block write %s, over the budget %s", took, wait, passBudget)
+	}
+}
+
+func TestTheEnrollmentPassFreezesTheHistoryBoundaryAndEnqueuesTheStreams(t *testing.T) {
+	t.Parallel()
+	fixture := newHistoryActivationFixture(t)
+	if result, err := fixture.enroll(context.Background()); err != nil || result.Processed != 1 {
+		t.Fatalf("enroll the wallet: %+v, %v", result, err)
 	}
 
 	var deposit models.DepositWallet
 	if err := fixture.db.First(&deposit, "id = ?", fixture.walletID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if deposit.Status != models.DepositWalletStatusActive ||
-		deposit.HistorySyncStatus != models.DepositHistorySyncStatusPending {
-		t.Fatalf("activated deposit = %#v", deposit)
+	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusPending || deposit.HistoryFloorPosition == nil ||
+		*deposit.HistoryFloorPosition != 100 {
+		t.Fatalf("enrolled deposit = %#v, want pending with the creation floor 100", deposit)
 	}
 	var jobs []models.HistoryBackfillJob
 	if err := fixture.db.Where("deposit_wallet_id = ?", fixture.walletID).
@@ -166,51 +301,36 @@ func TestWalletActivationAtomicallyFreezesHistoryBoundaryAndEnqueuesStreams(t *t
 	if snapshots != 1 {
 		t.Fatalf("history asset snapshot count = %d, want 1", snapshots)
 	}
-	var queuedEvents int64
-	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type = 'wallet.history_sync.queued'", fixture.walletID.String()).
-		Count(&queuedEvents).Error; err != nil {
-		t.Fatal(err)
-	}
-	if queuedEvents != 1 {
-		t.Fatalf("history queued outbox count = %d, want 1", queuedEvents)
-	}
 }
 
-func TestWalletActivationRollsBackWhenLiveCheckpointIsUnavailable(t *testing.T) {
+// No checkpoint is a scanner not yet running: the network sits out the pass, spending nothing, and enqueues nothing.
+func TestTheEnrollmentPassWaitsOutAMissingLiveCheckpoint(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	if err := fixture.db.Delete(&models.ChainSyncCheckpoint{}, "id = ?", fixture.checkpointID).Error; err != nil {
 		t.Fatal(err)
 	}
-	store := fixture.allocationStore(t)
-	job := fixture.claim(t, store, "activation-no-checkpoint")
-	err := store.Complete(context.Background(), *job, fixture.allocation())
-	if err == nil || !strings.Contains(err.Error(), "history_checkpoint_unavailable") {
-		t.Fatalf("completion error = %v", err)
+	if result, err := fixture.enroll(context.Background()); err != nil || result.Processed != 0 || result.Remaining != 1 {
+		t.Fatalf("enrollment without a checkpoint = %+v, %v; want the wallet still waiting and no error", result, err)
 	}
-
 	var deposit models.DepositWallet
 	if err := fixture.db.First(&deposit, "id = ?", fixture.walletID).Error; err != nil {
 		t.Fatal(err)
-	}
-	if deposit.Status != models.DepositWalletStatusAllocating || deposit.WalletID != nil || deposit.Address != nil {
-		t.Fatalf("wallet activation escaped failed history transaction: %#v", deposit)
 	}
 	var jobs int64
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Count(&jobs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if jobs != 0 {
-		t.Fatalf("history jobs escaped failed activation: %d", jobs)
+	if jobs != 0 || deposit.HistorySyncStatus != models.DepositHistorySyncStatusPending {
+		t.Fatalf("enrollment without a checkpoint left %d job(s) and history %q, want none and pending",
+			jobs, deposit.HistorySyncStatus)
 	}
 }
 
-func TestWalletActivationCheckpointRaceProducesExactHAndHPlusOneHandoff(t *testing.T) {
+// A block write holds the checkpoint: the pass waits for it, then freezes the block it wrote, so H and H+1 hand off.
+func TestTheEnrollmentPassWaitsForABlockWriteAndFreezesItsBlock(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	store := fixture.allocationStore(t)
-	job := fixture.claim(t, store, "activation-race")
 
 	scannerTx := fixture.db.Begin()
 	if scannerTx.Error != nil {
@@ -228,21 +348,13 @@ func TestWalletActivationCheckpointRaceProducesExactHAndHPlusOneHandoff(t *testi
 
 	completion := make(chan error, 1)
 	go func() {
-		completion <- store.Complete(context.Background(), *job, fixture.allocation())
+		_, err := fixture.enroll(context.Background())
+		completion <- err
 	}()
 	select {
 	case err := <-completion:
-		t.Fatalf("activation bypassed checkpoint lock: %v", err)
+		t.Fatalf("enrollment bypassed the checkpoint lock: %v", err)
 	case <-time.After(100 * time.Millisecond):
-	}
-
-	var visible int64
-	if err := scannerTx.Model(&models.DepositWallet{}).
-		Where("id = ? AND status = 'active'", fixture.walletID).Count(&visible).Error; err != nil {
-		t.Fatal(err)
-	}
-	if visible != 0 {
-		t.Fatal("scanner transaction observed wallet before activation/handoff commit")
 	}
 	if err := scannerTx.Exec(`
 		UPDATE chain_sync_checkpoints
@@ -259,7 +371,7 @@ func TestWalletActivationCheckpointRaceProducesExactHAndHPlusOneHandoff(t *testi
 		t.Fatal(err)
 	}
 	if err := <-completion; err != nil {
-		t.Fatalf("complete activation after scanner commit: %v", err)
+		t.Fatalf("enroll after the scanner's commit: %v", err)
 	}
 
 	var jobs []models.HistoryBackfillJob
@@ -284,12 +396,7 @@ func TestWalletActivationCheckpointRaceProducesExactHAndHPlusOneHandoff(t *testi
 	if err := fixture.db.First(&checkpoint, "id = ?", fixture.checkpointID).Error; err != nil {
 		t.Fatal(err)
 	}
-	var active int64
-	if err := fixture.db.Model(&models.DepositWallet{}).
-		Where("id = ? AND status = 'active'", fixture.walletID).Count(&active).Error; err != nil {
-		t.Fatal(err)
-	}
-	if checkpoint.NextPosition != 102 || active != 1 {
-		t.Fatalf("live handoff checkpoint/active = %d/%d, want 102/1", checkpoint.NextPosition, active)
+	if checkpoint.NextPosition != 102 {
+		t.Fatalf("live handoff checkpoint = %d, want 102", checkpoint.NextPosition)
 	}
 }

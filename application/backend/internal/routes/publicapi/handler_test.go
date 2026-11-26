@@ -38,16 +38,18 @@ type fakePublicAPIStore struct {
 	// The network and asset codes the fake resolves, as ResolveNetwork and ResolveAsset take them.
 	codes map[string]uuid.UUID
 
-	networks                []repositories.ExternalNetworkRecord
-	assets                  []repositories.ExternalAssetRecord
-	wallets                 []repositories.DepositWalletRecord
-	balances                []repositories.ExternalProjectBalanceRecord
-	balanceNetworkIDs       []uuid.UUID
-	transactions            []repositories.ExternalTransactionRecord
-	wallet                  *repositories.DepositWalletRecord
-	transaction             *repositories.ExternalTransactionRecord
-	withdrawal              *repositories.WithdrawalRecord
-	stored                  repositories.StoredCommandResponse
+	networks          []repositories.ExternalNetworkRecord
+	assets            []repositories.ExternalAssetRecord
+	wallets           []repositories.DepositWalletRecord
+	balances          []repositories.ExternalProjectBalanceRecord
+	balanceNetworkIDs []uuid.UUID
+	transactions      []repositories.ExternalTransactionRecord
+	wallet            *repositories.DepositWalletRecord
+	transaction       *repositories.ExternalTransactionRecord
+	withdrawal        *repositories.WithdrawalRecord
+	stored            repositories.StoredCommandResponse
+	// What CreateDepositWallet answers when set; stored otherwise.
+	storedWallet            repositories.StoredCommandResponse
 	withdrawalDescriptor    repositories.WithdrawalDestinationDescriptor
 	withdrawalDescriptorErr error
 
@@ -114,10 +116,13 @@ func (s *fakePublicAPIStore) ListAssets(_ context.Context, query repositories.As
 	return s.assets, s.err
 }
 
-func (s *fakePublicAPIStore) CreateQueuedDepositWallet(_ context.Context, claim repositories.IdempotencyClaim, params repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error) {
-	s.record("CreateQueuedDepositWallet")
+func (s *fakePublicAPIStore) CreateDepositWallet(_ context.Context, claim repositories.IdempotencyClaim, params repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error) {
+	s.record("CreateDepositWallet")
 	s.walletClaims = append(s.walletClaims, claim)
 	s.walletParams = append(s.walletParams, params)
+	if s.storedWallet.StatusCode != 0 {
+		return s.storedWallet, s.err
+	}
 	return s.stored, s.err
 }
 
@@ -263,9 +268,9 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 	}{
 		{name: "networks", operationID: "listNetworks", methodName: "ListNetworks", handler: func(h *Handler) apiHandler { return h.ListNetworks }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil) }, wantStatus: http.StatusOK},
 		{name: "assets", operationID: "listAssets", methodName: "ListAssets", handler: func(h *Handler) apiHandler { return h.ListAssets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/assets", nil) }, wantStatus: http.StatusOK},
-		{name: "create wallet", operationID: "createWallet", methodName: "CreateQueuedDepositWallet", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
+		{name: "create wallet", operationID: "createWallet", methodName: "CreateDepositWallet", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order-1","asset_ids":[%q]}`, networkID, assetID), true)
-		}, wantStatus: http.StatusAccepted},
+		}, wantStatus: http.StatusCreated},
 		{name: "list wallets", operationID: "listWallets", methodName: "ListDepositWallets", handler: func(h *Handler) apiHandler { return h.ListWallets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/wallets", nil) }, wantStatus: http.StatusOK},
 		{name: "get wallet", operationID: "getWallet", methodName: "GetDepositWallet", handler: func(h *Handler) apiHandler { return h.GetWallet }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/wallets/"+resourceID.String(), resourceID)
@@ -309,9 +314,12 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			wallet := repositories.DepositWalletRecord{
-				ID: resourceID, NetworkID: networkID, ExternalID: "order-1", RequestedAddressType: "bech32",
-				Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-				AssetIDs: []uuid.UUID{assetID}, CreatedAt: now, UpdatedAt: now,
+				ID: resourceID, NetworkID: networkID, ExternalID: "order-1", Address: testBitcoinSignetP2WPKH,
+				AssetIDs: []uuid.UUID{assetID}, CreatedAt: now,
+			}
+			walletBody, err := json.Marshal(toWalletResponse(wallet))
+			if err != nil {
+				t.Fatal(err)
 			}
 			transaction := repositories.ExternalTransactionRecord{
 				ID: resourceID, NetworkID: networkID, TxHash: "hash",
@@ -330,7 +338,7 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 			store := &fakePublicAPIStore{
 				networks: []repositories.ExternalNetworkRecord{{
 					ID: networkID, Code: "bitcoin", Family: "bitcoin", Name: "Bitcoin Signet", NativeSymbol: "BTC",
-					Testnet: true, RequiredConfirmations: 6, CreatedAt: now,
+					Testnet: true, RequiredConfirmations: 6, AddressType: "bech32", CreatedAt: now,
 				}},
 				assets: []repositories.ExternalAssetRecord{{
 					ID: assetID, Code: "btc", Network: "bitcoin", NetworkID: networkID, AssetKey: "native",
@@ -353,6 +361,12 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 					FeePolicy: "normal", Status: models.WithdrawalStatusQueued, CreatedAt: now, UpdatedAt: now,
 				},
 				stored: queuedStoredResponse(resourceID, false),
+				storedWallet: repositories.StoredCommandResponse{
+					ResourceID: resourceID, StatusCode: http.StatusCreated, Body: walletBody,
+					Headers: map[string]string{
+						"Content-Type": "application/json", "Location": "/api/v1/wallets/" + resourceID.String(),
+					},
+				},
 				withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{
 					ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet), AssetStandard: models.AssetStandardNative,
 				},
@@ -593,30 +607,6 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 	resourceID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	now := time.Date(2026, time.July, 12, 10, 0, 0, 0, time.UTC)
 	rawFailure := "provider response included secret api-key-do-not-leak"
-
-	t.Run("wallet history", func(t *testing.T) {
-		store := &fakePublicAPIStore{wallet: &repositories.DepositWalletRecord{
-			ID: resourceID, NetworkID: networkID, ExternalID: "failed-wallet",
-			RequestedAddressType: "p2tr", Status: models.DepositWalletStatusActive,
-			HistorySyncStatus:         models.DepositHistorySyncStatusFailed,
-			HistorySyncFailureMessage: &rawFailure,
-			HistorySyncFailure: &repositories.ExternalFailure{
-				Code: "wallet_history_sync_failed", Message: "wallet history synchronization failed", Retryable: true,
-			},
-			CreatedAt: now, UpdatedAt: now,
-		}}
-		request := withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/wallets/"+resourceID.String(), resourceID))
-		response := execute(t, newTestHandler(store).GetWallet, request)
-		if strings.Contains(response.Body.String(), rawFailure) || strings.Contains(response.Body.String(), "api-key") {
-			t.Fatalf("raw wallet error leaked: %s", response.Body.String())
-		}
-		document := decodeJSONDocument(t, response)
-		history := document["history_sync"].(map[string]any)
-		failure := history["failure"].(map[string]any)
-		if failure["code"] != "wallet_history_sync_failed" || failure["retryable"] != true {
-			t.Fatalf("wallet failure = %#v", failure)
-		}
-	})
 
 	t.Run("withdrawal", func(t *testing.T) {
 		completedAt := now.Add(time.Minute)
@@ -918,18 +908,12 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 
 	t.Run("wallet", func(t *testing.T) {
 		address := "bc1ptest"
-		addressType := "p2tr"
-		routingTag := "48291"
 		store := &fakePublicAPIStore{wallets: []repositories.DepositWalletRecord{{
-			ID: walletID, NetworkID: networkID, ExternalID: "order-48291",
-			Address: &address, ActualAddressType: &addressType, RequestedAddressType: "bech32", RoutingTag: &routingTag,
-			Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatus("pending"),
-			CreatedAt: now, UpdatedAt: now,
+			ID: walletID, NetworkID: networkID, ExternalID: "order-48291", Address: address, CreatedAt: now,
 		}}}
 		values := url.Values{
 			"network":     {networkID.String()},
 			"external_id": {"order-48291"},
-			"status":      {"active"},
 			"limit":       {"7"},
 		}
 		handler := newTestHandler(store)
@@ -942,15 +926,13 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 		}
 		query := store.walletQuery
 		if query.NetworkID == nil || *query.NetworkID != networkID || query.ExternalID != "order-48291" ||
-			query.Status == nil || *query.Status != models.DepositWalletStatusActive ||
 			query.Limit != 8 {
 			t.Fatalf("wallet query = %+v calls=%+v", query, store.calls)
 		}
 		document := decodeJSONDocument(t, response)
 		wallet := document["data"].([]any)[0].(map[string]any)
-		if wallet["external_id"] != "order-48291" || wallet["address"] != address ||
-			wallet["address_type"] != "p2tr" || wallet["routing_tag"] != routingTag {
-			t.Fatalf("wallet response = %#v", wallet)
+		if wallet["external_id"] != "order-48291" || wallet["address"] != address || len(wallet) != 6 {
+			t.Fatalf("wallet response = %#v, want its six members", wallet)
 		}
 	})
 }

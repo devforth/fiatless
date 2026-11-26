@@ -14,7 +14,7 @@ import (
 // confirmation committed during the wait broke ck_chain_transactions_state_timestamps and the step failed.
 func TestARewindThatWaitedForAPageStampsItsRevertAfterAConfirmationMeanwhile(t *testing.T) {
 	lane := newRaceLane(t, 2)
-	lane.allocateAndActivate(t)
+	lane.createAndEnroll(t)
 	lane.node.switchTo("A", 3)
 	lane.scanTo(t, 4)
 	ctx := context.Background()

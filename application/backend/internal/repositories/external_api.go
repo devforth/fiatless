@@ -45,6 +45,8 @@ var (
 	// A payout already holds this external_id with another asset, amount, destination or fee policy.
 	ErrWithdrawalExternalIDConflict = fmt.Errorf("%w: external_id was already used for another payout",
 		ErrExternalAPIConflict)
+	// The install cannot do the call now: its network does not run here, or a recovery is open; retry later.
+	ErrServiceUnavailable = errors.New("service unavailable")
 )
 
 // A request field naming something the call cannot use: the public API answers Message with the field named.
@@ -87,10 +89,17 @@ const maxExternalAPIPageSize = 1000
 const idempotencyTTL = 24 * time.Hour
 
 type SQLExternalAPIStore struct {
-	db                        *gorm.DB
-	enabledNetworkIDs         []uuid.UUID
-	depositWalletAddressTypes map[uuid.UUID]string
-	runtimeAssetCapabilities  map[runtimeAssetCapabilityKey]RuntimeAssetCapability
+	db                       *gorm.DB
+	enabledNetworkIDs        []uuid.UUID
+	depositAddresses         map[uuid.UUID]DepositAddressSource
+	runtimeAssetCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability
+}
+
+// How a network this process runs issues a customer address: its one address type, and Create, which reserves the
+// next derivation index, derives its address and writes its wallets row, all on tx.
+type DepositAddressSource struct {
+	AddressType string
+	Create      func(ctx context.Context, tx *gorm.DB, walletID uuid.UUID) (string, error)
 }
 
 // Process-local: persisted chain_asset_states cannot advertise a workflow this process did not compose.
@@ -114,14 +123,14 @@ type runtimeAssetCapabilityKey struct {
 	standard  models.AssetStandard
 }
 
-func NewExternalAPIStore(blockchains *SQLBlockchainRepository, enabledNetworkIDs []uuid.UUID, depositWalletAddressTypes map[uuid.UUID]string, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {
+func NewExternalAPIStore(blockchains *SQLBlockchainRepository, enabledNetworkIDs []uuid.UUID, depositAddresses map[uuid.UUID]DepositAddressSource, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {
 	if blockchains == nil || blockchains.db == nil {
 		return nil, errors.New("external API store requires SQL blockchain repository")
 	}
-	return NewSQLExternalAPIStore(blockchains.db, enabledNetworkIDs, depositWalletAddressTypes, runtimeAssetCapabilities)
+	return NewSQLExternalAPIStore(blockchains.db, enabledNetworkIDs, depositAddresses, runtimeAssetCapabilities)
 }
 
-func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositWalletAddressTypes map[uuid.UUID]string, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {
+func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositAddresses map[uuid.UUID]DepositAddressSource, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {
 	if db == nil {
 		return nil, errors.New("external API store requires database")
 	}
@@ -133,16 +142,16 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 	for _, networkID := range enabled {
 		enabledSet[networkID] = struct{}{}
 	}
-	capabilities := make(map[uuid.UUID]string, len(depositWalletAddressTypes))
-	for networkID, addressType := range depositWalletAddressTypes {
-		addressType = strings.TrimSpace(addressType)
-		if networkID == uuid.Nil || addressType == "" {
-			return nil, errors.New("deposit wallet address capability is invalid")
+	sources := make(map[uuid.UUID]DepositAddressSource, len(depositAddresses))
+	for networkID, source := range depositAddresses {
+		source.AddressType = strings.TrimSpace(source.AddressType)
+		if networkID == uuid.Nil || source.AddressType == "" || source.Create == nil {
+			return nil, errors.New("deposit address source is invalid")
 		}
 		if _, ok := enabledSet[networkID]; !ok {
-			return nil, fmt.Errorf("deposit wallet capability references disabled network %s", networkID)
+			return nil, fmt.Errorf("deposit address source references disabled network %s", networkID)
 		}
-		capabilities[networkID] = addressType
+		sources[networkID] = source
 	}
 	assetCapabilities := make(map[runtimeAssetCapabilityKey]RuntimeAssetCapability, len(runtimeAssetCapabilities))
 	for _, capability := range runtimeAssetCapabilities {
@@ -159,7 +168,7 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 		assetCapabilities[key] = capability
 	}
 	return &SQLExternalAPIStore{
-		db: db, enabledNetworkIDs: enabled, depositWalletAddressTypes: capabilities,
+		db: db, enabledNetworkIDs: enabled, depositAddresses: sources,
 		runtimeAssetCapabilities: assetCapabilities,
 	}, nil
 }
@@ -186,7 +195,6 @@ type AssetListQuery struct {
 type DepositWalletListQuery struct {
 	NetworkID  *uuid.UUID
 	ExternalID string
-	Status     *models.DepositWalletStatus
 	Cursor     *PageCursor
 	Limit      int
 }
@@ -210,6 +218,8 @@ type ExternalNetworkRecord struct {
 	Code string
 	// evm, tron, bitcoin, solana or xrpl.
 	Family string `gorm:"-"`
+	// The type of every customer address this install issues on the network.
+	AddressType string `gorm:"-"`
 	// The chain's name, with a test network's own name after it.
 	Name         string
 	NativeSymbol string
@@ -241,28 +251,12 @@ type ExternalAssetRecord struct {
 }
 
 type DepositWalletRecord struct {
-	ID                          uuid.UUID
-	NetworkID                   uuid.UUID
-	WalletID                    *uuid.UUID
-	ExternalID                  string
-	RequestedAddressType        string
-	Address                     *string
-	ActualAddressType           *string
-	RoutingTag                  *string
-	Status                      models.DepositWalletStatus
-	HistorySyncStatus           models.DepositHistorySyncStatus
-	HistorySyncFailureCode      *string `json:"-"`
-	HistorySyncFailureMessage   *string `json:"-"`
-	HistorySyncFailureRetryable *bool   `json:"-"`
-	HistorySyncCompletedAt      *time.Time
-	AssetIDs                    []uuid.UUID      `gorm:"-"`
-	FailureCode                 *string          `json:"-"`
-	FailureMessage              *string          `json:"-"`
-	FailureRetryable            *bool            `json:"-"`
-	Failure                     *ExternalFailure `gorm:"-"`
-	HistorySyncFailure          *ExternalFailure `gorm:"-"`
-	CreatedAt                   time.Time
-	UpdatedAt                   time.Time
+	ID         uuid.UUID
+	NetworkID  uuid.UUID
+	ExternalID string
+	Address    string
+	AssetIDs   []uuid.UUID `gorm:"-"`
+	CreatedAt  time.Time
 }
 
 // Project-scoped on purpose: no hold names a deposit wallet, so a per-wallet split would be wrong.
@@ -386,7 +380,6 @@ type StoredCommandResponse struct {
 type CreateDepositWalletParams struct {
 	NetworkID   uuid.UUID
 	ExternalID  string
-	AddressType string
 	AssetIDs    []uuid.UUID
 	RequestedBy string
 }
@@ -446,6 +439,7 @@ func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, query NetworkLis
 	}
 	for i := range records {
 		records[i].Family = chainFamily(records[i].Code)
+		records[i].AddressType = s.depositAddresses[records[i].ID].AddressType
 	}
 	return records, nil
 }
@@ -603,43 +597,16 @@ func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, query Depo
 	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
 		return nil, err
 	}
-	if query.Status != nil && !query.Status.Valid() {
-		return nil, fmt.Errorf("%w: invalid deposit wallet status", ErrExternalAPIInvalid)
-	}
 	if err := refuseUnknownFilters(ctx, s.db, idFilter{"network", "blockchains", "network", query.NetworkID}); err != nil {
 		return nil, err
 	}
 
-	dbQuery := s.db.WithContext(ctx).Table("deposit_wallets AS wallet").
-		Select(`
-			wallet.id,
-			wallet.blockchain_id AS network_id,
-			wallet.wallet_id,
-			wallet.external_id,
-			wallet.requested_address_type,
-			wallet.address,
-			wallet.actual_address_type,
-			wallet.routing_tag::text AS routing_tag,
-			wallet.status,
-			wallet.history_sync_status,
-			wallet.history_sync_failure_code,
-			wallet.history_sync_failure_message,
-			wallet.history_sync_failure_retryable,
-			wallet.history_sync_completed_at,
-			wallet.failure_code,
-			wallet.failure_message,
-			wallet.failure_retryable,
-			wallet.created_at,
-			wallet.updated_at
-		`)
+	dbQuery := depositWalletQuery(s.db.WithContext(ctx))
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("wallet.blockchain_id = ?", *query.NetworkID)
 	}
 	if query.ExternalID != "" {
 		dbQuery = dbQuery.Where("wallet.external_id = ?", query.ExternalID)
-	}
-	if query.Status != nil {
-		dbQuery = dbQuery.Where("wallet.status = ?", *query.Status)
 	}
 	if query.Cursor != nil {
 		dbQuery = dbQuery.Where(
@@ -652,11 +619,17 @@ func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, query Depo
 	if err := dbQuery.Order("wallet.created_at DESC, wallet.id DESC").Limit(query.Limit).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("list deposit wallets: %w", err)
 	}
-	hydrateDepositFailures(records)
 	if err := s.loadDepositAssetIDs(ctx, records); err != nil {
 		return nil, err
 	}
 	return records, nil
+}
+
+// A wallet is a customer address once it has one: a row from before creation answered with it is none.
+func depositWalletQuery(db *gorm.DB) *gorm.DB {
+	return db.Table("deposit_wallets AS wallet").
+		Select("wallet.id, wallet.blockchain_id AS network_id, wallet.external_id, wallet.address, wallet.created_at").
+		Where("wallet.address IS NOT NULL")
 }
 
 func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, id uuid.UUID) (*DepositWalletRecord, error) {
@@ -1350,18 +1323,17 @@ func withdrawalDestinationDescriptor(db *gorm.DB, assetID uuid.UUID) (Withdrawal
 	return descriptor, nil
 }
 
-func (s *SQLExternalAPIStore) CreateQueuedDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) CreateDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
 	if err := validateIdempotencyClaim(claim); err != nil {
 		return StoredCommandResponse{}, err
 	}
 	params.ExternalID = strings.TrimSpace(params.ExternalID)
-	params.AddressType = strings.TrimSpace(params.AddressType)
 	params.RequestedBy = strings.TrimSpace(params.RequestedBy)
 	if params.NetworkID == uuid.Nil || params.ExternalID == "" || params.RequestedBy == "" {
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet fields are required", ErrExternalAPIInvalid)
 	}
 	// Characters, as varchar(255) and the spec's maxLength count them.
-	if utf8.RuneCountInString(params.ExternalID) > 255 || len(params.AddressType) > 32 || len(params.RequestedBy) > 255 {
+	if utf8.RuneCountInString(params.ExternalID) > 255 || len(params.RequestedBy) > 255 {
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet field exceeds maximum length", ErrExternalAPIInvalid)
 	}
 	assetIDs, err := uniqueUUIDs(params.AssetIDs)
@@ -1370,14 +1342,16 @@ func (s *SQLExternalAPIStore) CreateQueuedDepositWallet(ctx context.Context, cla
 	}
 	params.AssetIDs = assetIDs
 
-	response, err := s.createQueuedDepositWallet(ctx, claim, params)
+	response, err := s.createDepositWallet(ctx, claim, params)
 	if isConstraint(err, "uq_idempotency_keys_key") {
 		return s.replayIdempotency(ctx, claim)
 	}
 	return response, classifyExternalWriteError(err)
 }
 
-func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
+// One transaction: the index, the address, the wallet, its assets and the answer commit together, so an address is
+// answered only once the scanner's tracked set holds it.
+func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
@@ -1386,18 +1360,22 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, cla
 			response = replay
 			return nil
 		}
-		chainCode, err := loadActiveNetworkCode(tx, params.NetworkID, s.enabledNetworkIDs)
+		source, err := s.depositAddressSource(tx, params.NetworkID)
 		if err != nil {
 			return err
 		}
-		params.AddressType, err = s.normalizeDepositWalletAddressType(params.NetworkID, chainCode, params.AddressType)
-		if err != nil {
-			return err
-		}
-
 		assetRevisions, err := loadDepositAssetRevisions(tx, params.NetworkID, params.AssetIDs, s.runtimeAssetCapabilities)
 		if err != nil {
 			return err
+		}
+		// A restored database could hand out again an index it issued after its point.
+		var held bool
+		if err := tx.Raw(`SELECT public.recovery_hold_open()`).Scan(&held).Error; err != nil {
+			return err
+		}
+		if held {
+			return fmt.Errorf("%w: a point-in-time recovery is open, so no address is issued until it is accepted",
+				ErrServiceUnavailable)
 		}
 		if err := createProcessingClaim(tx, claim); err != nil {
 			return err
@@ -1408,17 +1386,32 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, cla
 		if err != nil {
 			return err
 		}
-		resourceID := uuid.New()
+		walletID := uuid.New()
+		address, err := source.Create(ctx, tx, walletID)
+		if err != nil {
+			return fmt.Errorf("%w: the network issued no address: %w", ErrServiceUnavailable, err)
+		}
+		// Unlocked, so no block write waits for an address: a lower floor only widens the history walk.
+		var floor *int64
+		if err := tx.Raw(`SELECT GREATEST(min(next_position) - 1, 0) FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
+			params.NetworkID).Scan(&floor).Error; err != nil {
+			return err
+		}
 		wallet := models.DepositWallet{
-			ID:                   resourceID,
+			ID:                   walletID,
 			BlockchainID:         params.NetworkID,
+			WalletID:             &walletID,
 			ExternalID:           params.ExternalID,
-			RequestedAddressType: params.AddressType,
-			Status:               models.DepositWalletStatusQueued,
+			RequestedAddressType: source.AddressType,
+			ActualAddressType:    &source.AddressType,
+			Address:              &address,
+			Status:               models.DepositWalletStatusActive,
 			HistorySyncStatus:    models.DepositHistorySyncStatusPending,
-			MaxAttempts:          10,
-			NextAttemptAt:        &now,
+			HistoryFloorPosition: floor,
+			AttemptCount:         1,
+			MaxAttempts:          1,
 			RequestedBy:          params.RequestedBy,
+			CompletedAt:          &now,
 			CreatedAt:            now,
 			UpdatedAt:            now,
 		}
@@ -1427,7 +1420,7 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, cla
 		}
 		for _, assetID := range params.AssetIDs {
 			requested := models.DepositWalletRequestedAsset{
-				DepositWalletID:   resourceID,
+				DepositWalletID:   walletID,
 				BlockchainID:      params.NetworkID,
 				ChainAssetID:      assetID,
 				AllowlistRevision: assetRevisions[assetID],
@@ -1439,23 +1432,36 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, cla
 		}
 
 		body, err := marshalDepositWalletRecord(DepositWalletRecord{
-			ID:                   resourceID,
-			NetworkID:            params.NetworkID,
-			ExternalID:           params.ExternalID,
-			RequestedAddressType: params.AddressType,
-			Status:               models.DepositWalletStatusQueued,
-			HistorySyncStatus:    models.DepositHistorySyncStatusPending,
-			AssetIDs:             append([]uuid.UUID(nil), params.AssetIDs...),
-			CreatedAt:            now,
-			UpdatedAt:            now,
+			ID: walletID, NetworkID: params.NetworkID, ExternalID: params.ExternalID, Address: address,
+			AssetIDs: append([]uuid.UUID(nil), params.AssetIDs...), CreatedAt: now,
 		})
 		if err != nil {
 			return err
 		}
-		response = newStoredResponse(resourceID, "/api/v1/wallets/"+resourceID.String(), body)
+		response = newStoredResponse(201, walletID, "/api/v1/wallets/"+walletID.String(), body)
 		return completeClaim(tx, claim, "deposit_wallet", response)
 	})
 	return response, err
+}
+
+// An id naming no network answers 404; a network this process does not run answers 503, as another replica may.
+func (s *SQLExternalAPIStore) depositAddressSource(tx *gorm.DB, networkID uuid.UUID) (DepositAddressSource, error) {
+	var active []bool
+	if err := tx.Table("blockchains AS blockchain").
+		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
+		Where("blockchain.id = ?", networkID).Pluck("chain.is_active", &active).Error; err != nil {
+		return DepositAddressSource{}, err
+	}
+	if len(active) == 0 {
+		return DepositAddressSource{}, &FieldError{Field: "network", Message: "network names no network on this install",
+			Err: ErrExternalAPINotFound}
+	}
+	source, running := s.depositAddresses[networkID]
+	if !running || !active[0] {
+		return DepositAddressSource{}, &FieldError{Field: "network", Message: "network does not run on this install now",
+			Err: ErrServiceUnavailable}
+	}
+	return source, nil
 }
 
 func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
@@ -1614,7 +1620,7 @@ func queuedWithdrawalResponse(withdrawal models.Withdrawal) (StoredCommandRespon
 	if err != nil {
 		return StoredCommandResponse{}, err
 	}
-	return newStoredResponse(withdrawal.ID, "/api/v1/withdrawals/"+withdrawal.ID.String(), body), nil
+	return newStoredResponse(202, withdrawal.ID, "/api/v1/withdrawals/"+withdrawal.ID.String(), body), nil
 }
 
 // The payout an external_id names, at any age: the same request gets its first response, another is refused.
@@ -1701,23 +1707,6 @@ func validateIdempotencyClaim(claim IdempotencyClaim) error {
 	return nil
 }
 
-func loadActiveNetworkCode(tx *gorm.DB, networkID uuid.UUID, enabledNetworkIDs []uuid.UUID) (string, error) {
-	var chainCode string
-	result := tx.Table("blockchains AS blockchain").
-		Select("chain.code").
-		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
-		Where("blockchain.id = ? AND chain.is_active AND blockchain.id IN ?", networkID, enabledNetworkIDs).
-		Limit(1).Scan(&chainCode)
-	if result.Error != nil {
-		return "", result.Error
-	}
-	if result.RowsAffected == 0 {
-		return "", &FieldError{Field: "network", Message: "network is unknown or not enabled on this install",
-			Err: ErrExternalAPINotFound}
-	}
-	return chainCode, nil
-}
-
 const evmFamily = "evm"
 
 // A network's family by its chain code: every EVM network is evm, and every other chain is its own family.
@@ -1726,65 +1715,6 @@ func chainFamily(chainCode string) string {
 		return evmFamily
 	}
 	return chainCode
-}
-
-func normalizeAddressType(chainCode, requested string) (string, error) {
-	requested = strings.ToLower(strings.TrimSpace(requested))
-	switch chainFamily(chainCode) {
-	case "bitcoin":
-		if requested == "" {
-			return "p2tr", nil
-		}
-		if requested == "p2wpkh" {
-			return "bech32", nil
-		}
-		// Never p2pkh: a legacy signature does not commit to its coin's amount.
-		switch requested {
-		case "p2sh", "bech32", "p2tr":
-			return requested, nil
-		default:
-			return "", fmt.Errorf("%w: unsupported Bitcoin address type", ErrExternalAPIInvalid)
-		}
-	case evmFamily:
-		return fixedAddressType(requested, "evm_hex")
-	case "tron":
-		return fixedAddressType(requested, "tron_base58check")
-	case "solana":
-		return fixedAddressType(requested, "solana_base58")
-	case "xrpl":
-		return fixedAddressType(requested, "xrpl_classic")
-	default:
-		return "", fmt.Errorf("%w: unknown network address family", ErrExternalAPIInvalid)
-	}
-}
-
-func (s *SQLExternalAPIStore) normalizeDepositWalletAddressType(networkID uuid.UUID, chainCode, requested string) (string, error) {
-	configured, ok := s.depositWalletAddressTypes[networkID]
-	if !ok {
-		return "", fmt.Errorf("%w: deposit wallet allocation is unavailable for this network", ErrAssetUnavailable)
-	}
-	configured, err := normalizeAddressType(chainCode, configured)
-	if err != nil {
-		return "", fmt.Errorf("invalid runtime deposit wallet capability: %w", err)
-	}
-	if requested == "" {
-		return configured, nil
-	}
-	requested, err = normalizeAddressType(chainCode, requested)
-	if err != nil {
-		return "", err
-	}
-	if requested != configured {
-		return "", fmt.Errorf("%w: address type is not enabled by the runtime wallet manager", ErrExternalAPIInvalid)
-	}
-	return configured, nil
-}
-
-func fixedAddressType(requested, canonical string) (string, error) {
-	if requested == "" || requested == canonical {
-		return canonical, nil
-	}
-	return "", fmt.Errorf("%w: address type does not match network", ErrExternalAPIInvalid)
 }
 
 func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid.UUID, runtimeCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability) (map[uuid.UUID]int64, error) {
@@ -2044,10 +1974,10 @@ func completeClaim(tx *gorm.DB, claim IdempotencyClaim, resourceType string, res
 	return nil
 }
 
-func newStoredResponse(resourceID uuid.UUID, location string, body []byte) StoredCommandResponse {
+func newStoredResponse(status int, resourceID uuid.UUID, location string, body []byte) StoredCommandResponse {
 	return StoredCommandResponse{
 		ResourceID: resourceID,
-		StatusCode: 202,
+		StatusCode: status,
 		Headers: map[string]string{
 			"Content-Type": "application/json",
 			"Location":     location,
@@ -2057,41 +1987,16 @@ func newStoredResponse(resourceID uuid.UUID, location string, body []byte) Store
 }
 
 func marshalDepositWalletRecord(record DepositWalletRecord) ([]byte, error) {
-	addressType := record.RequestedAddressType
-	if record.ActualAddressType != nil {
-		addressType = *record.ActualAddressType
-	}
 	return json.Marshal(struct {
-		ID          uuid.UUID                  `json:"id"`
-		NetworkID   uuid.UUID                  `json:"network_id"`
-		ExternalID  string                     `json:"external_id"`
-		AddressType string                     `json:"address_type"`
-		Address     *string                    `json:"address"`
-		RoutingTag  *string                    `json:"routing_tag"`
-		Status      models.DepositWalletStatus `json:"status"`
-		HistorySync struct {
-			Status      models.DepositHistorySyncStatus `json:"status"`
-			CompletedAt *time.Time                      `json:"completed_at"`
-			Failure     *ExternalFailure                `json:"failure"`
-		} `json:"history_sync"`
-		AssetIDs  []uuid.UUID      `json:"asset_ids"`
-		Failure   *ExternalFailure `json:"failure"`
-		CreatedAt time.Time        `json:"created_at"`
-		UpdatedAt time.Time        `json:"updated_at"`
+		ID         uuid.UUID   `json:"id"`
+		ExternalID string      `json:"external_id"`
+		NetworkID  uuid.UUID   `json:"network_id"`
+		Address    string      `json:"address"`
+		AssetIDs   []uuid.UUID `json:"asset_ids"`
+		CreatedAt  time.Time   `json:"created_at"`
 	}{
-		ID: record.ID, NetworkID: record.NetworkID, ExternalID: record.ExternalID,
-		AddressType: addressType,
-		Address:     record.Address, RoutingTag: record.RoutingTag, Status: record.Status,
-		AssetIDs: record.AssetIDs, Failure: record.Failure,
-		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
-		HistorySync: struct {
-			Status      models.DepositHistorySyncStatus `json:"status"`
-			CompletedAt *time.Time                      `json:"completed_at"`
-			Failure     *ExternalFailure                `json:"failure"`
-		}{
-			Status: record.HistorySyncStatus, CompletedAt: record.HistorySyncCompletedAt,
-			Failure: record.HistorySyncFailure,
-		},
+		ID: record.ID, ExternalID: record.ExternalID, NetworkID: record.NetworkID, Address: record.Address,
+		AssetIDs: record.AssetIDs, CreatedAt: record.CreatedAt,
 	})
 }
 
@@ -2147,19 +2052,6 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 		Failure: record.Failure, Transaction: record.Transaction, CompletedAt: record.CompletedAt,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
 	})
-}
-
-func hydrateDepositFailures(records []DepositWalletRecord) {
-	for i := range records {
-		records[i].Failure = externalFailure(
-			records[i].FailureCode, records[i].FailureMessage, records[i].FailureRetryable,
-		)
-		records[i].HistorySyncFailure = externalFailure(
-			records[i].HistorySyncFailureCode,
-			records[i].HistorySyncFailureMessage,
-			records[i].HistorySyncFailureRetryable,
-		)
-	}
 }
 
 func hydrateWithdrawalFailure(record *WithdrawalRecord) {
@@ -2240,25 +2132,13 @@ func (record *ExternalTransactionRecord) hydrateSources() error {
 
 func (s *SQLExternalAPIStore) listDepositWalletsUnpaginated(ctx context.Context, id uuid.UUID) ([]DepositWalletRecord, error) {
 	var records []DepositWalletRecord
-	if err := s.db.WithContext(ctx).Table("deposit_wallets AS wallet").
-		Select(`
-			wallet.id, wallet.blockchain_id AS network_id,
-			wallet.wallet_id, wallet.external_id, wallet.requested_address_type,
-			wallet.address, wallet.actual_address_type,
-			wallet.routing_tag::text AS routing_tag, wallet.status,
-			wallet.history_sync_status, wallet.history_sync_failure_code,
-			wallet.history_sync_failure_message, wallet.history_sync_failure_retryable,
-			wallet.history_sync_completed_at, wallet.failure_code,
-			wallet.failure_message, wallet.failure_retryable,
-			wallet.created_at, wallet.updated_at
-		`).Where("wallet.id = ?", id).
+	if err := depositWalletQuery(s.db.WithContext(ctx)).Where("wallet.id = ?", id).
 		Limit(1).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("get deposit wallet: %w", err)
 	}
 	if err := s.loadDepositAssetIDs(ctx, records); err != nil {
 		return nil, err
 	}
-	hydrateDepositFailures(records)
 	return records, nil
 }
 
@@ -2302,7 +2182,8 @@ func isConstraint(err error, constraint string) bool {
 func classifyExternalWriteError(err error) error {
 	if err == nil || errors.Is(err, ErrExternalAPINotFound) || errors.Is(err, ErrExternalAPIInvalid) ||
 		errors.Is(err, ErrIdempotencyConflict) || errors.Is(err, ErrIdempotencyInProgress) ||
-		errors.Is(err, ErrAssetUnavailable) || errors.Is(err, ErrAmountPrecision) || errors.Is(err, ErrAmountBelowDust) {
+		errors.Is(err, ErrAssetUnavailable) || errors.Is(err, ErrAmountPrecision) || errors.Is(err, ErrAmountBelowDust) ||
+		errors.Is(err, ErrServiceUnavailable) {
 		return err
 	}
 	var pgErr *pgconn.PgError

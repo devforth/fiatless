@@ -22,7 +22,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The store builds the 202 bodies and computes waiting_reason, so only a real database can show them to the spec.
+// The store builds the 201 and 202 bodies and computes waiting_reason, so only a real database can show them to the spec.
 func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
@@ -54,7 +54,9 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		}
 	})
 	store, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{network},
-		map[uuid.UUID]string{network: "p2tr"},
+		map[uuid.UUID]repositories.DepositAddressSource{network: {
+			AddressType: "p2tr", Create: testutil.DepositAddresses(network, "tb1pstorebody"),
+		}},
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: network, Standard: models.AssetStandardNative,
 			DepositEnabled: true, WithdrawalEnabled: true,
@@ -64,22 +66,29 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	}
 	handler := newTestHandler(store)
 
-	create := func(operationID string, call apiHandler, path, key, body string) map[string]any {
+	create := func(operationID string, call apiHandler, path, key, body string, want int) map[string]any {
 		t.Helper()
 		request := jsonRequest(http.MethodPost, path, body, true)
 		request.Header.Set("Idempotency-Key", key)
 		response := execute(t, call, withPublicAPIPrincipal(t, request))
-		if response.Code != http.StatusAccepted {
-			t.Fatalf("%s: status=%d body=%s", operationID, response.Code, response.Body.String())
+		if response.Code != want {
+			t.Fatalf("%s: status=%d body=%s, want %d", operationID, response.Code, response.Body.String(), want)
 		}
 		assertMatchesSpec(t, operationID, response.Code, response.Body.Bytes())
 		return decodeJSONDocument(t, response)
 	}
-	create("createWallet", handler.CreateWallet, "/api/v1/wallets", "signup-8842",
-		fmt.Sprintf(`{"network":%q,"external_id":"8842","asset_ids":[%q]}`, network, assetID))
+	wallet := create("createWallet", handler.CreateWallet, "/api/v1/wallets", "signup-8842",
+		fmt.Sprintf(`{"network":%q,"external_id":"8842","asset_ids":[%q]}`, network, assetID), http.StatusCreated)
+	walletID := uuid.MustParse(wallet["id"].(string))
+	shown := execute(t, handler.GetWallet, withPublicAPIPrincipal(t,
+		pathRequest(http.MethodGet, "/api/v1/wallets/"+walletID.String(), walletID)))
+	assertMatchesSpec(t, "getWallet", shown.Code, shown.Body.Bytes())
+	if got := decodeJSONDocument(t, shown); fmt.Sprint(got) != fmt.Sprint(wallet) {
+		t.Fatalf("getWallet answers %v, createWallet answered %v: a replay and a read must agree", got, wallet)
+	}
 	payout := create("createWithdrawal", handler.CreateWithdrawal, "/api/v1/withdrawals", "payout-8842",
 		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.1","destination":{"address":%q},"fee_policy":"normal"}`,
-			assetID, testBitcoinSignetP2WPKH))
+			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
 	if payout["waiting_reason"] != nil {
 		t.Fatalf("a new payout waits for %v", payout["waiting_reason"])
 	}
@@ -142,7 +151,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		          'm/86h/1h/0h/0/0', now(), 'test', 'fixture')`, network)
 	other := create("createWithdrawal", handler.CreateWithdrawal, "/api/v1/withdrawals", "payout-8843",
 		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.2","destination":{"address":%q},"fee_policy":"normal"}`,
-			assetID, testBitcoinSignetP2WPKH))
+			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
 	testutil.MustExec(t, owner, `
 		UPDATE withdrawals
 		   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'another-lane',

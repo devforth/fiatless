@@ -34,13 +34,13 @@ import (
 	trontokenmeta "fiatless/internal/tokenmeta/tron"
 	"fiatless/internal/treasuryreaders"
 	"fiatless/internal/tronoutbound"
-	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/tron"
 	tron_grpc "fiatless/pkg/blockchains/tron/client/grpc"
 	tronapi "fiatless/pkg/proto/tron/api"
 	"fiatless/pkg/services/tronscan"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
+	"gorm.io/gorm"
 )
 
 type tronConfig struct {
@@ -296,7 +296,7 @@ func (c *tronChain) buildSweepWorker(
 	}
 	// The bundle parameter, not c.bundle: Provision assigns that only after this returns. On when unset, the lane is
 	// left out and named on /readyz rather than taking the chain's deposits down with it.
-	if err := tronSweepHistoryGate(bundle.ActivationHook(), c.historyGap); err != nil {
+	if err := tronSweepHistoryGate(bundle.HasHistory(), c.historyGap); err != nil {
 		c.sweepSkipped = err.Error()
 		applog.L().Error("Tron sweep lane skipped", "reason", c.sweepSkipped)
 		return nil, nil
@@ -422,23 +422,18 @@ func (c *tronChain) canonicalReference() string {
 	return tronruntime.NileReference
 }
 
-func (c *tronChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+func (c *tronChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
 	networkID := constants.GetTronBlockchainID(c.network())
-	allocator, err := walletallocation.NewManagerAllocator(
-		networkID,
-		"tron_base58check",
-		func(ctx context.Context, id uuid.UUID) (string, error) {
-			wallet, err := c.manager.CreateWalletWithID(ctx, id)
+	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
+		AddressType: "tron_base58check",
+		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
+			wallet, err := c.manager.CreateWallet(ctx, tx, id)
 			if err != nil {
 				return "", err
 			}
 			return wallet.GetAddress().String(), nil
 		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return []*walletallocation.ManagerAllocator{allocator}, nil
+	}}, nil
 }
 
 func (c *tronChain) network() models.TronNetwork {
@@ -596,13 +591,6 @@ func (c *tronChain) tronscanNetworkGap(ctx context.Context, client *tronscan.Cli
 		hash[56:], strings.ToLower(string(c.network())), want)
 }
 
-func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
-	if c.bundle == nil {
-		return nil
-	}
-	return c.bundle.ActivationHook()
-}
-
 func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil
@@ -733,7 +721,6 @@ func (r tronCLIReader) TronTransaction(ctx context.Context, txID string) (string
 }
 
 var (
-	_ ActivationHookProvider        = (*tronChain)(nil)
 	_ PublicAssetCapabilityProvider = (*tronChain)(nil)
 	_ SweepSessionOpenerProvider    = (*tronChain)(nil)
 	_ SweepSkipReporter             = (*tronChain)(nil)
@@ -873,11 +860,11 @@ func publicEndpoint(address string) bool {
 		!parsed.IsLinkLocalUnicast() && !parsed.IsUnspecified()
 }
 
-func tronSweepHistoryGate(hook walletallocation.ActivationHook, historyGap string) error {
-	if hook == nil && historyGap != "" {
+func tronSweepHistoryGate(hasHistory bool, historyGap string) error {
+	if !hasHistory && historyGap != "" {
 		return errors.New("TRON_SWEEP_ENABLED=true but " + historyGap)
 	}
-	if hook == nil {
+	if !hasHistory {
 		return errors.New(
 			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane " +
 				"selects only deposit wallets at history_sync_status='completed', and only the " +

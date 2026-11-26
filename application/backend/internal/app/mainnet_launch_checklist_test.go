@@ -288,7 +288,7 @@ func requirePilotLanes(t *testing.T, application *app.App, networks []uuid.UUID)
 	if len(application.ChainFailures) != 0 {
 		t.Fatalf("mainnet left out %v", application.ChainFailures)
 	}
-	capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains, true)
+	capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func requirePilotLanes(t *testing.T, application *app.App, networks []uuid.UUID)
 // Each network's sweep lane carries every policy section 6 set: its native coin's and its tokens'.
 func requireSweptTokens(t *testing.T, admin *gorm.DB, application *app.App, networks []uuid.UUID) {
 	t.Helper()
-	capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains, true)
+	capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains)
 	if err != nil {
 		t.Fatal(err)
 	}

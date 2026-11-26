@@ -50,12 +50,12 @@ type openAPIBodies struct {
 	nilSlices bool
 }
 
-// The store builds the 202 bodies; TestStoreBuiltBodiesMatchTheSpec validates what it sends.
+// The store builds the 201 and 202 bodies; TestStoreBuiltBodiesMatchTheSpec validates what it sends.
 var openAPIOperationBodies = map[string]openAPIBodies{
 	"listNetworks":     {responses: map[string]any{"200": pageEnvelope[networkResponse]{}}},
 	"listAssets":       {responses: map[string]any{"200": pageEnvelope[assetResponse]{}}},
 	"listRates":        {responses: map[string]any{"200": ratesResponse{}}},
-	"createWallet":     {request: createWalletRequest{}, responses: map[string]any{"202": walletResponse{}}},
+	"createWallet":     {request: createWalletRequest{}, responses: map[string]any{"201": walletResponse{}}},
 	"listWallets":      {responses: map[string]any{"200": pageEnvelope[walletResponse]{}}},
 	"getWallet":        {responses: map[string]any{"200": walletResponse{}}},
 	"listBalances":     {responses: map[string]any{"200": projectBalancesResponse{}}},

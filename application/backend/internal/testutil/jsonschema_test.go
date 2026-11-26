@@ -96,15 +96,14 @@ func TestOpenAPIValidateReadsTheRESTSpec(t *testing.T) {
 	wallet := map[string]any{"$ref": "#/components/schemas/Wallet"}
 	body := schemaTestValue(t, `{
 		"id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f", "external_id": "8842",
-		"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3", "status": "queued",
-		"address": null, "address_type": "p2tr", "routing_tag": null, "asset_ids": [],
-		"history_sync": {"status": "pending", "completed_at": null, "failure": null},
-		"failure": null, "created_at": "2026-09-24T10:00:00Z", "updated_at": "2026-09-24T10:00:00Z"}`)
+		"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+		"address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c", "asset_ids": [],
+		"created_at": "2026-09-24T10:00:00Z"}`)
 	if problems := doc.Validate(body, wallet, "getWallet 200"); len(problems) != 0 {
 		t.Fatalf("a well-formed wallet was refused: %q", problems)
 	}
-	body.(map[string]any)["status"] = "archived"
-	want := []string{`getWallet 200.status: enum: "archived" is not one of ["queued","allocating","active","failed"]`}
+	body.(map[string]any)["address"] = nil
+	want := []string{`getWallet 200.address: type: null is not string`}
 	if problems := doc.Validate(body, wallet, "getWallet 200"); !reflect.DeepEqual(problems, want) {
 		t.Fatalf("problems = %q, want %q", problems, want)
 	}

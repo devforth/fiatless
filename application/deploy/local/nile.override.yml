@@ -81,7 +81,6 @@ services:
       BITCOIN_OUTBOUND_CONFIRMATION_TARGET: "144"
       BITCOIN_SWEEP_ENABLED: "true"
       BITCOIN_SWEEP_MINIMUM_SAT: "20000"
-      DEPOSIT_WALLET_WORKER_ENABLED: "true"
 
   # Bitcoin signet node for the acceptance loop. Signet is the right network
   # here: a few hundred megabytes, a free faucet, and the same consensus rules

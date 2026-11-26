@@ -33,19 +33,10 @@ func (s ChainAssetLifecycleState) Valid() bool {
 	}
 }
 
+// A deposit wallet is created active with its address, in one transaction.
 type DepositWalletStatus string
 
-const (
-	DepositWalletStatusQueued     DepositWalletStatus = "queued"
-	DepositWalletStatusAllocating DepositWalletStatus = "allocating"
-	DepositWalletStatusActive     DepositWalletStatus = "active"
-	DepositWalletStatusFailed     DepositWalletStatus = "failed"
-)
-
-func (s DepositWalletStatus) Valid() bool {
-	return s == DepositWalletStatusQueued || s == DepositWalletStatusAllocating ||
-		s == DepositWalletStatusActive || s == DepositWalletStatusFailed
-}
+const DepositWalletStatusActive DepositWalletStatus = "active"
 
 type DepositHistorySyncStatus string
 
@@ -169,29 +160,30 @@ type DepositWallet struct {
 	RequestedAddressType        string
 	ActualAddressType           *string
 	Address                     *string
-	RoutingTag                  *int64
 	Status                      DepositWalletStatus
 	HistorySyncStatus           DepositHistorySyncStatus
 	HistorySyncFailureCode      *string
 	HistorySyncFailureMessage   *string
 	HistorySyncFailureRetryable *bool
 	HistorySyncCompletedAt      *time.Time
-	AttemptCount                int
-	MaxAttempts                 int
-	NextAttemptAt               *time.Time
-	LastAttemptAt               *time.Time
-	LeaseOwner                  *string
-	LeaseAcquiredAt             *time.Time
-	LeaseExpiresAt              *time.Time
-	LastError                   *string
-	LastErrorAt                 *time.Time
-	FailureCode                 *string
-	FailureMessage              *string
-	FailureRetryable            *bool
-	CompletedAt                 *time.Time
-	RequestedBy                 string
-	CreatedAt                   time.Time
-	UpdatedAt                   time.Time
+	// The position the address's history must cover from: nothing on chain predates an address created here.
+	HistoryFloorPosition *int64
+	AttemptCount         int
+	MaxAttempts          int
+	NextAttemptAt        *time.Time
+	LastAttemptAt        *time.Time
+	LeaseOwner           *string
+	LeaseAcquiredAt      *time.Time
+	LeaseExpiresAt       *time.Time
+	LastError            *string
+	LastErrorAt          *time.Time
+	FailureCode          *string
+	FailureMessage       *string
+	FailureRetryable     *bool
+	CompletedAt          *time.Time
+	RequestedBy          string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
 
 type DepositWalletRequestedAsset struct {

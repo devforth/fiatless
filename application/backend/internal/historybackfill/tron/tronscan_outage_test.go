@@ -23,9 +23,9 @@ const tronscanNamed = `the Tronscan request to TRONSCAN_BASE_URL (host "127.0.0.
 func TestATronscanOutageLongerThanTheBudgetSpendsNoAttempt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedQueuedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID, assetID)
 	seedTronLiveCheckpoint(t, db, networkID)
-	activateTronWallet(t, db, networkID, depositWalletID)
+	enrollTronWallet(t, db, networkID, depositWalletID)
 
 	const naming, refusing, answering = 0, 1, 2
 	var phase atomic.Int32

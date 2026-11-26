@@ -55,36 +55,26 @@ func (m *Manager[W]) Init() error {
 	return nil
 }
 
-// A retry recovers the reserved row instead of allocating a new address; a mismatch fails closed.
-func (m *Manager[W]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W, error) {
+// Reserves the next index, derives it and writes its wallets row, all on tx: a rolled-back caller issued nothing.
+func (m *Manager[W]) CreateWallet(ctx context.Context, tx *gorm.DB, id uuid.UUID) (W, error) {
 	var zero W
-	if ctx == nil {
-		return zero, errors.New("wallet allocation context is required")
+	if ctx == nil || tx == nil {
+		return zero, errors.New("wallet creation needs a context and a transaction")
 	}
 	if id == uuid.Nil {
-		return zero, errors.New("wallet allocation id is required")
+		return zero, errors.New("wallet id is required")
 	}
-
 	metaID, err := m.metaID()
 	if err != nil {
 		return zero, err
 	}
-	if existing, err := m.d.Repos.Wallet.GetWalletByID(ctx, id); err == nil {
-		return m.recoverReservedWallet(existing, metaID)
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return zero, fmt.Errorf("load reserved wallet: %w", err)
-	}
-
 	mainWallet, err := m.d.Derive(0)
 	if err != nil {
 		return zero, err
 	}
-	index, err := walletmgr.IncrementLastAddressIndex(
-		ctx,
-		m.d.Repos,
-		m.d.BlockchainID,
-		m.d.AddressOf(mainWallet),
-	)
+	// The row lock of this increment is what keeps two concurrent creations off one index.
+	index, err := repositories.NewSQLWalletMetaRepository(tx).IncrementLastIndex(
+		ctx, m.d.BlockchainID, m.d.AddressOf(mainWallet))
 	if err != nil {
 		return zero, err
 	}
@@ -99,34 +89,11 @@ func (m *Manager[W]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W, e
 		DerivationPath: m.d.DerivationPath(index),
 		MetaID:         metaID,
 	}
-	if err := m.d.Repos.Wallet.CreateWallet(ctx, record); err != nil {
-		// Another lease holder may have won the reserved ID: a skipped index is harmless, a second wallet is not.
-		existing, recoveryErr := m.d.Repos.Wallet.GetWalletByID(ctx, id)
-		if recoveryErr == nil {
-			return m.recoverReservedWallet(existing, metaID)
-		}
-		return zero, fmt.Errorf("persist reserved wallet: %w", err)
+	if err := repositories.NewSQLWalletRepository(tx).CreateWallet(ctx, record); err != nil {
+		return zero, fmt.Errorf("persist wallet: %w", err)
 	}
 	// Kept outside the database: after a restore, the highest index here is recovery-index-floor's number.
 	applog.L().Info("deposit address issued", "blockchain_id", m.d.BlockchainID, "index", index, "wallet_id", id)
-	return wallet, nil
-}
-
-func (m *Manager[W]) recoverReservedWallet(record *models.Wallet, metaID uuid.UUID) (W, error) {
-	var zero W
-	if record == nil || record.MetaID != metaID {
-		return zero, errors.New("reserved wallet id belongs to a different wallet manager")
-	}
-	wallet, err := m.d.Derive(record.Index)
-	if err != nil {
-		return zero, err
-	}
-	if expected := m.d.AddressOf(wallet); expected != record.Address {
-		return zero, errors.New("reserved wallet address does not match its derivation index")
-	}
-	if expected := m.d.DerivationPath(record.Index); expected != record.DerivationPath {
-		return zero, errors.New("reserved wallet path does not match its derivation index")
-	}
 	return wallet, nil
 }
 

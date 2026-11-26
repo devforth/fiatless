@@ -85,7 +85,6 @@ func TestIdempotencyClaimConstraints(t *testing.T) {
 func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
-	activateExistingWalletWithoutHistory(t, fixture)
 	addExistingWalletERC20Asset(t, fixture)
 
 	if _, err := existingWalletEnqueuer(t, fixture.blockchainID).EnqueueExistingWallets(

@@ -17,7 +17,6 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 )
 
 type tronCanonicalCounts struct {
@@ -31,12 +30,12 @@ type tronCanonicalCounts struct {
 func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedQueuedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID, assetID)
 	seedTronLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
 	// Ownership links first: an effect written before them is dropped.
-	activateTronWallet(t, db, networkID, depositWalletID)
+	enrollTronWallet(t, db, networkID, depositWalletID)
 
 	const blockPosition = 900
 	blockHash := repeat("11", 32)
@@ -205,7 +204,7 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	return networkID, assetID
 }
 
-func seedQueuedTronWallet(
+func seedTronWallet(
 	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
@@ -218,13 +217,15 @@ func seedQueuedTronWallet(
 		ID: walletID, Address: walletAddress, MetaID: metaID, Index: 1,
 		DerivationPath: "m/44'/195'/0'/0/1",
 	})
+	addressType, address := "tron_base58", walletAddress
 	mustSeed(t, db, &models.DepositWallet{
 		ID: walletID, BlockchainID: networkID,
 		ExternalID:           "tron-history-" + walletID.String(),
 		RequestedAddressType: "tron_base58",
-		Status:               models.DepositWalletStatusQueued,
-		HistorySyncStatus:    models.DepositHistorySyncStatusPending,
-		MaxAttempts:          5, NextAttemptAt: &now,
+		WalletID:             &walletID, ActualAddressType: &addressType, Address: &address,
+		Status:            models.DepositWalletStatusActive,
+		HistorySyncStatus: models.DepositHistorySyncStatusPending,
+		MaxAttempts:       1, AttemptCount: 1, CompletedAt: &now,
 		RequestedBy: "tron-convergence-test", CreatedAt: now, UpdatedAt: now,
 	})
 	mustSeed(t, db, &models.DepositWalletRequestedAsset{
@@ -234,7 +235,7 @@ func seedQueuedTronWallet(
 	return walletID
 }
 
-// Activation refuses a stale, halted or unversioned checkpoint; H = 1000 puts block 900 below it.
+// Enrollment refuses a stale, halted or unversioned checkpoint; H = 1000 puts block 900 below it.
 func seedTronLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()
@@ -250,7 +251,7 @@ func seedTronLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	})
 }
 
-func activateTronWallet(
+func enrollTronWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {
 	t.Helper()
@@ -259,19 +260,9 @@ func activateTronWallet(
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}
-	allocations, err := walletallocation.NewSQLStore(db, enqueuer)
-	if err != nil {
-		t.Fatalf("compose the allocation store: %v", err)
-	}
-	job, err := allocations.Claim(
-		context.Background(), "tron-convergence-test", []uuid.UUID{networkID}, time.Minute)
-	if err != nil || job == nil {
-		t.Fatalf("claim the queued deposit wallet: %v (job %v)", err, job)
-	}
-	if err := allocations.Complete(context.Background(), *job, walletallocation.Allocation{
-		WalletID: depositWalletID, Address: walletAddress, ActualAddressType: "tron_base58",
-	}); err != nil {
-		t.Fatalf("activate the deposit wallet: %v", err)
+	testutil.SetCreationFloor(t, db, depositWalletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(context.Background(), db, []uuid.UUID{networkID}, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet's history: %+v, %v", enrolled, err)
 	}
 }
 

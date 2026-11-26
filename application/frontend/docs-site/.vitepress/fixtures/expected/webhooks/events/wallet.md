@@ -6,8 +6,6 @@ title: "Wallet events"
 
 Every `wallet.*` event: the fields its `data` can carry, then each event with an example from the catalog.
 
-<StatusRail family="wallet" />
-
 ## Shared data {#data}
 
 | Field | Type | Note |

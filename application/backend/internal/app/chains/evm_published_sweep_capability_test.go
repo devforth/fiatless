@@ -276,16 +276,11 @@ func listPublishedEVMAssets(
 	t *testing.T, db *gorm.DB, chain *evmChain,
 ) map[uuid.UUID]repositories.ExternalAssetRecord {
 	t.Helper()
-	capabilities, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
+	capabilities, err := CollectPublicAssetCapabilities([]Chain{chain})
 	if err != nil {
 		t.Fatalf("collect the chain's public asset capabilities: %v", err)
 	}
-	networkIDs := EnabledBlockchainIDs([]Chain{chain})
-	addressTypes := make(map[uuid.UUID]string, len(networkIDs))
-	for _, networkID := range networkIDs {
-		addressTypes[networkID] = "evm_hex"
-	}
-	store, err := repositories.NewSQLExternalAPIStore(db, networkIDs, addressTypes, capabilities)
+	store, err := repositories.NewSQLExternalAPIStore(db, EnabledBlockchainIDs([]Chain{chain}), nil, capabilities)
 	if err != nil {
 		t.Fatalf("construct the external API store: %v", err)
 	}

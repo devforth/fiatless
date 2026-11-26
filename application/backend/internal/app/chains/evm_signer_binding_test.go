@@ -19,7 +19,6 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
@@ -306,19 +305,19 @@ func TestAnotherSeedsTreasuryHaltsOnlyItsNetwork(t *testing.T) {
 				}
 			}
 
-			allocators, err := chain.DepositWalletAllocators()
+			sources, err := chain.DepositAddressSources()
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, allocator := range allocators {
-				if allocator.NetworkID() != halted.id {
-					continue
-				}
-				if _, err := allocator.Allocate(context.Background(), walletallocation.Job{
-					ID: uuid.New(), BlockchainID: halted.id, RequestedAddressType: allocator.AddressType(),
-				}); err == nil || !strings.Contains(err.Error(), "wallet manager not initialized") {
-					t.Fatalf("the halted network's allocator = %v, want its uninitialized manager to refuse", err)
-				}
+			source, ok := sources[halted.id]
+			if !ok {
+				t.Fatalf("the halted network has no address source among %v", sources)
+			}
+			if err := db.Transaction(func(tx *gorm.DB) error {
+				_, err := source.Create(context.Background(), tx, uuid.New())
+				return err
+			}); err == nil || !strings.Contains(err.Error(), "wallet manager not initialized") {
+				t.Fatalf("the halted network's address source = %v, want its uninitialized manager to refuse", err)
 			}
 		})
 	}

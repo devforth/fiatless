@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"fiatless/internal/app"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
@@ -32,7 +33,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	bitcoinwallets "fiatless/internal/wallets/bitcoin"
 	btcaddress "fiatless/pkg/blockchains/bitcoin/address"
 	bipwallet "fiatless/pkg/wallet"
@@ -78,10 +78,10 @@ func TestDocsExamples(t *testing.T) {
 	}{
 		{name: "a wrong status", old: "<!-- run: getWallet 200 -->", new: "<!-- run: getWallet 404 -->",
 			want: "getWallet 404: the server answered 200, the marker says 404"},
-		{name: "a wrong field", old: `"status": "active"`, new: `"status": "failed"`,
-			want: `getWallet 200: the page's JSON differs from the response:` + "\n" + `$.status: the page shows "failed", the server sent "active"`},
-		{name: "a renamed field", old: `"updated_at": "2026-09-24T09:00:01Z"`, new: `"updated": "2026-09-24T09:00:01Z"`,
-			want: "$.updated: the page shows a field the server did not send\n$.updated_at: the server sent a field the page does not show"},
+		{name: "a wrong field", old: `"held": "0"`, new: `"held": "1"`,
+			want: `listBalances 200: the page's JSON differs from the response:` + "\n" + `$.balances[0].held: the page shows "1", the server sent "0"`},
+		{name: "a renamed field", old: `"logo_url": "/static/btc.svg"`, new: `"logo": "/static/btc.svg"`,
+			want: "$.data[0].logo: the page shows a field the server did not send\n$.data[0].logo_url: the server sent a field the page does not show"},
 		{name: "an undocumented status", old: "<!-- run: listNetworks 200", new: "<!-- run: listNetworks 201",
 			want: "listNetworks 201: listNetworks documents no 201 response"},
 		{name: "a block calling another operation", old: "<!-- run: listNetworks 200", new: "<!-- run: listWallets 200",
@@ -95,9 +95,9 @@ func TestDocsExamples(t *testing.T) {
 		{name: "a capture the response lacks", old: "NETWORK_ID=data.0.id", new: "NETWORK_ID=data.0.network_id",
 			want: "listNetworks 200: NETWORK_ID=data.0.network_id: the response has no data.0.network_id"},
 		{name: "a response that breaks the spec", breakSpec: func(s docsSpec) {
-			walletStatus := s.doc.Root["components"].(map[string]any)["schemas"].(map[string]any)["WalletStatus"]
-			walletStatus.(map[string]any)["enum"] = []any{"queued"}
-		}, want: `getWallet 200: the response breaks the spec:` + "\n" + `$.status: enum: "active" is not one of ["queued"]`},
+			addressType := s.doc.Root["components"].(map[string]any)["schemas"].(map[string]any)["AddressType"]
+			addressType.(map[string]any)["enum"] = []any{"bech32"}
+		}, want: `listNetworks 200: the response breaks the spec:` + "\n" + `$.data[0].address_type: enum: "p2tr" is not one of ["bech32"]`},
 		{name: "a status documented without a JSON body", breakSpec: func(s docsSpec) {
 			s.operations["listNetworks"].responses["200"] = map[string]any{"description": "no body"}
 		}, want: "listNetworks 200: listNetworks documents no JSON body for 200"},
@@ -108,7 +108,7 @@ func TestDocsExamples(t *testing.T) {
 		{name: "a status that is no number", old: "<!-- run: getWallet 200", new: "<!-- run: getWallet OK",
 			want: `status "OK" is not a number`},
 		{name: "a capture that is not NAME=path", old: "WALLET_ID=id", new: "wallet_id=id",
-			want: `createWallet 202: capture "wallet_id=id" is not NAME=path`},
+			want: `createWallet 201: capture "wallet_id=id" is not NAME=path`},
 		{name: "a marker without its blocks", old: "<!-- run: getWithdrawal 200 -->",
 			new:  "<!-- run: getWithdrawal 200 -->\n<!-- run: getWithdrawal 200 -->",
 			want: "getWithdrawal 200: the marker has no sh block and json response"},
@@ -258,7 +258,7 @@ func (s docsSpec) responseSchema(example docsExample) (docsOperation, map[string
 	return operation, schema, nil
 }
 
-// A marker precedes a sh block and its json response: <!-- run: createWallet 202 WALLET_ID=id -->.
+// A marker precedes a sh block and its json response: <!-- run: createWallet 201 WALLET_ID=id -->.
 type docsExample struct {
 	where     string
 	operation string
@@ -378,10 +378,9 @@ func runDocsPage(t *testing.T, spec docsSpec, page, markdown string) error {
 }
 
 type docsInstall struct {
-	url      string
-	home     string
-	log      *docsExchangeLog
-	allocate func() error
+	url  string
+	home string
+	log  *docsExchangeLog
 }
 
 // A mainnet router over a migrated database used as the runtime role, with one funded signet network.
@@ -408,8 +407,21 @@ func startDocsInstall(t *testing.T) docsInstall {
 	testutil.MustExec(t, ownerDB, string(seed))
 
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
+	// The Bitcoin chain's manager, node-less: it derives the address createWallet answers with.
+	manager := bitcoinwallets.NewWalletManager(bipwallet.NewBIP86KeyGenerator(docsMnemonic, ""),
+		repositories.NewRepositories(runtimeDB), models.BitcoinSignet, btcaddress.P2TR)
+	if err := manager.Init(); err != nil {
+		t.Fatalf("initialize the wallet manager: %v", err)
+	}
 	store, err := repositories.NewSQLExternalAPIStore(runtimeDB, []uuid.UUID{network},
-		map[uuid.UUID]string{network: "p2tr"},
+		map[uuid.UUID]repositories.DepositAddressSource{network: {AddressType: "p2tr",
+			Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
+				created, err := manager.CreateWallet(ctx, tx, id)
+				if err != nil {
+					return "", err
+				}
+				return created.GetAddress().String(), nil
+			}}},
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: network, Standard: models.AssetStandardNative,
 			DepositEnabled: true, WithdrawalEnabled: true,
@@ -428,42 +440,7 @@ func startDocsInstall(t *testing.T) docsInstall {
 	server := httptest.NewServer(log.wrap(router))
 	t.Cleanup(server.Close)
 
-	// The Bitcoin chain's allocator over a node-less manager: the allocation cycle getWallet needs.
-	manager := bitcoinwallets.NewWalletManager(bipwallet.NewBIP86KeyGenerator(docsMnemonic, ""),
-		repositories.NewRepositories(runtimeDB), models.BitcoinSignet, btcaddress.P2TR)
-	if err := manager.Init(); err != nil {
-		t.Fatalf("initialize the wallet manager: %v", err)
-	}
-	allocator, err := walletallocation.NewManagerAllocator(network, "p2tr",
-		func(ctx context.Context, id uuid.UUID) (string, error) {
-			created, err := manager.CreateWalletWithID(ctx, id)
-			if err != nil {
-				return "", err
-			}
-			return created.GetAddress().String(), nil
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry, err := walletallocation.NewRegistry(allocator)
-	if err != nil {
-		t.Fatal(err)
-	}
-	allocations, err := walletallocation.NewSQLStore(runtimeDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker, err := walletallocation.NewWorker(allocations, registry, walletallocation.Config{Enabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return docsInstall{url: server.URL, home: t.TempDir(), log: log, allocate: func() error {
-		for {
-			if worked, err := worker.RunOnce(ctx); err != nil || !worked {
-				return err
-			}
-		}
-	}}
+	return docsInstall{url: server.URL, home: t.TempDir(), log: log}
 }
 
 // Runs the block under sh -e with the real curl; exactly one request, answered as the marker says.
@@ -519,9 +496,6 @@ func (install docsInstall) run(spec docsSpec, example docsExample, vars map[stri
 			return fmt.Errorf("%s: %s=%s: %v", example.where, capture[0], capture[1], err)
 		}
 		vars[capture[0]] = value
-	}
-	if err := install.allocate(); err != nil {
-		return fmt.Errorf("%s: the allocation cycle after the block failed: %v", example.where, err)
 	}
 	return nil
 }

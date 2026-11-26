@@ -1,7 +1,6 @@
 package historybackfill
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"fiatless/internal/models"
-	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -151,19 +149,6 @@ type activationAsset struct {
 	Listed            bool                 `gorm:"column:listed"`
 }
 
-func (e *ActivationEnqueuer) WalletActivated(
-	ctx context.Context,
-	tx *gorm.DB,
-	allocationJob walletallocation.Job,
-	allocation walletallocation.Allocation,
-	_ time.Time,
-) error {
-	return e.enqueueHistory(ctx, tx, historyTarget{
-		BlockchainID: allocationJob.BlockchainID, WalletID: allocation.WalletID,
-		Address: allocation.Address, DepositWalletID: allocationJob.ID,
-	}, true)
-}
-
 // The main wallet (treasury, DepositWalletID uuid.Nil) needs history too: it is mostly outbound,
 // and a ledger missing its sends overstates its balance.
 type historyTarget struct {
@@ -178,35 +163,33 @@ func (t historyTarget) isMainWallet() bool { return t.DepositWalletID == uuid.Ni
 func (t historyTarget) validate() error {
 	if t.BlockchainID == uuid.Nil || t.WalletID == uuid.Nil || strings.TrimSpace(t.Address) == "" ||
 		(!t.isMainWallet() && t.DepositWalletID != t.WalletID) {
-		return errors.New("invalid activated wallet identity for history enqueue")
+		return errors.New("invalid wallet identity for history enqueue")
 	}
 	return nil
 }
 
-// Only allocation passes trustedFloor: nothing on chain can predate a freshly allocated address.
-func (e *ActivationEnqueuer) enqueueHistory(
-	ctx context.Context,
-	tx *gorm.DB,
-	target historyTarget,
-	trustedFloor bool,
-) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+// Frozen under the live checkpoint's lock, which every block write takes: a block committed without a wallet
+// that committed before the freeze lies at or below it.
+type frozenBoundary struct {
+	blockchainID uuid.UUID
+	plan         activationPlan
+	checkpoint   activationCheckpoint
+	capturedAt   time.Time
+	encoded      string
+}
+
+// The lock is held until tx ends, so every wallet tx enrolls shares this one boundary.
+func (e *ActivationEnqueuer) freezeBoundary(tx *gorm.DB, blockchainID uuid.UUID) (frozenBoundary, error) {
 	if e == nil || tx == nil {
-		return errors.New("history activation enqueuer is not initialized")
+		return frozenBoundary{}, errors.New("history activation enqueuer is not initialized")
 	}
-	plan, ok := e.plans[target.BlockchainID]
+	plan, ok := e.plans[blockchainID]
 	if !ok {
-		return &walletallocation.SafeError{
+		return frozenBoundary{}, &SafeError{
 			Code: "history_plan_unavailable", PublicMessage: "Wallet history synchronization is not configured for this network.",
 			Retryable: false,
 		}
 	}
-	if err := target.validate(); err != nil {
-		return err
-	}
-
 	var checkpoint activationCheckpoint
 	if err := tx.Raw(`
 		SELECT id, next_position, last_block_hash, allowlist_revision, version,
@@ -214,22 +197,44 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		FROM chain_sync_checkpoints
 		WHERE blockchain_id = ? AND stream = ?
 		FOR UPDATE
-	`, target.BlockchainID, plan.checkpointStream).Scan(&checkpoint).Error; err != nil {
-		return fmt.Errorf("lock live checkpoint for wallet history: %w", err)
+	`, blockchainID, plan.checkpointStream).Scan(&checkpoint).Error; err != nil {
+		return frozenBoundary{}, fmt.Errorf("lock live checkpoint for wallet history: %w", err)
 	}
 	if checkpoint.ID == uuid.Nil || checkpoint.NextPosition <= 0 || checkpoint.LastBlockHash == nil ||
 		strings.TrimSpace(*checkpoint.LastBlockHash) == "" || checkpoint.AllowlistRevision <= 0 ||
 		checkpoint.ScannerStale || checkpoint.LastSuccessfulScanAt == nil || checkpoint.HaltedAt != nil {
-		return historyCheckpointUnavailable()
+		return frozenBoundary{}, historyCheckpointUnavailable()
 	}
 	capturedAt, err := historyDatabaseTime(tx)
 	if err != nil {
-		return err
+		return frozenBoundary{}, err
 	}
 	age := capturedAt.Sub(checkpoint.LastSuccessfulScanAt.UTC())
 	if age < -time.Second || age > plan.checkpointMaxAge {
-		return historyCheckpointUnavailable()
+		return frozenBoundary{}, historyCheckpointUnavailable()
 	}
+	encoded, err := json.Marshal(map[string]any{
+		"position": checkpoint.NextPosition - 1, "block_hash": *checkpoint.LastBlockHash,
+		"checkpoint_id": checkpoint.ID, "checkpoint_version": checkpoint.Version,
+		"checkpoint_stream": plan.checkpointStream,
+	})
+	if err != nil {
+		return frozenBoundary{}, fmt.Errorf("marshal frozen wallet history boundary: %w", err)
+	}
+	return frozenBoundary{
+		blockchainID: blockchainID, plan: plan, checkpoint: checkpoint, capturedAt: capturedAt, encoded: string(encoded),
+	}, nil
+}
+
+// A deposit wallet's floor is its own, written when it was created; one without a floor fails certification closed.
+func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
+	if err := target.validate(); err != nil {
+		return err
+	}
+	if target.BlockchainID != b.blockchainID {
+		return errors.New("wallet history target is on another network than its boundary")
+	}
+	plan, checkpoint, capturedAt := b.plan, b.checkpoint, b.capturedAt
 
 	// The main wallet takes the whole manifest at the scanner's revision, so history and live agree.
 	var assets []activationAsset
@@ -270,7 +275,7 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		return fmt.Errorf("lock assets for history enqueue: %w", assetsErr)
 	}
 	if len(assets) == 0 {
-		return &walletallocation.SafeError{
+		return &SafeError{
 			Code: "history_assets_unavailable", PublicMessage: "No requested assets are available for wallet history synchronization.",
 			Retryable: false,
 		}
@@ -278,39 +283,18 @@ func (e *ActivationEnqueuer) enqueueHistory(
 	// Requested assets stay pinned at the wallet's creation revision; the job walks at the scanner's.
 	for _, asset := range assets {
 		if asset.AllowlistRevision > checkpoint.AllowlistRevision {
-			return &walletallocation.SafeError{
+			return &SafeError{
 				Code:          "history_allowlist_not_scanner_ready",
 				PublicMessage: "Wallet history is waiting for the live scanner to activate the requested asset revision.",
 				Retryable:     true,
 			}
 		}
 		if asset.AllowlistRevision < checkpoint.AllowlistRevision && !asset.Listed {
-			return &walletallocation.SafeError{
+			return &SafeError{
 				Code:          "history_asset_not_in_manifest",
 				PublicMessage: "A requested asset is missing from the live scanner's asset allowlist.",
 				Retryable:     false,
 			}
-		}
-	}
-
-	boundary, err := json.Marshal(map[string]any{
-		"position": checkpoint.NextPosition - 1, "block_hash": *checkpoint.LastBlockHash,
-		"checkpoint_id": checkpoint.ID, "checkpoint_version": checkpoint.Version,
-		"checkpoint_stream": plan.checkpointStream,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal frozen wallet history boundary: %w", err)
-	}
-
-	// Only a freshly allocated address gets a floor; a pre-existing one stays NULL, and adapters that
-	// cannot certify coverage without a floor refuse it.
-	if trustedFloor && !target.isMainWallet() {
-		if err := tx.Exec(`
-			UPDATE deposit_wallets
-			   SET history_floor_position = ?
-			 WHERE id = ? AND history_floor_position IS NULL
-		`, checkpoint.NextPosition-1, target.DepositWalletID).Error; err != nil {
-			return fmt.Errorf("record wallet history floor: %w", err)
 		}
 	}
 
@@ -348,7 +332,7 @@ func (e *ActivationEnqueuer) enqueueHistory(
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?, ?)
 		`, jobID, target.WalletID, target.BlockchainID,
 			models.HistoryBackfillJobProtocolCanonical, depositWalletID,
-			stream.provider, stream.stream, generation, string(boundary), capturedAt,
+			stream.provider, stream.stream, generation, b.encoded, capturedAt,
 			checkpoint.AllowlistRevision, models.HistoryBackfillJobStatusPending,
 			plan.maxAttempts, capturedAt, capturedAt, capturedAt).Error; err != nil {
 			return fmt.Errorf("enqueue wallet history stream %s: %w", stream.stream, err)
@@ -364,21 +348,11 @@ func (e *ActivationEnqueuer) enqueueHistory(
 				return fmt.Errorf("snapshot wallet history asset for %s: %w", stream.stream, err)
 			}
 		}
-		historyJob := Job{
-			ID: jobID, DepositWalletID: target.DepositWalletID, WalletID: target.WalletID,
-			BlockchainID: target.BlockchainID, Provider: stream.provider,
-			Stream: stream.stream, Generation: generation, DeliveryCount: 0,
-		}
-		if err := appendHistoryEvent(tx, historyJob, "wallet.history_sync.queued",
-			fmt.Sprintf("generation:%d", generation), "pending", capturedAt,
-			map[string]any{"boundary_position": checkpoint.NextPosition - 1}); err != nil {
-			return err
-		}
 		createdJobs++
 	}
 	for _, asset := range assets {
 		if !assigned[asset.ChainAssetID] {
-			return &walletallocation.SafeError{
+			return &SafeError{
 				Code:          "history_asset_standard_unsupported",
 				PublicMessage: "A requested asset is not supported by this network's history provider.",
 				Retryable:     false,
@@ -409,11 +383,11 @@ func nextHistoryGeneration(
 	return generation, nil
 }
 
-// A scanner that is behind is waited out, never charged: allocation and enrollment spend no attempt on it.
+// A scanner that is behind is waited out, never charged: enrollment spends no attempt on it.
 func historyCheckpointUnavailable() error {
-	return &walletallocation.SafeError{
+	return &SafeError{
 		Code:          "history_checkpoint_unavailable",
-		PublicMessage: "Wallet activation is waiting for a healthy live scanner checkpoint.",
+		PublicMessage: "Wallet history is waiting for a healthy live scanner checkpoint.",
 		Retryable:     true,
 		BackPressure:  true,
 	}

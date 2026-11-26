@@ -229,8 +229,8 @@ and the
 Beside the live node lane, every chain runs a bounded history lane
 (`internal/historybackfill`, with per-chain sources under
 `internal/historybackfill/{bitcoin,evm,solana,tron,xrpl}`). It downloads a
-wallet's history the moment that wallet is allocated — the chain-neutral
-`POST /api/v1/wallets` enqueues it — instead of rescanning old blocks. The
+wallet's history soon after the chain-neutral `POST /api/v1/wallets` creates
+it — the lane's enrollment pass queues it — instead of rescanning old blocks. The
 chain-specific `POST /create-wallet` routes that used to schedule this were
 removed: they issued addresses canonical ingestion could never credit.
 

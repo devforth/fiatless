@@ -89,7 +89,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	externalStore, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(fixture.db),
 		[]uuid.UUID{fixture.blockchainID},
-		map[uuid.UUID]string{fixture.blockchainID: "evm_hex"},
+		nil,
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID:         fixture.blockchainID,
 			Standard:          models.AssetStandardNative,
@@ -329,20 +329,8 @@ func seedOutboundLifecycleCheckpoint(t *testing.T, db *gorm.DB, blockchainID uui
 
 func seedOutboundLifecycleBalanceWallet(t *testing.T, fixture preparationFixture) uuid.UUID {
 	t.Helper()
-	now := databaseTime(t, fixture.db)
-	walletID := uuid.New()
-	createModel(t, fixture.db, &models.DepositWallet{
-		ID: walletID, BlockchainID: fixture.blockchainID,
-		ExternalID: "outbound-lifecycle-balance", RequestedAddressType: "evm_hex",
-		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "outbound-lifecycle-test",
-		CreatedAt: now, UpdatedAt: now,
-	})
-	createModel(t, fixture.db, &models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: fixture.nativeAssetID, AllowlistRevision: outboundLifecycleRevision, CreatedAt: now,
-	})
-	return walletID
+	return testutil.SeedDepositWallet(t, fixture.db, fixture.blockchainID, "outbound-lifecycle-balance",
+		fixture.nativeAssetID)
 }
 
 func outboundLifecyclePrincipal(t *testing.T) apiauth.Principal {

@@ -21,7 +21,7 @@ import {
   siteRoot,
 } from './gen.mjs'
 import { factsPlugin, identifierPlugin, knownIdentifiers } from './markdown.mjs'
-import { buildRails, eventBody, railFor } from './rails.mjs'
+import { buildRails, railFor } from './rails.mjs'
 import { copyCode } from './theme/copy.js'
 import { markSvg, palette, shikiThemes, tokensCss } from './tokens.mjs'
 
@@ -262,8 +262,6 @@ test('the rails draw the spec enum, facts.json edges and catalog events', () => 
   assert.deepEqual(rails.withdrawal.back, [{ to: 'queued', from: ['signing', 'broadcast'] }])
   assert.deepEqual(rails.withdrawal.notes, [{ text: 'Retries ran out: sent as', event: 'withdrawal.attempts_exhausted' }])
   assert.equal(rails.withdrawal.states.at(-1).note, 'After a reorg')
-  assert.deepEqual(shape('wallet'), ['step queued', 'step allocating', 'final active settled', 'final failed'])
-  assert.deepEqual(rails.wallet.back, [{ to: 'queued', from: ['allocating'] }])
   assert.deepEqual(shape('transaction'), ['step detected', 'step confirming', 'step confirmed', 'step reverted'])
   assert.deepEqual(rails.transaction.states.map((s) => s.events.length), [0, 0, 1, 1])
   assert.deepEqual(rails.transaction.flips, [{ from: 'confirmed', to: 'reverted' }])
@@ -282,23 +280,16 @@ test('each state lists the events whose catalog example announces it', () => {
     failed: ['withdrawal.failed', 'withdrawal.attempts_exhausted', 'withdrawal.refailed'],
     reconciliation_required: ['withdrawal.reorg_detected'],
   })
-  // No event announces allocating: an attempt starting is internal, and getWallet shows it.
-  assert.deepEqual(events('wallet'), {
-    queued: ['wallet.allocation.retry_scheduled'],
-    allocating: [],
-    active: ['wallet.activated'],
-    failed: ['wallet.allocation.failed'],
-  })
   const moved = inputs()
   moved.catalog.webhooks['withdrawal.signing'].post.requestBody.content['application/json'].example.data.status = 'broadcast'
   assert.deepEqual(events('withdrawal', moved).broadcast, ['withdrawal.signing', 'withdrawal.broadcast', 'withdrawal.reorg_resolved'])
 })
 
-test('the wallet rail leaves out history reads, whose status is not the address status', () => {
-  const { catalog } = inputs()
-  assert.equal(eventBody(catalog, 'wallet.history_sync.failed').example.data.status, 'failed')
-  const drawn = buildRails(inputs()).wallet.states.flatMap((s) => s.events)
-  assert.deepEqual(drawn.filter((type) => type.startsWith('wallet.history_sync.')), [])
+test('a family without states draws no rail, and its event page shows none', () => {
+  assert.deepEqual(Object.keys(buildRails(inputs())), ['transaction', 'withdrawal'])
+  const files = render(inputs())
+  assert.doesNotMatch(files['webhooks/events/wallet.md'], /StatusRail/)
+  assert.match(files['webhooks/events/withdrawal.md'], /<StatusRail family="withdrawal" \/>/)
 })
 
 test('a rail naming a state or event the contracts lack fails', () => {
@@ -311,8 +302,8 @@ test('a rail naming a state or event the contracts lack fails', () => {
   assert.throws(() => buildRails(noState), /withdrawal rail: unknown state reconciliation_required, not in WithdrawalStatus/)
 
   const shapeless = inputs()
-  shapeless.facts.wallet_transitions = [{ from: 'queued', to: 'allocating' }]
-  assert.throws(() => buildRails(shapeless), /facts\.json: wallet_transitions is missing or malformed/)
+  shapeless.facts.withdrawal_transitions = [{ from: 'queued', to: 'signing' }]
+  assert.throws(() => buildRails(shapeless), /facts\.json: withdrawal_transitions is missing or malformed/)
 
   const hidden = inputs()
   hidden.facts.withdrawal_transitions = [['queued', 'cancelled']]
@@ -331,8 +322,8 @@ test('a rail naming a state or event the contracts lack fails', () => {
   assert.throws(() => buildRails(announcing), /^Error: withdrawal rail: unknown state cancelled, not in WithdrawalStatus$/)
 
   const silent = inputs()
-  delete silent.catalog.webhooks['wallet.activated'].post.requestBody.content['application/json'].example
-  assert.throws(() => buildRails(silent), /^Error: wallet rail: event wallet\.activated has no example in the catalog$/)
+  delete silent.catalog.webhooks['withdrawal.queued'].post.requestBody.content['application/json'].example
+  assert.throws(() => buildRails(silent), /^Error: withdrawal rail: event withdrawal\.queued has no example in the catalog$/)
 
   // No event names reverted here, so only the hand-kept line can name it.
   const unflipped = inputs()
@@ -345,8 +336,9 @@ test('StatusRail refuses an unknown family or state, naming the page', () => {
   const rails = buildRails(inputs())
   assert.equal(railFor(rails, 'withdrawal', 'queued', 'payouts.md'), rails.withdrawal)
   assert.equal(railFor(rails, 'withdrawal', 'reconciliation_required'), rails.withdrawal)
-  assert.throws(() => railFor(rails, 'payout', undefined, 'payouts.md'), /payouts\.md: StatusRail has unknown family "payout", expected wallet, transaction, withdrawal/)
-  assert.throws(() => railFor(rails, 'wallet', 'queud', 'quickstart.md'), /quickstart\.md: StatusRail has unknown state "queud" for family "wallet"/)
+  assert.throws(() => railFor(rails, 'payout', undefined, 'payouts.md'), /payouts\.md: StatusRail has unknown family "payout", expected transaction, withdrawal/)
+  assert.throws(() => railFor(rails, 'wallet', undefined, 'quickstart.md'), /quickstart\.md: StatusRail has unknown family "wallet"/)
+  assert.throws(() => railFor(rails, 'withdrawal', 'queud', 'payouts.md'), /payouts\.md: StatusRail has unknown state "queud" for family "withdrawal"/)
 })
 
 test('the tokens are the console values, and one below its contrast floor fails', () => {

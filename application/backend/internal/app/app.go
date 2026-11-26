@@ -37,15 +37,14 @@ type App struct {
 
 	Chains []chains.Chain
 
-	Scheduler  gocron.Scheduler
-	Rates      *rates.Store
-	RatesTasks []tasks.Task
-	// A process-local trigger; the PostgreSQL lease stays authoritative across replicas.
-	DepositWalletAllocationTask *tasks.Task
-	WithdrawalExhaustionTask    *tasks.Task
+	Scheduler                gocron.Scheduler
+	Rates                    *rates.Store
+	RatesTasks               []tasks.Task
+	WithdrawalExhaustionTask *tasks.Task
 
-	WebhookDeliveryTask       *tasks.Task
-	DepositWalletAddressTypes map[uuid.UUID]string
+	WebhookDeliveryTask *tasks.Task
+	// How each network this process runs issues a customer address inside POST /wallets.
+	DepositAddresses map[uuid.UUID]repositories.DepositAddressSource
 
 	// Absent from Chains looks like never configured, so readiness and the console report these.
 	ChainFailures []ChainFailure
@@ -123,7 +122,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
-	a.DepositWalletAllocationTask, a.DepositWalletAddressTypes, err = buildDepositWalletAllocationTask(ctx, database, a.Chains)
+	a.DepositAddresses, err = chains.CollectDepositAddressSources(a.Chains)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +217,7 @@ func composeChains(
 		enabled = append(enabled, chain)
 	}
 
-	// After every chain initializes, before the wallet worker is built; a failing chain is dropped, not fatal.
+	// After every chain initializes, before the address sources are collected; a failing chain is dropped, not fatal.
 	composed := make([]chains.Chain, 0, len(enabled))
 	for _, chain := range enabled {
 		if err := composeChain(ctx, deps.Repos, chain); err != nil {
@@ -281,7 +280,7 @@ func composeChain(ctx context.Context, repos *repositories.Repositories, chain c
 		}
 	}
 	only := []chains.Chain{chain}
-	capabilities, err := chains.CollectPublicAssetCapabilities(only, true)
+	capabilities, err := chains.CollectPublicAssetCapabilities(only)
 	if err != nil {
 		return err
 	}
@@ -294,17 +293,14 @@ func composeChain(ctx context.Context, repos *repositories.Repositories, chain c
 }
 
 func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
-	runtimeAssetCapabilities, err := chains.CollectPublicAssetCapabilities(
-		a.Chains,
-		a.DepositWalletAllocationTask != nil,
-	)
+	runtimeAssetCapabilities, err := chains.CollectPublicAssetCapabilities(a.Chains)
 	if err != nil {
 		return nil, fmt.Errorf("collect chain-neutral API capabilities: %w", err)
 	}
 	store, err := repositories.NewExternalAPIStore(
 		a.Repositories.Blockchain,
 		chains.EnabledBlockchainIDs(a.Chains),
-		a.DepositWalletAddressTypes,
+		a.DepositAddresses,
 		runtimeAssetCapabilities,
 	)
 	if err != nil {

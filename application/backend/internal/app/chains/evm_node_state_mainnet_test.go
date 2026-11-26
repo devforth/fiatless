@@ -17,7 +17,6 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -195,26 +194,14 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 		}
 	}
 
-	// Through the deployment's own allocation path, so the floor is the one activation records.
-	if err := createDepositWallet(publicAPIStore(t, db, true, []Chain{chain}),
+	// Through the deployment's own creation path, so the floor is the one POST /wallets records; then the enrollment
+	// pass freezes the boundary before the scanner moves.
+	if err := createDepositWallet(publicAPIStore(t, db, []Chain{chain}),
 		networkID, nativeAssetID(networkID), "node-state-mainnet"); err != nil {
 		t.Fatalf("mainnet refused a native deposit wallet: %v", err)
 	}
-	registry, err := DepositWalletAllocatorRegistry([]Chain{chain})
-	if err != nil {
-		t.Fatal(err)
-	}
-	allocations, err := walletallocation.NewSQLStore(db, chain.ActivationHook())
-	if err != nil {
-		t.Fatal(err)
-	}
-	allocator, err := walletallocation.NewWorker(allocations, registry,
-		walletallocation.Config{Enabled: true, WorkerID: "node-state-mainnet"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := allocator.ProcessNext(ctx); err != nil {
-		t.Fatalf("allocate the deposit wallet: %v", err)
+	if enrolled, err := chain.bundle.EnqueueExistingWallets(ctx, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet: %+v, %v", enrolled, err)
 	}
 	var wallet struct {
 		Address string `gorm:"column:address"`
@@ -227,7 +214,7 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if wallet.Status != "active" || wallet.Floor == nil {
-		t.Fatalf("allocated wallet = %+v, want active with a recorded floor", wallet)
+		t.Fatalf("created wallet = %+v, want active with a recorded floor", wallet)
 	}
 	var boundary struct {
 		Position  int64  `json:"position"`
@@ -240,7 +227,7 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 		t.Fatalf("read the wallet's frozen boundary %q: %v", raw, err)
 	}
 	if boundary.Position != *wallet.Floor {
-		t.Fatalf("first walk at %d with floor %d; a fresh allocation freezes both at one block",
+		t.Fatalf("first walk at %d with floor %d; a fresh wallet enrolled at once freezes both at one block",
 			boundary.Position, *wallet.Floor)
 	}
 

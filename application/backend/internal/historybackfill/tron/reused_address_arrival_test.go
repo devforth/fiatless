@@ -29,9 +29,9 @@ func TestAReusedAddressAcceptsOnlyTheTRXItStillHolds(t *testing.T) {
 		VALUES (?, 'tron', 'nile', clock_timestamp(), 'reused-address', 'runtime identity',
 		        clock_timestamp() - interval '1 s')`,
 		networkID)
-	walletID := seedQueuedTronWallet(t, db, networkID, tokenID)
+	walletID := seedTronWallet(t, db, networkID, tokenID)
 	seedTronLiveCheckpoint(t, db, networkID)
-	activateTronWallet(t, db, networkID, walletID)
+	enrollTronWallet(t, db, networkID, walletID)
 
 	in := transferObservation(otherAddress, walletAddress, "10000000")
 	in.TxHash, in.BlockHash, in.BlockNumber = repeat("a1", 32), repeat("b1", 32), 800

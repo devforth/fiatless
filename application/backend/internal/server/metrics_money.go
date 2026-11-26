@@ -400,13 +400,6 @@ var stalledLanes = []struct {
 		progressed: `SELECT max(completed_at) FROM history_backfill_jobs WHERE blockchain_id = network.id
 		                AND status = 'completed'`,
 	},
-	{
-		lane: "allocations",
-		waiting: `SELECT min(created_at) FROM deposit_wallets WHERE blockchain_id = network.id
-		             AND status IN ('queued', 'allocating')`,
-		progressed: `SELECT max(completed_at) FROM deposit_wallets WHERE blockchain_id = network.id
-		                AND status = 'active'`,
-	},
 }
 
 var stalledLanesQuery = func() string {

@@ -215,7 +215,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 		prevouts: map[wire.OutPoint]*wire.TxOut{},
 	}
 	for index := 0; index < bitcoinSweepDepositCount; index++ {
-		wallet, err := chain.manager.CreateWalletWithID(t.Context(), uuid.New())
+		wallet, err := createWallet(t.Context(), db, chain.manager.CreateWallet, uuid.New())
 		if err != nil {
 			t.Fatalf("allocate deposit wallet %d: %v", index, err)
 		}
@@ -239,7 +239,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 		t.Fatalf("the restarted %s process adopted custody root %s, the replicas "+
 			"left %s", addressType, restartedRoot, winnerID)
 	}
-	afterRestart, err := restarted.manager.CreateWalletWithID(t.Context(), uuid.New())
+	afterRestart, err := createWallet(t.Context(), db, restarted.manager.CreateWallet, uuid.New())
 	if err != nil {
 		t.Fatalf("allocate a %s deposit wallet after the restart: %v", addressType, err)
 	}

@@ -16,7 +16,6 @@ import (
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 )
 
 type xrplCanonicalCounts struct {
@@ -30,12 +29,12 @@ type xrplCanonicalCounts struct {
 func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
 	// Ownership links first: an effect written before them is dropped.
-	activateXRPLWallet(t, db, networkID, depositWalletID)
+	enrollXRPLWallet(t, db, networkID, depositWalletID)
 
 	const ledgerIndex = 900
 	observation := payment(ledgerIndex, otherAddress, walletAddress, 0x31)
@@ -149,7 +148,7 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 	}
 }
 
-func activateXRPLWallet(
+func enrollXRPLWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {
 	t.Helper()
@@ -158,19 +157,9 @@ func activateXRPLWallet(
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}
-	allocations, err := walletallocation.NewSQLStore(db, enqueuer)
-	if err != nil {
-		t.Fatalf("compose the allocation store: %v", err)
-	}
-	job, err := allocations.Claim(
-		context.Background(), "xrpl-convergence-test", []uuid.UUID{networkID}, time.Minute)
-	if err != nil || job == nil {
-		t.Fatalf("claim the queued deposit wallet: %v (job %v)", err, job)
-	}
-	if err := allocations.Complete(context.Background(), *job, walletallocation.Allocation{
-		WalletID: depositWalletID, Address: walletAddress, ActualAddressType: "xrpl_classic",
-	}); err != nil {
-		t.Fatalf("activate the deposit wallet: %v", err)
+	testutil.SetCreationFloor(t, db, depositWalletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(context.Background(), db, []uuid.UUID{networkID}, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet's history: %+v, %v", enrolled, err)
 	}
 }
 

@@ -25,7 +25,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		[]repositories.RuntimeAssetCapability{
 			{
 				NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
@@ -71,7 +71,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 			continue
 		}
 		before := commandArtifactCounts(t, db)
-		_, err := store.CreateQueuedDepositWallet(
+		_, err := store.CreateDepositWallet(
 			context.Background(),
 			externalClaim("runtime-rejected-wallet-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateDepositWalletParams{
@@ -102,7 +102,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 	}
 
 	before := commandArtifactCounts(t, db)
-	_, err = store.CreateQueuedDepositWallet(
+	_, err = store.CreateDepositWallet(
 		context.Background(),
 		externalClaim("runtime-empty-assets-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
@@ -127,7 +127,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	enabled, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		runtime,
 	)
 	if err != nil {
@@ -139,7 +139,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		NetworkID: fixture.NetworkID, ExternalID: "runtime-disable-replay",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "runtime-capability-test",
 	}
-	wallet, err := enabled.CreateQueuedDepositWallet(
+	wallet, err := enabled.CreateDepositWallet(
 		context.Background(), walletClaim, walletParams,
 	)
 	if err != nil {
@@ -164,13 +164,13 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	disabled, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	walletReplay, err := disabled.CreateQueuedDepositWallet(
+	walletReplay, err := disabled.CreateDepositWallet(
 		context.Background(), walletClaim, walletParams,
 	)
 	if err != nil || !walletReplay.Replayed || walletReplay.ResourceID != wallet.ResourceID {
@@ -208,7 +208,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
 			DepositEnabled: true, WithdrawalEnabled: true,
@@ -218,7 +218,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 		t.Fatalf("construct the external API store: %v", err)
 	}
 
-	wallet, err := store.CreateQueuedDepositWallet(
+	wallet, err := store.CreateDepositWallet(
 		context.Background(),
 		externalClaim("listed-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
@@ -378,7 +378,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
 			DepositEnabled: true, WithdrawalEnabled: true,

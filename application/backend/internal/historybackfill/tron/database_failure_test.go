@@ -33,9 +33,9 @@ func (f *flakyAssets) LoadHistoryAssets(
 func TestATransientDatabaseErrorSchedulesARetryNotAFailure(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedQueuedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID, assetID)
 	seedTronLiveCheckpoint(t, db, networkID)
-	activateTronWallet(t, db, networkID, depositWalletID)
+	enrollTronWallet(t, db, networkID, depositWalletID)
 	ctx := context.Background()
 
 	loader, err := NewSQLAssetLoader(db)

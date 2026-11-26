@@ -1,13 +1,8 @@
 // Kept by hand: each family's page and wording. Its events come from the catalog.
 export const FAMILIES = {
+  // A wallet is created with its address: it has no states to draw.
   wallet: {
     title: 'Wallet events',
-    label: 'Customer address',
-    statuses: 'WalletStatus',
-    facts: 'wallet',
-    settled: 'active',
-    // History-sync events carry the history's status, not the wallet's.
-    skip: 'wallet.history_sync.',
   },
   transaction: {
     title: 'Payment events',
@@ -48,6 +43,7 @@ export function buildRails({ spec, catalog, facts }) {
   const known = new Set(Object.keys(catalog.webhooks ?? {}))
   const rails = {}
   for (const [family, f] of Object.entries(FAMILIES)) {
+    if (!f.statuses) continue
     const enumeration = spec.components?.schemas?.[f.statuses]?.enum
     if (!Array.isArray(enumeration)) throw new Error(`${family} rail: fiatless-v1.yaml has no ${f.statuses} enum`)
     const event = (name) => {
@@ -60,7 +56,7 @@ export function buildRails({ spec, catalog, facts }) {
     }
     const events = {}
     for (const type of known) {
-      if (!type.startsWith(`${family}.`) || (f.skip && type.startsWith(f.skip))) continue
+      if (!type.startsWith(`${family}.`)) continue
       const { examples } = eventBody(catalog, type)
       if (!examples.length || examples.includes(undefined)) throw new Error(`${family} rail: event ${type} has no example in the catalog`)
       // One event can announce several statuses, one per example.

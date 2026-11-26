@@ -25,11 +25,11 @@ import (
 	"fiatless/internal/tokenmeta"
 	solanatokenmeta "fiatless/internal/tokenmeta/solana"
 	"fiatless/internal/treasuryreaders"
-	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/solana"
 	solana_client "fiatless/pkg/blockchains/solana/client"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
+	"gorm.io/gorm"
 )
 
 type solanaConfig struct {
@@ -111,7 +111,7 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose Solana withdrawal worker: %w", err)
 	}
-	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.ActivationHook())
+	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.HasHistory())
 	if err != nil {
 		return fmt.Errorf("compose Solana consolidation worker: %w", err)
 	}
@@ -121,7 +121,7 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 }
 
 func (c *solanaChain) buildSweepWorker(
-	networkID uuid.UUID, history walletallocation.ActivationHook,
+	networkID uuid.UUID, hasHistory bool,
 ) (*evmsweep.SolanaSweepWorker, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
@@ -146,7 +146,7 @@ func (c *solanaChain) buildSweepWorker(
 		return nil, err
 	}
 	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
-	if history == nil {
+	if !hasHistory {
 		return nil, errors.New(
 			"Solana consolidation requires the wallet-history lane: every deposit " +
 				"wallet stays at history_sync_status = 'pending' without it, and the " +
@@ -217,13 +217,6 @@ func (c *solanaChain) historySources() (historysolana.Discovery, historysolana.B
 		return nil, nil, fmt.Errorf("compose Solana history block source: %w", err)
 	}
 	return discovery, blocks, nil
-}
-
-func (c *solanaChain) ActivationHook() walletallocation.ActivationHook {
-	if c.bundle == nil {
-		return nil
-	}
-	return c.bundle.ActivationHook()
 }
 
 func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutbound.Worker, error) {
@@ -312,23 +305,18 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 	return true, nil
 }
 
-func (c *solanaChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+func (c *solanaChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
 	networkID := constants.GetSolanaBlockchainID(c.network())
-	allocator, err := walletallocation.NewManagerAllocator(
-		networkID,
-		"solana_base58",
-		func(ctx context.Context, id uuid.UUID) (string, error) {
-			wallet, err := c.manager.CreateWalletWithID(ctx, id)
+	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
+		AddressType: "solana_base58",
+		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
+			wallet, err := c.manager.CreateWallet(ctx, tx, id)
 			if err != nil {
 				return "", err
 			}
 			return wallet.GetAddress().String(), nil
 		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return []*walletallocation.ManagerAllocator{allocator}, nil
+	}}, nil
 }
 
 func (c *solanaChain) Tasks() []tasks.Task {
@@ -445,7 +433,6 @@ func (c *solanaChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltL
 
 var (
 	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
-	_ ActivationHookProvider        = (*solanaChain)(nil)
 	_ SweepSessionOpenerProvider    = (*solanaChain)(nil)
 	_ TokenDescriberProvider        = (*solanaChain)(nil)
 	_ tokenReaderOpener             = (*solanaChain)(nil)

@@ -9,13 +9,10 @@ import (
 	"time"
 
 	"fiatless/internal/dbclock"
-	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // PageWriter runs inside the cursor-advancing transaction and must be idempotent by event/effect key.
@@ -65,7 +62,6 @@ type claimedJobRow struct {
 	WalletID             uuid.UUID       `gorm:"column:wallet_id"`
 	BlockchainID         uuid.UUID       `gorm:"column:blockchain_id"`
 	Address              string          `gorm:"column:address"`
-	RoutingTag           *int64          `gorm:"column:routing_tag"`
 	HistoryFloorPosition *int64          `gorm:"column:history_floor_position"`
 	Provider             string          `gorm:"column:provider"`
 	Stream               string          `gorm:"column:stream"`
@@ -85,7 +81,7 @@ type claimedJobRow struct {
 func (r claimedJobRow) job() Job {
 	return Job{
 		ID: r.ID, DepositWalletID: r.DepositWalletID, WalletID: r.WalletID,
-		BlockchainID: r.BlockchainID, Address: r.Address, RoutingTag: r.RoutingTag,
+		BlockchainID: r.BlockchainID, Address: r.Address,
 		HistoryFloorPosition: r.HistoryFloorPosition,
 		Provider:             r.Provider, Stream: r.Stream, Generation: r.Generation,
 		FrozenUpperBoundary: Boundary(append([]byte(nil), r.FrozenUpperBoundary...)),
@@ -234,7 +230,7 @@ func (s *SQLStore) Claim(
 			WHERE job.id = candidate.id
 			RETURNING job.id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
 				COALESCE(deposit.address, wallet.address) AS address,
-				deposit.routing_tag, deposit.history_floor_position,
+				deposit.history_floor_position,
 				job.provider, job.stream,
 				job.generation, job.frozen_upper_boundary, job.opaque_cursor,
 				job.allowlist_revision, job.attempt_count, job.delivery_count,
@@ -252,8 +248,7 @@ func (s *SQLStore) Claim(
 			"history_sync_status = 'pending'"); err != nil {
 			return fmt.Errorf("mark wallet history running: %w", err)
 		}
-		return appendHistoryEvent(tx, claimed.job(), "wallet.history_sync.started",
-			fmt.Sprintf("delivery:%d", claimed.DeliveryCount), "running", now, nil)
+		return nil
 	})
 	if head.ID != uuid.Nil {
 		err = s.setAside(ctx, head, "history_claim_refused", err)
@@ -348,9 +343,7 @@ func (s *SQLStore) CommitPage(ctx context.Context, job Job, page Page) error {
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
 		}
-		return appendHistoryEvent(tx, job, "wallet.history_sync.page_committed",
-			fmt.Sprintf("delivery:%d", job.DeliveryCount), "running", now,
-			map[string]any{"done": page.Done})
+		return nil
 	})
 	if commitErr == nil {
 		return nil
@@ -420,10 +413,6 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		if err := quarantine.Clear(tx, quarantine.History, nil, job.ID); err != nil {
 			return err
 		}
-		if err := appendHistoryEvent(tx, job, "wallet.history_sync.stream_completed",
-			"terminal", "completed", now, nil); err != nil {
-			return err
-		}
 
 		// Lock the wallet row (after the job row, like every writer) before counting streams: two streams
 		// completing at once would each see the other running and leave the wallet 'running' forever.
@@ -456,8 +445,7 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		if rows != 1 {
 			return errors.New("wallet history completion state changed concurrently")
 		}
-		return appendHistoryEvent(tx, job, "wallet.history_sync.completed",
-			"terminal", "completed", now, nil)
+		return nil
 	}))
 }
 
@@ -522,10 +510,7 @@ func (s *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay 
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
 		}
-		// One per delivery: a failure count repeats after a committed page resets it, and its key would collide.
-		return appendHistoryEvent(tx, job, "wallet.history_sync.retry_scheduled",
-			fmt.Sprintf("delivery:%d", job.DeliveryCount), "running", now,
-			map[string]any{"code": failure.Code})
+		return nil
 	})
 }
 
@@ -572,11 +557,7 @@ func (s *SQLStore) terminalFailure(
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
 		}
-		if err := markHistoryFailed(tx, job, failure, now); err != nil {
-			return err
-		}
-		return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
-			"failed", now, map[string]any{"code": failure.Code})
+		return markHistoryFailed(tx, job, failure, now)
 	})
 }
 
@@ -631,10 +612,8 @@ func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 		if current != "failed" {
 			return fmt.Errorf("wallet history is %q while a stream is unrepaired", current)
 		}
-		return nil
 	}
-	return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
-		"failed", now, map[string]any{"code": failure.Code})
+	return nil
 }
 
 func markHistoryFailed(tx *gorm.DB, job Job, failure SafeError, now time.Time) error {
@@ -654,42 +633,6 @@ func failHistoryStatus(tx *gorm.DB, subject statusRow, failure SafeError, now ti
 			history_sync_failure_retryable = ?, history_sync_completed_at = NULL`,
 		[]any{failure.Code, failure.PublicMessage, false}, now,
 		"history_sync_status IN ('pending', 'running')")
-}
-
-func appendHistoryEvent(
-	tx *gorm.DB,
-	job Job,
-	eventType, suffix, status string,
-	occurredAt time.Time,
-	extra map[string]any,
-) error {
-	// Main-wallet events carry no project, so the per-project webhook fan-out deliberately skips them.
-	aggregateType, aggregateID := "deposit_wallet", job.DepositWalletID
-	if job.IsMainWallet() {
-		aggregateType, aggregateID = "main_wallet", job.WalletID
-	}
-	payload := map[string]any{
-		"wallet_id": aggregateID, "network_id": job.BlockchainID,
-		"history_job_id": job.ID, "provider": job.Provider,
-		"stream": job.Stream, "generation": job.Generation, "status": status,
-	}
-	for key, value := range extra {
-		payload[key] = value
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("marshal history outbox event: %w", err)
-	}
-	event := models.OutboxEvent{
-		ID: uuid.New(), DeduplicationKey: "history_job:" + job.ID.String() + ":" + eventType + ":" + suffix,
-		EventType: eventType, AggregateType: aggregateType, AggregateID: aggregateID.String(),
-		SchemaVersion: 1, Payload: datatypes.JSON(encoded), OccurredAt: occurredAt,
-		AvailableAt: occurredAt, CreatedAt: occurredAt,
-	}
-	if err := tx.Omit(clause.Associations).Create(&event).Error; err != nil {
-		return fmt.Errorf("append history outbox event: %w", err)
-	}
-	return nil
 }
 
 func historyTime(value time.Time) time.Time { return value.UTC().Truncate(time.Microsecond) }

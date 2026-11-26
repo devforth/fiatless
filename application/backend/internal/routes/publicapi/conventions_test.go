@@ -183,13 +183,11 @@ func TestEveryTimeAnAnswerCarriesIsUTC(t *testing.T) {
 	at := time.Date(2026, 11, 20, 14, 8, 2, 319556000, kyiv)
 	id := uuid.New()
 	store := &fakePublicAPIStore{wallet: &repositories.DepositWalletRecord{
-		ID: id, NetworkID: uuid.New(), ExternalID: "order-1", RequestedAddressType: "p2tr",
-		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusCompleted,
-		HistorySyncCompletedAt: &at, CreatedAt: at, UpdatedAt: at,
+		ID: id, NetworkID: uuid.New(), ExternalID: "order-1", Address: "tb1ptime", CreatedAt: at,
 	}}
 	response := execute(t, newTestHandler(store).GetWallet, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/wallets/"+id.String(), id)))
 	body := response.Body.String()
-	if response.Code != http.StatusOK || strings.Count(body, `"2026-11-20T12:08:02.319556Z"`) != 3 || strings.Contains(body, "+02:00") {
-		t.Fatalf("status=%d body=%s, want the three times in UTC", response.Code, body)
+	if response.Code != http.StatusOK || strings.Count(body, `"2026-11-20T12:08:02.319556Z"`) != 1 || strings.Contains(body, "+02:00") {
+		t.Fatalf("status=%d body=%s, want the time in UTC", response.Code, body)
 	}
 }

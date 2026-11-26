@@ -55,15 +55,17 @@ test("list permission alone cannot read or search balances or last activity", as
   assert.ok(h.queries.every(({ sql }) => !sql.includes('wallet_asset_balances')));
 });
 
-test("customer catalogue filters by status, counts customers and restricts both address and routing tag", async () => {
+test("customer catalogue filters by status, counts customers and restricts the address", async () => {
   const h = harness();
   await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { status: "syncing" } }, h.res);
   assert.equal(h.queries.length, 3);
   assert.equal(h.queries[0].params[3], "syncing");
   assert.match(h.queries[0].sql, /count\(DISTINCT d\.external_id\)::int AS customers/);
-  assert.match(h.queries[0].sql, /WHEN d\.status <> 'active' THEN 'not_ready'[\s\S]*END = \$4/);
-  assert.match(h.queries[2].sql, /CASE WHEN \$3::boolean THEN d.routing_tag::text END/);
+  assert.match(h.queries[0].sql, /CASE WHEN d\.history_sync_status = 'failed' THEN 'failed'[\s\S]*END = \$4/);
+  assert.match(h.queries[2].sql, /CASE WHEN \$3::boolean THEN d.address END/);
   assert.match(h.queries[2].sql, /d.history_sync_failure_message/);
+  // A wallet is created with its address: no allocation state or routing tag is read.
+  assert.ok(h.queries.every(({ sql }) => !/\bd\.status\b|routing_tag|\bd\.failure_message\b/.test(sql)));
 });
 
 test("the customer list pages by ten as the S list asks, and never by a size it does not offer", async () => {

@@ -74,16 +74,15 @@ func loadXRPLChain(
 
 func storeFor(t *testing.T, db *gorm.DB, chain Chain) *repositories.SQLExternalAPIStore {
 	t.Helper()
-	capabilities, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
+	capabilities, err := CollectPublicAssetCapabilities([]Chain{chain})
 	if err != nil {
 		t.Fatalf("collect capabilities: %v", err)
 	}
-	networkIDs := EnabledBlockchainIDs([]Chain{chain})
-	addressTypes := make(map[uuid.UUID]string, len(networkIDs))
-	for _, networkID := range networkIDs {
-		addressTypes[networkID] = "xrpl_classic"
+	sources, err := CollectDepositAddressSources([]Chain{chain})
+	if err != nil {
+		t.Fatalf("collect the deposit address sources: %v", err)
 	}
-	store, err := repositories.NewSQLExternalAPIStore(db, networkIDs, addressTypes, capabilities)
+	store, err := repositories.NewSQLExternalAPIStore(db, EnabledBlockchainIDs([]Chain{chain}), sources, capabilities)
 	if err != nil {
 		t.Fatalf("construct the external API store: %v", err)
 	}
@@ -146,6 +145,19 @@ func admitIssuedCurrencyErr(
 		}, xrplassets.Binding())
 }
 
+// One wallet in its own transaction, as POST /wallets creates one in its own.
+func createWallet[W any](
+	ctx context.Context, db *gorm.DB, create func(context.Context, *gorm.DB, uuid.UUID) (W, error), id uuid.UUID,
+) (W, error) {
+	var created W
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		created, err = create(ctx, tx, id)
+		return err
+	})
+	return created, err
+}
+
 func nativeAssetID(networkID uuid.UUID) uuid.UUID {
 	return provisioning.DeriveCanonicalAssetID(networkID, "native")
 }
@@ -154,7 +166,7 @@ func createDepositWallet(
 	store *repositories.SQLExternalAPIStore,
 	networkID, assetID uuid.UUID, label string,
 ) error {
-	_, err := store.CreateQueuedDepositWallet(
+	_, err := store.CreateDepositWallet(
 		context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,

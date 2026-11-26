@@ -42,7 +42,7 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 			name: "solana sweep",
 			run: func(mode config.Mode, enabled bool) result {
 				c := &solanaChain{cfg: solanaConfig{Mode: mode, Sweep: evmsweep.SolanaSweepTaskConfig{Enabled: enabled}}}
-				worker, err := c.buildSweepWorker(uuid.New(), nil)
+				worker, err := c.buildSweepWorker(uuid.New(), false)
 				if worker != nil {
 					t.Fatal("no fixture path may compose a real worker")
 				}

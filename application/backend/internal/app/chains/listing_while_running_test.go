@@ -62,7 +62,7 @@ func createListedPayout(store *repositories.SQLExternalAPIStore, assetID uuid.UU
 }
 
 func createListedWallet(store *repositories.SQLExternalAPIStore, networkID, assetID uuid.UUID, label string) error {
-	_, err := store.CreateQueuedDepositWallet(context.Background(), admissionClaim(label),
+	_, err := store.CreateDepositWallet(context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label, AssetIDs: []uuid.UUID{assetID},
 			RequestedBy: "listing-while-running",
@@ -93,7 +93,7 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision Tron: %v", err)
 	}
-	store := publicAPIStore(t, db, true, []Chain{evm, tron})
+	store := publicAPIStore(t, db, []Chain{evm, tron})
 
 	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	tokens := []listedToken{

@@ -12,7 +12,6 @@ import (
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"
@@ -24,7 +23,7 @@ import (
 func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	seedLiveCheckpoint(t, db, networkID)
 
 	const overlapPosition = 900
@@ -43,7 +42,7 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 		overlapPosition: blockWith(overlapPosition, deposit(overlapPosition, 1, 700_000)),
 	}}
 
-	activateDepositWallet(t, db, networkID, depositWalletID)
+	enrollDepositWallet(t, db, networkID, depositWalletID)
 	ingester, err := bitcoinutxo.NewIngester(
 		db, networkID, &chaincfg.TestNet3Params, bitcoinutxo.IngestConfig{})
 	if err != nil {
@@ -147,7 +146,7 @@ func seedLiveBlock(
 	return blockID
 }
 
-func activateDepositWallet(
+func enrollDepositWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {
 	t.Helper()
@@ -156,19 +155,10 @@ func activateDepositWallet(
 	if err != nil {
 		t.Fatalf("compose the Bitcoin history activation plan: %v", err)
 	}
-	allocations, err := walletallocation.NewSQLStore(db, enqueuer)
-	if err != nil {
-		t.Fatalf("compose the allocation store: %v", err)
-	}
 	ctx := context.Background()
-	job, err := allocations.Claim(ctx, "overlap-test", []uuid.UUID{networkID}, time.Minute)
-	if err != nil || job == nil {
-		t.Fatalf("claim the queued deposit wallet: %v (job %v)", err, job)
-	}
-	if err := allocations.Complete(ctx, *job, walletallocation.Allocation{
-		WalletID: depositWalletID, Address: walletAddress, ActualAddressType: "bech32",
-	}); err != nil {
-		t.Fatalf("activate the deposit wallet: %v", err)
+	testutil.SetCreationFloor(t, db, depositWalletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(ctx, db, []uuid.UUID{networkID}, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet's history: %+v, %v", enrolled, err)
 	}
 }
 
@@ -176,12 +166,12 @@ func activateDepositWallet(
 func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
 	// Ownership first: an effect written before the link exists is dropped.
-	activateDepositWallet(t, db, networkID, depositWalletID)
+	enrollDepositWallet(t, db, networkID, depositWalletID)
 
 	const overlapPosition = 900
 	observation := deposit(overlapPosition, 1, 700_000)
@@ -330,9 +320,9 @@ func seedLiveBlockAt(
 func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	seedLiveCheckpoint(t, db, networkID)
-	activateDepositWallet(t, db, networkID, depositWalletID)
+	enrollDepositWallet(t, db, networkID, depositWalletID)
 
 	const (
 		depositPosition = 900

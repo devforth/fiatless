@@ -22,6 +22,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"fiatless/internal/app"
 	chainevm "fiatless/internal/chainsync/evm"
@@ -37,7 +38,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	evmwallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
@@ -391,6 +391,15 @@ func requireAccepted(t *testing.T, what string, reply listingReply) uuid.UUID {
 	return uuid.MustParse(reply.body["id"].(string))
 }
 
+// A wallet answers 201 with its address in the same call.
+func requireCreated(t *testing.T, what string, reply listingReply) uuid.UUID {
+	t.Helper()
+	if reply.code != http.StatusCreated || reply.body["address"] == nil {
+		t.Fatalf("%s = %d %s, want 201 with its address", what, reply.code, reply.text)
+	}
+	return uuid.MustParse(reply.body["id"].(string))
+}
+
 func taskByName(t *testing.T, bundle *evmruntime.Bundle, name string) func(context.Context) error {
 	t.Helper()
 	for _, task := range bundle.Tasks() {
@@ -455,7 +464,14 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 		})
 	}
 	store, err := repositories.NewExternalAPIStore(repositories.NewSQLBlockchainRepository(db),
-		[]uuid.UUID{network}, map[uuid.UUID]string{network: "evm_hex"}, capabilities)
+		[]uuid.UUID{network}, map[uuid.UUID]repositories.DepositAddressSource{network: {AddressType: "evm_hex",
+			Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
+				created, err := manager.CreateWallet(ctx, tx, id)
+				if err != nil {
+					return "", err
+				}
+				return created.GetAddress().String(), nil
+			}}}, capabilities)
 	if err != nil {
 		t.Fatalf("compose the public API store: %v", err)
 	}
@@ -485,30 +501,6 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	}})
 	if err != nil {
 		t.Fatalf("compose the payout lane: %v", err)
-	}
-	allocator, err := walletallocation.NewManagerAllocator(network, "evm_hex",
-		func(ctx context.Context, id uuid.UUID) (string, error) {
-			created, err := manager.CreateWalletWithID(ctx, id)
-			if err != nil {
-				return "", err
-			}
-			return created.GetAddress().String(), nil
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry, err := walletallocation.NewRegistry(allocator)
-	if err != nil {
-		t.Fatal(err)
-	}
-	allocations, err := walletallocation.NewSQLStore(db, bundle.ActivationHook())
-	if err != nil {
-		t.Fatal(err)
-	}
-	allocation, err := walletallocation.NewWorker(allocations, registry,
-		walletallocation.Config{Enabled: true, WorkerID: "listing-while-running"})
-	if err != nil {
-		t.Fatal(err)
 	}
 	scan := taskByName(t, bundle, "canonical-evm-live-"+network.String())
 	confirm := taskByName(t, bundle, "canonical-evm-confirmation-"+network.String())
@@ -548,24 +540,19 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	}
 	bnb := requireAccepted(t, "a BNB payout right after the listing", api.payout("bnb-after-listing", native, "0.25"))
 	token := requireAccepted(t, "a USDC payout", api.payout("usdc-after-listing", usdc, "1.5"))
-	bnbWallet := requireAccepted(t, "a BNB deposit wallet", api.wallet("bnb-wallet", network, native))
-	usdcWallet := requireAccepted(t, "a USDC deposit wallet", api.wallet("usdc-wallet", network, usdc))
+	bnbWallet := requireCreated(t, "a BNB deposit wallet", api.wallet("bnb-wallet", network, native))
+	usdcWallet := requireCreated(t, "a USDC deposit wallet", api.wallet("usdc-wallet", network, usdc))
 	tick("adopts the listing")
 
 	// WithdrawalsNotLeavingTheQueue reads this series: the payouts are owed work it watches.
 	scrape := api.call(http.MethodGet, "/api/v1/metrics", "", nil)
-	for _, series := range []string{`fiatless_withdrawals{status="queued"} 3`, `fiatless_deposit_wallets{status="queued"} 2`} {
+	for _, series := range []string{`fiatless_withdrawals{status="queued"} 3`} {
 		if scrape.code != http.StatusOK || !strings.Contains(scrape.text, series) {
 			t.Fatalf("the metrics scrape (%d) lacks %s:\n%s", scrape.code, series, scrape.text)
 		}
 	}
 
-	// The allocation lane hands out both addresses; the customers pay them.
-	for range 2 {
-		if err := allocation.ProcessNext(ctx); err != nil {
-			t.Fatalf("allocate a deposit wallet: %v", err)
-		}
-	}
+	// Both addresses were answered at once; the customers pay them.
 	address := func(id uuid.UUID) common.Address {
 		var row struct{ Address, Status string }
 		if err := owner.Raw(`SELECT address, status FROM deposit_wallets WHERE id = ?`, id).Scan(&row).Error; err != nil {

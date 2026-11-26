@@ -20,7 +20,7 @@ import (
 func TestTheCutoverHeightItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 
 	const cutoverHeight, liveHeight uint64 = 1000, 1001
 	// The imported block IS the boundary, so the checkpoint must carry blockWith's hash for it;
@@ -29,7 +29,7 @@ func TestTheCutoverHeightItselfIsImported(t *testing.T) {
 	seedCutoverCheckpoint(t, db, networkID, int64(cutoverHeight), boundaryHash)
 
 	// Ownership links first: an effect written before them is dropped.
-	activateDepositWallet(t, db, networkID, depositWalletID)
+	enrollDepositWallet(t, db, networkID, depositWalletID)
 
 	atBoundary := deposit(cutoverHeight, 1, 700_000)
 	aboveBoundary := deposit(liveHeight, 2, 300_000)

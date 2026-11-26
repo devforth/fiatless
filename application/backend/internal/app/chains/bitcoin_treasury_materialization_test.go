@@ -65,7 +65,7 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 			restartedMeta, metaID)
 	}
 
-	wallet, err := restarted.manager.CreateWalletWithID(context.Background(), uuid.New())
+	wallet, err := createWallet(context.Background(), db, restarted.manager.CreateWallet, uuid.New())
 	if err != nil {
 		t.Fatalf("allocate a deposit wallet after the restart: %v", err)
 	}

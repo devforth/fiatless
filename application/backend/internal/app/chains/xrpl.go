@@ -21,13 +21,13 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
-	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/xrpl"
 	"fiatless/internal/xrploutbound"
 	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
 	"fiatless/pkg/httpclient"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
+	"gorm.io/gorm"
 )
 
 type xrplConfig struct {
@@ -124,7 +124,7 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		}
 		c.reserveObserver = observer
 	}
-	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.ActivationHook())
+	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.HasHistory())
 	if err != nil {
 		return fmt.Errorf("compose XRPL consolidation worker: %w", err)
 	}
@@ -144,13 +144,6 @@ func (c *xrplChain) historySources() (historyxrpl.Discovery, historyxrpl.LedgerS
 		return nil, nil, fmt.Errorf("compose XRPL history ledger source: %w", err)
 	}
 	return discovery, ledgers, nil
-}
-
-func (c *xrplChain) ActivationHook() walletallocation.ActivationHook {
-	if c.bundle == nil {
-		return nil
-	}
-	return c.bundle.ActivationHook()
 }
 
 func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Worker, error) {
@@ -203,7 +196,7 @@ func (c *xrplChain) buildReserveObserver(
 }
 
 func (c *xrplChain) buildSweepWorker(
-	networkID uuid.UUID, history walletallocation.ActivationHook,
+	networkID uuid.UUID, hasHistory bool,
 ) (*evmsweep.XRPLSweepWorker, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
@@ -232,7 +225,7 @@ func (c *xrplChain) buildSweepWorker(
 		return nil, err
 	}
 	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
-	if history == nil {
+	if !hasHistory {
 		return nil, errors.New(
 			"XRPL consolidation requires the wallet-history lane: every deposit " +
 				"account stays at history_sync_status = 'pending' without it, and the " +
@@ -384,24 +377,19 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 	return true, nil
 }
 
-func (c *xrplChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+func (c *xrplChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
 	networkID := constants.GetXRPLBlockchainID(c.network())
-	allocator, err := walletallocation.NewManagerAllocator(
-		networkID,
-		"xrpl_classic",
-		func(ctx context.Context, id uuid.UUID) (string, error) {
-			wallet, err := c.manager.CreateWalletWithID(ctx, id)
+	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
+		AddressType: "xrpl_classic",
+		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
+			wallet, err := c.manager.CreateWallet(ctx, tx, id)
 			if err != nil {
 				return "", err
 			}
 			// One derived XRPL account per deposit wallet, no destination tag.
 			return wallet.GetAddress().String(), nil
 		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return []*walletallocation.ManagerAllocator{allocator}, nil
+	}}, nil
 }
 
 func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
@@ -470,7 +458,6 @@ func (c *xrplChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltLis
 // No TokenDescriberProvider: an issued currency is an issuer plus a code, admitted at the CLI.
 var (
 	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
-	_ ActivationHookProvider        = (*xrplChain)(nil)
 	_ SweepSessionOpenerProvider    = (*xrplChain)(nil)
 	_ TreasuryHaltReporter          = (*xrplChain)(nil)
 )

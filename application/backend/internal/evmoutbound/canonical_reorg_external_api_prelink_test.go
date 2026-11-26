@@ -33,7 +33,7 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 	store, err := repositories.NewSQLExternalAPIStore(
 		fixture.broadcast.db,
 		[]uuid.UUID{networkID},
-		map[uuid.UUID]string{networkID: "evm_hex"},
+		nil,
 		nil,
 	)
 	if err != nil {

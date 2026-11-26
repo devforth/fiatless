@@ -20,11 +20,11 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	"fiatless/internal/xrploutbound"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 	"fiatless/pkg/proto/tron/api"
 	"fiatless/pkg/proto/tron/core"
+	"gorm.io/gorm"
 )
 
 // A restart whose seed derives another treasury than the bound one halts the network, and the network keeps
@@ -144,13 +144,15 @@ func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
 			confirmed, paid, balance)
 	}
 
-	allocators, err := halted.DepositWalletAllocators()
-	if err != nil || len(allocators) != 1 {
-		t.Fatalf("allocators %v, %v", allocators, err)
+	sources, err := halted.DepositAddressSources()
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("address sources %v, %v", sources, err)
 	}
-	if _, err := allocators[0].Allocate(ctx, walletallocation.Job{ID: uuid.New(), BlockchainID: network,
-		RequestedAddressType: allocators[0].AddressType()}); err == nil || !strings.Contains(err.Error(), "not initialized") {
-		t.Fatalf("the halted network allocated an address: %v", err)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := sources[network].Create(ctx, tx, uuid.New())
+		return err
+	}); err == nil || !strings.Contains(err.Error(), "not initialized") {
+		t.Fatalf("the halted network issued an address: %v", err)
 	}
 }
 

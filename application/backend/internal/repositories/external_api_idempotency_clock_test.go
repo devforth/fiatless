@@ -29,7 +29,7 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 
 	store := newExternalStore(t, outer, fixture.NetworkID)
 	key := uuid.NewString()
-	wallet, err := store.CreateQueuedDepositWallet(context.Background(), externalClaim("clock-wallet-"+key),
+	wallet, err := store.CreateDepositWallet(context.Background(), externalClaim("clock-wallet-"+key),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "clock-" + key,
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
@@ -58,7 +58,7 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	if err := db.Raw(`
 		SELECT 'wallet created_at' AS name, created_at AS at FROM deposit_wallets WHERE id = @wallet
 		UNION ALL SELECT 'wallet updated_at', updated_at FROM deposit_wallets WHERE id = @wallet
-		UNION ALL SELECT 'wallet next_attempt_at', next_attempt_at FROM deposit_wallets WHERE id = @wallet
+		UNION ALL SELECT 'wallet completed_at', completed_at FROM deposit_wallets WHERE id = @wallet
 		UNION ALL SELECT 'requested asset created_at', created_at
 		            FROM deposit_wallet_requested_assets WHERE deposit_wallet_id = @wallet
 		UNION ALL SELECT 'payout created_at', created_at FROM withdrawals WHERE id = @payout
@@ -90,7 +90,8 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 		if err := json.Unmarshal(body, &record); err != nil {
 			t.Fatalf("decode the %s response: %v", name, err)
 		}
-		if !record.CreatedAt.Equal(started) || !record.UpdatedAt.Equal(started) {
+		// A wallet answers no updated_at: nothing in it changes.
+		if !record.CreatedAt.Equal(started) || (name == "payout" && !record.UpdatedAt.Equal(started)) {
 			t.Errorf("%s response stamps %s/%s, want %s", name, record.CreatedAt.UTC(), record.UpdatedAt.UTC(), started.UTC())
 		}
 	}
@@ -114,13 +115,13 @@ func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 				NetworkID: fixture.NetworkID, ExternalID: "skew-" + key,
 				AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
 			}
-			first, err := store.CreateQueuedDepositWallet(
+			first, err := store.CreateDepositWallet(
 				context.Background(), claim, params,
 			)
 			if err != nil {
 				t.Fatalf("create wallet under a skewed caller clock: %v", err)
 			}
-			replay, err := store.CreateQueuedDepositWallet(
+			replay, err := store.CreateDepositWallet(
 				context.Background(), claim, params,
 			)
 			if err != nil || !replay.Replayed || replay.ResourceID != first.ResourceID {

@@ -39,7 +39,7 @@ type Store interface {
 	ResolveAsset(ctx context.Context, field, reference string, networkID *uuid.UUID) (uuid.UUID, error)
 	ListNetworks(context.Context, repositories.NetworkListQuery) ([]repositories.ExternalNetworkRecord, error)
 	ListAssets(context.Context, repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error)
-	CreateQueuedDepositWallet(context.Context, repositories.IdempotencyClaim, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
+	CreateDepositWallet(context.Context, repositories.IdempotencyClaim, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
 	GetDepositWallet(context.Context, uuid.UUID) (*repositories.DepositWalletRecord, error)
 	GetProjectBalances(context.Context, uuid.UUID) ([]repositories.ExternalProjectBalanceRecord, error)
 	ListDepositWallets(context.Context, repositories.DepositWalletListQuery) ([]repositories.DepositWalletRecord, error)
@@ -182,10 +182,9 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	stored, err := h.store.CreateQueuedDepositWallet(r.Context(), claim, repositories.CreateDepositWalletParams{
+	stored, err := h.store.CreateDepositWallet(r.Context(), claim, repositories.CreateDepositWalletParams{
 		NetworkID:   networkID,
 		ExternalID:  request.ExternalID,
-		AddressType: request.AddressType,
 		AssetIDs:    append([]uuid.UUID(nil), request.AssetIDs...),
 		RequestedBy: principal.KeyID(),
 	})
@@ -203,7 +202,7 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := validateQuery(values, "network", "external_id", "status"); err != nil {
+	if err := validateQuery(values, "network", "external_id"); err != nil {
 		return err
 	}
 	page, err := parsePage(values)
@@ -219,13 +218,6 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 			return invalidField("external_id", err)
 		}
 		query.ExternalID = raw
-	}
-	if raw, ok := singleQueryValue(values, "status"); ok {
-		if !validWalletStatus(raw) {
-			return invalidField("status", nil)
-		}
-		status := models.DepositWalletStatus(raw)
-		query.Status = &status
 	}
 	records, err := h.store.ListDepositWallets(r.Context(), query)
 	if err != nil {
@@ -459,9 +451,6 @@ func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
 	if err := validatePlainValue(request.ExternalID, 255); err != nil {
 		return invalidField("external_id", err)
 	}
-	if request.AddressType != "" && !validAddressType(request.AddressType) {
-		return invalidField("address_type", nil)
-	}
 	if len(request.AssetIDs) == 0 {
 		return invalidField("asset_ids", errors.New("at least one asset is required"))
 	}
@@ -689,30 +678,12 @@ func validatePlainValue(value string, maxLength int) error {
 	return nil
 }
 
-func validWalletStatus(value string) bool {
-	switch value {
-	case "queued", "allocating", "active", "failed":
-		return true
-	default:
-		return false
-	}
-}
-
 func validTransactionState(value string) bool {
 	switch models.ChainTransactionState(value) {
 	case models.ChainTransactionStateDetected,
 		models.ChainTransactionStateConfirming,
 		models.ChainTransactionStateConfirmed,
 		models.ChainTransactionStateReverted:
-		return true
-	default:
-		return false
-	}
-}
-
-func validAddressType(value string) bool {
-	switch value {
-	case "p2sh", "bech32", "p2tr", "evm_hex", "tron_base58check", "solana_base58", "xrpl_classic":
 		return true
 	default:
 		return false

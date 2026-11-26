@@ -18,7 +18,6 @@ import (
 	"fiatless/internal/ops"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 	"fiatless/internal/xrploutbound"
 
 	chainxrpl "fiatless/internal/chainsync/xrpl"
@@ -40,7 +39,7 @@ func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
 	chain := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", Sweep: xrplSweepTestConfig(),
 	}, deps: Deps{DB: testutil.NewPostgresDB(t)}}
-	if _, err := chain.buildSweepWorker(uuid.New(), nil); err == nil ||
+	if _, err := chain.buildSweepWorker(uuid.New(), false); err == nil ||
 		!strings.Contains(err.Error(), "XRPL_OUTBOUND_FEE_DROPS must be positive") {
 		t.Fatalf("a sweep lane with no payout fee: %v, want the refusal naming XRPL_OUTBOUND_FEE_DROPS", err)
 	}
@@ -50,7 +49,7 @@ func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
 func TestXRPLConsolidationSwitchedOffComposesNothing(t *testing.T) {
 	t.Parallel()
 	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
-	worker, err := bare.buildSweepWorker(uuid.New(), nil)
+	worker, err := bare.buildSweepWorker(uuid.New(), false)
 	if err != nil {
 		t.Fatalf("an unconfigured XRPL chain refused to compose: %v", err)
 	}
@@ -66,7 +65,7 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 		Sweep:    xrplSweepTestConfig(),
 		Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 	}}
-	worker, err := mainnet.buildSweepWorker(uuid.New(), nil)
+	worker, err := mainnet.buildSweepWorker(uuid.New(), false)
 	if worker != nil {
 		t.Fatal("XRPL composed a consolidation worker on mainnet")
 	}
@@ -88,7 +87,7 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 		Sweep:    xrplSweepTestConfig(),
 		Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 	}}
-	_, err = testnet.buildSweepWorker(uuid.New(), nil)
+	_, err = testnet.buildSweepWorker(uuid.New(), false)
 	if err == nil {
 		t.Fatal("the testnet path composed a worker with no database at all")
 	}
@@ -119,7 +118,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		deps: Deps{DB: db},
 	}
 
-	if _, err := chain.buildSweepWorker(networkID, nil); err == nil ||
+	if _, err := chain.buildSweepWorker(networkID, false); err == nil ||
 		!strings.Contains(err.Error(), "history_sync_status") {
 		t.Fatalf("a consolidation lane composed without the history lane: %v", err)
 	}
@@ -313,7 +312,7 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	if chain.sweepWorker == nil {
 		t.Fatal("XRPL_SWEEP_ENABLED=true provisioned no consolidation worker")
 	}
-	if chain.bundle.HistoryTask() == nil || chain.ActivationHook() == nil {
+	if chain.bundle.HistoryTask() == nil || !chain.bundle.HasHistory() {
 		t.Fatal("Provision composed a consolidation lane with no wallet-history lane")
 	}
 	// The switch alone opens nothing: a policy does, here the network's default for XRP, written as the system.
@@ -469,7 +468,7 @@ func operatorEnableUnpolicedXRPLIOU(
 
 func composedXRPLHistoryLane(
 	t *testing.T, db *gorm.DB, chain *xrplChain, networkID uuid.UUID,
-) walletallocation.ActivationHook {
+) bool {
 	t.Helper()
 	discovery, ledgers, err := chain.historySources()
 	if err != nil {
@@ -482,10 +481,10 @@ func composedXRPLHistoryLane(
 	if err != nil {
 		t.Fatalf("compose the XRPL history lane: %v", err)
 	}
-	if assets.History == nil {
+	if assets.History == nil || assets.History.Activation == nil {
 		t.Fatal("the XRPL runtime composed no history lane")
 	}
-	return assets.History.Activation
+	return true
 }
 
 // By SQL: the history fixture has no chain_runtime_identities row for the policy door to join.

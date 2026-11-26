@@ -21,18 +21,6 @@ func TestExternalAPIFoundationEnums(t *testing.T) {
 		t.Fatal("unknown asset state reported valid")
 	}
 
-	depositStates := []DepositWalletStatus{
-		DepositWalletStatusQueued,
-		DepositWalletStatusAllocating,
-		DepositWalletStatusActive,
-		DepositWalletStatusFailed,
-	}
-	for _, state := range depositStates {
-		if !state.Valid() {
-			t.Fatalf("deposit state %q reported invalid", state)
-		}
-	}
-
 	for _, destination := range []WithdrawalDestinationType{
 		WithdrawalDestinationAddress,
 		WithdrawalDestinationWalletOwner,

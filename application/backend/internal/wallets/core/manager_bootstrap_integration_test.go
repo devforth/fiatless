@@ -52,6 +52,17 @@ func newManager(
 	})
 }
 
+// One wallet in its own transaction, as POST /wallets creates it in its own.
+func createWallet(db *gorm.DB, manager *core.Manager[*derivedWallet], id uuid.UUID) (*derivedWallet, error) {
+	var created *derivedWallet
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		created, err = manager.CreateWallet(context.Background(), tx, id)
+		return err
+	})
+	return created, err
+}
+
 func seedBlockchains(t *testing.T, db *gorm.DB, count int) []uuid.UUID {
 	t.Helper()
 
@@ -139,7 +150,7 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 		i, manager := i, manager
 		go func() {
 			<-start
-			wallet, err := manager.CreateWalletWithID(context.Background(), commandIDs[i])
+			wallet, err := createWallet(db, manager, commandIDs[i])
 			allocations <- allocationResult{wallet: wallet, err: err}
 		}()
 	}

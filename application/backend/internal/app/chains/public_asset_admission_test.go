@@ -275,11 +275,9 @@ func TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability(t *testing.
 		}
 	}
 
-	composedStore := publicAPIStore(t, db, true, composed)
-	depositOnlyStore := publicAPIStore(t, db, true, depositOnly)
-	bareStore := publicAPIStore(t, db, true, bare)
-	// An API host beside a worker host: the one input the store cannot derive from the chains.
-	apiOnlyStore := publicAPIStore(t, db, false, composed)
+	composedStore := publicAPIStore(t, db, composed)
+	depositOnlyStore := publicAPIStore(t, db, depositOnly)
+	bareStore := publicAPIStore(t, db, bare)
 
 	for _, chain := range matrix {
 		t.Run(chain.name, func(t *testing.T) {
@@ -298,13 +296,6 @@ func TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability(t *testing.
 			}
 			requireRuntimeRefusal(t, admitWithdrawal(t, depositOnlyStore, chain, assetID, chain.destination, "deposit-only"),
 				chain.name+" withdrawal without a composed lane")
-
-			requireRuntimeRefusal(t,
-				admitDepositWallet(t, apiOnlyStore, chain, chain.networkID, assetID, "api-only"),
-				chain.name+" deposit wallet on a replica with no allocation worker")
-			if err := admitWithdrawal(t, apiOnlyStore, chain, assetID, chain.destination, "api-only"); err != nil {
-				t.Fatalf("the deposit-worker switch also closed the %s withdrawal lane: %v", chain.name, err)
-			}
 
 			if state.bare != nil {
 				requireRuntimeRefusal(t, admitDepositWallet(t, bareStore, chain, chain.networkID, assetID, "bare"),
@@ -337,7 +328,7 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 		t.Fatal("no family has a mainnet arm, so this test asserts nothing")
 	}
 
-	store := publicAPIStore(t, db, true, modules)
+	store := publicAPIStore(t, db, modules)
 	for index, chain := range families {
 		t.Run(chain.name, func(t *testing.T) {
 			assetID := nativeAssetID(chain.mainnetNetworkID)
@@ -485,23 +476,21 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 	return assetID
 }
 
-// Mirrors App.PublicAPIStore, except depositWorkerReady is a parameter: this package cannot import internal/app.
-func publicAPIStore(
-	t *testing.T, db *gorm.DB, depositWorkerReady bool, modules []Chain,
-) *repositories.SQLExternalAPIStore {
+// Mirrors App.PublicAPIStore: this package cannot import internal/app.
+func publicAPIStore(t *testing.T, db *gorm.DB, modules []Chain) *repositories.SQLExternalAPIStore {
 	t.Helper()
-	capabilities, err := CollectPublicAssetCapabilities(modules, depositWorkerReady)
+	capabilities, err := CollectPublicAssetCapabilities(modules)
 	if err != nil {
 		t.Fatalf("collect public asset capabilities: %v", err)
 	}
-	registry, err := DepositWalletAllocatorRegistry(modules)
+	sources, err := CollectDepositAddressSources(modules)
 	if err != nil {
-		t.Fatalf("build the deposit wallet allocator registry: %v", err)
+		t.Fatalf("collect the deposit address sources: %v", err)
 	}
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewRepositories(db).Blockchain,
 		EnabledBlockchainIDs(modules),
-		registry.AddressTypes(),
+		sources,
 		capabilities,
 	)
 	if err != nil {
@@ -515,17 +504,19 @@ func literalAPIStore(
 	t *testing.T, db *gorm.DB, addressType string, module Chain,
 ) *repositories.SQLExternalAPIStore {
 	t.Helper()
-	capabilities, err := CollectPublicAssetCapabilities([]Chain{module}, true)
+	capabilities, err := CollectPublicAssetCapabilities([]Chain{module})
 	if err != nil {
 		t.Fatalf("collect public asset capabilities: %v", err)
 	}
 	networkIDs := EnabledBlockchainIDs([]Chain{module})
-	addressTypes := make(map[uuid.UUID]string, len(networkIDs))
+	sources := make(map[uuid.UUID]repositories.DepositAddressSource, len(networkIDs))
 	for _, networkID := range networkIDs {
-		addressTypes[networkID] = addressType
+		sources[networkID] = repositories.DepositAddressSource{
+			AddressType: addressType, Create: testutil.DepositAddresses(networkID, "literal-"+addressType+"-"),
+		}
 	}
 	store, err := repositories.NewExternalAPIStore(
-		repositories.NewRepositories(db).Blockchain, networkIDs, addressTypes, capabilities)
+		repositories.NewRepositories(db).Blockchain, networkIDs, sources, capabilities)
 	if err != nil {
 		t.Fatalf("construct the external API store: %v", err)
 	}
@@ -637,7 +628,7 @@ func admitDepositWallet(
 ) error {
 	t.Helper()
 	label := chain.name + "-deposit-" + state
-	_, err := store.CreateQueuedDepositWallet(
+	_, err := store.CreateDepositWallet(
 		context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,

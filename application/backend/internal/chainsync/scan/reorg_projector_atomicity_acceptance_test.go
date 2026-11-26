@@ -14,6 +14,7 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"strings"
 )
 
 var errInjectedReorgProjection = errors.New("injected reorg projection failure")
@@ -134,14 +135,18 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 	if err := fixture.db.Omit(clause.Associations).Create(&assetState).Error; err != nil {
 		t.Fatalf("seed projection failure asset state: %v", err)
 	}
-	walletID := uuid.New()
+	walletID, metaID := uuid.New(), uuid.New()
+	addressType, address := "evm_hex", "0x"+strings.Repeat("7a", 20)
 	rows := []any{
+		&models.WalletMeta{ID: metaID, MainWallet: "0x" + strings.Repeat("7b", 20), BlockchainID: fixture.blockchainID},
+		&models.Wallet{ID: walletID, Address: address, MetaID: metaID, Index: 1, DerivationPath: "m/44'/60'/0'/0/1"},
 		&models.DepositWallet{
-			ID: walletID, BlockchainID: fixture.blockchainID,
-			ExternalID: "projection-failure-balance", RequestedAddressType: "evm_hex",
-			Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-			MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "projection-failure-test",
-			CreatedAt: now, UpdatedAt: now,
+			ID: walletID, BlockchainID: fixture.blockchainID, WalletID: &walletID,
+			ExternalID: "projection-failure-balance", RequestedAddressType: addressType,
+			ActualAddressType: &addressType, Address: &address,
+			Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
+			MaxAttempts: 1, AttemptCount: 1, RequestedBy: "projection-failure-test",
+			CompletedAt: &now, CreatedAt: now, UpdatedAt: now,
 		},
 		&models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
@@ -183,8 +188,7 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 		t.Fatalf("seed projection failure posting: %v", err)
 	}
 	store, err := repositories.NewSQLExternalAPIStore(
-		fixture.db, []uuid.UUID{fixture.blockchainID}, map[uuid.UUID]string{fixture.blockchainID: "evm_hex"},
-		nil,
+		fixture.db, []uuid.UUID{fixture.blockchainID}, nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)

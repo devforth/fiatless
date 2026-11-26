@@ -200,11 +200,6 @@ paths:
             minLength: 1
             maxLength: 255
         - $ref: '#/components/parameters/Network'
-        - name: status
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/WalletStatus'
       responses:
         '200':
           description: One page of customer addresses.
@@ -228,13 +223,14 @@ paths:
       tags: [Wallets]
       summary: Create customer address
       description: |
-        Queues a new address for one customer on one network. It is ready after
-        `wallet.activated`. That event carries no address, so read it with
-        `getWallet`; until then `address` is `null`.
+        Creates the address for one customer on one network and answers it in
+        the same call.
 
         Only assets listed in `asset_ids` are credited to the address. A second
         address for the same `external_id` on a network answers `409` with
-        `resource_conflict`. Keys and seeds are never returned.
+        `resource_conflict`. A network this install does not run now answers
+        `503`, as does the call while the operator recovers the install's
+        database after a restore. Keys and seeds are never returned.
       x-required-scopes: [wallets:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -246,8 +242,8 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateWalletRequest'
       responses:
-        '202':
-          description: The address is queued, or this is a replay of the same request.
+        '201':
+          description: The address, or this is a replay of the same request.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -260,24 +256,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Wallet'
               examples:
-                queued:
+                created:
                   value:
                     id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                    status: queued
-                    address: null
-                    routing_tag: null
                     external_id: order-48291
-                    address_type: p2tr
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    address: tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c
                     asset_ids:
                       - 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    history_sync:
-                      status: pending
-                      completed_at: null
-                      failure: null
-                    failure: null
                     created_at: '2026-07-11T20:00:00Z'
-                    updated_at: '2026-07-11T20:00:00Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -294,6 +281,8 @@ paths:
           $ref: '#/components/responses/ChainRuleRejected'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /wallets/{id}:
     get:
@@ -301,8 +290,7 @@ paths:
       tags: [Wallets]
       summary: Get customer address
       description: |
-        Reads an address after `createWallet`. `address` is set once `status`
-        is `active`.
+        Reads an address `createWallet` answered.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1160,6 +1148,17 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    ServiceUnavailable:
+      description: |
+        The network's node did not answer, or what the call reads is
+        unavailable; try again later. The code is `service_unavailable`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
     InternalError:
       description: The install failed; the details stay in its logs. The code is `internal_error`.
       headers:
@@ -1374,6 +1373,7 @@ components:
         - testnet
         - explorer_tx_url
         - confirmations
+        - address_type
       properties:
         id:
           type: string
@@ -1416,6 +1416,12 @@ components:
           example: https://nile.tronscan.org/#/transaction/{tx_hash}
         confirmations:
           $ref: '#/components/schemas/NetworkConfirmations'
+        address_type:
+          allOf:
+            - $ref: '#/components/schemas/AddressType'
+          description: |
+            The type of every customer address this install issues on the
+            network: on Bitcoin the install's one type, `p2tr` by default.
 
     NetworkConfirmations:
       type: object
@@ -1601,11 +1607,6 @@ components:
             Your reference for the customer, unique per network. Control,
             format (such as bidirectional or zero-width) and line separator
             characters are refused.
-        address_type:
-          anyOf:
-            - $ref: '#/components/schemas/AddressType'
-            - type: 'null'
-          description: The address type the network's install runs; omit it to take that type.
         asset_ids:
           type: array
           uniqueItems: true
@@ -1629,10 +1630,6 @@ components:
         - solana_base58
         - xrpl_classic
 
-    WalletStatus:
-      type: string
-      enum: [queued, allocating, active, failed]
-
     Wallet:
       type: object
       additionalProperties: false
@@ -1640,15 +1637,9 @@ components:
         - id
         - external_id
         - network_id
-        - status
         - address
-        - address_type
-        - routing_tag
         - asset_ids
-        - history_sync
-        - failure
         - created_at
-        - updated_at
       properties:
         id:
           type: string
@@ -1660,52 +1651,19 @@ components:
         network_id:
           type: string
           format: uuid
-        status:
-          $ref: '#/components/schemas/WalletStatus'
         address:
-          type: [string, 'null']
-          description: Null until `status` is `active`.
-        address_type:
-          allOf:
-            - $ref: '#/components/schemas/AddressType'
-          description: The address's type once allocated; until then the type requested, or the network's default.
-        routing_tag:
-          type: [string, 'null']
-          description: Always null. Every customer gets an address of their own, so no tag is assigned.
+          type: string
+          minLength: 1
+          description: The customer's address; its type is the network's `address_type`.
         asset_ids:
           type: array
           uniqueItems: true
           items:
             type: string
             format: uuid
-        history_sync:
-          $ref: '#/components/schemas/WalletHistorySync'
-        failure:
-          oneOf:
-            - $ref: '#/components/schemas/AsyncFailure'
-            - type: 'null'
         created_at:
           type: string
           format: date-time
-        updated_at:
-          type: string
-          format: date-time
-
-    WalletHistorySync:
-      type: object
-      additionalProperties: false
-      required: [status, completed_at, failure]
-      properties:
-        status:
-          type: string
-          enum: [pending, running, completed, failed]
-        completed_at:
-          type: [string, 'null']
-          format: date-time
-        failure:
-          oneOf:
-            - $ref: '#/components/schemas/AsyncFailure'
-            - type: 'null'
 
     WalletPage:
       type: object

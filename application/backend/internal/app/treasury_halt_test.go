@@ -43,7 +43,7 @@ func TestATreasuryAnotherSeedDerivesHaltsOnlyItsNetwork(t *testing.T) {
 		t.Fatalf("halts = %+v, want eip155:80003 bound to %s alone", halts, another)
 	}
 
-	capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains, true)
+	capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -52,7 +52,7 @@ func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
 			t.Fatalf("EVM runs %v, want both networks %v", got, want)
 		}
 		for _, network := range want {
-			if _, issuing := application.DepositWalletAddressTypes[network]; !issuing {
+			if _, issuing := application.DepositAddresses[network]; !issuing {
 				t.Fatalf("%s composed but issues no deposit address", network)
 			}
 		}
@@ -63,7 +63,7 @@ func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
 		if _, paying := ceilings[unpriced]; paying {
 			t.Fatal("a network without a fee policy has a payout ceiling")
 		}
-		capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains, true)
+		capabilities, err := chains.CollectPublicAssetCapabilities(application.Chains)
 		if err != nil {
 			t.Fatal(err)
 		}

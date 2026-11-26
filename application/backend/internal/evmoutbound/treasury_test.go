@@ -79,7 +79,7 @@ func apiWaitingReason(t *testing.T, db *gorm.DB, blockchainID, withdrawalID uuid
 	var reason string
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		store, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{blockchainID},
-			map[uuid.UUID]string{blockchainID: "evm_hex"}, nil)
+			nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

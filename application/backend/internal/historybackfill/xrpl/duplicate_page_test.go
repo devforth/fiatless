@@ -17,12 +17,12 @@ import (
 func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
 	// Ownership links first: an effect written before them is dropped.
-	activateXRPLWallet(t, db, networkID, depositWalletID)
+	enrollXRPLWallet(t, db, networkID, depositWalletID)
 
 	const ledgerIndex = 900
 	observation := payment(ledgerIndex, otherAddress, walletAddress, 0x60)

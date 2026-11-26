@@ -221,14 +221,13 @@ func TestHistorySQLStoreAggregatesCompletionAcrossStreams(t *testing.T) {
 		completed.HistorySyncCompletedAt == nil {
 		t.Fatalf("completed wallet history = %#v", completed)
 	}
-	var terminalEvents int64
-	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type = 'wallet.history_sync.completed'", fixture.walletID.String()).
-		Count(&terminalEvents).Error; err != nil {
+	var events int64
+	if err := fixture.db.Model(&models.OutboxEvent{}).Where("aggregate_id = ?", fixture.walletID.String()).
+		Count(&events).Error; err != nil {
 		t.Fatal(err)
 	}
-	if terminalEvents != 1 {
-		t.Fatalf("wallet history terminal outbox count = %d, want 1", terminalEvents)
+	if events != 0 {
+		t.Fatalf("a completed history sent the merchant %d event(s), want none", events)
 	}
 }
 

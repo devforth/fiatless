@@ -17,14 +17,13 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/internal/walletallocation"
 )
 
 // Driven end to end because every seam here fails silently: the wallet just stays 'pending'.
 func TestAllocatingADepositWalletCompletesItsHistory(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedSolanaNetwork(t, db)
-	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	seedLiveCheckpoint(t, db, networkID)
 
 	enqueuer, err := historybackfill.NewActivationEnqueuer(
@@ -32,19 +31,10 @@ func TestAllocatingADepositWalletCompletesItsHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose the Solana history activation plan: %v", err)
 	}
-	allocations, err := walletallocation.NewSQLStore(db, enqueuer)
-	if err != nil {
-		t.Fatalf("compose the allocation store: %v", err)
-	}
 	ctx := context.Background()
-	job, err := allocations.Claim(ctx, "reachability-test", []uuid.UUID{networkID}, time.Minute)
-	if err != nil || job == nil {
-		t.Fatalf("claim the queued deposit wallet: %v (job %v)", err, job)
-	}
-	if err := allocations.Complete(ctx, *job, walletallocation.Allocation{
-		WalletID: depositWalletID, Address: walletAddress, ActualAddressType: "solana_base58",
-	}); err != nil {
-		t.Fatalf("activate the deposit wallet: %v", err)
+	testutil.SetCreationFloor(t, db, depositWalletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(ctx, db, []uuid.UUID{networkID}, 1); err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enroll the deposit wallet's history: %+v, %v", enrolled, err)
 	}
 
 	var enqueued []models.HistoryBackfillJob
@@ -194,7 +184,7 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 	return networkID, assetID
 }
 
-func seedQueuedDepositWallet(
+func seedDepositWallet(
 	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
@@ -211,13 +201,15 @@ func seedQueuedDepositWallet(
 	}).Error; err != nil {
 		t.Fatalf("seed wallet: %v", err)
 	}
+	addressType, address := "solana_base58", walletAddress
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: walletID, BlockchainID: networkID,
 		ExternalID:           "solana-history-" + walletID.String(),
 		RequestedAddressType: "solana_base58",
-		Status:               models.DepositWalletStatusQueued,
-		HistorySyncStatus:    models.DepositHistorySyncStatusPending,
-		MaxAttempts:          5, NextAttemptAt: &now,
+		WalletID:             &walletID, ActualAddressType: &addressType, Address: &address,
+		Status:            models.DepositWalletStatusActive,
+		HistorySyncStatus: models.DepositHistorySyncStatusPending,
+		MaxAttempts:       1, AttemptCount: 1, CompletedAt: &now,
 		RequestedBy: "history-reachability-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
@@ -231,7 +223,7 @@ func seedQueuedDepositWallet(
 	return walletID
 }
 
-// Activation refuses a stale, halted or unversioned checkpoint, so this one is healthy.
+// Enrollment refuses a stale, halted or unversioned checkpoint, so this one is healthy.
 func seedLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()

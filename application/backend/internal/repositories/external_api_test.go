@@ -151,20 +151,24 @@ func newExternalStore(t *testing.T, db *gorm.DB, enabledNetworkIDs ...uuid.UUID)
 			}
 		}
 	}
-	store, err := repositories.NewExternalAPIStore(
-		repositories.NewSQLBlockchainRepository(db), enabledNetworkIDs, capabilities,
-		testRuntimeAssetCapabilities(t, db, enabledNetworkIDs),
-	)
-	if err != nil {
-		t.Fatalf("construct external API store: %v", err)
-	}
-	return store
+	return newExternalStoreWithCapabilities(t, db, capabilities, enabledNetworkIDs...)
 }
 
-func newExternalStoreWithCapabilities(t *testing.T, db *gorm.DB, capabilities map[uuid.UUID]string, enabledNetworkIDs ...uuid.UUID) *repositories.SQLExternalAPIStore {
+// Each network in addressTypes issues addresses of its type through testutil.DepositAddresses.
+func testAddressSources(addressTypes map[uuid.UUID]string) map[uuid.UUID]repositories.DepositAddressSource {
+	sources := make(map[uuid.UUID]repositories.DepositAddressSource, len(addressTypes))
+	for networkID, addressType := range addressTypes {
+		sources[networkID] = repositories.DepositAddressSource{
+			AddressType: addressType, Create: testutil.DepositAddresses(networkID, "test-"+addressType+"-"+networkID.String()[:8]+"-"),
+		}
+	}
+	return sources
+}
+
+func newExternalStoreWithCapabilities(t *testing.T, db *gorm.DB, addressTypes map[uuid.UUID]string, enabledNetworkIDs ...uuid.UUID) *repositories.SQLExternalAPIStore {
 	t.Helper()
 	store, err := repositories.NewExternalAPIStore(
-		repositories.NewSQLBlockchainRepository(db), enabledNetworkIDs, capabilities,
+		repositories.NewSQLBlockchainRepository(db), enabledNetworkIDs, testAddressSources(addressTypes),
 		testRuntimeAssetCapabilities(t, db, enabledNetworkIDs),
 	)
 	if err != nil {
@@ -220,16 +224,7 @@ func seedBalanceWallet(
 ) uuid.UUID {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	walletID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, BlockchainID: networkID,
-		ExternalID: "balance-" + walletID.String(), RequestedAddressType: "evm_hex",
-		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "external-balance-test",
-		CreatedAt: now, UpdatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed balance wallet: %v", err)
-	}
+	walletID := testutil.SeedDepositWallet(t, db, networkID, "balance-"+uuid.NewString())
 	for _, assetID := range assetIDs {
 		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: networkID,
@@ -445,7 +440,7 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			response, err := store.CreateQueuedDepositWallet(context.Background(), claim, params)
+			response, err := store.CreateDepositWallet(context.Background(), claim, params)
 			responses <- response
 			errs <- err
 		}()
@@ -462,7 +457,7 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	var resourceID uuid.UUID
 	fresh := 0
 	for response := range responses {
-		if response.StatusCode != 202 || response.Headers["Location"] == "" {
+		if response.StatusCode != 201 || response.Headers["Location"] == "" {
 			t.Fatalf("wallet response = %#v", response)
 		}
 		if resourceID == uuid.Nil {
@@ -474,13 +469,13 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 			fresh++
 		}
 		var body struct {
-			AddressType string      `json:"address_type"`
-			AssetIDs    []uuid.UUID `json:"asset_ids"`
+			Address  string      `json:"address"`
+			AssetIDs []uuid.UUID `json:"asset_ids"`
 		}
 		if err := json.Unmarshal(response.Body, &body); err != nil {
 			t.Fatalf("decode wallet response: %v", err)
 		}
-		if body.AddressType != "p2tr" || len(body.AssetIDs) != 1 || body.AssetIDs[0] != fixture.AssetID {
+		if body.Address == "" || len(body.AssetIDs) != 1 || body.AssetIDs[0] != fixture.AssetID {
 			t.Fatalf("wallet response body = %#v", body)
 		}
 	}
@@ -493,6 +488,8 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 		"deposit_wallet_requested_assets": 1,
 		"idempotency_keys":                1,
 		"outbox_events":                   0,
+		// The custody root and the one address it issued: replays reserve no index.
+		"wallets": 1,
 	} {
 		var got int64
 		if err := db.Table(table).Count(&got).Error; err != nil {
@@ -505,30 +502,22 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 
 	wallet, err := store.GetDepositWallet(context.Background(), resourceID)
 	if err != nil {
-		t.Fatalf("get queued wallet: %v", err)
+		t.Fatalf("get the created wallet: %v", err)
 	}
-	if wallet.RequestedAddressType != "p2tr" || len(wallet.AssetIDs) != 1 {
-		t.Fatalf("queued wallet = %#v", wallet)
+	if wallet.Address == "" || len(wallet.AssetIDs) != 1 {
+		t.Fatalf("created wallet = %#v", wallet)
 	}
 	transactions, err := store.ListTransactions(
 		context.Background(),
 		repositories.TransactionListQuery{WalletID: &resourceID, Limit: 10},
 	)
 	if err != nil || len(transactions) != 0 {
-		t.Fatalf("queued wallet transaction page = %#v, %v", transactions, err)
+		t.Fatalf("new wallet transaction page = %#v, %v", transactions, err)
 	}
 	conflicting := claim
 	conflicting.RequestHash = sha256.Sum256([]byte("different wallet payload"))
-	if _, err := store.CreateQueuedDepositWallet(context.Background(), conflicting, params); !errors.Is(err, repositories.ErrIdempotencyConflict) {
+	if _, err := store.CreateDepositWallet(context.Background(), conflicting, params); !errors.Is(err, repositories.ErrIdempotencyConflict) {
 		t.Fatalf("different idempotency payload error = %v", err)
-	}
-
-	wrongAddressClaim := externalClaim("wallet-wrong-address-" + uuid.NewString())
-	wrongAddress := params
-	wrongAddress.ExternalID = "wrong-address-family"
-	wrongAddress.AddressType = "tron_base58check"
-	if _, err := store.CreateQueuedDepositWallet(context.Background(), wrongAddressClaim, wrongAddress); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
-		t.Fatalf("cross-family address type error = %v", err)
 	}
 }
 
@@ -719,37 +708,9 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	store := newExternalStore(t, db, fixture.NetworkID)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	rawError := "rpc response contained secret provider credentials"
-	allocationCode := "wallet_allocation_failed"
-	allocationMessage := "wallet allocation failed"
-	historyCode := "wallet_history_sync_failed"
-	historyMessage := "wallet history synchronization failed"
 	withdrawalCode := "withdrawal_signing_failed"
 	withdrawalMessage := "withdrawal could not be signed"
 	retryable := true
-
-	failedWallet := models.DepositWallet{
-		ID: uuid.New(), BlockchainID: fixture.NetworkID,
-		ExternalID: "safe-failure-wallet", RequestedAddressType: "p2tr",
-		Status: models.DepositWalletStatusFailed, HistorySyncStatus: models.DepositHistorySyncStatusFailed,
-		HistorySyncFailureCode: &historyCode, HistorySyncFailureMessage: &historyMessage,
-		HistorySyncFailureRetryable: &retryable,
-		MaxAttempts:                 10, LastError: &rawError, LastErrorAt: &now,
-		FailureCode: &allocationCode, FailureMessage: &allocationMessage, FailureRetryable: &retryable,
-		CompletedAt: &now, RequestedBy: "safe-failure-test", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := db.Omit(clause.Associations).Create(&failedWallet).Error; err != nil {
-		t.Fatalf("create failed wallet: %v", err)
-	}
-	wallet, err := store.GetDepositWallet(context.Background(), failedWallet.ID)
-	if err != nil {
-		t.Fatalf("get failed wallet: %v", err)
-	}
-	if wallet.Failure == nil || wallet.Failure.Code != allocationCode ||
-		wallet.Failure.Message != allocationMessage || !wallet.Failure.Retryable ||
-		wallet.HistorySyncFailure == nil || wallet.HistorySyncFailure.Code != historyCode ||
-		wallet.HistorySyncFailure.Message != historyMessage || !wallet.HistorySyncFailure.Retryable {
-		t.Fatalf("safe wallet failure projection = %#v", wallet)
-	}
 
 	failedWithdrawal := models.Withdrawal{
 		ID: uuid.New(), BlockchainID: fixture.NetworkID,
@@ -780,27 +741,10 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	queuedWallet := models.DepositWallet{
-		ID: uuid.New(), BlockchainID: fixture.NetworkID,
-		ExternalID: "guard-wallet", RequestedAddressType: "p2tr",
-		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "guard-test", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := db.Omit(clause.Associations).Create(&queuedWallet).Error; err != nil {
-		t.Fatalf("create guard wallet: %v", err)
-	}
+	guardWalletID := testutil.SeedDepositWallet(t, db, fixture.NetworkID, "guard-wallet")
 	leaseOwner := "invalid-queued-lease"
 	leaseAcquiredAt := now
 	leaseExpiresAt := now.Add(time.Minute)
-	invalidLease := queuedWallet
-	invalidLease.ID = uuid.New()
-	invalidLease.ExternalID = "guard-wallet-invalid-lease"
-	invalidLease.LeaseOwner = &leaseOwner
-	invalidLease.LeaseAcquiredAt = &leaseAcquiredAt
-	invalidLease.LeaseExpiresAt = &leaseExpiresAt
-	if err := db.Omit(clause.Associations).Create(&invalidLease).Error; err == nil {
-		t.Fatal("queued deposit wallet with an allocation lease unexpectedly succeeded")
-	}
 	if err := db.Model(&models.ChainAssetState{}).Where("chain_asset_id = ?", fixture.AssetID).Updates(map[string]any{
 		"state": models.ChainAssetStateQuarantined, "reason_code": "test_quarantine",
 		"deposit_enabled": false, "withdraw_enabled": false, "sweep_enabled": false,
@@ -808,7 +752,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 		t.Fatalf("quarantine asset: %v", err)
 	}
 	requested := models.DepositWalletRequestedAsset{
-		DepositWalletID: queuedWallet.ID, BlockchainID: fixture.NetworkID,
+		DepositWalletID: guardWalletID, BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
 	}
 	if err := db.Omit(clause.Associations).Create(&requested).Error; err == nil {
@@ -1019,7 +963,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	seedCountHead(t, db, enabled.NetworkID, 6)
 	seedCountHead(t, db, disabled.NetworkID, 19)
 	allEnabledStore := newExternalStore(t, db, enabled.NetworkID, disabled.NetworkID)
-	existingDisabled, err := allEnabledStore.CreateQueuedDepositWallet(
+	existingDisabled, err := allEnabledStore.CreateDepositWallet(
 		context.Background(),
 		externalClaim("pre-disable-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
@@ -1040,15 +984,15 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	if err != nil || len(emptyNetworks) != 0 {
 		t.Fatalf("empty runtime network catalog = %#v, %v", emptyNetworks, err)
 	}
-	if _, err := emptyStore.CreateQueuedDepositWallet(
+	if _, err := emptyStore.CreateDepositWallet(
 		context.Background(),
 		externalClaim("empty-runtime-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "empty-runtime-wallet",
 			AssetIDs: []uuid.UUID{enabled.AssetID}, RequestedBy: "boundary-test",
 		},
-	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("empty runtime wallet command error = %v", err)
+	); !errors.Is(err, repositories.ErrServiceUnavailable) {
+		t.Fatalf("empty runtime wallet command error = %v, want 503's ErrServiceUnavailable", err)
 	}
 	networks, err := store.ListNetworks(context.Background(), repositories.NetworkListQuery{Limit: 10})
 	if err != nil {
@@ -1065,15 +1009,15 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		t.Fatalf("enabled asset catalog = %#v", assets)
 	}
 
-	if _, err := store.CreateQueuedDepositWallet(
+	if _, err := store.CreateDepositWallet(
 		context.Background(),
 		externalClaim("disabled-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: disabled.NetworkID, ExternalID: "disabled-network-wallet",
 			AssetIDs: []uuid.UUID{disabled.AssetID}, RequestedBy: "boundary-test",
 		},
-	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("disabled wallet command error = %v", err)
+	); !errors.Is(err, repositories.ErrServiceUnavailable) {
+		t.Fatalf("disabled wallet command error = %v, want 503's ErrServiceUnavailable", err)
 	}
 	if _, err := store.CreateQueuedWithdrawal(
 		context.Background(),
@@ -1102,91 +1046,65 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	if err != nil || len(assets) != 0 {
 		t.Fatalf("inactive-chain asset catalog = %#v, %v", assets, err)
 	}
-	if _, err := store.CreateQueuedDepositWallet(
+	if _, err := store.CreateDepositWallet(
 		context.Background(),
 		externalClaim("inactive-chain-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "inactive-chain-wallet",
 			AssetIDs: []uuid.UUID{enabled.AssetID}, RequestedBy: "boundary-test",
 		},
+	); !errors.Is(err, repositories.ErrServiceUnavailable) {
+		t.Fatalf("inactive chain wallet command error = %v, want 503's ErrServiceUnavailable", err)
+	}
+	if _, err := store.CreateDepositWallet(
+		context.Background(),
+		externalClaim("unknown-network-wallet-"+uuid.NewString()),
+		repositories.CreateDepositWalletParams{
+			NetworkID: uuid.New(), ExternalID: "unknown-network-wallet",
+			AssetIDs: []uuid.UUID{enabled.AssetID}, RequestedBy: "boundary-test",
+		},
 	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("inactive chain wallet command error = %v", err)
+		t.Fatalf("unknown network wallet command error = %v, want 404's ErrExternalAPINotFound", err)
 	}
 }
 
+// The network's one address type is the runtime's: every address it issues has it, and the network lists it.
 func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	addressTypes := []string{"p2sh", "bech32", "p2tr"}
-	for index, configured := range addressTypes {
+	seedCountHead(t, db, fixture.NetworkID, 6)
+	for _, configured := range []string{"p2sh", "bech32", "p2tr"} {
 		t.Run(configured, func(t *testing.T) {
 			store := newExternalStoreWithCapabilities(
 				t, db, map[uuid.UUID]string{fixture.NetworkID: configured}, fixture.NetworkID,
 			)
 			label := configured + "-" + uuid.NewString()
-			created, err := store.CreateQueuedDepositWallet(
+			created, err := store.CreateDepositWallet(
 				context.Background(),
-				externalClaim("runtime-address-default-"+label),
+				externalClaim("runtime-address-"+label),
 				repositories.CreateDepositWalletParams{
-					NetworkID: fixture.NetworkID, ExternalID: "runtime-address-default-" + label,
+					NetworkID: fixture.NetworkID, ExternalID: "runtime-address-" + label,
 					AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "capability-test",
 				},
 			)
 			if err != nil {
-				t.Fatalf("create wallet with runtime default: %v", err)
+				t.Fatalf("create a wallet: %v", err)
 			}
-			var body struct {
-				AddressType string `json:"address_type"`
+			var stored string
+			if err := db.Raw(`SELECT actual_address_type FROM deposit_wallets WHERE id = ?`, created.ResourceID).
+				Scan(&stored).Error; err != nil || stored != configured {
+				t.Fatalf("the wallet's address type = %q (%v), want the runtime's %q", stored, err, configured)
 			}
-			if err := json.Unmarshal(created.Body, &body); err != nil {
-				t.Fatalf("decode queued wallet: %v", err)
-			}
-			if body.AddressType != configured {
-				t.Fatalf("default address type = %q, want configured %q", body.AddressType, configured)
-			}
-
-			var before int64
-			if err := db.Model(&models.DepositWallet{}).Count(&before).Error; err != nil {
-				t.Fatalf("count wallets before rejected capability: %v", err)
-			}
-			mismatch := addressTypes[(index+1)%len(addressTypes)]
-			_, err = store.CreateQueuedDepositWallet(
-				context.Background(),
-				externalClaim("runtime-address-mismatch-"+label),
-				repositories.CreateDepositWalletParams{
-					NetworkID: fixture.NetworkID, ExternalID: "runtime-address-mismatch-" + label,
-					AddressType: mismatch, AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "capability-test",
-				},
-			)
-			if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
-				t.Fatalf("mismatched address capability error = %v, want ErrExternalAPIInvalid", err)
-			}
-			var after int64
-			if err := db.Model(&models.DepositWallet{}).Count(&after).Error; err != nil {
-				t.Fatalf("count wallets after rejected capability: %v", err)
-			}
-			if after != before {
-				t.Fatalf("rejected capability persisted wallet count %d -> %d", before, after)
+			networks, err := store.ListNetworks(context.Background(), repositories.NetworkListQuery{Limit: 10})
+			if err != nil || len(networks) != 1 || networks[0].AddressType != configured {
+				t.Fatalf("listed networks = %+v (%v), want the network with address type %q", networks, err, configured)
 			}
 		})
 	}
 
-	// A legacy signature commits to no amount: no deposit address is ever a p2pkh one.
-	legacy := newExternalStoreWithCapabilities(t, db, map[uuid.UUID]string{fixture.NetworkID: "p2tr"}, fixture.NetworkID)
-	if _, err := legacy.CreateQueuedDepositWallet(
-		context.Background(),
-		externalClaim("runtime-address-legacy-"+uuid.NewString()),
-		repositories.CreateDepositWalletParams{
-			NetworkID: fixture.NetworkID, ExternalID: "runtime-address-legacy", AddressType: "p2pkh",
-			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "capability-test",
-		},
-	); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
-		t.Fatalf("a p2pkh deposit address request = %v, want ErrExternalAPIInvalid", err)
-	}
-
 	noCapability := newExternalStoreWithCapabilities(t, db, nil, fixture.NetworkID)
-	_, err := noCapability.CreateQueuedDepositWallet(
+	_, err := noCapability.CreateDepositWallet(
 		context.Background(),
 		externalClaim("runtime-address-unavailable-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
@@ -1194,7 +1112,8 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "capability-test",
 		},
 	)
-	if !errors.Is(err, repositories.ErrAssetUnavailable) {
-		t.Fatalf("missing runtime capability error = %v, want ErrAssetUnavailable", err)
+	if !errors.Is(err, repositories.ErrServiceUnavailable) {
+		t.Fatalf("a network that issues no address here = %v, want ErrServiceUnavailable", err)
 	}
+
 }
