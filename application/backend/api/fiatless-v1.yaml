@@ -124,26 +124,27 @@ paths:
       tags: [Catalog]
       summary: List USD rates
       description: |
-        Returns the stored USD rate of each coin, with the providers behind it.
-        This call never asks a provider. An asset's `code` from `listAssets` is
-        its coin's code here; a symbol alone does not say which coin it is.
+        Returns the stored USD rate of each coin that has an asset on a network
+        this install runs, with the providers behind it. This call never asks a
+        provider. An asset's `code` from `listAssets` is its coin's code here; a
+        symbol alone does not say which coin it is.
 
-        Without `coin_codes`, every configured coin is listed, including coins
-        with no rate. `coin_codes` takes up to 100 unique codes, comma-separated.
-        An empty, unknown or repeated code, a repeated parameter or an unknown
-        parameter is refused.
+        Without `codes`, every such coin is listed, including coins with no
+        rate. `codes` takes up to 100 codes, comma-separated, compared without
+        regard to case. An empty or unknown code, a code repeated in any case, a
+        repeated parameter or an unknown parameter is refused.
 
         A missing, stale or disputed rate has a `null` price. A `degraded` price
-        is for display only. A rate is a reference, never a quote: it changes no
-        balance and no payout. Rates still go stale while `collection_enabled` is
-        `false`.
+        comes from one source. A rate is a reference, never a quote: it changes
+        no balance and no payout. Rates still go stale while
+        `collection_enabled` is `false`.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - name: coin_codes
+        - name: codes
           in: query
           required: false
-          description: Unique configured coin codes, comma-separated; omit it for every coin.
+          description: Coin codes, comma-separated, in any case; omit it for every coin this install quotes.
           schema:
             type: array
             minItems: 1
@@ -1174,20 +1175,20 @@ components:
       minLength: 1
       maxLength: 128
       description: |
-        A configured coin code, kept exactly as written, case included. At most
-        128 UTF-8 bytes, with no whitespace, control characters or commas.
+        A coin code as stored. A request may send it in any case. At most 128
+        UTF-8 bytes, with no whitespace, control characters or commas.
       examples: [btc, trx, ltc]
 
     RateProvider:
       type: string
-      enum: [kraken, bitfinex, bitstamp, gemini, coinranking]
+      enum: [kraken, bitfinex, bitstamp, gemini, btse]
 
     RateObservation:
       type: object
       additionalProperties: false
-      required: [coin_code, provider, instrument, quote_currency, price, source_updated_at, received_at]
+      required: [code, provider, instrument, price_usd, source_updated_at, received_at]
       properties:
-        coin_code:
+        code:
           $ref: '#/components/schemas/RateCoinCode'
         provider:
           $ref: '#/components/schemas/RateProvider'
@@ -1195,21 +1196,17 @@ components:
           type: string
           maxLength: 64
           description: Explicit provider-specific market or coin identifier.
-        quote_currency:
-          type: string
-          const: USD
-        price:
+        price_usd:
           $ref: '#/components/schemas/ExactAmountString'
           description: Positive USD value per coin, preserved as an exact decimal string.
         source_updated_at:
           type: [string, 'null']
           format: date-time
           description: |
-            Timestamp supplied by the upstream source. Null when the source
-            supplies none; receipt time is never substituted. Such observations
-            may support a degraded display price but cannot form fresh quorum.
-            Kraken and Bitfinex supply their latest trade timestamps; the
-            Coinranking batch adapter does not supply a per-coin update time.
+            When the market traded, as the provider says; every provider here
+            supplies its latest trade's time. Null only for a source that
+            supplies none, which may back a degraded price but no fresh one;
+            receipt time is never substituted.
         received_at:
           type: string
           format: date-time
@@ -1218,18 +1215,11 @@ components:
     ReferenceRate:
       type: object
       additionalProperties: false
-      required: [coin_id, coin_code, quote_currency, price, status, source_count, sources, as_of, expires_at, observations, usable_for_quote]
+      required: [code, price_usd, status, sources, as_of, expires_at, observations]
       properties:
-        coin_id:
-          type: string
-          format: uuid
-          description: Logical coin UUID shared by network-specific assets.
-        coin_code:
+        code:
           $ref: '#/components/schemas/RateCoinCode'
-        quote_currency:
-          type: string
-          const: USD
-        price:
+        price_usd:
           oneOf:
             - $ref: '#/components/schemas/ExactAmountString'
             - type: 'null'
@@ -1241,15 +1231,10 @@ components:
           enum: [fresh, degraded, disputed, stale, unavailable]
           description: |
             fresh: at least two recent timestamped providers agree within policy.
-            degraded: a single eligible source, including one without source time;
-            display-only. disputed: recent timestamped sources disagree beyond
-            policy. stale: observations exist but have expired. unavailable: no
-            valid observation. Quality and expiry are evaluated on every read.
-        source_count:
-          type: integer
-          minimum: 0
-          maximum: 5
-          description: Number of providers contributing to the returned price.
+            degraded: a single recent source. disputed: recent timestamped
+            sources disagree beyond policy. stale: observations exist but have
+            expired. unavailable: no valid observation. Quality and expiry are
+            evaluated on every read.
         sources:
           type: array
           maxItems: 5
@@ -1274,12 +1259,6 @@ components:
           items:
             $ref: '#/components/schemas/RateObservation'
           description: Latest valid stored observation per provider, including stale or outlying evidence.
-        usable_for_quote:
-          type: boolean
-          description: |
-            True only for a fresh price that two or more providers agree on. It
-            is still a reference, not a quote. Always false for a degraded or
-            missing price.
 
     RateProviderStatus:
       type: object
@@ -1308,9 +1287,9 @@ components:
     RateSourceState:
       type: object
       additionalProperties: false
-      required: [coin_code, provider, enabled, reason, detail, observed_price, peer_median, deviation_bps, changed_at, changed_by]
+      required: [code, provider, enabled, reason, observed_price, peer_median, peer_count, deviation_bps, changed_at, changed_by]
       properties:
-        coin_code:
+        code:
           $ref: '#/components/schemas/RateCoinCode'
         provider:
           $ref: '#/components/schemas/RateProvider'
@@ -1323,12 +1302,10 @@ components:
           type: [string, 'null']
           maxLength: 200
           description: |
-            `outlier` when the collector decided; free operator text when a
-            person did. Null for a pair whose state has never been changed.
-        detail:
-          type: [string, 'null']
-          maxLength: 500
-          description: Human-readable account of a collector suspension; null otherwise.
+            `outlier` when the collector suspended it, `recovered` when the
+            collector returned it after its price stayed within half the allowed
+            deviation of its peers for 30 minutes; free operator text when a
+            person decided. Null for a pair whose state has never been changed.
         observed_price:
           oneOf:
             - $ref: '#/components/schemas/ExactAmountString'
@@ -1339,6 +1316,10 @@ components:
             - $ref: '#/components/schemas/ExactAmountString'
             - type: 'null'
           description: The median its peers agreed on at that moment. Null unless a collector suspension stands.
+        peer_count:
+          type: [integer, 'null']
+          minimum: 3
+          description: How many fresh sources, this one included, that median was taken over. Null unless a collector suspension stands.
         deviation_bps:
           type: [integer, 'null']
           minimum: 0
@@ -1351,13 +1332,14 @@ components:
           type: [string, 'null']
           maxLength: 128
           description: |
-            `collector` for an automatic suspension, `operator:<api-key-id>` for
-            a person's decision. Null for a pair never changed.
+            `collector` for an automatic suspension or return,
+            `operator:<api-key-id>` for a person's decision. Null for a pair
+            never changed.
 
     RatesEnvelope:
       type: object
       additionalProperties: false
-      required: [data, providers, sources, collection_enabled, quote_currency]
+      required: [data, providers, sources, collection_enabled]
       properties:
         data:
           type: array
@@ -1372,16 +1354,13 @@ components:
           type: array
           description: |
             One entry per mapped (coin, provider) pair, whatever its state, and
-            never filtered by `coin_codes`: an operator clearing a suspension
-            must be able to find it without first guessing its coin.
+            never filtered by `codes`: an operator clearing a suspension must be
+            able to find it without first guessing its coin.
           items:
             $ref: '#/components/schemas/RateSourceState'
         collection_enabled:
           type: boolean
           description: Whether this install collects rates; stored rates stay readable when it does not.
-        quote_currency:
-          type: string
-          const: USD
 
     Network:
       type: object

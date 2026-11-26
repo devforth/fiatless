@@ -41,11 +41,11 @@ var (
 	coinCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	coinLogoPattern = regexp.MustCompile(`^/static/[a-z0-9_-]+\.(svg|png)$`)
 	instrumentShape = map[string]string{
-		"kraken":      "an uppercase Kraken pair ending in USD, e.g. XXBTZUSD",
-		"bitfinex":    "a Bitfinex symbol like tBTCUSD",
-		"bitstamp":    "a lowercase pair like btcusd",
-		"gemini":      "a lowercase pair like btcusd",
-		"coinranking": "a Coinranking coin uuid, e.g. Qwsogvtv82FCd",
+		"kraken":   "an uppercase Kraken pair ending in USD, e.g. XXBTZUSD",
+		"bitfinex": "a Bitfinex symbol like tBTCUSD",
+		"bitstamp": "a lowercase pair like btcusd",
+		"gemini":   "a lowercase pair like btcusd",
+		"btse":     "an uppercase BTSE pair like BTC-USD",
 	}
 )
 

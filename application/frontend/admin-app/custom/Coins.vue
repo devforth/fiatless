@@ -118,7 +118,6 @@
           </div>
           <p v-else role="status" class="assets-foot">{{ assetsText(rows) }}</p>
         </section>
-        <p v-if="usesCoinranking" class="s-muted m-0">Data provided by Coinranking</p>
       </template>
     </div>
   </main>
@@ -190,7 +189,6 @@ const counts = computed(() => sources.value === null ? null
   : new Map(catalog.value.coins.map((coin) => [coin.code, countingSources(sources.value!.sources, coin.code, now.value)])));
 const rows = computed<AssetRow[]>(() => assetRows(catalog.value, prices.value, counts.value,
   { search: search.value, pricing: pricing.value, descending: descending.value }));
-const usesCoinranking = computed(() => sources.value?.sources.some((source) => source.provider === "coinranking") ?? false);
 const panelId = (row: AssetRow) => `asset-${row.coin.id}`;
 
 function clearFilters() {

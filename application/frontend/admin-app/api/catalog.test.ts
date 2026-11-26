@@ -87,7 +87,7 @@ test("the Prices page reads each source and whether anything collects from the r
   const fetched = t.mock.method(globalThis, "fetch", async () => new Response("{}"));
   const SOURCE = { coin_code: "usdt", provider: "kraken", instrument: "USDTZUSD", enabled: false, reason: "outlier", price: "1.0001" };
   let polls: Record<string, unknown>[] = [
-    { provider: "coinranking", next_poll_at: "2026-11-21T12:00:00Z", polling: false },
+    { provider: "btse", next_poll_at: "2026-11-21T12:00:00Z", polling: false },
     { provider: "kraken", next_poll_at: "2026-11-21T12:05:00Z", polling: true },
   ];
   const { invoke, queries } = routes((sql) =>
@@ -103,7 +103,7 @@ test("the Prices page reads each source and whether anything collects from the r
   assert.deepEqual(answer.result, {
     coins: [{ code: "usdt", name: "Tether USD", symbol: "USDT" }],
     sources: [SOURCE],
-    providers: [{ provider: "coinranking", next_poll_at: "2026-11-21T12:00:00Z" }, { provider: "kraken", next_poll_at: "2026-11-21T12:05:00Z" }],
+    providers: [{ provider: "btse", next_poll_at: "2026-11-21T12:00:00Z" }, { provider: "kraken", next_poll_at: "2026-11-21T12:05:00Z" }],
     collecting: true,
   });
   assert.deepEqual(queries.find((query) => query.sql === RATE_SOURCES_SQL)?.params, [RATE_PROVIDERS.map((provider) => provider.name)]);

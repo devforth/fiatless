@@ -985,16 +985,12 @@
       "default": "8080"
     },
     {
-      "name": "RATES_COINRANKING_API_KEY",
-      "default": ""
-    },
-    {
       "name": "RATES_ENABLED",
       "default": "false"
     },
     {
       "name": "RATES_MAX_AGE",
-      "default": "2m0s"
+      "default": "5m0s"
     },
     {
       "name": "RATES_MAX_DEVIATION_BPS",

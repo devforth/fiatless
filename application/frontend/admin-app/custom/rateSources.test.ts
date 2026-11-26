@@ -9,9 +9,9 @@ test("rateSourcesFromInputs omits blank providers and forwards the rest untouche
       bitfinex: "",
       bitstamp: " btcusd ",
       gemini: "",
-      coinranking: "Qwsogvtv82FCd",
+      btse: "BTC-USD",
     }),
-    { rate_sources: { kraken: "XXBTZUSD", bitstamp: " btcusd ", coinranking: "Qwsogvtv82FCd" } },
+    { rate_sources: { kraken: "XXBTZUSD", bitstamp: " btcusd ", btse: "BTC-USD" } },
   );
   assert.deepEqual(rateSourcesFromInputs({}), { rate_sources: {} });
   assert.deepEqual(rateSourcesFromInputs({ kraken: "", gemini: "" }), { rate_sources: {} });
@@ -21,7 +21,7 @@ test("rateSourcesFromInputs omits blank providers and forwards the rest untouche
 test("the form offers exactly the providers the backend implements", () => {
   assert.deepEqual(
     RATE_PROVIDERS.map((provider) => provider.name),
-    ["kraken", "bitfinex", "bitstamp", "gemini", "coinranking"],
+    ["kraken", "bitfinex", "bitstamp", "gemini", "btse"],
   );
   for (const provider of RATE_PROVIDERS) {
     assert.ok(provider.label.length > 0 && provider.example.length > 0, provider.name);

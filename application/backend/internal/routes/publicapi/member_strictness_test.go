@@ -17,7 +17,7 @@ type recordingRateStore struct {
 	calls   int
 }
 
-func (s *recordingRateStore) List(context.Context, []string, rates.Policy) ([]rates.Rate, error) {
+func (s *recordingRateStore) Quoted(context.Context, []string, rates.Policy) ([]rates.Rate, error) {
 	return nil, nil
 }
 func (s *recordingRateStore) ProviderStatuses(context.Context) ([]rates.ProviderStatus, error) {
@@ -41,9 +41,9 @@ func TestABodyWithACaseVariantOrRepeatedMemberIsRefused(t *testing.T) {
 		return execute(t, handler, withPublicAPIPrincipal(t, request))
 	}
 	for _, body := range []string{
-		`{"coin_code":"btc","provider":"bitstamp","enabled":false,"Enabled":true,"reason":"weekly review"}`,
-		`{"coin_code":"btc","provider":"bitstamp","ENABLED":true,"reason":"weekly review"}`,
-		`{"coin_code":"btc","provider":"bitstamp","enabled":false,"enabled":true,"reason":"weekly review"}`,
+		`{"code":"btc","provider":"bitstamp","enabled":false,"Enabled":true,"reason":"weekly review"}`,
+		`{"code":"btc","provider":"bitstamp","ENABLED":true,"reason":"weekly review"}`,
+		`{"code":"btc","provider":"bitstamp","enabled":false,"enabled":true,"reason":"weekly review"}`,
 	} {
 		store := &recordingRateStore{}
 		response := post(NewRatesHandler(store, rates.Policy{}, true).SetRateSource, "/api/v1/rates/sources", body)
@@ -54,7 +54,7 @@ func TestABodyWithACaseVariantOrRepeatedMemberIsRefused(t *testing.T) {
 	}
 	store := &recordingRateStore{}
 	if response := post(NewRatesHandler(store, rates.Policy{}, true).SetRateSource, "/api/v1/rates/sources",
-		`{"coin_code":"btc","provider":"bitstamp","enabled":false,"reason":"weekly review"}`); response.Code !=
+		`{"code":"btc","provider":"bitstamp","enabled":false,"reason":"weekly review"}`); response.Code !=
 		http.StatusOK || store.calls != 1 || store.enabled {
 		t.Fatalf("the exact body = %d with %d writes (enabled=%v), want 200 and one disabling write", response.Code,
 			store.calls, store.enabled)

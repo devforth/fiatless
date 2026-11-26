@@ -137,21 +137,21 @@ func TestARefusedParameterIsNamedAsTheField(t *testing.T) {
 // Both rates calls answer an unknown coin code alike, and a provider outside the five is the caller's input.
 func TestTheRatesCallsNameTheFieldTheyRefuse(t *testing.T) {
 	list := execute(t, NewRatesHandler(&fakeRateStore{listErr: fmt.Errorf("lookup: %w", rates.ErrUnknownCoin)}, rates.DefaultPolicy(), true).ListRates,
-		withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes=nope", nil)))
-	assertFieldError(t, "listRates", list, http.StatusBadRequest, "invalid_request", "coin_codes")
+		withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?codes=nope", nil)))
+	assertFieldError(t, "listRates", list, http.StatusBadRequest, "invalid_request", "codes")
 
 	set := postRateSource(t, &fakeRateStore{setErr: fmt.Errorf("lookup: %w", rates.ErrUnknownCoin)},
-		`{"coin_code":"nope","provider":"gemini","enabled":false,"reason":"x"}`)
-	assertFieldError(t, "setRateSourceState", set, list.Code, "invalid_request", "coin_code")
+		`{"code":"nope","provider":"gemini","enabled":false,"reason":"x"}`)
+	assertFieldError(t, "setRateSourceState", set, list.Code, "invalid_request", "code")
 
 	store := &fakeRateStore{}
-	outside := postRateSource(t, store, `{"coin_code":"btc","provider":"binance","enabled":false,"reason":"x"}`)
+	outside := postRateSource(t, store, `{"code":"btc","provider":"binance","enabled":false,"reason":"x"}`)
 	assertFieldError(t, "setRateSourceState", outside, http.StatusBadRequest, "invalid_request", "provider")
 	if len(store.setCalls) != 0 {
 		t.Fatalf("a provider outside the five reached the store: %v", store.setCalls)
 	}
 	unmapped := postRateSource(t, &fakeRateStore{setErr: fmt.Errorf("lookup: %w", rates.ErrUnmappedProvider)},
-		`{"coin_code":"btc","provider":"bitfinex","enabled":false,"reason":"x"}`)
+		`{"code":"btc","provider":"bitfinex","enabled":false,"reason":"x"}`)
 	assertFieldError(t, "setRateSourceState", unmapped, http.StatusNotFound, "resource_not_found", "provider")
 }
 
@@ -165,15 +165,15 @@ func TestARateSourceWithNothingRecordedAnswersNull(t *testing.T) {
 	}
 	assertMatchesSpec(t, "listRates", response.Code, response.Body.Bytes())
 	source := decodeJSONDocument(t, response)["sources"].([]any)[0].(map[string]any)
-	for _, field := range []string{"reason", "detail", "changed_by"} {
+	for _, field := range []string{"reason", "peer_count", "changed_by"} {
 		if value, present := source[field]; !present || value != nil {
 			t.Fatalf("sources[0].%s = %#v, want null: %v", field, value, source)
 		}
 	}
 
-	set := postRateSource(t, &fakeRateStore{}, `{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"operator review"}`)
-	if state := decodeJSONDocument(t, set); state["reason"] != "operator review" || state["detail"] != nil {
-		t.Fatalf("a set state = %v, want its reason and a null detail", state)
+	set := postRateSource(t, &fakeRateStore{}, `{"code":"btc","provider":"gemini","enabled":true,"reason":"operator review"}`)
+	if state := decodeJSONDocument(t, set); state["reason"] != "operator review" || state["peer_count"] != nil {
+		t.Fatalf("a set state = %v, want its reason and a null peer_count", state)
 	}
 }
 

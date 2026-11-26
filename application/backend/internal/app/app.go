@@ -37,9 +37,9 @@ type App struct {
 
 	Chains []chains.Chain
 
-	Scheduler gocron.Scheduler
-	Rates     *rates.Store
-	RatesTask *tasks.Task
+	Scheduler  gocron.Scheduler
+	Rates      *rates.Store
+	RatesTasks []tasks.Task
 	// A process-local trigger; the PostgreSQL lease stays authoritative across replicas.
 	DepositWalletAllocationTask *tasks.Task
 	WithdrawalExhaustionTask    *tasks.Task
@@ -137,11 +137,11 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.Rates, err = rates.NewStore(database)
+	a.Rates, err = rates.NewStore(database, chains.EnabledBlockchainIDs(a.Chains)...)
 	if err != nil {
 		return nil, fmt.Errorf("compose rates store: %w", err)
 	}
-	a.RatesTask = buildRatesTask(a.Rates, cfg.Rates)
+	a.RatesTasks = buildRatesTasks(a.Rates, cfg.Rates)
 
 	return a, nil
 }

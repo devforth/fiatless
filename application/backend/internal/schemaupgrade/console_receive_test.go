@@ -194,64 +194,151 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 	}
 }
 
-func TestTheConsoleReadsTheTreasuryHoldingsItCanProve(t *testing.T) {
-	treasury, deposit := "TConsoleReceiveTreasuryAddress0003", "TConsoleReceiveDepositAddress00003"
-	f := seedPaymentFixture(t, "tron", "2b6653dc", treasury, deposit)
-	readings := consoleSQL(t, "api/holdings.ts", "HOLDINGS_SQL")
-	moves := consoleSQL(t, "api/holdings.ts", "HOLDING_MOVES_SQL")
-	mustExec(t, f.db, `
+// A treasury holding 100 at block 1000, its network scanned by a live stream provisioned an hour before the window.
+type holdingsFixture struct {
+	*paymentFixture
+	treasury, deposit string
+	checkpoint        uuid.UUID
+	start             time.Time
+	readings, moves   string
+}
+
+func seedHoldingsFixture(t *testing.T) holdingsFixture {
+	t.Helper()
+	h := holdingsFixture{treasury: "TConsoleReceiveTreasuryAddress0003", deposit: "TConsoleReceiveDepositAddress00003",
+		checkpoint: uuid.New(), start: time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -28),
+		readings: consoleSQL(t, "api/holdings.ts", "HOLDINGS_SQL"), moves: consoleSQL(t, "api/holdings.ts", "HOLDING_MOVES_SQL")}
+	h.paymentFixture = seedPaymentFixture(t, "tron", "2b6653dc", h.treasury, h.deposit)
+	mustExec(t, h.db, `
 		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, block_hash, source, treasury_balance, read_at)
-		VALUES (?, ?, 1000, 'reading-block', 'node', 100.000000, now())`, f.blockchainID, f.assetID)
+		VALUES (?, ?, 1000, 'reading-block', 'node', 100.000000, now())`, h.blockchainID, h.assetID)
+	return h
+}
 
-	// No movement yet: the treasury's own walk decides, and it is pending.
-	reading := asConsole(t, f.db, readings)
-	if len(reading) != 1 || reading[0]["amount"] != "100.000000" || reading[0]["history_complete"] != false {
-		t.Fatalf("the reading = %v, want the custody figure, its history not whole", reading)
+func (h holdingsFixture) provision(t *testing.T) {
+	t.Helper()
+	mustExec(t, h.db, `
+		INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, next_position, allowlist_revision, created_at)
+		VALUES (?, ?, 'live:tron:canonical:v1', 1001, 1, ?)`, h.checkpoint, h.blockchainID, h.start.Add(-time.Hour))
+}
+
+func (h holdingsFixture) covered(t *testing.T) any {
+	t.Helper()
+	// $1 twice: the helper binds each placeholder in turn.
+	rows := asConsole(t, h.db, h.readings, h.start, h.start)
+	if len(rows) != 1 || rows[0]["amount"] != "100.000000" {
+		t.Fatalf("the reading = %v, want the custody figure", rows)
 	}
-	mustExec(t, f.db, `UPDATE wallet_meta SET history_sync_status = 'completed', history_sync_completed_at = now()
-		WHERE blockchain_id = ?`, f.blockchainID)
-	if reading = asConsole(t, f.db, readings); reading[0]["history_complete"] != true {
-		t.Fatalf("a completed walk with no movement reads %v, want whole", reading)
+	return rows[0]["covered"]
+}
+
+// An operator door moved the scanner over blocks at that time (audit rows are append-only).
+func (h holdingsFixture) passed(t *testing.T, action string, at time.Time) {
+	t.Helper()
+	mustExec(t, h.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'admin_user', 'operator', ?, 'chain_sync_checkpoint', ?, ?)`, uuid.New(), action, h.checkpoint.String(), at)
+}
+
+// CHART-PROVABLE: the window needs only its own movements, so a treasury whose walk never completes (an EVM treasury
+// that has paid out) still charts while the live scanner covered it the whole window, and never across a halt or a
+// passed block.
+func TestTheConsoleChartsATreasuryTheScannerCoveredThroughTheWindow(t *testing.T) {
+	h := seedHoldingsFixture(t)
+	// No live scanner on this network: nothing kept the window's movements.
+	if got := h.covered(t); got != false {
+		t.Fatalf("a network with no live scanner is covered = %v", got)
+	}
+	h.provision(t)
+	// The treasury's own walk is still pending: the window is provable all the same.
+	if got := h.covered(t); got != true {
+		t.Fatalf("a scanner tracking the treasury since before the window and past the reading is covered = %v", got)
+	}
+	for _, gap := range []struct{ why, open, close string }{
+		{"provisioned inside the window",
+			`UPDATE chain_sync_checkpoints SET created_at = created_at + interval '2 hours' WHERE id = ?`,
+			`UPDATE chain_sync_checkpoints SET created_at = created_at - interval '2 hours' WHERE id = ?`},
+		{"not yet past the reading's block",
+			`UPDATE chain_sync_checkpoints SET next_position = 1000 WHERE id = ?`,
+			`UPDATE chain_sync_checkpoints SET next_position = 1001 WHERE id = ?`},
+		{"halted",
+			`UPDATE chain_sync_checkpoints SET halted_at = now(), halt_reason = 'decode_error' WHERE id = ?`,
+			`UPDATE chain_sync_checkpoints SET halted_at = NULL, halt_reason = NULL WHERE id = ?`},
+	} {
+		mustExec(t, h.db, gap.open, h.checkpoint)
+		if got := h.covered(t); got != false {
+			t.Errorf("a scanner %s is covered = %v", gap.why, got)
+		}
+		mustExec(t, h.db, gap.close, h.checkpoint)
+		if got := h.covered(t); got != true {
+			t.Fatalf("after %s ends: covered = %v (the fixture did not reopen)", gap.why, got)
+		}
+	}
+	// A young install: its scanner started inside the window, so only the treasury's whole walk proves the rest, and
+	// never across a halt.
+	mustExec(t, h.db, `UPDATE chain_sync_checkpoints SET created_at = now() - interval '1 day' WHERE id = ?`, h.checkpoint)
+	if got := h.covered(t); got != false {
+		t.Fatalf("a scanner a day old with the walk pending is covered = %v", got)
+	}
+	mustExec(t, h.db, `UPDATE wallet_meta SET history_sync_status = 'completed', history_sync_completed_at = now()
+		WHERE blockchain_id = ?`, h.blockchainID)
+	if got := h.covered(t); got != true {
+		t.Fatalf("a scanner a day old after a whole walk is covered = %v", got)
+	}
+	mustExec(t, h.db, `UPDATE chain_sync_checkpoints SET halted_at = now(), halt_reason = 'decode_error' WHERE id = ?`,
+		h.checkpoint)
+	if got := h.covered(t); got != false {
+		t.Errorf("a whole walk covered a halted scanner: %v", got)
+	}
+	mustExec(t, h.db, `UPDATE chain_sync_checkpoints SET halted_at = NULL, halt_reason = NULL, created_at = ? WHERE id = ?`,
+		h.start.Add(-time.Hour), h.checkpoint)
+	// Before the window, a pass or a re-anchor moved over blocks the window does not hold.
+	h.passed(t, "chain_sync_checkpoint.pass_untraceable", h.start.Add(-24*time.Hour))
+	h.passed(t, "chain_sync_checkpoint.reanchor", h.start.Add(-time.Minute))
+	if got := h.covered(t); got != true {
+		t.Fatalf("a pass before the window broke its coverage: %v", got)
 	}
 
-	start := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -28)
-	day := func(offset int) *time.Time { at := start.AddDate(0, 0, offset).Add(6 * time.Hour); return &at }
-	f.place(t, f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", treasury, "20"), 900, day(1))
-	f.place(t, f.effect(t, "confirmed", "canonical", "confirmed", "fee", treasury, "-5"), 901, day(1))
+	day := func(offset int) *time.Time { at := h.start.AddDate(0, 0, offset).Add(6 * time.Hour); return &at }
+	h.place(t, h.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", h.treasury, "20"), 900, day(1))
+	h.place(t, h.effect(t, "confirmed", "canonical", "confirmed", "fee", h.treasury, "-5"), 901, day(1))
 	// In a block the reading holds, though not confirmed yet: the reading counts it.
-	f.place(t, f.effect(t, "confirming", "canonical", "provisional", "balance_delta", treasury, "2"), 990, day(3))
+	h.place(t, h.effect(t, "confirming", "canonical", "provisional", "balance_delta", h.treasury, "2"), 990, day(3))
 	// After the reading's block, before the window, and another wallet's: none moves the treasury's series.
-	f.place(t, f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", treasury, "3000"), 1100, day(2))
-	f.place(t, f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", treasury, "400000"), 100, day(-1))
-	f.place(t, f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", deposit, "50000"), 950, day(2))
+	h.place(t, h.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", h.treasury, "3000"), 1100, day(2))
+	h.place(t, h.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", h.treasury, "400000"), 100, day(-1))
+	h.place(t, h.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", h.deposit, "50000"), 950, day(2))
 
 	series := func() []string {
 		var got []string
-		for _, row := range asConsole(t, f.db, moves, start) {
+		for _, row := range asConsole(t, h.db, h.moves, h.start) {
 			got = append(got, fmt.Sprintf("%v %v", row["day"], row["amount"]))
 		}
 		sort.Strings(got)
 		return got
 	}
-	want := []string{start.AddDate(0, 0, 1).Format(time.DateOnly) + " 15", start.AddDate(0, 0, 3).Format(time.DateOnly) + " 2"}
+	want := []string{h.start.AddDate(0, 0, 1).Format(time.DateOnly) + " 15", h.start.AddDate(0, 0, 3).Format(time.DateOnly) + " 2"}
 	if got := series(); !slices.Equal(got, want) {
 		t.Errorf("the treasury's movements by day = %v\nwant                              %v", got, want)
 	}
-	if reading = asConsole(t, f.db, readings); reading[0]["history_complete"] != true {
-		t.Errorf("a whole history with movements reads %v", reading)
-	}
 
 	// A movement with no time cannot be placed in a day: its asset proves nothing.
-	f.place(t, f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", treasury, "7"), 995, nil)
+	h.place(t, h.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", h.treasury, "7"), 995, nil)
 	if got := series(); !slices.Contains(got, "<nil> 7") {
 		t.Errorf("a timeless movement in the reading's blocks is not answered unplaced: %v", got)
 	}
+}
 
-	// The walk failing again leaves the series unprovable.
-	mustExec(t, f.db, `UPDATE wallet_meta SET history_sync_status = 'failed', history_sync_completed_at = NULL,
-		history_sync_failure_code = 'history_tron_coverage_incomplete', history_sync_failure_message = 'test',
-		history_sync_failure_retryable = false WHERE blockchain_id = ?`, f.blockchainID)
-	if reading = asConsole(t, f.db, readings); reading[0]["history_complete"] != false {
-		t.Errorf("an incomplete history reads %v, want not whole", reading)
+// A block passed untraced, or a gap re-anchored over, inside the window may hold a movement nothing kept.
+func TestTheConsoleChartsNoTreasuryAcrossABlockTheScannerPassed(t *testing.T) {
+	for _, action := range []string{"chain_sync_checkpoint.pass_untraceable", "chain_sync_checkpoint.reanchor"} {
+		t.Run(action, func(t *testing.T) {
+			h := seedHoldingsFixture(t)
+			h.provision(t)
+			h.passed(t, action, h.start.AddDate(0, 0, 3))
+			if got := h.covered(t); got != false {
+				t.Errorf("a %s inside the window is covered = %v", action, got)
+			}
+		})
 	}
 }

@@ -58,7 +58,7 @@ func errorText(body map[string]any) string {
 	return text
 }
 
-const validSources = `{"kraken":"USDXUSD","bitfinex":"tUSDXUSD","bitstamp":"usdxusd","gemini":"usdxusd","coinranking":"abc-DEF_123"}`
+const validSources = `{"kraken":"USDXUSD","bitfinex":"tUSDXUSD","bitstamp":"usdxusd","gemini":"usdxusd","btse":"USDX-USD"}`
 
 func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 	router, db := newCoinRouter(t)
@@ -147,7 +147,8 @@ func TestCreateCoinRefusesEachMappingTheCollectorCouldNotFetch(t *testing.T) {
 		{"bitfinex", "BTCUSD", "no leading t"},
 		{"bitstamp", "BTCUSD", "uppercase"},
 		{"gemini", "tBTCUSD", "Bitfinex spelling"},
-		{"coinranking", "has space", "not a uuid"},
+		{"btse", "BTCUSD", "no hyphen"},
+		{"coinranking", "Qwsogvtv82FCd", "retired"},
 		{"binance", "BTCUSDT", "no adapter"},
 	} {
 		body := fmt.Sprintf(`{"code":"btc2","name":"B","symbol":"B","rate_sources":{%q:%q}}`, wrong.provider, wrong.instrument)

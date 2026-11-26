@@ -11,25 +11,30 @@ import (
 	"fiatless/pkg/httpclient"
 )
 
-func buildRatesTask(store *rates.Store, cfg config.RatesConfig) *tasks.Task {
+func buildRatesTasks(store *rates.Store, cfg config.RatesConfig) []tasks.Task {
 	if !cfg.Enabled {
 		return nil
 	}
-	providers := []rates.Provider{
-		rates.NewKrakenProvider(rateHTTPClient(1)),
-		rates.NewBitfinexProvider(rateHTTPClient(0.2)),
-		rates.NewBitstampProvider(rateHTTPClient(1)),
-		rates.NewGeminiProvider(rateHTTPClient(1)),
+	return providerTasks(store, cfg.Policy(), []rates.Provider{
+		rates.NewKrakenProvider(rateHTTPClient(rates.RequestsPerSecond("kraken"))),
+		rates.NewBitfinexProvider(rateHTTPClient(rates.RequestsPerSecond("bitfinex"))),
+		rates.NewBitstampProvider(rateHTTPClient(rates.RequestsPerSecond("bitstamp"))),
+		rates.NewGeminiProvider(rateHTTPClient(rates.RequestsPerSecond("gemini"))),
+		rates.NewBTSEProvider(rateHTTPClient(rates.RequestsPerSecond("btse"))),
+	})
+}
+
+// One task per provider, each asking every tick whether its provider is due: a slow or failing venue holds only itself.
+func providerTasks(store *rates.Store, policy rates.Policy, providers []rates.Provider) []tasks.Task {
+	tick := rates.PollTick
+	built := make([]tasks.Task, 0, len(providers))
+	for _, provider := range providers {
+		built = append(built, tasks.Task{
+			Name: "market-rates-" + provider.Name(), Timeout: time.Minute, CycleDelay: &tick, Optional: true,
+			Do: func(ctx context.Context) error { return store.Collect(ctx, []rates.Provider{provider}, policy) },
+		})
 	}
-	if cfg.CoinrankingAPIKey != "" {
-		providers = append(providers, rates.NewCoinrankingProvider(rateHTTPClient(1), cfg.CoinrankingAPIKey))
-	}
-	cycle := time.Minute
-	return &tasks.Task{
-		Name: "market-rates", Timeout: 55 * time.Second, CycleDelay: &cycle,
-		Optional: true,
-		Do:       func(ctx context.Context) error { return store.Collect(ctx, providers, cfg.Policy()) },
-	}
+	return built
 }
 
 func rateHTTPClient(rps float64) *http.Client {

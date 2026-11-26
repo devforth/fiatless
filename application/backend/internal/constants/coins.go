@@ -50,7 +50,7 @@ func (c Coin) CoinID() uuid.UUID {
 var Coins = []Coin{
 	{
 		Code: "trx", Name: "TRON", Symbol: "TRX", LogoURL: "/static/trx.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "TRXUSD", "bitfinex": "tTRXUSD", "bitstamp": "trxusd", "gemini": "trxusd", "coinranking": "qUhEFk1I61atv"},
+		RateSources: map[string]string{"kraken": "TRXUSD", "bitfinex": "tTRXUSD", "bitstamp": "trxusd", "gemini": "trxusd", "btse": "TRX-USD"},
 		Deployments: []Deployment{
 			{BlockchainID: TronMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 6},
 			{BlockchainID: TronNileBlockchainID, Type: models.TokenTypeNative, Decimals: 6},
@@ -58,7 +58,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "eth", Name: "Ethereum", Symbol: "ETH", LogoURL: "/static/eth.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "XETHZUSD", "bitfinex": "tETHUSD", "bitstamp": "ethusd", "gemini": "ethusd", "coinranking": "razxDUgYGNAdQ"},
+		RateSources: map[string]string{"kraken": "XETHZUSD", "bitfinex": "tETHUSD", "bitstamp": "ethusd", "gemini": "ethusd", "btse": "ETH-USD"},
 		Deployments: []Deployment{
 			{BlockchainID: EthereumMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
 			{BlockchainID: EthereumSepoliaBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
@@ -66,7 +66,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "bnb", Name: "BNB", Symbol: "BNB", LogoURL: "/static/bnb.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "BNBUSD", "bitstamp": "bnbusd", "gemini": "bnbusd", "coinranking": "WcwrkfNI4FUAe"},
+		RateSources: map[string]string{"kraken": "BNBUSD", "bitstamp": "bnbusd", "gemini": "bnbusd", "btse": "BNB-USD"},
 		Deployments: []Deployment{
 			{BlockchainID: BSCMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
 			{BlockchainID: BSCTestnetBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
@@ -74,7 +74,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "btc", Name: "Bitcoin", Symbol: "BTC", LogoURL: "/static/btc.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "XXBTZUSD", "bitfinex": "tBTCUSD", "bitstamp": "btcusd", "gemini": "btcusd", "coinranking": "Qwsogvtv82FCd"},
+		RateSources: map[string]string{"kraken": "XXBTZUSD", "bitfinex": "tBTCUSD", "bitstamp": "btcusd", "gemini": "btcusd", "btse": "BTC-USD"},
 		Deployments: []Deployment{
 			{BlockchainID: BitcoinMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 8},
 			{BlockchainID: BitcoinSignetBlockchainID, Type: models.TokenTypeNative, Decimals: 8},
@@ -82,7 +82,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "sol", Name: "Solana", Symbol: "SOL", LogoURL: "/static/sol.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "SOLUSD", "bitfinex": "tSOLUSD", "bitstamp": "solusd", "gemini": "solusd", "coinranking": "zNZHO_Sjf"},
+		RateSources: map[string]string{"kraken": "SOLUSD", "bitfinex": "tSOLUSD", "bitstamp": "solusd", "gemini": "solusd", "btse": "SOL-USD"},
 		Deployments: []Deployment{
 			{BlockchainID: SolanaMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 9},
 			{BlockchainID: SolanaDevnetBlockchainID, Type: models.TokenTypeNative, Decimals: 9},
@@ -90,7 +90,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "xrp", Name: "XRP", Symbol: "XRP", LogoURL: "/static/xrp.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "XXRPZUSD", "bitfinex": "tXRPUSD", "bitstamp": "xrpusd", "gemini": "xrpusd", "coinranking": "-l8Mn2pVlRs-p"},
+		RateSources: map[string]string{"kraken": "XXRPZUSD", "bitfinex": "tXRPUSD", "bitstamp": "xrpusd", "gemini": "xrpusd", "btse": "XRP-USD"},
 		Deployments: []Deployment{
 			{BlockchainID: XRPLMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: XRPLDecimals},
 			{BlockchainID: XRPLTestnetBlockchainID, Type: models.TokenTypeNative, Decimals: XRPLDecimals},
@@ -98,7 +98,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "usdt", Name: "Tether USD", Symbol: "USDT", LogoURL: "/static/usdt.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "USDTZUSD", "bitfinex": "tUSTUSD", "bitstamp": "usdtusd", "gemini": "usdtusd", "coinranking": "HIVsRcGKkPFtW"},
+		RateSources: map[string]string{"kraken": "USDTZUSD", "bitfinex": "tUSTUSD", "bitstamp": "usdtusd", "gemini": "usdtusd"},
 		Deployments: []Deployment{
 			{BlockchainID: TronMainnetBlockchainID, Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Type: models.TokenTypeTRC20, Decimals: 6},
 			{BlockchainID: EthereumMainnetBlockchainID, Address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", Type: models.TokenTypeERC20, Decimals: 6},
@@ -108,7 +108,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "usdc", Name: "USD Coin", Symbol: "USDC", LogoURL: "/static/usdc.svg", IsActive: true,
-		RateSources: map[string]string{"kraken": "USDCUSD", "bitfinex": "tUDCUSD", "bitstamp": "usdcusd", "gemini": "usdcusd", "coinranking": "aKzUVe4Hh_CON"},
+		RateSources: map[string]string{"kraken": "USDCUSD", "bitfinex": "tUDCUSD", "bitstamp": "usdcusd", "gemini": "usdcusd"},
 		Deployments: []Deployment{
 			{BlockchainID: EthereumMainnetBlockchainID, Address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", Type: models.TokenTypeERC20, Decimals: 6},
 			{BlockchainID: EthereumSepoliaBlockchainID, Address: "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8", Type: models.TokenTypeERC20, Decimals: 6},

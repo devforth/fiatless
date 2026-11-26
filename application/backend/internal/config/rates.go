@@ -1,22 +1,17 @@
 package config
 
 import (
-	"fmt"
 	"time"
 
 	"fiatless/internal/rates"
 )
 
-// Polling cadences are fixed to stay within the providers' free quotas.
+// Polling cadences are fixed to stay within the providers' free quotas; no provider takes a key.
 type RatesConfig struct {
-	Enabled           bool          `env:"ENABLED, default=false"`
-	CoinrankingAPIKey string        `env:"COINRANKING_API_KEY"`
-	MaxAge            time.Duration `env:"MAX_AGE, default=2m"`
-	MaxDeviationBPS   int           `env:"MAX_DEVIATION_BPS, default=200"`
+	Enabled         bool          `env:"ENABLED, default=false"`
+	MaxAge          time.Duration `env:"MAX_AGE, default=5m"`
+	MaxDeviationBPS int           `env:"MAX_DEVIATION_BPS, default=200"`
 }
-
-func (RatesConfig) String() string   { return "RatesConfig{redacted}" }
-func (RatesConfig) GoString() string { return "RatesConfig{redacted}" }
 
 func (c RatesConfig) Policy() rates.Policy {
 	p := rates.DefaultPolicy()
@@ -30,16 +25,5 @@ func (c RatesConfig) Policy() rates.Policy {
 }
 
 func (c RatesConfig) Validate() error {
-	if err := c.Policy().Validate(); err != nil {
-		return err
-	}
-	if len(c.CoinrankingAPIKey) > 512 {
-		return fmt.Errorf("RATES_COINRANKING_API_KEY is too long")
-	}
-	for _, char := range c.CoinrankingAPIKey {
-		if char < 33 || char > 126 {
-			return fmt.Errorf("RATES_COINRANKING_API_KEY must contain printable non-space ASCII only")
-		}
-	}
-	return nil
+	return c.Policy().Validate()
 }

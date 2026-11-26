@@ -36,11 +36,14 @@ export type PriceSource = {
   instrument: string;
   enabled: boolean;
   reason: string | null;
-  detail: string | null;
   /** Decimal strings, never Numbers: these are prices. */
   observed_price: string | null;
   peer_median: string | null;
+  /** The fresh sources that median was taken over, this one included. */
+  peer_count: number | null;
   deviation_bps: number | null;
+  /** Since when a suspended source's price has stayed near its peers; it returns RECOVERY_MS after. */
+  recovering_since: string | null;
   changed_at: string | null;
   changed_by: string | null;
   price: string | null;
@@ -57,6 +60,9 @@ export type SourcesResponse = {
 
 // RATES_MAX_AGE is at most 5 minutes (rates.Policy.Validate), so an older answer counts under any setting.
 export const SOURCE_MAX_AGE_MS = 5 * 60_000;
+
+// rates.RecoveryCooldown: how long a suspended source's price stays near its peers before it counts again.
+export const RECOVERY_MS = 30 * 60_000;
 
 export type SourceMark = "counting" | "excluded" | "silent" | "none";
 
@@ -127,16 +133,31 @@ export type PriceRow = {
   exact: string; updated: string;
 };
 
-/** The USD prices table: the backend's price and status, the sources counting now, by symbol. */
+/** A stale coin's last price: the newest trade any of its counting-eligible sources reported, and when. */
+function lastPrice(sources: readonly PriceSource[], coinCode: string): { price: string; at: string } | null {
+  let last: { price: string; at: string } | null = null;
+  for (const source of sources) {
+    const at = source.source_updated_at ?? source.received_at;
+    if (source.coin_code !== coinCode || !source.enabled || source.price === null || !at) continue;
+    if (last === null || Date.parse(at) > Date.parse(last.at)) last = { price: source.price, at };
+  }
+  return last;
+}
+
+/** The USD prices table: the backend's price and status, the sources counting now, by symbol. A coin gone stale shows
+ *  its last price and how old it is under the Stale word, never a blank; a disputed one shows nothing. */
 export function priceRows(answer: SourcesResponse, rates: readonly Rate[], now: number): PriceRow[] {
   return [...answer.coins].sort((a, b) => a.symbol.localeCompare(b.symbol) || a.code.localeCompare(b.code)).map((coin) => {
     const rate = rates.find((entry) => entry.coin_code === coin.code);
     const status = rate ? referenceState(rate, now).status : "unavailable";
     const price = currentPrice(rate, now);
+    const last = price === null && status === "stale" ? lastPrice(answer.sources, coin.code) : null;
     return {
       code: coin.code, symbol: coin.symbol, name: coinName(coin), status, word: RATE_WORDS[status],
-      sources: countingSources(answer.sources, coin.code, now), price: price === null ? "—" : priceText(price),
-      exact: price ?? "", updated: price === null ? "—" : sinceText(rate?.as_of, now),
+      sources: countingSources(answer.sources, coin.code, now),
+      price: price !== null ? priceText(price) : last ? priceText(last.price) : "—",
+      exact: price ?? last?.price ?? "",
+      updated: price !== null ? sinceText(rate?.as_of, now) : last ? sinceText(last.at, now) : "—",
     };
   });
 }
@@ -167,8 +188,14 @@ export function sourceLines(answer: SourcesResponse, coinCode: string, now: numb
     if (!source) facts.push({ k: "Market", v: "Not listed" });
     else if (mark === "excluded") {
       facts.push({ k: "Reason", v: REASONS[source.reason ?? ""] ?? source.reason ?? "—" });
-      if (source.peer_median !== null) facts.push({ k: "Peers", v: priceText(source.peer_median) });
+      if (source.peer_median !== null) {
+        facts.push({ k: "Peers", v: `${priceText(source.peer_median)}${source.peer_count === null ? "" : `, median of ${source.peer_count}`}` });
+      }
       if (source.deviation_bps !== null) facts.push({ k: "Off by", v: `${source.deviation_bps} bps` });
+      // Owner-visible: the collector returns it by itself unless the price strays again.
+      if (source.recovering_since) {
+        facts.push({ k: "Returns", v: untilText(new Date(Date.parse(source.recovering_since) + RECOVERY_MS).toISOString(), now) });
+      }
       facts.push({ k: "Changed", v: formatConsoleDateTime(source.changed_at) || "—" },
         { k: "By", v: source.changed_by === "collector" ? "System" : source.changed_by ? "Operator" : "—" });
     } else {

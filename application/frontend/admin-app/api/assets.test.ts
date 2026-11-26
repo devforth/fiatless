@@ -400,7 +400,7 @@ test("an asset door's audit keeps only the backend's fields, each of its type, s
   assert.deepEqual(admit.metadata.submitted_fields, ["contract"]);
   assert.ok(!rowOf(admit).includes("SENTINEL"), rowOf(admit));
   const coin = coinCreateAudit(operator as never, { code: "usdt", api_key: "SENTINEL-TOPLEVEL-APIKEY",
-    meta: { rate_sources: { coinranking: { uuid: "x", key: "SENTINEL-NESTED-KEY" } } },
+    meta: { rate_sources: { btse: { uuid: "x", key: "SENTINEL-NESTED-KEY" } } },
     rate_sources: { kraken: { pair: "USDTUSD", api_secret: "SENTINEL-SECRET" } } });
   assert.deepEqual(coin.after, { code: "usdt" });
   assert.ok(!rowOf(coin).includes("SENTINEL"), rowOf(coin));

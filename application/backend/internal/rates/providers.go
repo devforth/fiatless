@@ -17,7 +17,6 @@ import (
 type httpRateProvider struct {
 	name   string
 	client *http.Client
-	key    string
 }
 
 func NewKrakenProvider(client *http.Client) Provider {
@@ -36,8 +35,9 @@ func NewGeminiProvider(client *http.Client) Provider {
 	return &httpRateProvider{name: "gemini", client: client}
 }
 
-func NewCoinrankingProvider(client *http.Client, key string) Provider {
-	return &httpRateProvider{name: "coinranking", client: client, key: key}
+// Keyless, and its TRX-USD market trades every few seconds where the other four go quiet for an hour.
+func NewBTSEProvider(client *http.Client) Provider {
+	return &httpRateProvider{name: "btse", client: client}
 }
 
 func (p *httpRateProvider) Name() string { return p.name }
@@ -47,7 +47,9 @@ var bitfinexUSDInstrument = regexp.MustCompile(`^t[A-Z0-9]{2,24}:?USD$`)
 
 // Bitstamp and Gemini spell pairs lowercase; the case keeps Kraken and Bitfinex mappings out.
 var lowercaseUSDInstrument = regexp.MustCompile(`^[a-z0-9]{2,24}usd$`)
-var coinrankingInstrument = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// BTSE's hyphen keeps every other venue's pair out.
+var btseUSDInstrument = regexp.MustCompile(`^[A-Z0-9]{2,24}-USD$`)
 
 func ValidInstrument(provider, instrument string) bool {
 	switch provider {
@@ -57,8 +59,8 @@ func ValidInstrument(provider, instrument string) bool {
 		return bitfinexUSDInstrument.MatchString(instrument)
 	case "bitstamp", "gemini":
 		return lowercaseUSDInstrument.MatchString(instrument)
-	case "coinranking":
-		return coinrankingInstrument.MatchString(instrument)
+	case "btse":
+		return btseUSDInstrument.MatchString(instrument)
 	}
 	return false
 }
@@ -70,19 +72,12 @@ func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observa
 	if len(assets) == 0 {
 		return nil, nil
 	}
-	if ctx.Err() != nil || p.client == nil || (p.name == "coinranking" && strings.TrimSpace(p.key) == "") {
+	if ctx.Err() != nil || p.client == nil {
 		return nil, &ProviderError{Code: "unavailable"}
 	}
 	assets, mappingErr := p.filterAssets(assets)
 	if len(assets) == 0 {
 		return nil, mappingErr
-	}
-	if p.name == "coinranking" {
-		observations, err := p.fetchCoinranking(ctx, assets)
-		if err == nil {
-			err = mappingErr
-		}
-		return observations, err
 	}
 	var observations []Observation
 	fetchErr := mappingErr
@@ -118,6 +113,8 @@ func (p *httpRateProvider) fetchTrade(ctx context.Context, asset Asset) (Observa
 		return p.fetchBitstampTrade(ctx, asset)
 	case "gemini":
 		return p.fetchGeminiTrade(ctx, asset)
+	case "btse":
+		return p.fetchBTSETrade(ctx, asset)
 	}
 	return Observation{}, &ProviderError{Code: "unavailable"}
 }
@@ -239,51 +236,29 @@ func unquoteJSONString(raw json.RawMessage) json.RawMessage {
 	return json.RawMessage(text)
 }
 
-func (p *httpRateProvider) fetchCoinranking(ctx context.Context, assets []Asset) ([]Observation, error) {
-	query := url.Values{"referenceCurrencyUuid": {"yhjMzLPhuIDl"}, "limit": {strconv.Itoa(len(assets))}}
-	byID := make(map[string]Asset, len(assets))
-	for _, asset := range assets {
-		query.Add("uuids[]", asset.Instrument)
-		byID[asset.Instrument] = asset
+// Three days of trades at most, newest first: a market quiet that long answers empty, never an old price.
+func (p *httpRateProvider) fetchBTSETrade(ctx context.Context, asset Asset) (Observation, error) {
+	var trades []struct {
+		Symbol    string          `json:"symbol"`
+		Price     json.RawMessage `json:"price"`
+		Timestamp json.RawMessage `json:"timestamp"`
 	}
-	var response struct {
-		Status string `json:"status"`
-		Data   struct {
-			Coins []struct {
-				UUID   string          `json:"uuid"`
-				Symbol string          `json:"symbol"`
-				Price  json.RawMessage `json:"price"`
-			} `json:"coins"`
-		} `json:"data"`
-	}
-	received, err := p.getJSON(ctx, "https://api.coinranking.com/v2/coins?"+query.Encode(), &response)
+	received, err := p.getJSON(ctx, "https://api.btse.com/spot/api/v3.2/trades?count=1&symbol="+url.QueryEscape(asset.Instrument), &trades)
 	if err != nil {
-		return nil, err
+		return Observation{}, err
 	}
-	if response.Status != "success" {
-		return nil, &ProviderError{Code: "invalid_response"}
+	if len(trades) == 0 {
+		return Observation{}, errNoRecentTrade
 	}
-	var observations []Observation
-	var fetchErr error
-	seen := make(map[string]bool, len(assets))
-	for _, coin := range response.Data.Coins {
-		asset, ok := byID[coin.UUID]
-		if !ok || seen[coin.UUID] || coin.Symbol != asset.Symbol {
-			return nil, &ProviderError{Code: "invalid_response"}
-		}
-		seen[coin.UUID] = true
-		// Coinranking has no price timestamp (listedAt is the listing date), so freshness stays unknown.
-		observation, err := p.observation(asset.CoinCode, coin.UUID, coin.Price, nil, received)
-		if err != nil {
-			fetchErr = err
-			continue
-		}
-		observations = append(observations, observation)
+	// A trade of another market is no evidence for this one.
+	if trades[0].Symbol != asset.Instrument {
+		return Observation{}, &ProviderError{Code: "invalid_response"}
 	}
-	if len(observations) != len(assets) && fetchErr == nil {
-		fetchErr = &ProviderError{Code: "invalid_response"}
+	updated, err := tradeTimestamp(trades[0].Timestamp, true)
+	if err != nil {
+		return Observation{}, err
 	}
-	return observations, fetchErr
+	return p.observation(asset.CoinCode, asset.Instrument, trades[0].Price, &updated, received)
 }
 
 func (p *httpRateProvider) observation(code, instrument string, raw json.RawMessage, updated *time.Time, received time.Time) (Observation, error) {
@@ -311,9 +286,6 @@ func (p *httpRateProvider) getJSON(ctx context.Context, endpoint string, target 
 		return time.Time{}, &ProviderError{Code: "unavailable"}
 	}
 	request.Header.Set("Accept", "application/json")
-	if p.name == "coinranking" {
-		request.Header.Set("x-access-token", p.key)
-	}
 	response, err := p.client.Do(request)
 	if err != nil {
 		return time.Time{}, &ProviderError{Code: "unavailable"}

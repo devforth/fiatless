@@ -86,7 +86,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "sweep.canonical_reorg_timed_out", "evm_sweep.deposit_nonce_adopted", "coin.create",
     "chain_sync_checkpoint.clear_halt", "chain_sync_checkpoint.reanchor", "chain_signer_binding.bind", "deposit_index.recovery_floor",
     "ledger.chain_effects.reversed", "ledger.adjustment", "history.resume", "confirmation_policy.configure",
-    "rate_source.configure", "treasury.count", "treasury.recovery_outflow_recorded", "recovery.opened",
+    "rate_source.configure", "rate_source.recover", "treasury.count", "treasury.recovery_outflow_recorded", "recovery.opened",
     "deposit_gap.credit", "deposit_gap.credit_reversed", "deposit_gap.superseded",
     "unrequested_arrival.dismissed", "unrequested_arrival.payment_accepted", "fee_policy.configure", "api.recompose_restart",
   ];

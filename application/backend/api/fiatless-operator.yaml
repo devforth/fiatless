@@ -1380,18 +1380,20 @@ paths:
 
         The collector suspends a source on its own when its price deviates from
         the median of at least three fresh, timestamped peers, and records the
-        observed price, that median and the deviation as evidence. It never
-        restores one: this endpoint is the only way back, so a source that
-        mispriced an asset stays out until a person has judged what it reports
-        now. Restoring clears the evidence, and a manual suspension records the
-        operator's `reason` instead of numbers nobody observed.
+        observed price, that median, how many sources it was taken over and the
+        deviation as evidence. It returns that source by itself once its price
+        has stayed within half the allowed deviation of its peers for 30
+        minutes, with an audit event (`rate_source.recover`). A suspension a
+        person made stays until a person lifts it. Restoring clears the
+        evidence, and a manual suspension records the operator's `reason`
+        instead of numbers nobody observed.
 
         `reason` is required in both directions and is stored as written. The
         change is attributed to the calling API key, never to `collector`.
 
-        An unknown `coin_code`, or a `provider` that is not one of the five,
-        answers `400` with `error.field`; a `provider` with no mapping for that
-        coin answers `404`.
+        An unknown `code` (compared without regard to case), or a `provider`
+        that is not one of the five, answers `400` with `error.field`; a
+        `provider` with no mapping for that coin answers `404`.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1645,20 +1647,20 @@ components:
       minLength: 1
       maxLength: 128
       description: |
-        A configured coin code, kept exactly as written, case included. At most
-        128 UTF-8 bytes, with no whitespace, control characters or commas.
+        A coin code as stored. A request may send it in any case. At most 128
+        UTF-8 bytes, with no whitespace, control characters or commas.
       examples: [btc, trx, ltc]
 
     RateProvider:
       type: string
-      enum: [kraken, bitfinex, bitstamp, gemini, coinranking]
+      enum: [kraken, bitfinex, bitstamp, gemini, btse]
 
     RateSourceState:
       type: object
       additionalProperties: false
-      required: [coin_code, provider, enabled, reason, detail, observed_price, peer_median, deviation_bps, changed_at, changed_by]
+      required: [code, provider, enabled, reason, observed_price, peer_median, peer_count, deviation_bps, changed_at, changed_by]
       properties:
-        coin_code:
+        code:
           $ref: '#/components/schemas/RateCoinCode'
         provider:
           $ref: '#/components/schemas/RateProvider'
@@ -1671,12 +1673,10 @@ components:
           type: [string, 'null']
           maxLength: 200
           description: |
-            `outlier` when the collector decided; free operator text when a
-            person did. Null for a pair whose state has never been changed.
-        detail:
-          type: [string, 'null']
-          maxLength: 500
-          description: Human-readable account of a collector suspension; null otherwise.
+            `outlier` when the collector suspended it, `recovered` when the
+            collector returned it after its price stayed within half the allowed
+            deviation of its peers for 30 minutes; free operator text when a
+            person decided. Null for a pair whose state has never been changed.
         observed_price:
           oneOf:
             - $ref: '#/components/schemas/ExactAmountString'
@@ -1687,6 +1687,10 @@ components:
             - $ref: '#/components/schemas/ExactAmountString'
             - type: 'null'
           description: The median its peers agreed on at that moment. Null unless a collector suspension stands.
+        peer_count:
+          type: [integer, 'null']
+          minimum: 3
+          description: How many fresh sources, this one included, that median was taken over. Null unless a collector suspension stands.
         deviation_bps:
           type: [integer, 'null']
           minimum: 0
@@ -1699,15 +1703,16 @@ components:
           type: [string, 'null']
           maxLength: 128
           description: |
-            `collector` for an automatic suspension, `operator:<api-key-id>` for
-            a person's decision. Null for a pair never changed.
+            `collector` for an automatic suspension or return,
+            `operator:<api-key-id>` for a person's decision. Null for a pair
+            never changed.
 
     SetRateSourceStateRequest:
       type: object
       additionalProperties: false
-      required: [coin_code, provider, enabled, reason]
+      required: [code, provider, enabled, reason]
       properties:
-        coin_code:
+        code:
           $ref: '#/components/schemas/RateCoinCode'
         provider:
           $ref: '#/components/schemas/RateProvider'

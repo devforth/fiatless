@@ -126,12 +126,11 @@ func TestTheConsoleReadsEachPriceSourceAsTheRateStoreDoes(t *testing.T) {
 	observe(btc, "bitstamp", "btcusd2", "96000")
 	observe(twin, "bitstamp", "btcusd2", "96000")
 	mustExec(t, db, `
-		INSERT INTO market_rate_source_states (coin_id, provider, enabled, reason, detail, observed_price, peer_median,
-		                                       deviation_bps, changed_by)
-		VALUES (?, 'kraken', false, 'outlier', 'price deviated 204 bps from the 3-source median', 98000, 96004.5, 204,
-		        'collector')`, btc)
+		INSERT INTO market_rate_source_states (coin_id, provider, enabled, reason, peer_count, observed_price, peer_median,
+		                                       deviation_bps, changed_by, recovering_since)
+		VALUES (?, 'kraken', false, 'outlier', 3, 98000, 96004.5, 204, 'collector', now() - interval '10 minutes')`, btc)
 
-	pairs := caseRead(t, db, consoleSQL(t, "api/catalog.ts", "RATE_SOURCES_SQL"), "{kraken,bitfinex,bitstamp,gemini,coinranking}")
+	pairs := caseRead(t, db, consoleSQL(t, "api/catalog.ts", "RATE_SOURCES_SQL"), "{kraken,bitfinex,bitstamp,gemini,btse}")
 	got := map[string]map[string]any{}
 	for _, row := range pairs {
 		got[fmt.Sprint(row["coin_code"], "/", row["provider"])] = row
@@ -188,11 +187,16 @@ func TestTheConsoleReadsEachPriceSourceAsTheRateStoreDoes(t *testing.T) {
 	kraken := got["btc-"+suffix+"/kraken"]
 	for name, want := range map[string]any{
 		"instrument": "XXBTZUSD", "enabled": false, "reason": "outlier", "observed_price": "98000",
-		"peer_median": "96004.5", "deviation_bps": int32(204), "changed_by": "collector", "price": "96004.500000000000000001",
+		"peer_median": "96004.5", "peer_count": int32(3), "deviation_bps": int32(204), "changed_by": "collector",
+		"price": "96004.500000000000000001",
 	} {
 		if fmt.Sprint(kraken[name]) != fmt.Sprint(want) {
 			t.Errorf("btc/kraken %s = %v, want %v", name, kraken[name], want)
 		}
+	}
+	// The Prices page says when a suspended source returns.
+	if kraken["recovering_since"] == nil {
+		t.Errorf("btc/kraken recovering_since did not reach the console: %v", kraken)
 	}
 	if got["btc-"+suffix+"/gemini"]["price"] != nil || got["btc-"+suffix+"/bitstamp"]["price"] != nil {
 		t.Errorf("an old instrument's or a shared instrument's price reached the console: %v", got)

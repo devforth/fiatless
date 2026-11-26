@@ -284,19 +284,19 @@ func TestARateFromEveryProviderMatchesTheSpec(t *testing.T) {
 	now := time.Now().UTC()
 	price := decimal.RequireFromString("64000.5")
 	store := &fakeRateStore{now: now}
-	for _, provider := range []string{"kraken", "bitfinex", "bitstamp", "gemini", "coinranking"} {
+	for _, provider := range []string{"kraken", "bitfinex", "bitstamp", "gemini", "btse"} {
 		store.observations = append(store.observations, rates.Observation{
 			CoinCode: "btc", Provider: provider, Instrument: "BTCUSD", QuoteCurrency: "USD",
 			Price: price, SourceUpdatedAt: &now, ReceivedAt: now,
 		})
 	}
-	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes=btc", nil))
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?codes=btc", nil))
 	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status %d; body=%s", response.Code, response.Body.String())
 	}
 	var body ratesResponse
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || len(body.Data) != 1 || body.Data[0].SourceCount != 5 {
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || len(body.Data) != 1 || len(body.Data[0].Sources) != 5 {
 		t.Fatalf("the fixture must put all five providers behind one price: %s", response.Body.String())
 	}
 	assertMatchesSpec(t, "listRates", response.Code, response.Body.Bytes())

@@ -117,7 +117,7 @@ import { consoleCatalog } from "./catalogData";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import {
-  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, treasurySeries, unpricedNote,
+  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, totalNote, treasurySeries,
   type AssetInfo, type AttentionPayout, type Checkpoint, type HomeRow, type LatestItem, type LatestKind, type TreasuryRow,
 } from "./homeBalances";
 import { stepChart } from "./stepChart";
@@ -161,8 +161,9 @@ const openNetwork = ref<string | null>(null);
 const tab = ref("all");
 
 const hero = computed(() => homeHero(rows.value));
-// A coin held with no price is left out of the total: only then a mark beside it says so (and, on testnet, the prices).
-const heroNote = computed(() => unpricedNote(hero.value.unpriced, testnet.value));
+// A coin held with no price is left out of the total, one priced from one source counted: only then a mark beside it
+// says so (and, on testnet, the prices).
+const heroNote = computed(() => totalNote(hero.value, testnet.value));
 const cards = computed(() => networkCards(rows.value, checkpoints.value, shortfalls.value));
 const series = computed(() => (holdings.value ? treasurySeries(holdings.value.holdings, rows.value) : null));
 const chart = computed(() => series.value && holdings.value

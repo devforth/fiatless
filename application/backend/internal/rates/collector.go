@@ -8,7 +8,10 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"fiatless/internal/tasks"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -26,34 +29,55 @@ type pollClaim struct {
 	Fence    int64
 }
 
+// How many coins one poll asks a venue for: one trade request each.
 func providerBatchLimit(provider string) int {
 	switch provider {
-	case "kraken":
+	case "kraken", "bitstamp", "gemini", "btse":
 		return 8
 	case "bitfinex":
 		return 7
-	case "bitstamp", "gemini":
-		return 8
-	case "coinranking":
-		return 50
 	default:
 		return 0
 	}
 }
 
-func providerInterval(provider string) (time.Duration, error) {
+// Inside each venue's public limit: Kraken's one a second, Bitfinex's 15 trades calls a minute, Gemini's advised one a
+// second, BTSE's 15 queries a second.
+func RequestsPerSecond(provider string) float64 {
 	switch provider {
-	case "kraken", "bitfinex":
-		return time.Minute, nil
-	case "bitstamp", "gemini":
-		// Paced at one request per second: inside Gemini's advice and both venues' quotas.
-		return time.Minute, nil
-	case "coinranking":
-		// Inside Coinranking's monthly free quota, failures and restarts included.
-		return 10 * time.Minute, nil
+	case "kraken", "bitstamp", "gemini":
+		return 1
+	case "bitfinex":
+		return 0.2
+	case "btse":
+		return 2
 	default:
+		return 0
+	}
+}
+
+// Every provider is due this often, and its own task asks every PollTick, so a poll starts at most one tick late.
+const (
+	pollInterval = 25 * time.Second
+	PollTick     = 5 * time.Second
+)
+
+func providerInterval(provider string) (time.Duration, error) {
+	if !SupportedProvider(provider) {
 		return 0, errors.New("unsupported rate provider")
 	}
+	return pollInterval, nil
+}
+
+// The longest a provider takes to come round to a coin again: its interval or its paced batch, whichever is longer,
+// plus a tick. Bitfinex's seven coins at one request per five seconds make it the slowest.
+func SlowestPollCycle() time.Duration {
+	var slowest time.Duration
+	for _, provider := range supportedProviders {
+		batch := time.Duration(float64(providerBatchLimit(provider)) / RequestsPerSecond(provider) * float64(time.Second))
+		slowest = max(slowest, max(pollInterval, batch)+PollTick)
+	}
+	return slowest
 }
 
 func (s *Store) claim(ctx context.Context, provider string) (pollClaim, bool, error) {
@@ -146,6 +170,7 @@ func (s *Store) selectAssets(ctx context.Context, claim pollClaim) ([]Asset, err
 // Never holds a transaction over HTTP; suspension is decided here because a GET must not disable anything.
 func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy) error {
 	results := make([]error, len(providers))
+	var polled atomic.Int32
 	var group sync.WaitGroup
 	for i, provider := range providers {
 		group.Add(1)
@@ -160,6 +185,7 @@ func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy
 				results[i] = err
 				return
 			}
+			polled.Add(1)
 			assets, err := s.selectAssets(ctx, claim)
 			if err != nil || len(assets) == 0 {
 				results[i] = err
@@ -176,7 +202,11 @@ func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy
 		}(i, provider)
 	}
 	group.Wait()
-	return errors.Join(results...)
+	if err := errors.Join(results...); err != nil || polled.Load() > 0 {
+		return err
+	}
+	// Nothing due here, or another replica polling: a heartbeat, so a provider that fails every poll stays failing.
+	return tasks.ErrContended
 }
 
 // Commits valid partial data even on a provider failure; only a newer source timestamp replaces timestamped data.
@@ -332,24 +362,71 @@ func evaluateSources(tx *gorm.DB, provider string, coinCodes []string, policy Po
 		if state.Provider != provider {
 			continue
 		}
-		// Only an enabled source is switched off here; a suspension keeps its evidence until someone clears it.
+		// Only an enabled source is switched off here; a suspension keeps its evidence until it returns or is cleared.
 		if err := tx.Exec(`
 			INSERT INTO market_rate_source_states (
-				coin_id, provider, enabled, reason, detail,
-				observed_price, peer_median, deviation_bps, changed_at, changed_by
+				coin_id, provider, enabled, reason,
+				observed_price, peer_median, peer_count, deviation_bps, changed_at, changed_by
 			) VALUES (?, ?, false, ?, ?, ?, ?, ?, clock_timestamp(), 'collector')
 			ON CONFLICT (coin_id, provider) DO UPDATE
-			   SET enabled = false, reason = EXCLUDED.reason, detail = EXCLUDED.detail,
+			   SET enabled = false, reason = EXCLUDED.reason,
 			       observed_price = EXCLUDED.observed_price, peer_median = EXCLUDED.peer_median,
-			       deviation_bps = EXCLUDED.deviation_bps, changed_at = EXCLUDED.changed_at,
-			       changed_by = EXCLUDED.changed_by
+			       peer_count = EXCLUDED.peer_count, deviation_bps = EXCLUDED.deviation_bps,
+			       changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by
 			 WHERE market_rate_source_states.enabled
-		`, coinIDs[state.CoinCode], state.Provider, state.Reason, state.Detail,
-			state.ObservedPrice, state.PeerMedian, state.DeviationBPS).Error; err != nil {
+		`, coinIDs[state.CoinCode], state.Provider, state.Reason,
+			state.ObservedPrice, state.PeerMedian, state.PeerCount, state.DeviationBPS).Error; err != nil {
+			return err
+		}
+	}
+	for _, recovery := range EvaluateRecoveries(observations, now, policy) {
+		if recovery.Provider != provider {
+			continue
+		}
+		if err := judgeRecovery(tx, coinIDs[recovery.CoinCode], recovery); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Only the collector's own suspensions return by themselves; a person's decision stays a person's.
+const collectorSuspension = `coin_id = ? AND provider = ? AND NOT enabled AND changed_by = 'collector'
+	AND reason = 'outlier'`
+
+// A price near its peers starts the wait, one away ends it; the wait over and the price still near, the source returns.
+func judgeRecovery(tx *gorm.DB, coinID uuid.UUID, recovery Recovery) error {
+	if !recovery.Near {
+		return tx.Exec(`UPDATE market_rate_source_states SET recovering_since = NULL
+			WHERE `+collectorSuspension+` AND recovering_since IS NOT NULL`, coinID, recovery.Provider).Error
+	}
+	if err := tx.Exec(`UPDATE market_rate_source_states SET recovering_since = clock_timestamp()
+		WHERE `+collectorSuspension+` AND recovering_since IS NULL`, coinID, recovery.Provider).Error; err != nil {
+		return err
+	}
+	// One statement: the switch and its audit row stand or fall together.
+	return tx.Exec(`
+		WITH recovered AS (
+			UPDATE market_rate_source_states
+			   SET enabled = true, reason = ?, observed_price = NULL, peer_median = NULL, peer_count = NULL,
+			       deviation_bps = NULL, recovering_since = NULL, changed_at = clock_timestamp(), changed_by = 'collector'
+			 WHERE `+collectorSuspension+` AND recovering_since <= clock_timestamp() - make_interval(secs => ?)
+			RETURNING old.recovering_since, old.observed_price
+		)
+		INSERT INTO audit_events (
+			id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, metadata, occurred_at
+		)
+		SELECT gen_random_uuid(), 'worker', 'collector', 'rate_source.recover', 'rate_source', coin.code || ':' || ?::text,
+		       jsonb_build_object('enabled', false, 'reason', ?::text),
+		       jsonb_build_object('enabled', true, 'reason', ?::text),
+		       jsonb_build_object('near_peers_since', recovered.recovering_since, 'price', ?::text,
+		                          'peer_median', ?::text, 'suspended_price', recovered.observed_price::text,
+		                          'cooldown_seconds', ?::integer),
+		       clock_timestamp()
+		  FROM recovered JOIN coins AS coin ON coin.id = ?
+	`, ReasonRecovered, coinID, recovery.Provider, RecoveryCooldown.Seconds(), recovery.Provider, ReasonOutlier,
+		ReasonRecovered, recovery.Price.String(), recovery.PeerMedian.String(), int(RecoveryCooldown.Seconds()),
+		coinID).Error
 }
 
 func safeProviderError(err error) *ProviderError {

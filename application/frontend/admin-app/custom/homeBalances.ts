@@ -6,7 +6,7 @@ import { formatConsoleDateTime } from "./consoleDate.js";
 import {
   addExactDecimals, formatAssetAmount, isNonZeroExactDecimal, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS,
 } from "./exactDecimal.js";
-import { referenceState, type Rate } from "./rates.js";
+import { currentPrice, referenceState, type Rate } from "./rates.js";
 import { gapLine, refusalLine, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
 import type { Shortfall } from "./treasuryReceive.js";
 
@@ -38,8 +38,10 @@ export type HomeRow = {
   /** The chain's name ("Bitcoin"), for its dot, and the network as people say it ("Bitcoin Signet"). */
   chain: string;
   title: string;
-  /** The eligible USD price, exact; null when the asset has none. */
+  /** The USD price it is valued at, exact: fresh, or degraded from one source; null when the asset has none. */
   price: string | null;
+  /** That price comes from a single source: counted, and named by the mark beside the total. */
+  single: boolean;
   /** What the deposit addresses hold at the treasury's reading. */
   deposits: string | null;
   /** On chain at our addresses: the treasury's reading and what the deposit addresses hold at its block. */
@@ -54,12 +56,17 @@ export type HomeRow = {
   gap: GapLine | null;
 };
 
-function eligiblePrice(rate: Rate | undefined, now: number): string | null {
-  return rate?.price && isPositiveExactDecimal(rate.price) && referenceState(rate, now).eligible ? rate.price : null;
+// One source is still a price (RATES-FLICKER): counted and named, where dropping it swung the total by whole coins.
+function valuedPrice(rate: Rate | undefined, now: number): string | null {
+  const price = currentPrice(rate, now);
+  return price !== null && isPositiveExactDecimal(price) ? price : null;
 }
 
+const singleSource = (rate: Rate | undefined, now: number) =>
+  rate !== undefined && valuedPrice(rate, now) !== null && referenceState(rate, now).status === "degraded";
+
 function usdValue(amount: string | null, rate: Rate | undefined, now: number): string | null {
-  const price = eligiblePrice(rate, now);
+  const price = valuedPrice(rate, now);
   if (amount === null || price === null) return null;
   return formatAssetAmount(multiplyExactDecimals(amount, price), USD_DECIMALS).text;
 }
@@ -103,7 +110,8 @@ export function homeBalanceRows(
         networkId: network.network_id,
         chain: chains.get(network.network_id) || network.name,
         title: titles.get(network.network_id) || network.name,
-        price: eligiblePrice(rateOf(asset.asset_id), now),
+        price: valuedPrice(rateOf(asset.asset_id), now),
+        single: singleSource(rateOf(asset.asset_id), now),
         deposits: asset.custody?.deposits ?? null,
         onChain,
         partial: asset.custody !== null && asset.custody.deposits_complete === false,
@@ -127,6 +135,7 @@ export function homeBalanceRows(
       chain: chains.get(row.blockchain_id) ?? "",
       title: titles.get(row.blockchain_id) ?? "",
       price: null,
+      single: false,
       deposits: null,
       onChain: null,
       partial: false,
@@ -171,20 +180,27 @@ export function usdText(value: string | null): string {
   return `≈ $${whole}`;
 }
 
-/** The priced part's dollars (null when nothing is priced) and the symbols held without a price. */
-function usdSum(rows: HomeRow[], amountOf: (row: HomeRow) => string | null): { total: string | null; unpriced: string[] } {
+/** The priced part's dollars (null when nothing is priced), the symbols held without a price and those priced from one
+ *  source. */
+function usdSum(rows: HomeRow[], amountOf: (row: HomeRow) => string | null): {
+  total: string | null; unpriced: string[]; single: string[];
+} {
   let total: string | null = null;
   const unpriced = new Set<string>();
+  const single = new Set<string>();
   for (const row of rows) {
     const amount = amountOf(row);
     if (amount === null || !isNonZeroExactDecimal(amount)) continue;
     if (row.price === null) unpriced.add(row.symbol);
-    else total = addExactDecimals(total ?? "0", multiplyExactDecimals(amount, row.price));
+    else {
+      total = addExactDecimals(total ?? "0", multiplyExactDecimals(amount, row.price));
+      if (row.single) single.add(row.symbol);
+    }
   }
-  return { total, unpriced: [...unpriced] };
+  return { total, unpriced: [...unpriced], single: [...single] };
 }
 
-export type Hero = { total: string; deposits: string; unpriced: string[] };
+export type Hero = { total: string; deposits: string; unpriced: string[]; single: string[] };
 
 // Held money with no price at all has unknown dollars ("—"), never zero.
 const dollars = (sum: ReturnType<typeof usdSum>) => (sum.total !== null ? usdText(sum.total) : sum.unpriced.length ? "—" : "≈ $0");
@@ -197,16 +213,25 @@ export function homeHero(rows: HomeRow[]): Hero {
     total: read ? dollars(custody) : "—",
     deposits: read ? dollars(usdSum(rows, (row) => row.deposits)) : "—",
     unpriced: custody.unpriced,
+    single: custody.single,
   };
 }
 
-/** The mark beside a dollar total: the coins held with no price, left out of it; "" when every one has a price. */
-export function unpricedNote(unpriced: string[], testnet: boolean): string {
-  if (!unpriced.length) return "";
-  const one = unpriced.length === 1;
-  const names = one ? unpriced[0] : `${unpriced.slice(0, -1).join(", ")} and ${unpriced[unpriced.length - 1]}`;
-  return `${names} ${one ? "has" : "have"} no price, so ${one ? "its" : "their"} value is left out of the total.` +
-    (testnet ? " The rest is at mainnet prices." : "");
+const named = (symbols: string[]) =>
+  symbols.length === 1 ? symbols[0] : `${symbols.slice(0, -1).join(", ")} and ${symbols[symbols.length - 1]}`;
+
+/** The mark beside a dollar total: the coins held with no price, left out of it, and those priced from one source,
+ *  counted; "" when every one has a price from more than one. */
+export function totalNote(hero: Pick<Hero, "unpriced" | "single">, testnet: boolean): string {
+  const { unpriced, single } = hero;
+  const said: string[] = [];
+  if (unpriced.length) {
+    const one = unpriced.length === 1;
+    said.push(`${named(unpriced)} ${one ? "has" : "have"} no price, so ${one ? "its" : "their"} value is left out of the total.`);
+  }
+  if (single.length) said.push(`${named(single)} ${single.length === 1 ? "is" : "are"} priced from one source.`);
+  if (!said.length) return "";
+  return said.join(" ") + (testnet ? (unpriced.length ? " The rest is at mainnet prices." : " At mainnet prices.") : "");
 }
 
 /** A row of GET /admin/api/holdings: one treasury asset's holding at the end of each day, or null when unprovable. */

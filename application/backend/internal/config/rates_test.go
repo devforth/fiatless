@@ -1,31 +1,28 @@
 package config
 
 import (
-	"fmt"
-	"strings"
 	"testing"
 	"time"
 
 	"fiatless/internal/rates"
 )
 
-func TestRatesConfigurationBoundsAndRedactsCredentials(t *testing.T) {
+func TestRatesConfigurationIsBoundedByThePolling(t *testing.T) {
 	if (RatesConfig{}).Policy() != rates.DefaultPolicy() {
 		t.Fatal("zero config does not use safe defaults")
 	}
+	// Below three polls of the slowest provider a healthy price would go stale between its polls.
 	for _, cfg := range []RatesConfig{
-		{MaxAge: -time.Second}, {MaxAge: 10 * time.Minute}, {MaxDeviationBPS: -1}, {MaxDeviationBPS: 1001},
-		{CoinrankingAPIKey: "key\r\nInjected: true"}, {CoinrankingAPIKey: strings.Repeat("x", 513)},
+		{MaxAge: -time.Second}, {MaxAge: 30 * time.Second}, {MaxAge: rates.MinimumMaxAge() - time.Second},
+		{MaxAge: 10 * time.Minute}, {MaxDeviationBPS: -1}, {MaxDeviationBPS: 1001},
 	} {
 		if cfg.Validate() == nil {
-			t.Fatalf("unsafe config accepted: %v", cfg)
+			t.Fatalf("unsafe config accepted: %+v", cfg)
 		}
 	}
-	cfg := RatesConfig{Enabled: true, CoinrankingAPIKey: "secret-do-not-log"}
-	if err := cfg.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(fmt.Sprintf("%v %+v %#v", cfg, cfg, cfg), cfg.CoinrankingAPIKey) {
-		t.Fatal("key leaked through formatting")
+	for _, cfg := range []RatesConfig{{Enabled: true}, {MaxAge: rates.MinimumMaxAge()}, {MaxAge: 5 * time.Minute}} {
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("%+v refused: %v", cfg, err)
+		}
 	}
 }

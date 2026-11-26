@@ -303,7 +303,8 @@ test("a member the backend would read under another name, or of another type, is
   assert.deepEqual(auditRows.map((row) => row.after_state), [{ required_confirmation_count: 30, change_reason: "two epochs" }]);
   // Null is a Go pointer field's absence: forwarded as sent, for the backend to refuse.
   assert.equal((await send(SOURCE, { coin_code: "btc", provider: "kraken", enabled: null, reason: "r" })).statusCode, 201);
-  assert.deepEqual(forwarded.at(-1), { coin_code: "btc", provider: "kraken", enabled: null, reason: "r" });
+  // The backend names the coin code; the console's own command keeps coin_code.
+  assert.deepEqual(forwarded.at(-1), { code: "btc", provider: "kraken", enabled: null, reason: "r" });
 });
 
 test("on mainnet the confirmations page offers no Change and says how a policy changes there", () => {

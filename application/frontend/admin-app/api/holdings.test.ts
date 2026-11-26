@@ -14,7 +14,7 @@ type Handler = (req: unknown, res: unknown) => Promise<void>;
 type Row = Record<string, unknown>;
 
 const reading = (over: Row = {}): Row => ({
-  blockchain_id: NETWORK, chain_asset_id: ASSET, amount: "100.000000", read_at: "2026-11-22T10:00:00Z", history_complete: true, ...over,
+  blockchain_id: NETWORK, chain_asset_id: ASSET, amount: "100.000000", read_at: "2026-11-22T10:00:00Z", covered: true, ...over,
 });
 const move = (day: string | null, amount: string, asset = ASSET): Row => ({ blockchain_id: NETWORK, chain_asset_id: asset, day, amount });
 
@@ -44,9 +44,9 @@ test("a whole history rebuilds back from the reading and ends at it", () => {
   assert.ok(series.slice(0, 25).every((point) => point === "75.999999999999999999"), series.join(" "));
 });
 
-test("an incomplete history, or a movement with no time or block, proves nothing", () => {
-  for (const complete of [false, null, undefined, "true"]) {
-    assert.equal(holdingSeries(reading({ history_complete: complete }), [], DAYS), null, String(complete));
+test("a window the scanner did not cover, or a movement with no time or block, proves nothing", () => {
+  for (const covered of [false, null, undefined, "true"]) {
+    assert.equal(holdingSeries(reading({ covered }), [], DAYS), null, String(covered));
   }
   assert.equal(holdingSeries(reading(), [move(null, "1")], DAYS), null);
   // Another asset's unplaceable movement says nothing of this one.
@@ -91,7 +91,7 @@ test("the holdings route answers each treasury asset, provable or not, under the
   assert.deepEqual(refused.queried, []);
 
   const h = harness((sql) => sql === HOLDINGS_SQL
-    ? [reading(), reading({ chain_asset_id: OTHER, history_complete: false })]
+    ? [reading(), reading({ chain_asset_id: OTHER, covered: false })]
     : [move(DAYS[29], "1")]);
   const reply = await h.get(["custom:balances.read"]);
   assert.equal(reply.status, 200);
@@ -102,9 +102,10 @@ test("the holdings route answers each treasury asset, provable or not, under the
   assert.equal(whole.provable, true);
   assert.equal(whole.amounts.at(-1), "100");
   assert.deepEqual([partial.asset_id, partial.provable, partial.amounts], [OTHER, false, null]);
-  // From the second day: the first day's own movements are before its end.
+  // From the second day: the first day's own movements are before its end, and coverage is asked of the same instant.
   const moves = h.queried.find((entry) => entry.sql === HOLDING_MOVES_SQL)!;
   assert.deepEqual(moves.params, [`${reply.body.days[1]}T00:00:00Z`]);
+  assert.deepEqual(h.queried.find((entry) => entry.sql === HOLDINGS_SQL)!.params, moves.params);
 
   const broken = harness(() => { throw new Error("permission denied for table treasury_custody"); });
   const failed = await broken.get(["custom:balances.read"]);

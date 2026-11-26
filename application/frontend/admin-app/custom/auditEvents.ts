@@ -132,6 +132,7 @@ const LABELS: Record<string, string> = {
   "admin_console.lane_items.return": "Returned a set-aside item",
   "admin_console.rate_sources.configure": "Switched a price source",
   "rate_source.configure": "Switched a price source",
+  "rate_source.recover": "Returned a price source",
   "admin_console.admin_users.create": "Invited a user",
   "admin_console.admin_users.edit": "Changed a user",
   "admin_console.admin_users.delete": "Deleted a user",

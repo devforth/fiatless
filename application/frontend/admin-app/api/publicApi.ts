@@ -50,18 +50,23 @@ export function assetPageOf(body: Json): { assets: RunningAsset[]; next: string 
 const RATE_STATUSES: readonly RateStatus[] = ["fresh", "degraded", "disputed", "stale", "unavailable"];
 const textOrNull = (value: unknown) => (typeof value === "string" ? value : null);
 
+// Every price the backend sends is USD (price_usd); the console's own answer keeps saying so.
 export function ratesOf(body: Json): { data: Rate[]; quote_currency: "USD" } {
-  if (!Array.isArray(body?.data) || body.quote_currency !== "USD") throw new Error("the backend sent no USD rates");
+  if (!Array.isArray(body?.data)) throw new Error("the backend sent no USD rates");
   return {
     quote_currency: "USD",
-    data: body.data.map((rate: Json) => ({
-      coin_code: String(rate.coin_code),
-      price: textOrNull(rate.price),
-      status: RATE_STATUSES.includes(rate.status) ? rate.status : "unavailable",
-      as_of: textOrNull(rate.as_of),
-      expires_at: textOrNull(rate.expires_at),
-      usable_for_quote: rate.usable_for_quote === true,
-    })),
+    data: body.data.map((rate: Json) => {
+      const status: RateStatus = RATE_STATUSES.includes(rate.status) ? rate.status : "unavailable";
+      return {
+        coin_code: String(rate.code),
+        price: textOrNull(rate.price_usd),
+        status,
+        as_of: textOrNull(rate.as_of),
+        expires_at: textOrNull(rate.expires_at),
+        // A fresh rate is the one the backend quotes on (REFERENCE-22 dropped the flag that said so).
+        usable_for_quote: status === "fresh",
+      };
+    }),
   };
 }
 
@@ -185,7 +190,7 @@ export function createWithdrawalRequest(submission: WithdrawalSubmission) {
 
 /** The checked command's four fields, as SetRateSourceStateRequest names them. */
 export function rateSourceRequest(command: Body) {
-  return { coin_code: command.coin_code, provider: command.provider, enabled: command.enabled, reason: command.reason };
+  return { code: command.coin_code, provider: command.provider, enabled: command.enabled, reason: command.reason };
 }
 
 /** Exactly the backend's request: nothing the browser sent rides along. */

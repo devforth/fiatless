@@ -11,13 +11,17 @@ import (
 	"gorm.io/gorm"
 )
 
-type Store struct{ db *gorm.DB }
+type Store struct {
+	db *gorm.DB
+	// The networks this install runs: Quoted lists a coin only when it has an asset on one.
+	running []uuid.UUID
+}
 
-func NewStore(db *gorm.DB) (*Store, error) {
+func NewStore(db *gorm.DB, running ...uuid.UUID) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("rates store requires a database")
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, running: running}, nil
 }
 
 type observationRow struct {
@@ -110,7 +114,7 @@ func (s *Store) List(ctx context.Context, coinCodes []string, policy Policy) ([]
 			}
 		}
 		found[rows[start].CoinCode] = true
-		result = append(result, Aggregate(rows[start].CoinID, rows[start].CoinCode, observations, rows[start].Now, policy))
+		result = append(result, Aggregate(rows[start].CoinCode, observations, rows[start].Now, policy))
 		start = end
 	}
 	for _, code := range coinCodes {
@@ -121,6 +125,40 @@ func (s *Store) List(ctx context.Context, coinCodes []string, policy Policy) ([]
 	return result, nil
 }
 
+// The API's list: the coins with an asset on a network this install runs, all of them or those codes name in any case;
+// a code naming none of them is ErrUnknownCoin. No activity flag plays a part: a coin is quoted when it is mapped.
+func (s *Store) Quoted(ctx context.Context, codes []string, policy Policy) ([]Rate, error) {
+	if err := policy.Validate(); err != nil {
+		return nil, err
+	}
+	named := s.db.Where("false")
+	for _, code := range codes {
+		if !ValidCoinCode(code) {
+			return nil, ErrUnknownCoin
+		}
+		// uq_coins_lower_code: a code names at most one coin in any case.
+		named = named.Or("lower(coin.code) = lower(?)", code)
+	}
+	listed := make([]string, 0)
+	if len(s.running) > 0 {
+		query := s.db.WithContext(ctx).Table("coins AS coin").Where(`EXISTS (
+			SELECT 1 FROM chain_assets AS asset WHERE asset.coin_id = coin.id AND asset.blockchain_id IN ?)`, s.running)
+		if len(codes) > 0 {
+			query = query.Where(named)
+		}
+		if err := query.Pluck("coin.code", &listed).Error; err != nil {
+			return nil, fmt.Errorf("read quoted coins: %w", err)
+		}
+	}
+	if len(listed) != len(codes) && len(codes) > 0 {
+		return nil, ErrUnknownCoin
+	}
+	if len(listed) == 0 {
+		return []Rate{}, nil
+	}
+	return s.List(ctx, listed, policy)
+}
+
 // A pair with no row was never decided, which means enabled.
 func (s *Store) SourceStates(ctx context.Context) ([]SourceState, error) {
 	var rows []struct {
@@ -128,9 +166,9 @@ func (s *Store) SourceStates(ctx context.Context) ([]SourceState, error) {
 		Provider      string
 		Enabled       bool
 		Reason        string
-		Detail        string
 		ObservedPrice *decimal.Decimal
 		PeerMedian    *decimal.Decimal
+		PeerCount     *int
 		DeviationBPS  *int `gorm:"column:deviation_bps"`
 		ChangedAt     *time.Time
 		ChangedBy     string
@@ -139,8 +177,7 @@ func (s *Store) SourceStates(ctx context.Context) ([]SourceState, error) {
 		SELECT coin.code AS coin_code, mapping.key AS provider,
 		       COALESCE(state.enabled, true) AS enabled,
 		       COALESCE(state.reason, '') AS reason,
-		       COALESCE(state.detail, '') AS detail,
-		       state.observed_price, state.peer_median, state.deviation_bps,
+		       state.observed_price, state.peer_median, state.peer_count, state.deviation_bps,
 		       state.changed_at, COALESCE(state.changed_by, '') AS changed_by
 		  FROM coins coin
 		  JOIN LATERAL jsonb_each(
@@ -170,15 +207,17 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 	if !SupportedProvider(provider) {
 		return SourceState{}, ErrUnmappedProvider
 	}
-	state := SourceState{CoinCode: coinCode, Provider: provider}
+	state := SourceState{Provider: provider}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var target struct {
 			ID     uuid.UUID
+			Code   string
 			Mapped bool
 		}
+		// In any case, as Quoted reads codes: uq_coins_lower_code keeps it to one coin.
 		found := tx.Raw(`
-			SELECT coin.id, jsonb_typeof(coin.meta->'rate_sources'->?::text) = 'string' AS mapped
-			  FROM coins coin WHERE coin.code = ?
+			SELECT coin.id, coin.code, jsonb_typeof(coin.meta->'rate_sources'->?::text) = 'string' AS mapped
+			  FROM coins coin WHERE lower(coin.code) = lower(?)
 		`, provider, coinCode).Scan(&target)
 		if found.Error != nil {
 			return found.Error
@@ -189,6 +228,7 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 		if !target.Mapped {
 			return ErrUnmappedProvider
 		}
+		state.CoinCode = target.Code
 		var stored struct {
 			Enabled        bool
 			Reason         string
@@ -200,13 +240,13 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 		// clock_timestamp(), not Go time: replica clock skew must not reorder operator changes.
 		written := tx.Raw(`
 			INSERT INTO market_rate_source_states (
-				coin_id, provider, enabled, reason, detail,
-				observed_price, peer_median, deviation_bps, changed_at, changed_by
+				coin_id, provider, enabled, reason,
+				observed_price, peer_median, peer_count, deviation_bps, changed_at, changed_by
 			) VALUES (?, ?, ?, NULLIF(btrim(?), ''), NULL, NULL, NULL, NULL, clock_timestamp(), ?)
 			ON CONFLICT (coin_id, provider) DO UPDATE
-			   SET enabled = EXCLUDED.enabled, reason = EXCLUDED.reason, detail = NULL,
-			       observed_price = NULL, peer_median = NULL, deviation_bps = NULL,
-			       changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by
+			   SET enabled = EXCLUDED.enabled, reason = EXCLUDED.reason,
+			       observed_price = NULL, peer_median = NULL, peer_count = NULL, deviation_bps = NULL,
+			       recovering_since = NULL, changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by
 			RETURNING new.enabled, COALESCE(new.reason, '') AS reason, new.changed_at, new.changed_by,
 			          COALESCE(old.enabled, true) AS previous_state, old.reason AS previous_reason
 		`, target.ID, provider, enabled, reason, changedBy).Scan(&stored)
@@ -226,7 +266,7 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 			) VALUES (gen_random_uuid(), 'admin_user', ?, 'rate_source.configure', 'rate_source', ?,
 			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text),
 			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text), clock_timestamp())
-		`, changedBy, coinCode+":"+provider, stored.PreviousState, stored.PreviousReason,
+		`, changedBy, target.Code+":"+provider, stored.PreviousState, stored.PreviousReason,
 			stored.Enabled, stored.Reason).Error
 	})
 	if err != nil {

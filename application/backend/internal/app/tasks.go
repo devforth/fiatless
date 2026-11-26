@@ -9,10 +9,7 @@ import (
 )
 
 func (a *App) StartTasks() error {
-	var planned []tasks.Task
-	if a.RatesTask != nil {
-		planned = append(planned, *a.RatesTask)
-	}
+	planned := append([]tasks.Task(nil), a.RatesTasks...)
 	if a.DepositWalletAllocationTask != nil {
 		planned = append(planned, *a.DepositWalletAllocationTask)
 	}

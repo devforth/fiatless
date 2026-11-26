@@ -415,11 +415,11 @@ func liveTables(f *liveFixture) []liveTable {
 		return liveWrite{fmt.Sprintf("an operator sets the source enabled=%t", enabled), runtime, func(t *testing.T, tx *gorm.DB) {
 			write(t, tx, 1, `
 				INSERT INTO market_rate_source_states (
-					coin_id, provider, enabled, reason, detail, observed_price, peer_median, deviation_bps,
+					coin_id, provider, enabled, reason, peer_count, observed_price, peer_median, deviation_bps,
 					changed_at, changed_by
 				) VALUES (?, 'bitstamp', ?, ?, NULL, NULL, NULL, NULL, clock_timestamp(), 'operator:live-test')
 				ON CONFLICT (coin_id, provider) DO UPDATE
-				   SET enabled = EXCLUDED.enabled, reason = EXCLUDED.reason, detail = NULL,
+				   SET enabled = EXCLUDED.enabled, reason = EXCLUDED.reason, peer_count = NULL,
 				       observed_price = NULL, peer_median = NULL, deviation_bps = NULL,
 				       changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by`,
 				f.coinID, enabled, reason)

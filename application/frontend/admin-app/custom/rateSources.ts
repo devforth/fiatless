@@ -4,7 +4,7 @@ export const RATE_PROVIDERS = [
   { name: "bitfinex", label: "Bitfinex — t + symbol + USD", example: "tBTCUSD" },
   { name: "bitstamp", label: "Bitstamp — lowercase pair ending in usd", example: "btcusd" },
   { name: "gemini", label: "Gemini — lowercase pair ending in usd", example: "btcusd" },
-  { name: "coinranking", label: "Coinranking — coin uuid", example: "Qwsogvtv82FCd" },
+  { name: "btse", label: "BTSE — uppercase pair ending in -USD", example: "BTC-USD" },
 ] as const;
 
 // Not trimmed or re-cased: that would be a different instrument.

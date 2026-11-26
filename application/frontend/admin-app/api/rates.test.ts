@@ -27,10 +27,10 @@ const rate: Rate = {
   expires_at: "2026-09-06T10:02:00Z",
   usable_for_quote: true,
 };
-// The same rate as the merchant API answers it: the console reads only what Rate names.
+// The same rate as the merchant API answers it (code and price_usd): the console reads only what Rate names.
 const publicRate = {
-  ...rate, coin_id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11", quote_currency: "USD", source_count: 2,
-  sources: ["kraken", "coinpaprika"], observations: [],
+  code: rate.coin_code, price_usd: rate.price, status: rate.status, as_of: rate.as_of, expires_at: rate.expires_at,
+  sources: ["btse", "kraken"], observations: [],
 };
 
 const REFERENCE_READ = "custom:reference.read";
@@ -81,7 +81,7 @@ test("rates use the authorized console proxy and preserve exact prices and backe
     if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
     else process.env.FIATLESS_API_KEY = priorKey;
   });
-  const body = { data: [publicRate], providers: [], quote_currency: "USD", collection_enabled: false };
+  const body = { data: [publicRate], providers: [], sources: [], collection_enabled: false };
   let upstreamStatus = 200;
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
     assert.equal(new URL(String(url)).pathname, "/api/v1/rates");
@@ -129,18 +129,20 @@ const disabledSource = {
   provider: "gemini",
   enabled: false,
   reason: "outlier",
-  detail: "price deviated 6940 bps from the 3-source median",
   observed_price: "4.95",
   peer_median: EXACT_PRICE,
+  peer_count: 3,
   deviation_bps: 6940,
+  recovering_since: null,
   changed_at: "2026-09-06T15:14:12Z",
   changed_by: "collector",
 };
 
 const NOW = Date.parse("2026-11-21T12:04:00Z");
 const priceSource = (over: Partial<PriceSource>): PriceSource => ({
-  coin_code: "trx", provider: "kraken", instrument: "TRXUSD", enabled: true, reason: null, detail: null,
-  observed_price: null, peer_median: null, deviation_bps: null, changed_at: null, changed_by: null,
+  coin_code: "trx", provider: "kraken", instrument: "TRXUSD", enabled: true, reason: null,
+  observed_price: null, peer_median: null, peer_count: null, deviation_bps: null, recovering_since: null, changed_at: null,
+  changed_by: null,
   price: "0.2501", source_updated_at: "2026-11-21T12:03:54Z", received_at: "2026-11-21T12:03:55Z", ...over,
 });
 
@@ -191,32 +193,38 @@ const listing: SourcesResponse = {
   coins: [{ code: "trx", symbol: "TRX", name: "TRON" }, { code: "bnb", symbol: "BNB", name: "BNB" }, { code: "usdx", symbol: "USDX", name: "USD X" }],
   sources: [
     priceSource({}),
-    priceSource({ provider: "bitfinex", instrument: "tTRXUSD", enabled: false, reason: "outlier", detail: "price deviated 204 bps from the 3-source median",
+    priceSource({ provider: "bitfinex", instrument: "tTRXUSD", enabled: false, reason: "outlier", peer_count: 3,
       observed_price: "0.2552", peer_median: EXACT_PRICE, deviation_bps: 204, changed_at: "2026-11-20T14:12:00Z", changed_by: "collector",
-      price: "0.2552", source_updated_at: "2026-11-21T12:03:49Z" }),
+      recovering_since: "2026-11-21T11:50:00Z", price: "0.2552", source_updated_at: "2026-11-21T12:03:49Z" }),
     priceSource({ provider: "gemini", instrument: "trxusd", enabled: false, reason: "quoting a dead market", changed_at: "2026-11-21T10:00:00Z",
       changed_by: "operator:5f1e", source_updated_at: "2026-11-21T11:00:00Z" }),
-    priceSource({ provider: "coinranking", instrument: "qUhEFk1I61atv", price: null, source_updated_at: null, received_at: null }),
-    priceSource({ coin_code: "bnb", provider: "bitstamp", instrument: "bnbusd" }),
+    priceSource({ provider: "btse", instrument: "TRX-USD", price: null, source_updated_at: null, received_at: null }),
+    priceSource({ coin_code: "bnb", provider: "bitstamp", instrument: "bnbusd", price: "640.11", source_updated_at: "2026-11-21T12:01:00Z" }),
     priceSource({ coin_code: "bnb", provider: "kraken", instrument: "BNBUSD", enabled: false, changed_by: "collector" }),
   ],
-  providers: [{ provider: "kraken", next_poll_at: "2026-11-21T12:04:54Z" }, { provider: "coinranking", next_poll_at: "2026-11-21T12:00:00Z" }],
+  providers: [{ provider: "kraken", next_poll_at: "2026-11-21T12:04:54Z" }, { provider: "btse", next_poll_at: "2026-11-21T12:00:00Z" }],
   collecting: true,
 };
 
-test("the USD prices table takes the backend's price and status, counts the sources counting now, and drops an expired price", () => {
+test("the USD prices table takes the backend's price and status, counts the sources counting now, and keeps a stale coin's last price", () => {
   const rates = [
     { ...rate, coin_code: "trx", price: "0.2501", status: "fresh" as const, as_of: "2026-11-21T12:03:54Z", expires_at: "2026-11-21T12:05:54Z" },
     { ...rate, coin_code: "bnb", price: "640.05", status: "degraded" as const, as_of: "2026-11-21T12:00:00Z", expires_at: "2026-11-21T12:02:00Z" },
   ];
   const rows = priceRows(listing, rates, NOW);
+  // RATES-ALL-STALE: an expired price shows its newest counting-eligible trade and that trade's age, under "Stale".
   assert.deepEqual(rows.map((row) => [row.symbol, row.name, row.status, row.word, row.sources, row.price, row.updated]), [
-    ["BNB", "", "stale", "Stale", 1, "—", "—"],
+    ["BNB", "", "stale", "Stale", 1, "$640.11", "3 min ago"],
     ["TRX", "TRON", "fresh", "", 1, "$0.2501", "6 s ago"],
     ["USDX", "USD X", "unavailable", "No price", 0, "—", "—"],
   ]);
   assert.equal(rows[1].exact, "0.2501");
-  assert.equal(rows[0].exact, "");
+  assert.equal(rows[0].exact, "640.11");
+  // A disputed coin shows no one source's price; a stale one whose sources are all off shows none either.
+  const disputed = priceRows(listing, [{ ...rates[0], status: "disputed" as const, price: null }], NOW);
+  assert.deepEqual([disputed[1].price, disputed[1].updated], ["—", "—"]);
+  const off = { ...listing, sources: listing.sources.map((source) => source.coin_code === "bnb" ? { ...source, enabled: false } : source) };
+  assert.equal(priceRows(off, rates, NOW)[0].price, "—");
   // A degraded price that has not expired still values balances.
   assert.equal(priceRows(listing, rates, Date.parse("2026-11-21T12:01:00Z"))[0].price, "$640.05");
 });
@@ -237,15 +245,16 @@ test("one coin's sources list every provider in order; an excluded one keeps rep
     ["Bitfinex", "excluded", "$0.2552", "11 s ago"],
     ["Bitstamp", "none", "—", "—"],
     ["Gemini", "excluded", "$0.2501", "1 h ago"],
-    ["Coinranking", "silent", "—", "—"],
+    ["BTSE", "silent", "—", "—"],
   ]);
   const facts = (name: string) => lines.find((line) => line.name === name)!.facts.map((fact) => `${fact.k}: ${fact.v}`);
   assert.deepEqual(facts("Kraken"), ["Market: TRXUSD", "Last answer: 5 s ago", "Next poll: in 54 s"]);
-  assert.deepEqual(facts("Bitfinex"), ["Reason: Far from its peers", "Peers: $2.9200", "Off by: 204 bps",
-    `Changed: ${formatConsoleDateTime("2026-11-20T14:12:00Z")}`, "By: System"]);
+  // Near its peers since 11:50: the collector returns it at 12:20, owner-visible here.
+  assert.deepEqual(facts("Bitfinex"), ["Reason: Far from its peers", "Peers: $2.9200, median of 3", "Off by: 204 bps",
+    "Returns: in 16 min", `Changed: ${formatConsoleDateTime("2026-11-20T14:12:00Z")}`, "By: System"]);
   assert.deepEqual(facts("Gemini"), ["Reason: quoting a dead market", `Changed: ${formatConsoleDateTime("2026-11-21T10:00:00Z")}`, "By: Operator"]);
   assert.deepEqual(facts("Bitstamp"), ["Market: Not listed"]);
-  assert.deepEqual(facts("Coinranking"), ["Market: qUhEFk1I61atv", "Last answer: Never", "Next poll: Due"]);
+  assert.deepEqual(facts("BTSE"), ["Market: TRX-USD", "Last answer: Never", "Next poll: Due"]);
   assert.equal(lines[2].source, undefined, "an unmapped provider has a switch to flip");
   assert.deepEqual(sourceLines(listing, "usdx", NOW).map((line) => line.mark), ["none", "none", "none", "none", "none"]);
 });
@@ -305,7 +314,8 @@ test("changing a source is audited under the console prefix before the backend i
     assert.equal(new URL(String(url)).pathname, "/api/v1/rates/sources");
     assert.equal(options?.method, "POST");
     assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer rates-source-test-key");
-    assert.deepEqual(JSON.parse(String(options?.body)), body);
+    // The backend's code field: the console's own command keeps coin_code.
+    assert.deepEqual(JSON.parse(String(options?.body)), { code: body.coin_code, provider: body.provider, enabled: body.enabled, reason: body.reason });
     return new Response(JSON.stringify(confirmed), { status: 200, headers: { "content-type": "application/json" } });
   });
 

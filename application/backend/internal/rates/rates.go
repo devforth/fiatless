@@ -13,7 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -29,8 +28,9 @@ var (
 	ErrUnmappedProvider = errors.New("rate provider is not mapped for this coin")
 )
 
-// Mirrored by the CHECK on market_rate_provider_polls.provider; change both together.
-var supportedProviders = []string{"kraken", "bitfinex", "bitstamp", "gemini", "coinranking"}
+// Mirrored by the CHECKs on market_rate_provider_polls.provider and market_rate_source_states.provider; change all
+// three together.
+var supportedProviders = []string{"kraken", "bitfinex", "bitstamp", "gemini", "btse"}
 
 func SupportedProvider(provider string) bool {
 	return slices.Contains(supportedProviders, provider)
@@ -56,11 +56,12 @@ type ProviderError struct {
 func (e *ProviderError) Error() string { return "rate provider: " + e.Code }
 
 type Observation struct {
-	CoinCode        string          `json:"coin_code"`
-	Provider        string          `json:"provider"`
-	Instrument      string          `json:"instrument"`
-	QuoteCurrency   string          `json:"quote_currency"`
-	Price           decimal.Decimal `json:"price"`
+	CoinCode   string `json:"code"`
+	Provider   string `json:"provider"`
+	Instrument string `json:"instrument"`
+	// Always USD (the CHECK on market_rate_observations); the price's name says so.
+	QuoteCurrency   string          `json:"-"`
+	Price           decimal.Decimal `json:"price_usd"`
 	SourceUpdatedAt *time.Time      `json:"source_updated_at"`
 	ReceivedAt      time.Time       `json:"received_at"`
 	// A suspended source is still collected and shown but votes on nothing.
@@ -68,19 +69,28 @@ type Observation struct {
 }
 
 type SourceState struct {
-	CoinCode      string           `json:"coin_code"`
-	Provider      string           `json:"provider"`
-	Enabled       bool             `json:"enabled"`
-	Reason        string           `json:"reason"`
-	Detail        string           `json:"detail"`
-	ObservedPrice *decimal.Decimal `json:"observed_price"`
-	PeerMedian    *decimal.Decimal `json:"peer_median"`
-	DeviationBPS  *int             `json:"deviation_bps"`
-	ChangedAt     *time.Time       `json:"changed_at"`
-	ChangedBy     string           `json:"changed_by"`
+	CoinCode      string
+	Provider      string
+	Enabled       bool
+	Reason        string
+	ObservedPrice *decimal.Decimal
+	PeerMedian    *decimal.Decimal
+	// The fresh sources the median was taken over, this one included.
+	PeerCount    *int
+	DeviationBPS *int
+	ChangedAt    *time.Time
+	ChangedBy    string
 }
 
-const ReasonOutlier = "outlier"
+const (
+	ReasonOutlier = "outlier"
+	// The collector returned a source it had suspended.
+	ReasonRecovered = "recovered"
+)
+
+// A suspended source returns once its price has stayed within half the band of its peers this long; the narrower
+// band keeps a price at the band's edge from flapping in and out.
+const RecoveryCooldown = 30 * time.Minute
 
 // Judge a source against its peers, not its own history: a market-wide move would disable them all.
 // It needs a majority: with two disagreeing sources the rate stays disputed.
@@ -100,11 +110,20 @@ type Policy struct {
 	MaxDeviationBPS int
 }
 
-func DefaultPolicy() Policy { return Policy{MaxAge: 2 * time.Minute, MaxDeviationBPS: 200} }
+// A price outlives this many polls of its slowest provider, so one late poll cannot flip a coin stale.
+const freshnessPolls = 3
+
+const maximumMaxAge = 5 * time.Minute
+
+func DefaultPolicy() Policy { return Policy{MaxAge: maximumMaxAge, MaxDeviationBPS: 200} }
+
+// Derived from the polling: freshnessPolls cycles of the slowest provider.
+func MinimumMaxAge() time.Duration { return freshnessPolls * SlowestPollCycle() }
 
 func (p Policy) Validate() error {
-	if p.MaxAge < 30*time.Second || p.MaxAge > 5*time.Minute {
-		return errors.New("rate maximum age must be between 30s and 5m")
+	if minimum := MinimumMaxAge(); p.MaxAge < minimum || p.MaxAge > maximumMaxAge {
+		return fmt.Errorf("rate maximum age must be between %s and %s: %d polls of the slowest provider (%s) fit inside it",
+			minimum, maximumMaxAge, freshnessPolls, SlowestPollCycle())
 	}
 	if p.MaxDeviationBPS < 1 || p.MaxDeviationBPS > 1000 {
 		return errors.New("rate maximum deviation must be between 1 and 1000 basis points")
@@ -113,17 +132,13 @@ func (p Policy) Validate() error {
 }
 
 type Rate struct {
-	CoinID         uuid.UUID        `json:"coin_id"`
-	CoinCode       string           `json:"coin_code"`
-	QuoteCurrency  string           `json:"quote_currency"`
-	Price          *decimal.Decimal `json:"price"`
-	Status         string           `json:"status"`
-	SourceCount    int              `json:"source_count"`
-	Sources        []string         `json:"sources"`
-	AsOf           *time.Time       `json:"as_of"`
-	ExpiresAt      *time.Time       `json:"expires_at"`
-	Observations   []Observation    `json:"observations"`
-	UsableForQuote bool             `json:"usable_for_quote"`
+	CoinCode     string           `json:"code"`
+	Price        *decimal.Decimal `json:"price_usd"`
+	Status       string           `json:"status"`
+	Sources      []string         `json:"sources"`
+	AsOf         *time.Time       `json:"as_of"`
+	ExpiresAt    *time.Time       `json:"expires_at"`
+	Observations []Observation    `json:"observations"`
 }
 
 var pricePattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
@@ -165,9 +180,8 @@ func ValidateObservation(o Observation, now time.Time) error {
 }
 
 // Recomputed at read time, so a stopped collector cannot leave a price "fresh".
-func Aggregate(coinID uuid.UUID, code string, observations []Observation, now time.Time, policy Policy) Rate {
-	r := Rate{CoinID: coinID, CoinCode: code, QuoteCurrency: "USD", Status: "unavailable",
-		Sources: []string{}, Observations: []Observation{}}
+func Aggregate(code string, observations []Observation, now time.Time, policy Policy) Rate {
+	r := Rate{CoinCode: code, Status: "unavailable", Sources: []string{}, Observations: []Observation{}}
 	if policy.Validate() != nil {
 		return r
 	}
@@ -228,7 +242,7 @@ func Aggregate(coinID uuid.UUID, code string, observations []Observation, now ti
 		return r
 	}
 	r.setPrice(fresh, policy)
-	r.Status, r.UsableForQuote = "fresh", true
+	r.Status = "fresh"
 	return r
 }
 
@@ -253,7 +267,13 @@ func deviationBPS(price, reference decimal.Decimal) int {
 		Div(reference).Round(0).IntPart())
 }
 
-// Write path only. A suspended source is never re-evaluated, so a flapping source cannot re-enable itself.
+// A timestamped price whose receipt and trade are both inside the policy's age: the only kind that judges or is judged.
+func freshTimestamped(o Observation, now time.Time, policy Policy) bool {
+	return ValidateObservation(o, now) == nil && now.Before(o.ReceivedAt.Add(policy.MaxAge)) &&
+		o.SourceUpdatedAt != nil && now.Before(o.SourceUpdatedAt.Add(policy.MaxAge))
+}
+
+// Write path only. A suspended source is judged apart, by EvaluateRecoveries; this never re-enables one.
 func EvaluateSourceStates(observations []Observation, now time.Time, policy Policy) []SourceState {
 	disabled := make([]SourceState, 0)
 	if policy.Validate() != nil {
@@ -261,9 +281,7 @@ func EvaluateSourceStates(observations []Observation, now time.Time, policy Poli
 	}
 	byCoin := make(map[string][]Observation)
 	for _, o := range observations {
-		if o.Disabled || ValidateObservation(o, now) != nil ||
-			!now.Before(o.ReceivedAt.Add(policy.MaxAge)) || o.SourceUpdatedAt == nil ||
-			!now.Before(o.SourceUpdatedAt.Add(policy.MaxAge)) {
+		if o.Disabled || !freshTimestamped(o, now, policy) {
 			continue
 		}
 		byCoin[o.CoinCode] = append(byCoin[o.CoinCode], o)
@@ -278,14 +296,11 @@ func EvaluateSourceStates(observations []Observation, now time.Time, policy Poli
 			if withinDeviation(o.Price, median, policy.MaxDeviationBPS) {
 				continue
 			}
-			bps := deviationBPS(o.Price, median)
+			bps, count := deviationBPS(o.Price, median), len(fresh)
 			price, peer := o.Price, median
 			disabled = append(disabled, SourceState{
-				CoinCode: code, Provider: o.Provider, Enabled: false,
-				Reason: ReasonOutlier,
-				Detail: fmt.Sprintf("price deviated %d bps from the %d-source median",
-					bps, len(fresh)),
-				ObservedPrice: &price, PeerMedian: &peer, DeviationBPS: &bps,
+				CoinCode: code, Provider: o.Provider, Enabled: false, Reason: ReasonOutlier,
+				ObservedPrice: &price, PeerMedian: &peer, PeerCount: &count, DeviationBPS: &bps,
 				ChangedBy: "collector",
 			})
 		}
@@ -299,11 +314,52 @@ func EvaluateSourceStates(observations []Observation, now time.Time, policy Poli
 	return disabled
 }
 
+// What a poll found of one suspended source: whether its price sits within half the band of its enabled peers' rate.
+type Recovery struct {
+	CoinCode, Provider string
+	Near               bool
+	Price, PeerMedian  decimal.Decimal
+}
+
+// Write path only. Judged only when the source has a fresh timestamped price and its enabled peers alone make a fresh
+// rate; otherwise nothing is said, so a poll with too few peers neither returns a source nor resets its wait.
+func EvaluateRecoveries(observations []Observation, now time.Time, policy Policy) []Recovery {
+	judged := make([]Recovery, 0)
+	if policy.Validate() != nil {
+		return judged
+	}
+	byCoin := make(map[string][]Observation)
+	for _, o := range observations {
+		byCoin[o.CoinCode] = append(byCoin[o.CoinCode], o)
+	}
+	for code, coin := range byCoin {
+		peers := slices.DeleteFunc(slices.Clone(coin), func(o Observation) bool { return o.Disabled })
+		rate := Aggregate(code, peers, now, policy)
+		if rate.Status != "fresh" {
+			continue
+		}
+		for _, o := range coin {
+			if !o.Disabled || !freshTimestamped(o, now, policy) {
+				continue
+			}
+			judged = append(judged, Recovery{CoinCode: code, Provider: o.Provider, Price: o.Price, PeerMedian: *rate.Price,
+				Near: withinDeviation(o.Price, *rate.Price, policy.MaxDeviationBPS/2)})
+		}
+	}
+	sort.Slice(judged, func(i, j int) bool {
+		if judged[i].CoinCode != judged[j].CoinCode {
+			return judged[i].CoinCode < judged[j].CoinCode
+		}
+		return judged[i].Provider < judged[j].Provider
+	})
+	return judged
+}
+
 func (r *Rate) setPrice(observations []Observation, policy Policy) {
 	ordered := append([]Observation(nil), observations...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Price.LessThan(ordered[j].Price) })
 	price := medianPrice(ordered)
-	r.Price, r.SourceCount = &price, len(ordered)
+	r.Price = &price
 	for _, o := range ordered {
 		r.Sources = append(r.Sources, o.Provider)
 		expires := o.ReceivedAt.Add(policy.MaxAge)

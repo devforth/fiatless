@@ -1,7 +1,7 @@
 // The S network page and list: the status word, the hero's figures, what needs a person and the sweep line.
 import { chainScannerState, blocksBehind, chainPosition, treasuryHistoryFailure, type ChainRow, type ConfirmationRule, type NetworkStatus } from "./chainStatus.js";
 import { addExactDecimals, formatAssetAmount, isNonZeroExactDecimal, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
-import { agoText, homeHero, unpricedNote, usdText, type HomeRow } from "./homeBalances.js";
+import { agoText, homeHero, totalNote, usdText, type HomeRow } from "./homeBalances.js";
 import type { SweepState } from "./sweeps.js";
 import { countOffer, gapLine, stakedText, type CountOffer, type TreasuryAsset, type TreasuryNetwork } from "./treasuryCount.js";
 import type { Shortfall } from "./treasuryReceive.js";
@@ -44,7 +44,7 @@ export const holding = (amount: string | null | undefined, symbol: string): stri
   return shown.text === "-" ? "—" : `${shown.text}${shown.truncated ? "…" : ""} ${symbol}`;
 };
 
-/** note: the mark beside a dollar total that leaves an unpriced coin out (Home's unpricedNote). */
+/** note: the mark beside a dollar total that leaves an unpriced coin out or counts a one-source price (Home's totalNote). */
 export type NetworkHero = { total: string; deposits: string; helper: string; note: string; single: boolean };
 
 // One asset: its own units. Several: dollars, as Home counts them; an asset with no price stays out, and the mark says so.
@@ -61,7 +61,7 @@ export function networkHero(custody: TreasuryNetwork | null, rows: HomeRow[], te
     };
   }
   const hero = homeHero(rows);
-  return { total: hero.total, deposits: hero.deposits, helper: "", note: unpricedNote(hero.unpriced, testnet), single: false };
+  return { total: hero.total, deposits: hero.deposits, helper: "", note: totalNote(hero, testnet), single: false };
 }
 
 /** An asset's row in the Assets table: on chain, the ledger's figure only where it differs, and the rest as one note. */

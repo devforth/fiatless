@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { formatConsoleDateTime } from "./consoleDate.js";
 import {
-  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, networksDelayed, treasurySeries, unpricedNote, usdText, waited,
+  assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, networksDelayed, totalNote, treasurySeries, usdText, waited,
   type AttentionPayout, type Checkpoint, type LatestItem, type TreasuryRow,
 } from "./homeBalances.js";
 import type { Rate } from "./rates.js";
@@ -121,23 +121,27 @@ test("the hero sums custody and customer addresses in dollars; an unpriced asset
     asset(),
     asset({ asset_id: "xrp", symbol: "XRP", payable: "10", custody: { ...asset().custody!, amount: "984.4", deposits: "0" } }),
   ])], named, [], [rate()], NOW);
-  assert.deepEqual(homeHero(rows), { total: "≈ $11,000", deposits: "≈ $1,000", unpriced: ["XRP"] });
-  assert.deepEqual(homeHero([]), { total: "—", deposits: "—", unpriced: [] });
+  assert.deepEqual(homeHero(rows), { total: "≈ $11,000", deposits: "≈ $1,000", unpriced: ["XRP"], single: [] });
+  assert.deepEqual(homeHero([]), { total: "—", deposits: "—", unpriced: [], single: [] });
   // Money held with no price has unknown dollars, never "≈ $0"; nothing held is zero.
   const unpriced = homeBalanceRows([network([asset({ payable: "0" })])], named, [], [], NOW);
-  assert.deepEqual(homeHero(unpriced), { total: "—", deposits: "—", unpriced: ["ETH"] });
+  assert.deepEqual(homeHero(unpriced), { total: "—", deposits: "—", unpriced: ["ETH"], single: [] });
   assert.equal(usdText("17850.99"), "≈ $17,850", "whole dollars, never rounded up");
   assert.equal(usdText("0.4"), "< $1");
 });
 
 test("the hero names what it leaves out only behind its mark: no helper line, no Ready row, prices on testnet in the note", () => {
-  assert.equal(unpricedNote([], true), "", "every coin priced: no mark, not even on testnet");
-  assert.equal(unpricedNote(["TRX"], false), "TRX has no price, so its value is left out of the total.");
-  assert.equal(unpricedNote(["USDC", "TRX", "XRP"], true),
+  assert.equal(totalNote({ unpriced: [], single: [] }, true), "", "every coin priced: no mark, not even on testnet");
+  assert.equal(totalNote({ unpriced: ["TRX"], single: [] }, false), "TRX has no price, so its value is left out of the total.");
+  assert.equal(totalNote({ unpriced: ["USDC", "TRX", "XRP"], single: [] }, true),
     "USDC, TRX and XRP have no price, so their value is left out of the total. The rest is at mainnet prices.");
+  assert.equal(totalNote({ unpriced: [], single: ["BNB"] }, false), "BNB is priced from one source.");
+  assert.equal(totalNote({ unpriced: ["TRX"], single: ["BNB", "SOL"] }, true),
+    "TRX has no price, so its value is left out of the total. BNB and SOL are priced from one source. The rest is at mainnet prices.");
+  assert.equal(totalNote({ unpriced: [], single: ["BNB"] }, true), "BNB is priced from one source. At mainnet prices.");
   const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
   assert.match(page, /<Tile [^>]*label="In custody" :figure="hero\.total" :note="heroNote"\s+:rows="\[\{ label: 'In customer addresses', value: hero\.deposits \}\]" \/>/);
-  assert.match(page, /const heroNote = computed\(\(\) => unpricedNote\(hero\.value\.unpriced, testnet\.value\)\);/);
+  assert.match(page, /const heroNote = computed\(\(\) => totalNote\(hero\.value, testnet\.value\)\);/);
   assert.doesNotMatch(page, /Ready to pay out|:helper=|Without |At mainnet prices/);
   const tile = readFileSync(new URL("./Tile.vue", import.meta.url), "utf8");
   assert.match(tile, /\{\{ figure \}\}<NoteMark v-if="note" :text="note" label="About this total" \/>/);
@@ -302,12 +306,13 @@ test("a network the names read does not know keeps the treasury's own name", () 
   assert.equal(row.network, "Ethereum");
 });
 
-test("USD is of the on-chain figure, exactly, and omitted when the rate is not eligible", () => {
+test("USD is of the on-chain figure, exactly, and omitted when the rate is no price", () => {
   const usd = (entry: Rate, extra: Partial<TreasuryAsset> = {}) => homeBalanceRows([network([asset(extra)])], named, [], [entry], NOW)[0].usd;
   assert.equal(usd(rate()), "11,000");
   assert.equal(usd(rate({ price: "1" }), { custody: { ...asset().custody!, amount: "123456789.123456789012345678" } }), "123,456,789.12");
   assert.equal(usd(rate({ status: "disputed" })), null);
-  assert.equal(usd(rate({ usable_for_quote: false })), null);
+  assert.equal(usd(rate({ status: "stale" })), null);
+  assert.equal(usd(rate({ status: "degraded", price: "2001" })), "11,005.5", "one source is still a price");
   assert.equal(usd(rate({ expires_at: "2026-09-22T11:00:00Z" })), null);
   assert.equal(usd(rate({ price: null })), null);
   // No treasury row names the asset's coin: the console's catalog does, by code.
@@ -315,6 +320,26 @@ test("USD is of the on-chain figure, exactly, and omitted when the rate is not e
   assert.equal(viaCatalog[0].usd, "11,000");
   assert.equal(homeBalanceRows([network([asset()])], [], [], [rate()], NOW, [{ id: "eth", coin_id: "coin-eth" }])[0].usd, null,
     "a coin id alone joined a rate");
+});
+
+// RATES-FLICKER: USDC on nile2 had one fresh source as often as two, and the In custody figure swung by its 9,990.
+test("a price from one source is counted in the total and named beside it, never dropped", () => {
+  const usdc: TreasuryRow = { blockchain_id: NET, chain_name: "Ethereum", network: "SEPOLIA", chain_asset_id: "usdc", coin_code: "usdc" };
+  const held = (rates: Rate[]) => homeBalanceRows([network([
+    asset(),
+    asset({ asset_id: "usdc", symbol: "USDC", payable: "9990", custody: { ...asset().custody!, amount: "9990", deposits: "0" } }),
+  ])], [...named, usdc], [], rates, NOW);
+  const single = held([rate(), rate({ coin_code: "usdc", price: "0.9998", status: "degraded" })]);
+  assert.deepEqual(homeHero(single), { total: "≈ $20,988", deposits: "≈ $1,000", unpriced: [], single: ["USDC"] },
+    "11,000 for the ETH and 9,988.002 for the USDC");
+  assert.equal(single.find((row) => row.key === "usdc")?.single, true);
+  assert.equal(totalNote(homeHero(single), false), "USDC is priced from one source.");
+  // Two sources: counted the same, and nothing to say.
+  const fresh = homeHero(held([rate(), rate({ coin_code: "usdc", price: "0.9998" })]));
+  assert.deepEqual([fresh.total, fresh.single, totalNote(fresh, false)], ["≈ $20,988", [], ""]);
+  // A stale price is no price: left out and named as before.
+  const stale = homeHero(held([rate(), rate({ coin_code: "usdc", price: "0.9998", status: "stale" })]));
+  assert.deepEqual([stale.total, stale.unpriced, stale.single], ["≈ $11,000", ["USDC"], []]);
 });
 
 test("a network is delayed unless it is scanned, at the head, fresh, not failing and not halted", () => {

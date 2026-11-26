@@ -136,7 +136,6 @@
           </div>
         </section>
 
-        <p v-if="usesCoinranking" class="s-muted m-0">Data provided by Coinranking</p>
       </template>
     </div>
   </main>
@@ -196,7 +195,6 @@ const excluded = computed(() => (answer.value ? excludedPairs(answer.value) : []
 const coinOptions = computed(() => prices.value.map((row) => ({ id: row.code, label: row.symbol })));
 const selected = computed(() => prices.value.find((row) => row.code === coin.value) ?? prices.value[0]);
 const lines = computed(() => (answer.value && selected.value ? sourceLines(answer.value, selected.value.code, now.value) : []));
-const usesCoinranking = computed(() => answer.value?.sources.some((source) => source.provider === "coinranking") ?? false);
 
 const isOpen = (line: SourceLine) => openProvider.value === line.provider || asking.value === line.provider;
 function toggle(line: SourceLine) {

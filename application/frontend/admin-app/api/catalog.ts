@@ -28,9 +28,9 @@ export const DEPLOYMENTS_SQL = `
 // instrument only, and none for an instrument two coins share. Prices are text, never a float.
 export const RATE_SOURCES_SQL = `
   SELECT coin.code AS coin_code, mapping.key AS provider, mapping.value #>> '{}' AS instrument,
-         COALESCE(state.enabled, true) AS enabled, state.reason, state.detail,
-         state.observed_price::text AS observed_price, state.peer_median::text AS peer_median, state.deviation_bps,
-         state.changed_at, state.changed_by,
+         COALESCE(state.enabled, true) AS enabled, state.reason,
+         state.observed_price::text AS observed_price, state.peer_median::text AS peer_median, state.peer_count,
+         state.deviation_bps, state.recovering_since, state.changed_at, state.changed_by,
          observation.price::text AS price, observation.source_updated_at, observation.received_at
     FROM public.coins AS coin
     JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(coin.meta->'rate_sources') = 'object'

@@ -7,15 +7,27 @@ import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
 // reading is the last point, so the series ends at the figure Home shows. treasury_custody keeps only that reading.
 export const HOLDING_DAYS = 30;
 
-// A history that is not whole cannot prove what the treasury held, so that asset answers no series. The treasury's
-// history_complete in wallet_asset_balances is its walk's status, read here without summing its effects. An asset
-// with no reading, or a treasury with no wallet to keep its movements, has no series: nothing anchors it.
+// The window ($1, its first movement's instant) needs only its own movements: they are all kept when the live scanner
+// has scanned past the reading, is not halted, has passed or re-anchored over no block since $1, and either tracked the
+// treasury before the window (it is provisioned after the treasury, so from its first block on) or the treasury's
+// history was walked whole. An EVM treasury that has paid out never completes that walk, and still charts.
+// An asset with no reading, or a treasury with no wallet to keep its movements, has no series: nothing anchors it.
 export const HOLDINGS_SQL = `
   SELECT custody.blockchain_id, custody.chain_asset_id, custody.treasury_balance::text AS amount, custody.read_at,
-         meta.history_sync_status = 'completed' AS history_complete
+         COALESCE((point.created_at <= $1::timestamptz OR meta.history_sync_status = 'completed')
+                  AND point.halted_at IS NULL
+                  AND point.next_position > custody.position
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.audit_events AS passed
+                       WHERE passed.target_type = 'chain_sync_checkpoint' AND passed.target_id = point.id::text
+                         AND passed.occurred_at >= $1::timestamptz
+                         AND passed.action IN ('chain_sync_checkpoint.reanchor', 'chain_sync_checkpoint.pass_untraceable')),
+                  false) AS covered
     FROM public.treasury_custody AS custody
     JOIN public.wallet_meta AS meta ON meta.blockchain_id = custody.blockchain_id
     JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.address = meta.main_wallet
+    LEFT JOIN public.chain_sync_checkpoints AS point
+      ON point.blockchain_id = custody.blockchain_id AND point.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
    ORDER BY custody.blockchain_id, custody.chain_asset_id
 `;
 
@@ -48,7 +60,7 @@ export function holdingDays(now: number): string[] {
 // The holding at each day's end: the reading, less what moved on later days. A later-dated movement in a block the
 // reading holds is today's, so the last point is the reading itself.
 export function holdingSeries(reading: Row, moves: Row[], days: string[]): string[] | null {
-  if (reading.history_complete !== true) return null;
+  if (reading.covered !== true) return null;
   const today = days[days.length - 1];
   const mine = moves.filter((move) => move.blockchain_id === reading.blockchain_id && move.chain_asset_id === reading.chain_asset_id);
   if (mine.some((move) => typeof move.day !== "string")) return null;
@@ -69,7 +81,8 @@ export function initHoldingsApi(app: express.Application, admin: AdminForth) {
         const days = holdingDays(Date.now());
         try {
           // The first day's own movements change no point: they are before its end.
-          const [readings, moves] = await Promise.all([query(HOLDINGS_SQL), query(HOLDING_MOVES_SQL, [`${days[1]}T00:00:00Z`])]);
+          const from = `${days[1]}T00:00:00Z`;
+          const [readings, moves] = await Promise.all([query(HOLDINGS_SQL, [from]), query(HOLDING_MOVES_SQL, [from])]);
           res.json({
             days,
             holdings: readings.map((reading) => {

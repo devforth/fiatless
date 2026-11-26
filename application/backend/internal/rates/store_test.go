@@ -9,13 +9,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/constants"
 	appdb "fiatless/internal/db"
+	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -70,7 +74,8 @@ func TestMarketRateMigrationSeedsStarterCoinsAndPreservesOverrides(t *testing.T)
 	}
 }
 
-func TestMarketRateMigrationMatchesStarterMetadata(t *testing.T) {
+// An upgraded install reaches the seeds' mappings: migration 13's starter set and every repair after it.
+func TestMarketRateMigrationsMatchStarterMetadata(t *testing.T) {
 	owner := testutil.NewPostgresDB(t)
 	if err := owner.Transaction(func(tx *gorm.DB) error {
 		return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 13)).Error
@@ -81,11 +86,9 @@ func TestMarketRateMigrationMatchesStarterMetadata(t *testing.T) {
 		rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, ?, ?)`,
 			coin.CoinID(), coin.Code, coin.Name, coin.Symbol)
 	}
-	migration, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "13_market_rates_with_shared_polling.up.sql"))
-	if err != nil {
-		t.Fatal(err)
+	for _, migration := range upMigrationsFrom(t, 13) {
+		rateExec(t, owner, migration)
 	}
-	rateExec(t, owner, string(migration))
 	for _, coin := range constants.Coins {
 		var raw []byte
 		if err := owner.Raw(`SELECT meta->'rate_sources' FROM coins WHERE id = ?`, coin.CoinID()).Row().Scan(&raw); err != nil {
@@ -98,13 +101,42 @@ func TestMarketRateMigrationMatchesStarterMetadata(t *testing.T) {
 	}
 }
 
+// The up migrations from version, in order, as golang-migrate applies them.
+func upMigrationsFrom(t *testing.T, version int) []string {
+	t.Helper()
+	dir := testutil.MigrationsDir(t)
+	names, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byVersion := map[int]string{}
+	for _, name := range names {
+		number, err := strconv.Atoi(strings.SplitN(filepath.Base(name), "_", 2)[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if number >= version {
+			byVersion[number] = name
+		}
+	}
+	var bodies []string
+	for _, number := range slices.Sorted(maps.Keys(byVersion)) {
+		body, err := os.ReadFile(byVersion[number])
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodies = append(bodies, string(body))
+	}
+	return bodies
+}
+
 func rateStoreFixture(t *testing.T) (*Store, *gorm.DB, uuid.UUID) {
 	t.Helper()
 	owner := testutil.NewPostgresDB(t)
 	coinID := uuid.New()
 	if err := owner.Exec(`INSERT INTO coins (id, code, name, symbol, meta)
 		VALUES (?, 'btc', 'Bitcoin', 'BTC',
-		'{"rate_sources":{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","coinranking":"Qwsogvtv82FCd"}}')`, coinID).Error; err != nil {
+		'{"rate_sources":{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","btse":"BTC-USD"}}')`, coinID).Error; err != nil {
 		t.Fatal(err)
 	}
 	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, owner, testutil.PostgresRuntimeRole)),
@@ -165,7 +197,7 @@ func TestStoreDiscoversCoinsAddedAfterStartup(t *testing.T) {
 	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol)
 		VALUES (?, 'doge', 'Dogecoin', 'DOGE')`, coinID)
 	rows, err = store.List(ctx, nil, DefaultPolicy())
-	if err != nil || len(rows) != 2 || rows[1].CoinCode != "doge" || rows[1].CoinID != coinID || rows[1].Status != "unavailable" {
+	if err != nil || len(rows) != 2 || rows[1].CoinCode != "doge" || rows[1].Status != "unavailable" {
 		t.Fatalf("new registry coin requires a code change or restart: %#v, %v", rows, err)
 	}
 	rateExec(t, owner, `UPDATE coins SET meta = '{"rate_sources":{"kraken":"XDGUSD"}}' WHERE id = ?`, coinID)
@@ -433,10 +465,10 @@ func TestStoreRoundTripsExactPricesAndMakesMissingOrStaleRatesUnusable(t *testin
 		t.Fatalf("list: %#v, %v", rows, err)
 	}
 	btc, trx := rows[0], rows[1]
-	if btc.CoinCode != "btc" || btc.CoinID != coinID || btc.Price == nil || btc.Price.String() != price || btc.SourceCount != 1 {
+	if btc.CoinCode != "btc" || btc.Price == nil || btc.Price.String() != price || len(btc.Sources) != 1 {
 		t.Fatalf("exact BTC price did not survive PostgreSQL: %#v", btc)
 	}
-	if trx.CoinCode != "trx" || trx.Price != nil || trx.Status != "unavailable" || trx.UsableForQuote {
+	if trx.CoinCode != "trx" || trx.Price != nil || trx.Status != "unavailable" {
 		t.Fatalf("missing rate presented as available: %#v", trx)
 	}
 	if _, err := store.List(ctx, []string{"not-registered"}, DefaultPolicy()); !errors.Is(err, ErrUnknownCoin) {
@@ -446,7 +478,7 @@ func TestStoreRoundTripsExactPricesAndMakesMissingOrStaleRatesUnusable(t *testin
 		SET source_updated_at = clock_timestamp() - interval '10 minutes',
 		    received_at = clock_timestamp() WHERE coin_id = ?`, coinID)
 	rows, err = store.List(ctx, []string{"btc"}, DefaultPolicy())
-	if err != nil || len(rows) != 1 || rows[0].Price != nil || rows[0].Status != "stale" || rows[0].UsableForQuote {
+	if err != nil || len(rows) != 1 || rows[0].Price != nil || rows[0].Status != "stale" {
 		t.Fatalf("stale source was made fresh by receipt: %#v, %v", rows, err)
 	}
 }
@@ -534,7 +566,7 @@ func TestStoreDoesNotRefreshReplayedOrOlderSourceTimestamps(t *testing.T) {
 func TestStoreHonorsProviderCadencesAndRetryAfter(t *testing.T) {
 	store, owner, _ := rateStoreFixture(t)
 	ctx := context.Background()
-	for provider, minimum := range map[string]float64{"kraken": 59, "bitfinex": 59, "bitstamp": 59, "gemini": 59, "coinranking": 599} {
+	for provider, minimum := range map[string]float64{"kraken": 24, "bitfinex": 24, "bitstamp": 24, "gemini": 24, "btse": 24} {
 		claim, claimed, err := store.claim(ctx, provider)
 		if err != nil || !claimed {
 			t.Fatalf("%s claim: %v, %v", provider, claimed, err)
@@ -617,13 +649,16 @@ func (p storeTestProvider) Fetch(ctx context.Context, assets []Asset) ([]Observa
 }
 
 func TestCollectorRotatesConfiguredAssetsDespiteFailedPolls(t *testing.T) {
-	for provider, limit := range map[string]int{"kraken": 8, "bitfinex": 7, "coinranking": 50} {
+	for provider, limit := range map[string]int{"kraken": 8, "bitfinex": 7, "btse": 8} {
 		t.Run(provider, func(t *testing.T) {
 			store, owner, _ := rateStoreFixture(t)
 			for i := range limit + 3 {
 				instrument := fmt.Sprintf("TST%02dUSD", i)
-				if provider == "bitfinex" {
+				switch provider {
+				case "bitfinex":
 					instrument = "t" + instrument
+				case "btse":
+					instrument = fmt.Sprintf("TST%02d-USD", i)
 				}
 				rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta)
 					VALUES (?, ?, 'Test asset', 'TST',
@@ -679,7 +714,7 @@ func TestCollectorCoordinatesConcurrentReplicas(t *testing.T) {
 	}}
 	const replicas = 12
 	start := make(chan struct{})
-	errors := make(chan error, replicas)
+	outcomes := make(chan error, replicas)
 	var workers sync.WaitGroup
 	for range replicas {
 		replica, err := NewStore(store.db)
@@ -690,16 +725,24 @@ func TestCollectorCoordinatesConcurrentReplicas(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			<-start
-			errors <- replica.Collect(context.Background(), []Provider{provider}, DefaultPolicy())
+			outcomes <- replica.Collect(context.Background(), []Provider{provider}, DefaultPolicy())
 		}()
 	}
 	close(start)
 	workers.Wait()
-	close(errors)
-	for err := range errors {
-		if err != nil {
+	close(outcomes)
+	// The one that polled finishes clean; every other replica records a heartbeat, neither a clean cycle nor a failure.
+	clean := 0
+	for err := range outcomes {
+		switch {
+		case err == nil:
+			clean++
+		case !errors.Is(err, tasks.ErrContended):
 			t.Fatal(err)
 		}
+	}
+	if clean != 1 {
+		t.Fatalf("%d replicas polled cleanly, want the one that held the claim", clean)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("one due provider fetched %d times across replicas", calls.Load())
@@ -761,7 +804,6 @@ func TestCollectorKeepsValidPartialResultsAndDoesNotRefreshMissingQuotes(t *test
 	}
 }
 
-// Coinranking is absent on purpose: it has no source time, so it can never be a peer.
 func rateSuspensionFixture(t *testing.T) (*Store, *gorm.DB, uuid.UUID) {
 	t.Helper()
 	owner := testutil.NewPostgresDB(t)
@@ -853,8 +895,7 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 		suspended.ObservedPrice == nil || suspended.ObservedPrice.String() != "4.95" ||
 		suspended.PeerMedian == nil || suspended.PeerMedian.String() != "2.92" ||
 		suspended.DeviationBPS == nil || *suspended.DeviationBPS != 6952 ||
-		suspended.Detail != "price deviated 6952 bps from the 3-source median" ||
-		suspended.ChangedAt == nil {
+		suspended.PeerCount == nil || *suspended.PeerCount != 3 || suspended.ChangedAt == nil {
 		t.Fatalf("bitfinex suspension = %+v", suspended)
 	}
 	for _, provider := range []string{"kraken", "bitstamp"} {
@@ -875,7 +916,7 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 	}
 	rate := rows[0]
 	if rate.Status != "fresh" || rate.Price == nil || rate.Price.String() != "2.915" ||
-		rate.SourceCount != 2 || slices.Contains(rate.Sources, "bitfinex") {
+		len(rate.Sources) != 2 || slices.Contains(rate.Sources, "bitfinex") {
 		t.Fatalf("the suspended source still moved the rate: %+v", rate)
 	}
 	stored := false
@@ -906,7 +947,7 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 		t.Fatal(err)
 	}
 	if stored := rateSourceState(t, states, "bitfinex"); !stored.Enabled ||
-		stored.Detail != "" || stored.ObservedPrice != nil || stored.DeviationBPS != nil {
+		stored.PeerCount != nil || stored.ObservedPrice != nil || stored.DeviationBPS != nil {
 		t.Fatalf("stored state after restoring = %+v", stored)
 	}
 
@@ -914,7 +955,7 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("list after restoring = %+v, %v", rows, err)
 	}
-	if rows[0].SourceCount != 3 || rows[0].Price == nil || rows[0].Price.String() != "2.92" ||
+	if len(rows[0].Sources) != 3 || rows[0].Price == nil || rows[0].Price.String() != "2.92" ||
 		!slices.Contains(rows[0].Sources, "bitfinex") {
 		t.Fatalf("a restored source does not contribute: %+v", rows[0])
 	}
@@ -956,14 +997,14 @@ func TestSetSourceStateNamesUnknownCoinsAndUnmappedProviders(t *testing.T) {
 func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 	_, owner, coinID := rateSuspensionFixture(t)
 	insert := `INSERT INTO market_rate_source_states (
-			coin_id, provider, enabled, reason, detail,
-			observed_price, peer_median, deviation_bps, changed_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			coin_id, provider, enabled, reason, peer_count,
+			observed_price, peer_median, deviation_bps, changed_by, recovering_since
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	testutil.WithPostgresRole(t, owner, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
 		// Positive control: without it every refusal below could come from a typo.
 		if err := db.Exec(insert, coinID, "bitstamp", false, "outlier",
-			"price deviated 6952 bps from the 3-source median", "4.95", "2.92", 6952, "collector").Error; err != nil {
+			3, "4.95", "2.92", 6952, "collector", time.Now()).Error; err != nil {
 			t.Fatalf("a well-formed suspension was refused: %v", err)
 		}
 
@@ -972,28 +1013,37 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 			constraint string
 		}{
 			"enabled with evidence": {
-				[]any{coinID, "kraken", true, "restored", nil, "4.95", "2.92", 6952, "operator:console"},
+				[]any{coinID, "kraken", true, "restored", 3, "4.95", "2.92", 6952, "operator:console", nil},
 				"market_rate_source_states_enabled_carries_no_evidence"},
 			"half the evidence": {
-				[]any{coinID, "kraken", false, "outlier", nil, "4.95", nil, nil, "collector"},
+				[]any{coinID, "kraken", false, "outlier", nil, "4.95", "2.92", 6952, "collector", nil},
 				"market_rate_source_states_evidence_is_whole"},
 			"disabled without a reason": {
-				[]any{coinID, "kraken", false, nil, nil, nil, nil, nil, "collector"},
+				[]any{coinID, "kraken", false, nil, nil, nil, nil, nil, "collector", nil},
 				"market_rate_source_states_disabled_states_a_reason"},
 			"an unattributed change": {
-				[]any{coinID, "kraken", true, "restored", nil, nil, nil, nil, "mallory"},
+				[]any{coinID, "kraken", true, "restored", nil, nil, nil, nil, "mallory", nil},
 				"market_rate_source_states_changed_by_identity"},
 			"a negative distance": {
-				[]any{coinID, "kraken", false, "outlier", nil, "4.95", "2.92", -1, "collector"},
+				[]any{coinID, "kraken", false, "outlier", 3, "4.95", "2.92", -1, "collector", nil},
 				"market_rate_source_states_deviation_is_a_distance"},
 			"a free price": {
-				[]any{coinID, "kraken", false, "outlier", nil, "0", "2.92", 6952, "collector"},
+				[]any{coinID, "kraken", false, "outlier", 3, "0", "2.92", 6952, "collector", nil},
 				"market_rate_source_states_observed_price_usable"},
-			"a blank detail": {
-				[]any{coinID, "kraken", false, "outlier", "   ", nil, nil, nil, "collector"},
-				"market_rate_source_states_detail_shape"},
+			"a median of two": {
+				[]any{coinID, "kraken", false, "outlier", 2, "4.95", "2.92", 6952, "collector", nil},
+				"market_rate_source_states_peer_count_is_a_quorum"},
+			"a person's suspension waiting to return": {
+				[]any{coinID, "kraken", false, "under review", nil, nil, nil, nil, "operator:console", time.Now()},
+				"market_rate_source_states_only_a_collector_outlier_returns"},
+			"an enabled source waiting to return": {
+				[]any{coinID, "kraken", true, "outlier", nil, nil, nil, nil, "collector", time.Now()},
+				"market_rate_source_states_only_a_collector_outlier_returns"},
+			"a retired venue": {
+				[]any{coinID, "coinranking", true, "restored", nil, nil, nil, nil, "operator:console", nil},
+				"market_rate_source_states_provider_check"},
 			"an unimplemented venue": {
-				[]any{coinID, "binance", true, "restored", nil, nil, nil, nil, "operator:console"},
+				[]any{coinID, "binance", true, "restored", nil, nil, nil, nil, "operator:console", nil},
 				"market_rate_source_states_provider_check"},
 		} {
 			t.Run(name, func(t *testing.T) {
@@ -1021,8 +1071,7 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 		}
 		for name, write := range map[string]func() error{
 			"insert": func() error {
-				return db.Exec(insert, coinID, "gemini", false, "outlier",
-					"price deviated 6952 bps from the 3-source median", "4.95", "2.92", 6952, "collector").Error
+				return db.Exec(insert, coinID, "gemini", false, "outlier", 3, "4.95", "2.92", 6952, "collector", nil).Error
 			},
 			"update": func() error { return db.Exec(`UPDATE market_rate_source_states SET reason = 'restored'`).Error },
 			"delete": func() error { return db.Exec(`DELETE FROM market_rate_source_states`).Error },
@@ -1106,7 +1155,188 @@ func TestAManualSuspensionIsNeverOverwrittenByTheCollector(t *testing.T) {
 	}
 	manual := rateSourceState(t, states, "bitfinex")
 	if manual.Enabled || manual.Reason != "under review" || manual.ChangedBy != "operator:console" ||
-		manual.ObservedPrice != nil || manual.Detail != "" {
+		manual.ObservedPrice != nil || manual.PeerCount != nil {
 		t.Fatalf("the collector overwrote an operator's suspension: %+v", manual)
+	}
+}
+
+// RATES-FLICKER: a suspended source used to stay out for good, so sources only ever decreased. It returns once its
+// price has stayed within half the band of its peers for the cooldown, and the return is audited.
+func TestAnOutlierReturnsAfterItsCooldownWithAnAuditRow(t *testing.T) {
+	store, owner, coinID := rateSuspensionFixture(t)
+	ctx := context.Background()
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"kraken": "2.92", "bitstamp": "2.91"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{"bitfinex": "4.95"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	if rateSourceState(t, mustSourceStates(t, store), "bitfinex").Enabled {
+		t.Fatal("the outlier was never suspended, so its return proves nothing")
+	}
+	waiting := func() *time.Time {
+		t.Helper()
+		var since *time.Time
+		if err := owner.Raw(`SELECT recovering_since FROM market_rate_source_states WHERE coin_id = ? AND provider = 'bitfinex'`,
+			coinID).Row().Scan(&since); err != nil {
+			t.Fatal(err)
+		}
+		return since
+	}
+	poll := func(price string) {
+		t.Helper()
+		ratePollDue(t, owner, "bitfinex")
+		if err := store.Collect(ctx, ratePricedProviders(map[string]string{"bitfinex": price}), DefaultPolicy()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Peers make 2.915. 2.93 is 51 bps off, inside half the 200 bps band: the wait starts, the source stays out.
+	poll("2.93")
+	if since := waiting(); since == nil || rateSourceState(t, mustSourceStates(t, store), "bitfinex").Enabled {
+		t.Fatalf("a near price: waiting since %v; the source returned before its cooldown", since)
+	}
+	// 2.96 is 154 bps off: inside the band that suspends, outside the one that returns. The wait starts over.
+	poll("2.96")
+	if since := waiting(); since != nil {
+		t.Fatalf("a price outside half the band kept the wait from %v", since)
+	}
+	poll("2.92")
+	if waiting() == nil {
+		t.Fatal("a near price again did not start a new wait")
+	}
+	rateExec(t, owner, `UPDATE market_rate_source_states
+		SET recovering_since = recovering_since - make_interval(secs => ?) - interval '1 second'
+		WHERE coin_id = ? AND provider = 'bitfinex'`, RecoveryCooldown.Seconds(), coinID)
+	poll("2.925")
+	returned := rateSourceState(t, mustSourceStates(t, store), "bitfinex")
+	if !returned.Enabled || returned.Reason != ReasonRecovered || returned.ChangedBy != "collector" ||
+		returned.ObservedPrice != nil || returned.PeerMedian != nil || returned.PeerCount != nil || waiting() != nil {
+		t.Fatalf("after its cooldown near its peers the source is %+v", returned)
+	}
+	var audits []struct {
+		ActorType, ActorID, TargetID string
+		Before, After, Metadata      string
+	}
+	if err := owner.Raw(`SELECT actor_type, actor_id, target_id, before_state::text AS before,
+		       after_state::text AS after, metadata::text AS metadata
+		  FROM audit_events WHERE action = 'rate_source.recover'`).Scan(&audits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(audits) != 1 || audits[0].ActorType != "worker" || audits[0].ActorID != "collector" ||
+		audits[0].TargetID != "btc:bitfinex" || audits[0].Before != `{"reason": "outlier", "enabled": false}` ||
+		audits[0].After != `{"reason": "recovered", "enabled": true}` ||
+		!strings.Contains(audits[0].Metadata, `"price": "2.925"`) || !strings.Contains(audits[0].Metadata, `"peer_median": "2.915"`) ||
+		!strings.Contains(audits[0].Metadata, `"suspended_price": "4.95"`) {
+		t.Fatalf("the return's audit rows = %+v", audits)
+	}
+	rows, err := store.List(ctx, []string{"btc"}, DefaultPolicy())
+	if err != nil || len(rows) != 1 || !slices.Contains(rows[0].Sources, "bitfinex") {
+		t.Fatalf("the returned source does not count: %+v, %v", rows, err)
+	}
+	// Back from the collector, a fresh deviation suspends it again: the return is no exemption.
+	poll("4.96")
+	if again := rateSourceState(t, mustSourceStates(t, store), "bitfinex"); again.Enabled || again.Reason != ReasonOutlier {
+		t.Fatalf("a returned source that strays again is %+v", again)
+	}
+}
+
+// A person's suspension is theirs: near its peers for any time, it never returns by itself.
+func TestAPersonsSuspensionNeverReturnsByItself(t *testing.T) {
+	store, owner, coinID := rateSuspensionFixture(t)
+	ctx := context.Background()
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"kraken": "2.92", "bitstamp": "2.91"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", false, "outlier", "operator:console"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		ratePollDue(t, owner, "bitfinex")
+		if err := store.Collect(ctx, ratePricedProviders(map[string]string{"bitfinex": "2.915"}), DefaultPolicy()); err != nil {
+			t.Fatal(err)
+		}
+		rateExec(t, owner, `UPDATE market_rate_source_states SET changed_at = changed_at - interval '1 day'
+			WHERE coin_id = ? AND provider = 'bitfinex'`, coinID)
+	}
+	if held := rateSourceState(t, mustSourceStates(t, store), "bitfinex"); held.Enabled || held.ChangedBy != "operator:console" {
+		t.Fatalf("an operator's suspension returned by itself: %+v", held)
+	}
+}
+
+// A network this install runs, provisioned with its native asset of a coin of this code and mapping.
+func quotedNetwork(t *testing.T, db *gorm.DB, code, sources string, reference int) uuid.UUID {
+	t.Helper()
+	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
+	rateExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active, meta) VALUES (?, ?, ?, ?, false, ?::jsonb)`,
+		coinID, code, code+" coin", strings.ToUpper(code), `{"rate_sources":`+sources+`}`)
+	rateExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, ?, ?, ?, true)`,
+		chainID, "chain-"+blockchainID.String()[:8], code+" chain", strings.ToUpper(code), coinID)
+	rateExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES (?, ?, ?, ?, 'TESTNET')`,
+		blockchainID, chainID, code+" network", strings.ToUpper(code))
+	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
+		BlockchainID: blockchainID, Namespace: "tron", Reference: fmt.Sprintf("%08x", reference),
+		NativeDecimals: 6, RequiredConfirmations: 2, ProvisioningReason: "rates quoted test", VerificationSource: "test",
+	}}, "rates-quoted-test"); err != nil {
+		t.Fatalf("provision %s: %v", code, err)
+	}
+	return blockchainID
+}
+
+// REFERENCE-25: the API lists a coin only with an asset on a network this install runs, and takes its code in any case.
+func TestQuotedListsOnlyTheCoinsOfRunningNetworksInAnyCase(t *testing.T) {
+	owner := testutil.NewPostgresDB(t)
+	running := quotedNetwork(t, owner, "qrun", `{"kraken":"QRUNUSD"}`, 0x51)
+	quotedNetwork(t, owner, "qoff", `{"kraken":"QOFFUSD"}`, 0x52)
+	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta) VALUES (?, 'qnone', 'No asset', 'QNONE',
+		'{"rate_sources":{"kraken":"QNONEUSD"}}')`, uuid.New())
+	store, err := NewStore(owner, running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	codes := func(rates []Rate) []string {
+		var listed []string
+		for _, rate := range rates {
+			listed = append(listed, rate.CoinCode)
+		}
+		return listed
+	}
+	// is_active is false on every coin here: quoting follows the mapping and the network, never the flag.
+	for name, asked := range map[string][]string{"every": nil, "lower": {"qrun"}, "upper": {"QRUN"}, "mixed": {"qRuN"}} {
+		listed, err := store.Quoted(ctx, asked, DefaultPolicy())
+		if err != nil || !slices.Equal(codes(listed), []string{"qrun"}) {
+			t.Fatalf("%s: listed %v, %v; want the running network's coin by its stored code", name, codes(listed), err)
+		}
+	}
+	for _, asked := range [][]string{{"qoff"}, {"qnone"}, {"qrun", "qoff"}, {"nope"}} {
+		if listed, err := store.Quoted(ctx, asked, DefaultPolicy()); !errors.Is(err, ErrUnknownCoin) {
+			t.Fatalf("%v: listed %v, %v; want ErrUnknownCoin", asked, codes(listed), err)
+		}
+	}
+	idle, err := NewStore(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed, err := idle.Quoted(ctx, nil, DefaultPolicy()); err != nil || len(listed) != 0 {
+		t.Fatalf("an install running no network quotes %v, %v", codes(listed), err)
+	}
+}
+
+// A provider's task asks every tick; a tick with nothing due must not read as a clean cycle, or a provider failing every
+// poll would look healthy between polls and LaneFailingEveryCycle would never see it.
+func TestATickWithNothingDueIsAHeartbeatNotACleanCycle(t *testing.T) {
+	store, _, _ := rateStoreFixture(t)
+	ctx := context.Background()
+	failing := storeTestProvider{name: "kraken", fetch: func(context.Context, []Asset) ([]Observation, error) {
+		return nil, &ProviderError{Code: "unavailable"}
+	}}
+	var providerErr *ProviderError
+	if err := store.Collect(ctx, []Provider{failing}, DefaultPolicy()); !errors.As(err, &providerErr) {
+		t.Fatalf("a failed poll = %v, want its provider error", err)
+	}
+	if err := store.Collect(ctx, []Provider{failing}, DefaultPolicy()); !errors.Is(err, tasks.ErrContended) {
+		t.Fatalf("a tick before the provider is due again = %v, want a heartbeat", err)
 	}
 }
