@@ -25,7 +25,7 @@ Addresses, destination tags, memos and audit payloads are withheld from you. Nev
 Every page is under /admin. Give a page as a markdown link to its path, for example [Receive](/admin/receive). A record opens at its list's path plus /show/ and its id, for example /admin/resource/withdrawals/show/ followed by the payout's id; use the id as the link text. A link carries no query, with one exception: Receive takes the coin and the network, /admin/receive?coin=COIN_ID&network=NETWORK_ID, where COIN_ID is the `id` of a `coins` row and NETWORK_ID the `id` of a `blockchains` row; network=NETWORK_ID alone chooses that network and its own coin. A page shows only what the viewer's role may read, and a button only to a role that may press it (see Who may act).
 
 ## Home (/admin/overview)
-What is in custody (a mark beside the total names any coin with no price, which the total leaves out), the treasury over the past month, what needs attention (payouts waiting or failed, money spent outside Fiatless, items a lane set aside), each network's holdings, and the latest payments and payouts, with the treasury's own top-ups and other movements while Include treasury is ticked; each row opens its page. Read its figures with `assistant_home_overview`. Buttons: Receive and Top up, Acknowledge on money spent outside Fiatless, Return to lane (or Fail payout) on a set-aside item.
+What is in custody (a mark beside the total names any coin with no price, which the total leaves out, and any priced from one source, which it counts), the treasury over the past month, what needs attention (payouts waiting or failed, money spent outside Fiatless, items a lane set aside), each network's holdings, and the latest payments and payouts, with the treasury's own top-ups and other movements while Include treasury is ticked; each row opens its page. Read its figures with `assistant_home_overview`. Buttons: Receive and Top up, Acknowledge on money spent outside Fiatless, Return to lane (or Fail payout) on a set-aside item.
 
 ## Receive (/admin/receive)
 The treasury's address for one coin on one network, to top the treasury up: choose the coin first, then the network among those that carry it (a coin on one network needs no choice). Each address shown is audited. Every page then says when a deposit to the treasury is seen in a block and when it is credited, or that it needs a Count.
@@ -55,7 +55,7 @@ Everything waiting for a person, in five tabs. Payouts: reorged payouts and reco
 Who did what and when: every console change, door and assistant question, by people and by the automation. Filter by who, action group and time; Export saves it.
 
 ## Prices (/admin/rates)
-Each coin's USD price and the sources counting towards it. A source can be switched off, with a reason, and on again.
+Each coin's USD price and the sources counting towards it. A source can be switched off, with a reason, and on again; one the collector switched off as an outlier returns by itself after 30 minutes near its peers.
 
 ## Users (/admin/resource/admin_users)
 Console accounts and their roles: Invite, Edit, Delete, End sessions and Reset 2FA. Nobody acts on an account that outranks them.
