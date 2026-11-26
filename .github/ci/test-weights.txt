@@ -61,7 +61,6 @@
 3 fiatless/internal/wallets/walletmgr
 3 fiatless/internal/constants
 2 fiatless/pkg/services/tronscan
-2 fiatless/pkg/services/etherscan
 2 fiatless/pkg/grpcclient
 2 fiatless/pkg/blockchains/solana/client
 2 fiatless/internal/pilotcorpus
