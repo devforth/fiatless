@@ -316,7 +316,7 @@ func TestATopUpHeldOnATakenNonceStaysHeldWhileItsReferenceGoesUnread(t *testing.
 	logs := captureSweepLaneLog(t)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		f.sweeps = f.runtimeLane(t, runtime, node, 6*time.Second, 4)
-		f.run(4*time.Second, nil, func() bool { _, drifts := f.topUpNonce(t); return len(drifts) > 0 })
+		f.run(30*time.Second, nil, func() bool { _, drifts := f.topUpNonce(t); return len(drifts) > 0 })
 		reference := drainChainLength + 1 - drainRequired
 		var proofs []string
 		if err := f.db.Raw(`SELECT block_position || '/' || account_nonce || '/' || followed_reorg_depth

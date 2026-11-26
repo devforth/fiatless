@@ -2,6 +2,8 @@ package repositories_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"math/big"
@@ -280,11 +282,14 @@ func (tally drainTally) String() string {
 // Runs the lane's tasks, and the confirmation worker, as the runtime would, until done or the deadline.
 func (f *drainFixture) run(deadline time.Duration, extra map[string]func(context.Context) error, done func() bool) drainTally {
 	tally := drainTally{}
+	// A pinned connection that died stays dead: every later tick would only repeat its error until the window ends.
+	dead := false
 	tick := func(task string, do func(context.Context) error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := do(ctx); err != nil {
 			message := err.Error()
+			dead = dead || strings.Contains(message, sql.ErrConnDone.Error()) || strings.Contains(message, driver.ErrBadConn.Error())
 			if len(message) > 160 {
 				message = message[:160]
 			}
@@ -305,7 +310,7 @@ func (f *drainFixture) run(deadline time.Duration, extra map[string]func(context
 	}
 	sort.Strings(names)
 	stop := time.Now().Add(deadline)
-	for time.Now().Before(stop) {
+	for time.Now().Before(stop) && !dead {
 		for _, task := range tasks {
 			tick(task.name, task.do)
 		}
