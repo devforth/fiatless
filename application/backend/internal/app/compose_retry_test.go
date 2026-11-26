@@ -216,7 +216,8 @@ func TestALeftOutChainHoldsNoConnectionBetweenAttempts(t *testing.T) {
 func TestANodeThatNeverAnswersHoldsBackNothingElse(t *testing.T) {
 	bound := composeAttemptTimeout
 	t.Cleanup(func() { composeAttemptTimeout = bound })
-	composeAttemptTimeout = 100 * time.Millisecond
+	// Under -race on a busy host Bitcoin's seed alone took over 100 ms, so no attempt fit and the test timed out.
+	composeAttemptTimeout = time.Second
 	bitcoinURL, bitcoinUp := refusedUntilUp(t, bitcoinGenesisHandler(t, signetGenesis))
 	composeEnvironment(t, bitcoinURL)
 	reserved, err := net.Listen("tcp", "127.0.0.1:0")
