@@ -82,26 +82,15 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 	}
 	requireStoredAssetCapabilities(t, db, admitted.ChainAssetID, true, true)
 
-	// Admission moves every asset to a new revision this process's scanner has not adopted yet.
-	pinned := capabilityFor(t, running, models.AssetStandardNative).AllowlistRevision
-	for standard, record := range listPublishedAssetCapabilities(t, storeFor(t, db, running)) {
-		if record.DepositEnabled || record.WithdrawEnabled || record.SweepEnabled {
-			t.Fatalf("a process pinned to allowlist revision %d still advertised %s at "+
-				"revision %d as deposit:%t withdraw:%t sweep:%t",
-				pinned, standard, record.AllowlistRevision,
-				record.DepositEnabled, record.WithdrawEnabled, record.SweepEnabled)
-		}
-	}
-
-	restarted := provisionedXRPLChain(t, db, nodeURL, nil)
-	published := listPublishedAssetCapabilities(t, storeFor(t, db, restarted))
+	// Before its scanner ticks: the listing is what this running process advertises.
+	published := listPublishedAssetCapabilities(t, storeFor(t, db, running))
 
 	native, listed := published[models.AssetStandardNative]
 	if !listed {
 		t.Fatal("the public listing published no native XRP asset at all")
 	}
 	if !native.DepositEnabled {
-		t.Fatal("the restarted deployment advertises no XRP deposit; the issued " +
+		t.Fatal("the running deployment advertises no XRP deposit; the issued " +
 			"assertions below would then pass against a listing that publishes nothing")
 	}
 

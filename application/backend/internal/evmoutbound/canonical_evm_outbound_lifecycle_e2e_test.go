@@ -93,7 +93,6 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID:         fixture.blockchainID,
 			Standard:          models.AssetStandardNative,
-			AllowlistRevision: 1,
 			WithdrawalEnabled: true,
 		}},
 	)

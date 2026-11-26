@@ -387,7 +387,6 @@ func lockNativeObservationReference(
 	}
 	var reference nativeObservationReference
 	result := tx.Raw(`
-		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT checkpoint.id AS checkpoint_id, checkpoint.version AS checkpoint_version,
 		       checkpoint.next_position,
 		       policy.id AS confirmation_policy_id,
@@ -400,12 +399,10 @@ func lockNativeObservationReference(
 		    ON policy.id = head.policy_id
 		   AND policy.version = head.policy_version
 		   AND policy.blockchain_id = head.blockchain_id
-		 CROSS JOIN db_time
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = ?
 		   AND checkpoint.allowlist_revision >= ?
 		   AND `+sqlfrag.HealthyCheckpoint+`
-		   AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now
 		   AND policy.mode = 'count'
 		 FOR KEY SHARE OF checkpoint FOR SHARE OF head, policy
 	`, session.BlockchainID, profile.CheckpointStream,

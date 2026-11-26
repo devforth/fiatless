@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
@@ -25,21 +24,10 @@ import (
 type Handler struct {
 	db         *gorm.DB
 	describers map[uuid.UUID]tokenmeta.Describer
-	revisions  map[uuid.UUID]func() int64
 }
 
 func NewHandler(db *gorm.DB, describers map[uuid.UUID]tokenmeta.Describer) *Handler {
-	return &Handler{db: db, describers: describers, revisions: map[uuid.UUID]func() int64{}}
-}
-
-func (h *Handler) SetLiveRevisions(revisions map[uuid.UUID]func() int64) {
-	if h == nil {
-		return
-	}
-	h.revisions = revisions
-	if h.revisions == nil {
-		h.revisions = map[uuid.UUID]func() int64{}
-	}
+	return &Handler{db: db, describers: describers}
 }
 
 func (h *Handler) Register(router *routes.Router) {
@@ -61,16 +49,9 @@ const (
 	reasonCheckpointUnusable  = "checkpoint_unusable"
 )
 
-// Long enough for the next scanner tick to adopt the revision in the common case. Vars so tests can shorten them.
-var (
-	adoptionBudget = 12 * time.Second
-	adoptionStep   = 200 * time.Millisecond
-)
-
 const (
-	statusAdopted        = "adopted"
-	statusPendingRestart = "pending_restart"
-	statusAdmitted       = "admitted"
+	statusAdopted  = "adopted"
+	statusAdmitted = "admitted"
 )
 
 type DescribeResponse struct {
@@ -233,43 +214,14 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 				token, chainName),
 		})
 	}
-	if h.waitForAdoption(r.Context(), blockchainID, result.Revision) {
-		return utils.RespondWithJSON(w, http.StatusAccepted, AdmitResponse{
-			ChainAssetID: result.ChainAssetID, Revision: result.Revision,
-			AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusAdopted,
-			Message: fmt.Sprintf(
-				"%s is admitted on %s and the scanner already decodes it. It stays inert until you enable it on the network's page.",
-				token, chainName),
-		})
-	}
+	// The checkpoint adopted the revision with the admission, so the scanner reloads before its next block.
 	return utils.RespondWithJSON(w, http.StatusAccepted, AdmitResponse{
 		ChainAssetID: result.ChainAssetID, Revision: result.Revision,
-		AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusPendingRestart,
+		AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusAdopted,
 		Message: fmt.Sprintf(
-			"%s is admitted on %s, but this backend has not picked it up. Restart the backend, then enable the token on the network's page.",
+			"%s is admitted on %s, and the scanner decodes it from its next block. It stays inert until you enable it on the network's page.",
 			token, chainName),
 	})
-}
-
-func (h *Handler) waitForAdoption(ctx context.Context, blockchainID uuid.UUID, revision int64) bool {
-	live, ok := h.revisions[blockchainID]
-	if !ok || live == nil {
-		return false
-	}
-	deadline := time.Now().Add(adoptionBudget)
-	for {
-		if live() >= revision {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(adoptionStep):
-		}
-	}
 }
 
 func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {

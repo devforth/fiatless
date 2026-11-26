@@ -448,12 +448,10 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	if err := bundle.Provision(ctx); err != nil {
 		t.Fatalf("provision the EVM runtime: %v", err)
 	}
-	live := bundle.LiveRevisions()[network]
 	var capabilities []repositories.RuntimeAssetCapability
 	for _, standard := range []models.AssetStandard{models.AssetStandardNative, models.AssetStandardEVMERC20} {
 		capabilities = append(capabilities, repositories.RuntimeAssetCapability{
-			NetworkID: network, Standard: standard, AllowlistRevision: 1, LiveRevision: live,
-			DepositEnabled: true, WithdrawalEnabled: true,
+			NetworkID: network, Standard: standard, DepositEnabled: true, WithdrawalEnabled: true,
 		})
 	}
 	store, err := repositories.NewExternalAPIStore(repositories.NewSQLBlockchainRepository(db),
@@ -544,28 +542,15 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	}
 	usdc := admitted.ChainAssetID
 
-	// Until the scanner's next tick it cannot decode USDC: the listing and the commands both say so.
-	if published := api.withdrawable(network); published[native.String()] {
-		t.Fatalf("GET /api/v1/assets advertised BNB before the scanner adopted the listing: %v", published)
-	}
-	if refused := api.payout("bnb-after-listing", native, "0.25"); refused.code != http.StatusUnprocessableEntity ||
-		!strings.Contains(refused.text, `"code":"asset_unavailable"`) {
-		t.Fatalf("a BNB payout before the scanner adopted the listing = %d %s, want 422 asset_unavailable",
-			refused.code, refused.text)
-	}
-
-	tick("adopts the listing")
-	if got := live(); got != admitted.Revision {
-		t.Fatalf("the scanner decodes revision %d after its tick, want %d", got, admitted.Revision)
-	}
+	// Before the scanner's next tick: the listing and the commands take both assets.
 	if published := api.withdrawable(network); !published[native.String()] || !published[usdc.String()] {
-		t.Fatalf("GET /api/v1/assets after the scanner adopted the listing = %v, want BNB and USDC", published)
+		t.Fatalf("GET /api/v1/assets right after the listing = %v, want BNB and USDC", published)
 	}
-	// The refused request spent nothing: the merchant's retry with the same key is accepted.
-	bnb := requireAccepted(t, "the BNB payout retried with its key", api.payout("bnb-after-listing", native, "0.25"))
+	bnb := requireAccepted(t, "a BNB payout right after the listing", api.payout("bnb-after-listing", native, "0.25"))
 	token := requireAccepted(t, "a USDC payout", api.payout("usdc-after-listing", usdc, "1.5"))
 	bnbWallet := requireAccepted(t, "a BNB deposit wallet", api.wallet("bnb-wallet", network, native))
 	usdcWallet := requireAccepted(t, "a USDC deposit wallet", api.wallet("usdc-wallet", network, usdc))
+	tick("adopts the listing")
 
 	// WithdrawalsNotLeavingTheQueue reads this series: the payouts are owed work it watches.
 	scrape := api.call(http.MethodGet, "/api/v1/metrics", "", nil)

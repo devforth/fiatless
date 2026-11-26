@@ -64,8 +64,6 @@ type solanaChain struct {
 
 	sweepAssetKeys func() []string
 
-	assetRevision int64
-
 	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
 	halt *provisioning.TreasuryHalt
 }
@@ -84,12 +82,6 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	}
 	if c.halt != nil {
 		signer = nil
-	}
-	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
-	revisionBefore, err := newestActivatedAllowlistRevision(
-		ctx, c.deps.DB, constants.GetSolanaBlockchainID(c.network()))
-	if err != nil {
-		return err
 	}
 	// No "off" path: without history every deposit wallet stays 'pending' and consolidation claims nothing.
 	discovery, blocks, err := c.historySources()
@@ -125,16 +117,6 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	}
 	c.withdrawalWorker = worker
 	c.sweepWorker = sweeper
-
-	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
-	if err != nil {
-		return err
-	}
-	pinned, err := pinAssetRevision("Solana", revisionBefore, revisionAfter)
-	if err != nil {
-		return err
-	}
-	c.assetRevision = pinned
 	return nil
 }
 
@@ -406,8 +388,7 @@ func (c *solanaChain) nodeURL() string {
 
 // No Token-2022: transfer hooks and fees make the amount that arrives differ from the amount sent.
 func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	// Zero means the pin was refused (a split process): advertise nothing.
-	if c.bundle == nil || c.assetRevision == 0 {
+	if c.bundle == nil {
 		return nil
 	}
 	networkID := constants.GetSolanaBlockchainID(c.network())
@@ -415,21 +396,16 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 		{
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardNative,
-			AllowlistRevision: c.assetRevision,
-			// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
-			LiveRevision:      c.bundle.Revision,
 			DepositEnabled:    c.halt == nil,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
 		},
 		{
-			NetworkID:         networkID,
-			Standard:          models.AssetStandardSolanaSPL,
-			AllowlistRevision: c.assetRevision,
-			LiveRevision:      c.bundle.Revision,
-			SweepEnabled:      c.sweepWorker != nil,
-			SweepAssetKeys:    c.sweepAssetKeys,
+			NetworkID:      networkID,
+			Standard:       models.AssetStandardSolanaSPL,
+			SweepEnabled:   c.sweepWorker != nil,
+			SweepAssetKeys: c.sweepAssetKeys,
 			// No SPL deposit: nothing creates the rent-funded token account a deposit wallet needs to receive a mint.
 			DepositEnabled:    false,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
@@ -442,13 +418,6 @@ func (c *solanaChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 		return nil
 	}
 	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
-}
-
-func (c *solanaChain) LiveRevisions() map[uuid.UUID]func() int64 {
-	if c.bundle == nil {
-		return nil
-	}
-	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
 }
 
 func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
@@ -478,7 +447,6 @@ var (
 	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
 	_ ActivationHookProvider        = (*solanaChain)(nil)
 	_ SweepSessionOpenerProvider    = (*solanaChain)(nil)
-	_ LiveRevisionProvider          = (*solanaChain)(nil)
 	_ TokenDescriberProvider        = (*solanaChain)(nil)
 	_ tokenReaderOpener             = (*solanaChain)(nil)
 	_ TreasuryHaltReporter          = (*solanaChain)(nil)

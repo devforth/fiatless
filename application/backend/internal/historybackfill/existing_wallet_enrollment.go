@@ -169,7 +169,6 @@ func reenrollMainWalletsBehindTheManifest(
 		       SELECT 1
 		       FROM asset_allowlist_revisions AS revision
 		       WHERE revision.blockchain_id = meta.blockchain_id
-		         AND revision.activated_at <= clock_timestamp()
 		         AND revision.revision > (
 		             SELECT COALESCE(MAX(history.allowlist_revision), 0)
 		             FROM history_backfill_jobs AS history

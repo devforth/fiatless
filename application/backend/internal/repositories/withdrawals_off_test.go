@@ -44,7 +44,7 @@ func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 	laneOff, err := repositories.NewExternalAPIStore(repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID}, map[uuid.UUID]string{fixture.NetworkID: "p2tr"},
 		[]repositories.RuntimeAssetCapability{{NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-			AllowlistRevision: 1, DepositEnabled: true}})
+			DepositEnabled: true}})
 	if err != nil {
 		t.Fatal(err)
 	}

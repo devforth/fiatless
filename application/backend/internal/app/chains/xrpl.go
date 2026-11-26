@@ -59,8 +59,6 @@ type xrplChain struct {
 
 	sweepAssetKeys func() []string
 
-	assetRevision int64
-
 	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
 	halt *provisioning.TreasuryHalt
 }
@@ -81,12 +79,6 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	treasury := signer.MainAddress
 	if c.halt != nil {
 		signer, treasury = nil, c.halt.Bound
-	}
-	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
-	revisionBefore, err := newestActivatedAllowlistRevision(
-		ctx, c.deps.DB, constants.GetXRPLBlockchainID(c.network()))
-	if err != nil {
-		return err
 	}
 	discovery, ledgers, err := c.historySources()
 	if err != nil {
@@ -137,16 +129,6 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("compose XRPL consolidation worker: %w", err)
 	}
 	c.sweepWorker = sweeper
-
-	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
-	if err != nil {
-		return err
-	}
-	pinned, err := pinAssetRevision("XRPL", revisionBefore, revisionAfter)
-	if err != nil {
-		return err
-	}
-	c.assetRevision = pinned
 	return nil
 }
 
@@ -453,8 +435,7 @@ func (c *xrplChain) network() models.XRPLNetwork {
 }
 
 func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	// Zero means the pin was refused (a split process): advertise nothing.
-	if c.bundle == nil || c.assetRevision == 0 {
+	if c.bundle == nil {
 		return nil
 	}
 	networkID := constants.GetXRPLBlockchainID(c.network())
@@ -462,19 +443,14 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 		{
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardNative,
-			AllowlistRevision: c.assetRevision,
-			// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
-			LiveRevision:      c.bundle.Revision,
 			DepositEnabled:    c.halt == nil,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
 		},
 		{
-			NetworkID:         networkID,
-			Standard:          models.AssetStandardXRPLIssued,
-			AllowlistRevision: c.assetRevision,
-			LiveRevision:      c.bundle.Revision,
+			NetworkID: networkID,
+			Standard:  models.AssetStandardXRPLIssued,
 			// Nothing creates a trust line for a deposit wallet, so it cannot receive an IOU.
 			DepositEnabled:    false,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
@@ -489,13 +465,6 @@ func (c *xrplChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
 }
 
-func (c *xrplChain) LiveRevisions() map[uuid.UUID]func() int64 {
-	if c.bundle == nil {
-		return nil
-	}
-	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
-}
-
 func (c *xrplChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
 
 // No TokenDescriberProvider: an issued currency is an issuer plus a code, admitted at the CLI.
@@ -503,7 +472,6 @@ var (
 	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
 	_ ActivationHookProvider        = (*xrplChain)(nil)
 	_ SweepSessionOpenerProvider    = (*xrplChain)(nil)
-	_ LiveRevisionProvider          = (*xrplChain)(nil)
 	_ TreasuryHaltReporter          = (*xrplChain)(nil)
 )
 

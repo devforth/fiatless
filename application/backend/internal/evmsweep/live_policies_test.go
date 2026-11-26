@@ -235,7 +235,7 @@ func TestTheMerchantAPIStopsAdvertisingSweepsWithinOneTickOfTheSwitch(t *testing
 	live := f.composeLive(t)
 	store, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil,
 		[]repositories.RuntimeAssetCapability{{
-			NetworkID: f.blockchainID, Standard: models.AssetStandardNative, AllowlistRevision: 1,
+			NetworkID: f.blockchainID, Standard: models.AssetStandardNative,
 			DepositEnabled: true, SweepEnabled: true,
 			SweepAssetKeys: func() []string { return live.AssetKeys(f.blockchainID) },
 		}})

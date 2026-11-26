@@ -202,7 +202,7 @@ func (s *Store) claim(
 				   AND asset_state.state = 'active'
 				   AND asset_state.withdraw_enabled
 				   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
-				   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "db_time.now")+`
+				   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id")+`
 				   AND asset.standard IN ('native', 'evm_erc20')
 				   AND asset.amount_model = 'atomic_integer'
 				   AND asset.decimals IS NOT NULL
@@ -213,8 +213,6 @@ func (s *Store) claim(
 				   AND native_asset.decimals IS NOT NULL
 				   AND runtime.namespace = 'eip155'
 				   AND runtime.reference ~ '^[1-9][0-9]*$'
-				   AND runtime.activated_at <= db_time.now
-				   AND signer.activated_at <= db_time.now
 				   AND lower(signer.main_address) ~ '^0x[0-9a-f]{40}$'
 				   AND lower(signer.main_address) <> '0x0000000000000000000000000000000000000000'
 				   AND (
@@ -468,8 +466,6 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
 		   AND withdrawal.lease_expires_at > db_time.now
-		   AND runtime.activated_at <= db_time.now
-		   AND signer.activated_at <= db_time.now
 	`, lease.WithdrawalID, lease.Owner, lease.FencingToken).Scan(&row)
 	if result.Error != nil {
 		return Execution{}, fmt.Errorf("load EVM withdrawal execution input: %w", result.Error)

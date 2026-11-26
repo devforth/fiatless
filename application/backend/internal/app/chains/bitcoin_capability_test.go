@@ -39,18 +39,4 @@ func TestBitcoinProvisionPublishesOnlyTheComposedLanes(t *testing.T) {
 	if native.SweepEnabled {
 		t.Fatal("Bitcoin advertised consolidation with no composed lane")
 	}
-	if native.AllowlistRevision != 1 {
-		t.Fatalf("Bitcoin published allowlist revision %d, want the seeded 1",
-			native.AllowlistRevision)
-	}
-	var seeded int64
-	if err := db.Raw(`
-		SELECT max(revision) FROM asset_allowlist_revisions
-		 WHERE blockchain_id = ? AND activated_at <= CURRENT_TIMESTAMP
-	`, native.NetworkID).Scan(&seeded).Error; err != nil {
-		t.Fatalf("read the seeded revision: %v", err)
-	}
-	if native.AllowlistRevision != seeded {
-		t.Fatalf("published revision %d, database has %d", native.AllowlistRevision, seeded)
-	}
 }

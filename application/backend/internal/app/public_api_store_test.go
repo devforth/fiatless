@@ -156,18 +156,17 @@ func TestAChainTheAPIStoreRefusesFailsItsOwnComposition(t *testing.T) {
 	repos := repositories.NewRepositories(testutil.NewPostgresDB(t))
 	network := uuid.New()
 	capability := repositories.RuntimeAssetCapability{
-		NetworkID: network, Standard: models.AssetStandardNative,
-		AllowlistRevision: 1, DepositEnabled: true,
+		NetworkID: network, Standard: models.AssetStandardNative, DepositEnabled: true,
 	}
 	valid := publishingChain{network, []repositories.RuntimeAssetCapability{capability}}
 	if err := composeChain(context.Background(), repos, valid); err != nil {
 		t.Fatalf("a chain the store accepts was refused: %v", err)
 	}
 
-	capability.AllowlistRevision = 0
+	capability.Standard = "not-a-standard"
 	refused := publishingChain{network, []repositories.RuntimeAssetCapability{capability}}
 	err := composeChain(context.Background(), repos, refused)
-	if err == nil || !strings.Contains(err.Error(), "names no pinned allowlist revision") {
+	if err == nil || !strings.Contains(err.Error(), "runtime asset capability is invalid") {
 		t.Fatalf("a capability the store refuses returned %v, want the store's refusal", err)
 	}
 }

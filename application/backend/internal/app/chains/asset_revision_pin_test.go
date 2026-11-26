@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"strings"
 	"sync"
 	"testing"
 
@@ -151,27 +150,6 @@ func nativeAssetID(networkID uuid.UUID) uuid.UUID {
 	return provisioning.DeriveCanonicalAssetID(networkID, "native")
 }
 
-type moneyRows struct {
-	depositWallets, requestedAssets, withdrawals, reservations, outbox int64
-}
-
-func moneyRowCounts(t *testing.T, db *gorm.DB) moneyRows {
-	t.Helper()
-	counts := moneyRows{}
-	for table, target := range map[string]*int64{
-		"deposit_wallets":                 &counts.depositWallets,
-		"deposit_wallet_requested_assets": &counts.requestedAssets,
-		"withdrawals":                     &counts.withdrawals,
-		"withdrawal_reservations":         &counts.reservations,
-		"outbox_events":                   &counts.outbox,
-	} {
-		if err := db.Table(table).Count(target).Error; err != nil {
-			t.Fatalf("count %s: %v", table, err)
-		}
-	}
-	return counts
-}
-
 func createDepositWallet(
 	store *repositories.SQLExternalAPIStore,
 	networkID, assetID uuid.UUID, label string,
@@ -200,7 +178,8 @@ func createWithdrawal(
 	return err
 }
 
-func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
+// A listing on a running deployment is usable before its scanner ticks, and after a restart.
+func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -208,11 +187,6 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 
 	chain := provisionedXRPLChain(t, db, nodeURL, nil)
-	native := capabilityFor(t, chain, models.AssetStandardNative)
-	if native.AllowlistRevision != 1 {
-		t.Fatalf("first boot published allowlist revision %d, want the seeded 1",
-			native.AllowlistRevision)
-	}
 	issuedCapability := capabilityFor(t, chain, models.AssetStandardXRPLIssued)
 	if issuedCapability.DepositEnabled {
 		t.Fatal("XRPL advertised an issued deposit with no trust-line activation path")
@@ -257,26 +231,16 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 		t.Fatalf("enable the admitted asset: %v", err)
 	}
 
-	// Every asset moved to revision 2 and this scanner has not ticked to adopt it, so even native is refused.
-	before := moneyRowCounts(t, db)
-	requireRuntimeRefusal(t, createWithdrawal(
-		store, admitted.ChainAssetID, "revision-pin-enabled-"+uuid.NewString()),
-		"a withdrawal for an asset admitted after this process started")
-	requireRuntimeRefusal(t, createDepositWallet(
-		store, networkID, nativeAssetID(networkID), "revision-pin-stale-"+uuid.NewString()),
-		"a native deposit at a revision this process is not pinned to")
-	if after := moneyRowCounts(t, db); after != before {
-		t.Fatalf("refused commands still wrote money rows: %+v, want %+v", after, before)
+	// Every asset moved to revision 2 and this scanner has not ticked to adopt it: both commands are taken.
+	if err := createWithdrawal(store, admitted.ChainAssetID, "revision-pin-enabled-"+uuid.NewString()); err != nil {
+		t.Fatalf("a withdrawal for an asset admitted after this process started: %v", err)
 	}
-
-	if again := capabilityFor(t, chain, models.AssetStandardNative); again.AllowlistRevision != 1 {
-		t.Fatalf("a running process re-read its revision as %d", again.AllowlistRevision)
+	if err := createDepositWallet(
+		store, networkID, nativeAssetID(networkID), "revision-pin-native-"+uuid.NewString()); err != nil {
+		t.Fatalf("a native deposit right after the listing: %v", err)
 	}
 
 	restarted := provisionedXRPLChain(t, db, nodeURL, nil)
-	if pinned := capabilityFor(t, restarted, models.AssetStandardNative); pinned.AllowlistRevision != 2 {
-		t.Fatalf("the restarted process pinned revision %d, want 2", pinned.AllowlistRevision)
-	}
 	restartedStore := storeFor(t, db, restarted)
 	if err := createWithdrawal(
 		restartedStore, admitted.ChainAssetID, "revision-pin-after-"+uuid.NewString(),
@@ -291,8 +255,8 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 	}
 }
 
-// Staged deterministically: the admission fires on startup's first node call, between Provision's two revision reads.
-func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
+// Staged deterministically: the admission fires on startup's first node call, inside Provision.
+func TestAnAdmissionDuringStartupLetsTheStartupFinish(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -354,44 +318,18 @@ func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
 		t.Fatalf("the raced admission itself failed, so no race was staged: %v", admitErr)
 	}
 	if admitted.Revision != 2 {
-		t.Fatalf("the raced admission published revision %d, want 2; the startup would "+
-			"then see an unchanged pair and this test would prove nothing",
-			admitted.Revision)
+		t.Fatalf("the raced admission published revision %d, want 2, so no race was staged", admitted.Revision)
 	}
-	if provisionErr == nil {
-		t.Fatal("a process whose loaders were composed across two allowlist revisions " +
-			"started; some of its decoders cannot see the admitted asset and the " +
-			"public API would advertise a revision no single worker is on")
+	if provisionErr != nil {
+		t.Fatalf("an admission during startup refused the startup: %v", provisionErr)
 	}
-	for _, want := range []string{"1", "2", "Restart"} {
-		if !strings.Contains(provisionErr.Error(), want) {
-			t.Fatalf("refusal %q does not name %q, so an operator cannot act on it",
-				provisionErr, want)
-		}
+	var checkpoint int64
+	if err := db.Raw(`SELECT allowlist_revision FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
+		networkID).Scan(&checkpoint).Error; err != nil || checkpoint != 2 {
+		t.Fatalf("the checkpoint after the raced startup is at revision %d (%v), want the admitted 2", checkpoint, err)
 	}
-
-	capabilities, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
-	if err != nil {
-		t.Fatalf("collect the refused chain's capabilities: %v", err)
-	}
-	if _, err := repositories.NewSQLExternalAPIStore(
-		db, EnabledBlockchainIDs([]Chain{chain}),
-		map[uuid.UUID]string{networkID: "xrpl_classic"}, capabilities,
-	); err == nil && len(capabilities) != 0 {
-		t.Fatal("the public API store was built from a startup that refused to pin a " +
-			"revision")
-	}
-}
-
-func TestPinAssetRevisionBoundaries(t *testing.T) {
-	t.Parallel()
-	if pinned, err := pinAssetRevision("XRPL", 0, 1); err != nil || pinned != 1 {
-		t.Fatalf("a fresh deployment was refused its own first revision: %d, %v", pinned, err)
-	}
-	if _, err := pinAssetRevision("XRPL", 0, 0); err == nil {
-		t.Fatal("a chain with no activated allowlist revision published a capability")
-	}
-	if pinned, err := pinAssetRevision("XRPL", 7, 7); err != nil || pinned != 7 {
-		t.Fatalf("a quiet startup was refused: %d, %v", pinned, err)
+	if err := createDepositWallet(storeFor(t, db, chain), networkID, nativeAssetID(networkID),
+		"startup-race-"+uuid.NewString()); err != nil {
+		t.Fatalf("the started deployment refused a native deposit: %v", err)
 	}
 }

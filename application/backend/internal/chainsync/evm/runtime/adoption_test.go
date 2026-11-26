@@ -144,21 +144,10 @@ func TestScannerAdoptsAConsoleAdmissionInProcess(t *testing.T) {
 	if err := bundle.Provision(ctx); err != nil {
 		t.Fatalf("provision canonical EVM runtime: %v", err)
 	}
-	live := bundle.LiveRevisions()[blockchainID]
-	if live == nil {
-		t.Fatal("provisioned runtime reports no live revision for its network")
-	}
-	if got := live(); got != 1 {
-		t.Fatalf("live revision after provisioning = %d, want 1", got)
-	}
-
 	const usdt = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 	admitted := admitToken(t, db, blockchainID, fixture.assetID, usdt)
 	if admitted.Revision != 2 || admitted.Adoption.Revision != 2 {
 		t.Fatalf("admission = %+v, want revision 2 adopted", admitted)
-	}
-	if live() != 1 {
-		t.Fatalf("live revision moved to %d before the scanner ticked", live())
 	}
 
 	before := loadRuntimeCheckpoint(t, db, blockchainID)
@@ -185,9 +174,6 @@ func TestScannerAdoptsAConsoleAdmissionInProcess(t *testing.T) {
 		t.Fatalf("live task across the adoption: %v", err)
 	}
 
-	if got := live(); got != 2 {
-		t.Fatalf("live revision after the tick = %d, want the adopted 2", got)
-	}
 	after := loadRuntimeCheckpoint(t, db, blockchainID)
 	if after.NextPosition <= before.NextPosition || after.AllowlistRevision != 2 {
 		t.Fatalf("checkpoint after the tick = next %d revision %d, want progress past %d at revision 2",

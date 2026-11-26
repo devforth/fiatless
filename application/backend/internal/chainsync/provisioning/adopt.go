@@ -30,15 +30,13 @@ func adoptWithinTransaction(
 ) (AdoptionResult, error) {
 	var target int64
 	if err := tx.Raw(`
-		SELECT COALESCE(max(revision), 0)
-		  FROM asset_allowlist_revisions
-		 WHERE blockchain_id = ? AND activated_at <= ?
-	`, blockchainID, now).Scan(&target).Error; err != nil {
-		return AdoptionResult{}, fmt.Errorf("read newest activated revision: %w", err)
+		SELECT COALESCE(max(revision), 0) FROM asset_allowlist_revisions WHERE blockchain_id = ?
+	`, blockchainID).Scan(&target).Error; err != nil {
+		return AdoptionResult{}, fmt.Errorf("read newest revision: %w", err)
 	}
 	if target <= 0 {
 		return AdoptionResult{}, fmt.Errorf(
-			"%w: network has no activated allowlist revision", ErrInvalidAdmission)
+			"%w: network has no allowlist revision", ErrInvalidAdmission)
 	}
 
 	// Under deadlock_timeout for the rest of the attempt: a payout's send gate locks the checkpoint before the states,

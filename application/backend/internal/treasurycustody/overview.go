@@ -241,7 +241,7 @@ var overviewSQL = `
 	       asset.standard IN ('evm_erc20', 'tron_trc20') AS token,
 	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited,
 	       public.canonical_checkpoint_admits_spend(meta.blockchain_id,
-	           ` + sqlfrag.LatestActivatedAllowlistRevision("meta.blockchain_id", "CURRENT_TIMESTAMP") + `) AS scanner_admits,
+	           ` + sqlfrag.LatestActivatedAllowlistRevision("meta.blockchain_id") + `) AS scanner_admits,
 	       (SELECT public.recovery_hold_open()) AS recovery_held
 	  FROM wallet_meta AS meta
 	  JOIN blockchains AS chain ON chain.id = meta.blockchain_id

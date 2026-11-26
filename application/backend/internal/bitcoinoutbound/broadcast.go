@@ -112,7 +112,6 @@ func (s *Store) CloseStrandedSends(ctx context.Context, networkIDs []uuid.UUID) 
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = withdrawal.blockchain_id
 		   AND runtime.namespace = 'bip122'
-		   AND runtime.activated_at <= clock_timestamp()
 		 WHERE attempt.withdrawal_id = withdrawal.id
 		   AND attempt.blockchain_id = withdrawal.blockchain_id
 		   AND attempt.status = 'started'
@@ -156,7 +155,6 @@ func (s *Store) AdoptLandedTransaction(
 			  JOIN chain_runtime_identities AS runtime
 			    ON runtime.blockchain_id = withdrawal.blockchain_id
 			   AND runtime.namespace = 'bip122'
-			   AND runtime.activated_at <= clock_timestamp()
 			  JOIN bitcoin_transaction_intents AS intent
 			    ON intent.withdrawal_id = withdrawal.id
 			   AND intent.blockchain_id = withdrawal.blockchain_id

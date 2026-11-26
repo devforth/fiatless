@@ -279,7 +279,6 @@ func LogScannerGate(ctx context.Context, db *gorm.DB, networkIDs []uuid.UUID, me
 		               ON policy.id = head.policy_id AND policy.version = head.policy_version
 		              AND policy.blockchain_id = head.blockchain_id
 		            WHERE head.blockchain_id = checkpoint.blockchain_id
-		              AND head.activated_at <= clock_timestamp() AND policy.activated_at <= clock_timestamp()
 		       ), 1) AS required,
 		       COALESCE(checkpoint.last_error, '') AS last_error
 		  FROM chain_sync_checkpoints AS checkpoint

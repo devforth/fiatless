@@ -248,9 +248,6 @@ func admitDynamicSignerBindings(
 					return &provisioning.TreasuryHalt{BlockchainID: item.runtime.blockchainID,
 						Bound: binding.MainAddress, Derived: item.mainAddress, Reason: reason}
 				}
-				if binding.ActivatedAt.After(databaseNow) {
-					return fmt.Errorf("EVM blockchain %s signer binding is not active yet", item.runtime.blockchainID)
-				}
 			}
 			// After the binding, which names each field that differs.
 			if err := validateWalletNamespace(tx, item); err != nil {

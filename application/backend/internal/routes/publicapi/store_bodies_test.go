@@ -56,7 +56,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	store, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{network},
 		map[uuid.UUID]string{network: "p2tr"},
 		[]repositories.RuntimeAssetCapability{{
-			NetworkID: network, Standard: models.AssetStandardNative, AllowlistRevision: 1,
+			NetworkID: network, Standard: models.AssetStandardNative,
 			DepositEnabled: true, WithdrawalEnabled: true,
 		}})
 	if err != nil {

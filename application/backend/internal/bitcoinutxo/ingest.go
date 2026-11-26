@@ -409,8 +409,7 @@ func (i *Ingester) loadEffects(tx *gorm.DB, from, to int64) ([]effectRow, error)
 		        OR EXISTS (
 		            SELECT 1
 		              FROM chain_signer_bindings AS binding
-		             WHERE binding.main_address = ce.address AND binding.blockchain_id = ct.blockchain_id
-		               AND binding.activated_at <= clock_timestamp())) AS owned
+		             WHERE binding.main_address = ce.address AND binding.blockchain_id = ct.blockchain_id)) AS owned
 		  FROM chain_transactions AS ct
 		  JOIN chain_events AS ev
 		    ON ev.blockchain_id = ct.blockchain_id

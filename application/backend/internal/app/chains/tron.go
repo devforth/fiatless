@@ -95,8 +95,6 @@ type tronChain struct {
 	// Why the sweep lane was left out, named on /readyz; empty when it composed or is off.
 	sweepSkipped string
 
-	assetRevision int64
-
 	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
 	halt *provisioning.TreasuryHalt
 
@@ -204,12 +202,6 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if c.halt != nil {
 		signer = nil
 	}
-	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
-	revisionBefore, err := newestActivatedAllowlistRevision(
-		ctx, c.deps.DB, constants.GetTronBlockchainID(c.network()))
-	if err != nil {
-		return err
-	}
 	discovery, historyGap := c.historyDiscovery(ctx)
 	c.historyGap = historyGap
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
@@ -280,16 +272,6 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	c.withdrawalWorker = worker
 	c.sweepWorker = sweeper
 	c.custody, c.solidity = custody, solidity
-
-	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
-	if err != nil {
-		return err
-	}
-	pinned, err := pinAssetRevision("Tron", revisionBefore, revisionAfter)
-	if err != nil {
-		return err
-	}
-	c.assetRevision = pinned
 	return nil
 }
 
@@ -622,8 +604,7 @@ func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
 }
 
 func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	// Zero means the pin was refused (a split process): advertise nothing.
-	if c.bundle == nil || c.assetRevision == 0 {
+	if c.bundle == nil {
 		return nil
 	}
 	networkID := constants.GetTronBlockchainID(c.network())
@@ -635,9 +616,6 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 		capabilities = append(capabilities, repositories.RuntimeAssetCapability{
 			NetworkID:         networkID,
 			Standard:          standard,
-			AllowlistRevision: c.assetRevision,
-			// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
-			LiveRevision:      c.bundle.Revision,
 			DepositEnabled:    c.halt == nil,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
@@ -648,13 +626,6 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 }
 
 func (c *tronChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
-
-func (c *tronChain) LiveRevisions() map[uuid.UUID]func() int64 {
-	if c.bundle == nil {
-		return nil
-	}
-	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
-}
 
 func (c *tronChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	if c.sweepWorker == nil || c.bundle == nil {

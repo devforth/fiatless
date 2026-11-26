@@ -316,9 +316,6 @@ func (n *isolatedEVMNetworks) requireOnlyTheHealthyOneComposes(t *testing.T, cha
 		if capability.NetworkID != n.healthy {
 			t.Fatalf("a capability was published for %s", capability.NetworkID)
 		}
-		if !capability.ClaimsAtNewestRevision {
-			t.Fatalf("the EVM %s capability says its claim waits only for the payout's own revision", capability.Standard)
-		}
 	}
 	scheduled := chain.Tasks()
 	if err := chain.ValidateTasks(scheduled); err != nil {

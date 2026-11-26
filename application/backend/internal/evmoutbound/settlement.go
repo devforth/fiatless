@@ -226,7 +226,6 @@ func lockNextCanonicalWithdrawal(
 		    ON chain.id = blockchain.chain_id
 		  JOIN chain_signer_bindings AS signer
 		    ON signer.blockchain_id = withdrawal.blockchain_id
-		   AND signer.activated_at <= clock_timestamp()
 		 WHERE (
 		       withdrawal.status = 'broadcast' OR
 		       (withdrawal.status = 'confirming' AND transaction.state IN ('confirmed', 'reverted'))

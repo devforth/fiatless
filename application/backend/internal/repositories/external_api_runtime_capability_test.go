@@ -29,11 +29,11 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		[]repositories.RuntimeAssetCapability{
 			{
 				NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-				AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
+				DepositEnabled: true, WithdrawalEnabled: true,
 			},
 			{
 				NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
-				AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
+				DepositEnabled: true, WithdrawalEnabled: true,
 			},
 		},
 	)
@@ -122,7 +122,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	runtime := []repositories.RuntimeAssetCapability{{
 		NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-		AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
+		DepositEnabled: true, WithdrawalEnabled: true,
 	}}
 	enabled, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
@@ -185,7 +185,8 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	assertCommandArtifactCounts(t, db, before)
 }
 
-func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
+// A listing moved the asset to revision 2 after this process started: both commands are taken, pinned at 2.
+func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
@@ -210,70 +211,43 @@ func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-			AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
+			DepositEnabled: true, WithdrawalEnabled: true,
 		}},
 	)
 	if err != nil {
-		t.Fatalf("construct the pinned external API store: %v", err)
+		t.Fatalf("construct the external API store: %v", err)
 	}
 
-	before := commandArtifactCounts(t, db)
-	_, err = store.CreateQueuedDepositWallet(
+	wallet, err := store.CreateQueuedDepositWallet(
 		context.Background(),
-		externalClaim("stale-revision-wallet-"+uuid.NewString()),
+		externalClaim("listed-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
-			NetworkID: fixture.NetworkID, ExternalID: "stale-revision",
+			NetworkID: fixture.NetworkID, ExternalID: "listed-revision",
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "revision-gate-test",
 		})
-	if !errors.Is(err, repositories.ErrAssetUnavailable) {
-		t.Fatalf("deposit at a superseded revision = %v, want ErrAssetUnavailable", err)
+	if err != nil {
+		t.Fatalf("a deposit wallet for an asset a later listing moved: %v", err)
 	}
-	_, err = store.CreateQueuedWithdrawal(
+	withdrawal, err := store.CreateQueuedWithdrawal(
 		context.Background(),
-		externalClaim("stale-revision-withdrawal-"+uuid.NewString()),
+		externalClaim("listed-revision-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 			DestinationType:    "address", FeePolicy: "normal",
 			RequestedBy: "revision-gate-test",
 		})
-	if !errors.Is(err, repositories.ErrAssetUnavailable) {
-		t.Fatalf("withdrawal at a superseded revision = %v, want ErrAssetUnavailable", err)
-	}
-	assertCommandArtifactCounts(t, db, before)
-
-	pinned, err := repositories.NewExternalAPIStore(
-		repositories.NewSQLBlockchainRepository(db),
-		[]uuid.UUID{fixture.NetworkID},
-		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
-		[]repositories.RuntimeAssetCapability{{
-			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-			AllowlistRevision: 2, DepositEnabled: true, WithdrawalEnabled: true,
-		}},
-	)
 	if err != nil {
-		t.Fatalf("construct the restarted external API store: %v", err)
+		t.Fatalf("a withdrawal of an asset a later listing moved: %v", err)
 	}
-	if _, err := pinned.CreateQueuedDepositWallet(
-		context.Background(),
-		externalClaim("current-revision-wallet-"+uuid.NewString()),
-		repositories.CreateDepositWalletParams{
-			NetworkID: fixture.NetworkID, ExternalID: "current-revision",
-			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "revision-gate-test",
-		}); err != nil {
-		t.Fatalf("a store pinned to the asset's own revision refused it: %v", err)
+	var pins []int64
+	if err := db.Raw(`SELECT allowlist_revision FROM deposit_wallet_requested_assets WHERE deposit_wallet_id = ?
+		UNION ALL SELECT allowlist_revision FROM withdrawals WHERE id = ?`,
+		wallet.ResourceID, withdrawal.ResourceID).Scan(&pins).Error; err != nil {
+		t.Fatal(err)
 	}
-
-	if _, err := repositories.NewExternalAPIStore(
-		repositories.NewSQLBlockchainRepository(db),
-		[]uuid.UUID{fixture.NetworkID},
-		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
-		[]repositories.RuntimeAssetCapability{{
-			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-			DepositEnabled: true,
-		}},
-	); err == nil {
-		t.Fatal("a runtime capability with no pinned allowlist revision was accepted")
+	if len(pins) != 2 || pins[0] != 2 || pins[1] != 2 {
+		t.Fatalf("the wallet's asset and the withdrawal are pinned at %v, want both at the asset's 2", pins)
 	}
 }
 
@@ -407,7 +381,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
-			AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
+			DepositEnabled: true, WithdrawalEnabled: true,
 			SweepEnabled:   true,
 			SweepAssetKeys: func() []string { return []string{policedKey} },
 		}},

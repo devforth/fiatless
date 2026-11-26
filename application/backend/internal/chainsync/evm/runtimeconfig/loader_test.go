@@ -157,17 +157,7 @@ func TestLoadEVMRuntimeSnapshotRefusesTagPolicies(t *testing.T) {
 	}
 }
 
-func TestLoadEVMRuntimeSnapshotRejectsFutureAndNonEVMPolicies(t *testing.T) {
-	t.Run("future policy head", func(t *testing.T) {
-		fixture := newNetworkFixture(t)
-		required := int64(12)
-		fixture.addPolicy(t, models.ConfirmationPolicyModeCount, &required, nil, time.Now().UTC().Add(time.Hour))
-		_, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), fixture.db, fixture.blockchainID)
-		if err == nil || !strings.Contains(err.Error(), "no currently active confirmation policy") {
-			t.Fatalf("future policy error = %v", err)
-		}
-	})
-
+func TestLoadEVMRuntimeSnapshotRejectsNonEVMPolicies(t *testing.T) {
 	t.Run("protocol foreign mode", func(t *testing.T) {
 		fixture := newNetworkFixture(t)
 		target := models.ConfirmationPhaseValidated

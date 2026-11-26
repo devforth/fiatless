@@ -339,7 +339,8 @@ func (p preparedProvision) persist(tx *gorm.DB) (Result, error) {
 		return Result{}, fmt.Errorf("%w: checkpoint disappeared after node preflight", ErrInvalidConfiguration)
 	}
 
-	if err := lockProvisionAllowlist(tx, identity); err != nil {
+	revision, err := lockProvisionAllowlist(tx, identity)
+	if err != nil {
 		return Result{}, err
 	}
 	block, err := ensureCanonicalBlock(
@@ -355,7 +356,7 @@ func (p preparedProvision) persist(tx *gorm.DB) (Result, error) {
 	checkpoint = models.ChainSyncCheckpoint{
 		ID: uuid.New(), BlockchainID: identity.blockchainID, Stream: identity.stream,
 		NextPosition: p.position + 1, LastBlockID: &block.ID, LastBlockHash: block.BlockHash,
-		AllowlistRevision: identity.allowlistRevision, Version: 1,
+		AllowlistRevision: revision, Version: 1,
 		ObservedPosition: &observedPosition, ObservedHash: cloneString(&p.heads.Observed.Hash),
 		SafePosition: safePosition, SafeHash: headHash(p.heads.Safe),
 		FinalizedPosition: finalizedPosition, FinalizedHash: headHash(p.heads.Finalized),
@@ -382,25 +383,20 @@ func (p preparedProvision) persist(tx *gorm.DB) (Result, error) {
 	return provisionResult(checkpoint), nil
 }
 
-func lockProvisionAllowlist(tx *gorm.DB, identity provisionIdentity) error {
-	var revisionCount int64
-	if err := tx.Raw(`
-		SELECT count(*) FROM (
-			SELECT 1
-			  FROM asset_allowlist_revisions
-			 WHERE blockchain_id = ?
-			   AND revision = ?
-			   AND activated_at <= CURRENT_TIMESTAMP
-			   AND asset_count = jsonb_array_length(manifest)
-			 FOR SHARE
-		) AS locked_revision
-	`, identity.blockchainID, identity.allowlistRevision).Scan(&revisionCount).Error; err != nil {
-		return fmt.Errorf("lock canonical allowlist revision: %w", err)
+// Under admission's network lock: an admission committed first is read here, a later one adopts this checkpoint.
+func lockProvisionAllowlist(tx *gorm.DB, identity provisionIdentity) (int64, error) {
+	if err := tx.Exec(`SELECT 1 FROM blockchains WHERE id = ? FOR NO KEY UPDATE`, identity.blockchainID).Error; err != nil {
+		return 0, fmt.Errorf("lock the network against admission: %w", err)
 	}
-	if revisionCount != 1 {
-		return fmt.Errorf("%w: immutable allowlist revision is missing or inactive", ErrInvalidConfiguration)
+	var newest int64
+	if err := tx.Raw(`SELECT COALESCE(max(revision), 0) FROM asset_allowlist_revisions WHERE blockchain_id = ?`,
+		identity.blockchainID).Scan(&newest).Error; err != nil {
+		return 0, fmt.Errorf("read the newest allowlist revision: %w", err)
 	}
-	return nil
+	if newest < identity.allowlistRevision {
+		return 0, fmt.Errorf("%w: allowlist revision %d is missing", ErrInvalidConfiguration, identity.allowlistRevision)
+	}
+	return newest, nil
 }
 
 // Stored state only: a node disagreeing with it is the scanner's to resolve, as under a running process.

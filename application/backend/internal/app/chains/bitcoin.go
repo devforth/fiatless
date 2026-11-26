@@ -70,8 +70,6 @@ type bitcoinChain struct {
 	// The history walk's index, which the deposit reconciliation reads balances from too.
 	esplora *historybitcoin.EsploraDiscovery
 
-	assetRevision int64
-
 	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
 	halt *provisioning.TreasuryHalt
 }
@@ -274,12 +272,6 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if c.halt != nil {
 		signer = nil
 	}
-	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
-	revisionBefore, err := newestActivatedAllowlistRevision(
-		ctx, c.deps.DB, constants.GetBitcoinBlockchainID(c.network()))
-	if err != nil {
-		return err
-	}
 	discovery, err := c.historyDiscovery()
 	if err != nil {
 		return err
@@ -317,16 +309,6 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("compose Bitcoin consolidation worker: %w", err)
 	}
 	c.sweepWorker, c.sweepNetwork = sweep, network
-
-	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
-	if err != nil {
-		return err
-	}
-	pinned, err := pinAssetRevision("Bitcoin", revisionBefore, revisionAfter)
-	if err != nil {
-		return err
-	}
-	c.assetRevision = pinned
 	c.readNode, c.esplora = node, discovery
 	return nil
 }
@@ -551,17 +533,13 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 }
 
 func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	// Zero means the pin was refused (a split process): advertise nothing.
-	if c.bundle == nil || c.assetRevision == 0 {
+	if c.bundle == nil {
 		return nil
 	}
 	spendable := c.ingester != nil
 	return []repositories.RuntimeAssetCapability{{
 		NetworkID:         constants.GetBitcoinBlockchainID(c.network()),
 		Standard:          models.AssetStandardNative,
-		AllowlistRevision: c.assetRevision,
-		// The scanner follows the checkpoint's revision; the public API must read the same one.
-		LiveRevision:      c.bundle.Revision,
 		DepositEnabled:    c.halt == nil,
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
 		SweepEnabled:      spendable && c.sweepWorker != nil,
@@ -573,13 +551,6 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 			return []string{"native"}
 		},
 	}}
-}
-
-func (c *bitcoinChain) LiveRevisions() map[uuid.UUID]func() int64 {
-	if c.bundle == nil {
-		return nil
-	}
-	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
 }
 
 // Sweep now: the lane's own open, past the network's auto sweep switch.
@@ -623,7 +594,6 @@ var (
 	_ SweepMinimumProvider          = (*bitcoinChain)(nil)
 	_ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
 	_ ActivationHookProvider        = (*bitcoinChain)(nil)
-	_ LiveRevisionProvider          = (*bitcoinChain)(nil)
 	_ TreasuryHaltReporter          = (*bitcoinChain)(nil)
 )
 

@@ -257,7 +257,6 @@ var reservationGateSQL = `CROSS JOIN LATERAL (
 		        JOIN chain_runtime_identities AS runtime
 		          ON runtime.blockchain_id = item.blockchain_id
 		         AND runtime.namespace = ?
-		         AND runtime.activated_at <= clock_timestamp()
 		        LEFT JOIN holdable ON holdable.blockchain_id = item.blockchain_id
 		       WHERE session.id = item.session_id
 		         AND session.status = 'planned'
@@ -303,7 +302,6 @@ func reservationHeldByTheScanner(
 		         JOIN evm_sweep_sessions AS session ON session.id = item.session_id AND session.status = 'planned'
 		         JOIN chain_runtime_identities AS runtime
 		           ON runtime.blockchain_id = item.blockchain_id AND runtime.namespace = ?
-		          AND runtime.activated_at <= clock_timestamp()
 		        WHERE NOT `+reservationScannerReadySQL+`)
 		 ORDER BY network.id`, uuidArray(blockchainIDs), sweepReservationCandidateWindow, namespace).
 		Scan(&held).Error; err != nil {

@@ -465,32 +465,6 @@ func TestStoreClaimUsesDatabaseClock(t *testing.T) {
 	if got := execution.Lease.ExpiresAt.Sub(execution.Lease.AcquiredAt); got != 73*time.Second {
 		t.Fatalf("database lease duration = %s, want 73s", got)
 	}
-	if execution.RuntimeActivatedAt.After(execution.Lease.AcquiredAt) ||
-		execution.SignerActivatedAt.After(execution.Lease.AcquiredAt) {
-		t.Fatal("claim admitted a future runtime or signer binding")
-	}
-}
-
-func TestStoreClaimRequiresActiveRuntimeAndSigner(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name            string
-		runtimeActivate time.Duration
-		signerActivate  time.Duration
-	}{
-		{name: "future runtime", runtimeActivate: time.Hour, signerActivate: -time.Minute},
-		{name: "future signer", runtimeActivate: -time.Minute, signerActivate: time.Hour},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := seedStoreFixture(t, fixtureOptions{
-				withdrawals: 1, runtimeActivate: test.runtimeActivate, signerActivate: test.signerActivate,
-			})
-			if _, err := fixture.store.claimAllNetworks(t.Context(), "worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
-				t.Fatalf("claim error = %v, want ErrNoWithdrawal", err)
-			}
-			assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[0])
-		})
-	}
 }
 
 func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {

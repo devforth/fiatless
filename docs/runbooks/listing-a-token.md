@@ -155,16 +155,14 @@ credited to nobody. Within a minute of enabling, the next deposit
 reconciliation cycle raises each such address as an `UnrequestedArrivalsOpen`
 incident; decide it with `resolve-arrival` as that alert's section says.
 
-No restart. The running backend's scanner adopts the new revision on its next
-tick, usually within seconds. Until then it cannot decode the token, so the API
-holds every asset on that network closed: `GET /api/v1/assets` shows deposit
-and withdraw off, and `POST /api/v1/withdrawals` and `POST /api/v1/wallets`
-answer 422 `asset_unavailable`. A refused request writes nothing, so a retry
-with the same `Idempotency-Key` succeeds once the tick has run. Payouts already
-queued keep their revision and are paid. If the network stays closed, the
-scanner could not load the revision: its live task fails every tick (the log
-says "could not adopt", and LaneFailingEveryCycle pages), and a restart pins
-the new revision.
+No restart, and the network never closes. Admission moves the network's
+checkpoint to the new revision in its own transaction, and the running scanner
+loads the new token map before it reads its next block, so no block after the
+admission is read without the token. The API takes payouts and deposit wallets
+on that network throughout, each pinned to the new revision. Payouts already
+queued keep their revision and are paid. If the scanner cannot load the
+revision, its live task fails every tick (the log says "could not adopt", and
+LaneFailingEveryCycle pages) and the network's deposits wait until it can.
 
 ## Verifying
 
@@ -178,7 +176,7 @@ SELECT actor_id, action, occurred_at, metadata->>'reason'
 ```
 
 On the running backend, `GET /api/v1/assets?network=<code or blockchain-uuid>` lists
-the token with `deposit` and `withdraw` on once the scanner has adopted it.
+the token with `deposit` and `withdraw` on once it is enabled.
 
 In the operator console the asset appears in the **Assets** panel of its
 network's page (Blockchains → the network), where a pending asset is enabled,
@@ -195,7 +193,7 @@ types a number a listing site got wrong. Mainnet does not mount them; use the
 CLI above.
 
 The flow is describe → choose the coin → admit → enable. No restart: the
-scanner adopts the new revision on its next tick and the route waits for it.
+scanner adopts the new revision before it reads its next block.
 
 The dialog serves the chains whose token is something the node can be asked
 about: **EVM** (`evm_erc20`, every network the process runs, built-in or
@@ -228,14 +226,11 @@ Bitcoin has no tokens.
    request whose `decimals` differ is refused with 409 `decimals_mismatch`
    and nothing is published. An asset already in the live manifest answers
    **200** `status: admitted` with `already_admitted: true`. A published
-   revision answers **202**, and the `status` says what the running backend
-   did with it: `adopted` means the network's scanner reloaded its token map
-   and already decodes the token (the route waits up to twelve seconds for
-   the scanner's next tick, which is how long a tick can take); `pending_restart`
-   means this process did not follow — a runtime without in-process adoption,
-   or a reload that failed, which the backend log names as "could not adopt".
-   Only then is a restart needed. The `revision` number is in the JSON for
-   the audit trail; the sentence the operator reads names the token and the
+   revision answers **202** `status: adopted`: the network's checkpoint took
+   the new revision with the admission, and its scanner reloads its token map
+   before it reads another block (a reload that fails is named in the backend
+   log as "could not adopt"). The `revision` number is in the JSON for the
+   audit trail; the sentence the operator reads names the token and the
    network. Adoption refuses while a scanner tick holds its checkpoint lease;
    the scanner starts no new block while the admission runs, and the route
    waits up to five seconds for the block in flight before answering 409
@@ -245,10 +240,8 @@ Bitcoin has no tokens.
    checkpoint is on a newer revision loads the network's assets again for
    exactly that revision, swaps decoder and revision together, and retries
    the claim (EVM's own runtime reloads the network's snapshot; the
-   chain-neutral bundle re-runs its `LoadAssets`). The public API lists assets
-   and admits payouts and deposit wallets against the scanner's live revision,
-   so an admission closes the network only until that tick, never until a
-   restart.
+   chain-neutral bundle re-runs its `LoadAssets`). The public API does not
+   wait for that claim: an admission never closes the network.
 
    Payouts already queued or in flight keep the revision they were created
    under and are paid as before: a revision only adds assets, so every lane

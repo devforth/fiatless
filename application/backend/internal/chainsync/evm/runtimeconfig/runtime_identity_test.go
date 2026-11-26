@@ -33,28 +33,14 @@ func TestLoadEVMRuntimeIdentityReturnsExactActiveBinding(t *testing.T) {
 	}
 }
 
-func TestLoadEVMRuntimeIdentityRequiresPresentActiveEIP155Binding(t *testing.T) {
+func TestLoadEVMRuntimeIdentityRequiresPresentEIP155Binding(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		fixture := newNetworkFixture(t)
 		_, err := runtimeconfig.LoadEVMRuntimeIdentity(
 			context.Background(), fixture.db, fixture.blockchainID,
 		)
-		if err == nil || !strings.Contains(err.Error(), "missing or inactive") {
+		if err == nil || !strings.Contains(err.Error(), "is missing") {
 			t.Fatalf("missing runtime identity error = %v", err)
-		}
-	})
-
-	t.Run("inactive", func(t *testing.T) {
-		fixture := newNetworkFixture(t)
-		insertRuntimeIdentity(
-			t, fixture.db, fixture.blockchainID,
-			runtimeconfig.EVMRuntimeIdentityNamespace, "1", time.Now().UTC().Add(time.Hour),
-		)
-		_, err := runtimeconfig.LoadEVMRuntimeIdentity(
-			context.Background(), fixture.db, fixture.blockchainID,
-		)
-		if err == nil || !strings.Contains(err.Error(), "missing or inactive") {
-			t.Fatalf("inactive runtime identity error = %v", err)
 		}
 	})
 
@@ -216,7 +202,7 @@ func TestInstallingChainRuntimeIdentityBindsNoChainImplicitly(t *testing.T) {
 	}
 	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(
 		context.Background(), fixture.db, fixture.blockchainID,
-	); err == nil || !strings.Contains(err.Error(), "missing or inactive") {
+	); err == nil || !strings.Contains(err.Error(), "is missing") {
 		t.Fatalf("post-roundtrip unbound identity error = %v", err)
 	}
 	insertRuntimeIdentity(

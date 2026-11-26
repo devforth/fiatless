@@ -226,7 +226,6 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 			   AND execution.lease_owner = ?
 			   AND execution.lease_fencing_token = ?
 			   AND execution.lease_expires_at > clock_timestamp()
-			   AND runtime.activated_at <= clock_timestamp()
 			   AND (
 			       (? AND execution.native_plan_id = ?
 			          AND execution.erc20_plan_id IS NULL

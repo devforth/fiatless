@@ -435,17 +435,6 @@ func (b *Bundle) Ready() bool {
 	return b != nil && b.provisioned.Load()
 }
 
-func (b *Bundle) LiveRevisions() map[uuid.UUID]func() int64 {
-	if !b.Ready() {
-		return nil
-	}
-	revisions := make(map[uuid.UUID]func() int64, len(b.networks))
-	for _, network := range b.networks {
-		revisions[network.id] = network.scanner.Revision
-	}
-	return revisions
-}
-
 func (b *Bundle) NetworkIDs() []uuid.UUID {
 	if b == nil {
 		return nil

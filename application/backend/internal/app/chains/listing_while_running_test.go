@@ -2,7 +2,7 @@ package chains
 
 import (
 	"context"
-	"strings"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -51,22 +51,6 @@ func listWhileRunning(t *testing.T, db *gorm.DB, token listedToken) uuid.UUID {
 	return admitted.ChainAssetID
 }
 
-func liveRevisionOf(
-	t *testing.T, chain PublicAssetCapabilityProvider, networkID uuid.UUID, standard models.AssetStandard,
-) int64 {
-	t.Helper()
-	for _, capability := range chain.PublicAssetCapabilities() {
-		if capability.NetworkID == networkID && capability.Standard == standard {
-			if capability.LiveRevision == nil {
-				t.Fatalf("the %s capability on %s reports no live revision", standard, networkID)
-			}
-			return capability.LiveRevision()
-		}
-	}
-	t.Fatalf("no %s capability on %s", standard, networkID)
-	return 0
-}
-
 func createListedPayout(store *repositories.SQLExternalAPIStore, assetID uuid.UUID, destination, label string) error {
 	_, err := store.CreateQueuedWithdrawal(context.Background(), admissionClaim(label),
 		repositories.CreateWithdrawalParams{
@@ -86,8 +70,8 @@ func createListedWallet(store *repositories.SQLExternalAPIStore, networkID, asse
 	return err
 }
 
-// The pilot lists its tokens on running deployments; each network reopens on its own scanner's adoption.
-func TestAListingWhileRunningReopensItsNetworkOnceItsScannerAdopts(t *testing.T) {
+// The pilot lists its tokens on running deployments; no network closes while its scanner adopts the listing.
+func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 	t.Parallel()
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)
@@ -132,11 +116,23 @@ func TestAListingWhileRunningReopensItsNetworkOnceItsScannerAdopts(t *testing.T)
 			native := nativeAssetID(token.networkID)
 			listed := listWhileRunning(t, db, token)
 
-			// Until the scanner's next tick its decoder lacks the token: the API says so, as the listing does.
-			early := createListedPayout(store, native, token.destination, token.name+"-early")
-			requireRuntimeRefusal(t, early, token.name+" network payout before its scanner adopted the listing")
-			if !strings.Contains(early.Error(), "decodes allowlist revision 1, asset is at 2") {
-				t.Fatalf("the early payout was refused by another gate: %v", early)
+			// Before the scanner's next tick: the commands take both assets, pinned at the listing's revision.
+			for label, assetID := range map[string]uuid.UUID{"native": native, "token": listed} {
+				if err := createListedPayout(store, assetID, token.destination, token.name+"-payout-"+label); err != nil {
+					t.Fatalf("%s %s payout right after the listing: %v", token.name, label, err)
+				}
+				if err := createListedWallet(store, token.networkID, assetID, token.name+"-wallet-"+label); err != nil {
+					t.Fatalf("%s %s deposit wallet right after the listing: %v", token.name, label, err)
+				}
+			}
+			var pins []int64
+			if err := db.Raw(`SELECT allowlist_revision FROM withdrawals WHERE blockchain_id = @network
+				UNION ALL SELECT allowlist_revision FROM deposit_wallet_requested_assets WHERE blockchain_id = @network`,
+				map[string]any{"network": token.networkID}).Scan(&pins).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(pins) != 4 || slices.ContainsFunc(pins, func(pin int64) bool { return pin != 2 }) {
+				t.Fatalf("%s payouts and wallets pinned at %v, want four at the listing's revision 2", token.name, pins)
 			}
 
 			live, ok := taskNamed(token.chain.(TaskProvider).Tasks(), token.liveTask)
@@ -145,20 +141,6 @@ func TestAListingWhileRunningReopensItsNetworkOnceItsScannerAdopts(t *testing.T)
 			}
 			if err := live.Do(context.Background()); err != nil {
 				t.Fatalf("live tick across the listing: %v", err)
-			}
-
-			for label, assetID := range map[string]uuid.UUID{"native": native, "token": listed} {
-				if err := createListedPayout(store, assetID, token.destination, token.name+"-payout-"+label); err != nil {
-					t.Fatalf("%s %s payout after the scanner adopted the listing: %v", token.name, label, err)
-				}
-				if err := createListedWallet(store, token.networkID, assetID, token.name+"-wallet-"+label); err != nil {
-					t.Fatalf("%s %s deposit wallet after the scanner adopted the listing: %v", token.name, label, err)
-				}
-			}
-			for _, standard := range []models.AssetStandard{models.AssetStandardNative, token.standard} {
-				if got := liveRevisionOf(t, token.chain, token.networkID, standard); got != 2 {
-					t.Fatalf("%s live revision after the tick = %d, want the adopted 2", standard, got)
-				}
 			}
 			published := 0
 			listing, err := store.ListAssets(context.Background(), repositories.AssetListQuery{
@@ -179,10 +161,6 @@ func TestAListingWhileRunningReopensItsNetworkOnceItsScannerAdopts(t *testing.T)
 		})
 	}
 
-	// Another network on the same runtime keeps its own revision: one network's adoption is not another's.
-	if got := liveRevisionOf(t, evm, sepolia, models.AssetStandardNative); got != 1 {
-		t.Fatalf("Sepolia's live revision moved to %d with BSC's listing", got)
-	}
 	if err := createListedPayout(store, nativeAssetID(sepolia), "0x52908400098527886E0F7030069857D2E4169EE7",
 		"sepolia-after"); err != nil {
 		t.Fatalf("a listing on BSC closed Sepolia: %v", err)

@@ -129,7 +129,6 @@ type evmChain struct {
 	opStackNetworks map[uuid.UUID]bool
 
 	sweepAssetKeys map[uuid.UUID]func() []string
-	assetRevisions map[uuid.UUID]int64
 
 	// Networks, or payouts and sweeping, left out of this process, with why.
 	networkFailures []error
@@ -379,11 +378,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
-	revisionsBefore, err := evmAllowlistRevisions(ctx, c.deps.DB, networks)
-	if err != nil {
-		return err
-	}
 	seeds, err := c.canonicalSeedNetworks()
 	if err != nil {
 		return err
@@ -421,20 +415,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 		}
 		withdrawalWorker = worker
 	}
-	revisionsAfter, err := evmAllowlistRevisions(ctx, c.deps.DB, networks)
-	if err != nil {
-		return err
-	}
-	pinned := make(map[uuid.UUID]int64, len(revisionsAfter))
-	for networkID, after := range revisionsAfter {
-		revision, err := pinAssetRevision(
-			"EVM network "+networkID.String(), revisionsBefore[networkID], after)
-		if err != nil {
-			return err
-		}
-		pinned[networkID] = revision
-	}
-
 	c.bundle = bundle
 	c.withdrawalWorker = withdrawalWorker
 	c.pricedNetworkIDs = make(map[uuid.UUID]struct{}, len(policies))
@@ -445,7 +425,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	}
 	c.sweepWorker = sweepWorker
 	c.sweepNetworkIDs = sweepNetworkIDs
-	c.assetRevisions = pinned
 
 	applog.L().Info("canonical EVM runtime provisioned", "networks", len(networks))
 	return nil
@@ -477,20 +456,6 @@ func (c *evmChain) provisionBundle(
 		c.dropNetwork(networks[index].ChainID, err)
 		networks = slices.Delete(networks, index, index+1)
 	}
-}
-
-func evmAllowlistRevisions(
-	ctx context.Context, db *gorm.DB, networks []evmruntime.Network,
-) (map[uuid.UUID]int64, error) {
-	revisions := make(map[uuid.UUID]int64, len(networks))
-	for _, network := range networks {
-		revision, err := newestActivatedAllowlistRevision(ctx, db, network.BlockchainID)
-		if err != nil {
-			return nil, err
-		}
-		revisions[network.BlockchainID] = revision
-	}
-	return revisions, nil
 }
 
 // Routes by network: another network's resolver could succeed with a key from the wrong mnemonic.
@@ -780,7 +745,6 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 		return nil
 	}
 	networkIDs := c.bundle.NetworkIDs()
-	live := c.bundle.LiveRevisions()
 	capabilities := make([]repositories.RuntimeAssetCapability, 0, len(networkIDs)*2)
 	for _, networkID := range networkIDs {
 		_, sweeping := c.sweepNetworkIDs[networkID]
@@ -793,15 +757,10 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 			capabilities = append(capabilities, repositories.RuntimeAssetCapability{
 				NetworkID:         networkID,
 				Standard:          standard,
-				AllowlistRevision: c.assetRevisions[networkID],
-				// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
-				LiveRevision:      live[networkID],
 				DepositEnabled:    !halted,
 				WithdrawalEnabled: c.withdrawalWorker != nil && !halted && priced,
 				SweepEnabled:      c.sweepWorker != nil && sweeping,
 				SweepAssetKeys:    c.sweepAssetKeys[networkID],
-				// The EVM claim pins its checkpoint at the newest activated revision.
-				ClaimsAtNewestRevision: true,
 			})
 		}
 	}
@@ -1330,7 +1289,6 @@ var (
 	_ ActivationHookProvider         = (*evmChain)(nil)
 	_ PublicAssetCapabilityProvider  = (*evmChain)(nil)
 	_ SweepSessionOpenerProvider     = (*evmChain)(nil)
-	_ LiveRevisionProvider           = (*evmChain)(nil)
 	_ TokenDescriberProvider         = (*evmChain)(nil)
 	_ NetworkFailureReporter         = (*evmChain)(nil)
 	_ CoverageGapReporter            = (*evmChain)(nil)
@@ -1350,13 +1308,6 @@ func (c *evmChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 		openers[networkID] = c.sweepWorker
 	}
 	return openers
-}
-
-func (c *evmChain) LiveRevisions() map[uuid.UUID]func() int64 {
-	if c.bundle == nil {
-		return nil
-	}
-	return c.bundle.LiveRevisions()
 }
 
 func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {

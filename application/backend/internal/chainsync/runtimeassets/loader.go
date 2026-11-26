@@ -103,7 +103,7 @@ func Load(
 	result := db.WithContext(ctx).Raw(`
 		SELECT revision, manifest, asset_count
 		FROM asset_allowlist_revisions
-		WHERE blockchain_id = ? AND activated_at <= CURRENT_TIMESTAMP
+		WHERE blockchain_id = ?
 		ORDER BY revision DESC
 		LIMIT 1
 	`, blockchainID).Scan(&revision)

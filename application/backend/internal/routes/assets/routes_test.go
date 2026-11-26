@@ -145,13 +145,6 @@ func mountHarness(t *testing.T, family networkFamily, describer *fakeDescriber, 
 	return &harness{db: db, networkID: networkID, coin: coin, describer: describer, handler: handler, router: router}
 }
 
-func shortAdoptionWait(t *testing.T, budget time.Duration) {
-	t.Helper()
-	previousBudget, previousStep := adoptionBudget, adoptionStep
-	adoptionBudget, adoptionStep = budget, 10*time.Millisecond
-	t.Cleanup(func() { adoptionBudget, adoptionStep = previousBudget, previousStep })
-}
-
 func (h *harness) newRequest(t *testing.T, method, path, body string) *http.Request {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -356,9 +349,8 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	})
 }
 
-func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
+func TestAdmitPublishesAnInertAssetTheScannerAdopts(t *testing.T) {
 	h := newHarness(t, true)
-	shortAdoptionWait(t, 100*time.Millisecond)
 
 	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
 	if status != http.StatusAccepted {
@@ -366,12 +358,13 @@ func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 	}
 	id := expectedAssetID(h.networkID)
 	if body["chain_asset_id"] != id || body["revision"] != float64(2) || body["asset_count"] != float64(2) ||
-		body["already_admitted"] != false || body["status"] != "pending_restart" {
+		body["already_admitted"] != false || body["status"] != "adopted" {
 		t.Fatalf("admission = %v", body)
 	}
 	// The operator reads the token and the network, never a revision number.
 	if message := body["message"].(string); !strings.Contains(message, "USDT is admitted on Tron") ||
-		!strings.Contains(message, "Restart the backend") || strings.Contains(message, "evision") {
+		!strings.Contains(message, "decodes it from its next block") || strings.Contains(message, "estart") ||
+		strings.Contains(message, "evision") {
 		t.Fatalf("message = %q", message)
 	}
 	// Admitted means decodable, not spendable.
@@ -397,54 +390,6 @@ func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 	}
 	if got := h.revisionCount(t); got != 2 {
 		t.Fatalf("%d revisions after a repeat admit, want 2", got)
-	}
-}
-
-func TestAdmitAnswersAdoptedOnceTheScannerCatchesUp(t *testing.T) {
-	h := newHarness(t, true)
-	shortAdoptionWait(t, 2*time.Second)
-	var polls int
-	h.handler.SetLiveRevisions(map[uuid.UUID]func() int64{
-		h.networkID: func() int64 {
-			polls++
-			if polls < 4 {
-				return 1
-			}
-			return 2
-		},
-	})
-
-	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
-	if status != http.StatusAccepted || body["status"] != "adopted" || body["revision"] != float64(2) {
-		t.Fatalf("admit = %d %v", status, body)
-	}
-	if message := body["message"].(string); !strings.Contains(message, "USDT is admitted on Tron") ||
-		!strings.Contains(message, "already decodes it") || strings.Contains(message, "estart") {
-		t.Fatalf("message = %q", message)
-	}
-	if polls < 4 {
-		t.Fatalf("the route answered after %d polls, before the scanner had caught up", polls)
-	}
-}
-
-func TestAdmitStillSaysRestartWhenTheScannerNeverCatchesUp(t *testing.T) {
-	h := newHarness(t, true)
-	budget := 300 * time.Millisecond
-	shortAdoptionWait(t, budget)
-	h.handler.SetLiveRevisions(map[uuid.UUID]func() int64{
-		h.networkID: func() int64 { return 1 },
-	})
-
-	started := time.Now()
-	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
-	if status != http.StatusAccepted || body["status"] != "pending_restart" {
-		t.Fatalf("admit = %d %v", status, body)
-	}
-	if waited := time.Since(started); waited < budget {
-		t.Fatalf("the route gave up after %s, before the %s budget; it did not wait for the scanner", waited, budget)
-	}
-	if message := body["message"].(string); !strings.Contains(message, "Restart the backend") {
-		t.Fatalf("message = %q", message)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/assets"
 	"fiatless/internal/chainsync/provisioning"
@@ -36,7 +35,6 @@ func (h *harness) solanaAdmitBody() string {
 
 func TestAdmitCarriesTheTokenProgramIntoTheIdentity(t *testing.T) {
 	h := newSolanaHarness(t, assets.SolanaOriginalTokenProgram)
-	shortAdoptionWait(t, 50*time.Millisecond)
 	wantKey := "solana:" + string(assets.SolanaOriginalTokenProgram) + ":" + usdcDevnet
 	wantID := provisioning.DeriveCanonicalAssetID(h.networkID, wantKey).String()
 

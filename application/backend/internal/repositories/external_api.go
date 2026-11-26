@@ -91,35 +91,17 @@ type SQLExternalAPIStore struct {
 	enabledNetworkIDs         []uuid.UUID
 	depositWalletAddressTypes map[uuid.UUID]string
 	runtimeAssetCapabilities  map[runtimeAssetCapabilityKey]RuntimeAssetCapability
-	// The networks of a capability that ClaimsAtNewestRevision, as a text[] literal.
-	newestRevisionClaims string
 }
 
 // Process-local: persisted chain_asset_states cannot advertise a workflow this process did not compose.
 type RuntimeAssetCapability struct {
-	NetworkID uuid.UUID
-	Standard  models.AssetStandard
-	// The revision pinned at startup; stands only while LiveRevision is unset or reports none.
-	AllowlistRevision int64
-	// The revision the network's scanner decodes with now; listing and every command read it.
-	LiveRevision      func() int64
+	NetworkID         uuid.UUID
+	Standard          models.AssetStandard
 	DepositEnabled    bool
 	WithdrawalEnabled bool
 	SweepEnabled      bool
 	// Asked at each listing: the lane's policies and its network's auto sweep change while it runs.
 	SweepAssetKeys func() []string
-	// The network's payout claim waits for its scanner at the newest activated allowlist revision (EVM's); the shared
-	// claim waits only for the payout's own.
-	ClaimsAtNewestRevision bool
-}
-
-func (c RuntimeAssetCapability) currentRevision() int64 {
-	if c.LiveRevision != nil {
-		if live := c.LiveRevision(); live > 0 {
-			return live
-		}
-	}
-	return c.AllowlistRevision
 }
 
 // An empty set means no asset, never all of them.
@@ -163,22 +145,12 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 		capabilities[networkID] = addressType
 	}
 	assetCapabilities := make(map[runtimeAssetCapabilityKey]RuntimeAssetCapability, len(runtimeAssetCapabilities))
-	var newestRevisionClaims []string
 	for _, capability := range runtimeAssetCapabilities {
-		if capability.ClaimsAtNewestRevision && !slices.Contains(newestRevisionClaims, capability.NetworkID.String()) {
-			newestRevisionClaims = append(newestRevisionClaims, capability.NetworkID.String())
-		}
 		if capability.NetworkID == uuid.Nil || !capability.Standard.Valid() {
 			return nil, errors.New("runtime asset capability is invalid")
 		}
 		if _, ok := enabledSet[capability.NetworkID]; !ok {
 			return nil, fmt.Errorf("runtime asset capability references disabled network %s", capability.NetworkID)
-		}
-		// A zero revision matches no asset and would silently close the network.
-		if capability.currentRevision() <= 0 {
-			return nil, fmt.Errorf(
-				"runtime asset capability for network %s standard %s names no pinned "+
-					"allowlist revision", capability.NetworkID, capability.Standard)
 		}
 		key := runtimeAssetCapabilityKey{networkID: capability.NetworkID, standard: capability.Standard}
 		if _, duplicate := assetCapabilities[key]; duplicate {
@@ -188,7 +160,7 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 	}
 	return &SQLExternalAPIStore{
 		db: db, enabledNetworkIDs: enabled, depositWalletAddressTypes: capabilities,
-		runtimeAssetCapabilities: assetCapabilities, newestRevisionClaims: sqlfrag.TextArray(newestRevisionClaims),
+		runtimeAssetCapabilities: assetCapabilities,
 	}, nil
 }
 
@@ -251,22 +223,21 @@ type ExternalNetworkRecord struct {
 type ExternalAssetRecord struct {
 	ID uuid.UUID
 	// The coin's code; the network's code beside it.
-	Code              string
-	Network           string
-	NetworkID         uuid.UUID
-	AssetKey          string
-	Standard          models.AssetStandard
-	Decimals          *int
-	Identity          json.RawMessage
-	Name              string
-	Symbol            string
-	LogoURL           *string
-	State             models.ChainAssetLifecycleState
-	DepositEnabled    bool
-	WithdrawEnabled   bool
-	SweepEnabled      bool
-	AllowlistRevision int64
-	CreatedAt         time.Time
+	Code            string
+	Network         string
+	NetworkID       uuid.UUID
+	AssetKey        string
+	Standard        models.AssetStandard
+	Decimals        *int
+	Identity        json.RawMessage
+	Name            string
+	Symbol          string
+	LogoURL         *string
+	State           models.ChainAssetLifecycleState
+	DepositEnabled  bool
+	WithdrawEnabled bool
+	SweepEnabled    bool
+	CreatedAt       time.Time
 }
 
 type DepositWalletRecord struct {
@@ -585,7 +556,6 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 			state.deposit_enabled,
 			state.withdraw_enabled,
 			state.sweep_enabled,
-			state.allowlist_revision,
 			asset.created_at
 		`).
 		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
@@ -620,13 +590,7 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 			networkID: records[i].NetworkID,
 			standard:  records[i].Standard,
 		}]
-		// Never advertise an asset past the decoders' revision; a missing capability fails closed.
-		if records[i].AllowlistRevision != capability.currentRevision() {
-			records[i].DepositEnabled = false
-			records[i].WithdrawEnabled = false
-			records[i].SweepEnabled = false
-			continue
-		}
+		// A missing capability is all false: it fails closed.
 		records[i].DepositEnabled = records[i].DepositEnabled && capability.DepositEnabled
 		records[i].WithdrawEnabled = records[i].WithdrawEnabled && capability.WithdrawalEnabled
 		records[i].SweepEnabled = records[i].SweepEnabled && capability.SweepEnabled &&
@@ -734,7 +698,7 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 		WITH canonical_network_health AS (
 			-- The payout reservation guard's own scanner rule, for every family.
 			SELECT network.id AS blockchain_id, public.canonical_checkpoint_admits_spend(network.id,
-			           `+sqlfrag.LatestActivatedAllowlistRevision("network.id", "CURRENT_TIMESTAMP")+`) AS healthy
+			           `+sqlfrag.LatestActivatedAllowlistRevision("network.id")+`) AS healthy
 			  FROM (SELECT ?::uuid AS id) AS network
 		),
 		balance_assets AS (
@@ -1249,11 +1213,9 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'reorg_in_progress'
 	-- An operator recovering the database after a restore, or holding payout sends: none goes out until it ends.
 	WHEN (SELECT public.recovery_hold_open()) OR NOT ` + sqlfrag.NoPayoutSendHold + ` THEN 'network_unavailable'
-	-- The scanner rule at the revision its claim waits for (the newest activated where its capability says so, binds a
-	-- text[]), and no step this long: nothing scans the network, such as one left out at startup.
-	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, GREATEST(withdrawal.allowlist_revision,
-	       CASE WHEN withdrawal.blockchain_id::text = ANY(?::text[]) THEN
-	       ` + sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "CURRENT_TIMESTAMP") + ` END)) IS NOT TRUE
+	-- The scanner rule at the payout's revision, and no step this long: nothing scans the network, such as one left
+	-- out at startup.
+	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, withdrawal.allowlist_revision) IS NOT TRUE
 	  OR NOT EXISTS (
 	    SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 	     WHERE checkpoint.blockchain_id = withdrawal.blockchain_id
@@ -1339,7 +1301,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.completed_at,
 			withdrawal.created_at,
 			withdrawal.updated_at
-		`, s.newestRevisionClaims, heldBackCodes, backPressureCodes).Where("withdrawal.id = ?", id).
+		`, heldBackCodes, backPressureCodes).Where("withdrawal.id = ?", id).
 		Limit(1).Scan(&record)
 	if result.Error != nil {
 		return nil, fmt.Errorf("get withdrawal: %w", result.Error)
@@ -1858,12 +1820,6 @@ func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid
 		if !capability.DepositEnabled {
 			return nil, fmt.Errorf("%w: deposit asset runtime", ErrAssetUnavailable)
 		}
-		// Asset-exact: until the scanner adopts the asset's revision, payments to it would be ignored.
-		if live := capability.currentRevision(); row.AllowlistRevision != live {
-			return nil, fmt.Errorf(
-				"%w: deposit asset runtime decodes allowlist revision %d, asset is at %d",
-				ErrAssetUnavailable, live, row.AllowlistRevision)
-		}
 		revisions[row.ID] = row.AllowlistRevision
 	}
 	return revisions, nil
@@ -1913,12 +1869,6 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 	}
 	if !capability.WithdrawalEnabled {
 		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset runtime", ErrWithdrawalsOff)
-	}
-	// As listed: refused until the network's scanner decodes the asset's revision.
-	if live := capability.currentRevision(); asset.AllowlistRevision != live {
-		return withdrawalAsset{}, fmt.Errorf(
-			"%w: withdrawal asset runtime decodes allowlist revision %d, asset is at %d",
-			ErrAssetUnavailable, live, asset.AllowlistRevision)
 	}
 	return asset, nil
 }

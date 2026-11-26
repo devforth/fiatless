@@ -337,7 +337,7 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 					Standard: models.AssetStandardNative, Decimals: &decimals,
 					Identity: json.RawMessage(`{"kind":"native"}`), Name: "Bitcoin", Symbol: "BTC",
 					State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-					AllowlistRevision: 1, CreatedAt: now,
+					CreatedAt: now,
 				}},
 				wallets:      []repositories.DepositWalletRecord{wallet},
 				wallet:       &wallet,
@@ -864,7 +864,7 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 			Standard: models.AssetStandardXRPLIssued,
 			Identity: json.RawMessage(`{"currency":"USD","issuer":"rIssuer"}`), Name: "USD", Symbol: "USD",
 			State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true, SweepEnabled: true,
-			AllowlistRevision: 2, CreatedAt: now,
+			CreatedAt: now,
 		}}}
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/assets?network=xrpl&code=USD&limit=5", nil)
 		request = withPublicAPIPrincipal(t, request)

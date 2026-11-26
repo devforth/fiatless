@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/assets"
 	"fiatless/internal/chainsync/provisioning"
@@ -281,38 +280,6 @@ func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
 	}
 	if chainAssets != 1 {
 		t.Fatalf("chain assets = %d, want only the native one", chainAssets)
-	}
-}
-
-func TestStagedRevisionBlocksAdmission(t *testing.T) {
-	t.Parallel()
-	fixture := newAdmissionFixture(t)
-
-	staged := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
-	if err := fixture.db.Exec(`
-		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash,
-			created_by, activated_at, created_at
-		) VALUES (?, 2, '[]'::jsonb, 0, ?, 'staging-test', ?, now())
-	`, fixture.blockchainID, "staged-"+uuid.NewString(), staged).Error; err != nil {
-		t.Fatalf("stage a future revision: %v", err)
-	}
-
-	late, err := assets.NewEVMERC20("0x7777777777777777777777777777777777777777")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = provisioning.AdmitCanonicalAsset(
-		context.Background(), fixture.db, provisioning.AdmitAsset{
-			BlockchainID: fixture.blockchainID, Asset: late,
-			AmountModel: ledger.AmountModelAtomicInteger, Decimals: 6,
-			CoinID: fixture.coinID, Owner: "admission-test",
-		}, admissionERC20Binding())
-	if !errors.Is(err, provisioning.ErrAllowlistRaced) {
-		t.Fatalf("error = %v, want ErrAllowlistRaced", err)
-	}
-	if err != nil && !strings.Contains(err.Error(), "staged ahead") {
-		t.Fatalf("refusal did not name the cause: %v", err)
 	}
 }
 

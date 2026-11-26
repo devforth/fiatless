@@ -291,13 +291,12 @@ SELECT item.blockchain_id::text AS network_id,
 // Both sides must compute it identically, so it never changes.
 const AdmissionLockKey = `hashtextextended('fiatless:asset_admission:' || ?::text, 0)`
 
-// nowExpr stays a parameter: CURRENT_TIMESTAMP and clock_timestamp() differ inside a transaction.
-func LatestActivatedAllowlistRevision(blockchainExpr, nowExpr string) string {
+// A revision is live once committed.
+func LatestActivatedAllowlistRevision(blockchainExpr string) string {
 	return `(
 		SELECT revision.revision
 		  FROM asset_allowlist_revisions AS revision
 		 WHERE revision.blockchain_id = ` + blockchainExpr + `
-		   AND revision.activated_at <= ` + nowExpr + `
 		 ORDER BY revision.revision DESC
 		 LIMIT 1
 	)`

@@ -125,11 +125,10 @@ func (s *Store) QueueSession(
 			   AND `+sqlfrag.HealthyCheckpoint+`
 				 WHERE asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 				   AND asset_state.state = 'active' AND asset_state.sweep_enabled
-				   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
+				   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id")+`
 				   AND native_state.state = 'active' AND native_state.sweep_enabled
 				   AND native_state.allowlist_revision = asset_state.allowlist_revision
 				   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
-				   AND runtime.activated_at <= db_time.now AND signer.activated_at <= db_time.now
 			 FOR SHARE OF blockchain, chain, asset, asset_state, native_asset,
 			              native_state, runtime, signer
 			 FOR KEY SHARE OF checkpoint
@@ -568,14 +567,13 @@ func (s *Store) finalizeOneAuthoritativeDriftSession(
 		          AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		          AND asset_state.state = 'active' AND asset_state.sweep_enabled
 		          AND asset_state.allowlist_revision >= session.allowlist_revision
-		          AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("session.blockchain_id", "db_time.now")+`
+		          AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("session.blockchain_id")+`
 		          AND native_state.state = 'active' AND native_state.sweep_enabled
 		          AND native_state.allowlist_revision >= session.allowlist_revision
 		          AND native_asset.amount_model = 'atomic_integer'
 		          AND native_asset.decimals IS NOT NULL
 		          AND runtime.reference ~ family.reference_pattern
 		          AND chain.code ~ family.chain_code_pattern
-		          AND runtime.activated_at <= db_time.now AND signer.activated_at <= db_time.now
 		          AND `+familyAddressExpression("family", "signer.main_address")+` =
 		              session.treasury_address
 		          AND `+familyAddressExpression("family", "signer.main_address")+` <>
@@ -1030,11 +1028,10 @@ func lockSweepAuthority(
 		   AND asset_state.state = 'active' AND (asset_state.sweep_enabled OR NOT ?)
 		   -- Revisions only add assets, so a session pinned before an admission still holds.
 		   AND asset_state.allowlist_revision >= ?
-		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
+		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id")+`
 		   AND native_state.state = 'active' AND (native_state.sweep_enabled OR NOT ?)
 		   AND native_state.allowlist_revision >= ?
 		   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
-		   AND runtime.activated_at <= db_time.now AND signer.activated_at <= db_time.now
 		   AND `+treasuryColumn+` = ?
 		   AND `+treasuryColumn+` <> ?
 		   AND chain.code ~ ?

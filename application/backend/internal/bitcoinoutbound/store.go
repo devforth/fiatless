@@ -158,7 +158,6 @@ func requeueStrandedSigning(tx *gorm.DB, networkIDs []uuid.UUID) error {
 		      JOIN chain_runtime_identities AS runtime
 		        ON runtime.blockchain_id = candidate.blockchain_id
 		       AND runtime.namespace = 'bip122'
-		       AND runtime.activated_at <= clock_timestamp()
 		     WHERE candidate.blockchain_id IN ?
 		       AND candidate.status = 'signing'
 		       AND candidate.lease_expires_at <= clock_timestamp()

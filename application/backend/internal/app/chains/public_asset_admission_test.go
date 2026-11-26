@@ -112,7 +112,6 @@ func adversarialAdmissionMatrix() []admissionChain {
 			composed: &solanaChain{
 				cfg: solanaConfig{Mode: testnet}, bundle: &solanaruntime.Bundle{},
 				withdrawalWorker: &solanaoutbound.Worker{},
-				assetRevision:    admissionRevision,
 			},
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
@@ -383,7 +382,6 @@ func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
 	chain := &bitcoinChain{
 		cfg: bitcoinConfig{Mode: config.ModeTestnet}, bundle: &bitcoinruntime.Bundle{},
 		withdrawalWorker: &bitcoinoutbound.Worker{}, sweepWorker: &bitcoinoutbound.Worker{},
-		assetRevision: admissionRevision,
 	}
 	capabilities := chain.PublicAssetCapabilities()
 	if len(capabilities) != 1 {
@@ -408,7 +406,7 @@ func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
 	t.Parallel()
 	chain := &solanaChain{
 		cfg: solanaConfig{Mode: config.ModeTestnet}, bundle: &solanaruntime.Bundle{},
-		withdrawalWorker: &solanaoutbound.Worker{}, assetRevision: admissionRevision,
+		withdrawalWorker: &solanaoutbound.Worker{},
 	}
 	found := false
 	for _, capability := range chain.PublicAssetCapabilities() {

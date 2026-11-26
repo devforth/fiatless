@@ -41,7 +41,6 @@ func ExecutionSource(assetPredicate string) string {
 		   AND native_asset.decimals IS NOT NULL
 		  JOIN chain_signer_bindings AS signer
 		    ON signer.blockchain_id = withdrawal.blockchain_id
-		   AND signer.activated_at <= clock_timestamp()
 		 WHERE withdrawal.id = ?
 		   AND withdrawal.blockchain_id = ?
 		   AND withdrawal.status = 'signing'
@@ -61,7 +60,6 @@ const claimDue = `withdrawals AS candidate
 	  JOIN chain_runtime_identities AS runtime
 	    ON runtime.blockchain_id = candidate.blockchain_id
 	   AND runtime.namespace = ?
-	   AND runtime.activated_at <= clock_timestamp()
 	 WHERE candidate.blockchain_id IN ?
 	   AND candidate.status = 'queued'
 	   AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= clock_timestamp())

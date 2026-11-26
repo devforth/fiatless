@@ -93,7 +93,6 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 			 AND asset.standard = 'native'
 			WHERE revision.blockchain_id = ?
 			  AND revision.revision = ?
-			  AND revision.activated_at <= CURRENT_TIMESTAMP
 			  AND EXISTS (
 				SELECT 1
 				FROM jsonb_array_elements(revision.manifest) AS item

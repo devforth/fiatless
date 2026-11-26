@@ -195,42 +195,13 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 		capabilities = append(capabilities, repositories.RuntimeAssetCapability{
 			NetworkID:         asset.NetworkID,
 			Standard:          asset.Standard,
-			AllowlistRevision: testPinnedAllowlistRevision(t, db, asset.NetworkID),
 			DepositEnabled:    true,
 			WithdrawalEnabled: true,
 			SweepEnabled:      true,
 			SweepAssetKeys:    func() []string { return strings.Split(asset.AssetKeys, ",") },
-			// As the EVM composition sets it: its claim waits at the newest activated revision.
-			ClaimsAtNewestRevision: testEVMNetwork(t, db, asset.NetworkID),
 		})
 	}
 	return capabilities
-}
-
-func testEVMNetwork(t *testing.T, db *gorm.DB, networkID uuid.UUID) bool {
-	t.Helper()
-	var evm bool
-	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM chain_runtime_identities WHERE blockchain_id = ? AND namespace = ?)`,
-		networkID, "eip155").Scan(&evm).Error; err != nil {
-		t.Fatalf("read the network's namespace: %v", err)
-	}
-	return evm
-}
-
-func testPinnedAllowlistRevision(t *testing.T, db *gorm.DB, networkID uuid.UUID) int64 {
-	t.Helper()
-	var revision int64
-	if err := db.Raw(`
-		SELECT COALESCE(max(allowlist_revision), 0)
-		  FROM chain_asset_states WHERE blockchain_id = ?
-	`, networkID).Scan(&revision).Error; err != nil {
-		t.Fatalf("read the pinned allowlist revision: %v", err)
-	}
-	if revision <= 0 {
-		// No asset state to match: any positive revision serves.
-		return 1
-	}
-	return revision
 }
 
 func externalClaim(label string) repositories.IdempotencyClaim {

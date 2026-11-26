@@ -49,7 +49,6 @@ func (s *Store) ParkUnresolvableSigning(
 			  JOIN chain_runtime_identities AS runtime
 			    ON runtime.blockchain_id = withdrawal.blockchain_id
 			   AND runtime.namespace = 'bip122'
-			   AND runtime.activated_at <= clock_timestamp()
 			  -- Only a withdrawal that actually signed something. One that never
 			  -- reached an intent has no bytes on any network and no coins held,
 			  -- and is an ordinary retry rather than an incident.

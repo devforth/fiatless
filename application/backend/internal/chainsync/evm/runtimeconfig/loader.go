@@ -73,8 +73,6 @@ func loadActivePolicy(tx *gorm.DB, blockchainID uuid.UUID) (PolicySnapshot, erro
 		   AND policy.version = head.policy_version
 		   AND policy.blockchain_id = head.blockchain_id
 		 WHERE head.blockchain_id = ?
-		   AND head.activated_at <= CURRENT_TIMESTAMP
-		   AND policy.activated_at <= CURRENT_TIMESTAMP
 		 FOR SHARE OF head, policy
 	`, blockchainID).Scan(&row)
 	if result.Error != nil {

@@ -16,10 +16,9 @@ func TestAnXRPLPayoutsWaitingReasonFollowsItsClaimDuringAnUnadoptedRevision(t *t
 	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
-	// As XRPL's composition publishes it: its claim waits only for the payout's own revision.
 	api, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil,
 		[]repositories.RuntimeAssetCapability{{
-			NetworkID: f.blockchainID, Standard: models.AssetStandardNative, AllowlistRevision: 1,
+			NetworkID: f.blockchainID, Standard: models.AssetStandardNative,
 			DepositEnabled: true, WithdrawalEnabled: true,
 		}})
 	if err != nil {

@@ -141,10 +141,5 @@ func requireCapabilityNetwork(
 			t.Fatalf("%s capability names network %s, want %s",
 				capability.Standard, capability.NetworkID, networkID)
 		}
-		if capability.AllowlistRevision <= 0 {
-			t.Fatalf("%s capability carries revision %d; a zero equals no asset's "+
-				"own revision and closes the network by accident",
-				capability.Standard, capability.AllowlistRevision)
-		}
 	}
 }

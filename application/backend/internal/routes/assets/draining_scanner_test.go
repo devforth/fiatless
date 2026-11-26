@@ -174,7 +174,6 @@ func listBesideADrainingScanner(
 
 	router := routes.NewRouter()
 	handler := NewHandler(runtime, map[uuid.UUID]tokenmeta.Describer{networkID: &fakeDescriber{description: console}})
-	handler.SetLiveRevisions(map[uuid.UUID]func() int64{networkID: scanner.Revision})
 	handler.Register(router)
 	h := &harness{db: db, networkID: networkID, coin: coin, handler: handler, router: router}
 	status, body := h.do(t, http.MethodPost, h.admitPath(), fmt.Sprintf(

@@ -392,7 +392,7 @@ func TestTheFirstStartBindsTheBuiltinTreasuryItsSeedDerives(t *testing.T) {
 	}
 }
 
-func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T) {
+func TestBuiltinSignerBindingRejectsCustodyDrift(t *testing.T) {
 	t.Parallel()
 	const derived = "<derived>"
 	tests := []struct {
@@ -412,8 +412,6 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 			names: "coin type 61 != configured 60"},
 		{name: "derivation scheme", mutate: func(binding *models.ChainSignerBinding) { binding.DerivationScheme = "bip84" },
 			names: `scheme "bip84" != configured "bip44"`},
-		{name: "future activation", mutate: func(binding *models.ChainSignerBinding) { binding.ActivatedAt = time.Now().UTC().Add(time.Hour) },
-			names: "signer binding is not active yet"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -439,20 +437,13 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 			if err == nil {
 				t.Fatal("built-in signer binding drift was accepted")
 			}
-			// A drift halts the network naming both treasuries; a binding not active yet is refused.
+			// A drift halts the network naming both treasuries.
 			var halt *provisioning.TreasuryHalt
-			if errors.As(err, &halt) != (test.name != "future activation") {
-				t.Fatalf("%s: %v, want a halt only for a drift", test.name, err)
+			if !errors.As(err, &halt) || halt.Bound != binding.MainAddress || halt.Derived != address {
+				t.Fatalf("%s: %v, want a halt bound %q derived %q", test.name, err, binding.MainAddress, address)
 			}
-			if halt != nil && (halt.Bound != binding.MainAddress || halt.Derived != address) {
-				t.Fatalf("halt bound %q derived %q, want %q and %q", halt.Bound, halt.Derived, binding.MainAddress,
-					address)
-			}
-			want := []string{strings.ReplaceAll(test.names, derived, address)}
-			if test.name != "future activation" {
-				want = append(want, "docs/runbooks/mainnet-launch-checklist.md section 4")
-			}
-			for _, text := range want {
+			for _, text := range []string{strings.ReplaceAll(test.names, derived, address),
+				"docs/runbooks/mainnet-launch-checklist.md section 4"} {
 				if !strings.Contains(err.Error(), text) {
 					t.Fatalf("refusal %q does not say %q", err, text)
 				}
@@ -714,29 +705,6 @@ func TestDynamicSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("signer binding count = %d, want 1", count)
-	}
-}
-
-func TestDynamicSignerBindingRejectsFutureActivation(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	blockchainID := seedDynamicBindingNetwork(t, db, 137)
-	prepared := []preparedDynamicEVM{bindingFixture(
-		blockchainID, "evm-hot-a", "0x6666666666666666666666666666666666666666",
-	)}
-	future := time.Now().UTC().Add(time.Hour)
-	if err := db.Create(&models.ChainSignerBinding{
-		BlockchainID: blockchainID, SignerProfile: "evm-hot-a",
-		DerivationScheme: "bip44", CoinType: 60,
-		MainAddress:        "0x6666666666666666666666666666666666666666",
-		MainDerivationPath: "m/44'/60'/0'/0/0",
-		ActivatedAt:        future, CreatedBy: "test", ChangeReason: "future activation test",
-		CreatedAt: time.Now().UTC(),
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := admitDynamicSignerBindings(context.Background(), db, prepared); err == nil {
-		t.Fatal("future signer binding was accepted")
 	}
 }
 

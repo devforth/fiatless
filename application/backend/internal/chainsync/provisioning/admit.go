@@ -52,8 +52,6 @@ type AdmitAsset struct {
 	CoinID       uuid.UUID
 	// Audit evidence, not authority.
 	Owner string
-	// Zero means the database clock; a future time stages the change.
-	ActivateAt time.Time
 }
 
 type AdmissionResult struct {
@@ -84,22 +82,17 @@ func AdmitCanonicalAsset(
 
 	var result AdmissionResult
 	admit := func(tx *gorm.DB) error {
-		// Transaction start, not wall clock: readers select activated_at <= CURRENT_TIMESTAMP.
-		now, err := dbclock.Transaction(tx)
-		if err != nil {
-			return err
-		}
-		activateAt := normalized.ActivateAt
-		if activateAt.IsZero() {
-			activateAt = now
-		}
-
 		// Without the lock a concurrent loser fails on the primary key instead of retrying cleanly.
 		if err := lockAdmissionNetwork(tx, normalized.BlockchainID); err != nil {
 			return err
 		}
 
-		head, err := liveAllowlistHead(tx, normalized.BlockchainID, now)
+		head, err := liveAllowlistHead(tx, normalized.BlockchainID)
+		if err != nil {
+			return err
+		}
+		// Read after the head: the transaction's start can precede rows adoption stamps (updated_at >= created_at).
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -148,7 +141,7 @@ func AdmitCanonicalAsset(
 		if err := insertAllowlistRevision(tx, allowlistRevisionRow{
 			BlockchainID: normalized.BlockchainID, Revision: revision,
 			Manifest: manifest, AssetCount: len(entries), ContentHash: contentHash,
-			CreatedBy: normalized.Owner, ActivatedAt: activateAt, Now: now,
+			CreatedBy: normalized.Owner, ActivatedAt: now, Now: now,
 		}); err != nil {
 			return err
 		}
@@ -158,16 +151,6 @@ func AdmitCanonicalAsset(
 			return err
 		}
 
-		// Revisions are permanent, so the runtime load is proved inside the transaction.
-		if activateAt.After(now) {
-			// Staged: the loader reads the live head, so there is nothing to prove yet.
-			result = AdmissionResult{
-				ChainAssetID: chainAssetID, Revision: revision,
-				AssetCount: len(entries), ContentHash: contentHash,
-				ActivatedAt: activateAt.UTC(),
-			}
-			return nil
-		}
 		// Adopt in the same transaction: a published, unadopted revision is an outage no restart fixes.
 		adoption, err := adoptWithinTransaction(tx, normalized.BlockchainID, now)
 		if err != nil {
@@ -179,6 +162,7 @@ func AdmitCanonicalAsset(
 				ErrAllowlistRaced, adoption.Revision, revision)
 		}
 
+		// Revisions are permanent, so the runtime load is proved inside the transaction.
 		snapshot, err := runtimeassets.Load(
 			ctx, tx, normalized.BlockchainID, bindings...)
 		if err != nil {
@@ -195,7 +179,7 @@ func AdmitCanonicalAsset(
 		result = AdmissionResult{
 			ChainAssetID: chainAssetID, Revision: revision,
 			AssetCount: len(entries), ContentHash: contentHash,
-			ActivatedAt: activateAt.UTC(), Adoption: adoption,
+			ActivatedAt: now, Adoption: adoption,
 		}
 		return nil
 	}
@@ -265,46 +249,22 @@ type allowlistHead struct {
 	ActivatedAt time.Time      `gorm:"column:activated_at"`
 }
 
-// A future-staged revision is not the head but still occupies its number.
-func liveAllowlistHead(
-	tx *gorm.DB, blockchainID uuid.UUID, now time.Time,
-) (allowlistHead, error) {
+// Under the network lock, so no other admission publishes past it.
+func liveAllowlistHead(tx *gorm.DB, blockchainID uuid.UUID) (allowlistHead, error) {
 	var head allowlistHead
 	result := tx.Raw(`
 		SELECT revision, manifest, content_hash, activated_at
 		  FROM asset_allowlist_revisions
-		 WHERE blockchain_id = ? AND activated_at <= ?
+		 WHERE blockchain_id = ?
 		 ORDER BY revision DESC
 		 LIMIT 1
-	`, blockchainID, now).Scan(&head)
+	`, blockchainID).Scan(&head)
 	if result.Error != nil {
 		return allowlistHead{}, fmt.Errorf("read live allowlist head: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return allowlistHead{}, fmt.Errorf(
-			"%w: network has no activated allowlist revision", ErrInvalidAdmission)
-	}
-
-	var newest struct {
-		Revision int64 `gorm:"column:revision"`
-		Live     bool  `gorm:"column:live"`
-	}
-	if err := tx.Raw(`
-		SELECT revision, activated_at <= clock_timestamp() AS live FROM asset_allowlist_revisions
-		 WHERE blockchain_id = ? ORDER BY revision DESC LIMIT 1
-	`, blockchainID).Scan(&newest).Error; err != nil {
-		return allowlistHead{}, fmt.Errorf("read allowlist ceiling: %w", err)
-	}
-	if newest.Revision != head.Revision && newest.Live {
-		// Activated after this transaction's clock was read: a fresh transaction sees it.
-		return allowlistHead{}, fmt.Errorf(
-			"%w: revision %d was published after this admission began",
-			ErrAllowlistRaced, newest.Revision)
-	}
-	if newest.Revision != head.Revision {
-		return allowlistHead{}, fmt.Errorf(
-			"%w: revision %d is staged ahead of the live head %d",
-			ErrAllowlistRaced, newest.Revision, head.Revision)
+			"%w: network has no allowlist revision", ErrInvalidAdmission)
 	}
 	return head, nil
 }

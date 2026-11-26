@@ -268,7 +268,7 @@ func preparationItemSpecific(err error) bool {
 	return !quarantine.Transient(err)
 }
 
-// The preparation claim's scanner gate, over its item and session, with db_time in scope.
+// The preparation claim's scanner gate, over its item and session.
 var preparationScannerReadySQL = `EXISTS (
 		       SELECT 1
 		         FROM chain_sync_checkpoints AS checkpoint
@@ -286,8 +286,7 @@ var preparationScannerReadySQL = `EXISTS (
 		                JOIN confirmation_policies AS policy
 		                  ON policy.id = head.policy_id AND policy.version = head.policy_version
 		                 AND policy.blockchain_id = head.blockchain_id
-		               WHERE head.blockchain_id = checkpoint.blockchain_id
-		                 AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now)`) + `
+		               WHERE head.blockchain_id = checkpoint.blockchain_id)`) + `
 		   )`
 
 // The networks where the scanner's gate holds back a reserved item of the claim's window: back-pressure to name.
@@ -298,7 +297,6 @@ func (s *ExecutionStore) preparationHeldByTheScanner(ctx context.Context, networ
 	}
 	var held []uuid.UUID
 	if err := s.db.WithContext(ctx).Raw(`
-		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT network.id FROM unnest(?::uuid[]) AS network(id)
 		 WHERE EXISTS (
 		       SELECT 1
@@ -309,7 +307,6 @@ func (s *ExecutionStore) preparationHeldByTheScanner(ctx context.Context, networ
 		         JOIN evm_sweep_fee_reservations AS reservation
 		           ON reservation.evm_sweep_item_id = item.id AND reservation.status = 'active'
 		          AND reservation.plan_generation > 0
-		        CROSS JOIN db_time
 		        WHERE NOT `+preparationScannerReadySQL+`)
 		 ORDER BY network.id`, uuidArray(allowed), sweepReservationCandidateWindow).Scan(&held).Error; err != nil {
 		return nil, fmt.Errorf("read whether the scanner holds a sweep execution back: %w", err)

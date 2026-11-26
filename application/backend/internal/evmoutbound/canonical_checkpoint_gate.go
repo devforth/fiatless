@@ -127,7 +127,7 @@ func lockCaughtUpCanonicalCheckpoint(
 		  FROM chain_sync_checkpoints AS checkpoint
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
-		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("checkpoint.blockchain_id", "clock_timestamp()")+`
+		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("checkpoint.blockchain_id")+`
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 FOR KEY SHARE
 	`, blockchainID).Scan(&checkpoint)
@@ -198,10 +198,8 @@ func lockCanonicalSendAdmission(
 		    ON runtime.blockchain_id = withdrawal.blockchain_id
 		   AND runtime.namespace = 'eip155'
 		   AND runtime.reference ~ '^[1-9][0-9]*$'
-		   AND runtime.activated_at <= clock_timestamp()
 		  JOIN chain_signer_bindings AS signer
 		    ON signer.blockchain_id = withdrawal.blockchain_id
-		   AND signer.activated_at <= clock_timestamp()
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id
 		   AND asset.blockchain_id = withdrawal.blockchain_id
@@ -270,7 +268,7 @@ func lockCanonicalSendAdmission(
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL
 		   AND withdrawal.allowlist_revision <= ?
-		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "clock_timestamp()")+`
+		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id")+`
 		   AND (
 		       configured_chain.code IN ('ethereum', 'bsc') OR
 		       (configured_chain.code = 'evm-' || runtime.reference AND

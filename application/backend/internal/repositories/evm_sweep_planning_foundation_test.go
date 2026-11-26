@@ -86,45 +86,20 @@ func TestEVMSweepQueueSessionPinsPolicyAndReplays(t *testing.T) {
 	}
 }
 
-func TestEVMSweepQueueSessionRejectsStaleOrFutureAllowlistRevision(t *testing.T) {
+func TestEVMSweepQueueSessionRejectsAStaleAllowlistRevision(t *testing.T) {
 	t.Parallel()
-	for _, testCase := range []struct {
-		name      string
-		activated time.Time
-		useNewest bool
-	}{
-		{name: "stale current state", activated: time.Now().UTC().Add(-time.Minute)},
-		{name: "future state", activated: time.Now().UTC().Add(time.Hour), useNewest: true},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			fixture := seedOutboundAssetFixture(t, db)
-			ensureSweepFixtureEnabled(t, db, fixture)
-			addSweepAllowlistRevision(t, db, fixture.BlockchainID, 2, testCase.activated)
-			if testCase.useNewest {
-				result := db.Model(&models.ChainAssetState{}).
-					Where("blockchain_id = ?", fixture.BlockchainID).
-					Update("allowlist_revision", 2)
-				if result.Error != nil || result.RowsAffected != 2 {
-					t.Fatalf("move sweep asset state to future revision: rows=%d err=%v", result.RowsAffected, result.Error)
-				}
-				result = db.Model(&models.ChainSyncCheckpoint{}).
-					Where("blockchain_id = ? AND stream = ?", fixture.BlockchainID, "live:evm:canonical:v1").
-					Update("allowlist_revision", 2)
-				if result.Error != nil || result.RowsAffected != 1 {
-					t.Fatalf("move sweep checkpoint to future revision: rows=%d err=%v", result.RowsAffected, result.Error)
-				}
-			}
+	db := testutil.NewPostgresDB(t)
+	fixture := seedOutboundAssetFixture(t, db)
+	ensureSweepFixtureEnabled(t, db, fixture)
+	addSweepAllowlistRevision(t, db, fixture.BlockchainID, 2, time.Now().UTC().Add(-time.Minute))
 
-			store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
-			_, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-				BlockchainID: fixture.BlockchainID,
-				ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "revision-test",
-			})
-			if !errors.Is(err, evmsweep.ErrPolicyDrift) {
-				t.Fatalf("queue with non-current allowlist revision error = %v", err)
-			}
-		})
+	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
+	_, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
+		BlockchainID: fixture.BlockchainID,
+		ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "revision-test",
+	})
+	if !errors.Is(err, evmsweep.ErrPolicyDrift) {
+		t.Fatalf("queue with a stale allowlist revision error = %v", err)
 	}
 }
 

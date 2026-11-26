@@ -371,7 +371,7 @@ func selectReconciliationCandidate(
 		    ON checkpoint.blockchain_id = reconciliation.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND checkpoint.allowlist_revision >= withdrawal.allowlist_revision
-		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("reconciliation.blockchain_id", "(SELECT now FROM db_time)")+`
+		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("reconciliation.blockchain_id")+`
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		  LEFT JOIN outbound_broadcast_attempts AS attempt
 		    ON attempt.id = reconciliation.broadcast_attempt_id

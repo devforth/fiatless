@@ -32,13 +32,12 @@ func LoadEVMRuntimeIdentity(ctx context.Context, db *gorm.DB, blockchainID uuid.
 		       created_by, change_reason, created_at
 		FROM chain_runtime_identities
 		WHERE blockchain_id = ?
-		  AND activated_at <= CURRENT_TIMESTAMP
 	`, blockchainID).Scan(&identity)
 	if result.Error != nil {
 		return 0, fmt.Errorf("load EVM runtime identity for %s: %w", blockchainID, result.Error)
 	}
 	if result.RowsAffected != 1 || identity.BlockchainID != blockchainID {
-		return 0, fmt.Errorf("EVM runtime identity for %s is missing or inactive", blockchainID)
+		return 0, fmt.Errorf("EVM runtime identity for %s is missing", blockchainID)
 	}
 	if identity.Namespace != EVMRuntimeIdentityNamespace {
 		return 0, fmt.Errorf(

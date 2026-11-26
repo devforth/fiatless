@@ -51,9 +51,9 @@ func (f admissionFixture) erc20Admission(t *testing.T, contract string) provisio
 	}
 }
 
-// The CLI's transaction reads its clock first, then reaches the network lock only after another admission
-// published: that revision is newer than its clock, so it runs again in a fresh transaction rather than refusing.
-func TestAnAdmissionThatBeganBeforeAnotherPublishedRunsAgain(t *testing.T) {
+// The CLI's transaction began, then reached the network lock only after another admission published: it reads that
+// revision under the lock and admits on top of it.
+func TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
@@ -92,50 +92,6 @@ func TestAnAdmissionThatBeganBeforeAnotherPublishedRunsAgain(t *testing.T) {
 	}
 	if got := f.checkpointRevision(t, checkpoint); got != 3 {
 		t.Fatalf("checkpoint revision = %d, want 3", got)
-	}
-}
-
-// Another admission publishes while this one waits for the network lock, on every attempt. Out of attempts, the
-// error says so and names a revision published after it began; that revision is live, not staged.
-func TestAnAdmissionOvertakenOnEveryAttemptSaysWhatOvertookIt(t *testing.T) {
-	t.Parallel()
-	f := newAdmissionFixture(t)
-	f.seedCheckpoint(t, "live:evm:canonical:v1")
-	slow := runtimeRoleDB(t, f.db)
-	reached, proceed := make(chan struct{}), make(chan struct{})
-	if err := slow.Callback().Row().Before("gorm:row").Register("test:hold-network-lock", func(tx *gorm.DB) {
-		if strings.Contains(tx.Statement.SQL.String(), "FOR NO KEY UPDATE") {
-			reached <- struct{}{}
-			<-proceed
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	slowest := f.erc20Admission(t, "0x00000000000000000000000000000000000a77f0")
-	admitted := make(chan error, 1)
-	go func() {
-		_, err := provisioning.AdmitCanonicalAsset(context.Background(), slow, slowest, admissionERC20Binding())
-		admitted <- err
-	}()
-	fast := runtimeRoleDB(t, f.db)
-	for attempt := 1; attempt <= 3; attempt++ {
-		select {
-		case <-reached:
-		case err := <-admitted:
-			t.Fatalf("attempt %d never ran: %v", attempt, err)
-		}
-		if _, err := provisioning.AdmitCanonicalAsset(context.Background(), fast,
-			f.erc20Admission(t, "0x00000000000000000000000000000000000a77f"+string(rune('0'+attempt))),
-			admissionERC20Binding()); err != nil {
-			t.Fatalf("the admission that overtakes attempt %d: %v", attempt, err)
-		}
-		proceed <- struct{}{}
-	}
-	err := <-admitted
-	if !errors.Is(err, provisioning.ErrAllowlistRaced) ||
-		!strings.Contains(err.Error(), "admission gave up after 3 attempts") ||
-		!strings.Contains(err.Error(), "revision 4 was published after this admission began") {
-		t.Fatalf("error = %v, want it to give up naming revision 4 as published after it began", err)
 	}
 }
 

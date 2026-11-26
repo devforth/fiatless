@@ -3,7 +3,6 @@ package chains
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -206,26 +205,6 @@ type SweepSessionOpenerProvider interface {
 	SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener
 }
 
-type LiveRevisionProvider interface {
-	LiveRevisions() map[uuid.UUID]func() int64
-}
-
-func CollectLiveRevisions(enabled []Chain) map[uuid.UUID]func() int64 {
-	revisions := make(map[uuid.UUID]func() int64)
-	for _, chain := range enabled {
-		provider, ok := chain.(LiveRevisionProvider)
-		if !ok {
-			continue
-		}
-		for networkID, revision := range provider.LiveRevisions() {
-			if networkID != uuid.Nil && revision != nil {
-				revisions[networkID] = revision
-			}
-		}
-	}
-	return revisions
-}
-
 func CollectSweepSessionOpeners(enabled []Chain) map[uuid.UUID]SweepSessionOpener {
 	openers := make(map[uuid.UUID]SweepSessionOpener)
 	for _, chain := range enabled {
@@ -260,42 +239,6 @@ func CollectTokenDescribers(enabled []Chain) map[uuid.UUID]tokenmeta.Describer {
 		}
 	}
 	return describers
-}
-
-// Database clock, as runtimeassets.Load uses: the app clock could pin a revision no loader sees.
-func newestActivatedAllowlistRevision(
-	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID,
-) (int64, error) {
-	if db == nil || blockchainID == uuid.Nil {
-		return 0, errors.New("reading an allowlist revision requires a database and network")
-	}
-	var revision int64
-	if err := db.WithContext(ctx).Raw(`
-		SELECT COALESCE(max(revision), 0)
-		  FROM asset_allowlist_revisions
-		 WHERE blockchain_id = ? AND activated_at <= CURRENT_TIMESTAMP
-	`, blockchainID).Scan(&revision).Error; err != nil {
-		return 0, fmt.Errorf("read the activated allowlist revision for %s: %w", blockchainID, err)
-	}
-	return revision, nil
-}
-
-// 0 -> N is this process seeding the first revision, not an admission during startup.
-func pinAssetRevision(chainName string, before, after int64) (int64, error) {
-	if after <= 0 {
-		return 0, fmt.Errorf(
-			"%s composed a canonical runtime with no activated allowlist revision, so "+
-				"it can publish no asset capability", chainName)
-	}
-	if before != 0 && before != after {
-		return 0, fmt.Errorf(
-			"%s composed its loaders across allowlist revisions %d and %d: an asset "+
-				"admission activated during startup, so some of this process's decoders "+
-				"are pinned to %d and some to %d and the public API would advertise a "+
-				"revision no single worker is on. Restart this process",
-			chainName, before, after, before, after)
-	}
-	return after, nil
 }
 
 func CollectPublicAssetCapabilities(

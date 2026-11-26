@@ -196,7 +196,6 @@ func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 	chain.bundle = provisionedEVMCapabilityBundle(t, db, networks)
 	chain.sweepWorker = worker
 	chain.sweepNetworkIDs = composed
-	chain.assetRevisions = evmCapabilityRevisions(t, db, networks)
 
 	published := listPublishedEVMAssets(t, db, chain)
 
@@ -271,23 +270,6 @@ func evmCapabilityChain(
 			evmSweepCompositionChainID: node,
 		},
 	}
-}
-
-func evmCapabilityRevisions(
-	t *testing.T, db *gorm.DB, networks map[int64]uuid.UUID,
-) map[uuid.UUID]int64 {
-	t.Helper()
-	runtimeNetworks := make([]evmruntime.Network, 0, len(networks))
-	for chainID, blockchainID := range networks {
-		runtimeNetworks = append(runtimeNetworks, evmruntime.Network{
-			BlockchainID: blockchainID, ChainID: chainID,
-		})
-	}
-	revisions, err := evmAllowlistRevisions(context.Background(), db, runtimeNetworks)
-	if err != nil {
-		t.Fatalf("read the activated allowlist revisions: %v", err)
-	}
-	return revisions
 }
 
 func listPublishedEVMAssets(
