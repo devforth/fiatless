@@ -35,7 +35,7 @@ func seedTreasuryFloorNetwork(t *testing.T, db *gorm.DB, namespace, reference st
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Native', 'NAT', true)`,
+		{`INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Native', 'NAT')`,
 			[]any{coinID, namespace + "-coin-" + suffix}},
 		{`INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, ?, 'NAT', ?, true)`,
 			[]any{chainID, namespace + "-" + suffix, namespace, coinID}},

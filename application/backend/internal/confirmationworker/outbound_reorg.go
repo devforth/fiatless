@@ -356,7 +356,7 @@ func freezeOutboundCanonicalReorgAccounts(
 				return errors.New("outbound canonical reorg account is frozen by another safety owner")
 			}
 		default:
-			return errors.New("outbound canonical reorg cannot fence a closed account")
+			return fmt.Errorf("outbound canonical reorg cannot fence an account in status %s", account.Status)
 		}
 	}
 	for _, reservation := range reservations {

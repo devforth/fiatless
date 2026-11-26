@@ -129,7 +129,7 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	for _, row := range []any{
 		&models.Coin{
-			ID: coinID, Code: "stub-" + coinID.String(), Name: "Stub", Symbol: "STUB", IsActive: true,
+			ID: coinID, Code: "stub-" + coinID.String(), Name: "Stub", Symbol: "STUB",
 		},
 		&models.Chain{
 			ID: chainID, Code: "stub-" + chainID.String(), Name: "Stub", Symbol: "STUB",

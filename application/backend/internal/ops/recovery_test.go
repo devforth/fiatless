@@ -128,7 +128,7 @@ func seedEVMRecoveryNetwork(t *testing.T, db *gorm.DB, name, reference string) (
 	t.Helper()
 	coinID, chainID, network := uuid.New(), uuid.New(), uuid.New()
 	suffix := network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Ether', 'ETH', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Ether', 'ETH')`,
 		coinID, "eth-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Ethereum', 'ETH', ?, true)`,

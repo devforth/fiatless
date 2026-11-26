@@ -90,8 +90,8 @@ func newNetworkFixture(t *testing.T) *fixture {
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	mustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Solana', 'SOL', true)`, coinID, "sol-"+suffix)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Solana', 'SOL')`, coinID, "sol-"+suffix)
 	mustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Solana', 'SOL', ?, true)`, chainID, "solana-"+suffix, coinID)

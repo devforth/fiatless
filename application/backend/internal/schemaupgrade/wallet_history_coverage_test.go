@@ -102,10 +102,10 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 			jobID := uuid.New()
 			if err := tx.Exec(`
 				INSERT INTO history_backfill_jobs (
-					id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+					id, wallet_id, blockchain_id, deposit_wallet_id,
 					provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
 					opaque_cursor, allowlist_revision, status, max_attempts, next_attempt_at
-				) VALUES (?, ?, ?, 1, NULL, 'tronscan', 'tron_history', 1,
+				) VALUES (?, ?, ?, NULL, 'tronscan', 'tron_history', 1,
 					'{"position": 1}'::jsonb, now(), '{}'::jsonb, ?, 'pending', 5, now())`,
 				jobID, walletID, f.blockchainID, f.revision).Error; err != nil {
 				return err

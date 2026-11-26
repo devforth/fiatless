@@ -36,7 +36,7 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 	native := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
 	token := provisioning.DeriveCanonicalAssetID(blockchainID, "evm:erc20:"+contract)
 	suffix := blockchainID.String()[:8]
-	mustSeed(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Ether', 'ETH', true)`,
+	mustSeed(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Ether', 'ETH')`,
 		coinID, "eth-"+suffix)
 	mustSeed(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 	                 VALUES (?, ?, 'Ethereum', 'ETH', ?, true)`, chainID, "eth-"+suffix, coinID)

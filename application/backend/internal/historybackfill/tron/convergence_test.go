@@ -156,7 +156,7 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	networkID, assetID = uuid.New(), uuid.New()
 	mustSeed(t, db, &models.Coin{
 		ID: coinID, Code: "trx-history-" + uuid.NewString(), Name: "History TRX",
-		Symbol: "TRX", IsActive: true, CreatedAt: now, UpdatedAt: now,
+		Symbol: "TRX", CreatedAt: now, UpdatedAt: now,
 	})
 	mustSeed(t, db, &models.Chain{
 		ID: chainID, Code: "tron-history-" + uuid.NewString(), Name: "Tron",

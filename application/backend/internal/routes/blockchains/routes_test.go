@@ -206,11 +206,6 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
 		t.Fatalf("idempotent replay: %v", err)
 	}
-	// coins.is_active decides nothing: a replay over a native coin marked inactive is the same staging.
-	testutil.MustExec(t, db, `UPDATE coins SET is_active = false WHERE id = ?`, prepared.coin.ID)
-	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
-		t.Fatalf("replay over a native coin marked inactive: %v", err)
-	}
 
 	conflictingRequest := validDynamicEVMRequest(137)
 	conflictingRequest.NodeProfile = "polygon-node-b"

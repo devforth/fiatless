@@ -3,6 +3,7 @@ package repositories_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -87,7 +89,6 @@ func (f canonicalIngestFixture) insertHistoryJob(t *testing.T, stream string, in
 		job := models.HistoryBackfillJob{
 			ID: id, WalletID: f.walletID,
 			BlockchainID:    f.blockchainID,
-			JobProtocol:     models.HistoryBackfillJobProtocolCanonical,
 			DepositWalletID: &f.walletID,
 			Provider:        "etherscan_v2", Stream: stream, Generation: 1,
 			FrozenUpperBoundary: datatypes.JSON([]byte(`{"position":100,"block_hash":"0xblock100"}`)),
@@ -126,22 +127,29 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 	if err := fixture.db.First(&job, "id = ?", jobID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if job.JobProtocol != models.HistoryBackfillJobProtocolCanonical ||
-		job.DepositWalletID == nil || *job.DepositWalletID != fixture.walletID ||
+	if job.DepositWalletID == nil || *job.DepositWalletID != fixture.walletID ||
 		job.DeliveryCount != 0 || job.AttemptCount != 0 {
 		t.Fatalf("canonical history job = %#v", job)
 	}
 
-	legacyInsert := job
-	legacyInsert.ID = uuid.New()
-	legacyInsert.JobProtocol = 0
-	legacyInsert.DepositWalletID = nil
-	legacyInsert.Stream = "legacy-new-insert"
-	legacyInsert.CreatedAt = time.Time{}
-	legacyInsert.UpdatedAt = time.Time{}
-	if err := fixture.db.Omit(clause.Associations).Create(&legacyInsert).Error; err == nil ||
-		!strings.Contains(err.Error(), "canonical protocol 1") {
-		t.Fatalf("new protocol-0 history job error = %v", err)
+	// With its asset snapshot, so only the boundary is missing.
+	unbounded := job
+	unbounded.ID = uuid.New()
+	unbounded.Stream = "unbounded"
+	unbounded.FrozenUpperBoundary, unbounded.BoundaryCapturedAt = nil, nil
+	unbounded.CreatedAt, unbounded.UpdatedAt = time.Time{}, time.Time{}
+	err := fixture.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit(clause.Associations).Create(&unbounded).Error; err != nil {
+			return err
+		}
+		return tx.Omit(clause.Associations).Create(&models.HistoryBackfillJobAsset{
+			HistoryBackfillJobID: unbounded.ID, DepositWalletID: fixture.walletID,
+			BlockchainID: fixture.blockchainID, ChainAssetID: fixture.assetID, AllowlistRevision: 1,
+		}).Error
+	})
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) || refused.Code != "23502" || refused.ColumnName != "frozen_upper_boundary" {
+		t.Fatalf("a history job without its frozen boundary: %v, want the NOT NULL of frozen_upper_boundary", err)
 	}
 
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).

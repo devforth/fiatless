@@ -98,7 +98,7 @@ func seedTreasuryNetwork(t *testing.T, network treasuryNetwork) *treasuryFixture
 	}
 	f.assetID = provisioning.DeriveCanonicalAssetID(f.blockchainID, "native")
 	chainID, suffix := uuid.New(), f.blockchainID.String()[:8]
-	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Treasury Coin', 'TRC', true)`,
+	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Treasury Coin', 'TRC')`,
 		f.coinID, "trc-"+suffix)
 	mustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
@@ -341,10 +341,10 @@ func completeTreasuryWalk(
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
-				id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id, provider, stream, generation,
+				id, wallet_id, blockchain_id, deposit_wallet_id, provider, stream, generation,
 				frozen_upper_boundary, boundary_captured_at, opaque_cursor, allowlist_revision, status,
 				attempt_count, delivery_count, max_attempts, completed_at, created_at, updated_at
-			) VALUES (?, ?, ?, 1, NULL, 'fixture', 'fixture_walk', ?, '{"position": 500}'::jsonb, now(),
+			) VALUES (?, ?, ?, NULL, 'fixture', 'fixture_walk', ?, '{"position": 500}'::jsonb, now(),
 				'{}'::jsonb, ?, 'completed', 1, 1, 4, now(), now() - interval '1 hour', now())`,
 			jobID, walletID, blockchainID, generation, revision).Error; err != nil {
 			return err

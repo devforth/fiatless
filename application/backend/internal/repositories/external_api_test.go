@@ -36,7 +36,7 @@ func seedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 
 	coinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: "external-" + uuid.NewString(), Name: "External asset", Symbol: "EXT", IsActive: true,
+		ID: coinID, Code: "external-" + uuid.NewString(), Name: "External asset", Symbol: "EXT",
 	}).Error; err != nil {
 		t.Fatalf("seed external coin: %v", err)
 	}

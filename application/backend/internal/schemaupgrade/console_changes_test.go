@@ -188,7 +188,7 @@ func seedLiveFixture(t *testing.T) *liveFixture {
 	otherCoinID, otherChain := uuid.New(), uuid.New()
 	suffix := f.otherChainID.String()[:8]
 	mustExec(t, f.db, `
-		INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Live Other Coin', 'LOC', true)`,
+		INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Live Other Coin', 'LOC')`,
 		otherCoinID, "loc-"+suffix)
 	mustExec(t, f.db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)

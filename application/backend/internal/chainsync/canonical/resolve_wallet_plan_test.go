@@ -40,7 +40,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	code := "owner-" + blockchainID.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Ether', 'ETH', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Ether', 'ETH')`,
 		coinID, code)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Ethereum', 'ETH', ?, true)`,

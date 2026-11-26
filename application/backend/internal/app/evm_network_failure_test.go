@@ -101,7 +101,7 @@ func stageDynamicEVMNetworkWith(t *testing.T, db *gorm.DB, meta runtimeconfig.Dy
 	}
 	stored := datatypes.JSON(encoded)
 	for _, row := range []any{
-		&models.Coin{ID: coinID, Code: code + "-native", Name: code, Symbol: "DYN", IsActive: true},
+		&models.Coin{ID: coinID, Code: code + "-native", Name: code, Symbol: "DYN"},
 		&models.Chain{ID: chainRowID, Code: code, Name: code, Symbol: "DYN",
 			NativeCoinID: &coinID, IsActive: true},
 		&models.Blockchain{ID: blockchainID, ChainID: chainRowID, Name: code, Symbol: "DYN",

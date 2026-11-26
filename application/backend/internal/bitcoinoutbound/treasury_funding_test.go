@@ -33,10 +33,10 @@ func (f *outboundFixture) openTreasuryBranch(t *testing.T) {
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
-				id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id, provider, stream, generation,
+				id, wallet_id, blockchain_id, deposit_wallet_id, provider, stream, generation,
 				frozen_upper_boundary, boundary_captured_at, opaque_cursor, allowlist_revision, status,
 				attempt_count, delivery_count, max_attempts, completed_at, created_at, updated_at
-			) VALUES (?, ?, ?, 1, NULL, 'esplora', 'bitcoin_address', 1, '{"position": 5}'::jsonb, now(),
+			) VALUES (?, ?, ?, NULL, 'esplora', 'bitcoin_address', 1, '{"position": 5}'::jsonb, now(),
 				'{}'::jsonb, 1, 'completed', 1, 1, 4, now(), now() - interval '1 hour', now())`,
 			jobID, walletID, f.blockchainID).Error; err != nil {
 			return err

@@ -38,7 +38,7 @@ func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
 			blockchainID, chainID, coinID := uuid.New(), uuid.New(), uuid.New()
 			suffix := blockchainID.String()[:8]
 			native := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
-			mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Bitcoin', 'BTC', true)`,
+			mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Bitcoin', 'BTC')`,
 				coinID, "btc-"+suffix)
 			mustExec(t, db, `
 				INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)

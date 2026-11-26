@@ -160,7 +160,7 @@ before(async () => {
   const hash = literal(await AdminForth.Utils.generatePasswordHash(PASSWORD));
   const network = "11111111-0000-4000-8000-0000000b10c0";
   psql(`BEGIN;
-    INSERT INTO coins (id, code, name, symbol, is_active) VALUES ('11111111-0000-4000-8000-00000000c011', 'e2e-coin', ${literal(INJECTED_TOKEN)}, 'E2E', true);
+    INSERT INTO coins (id, code, name, symbol) VALUES ('11111111-0000-4000-8000-00000000c011', 'e2e-coin', ${literal(INJECTED_TOKEN)}, 'E2E');
     INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
       VALUES ('11111111-0000-4000-8000-00000000c4a1', 'e2e-chain', 'E2E Chain', 'E2E', '11111111-0000-4000-8000-00000000c011', true);
     INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES ('${network}', '11111111-0000-4000-8000-00000000c4a1', 'E2E testnet', 'E2E', 'testnet');

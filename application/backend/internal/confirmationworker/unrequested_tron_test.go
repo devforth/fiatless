@@ -56,7 +56,7 @@ func seedTronUnrequested(t *testing.T) tronUnrequested {
 	f.token = provisioning.DeriveCanonicalAssetID(f.blockchainID, "tron:trc20:"+f.contract)
 	f.treasury, _ = tronAddress(t, 0x70)
 	f.stranger, f.strangerTopic = tronAddress(t, 0x5e)
-	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Tronix', 'TRX', true)`,
+	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Tronix', 'TRX')`,
 		coinID, "trx-"+suffix)
 	mustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 	                 VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, "tron-"+suffix, coinID)

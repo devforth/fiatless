@@ -153,8 +153,8 @@ func TestTheConsoleNamesWhatMovedTheMoneyWhereTheLedgerCountsMore(t *testing.T) 
 		},
 		"another asset's spend": func(t *testing.T, f *gapFixture) {
 			coin, token := uuid.New(), uuid.New()
-			testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol, is_active)
-				VALUES (?, ?, 'Gap Token', 'GTK', true)`, coin, "gtk-"+f.network.String()[:8])
+			testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol)
+				VALUES (?, ?, 'Gap Token', 'GTK')`, coin, "gtk-"+f.network.String()[:8])
 			testutil.MustExec(t, f.db, `
 				INSERT INTO chain_assets (
 					id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id

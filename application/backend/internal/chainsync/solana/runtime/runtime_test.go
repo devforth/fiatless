@@ -191,7 +191,7 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	rows := []any{
 		&models.Coin{
 			ID: coinID, Code: "sol-" + coinID.String(),
-			Name: "Solana", Symbol: "SOL", IsActive: true,
+			Name: "Solana", Symbol: "SOL",
 		},
 		&models.Chain{
 			ID: chainID, Code: "solana-" + chainID.String(),

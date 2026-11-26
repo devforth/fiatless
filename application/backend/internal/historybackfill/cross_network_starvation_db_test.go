@@ -70,7 +70,7 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	mustCreate(t, f.db, &models.Coin{
 		ID: coinID, Code: "enroll2-" + uuid.NewString(), Name: "Second network asset",
-		Symbol: "EN2", IsActive: true,
+		Symbol: "EN2",
 	})
 	mustCreate(t, f.db, &models.Chain{
 		ID: chainID, Code: "bsc", Name: "bsc", Symbol: "EN2",

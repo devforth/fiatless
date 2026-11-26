@@ -136,7 +136,7 @@ func TestTheNetworkCatalogNamesEachNetworkAsAMerchantReadsIt(t *testing.T) {
 	signet := uuid.MustParse(constants.BitcoinSignetBlockchainID)
 	// An EVM network the operator added: its environment is in meta, its name is its own.
 	amoy := constants.DeriveBlockchainID("evm-80002")
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, 'evm-80002-native', 'POL', 'POL', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'evm-80002-native', 'POL', 'POL')`,
 		constants.DeriveCoinID("evm-80002-native"))
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, 'evm-80002', 'Polygon Amoy', 'AMOY', ?, true)`, constants.DeriveChainID("evm-80002"),

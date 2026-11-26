@@ -15,7 +15,7 @@ import (
 func TestTheSetAsideMetricCountsOnlyItemsWaitingForAnOperator(t *testing.T) {
 	ownerDB := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	mustSeed(t, ownerDB, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Metric', 'MTR', true)`,
+	mustSeed(t, ownerDB, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Metric', 'MTR')`,
 		coinID, "metric-"+coinID.String()[:8])
 	mustSeed(t, ownerDB, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Metric', 'MTR', ?, true)`, chainID, "metric-"+chainID.String()[:8], coinID)

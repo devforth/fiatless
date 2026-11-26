@@ -53,8 +53,8 @@ func seedReanchor(t *testing.T) *reanchorFixture {
 	}
 	f.chain.Retain(20)
 	coinID, tokenCoinID, chainID, suffix := uuid.New(), uuid.New(), uuid.New(), f.network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Anchor Coin', 'ANC', true),
-		(?, ?, 'Anchor Token', 'ATK', true)`, coinID, "anc-"+suffix, tokenCoinID, "atk-"+suffix)
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Anchor Coin', 'ANC'),
+		(?, ?, 'Anchor Token', 'ATK')`, coinID, "anc-"+suffix, tokenCoinID, "atk-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Anchor Chain', 'ANC', ?, true)`,
 		chainID, "eip155-"+suffix, coinID)

@@ -27,7 +27,7 @@ func TestTheSpendRuleGatesALegacyEVMNetworkByName(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := func(code string) uuid.UUID {
 		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-		mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Rule Coin', 'RC', true)`,
+		mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Rule Coin', 'RC')`,
 			coinID, "rc-"+blockchainID.String()[:8])
 		mustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 			VALUES (?, ?, 'Rule Chain', 'RC', ?, true)`, chainID, code, coinID)

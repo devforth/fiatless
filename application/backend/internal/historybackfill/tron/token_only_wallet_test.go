@@ -134,7 +134,7 @@ func seedTronNetworkWithToken(t *testing.T, db *gorm.DB, identity string) (netwo
 	coinID, chainID := uuid.New(), uuid.New()
 	networkID, nativeID, tokenID = uuid.New(), uuid.New(), uuid.New()
 	mustSeed(t, db, &models.Coin{ID: coinID, Code: "trx-token-only-" + uuid.NewString(), Name: "TRX",
-		Symbol: "TRX", IsActive: true, CreatedAt: now, UpdatedAt: now})
+		Symbol: "TRX", CreatedAt: now, UpdatedAt: now})
 	mustSeed(t, db, &models.Chain{ID: chainID, Code: "tron-token-only-" + uuid.NewString(), Name: "Tron",
 		Symbol: "TRX", NativeCoinID: &coinID, IsActive: true, CreatedAt: now, UpdatedAt: now})
 	mustSeed(t, db, &models.Blockchain{ID: networkID, ChainID: chainID, Name: "Tron Nile", Symbol: "TRX",

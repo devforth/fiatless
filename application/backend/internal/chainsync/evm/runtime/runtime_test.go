@@ -239,7 +239,7 @@ func seedRuntimeNetwork(
 	now := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: "evm-runtime-" + uuid.NewString(), Name: "Runtime Native",
-		Symbol: "RUN", IsActive: true, CreatedAt: now, UpdatedAt: now,
+		Symbol: "RUN", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed runtime coin: %v", err)
 	}

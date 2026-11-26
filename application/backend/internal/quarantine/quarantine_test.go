@@ -40,8 +40,8 @@ func seedNetwork(t *testing.T) network {
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Tronix', 'TRX', true)`, coinID, "trx-"+suffix)
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Tronix', 'TRX')`, coinID, "trx-"+suffix)
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, "tron-"+suffix, coinID)
 	testutil.MustExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network)

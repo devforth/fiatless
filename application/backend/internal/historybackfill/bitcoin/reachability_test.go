@@ -352,7 +352,7 @@ func seedBitcoinNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID
 	networkID, assetID = uuid.New(), uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: "btc-history-" + uuid.NewString(), Name: "History BTC",
-		Symbol: "BTC", IsActive: true, CreatedAt: now, UpdatedAt: now,
+		Symbol: "BTC", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}

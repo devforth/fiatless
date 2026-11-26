@@ -113,7 +113,7 @@ func startTronReplicas(t *testing.T, replicas int, hang bool) *tronReplicas {
 	ownerDB := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	for _, row := range []any{
-		&models.Coin{ID: coinID, Code: "trx-" + coinID.String(), Name: "Tronix", Symbol: "TRX", IsActive: true},
+		&models.Coin{ID: coinID, Code: "trx-" + coinID.String(), Name: "Tronix", Symbol: "TRX"},
 		&models.Chain{ID: chainID, Code: "tron-" + chainID.String(), Name: "Tron", Symbol: "TRX",
 			NativeCoinID: &coinID, IsActive: true},
 		&models.Blockchain{ID: blockchainID, ChainID: chainID, Name: "Tron replicas", Symbol: "TRX",

@@ -64,7 +64,7 @@ func columnsOf(rows []map[string]any) []string {
 func (f *balanceFixture) tokenCoin(t *testing.T, symbol string) uuid.UUID {
 	t.Helper()
 	coin, token := uuid.New(), uuid.New()
-	mustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, ?, ?, true)`,
+	mustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, ?, ?)`,
 		coin, strings.ToLower(symbol)+"-"+token.String()[:8], symbol+" coin", symbol)
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (

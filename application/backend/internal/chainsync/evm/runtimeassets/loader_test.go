@@ -46,7 +46,7 @@ func newRuntimeAssetNetwork(t *testing.T) runtimeAssetNetwork {
 	nativeID := uuid.New()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: "runtime-assets-" + uuid.NewString(), Name: "Runtime Assets", Symbol: "RTA", IsActive: true,
+		ID: coinID, Code: "runtime-assets-" + uuid.NewString(), Name: "Runtime Assets", Symbol: "RTA",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

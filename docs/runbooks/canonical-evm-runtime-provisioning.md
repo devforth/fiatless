@@ -1397,12 +1397,11 @@ Useful read-only checks:
 
 ```sql
 SELECT deposit_wallet_id, blockchain_id, provider, stream, generation,
-       job_protocol, status, frozen_upper_boundary,
+       status, frozen_upper_boundary,
        allowlist_revision, attempt_count, delivery_count,
        next_attempt_at, created_at
 FROM history_backfill_jobs
 WHERE blockchain_id = :'blockchain_id'::uuid
-  AND job_protocol = 1
 ORDER BY deposit_wallet_id, provider, stream, generation;
 
 SELECT history_backfill_job_id, deposit_wallet_id,

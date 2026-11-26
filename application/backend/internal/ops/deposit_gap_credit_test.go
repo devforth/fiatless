@@ -47,7 +47,7 @@ func seedGapOver(t *testing.T, decoded string) *gapFixture {
 	f := &gapFixture{db: db, network: uuid.New(), deposit: uuid.New()}
 	f.native = provisioning.DeriveCanonicalAssetID(f.network, "native")
 	coinID, chainID, suffix := uuid.New(), uuid.New(), f.network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Gap Coin', 'GAP', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Gap Coin', 'GAP')`,
 		coinID, "gap-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Gap Chain', 'GAP', ?, true)`,
@@ -498,7 +498,7 @@ func (f *gapFixture) adjustment(t *testing.T, asset uuid.UUID, amount string) (p
 func (f *gapFixture) openGapOnToken(t *testing.T) uuid.UUID {
 	t.Helper()
 	token, coinID := uuid.New(), uuid.New()
-	testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Gap Token', 'GTK', true)`,
+	testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Gap Token', 'GTK')`,
 		coinID, "gtk-"+f.network.String()[:8])
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_assets (

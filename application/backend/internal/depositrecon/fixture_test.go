@@ -62,8 +62,8 @@ func seedConfirming(t *testing.T, confirmations int64) *fixture {
 	f.native = provisioning.DeriveCanonicalAssetID(f.network, "native")
 	coinID, tokenCoinID, chainID, suffix := uuid.New(), uuid.New(), uuid.New(), f.network.String()[:8]
 	testutil.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Recon Coin', 'RCN', true), (?, ?, 'Recon Token', 'RTK', true)`,
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Recon Coin', 'RCN'), (?, ?, 'Recon Token', 'RTK')`,
 		coinID, "rcn-"+suffix, tokenCoinID, "rtk-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
@@ -340,7 +340,7 @@ func (f *fixture) addToken(t *testing.T, state string, requested bool) uuid.UUID
 	t.Helper()
 	id, coinID := uuid.New(), uuid.New()
 	contract := "0x" + strings.ReplaceAll(id.String()+id.String(), "-", "")[:40]
-	testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Other', 'OTH', true)`,
+	testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Other', 'OTH')`,
 		coinID, "oth-"+id.String()[:8])
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_assets (

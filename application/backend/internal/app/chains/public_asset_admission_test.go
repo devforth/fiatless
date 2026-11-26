@@ -425,7 +425,7 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 	coinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: chain.chainCode + "-native", Name: chain.chainCode,
-		Symbol: strings.ToUpper(chain.chainCode[:3]), IsActive: true,
+		Symbol: strings.ToUpper(chain.chainCode[:3]),
 	}).Error; err != nil {
 		t.Fatalf("seed %s coin: %v", chain.name, err)
 	}

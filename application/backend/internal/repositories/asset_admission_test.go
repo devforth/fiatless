@@ -31,8 +31,8 @@ func newAdmissionFixture(t *testing.T) admissionFixture {
 
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	if err := db.Exec(`
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Admission ETH', 'AETH', true)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Admission ETH', 'AETH')
 	`, coinID, "admission-native-"+uuid.NewString()).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}

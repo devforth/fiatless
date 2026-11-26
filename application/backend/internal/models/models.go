@@ -42,7 +42,6 @@ type Coin struct {
 	Name      string
 	Symbol    string
 	LogoURL   string
-	IsActive  bool
 	Meta      *datatypes.JSON `gorm:"type:jsonb"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -57,7 +56,6 @@ type Chain struct {
 	NativeCoinID *uuid.UUID `gorm:"type:uuid"`
 	LogoURL      string
 	IsActive     bool
-	Meta         *datatypes.JSON `gorm:"type:jsonb"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
@@ -69,7 +67,6 @@ type Blockchain struct {
 	Name        string
 	Symbol      string
 	Network     BlockchainNetwork
-	LogoURL     string
 	ExplorerURL string
 	Meta        *datatypes.JSON `gorm:"type:jsonb"`
 	CreatedAt   time.Time

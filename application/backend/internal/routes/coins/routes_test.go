@@ -92,9 +92,6 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 		t.Fatalf("meta = %v, want %v", stored, want)
 	}
 
-	if status, refused := call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE","is_active":false}`); status != http.StatusBadRequest {
-		t.Fatalf("is_active is not the API's any more: status %d body %v", status, refused)
-	}
 	status, bare := call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE"}`)
 	if status != http.StatusCreated || bare["logo_url"] != nil {
 		t.Fatalf("bare coin = %d %v, want 201 with a null logo_url", status, bare)
@@ -104,10 +101,6 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 	}
 	if meta != `{"rate_sources": {}}` {
 		t.Fatalf("bare meta = %s", meta)
-	}
-	// Every coin, whatever is_active holds: quoting reads rate sources, never the flag.
-	if err := db.Exec("UPDATE coins SET is_active = false WHERE code = 'bare'").Error; err != nil {
-		t.Fatal(err)
 	}
 	status, list = call(t, router, "GET", "/api/v1/coins", "")
 	if coins, _ := list["data"].([]any); status != http.StatusOK || len(coins) != 2 {

@@ -115,10 +115,9 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 		return models.Coin{}, err
 	}
 	meta := datatypes.JSON(metadata)
-	// is_active keeps the column's default: nothing reads it, and it goes with the column.
 	return models.Coin{
 		ID: constants.DeriveCoinID(code), Code: code, Name: name, Symbol: symbol,
-		LogoURL: req.LogoURL, IsActive: true, Meta: &meta,
+		LogoURL: req.LogoURL, Meta: &meta,
 	}, nil
 }
 

@@ -1,6 +1,7 @@
 package repositories_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -11,22 +12,31 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
-func TestProjectAssetAccountClosureIsDisabledInV1(t *testing.T) {
+// No status closes an account: the status CHECK refuses one created closed, and the status guard one closed later.
+func TestAProjectAssetAccountCannotBeClosed(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
-	err := db.Exec(`
-		INSERT INTO project_asset_accounts (
-			id, blockchain_id, chain_asset_id,
-			status, status_reason_code, metadata
-		) VALUES (?, ?, ?, 'closed', 'invalid-v1-seed', '{}'::jsonb)
-	`, uuid.New(), fixture.BlockchainID, fixture.TokenAssetID).Error
-	if err == nil || !strings.Contains(err.Error(), "project asset account closure is disabled in v1") {
-		t.Fatalf("create closed project asset account under migration 17: %v", err)
+	insert := func(status string) error {
+		return db.Exec(`
+			INSERT INTO project_asset_accounts (
+				id, blockchain_id, chain_asset_id,
+				status, status_reason_code, metadata
+			) VALUES (?, ?, ?, ?, 'closure-test', '{}'::jsonb)
+		`, uuid.New(), fixture.BlockchainID, fixture.TokenAssetID, status).Error
+	}
+	var refused *pgconn.PgError
+	if err := insert("closed"); !errors.As(err, &refused) || refused.Code != "23514" ||
+		refused.ConstraintName != "project_asset_accounts_status_check" {
+		t.Fatalf("create a closed project asset account: %v, want the status CHECK", err)
+	}
+	if err := insert("frozen"); err != nil {
+		t.Fatalf("the same account created frozen: %v", err)
 	}
 
 	assertProjectAssetAccountClosureRejected(t, db, account.ID, "active")
@@ -137,8 +147,12 @@ func assertProjectAssetAccountClosureRejected(
 		       updated_at = CURRENT_TIMESTAMP
 		 WHERE id = ? AND status = ?
 	`, accountID, wantStatus).Error
-	if err == nil || !strings.Contains(err.Error(), "project asset account closure is disabled in v1") {
-		t.Fatalf("close %s project asset account: %v", wantStatus, err)
+	var refused *pgconn.PgError
+	guarded := errors.As(err, &refused) && refused.Code == "23514" &&
+		(strings.Contains(refused.Message, "invalid project asset account status transition") ||
+			refused.ConstraintName == "project_asset_accounts_status_check")
+	if !guarded {
+		t.Fatalf("close %s project asset account: %v, want the status guard or the status CHECK", wantStatus, err)
 	}
 	var state struct {
 		Status      string `gorm:"column:status"`

@@ -133,7 +133,7 @@ func seedAdmissionNetwork(t *testing.T, family admissionFamily) admissionNetwork
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	for _, row := range []any{
-		&models.Coin{ID: coinID, Code: "adm-" + suffix, Name: family.name, Symbol: "NAT", IsActive: true},
+		&models.Coin{ID: coinID, Code: "adm-" + suffix, Name: family.name, Symbol: "NAT"},
 		&models.Chain{ID: chainID, Code: family.chainCode, Name: family.name, Symbol: "NAT",
 			NativeCoinID: &coinID, IsActive: true},
 		&models.Blockchain{ID: blockchainID, ChainID: chainID, Name: family.name + " admission", Symbol: "NAT",

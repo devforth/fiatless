@@ -22,15 +22,6 @@ func TestEntityReadsPreloadParents(t *testing.T) {
 	if err := constants.InitDatabaseData(ctx, repos); err != nil {
 		t.Fatalf("seed reference data: %v", err)
 	}
-	// Coins, chains and networks only: a token is listed by admission, into chain_assets.
-	var tokens int64
-	if err := db.Table("tokens").Count(&tokens).Error; err != nil {
-		t.Fatal(err)
-	}
-	if tokens != 0 {
-		t.Fatalf("the seed wrote %d tokens rows", tokens)
-	}
-
 	ethMainnet := uuid.MustParse(constants.EthereumMainnetBlockchainID)
 
 	bc, err := repos.Blockchain.GetBlockchainByID(ctx, ethMainnet)

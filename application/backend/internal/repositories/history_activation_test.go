@@ -273,8 +273,7 @@ func TestTheEnrollmentPassFreezesTheHistoryBoundaryAndEnqueuesTheStreams(t *test
 		t.Fatalf("native EVM history jobs = %#v", jobs)
 	}
 	for _, historyJob := range jobs {
-		if historyJob.JobProtocol != models.HistoryBackfillJobProtocolCanonical ||
-			historyJob.DepositWalletID == nil || *historyJob.DepositWalletID != fixture.walletID ||
+		if historyJob.DepositWalletID == nil || *historyJob.DepositWalletID != fixture.walletID ||
 			historyJob.BoundaryCapturedAt == nil {
 			t.Fatalf("history job identity = %#v", historyJob)
 		}

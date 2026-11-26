@@ -194,9 +194,9 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 			           AND snapshot.deposit_wallet_id IS NULL
 			           AND snapshot.chain_asset_id = ?) AS assets,
 			       (SELECT COUNT(*) FROM history_backfill_jobs sibling
-			         WHERE sibling.wallet_id = job.wallet_id AND sibling.job_protocol = 1) AS jobs
+			         WHERE sibling.wallet_id = job.wallet_id) AS jobs
 			FROM history_backfill_jobs job
-			WHERE job.wallet_id = ? AND job.job_protocol = 1
+			WHERE job.wallet_id = ?
 		`, assetID, walletID).Scan(&job).Error; err != nil {
 			t.Fatalf("read the main wallet's history job: %v", err)
 		}

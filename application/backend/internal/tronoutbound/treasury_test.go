@@ -168,8 +168,8 @@ func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
 	}
 	coinID, accountID, auditID := uuid.New(), uuid.New(), uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Tether', 'USDT', true)`, coinID, "usdt-"+f.blockchainID.String()[:8])
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Tether', 'USDT')`, coinID, "usdt-"+f.blockchainID.String()[:8])
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
 			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity,

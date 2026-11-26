@@ -45,7 +45,7 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 	nativeCoinID := uuid.New()
 	createModel(t, db, &models.Coin{
 		ID: nativeCoinID, Code: "prepare-native-" + uuid.NewString(), Name: "Prepare Ether",
-		Symbol: "PETH", IsActive: true,
+		Symbol: "PETH",
 	})
 	chainID := uuid.New()
 	createModel(t, db, &models.Chain{
@@ -75,7 +75,7 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 	tokenCoinID := uuid.New()
 	createModel(t, db, &models.Coin{
 		ID: tokenCoinID, Code: "prepare-token-" + uuid.NewString(), Name: "Prepare Token",
-		Symbol: "PTKN", IsActive: true,
+		Symbol: "PTKN",
 	})
 	tokenDecimals := 6
 	tokenAssetID := uuid.New()

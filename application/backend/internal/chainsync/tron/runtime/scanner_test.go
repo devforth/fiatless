@@ -92,7 +92,7 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 	rows := []any{
 		&models.Coin{
 			ID: coinID, Code: "tron-live-" + coinID.String(),
-			Name: "Tronix", Symbol: "TRX", IsActive: true,
+			Name: "Tronix", Symbol: "TRX",
 		},
 		&models.Chain{
 			ID: chainID, Code: "tron-live-" + chainID.String(),

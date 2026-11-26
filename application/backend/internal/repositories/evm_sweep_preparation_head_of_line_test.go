@@ -179,7 +179,7 @@ func seedSecondSweepNetwork(t *testing.T, db *gorm.DB) (outboundAssetFixture, mo
 	coin := func(name string) uuid.UUID {
 		id := uuid.New()
 		if err := db.Omit(clause.Associations).Create(&models.Coin{
-			ID: id, Code: name + "-" + uuid.NewString(), Name: name, Symbol: "S", IsActive: true,
+			ID: id, Code: name + "-" + uuid.NewString(), Name: name, Symbol: "S",
 		}).Error; err != nil {
 			t.Fatalf("seed coin: %v", err)
 		}

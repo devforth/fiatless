@@ -35,7 +35,7 @@ func historyContainmentNetwork(
 	rows := []any{
 		&models.Coin{
 			ID: coinID, Code: code + "-" + coinID.String(),
-			Name: code, Symbol: "T", IsActive: true,
+			Name: code, Symbol: "T",
 		},
 		&models.Chain{
 			ID: chainID, Code: code + "-" + chainID.String(),

@@ -7,8 +7,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-const HistoryBackfillJobProtocolCanonical int16 = 1
-
 // Immutable snapshot, so a retry cannot reinterpret a different asset definition or revision.
 type HistoryBackfillJobAsset struct {
 	HistoryBackfillJobID uuid.UUID `gorm:"type:uuid;primaryKey"`

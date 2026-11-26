@@ -134,7 +134,7 @@ func seedNetwork(t *testing.T, db *gorm.DB, name, network string, blockchainID u
 	t.Helper()
 	coinID, chainID := uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustSeed(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, ?, 'TST', true)`,
+	mustSeed(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, ?, 'TST')`,
 		coinID, "coin-"+suffix, name)
 	mustSeed(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, ?, 'TST', ?, true)`, chainID, "chain-"+suffix, name, coinID)

@@ -38,7 +38,7 @@ func newProvisionFixture(
 	coinID, chainID, assetID := uuid.New(), uuid.New(), uuid.New()
 	coin := models.Coin{
 		ID: coinID, Code: "provision-" + coinID.String(), Name: "Provision coin",
-		Symbol: "PRV", IsActive: true,
+		Symbol: "PRV",
 	}
 	if err := db.Omit(clause.Associations).Create(&coin).Error; err != nil {
 		t.Fatalf("seed provision coin: %v", err)

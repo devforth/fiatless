@@ -78,7 +78,7 @@ func seedDetectedNetwork(t *testing.T, family detectedFamily, required int64) *d
 	n.native = provisioning.DeriveCanonicalAssetID(n.blockchainID, "native")
 	chainID, coinID, metaID, walletID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	code := family.name + "-" + n.blockchainID.String()[:8]
-	mustExec(t, n.db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Coin', 'C', true)`,
+	mustExec(t, n.db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Coin', 'C')`,
 		coinID, code)
 	mustExec(t, n.db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Chain', 'C', ?, true)`, chainID, code, coinID)

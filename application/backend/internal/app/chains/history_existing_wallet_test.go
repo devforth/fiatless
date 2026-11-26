@@ -549,7 +549,7 @@ func seedHistoryNetwork(
 	symbol := strings.ToUpper(code[:3])
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: code + "-" + uuid.NewString(), Name: name,
-		Symbol: symbol, IsActive: true, CreatedAt: now, UpdatedAt: now,
+		Symbol: symbol, CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}

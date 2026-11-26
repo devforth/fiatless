@@ -151,7 +151,7 @@ func newScannerFixtureWith(
 	db := testutil.NewPostgresDB(t)
 	now := time.Now().UTC()
 	coinID, chainID, blockchainID, assetID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	coin := models.Coin{ID: coinID, Code: "evm-live-" + coinID.String(), Name: "Ether", Symbol: "ETH", IsActive: true}
+	coin := models.Coin{ID: coinID, Code: "evm-live-" + coinID.String(), Name: "Ether", Symbol: "ETH"}
 	if err := db.Omit(clause.Associations).Create(&coin).Error; err != nil {
 		t.Fatalf("seed live scanner coin: %v", err)
 	}

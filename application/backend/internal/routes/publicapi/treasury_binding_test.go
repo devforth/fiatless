@@ -26,7 +26,7 @@ func seedBoundNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 	coin, chain, network := uuid.New(), uuid.New(), uuid.New()
 	suffix := network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Tronix', 'TRX', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Tronix', 'TRX')`,
 		coin, "trx-"+suffix)
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chain, "tron-"+suffix, coin)

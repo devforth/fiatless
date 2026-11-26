@@ -87,7 +87,7 @@ export default {
     },
     defaultSort: { columnName: "symbol", direction: "asc" },
     showFieldGroups: [
-      { groupName: "Asset", columns: ["name", "symbol", "is_active"] },
+      { groupName: "Asset", columns: ["name", "symbol"] },
       { groupName: "Price sources", columns: ["meta"] },
       { groupName: "Identifiers", columns: ["id", "code", "logo_url"] },
     ],
@@ -139,12 +139,6 @@ export default {
         create: { file: "@@/RateSources.vue" },
         show: { file: "@@/CoinRateSources.vue" },
       },
-    },
-    {
-      name: "is_active",
-      label: "Quoted",
-      type: AdminForthDataTypes.BOOLEAN,
-      showIn: { create: false },
     },
     {
       name: "created_at",

@@ -52,7 +52,7 @@ func seedEVM(t *testing.T, lag int64, stale bool, finalized *int64) (*gorm.DB, u
 	db := testutil.NewPostgresDB(t)
 	network, coinID, chainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Coin', 'CN', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Coin', 'CN')`,
 		coinID, "cn-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Chain', 'CN', ?, true)`,

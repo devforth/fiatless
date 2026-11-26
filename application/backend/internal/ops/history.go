@@ -84,12 +84,12 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 		       COUNT(*) FILTER (WHERE EXISTS (
 		           SELECT 1 FROM history_backfill_jobs job
 		           WHERE job.wallet_id = subject.wallet_id
-		             AND job.job_protocol = 1 AND job.status = 'retry'
+		             AND job.status = 'retry'
 		       )) AS retrying,
 		       COUNT(*) FILTER (WHERE EXISTS (
 		           SELECT 1 FROM history_backfill_jobs job
 		           WHERE job.wallet_id = subject.wallet_id
-		             AND job.job_protocol = 1 AND job.status = 'dead'
+		             AND job.status = 'dead'
 		             AND NOT EXISTS (
 		                 SELECT 1 FROM history_backfill_jobs newer
 		                 WHERE newer.wallet_id = job.wallet_id AND newer.provider = job.provider
@@ -109,7 +109,7 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 		       subject.is_main_wallet,
 		       (
 		           SELECT job.last_error FROM history_backfill_jobs job
-		           WHERE job.wallet_id = subject.wallet_id AND job.job_protocol = 1
+		           WHERE job.wallet_id = subject.wallet_id
 		           ORDER BY job.generation DESC, job.created_at DESC
 		           LIMIT 1
 		       ) AS last_error
@@ -235,8 +235,7 @@ func ResumeWalletHistory(
 			    next_attempt_at = NULL,
 			    last_error = 'superseded by a history resume', last_error_at = clock_timestamp(),
 			    updated_at = clock_timestamp()
-			WHERE job_protocol = 1
-			  AND status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+			WHERE status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 			  AND (deposit_wallet_id = ?
 			       OR (deposit_wallet_id IS NULL
 			           AND wallet_id IN (SELECT id FROM wallets WHERE meta_id = ?)))

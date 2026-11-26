@@ -65,7 +65,7 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 	nativeCoinID := uuid.New()
 	createModel(t, db, &models.Coin{
 		ID: nativeCoinID, Code: "store-native-" + uuid.NewString(), Name: "Store Ether",
-		Symbol: "SETH", IsActive: true,
+		Symbol: "SETH",
 	})
 	chainCode, reference := options.chainCode, options.reference
 	if reference == "" {
@@ -99,7 +99,7 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 	tokenCoinID := uuid.New()
 	createModel(t, db, &models.Coin{
 		ID: tokenCoinID, Code: "store-token-" + uuid.NewString(), Name: "Store Token",
-		Symbol: "STKN", IsActive: true,
+		Symbol: "STKN",
 	})
 	tokenDecimals := 6
 	tokenAssetID := uuid.New()

@@ -17,7 +17,8 @@ const ownSpendVerdictsVersion = "125_the_own_spend_verdict_is_stored_at_confirma
 // release before keeps writing transactions and assets.
 func TestWritersKeepWritingWhileTheUpgradeBackfills(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	mustExec(t, db, migrationText(t, ownSpendVerdictsVersion+".down.sql"))
+	// Down to version 124 through every later version: a later one may drop what this down restores.
+	mustExec(t, db, testutil.ConcatenatedDownMigrationsFrom(t, 125))
 	up := migrationBody(t, ownSpendVerdictsVersion+".up.sql")
 	start := strings.Index(up, "WITH judged AS (")
 	end := strings.Index(up[max(start, 0):], ";\n")

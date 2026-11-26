@@ -51,7 +51,7 @@ func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
 	suffix := f.blockchainID.String()[:8]
 	f.native = provisioning.DeriveCanonicalAssetID(f.blockchainID, "native")
 	f.token = provisioning.DeriveCanonicalAssetID(f.blockchainID, "evm:erc20:"+f.contract)
-	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Ether', 'ETH', true)`,
+	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Ether', 'ETH')`,
 		coinID, "eth-"+suffix)
 	mustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)

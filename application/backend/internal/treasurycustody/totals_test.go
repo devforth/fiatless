@@ -135,7 +135,7 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 	}
 	n.native = provisioning.DeriveCanonicalAssetID(n.network, "native")
 	coinID, chainID, suffix := uuid.New(), uuid.New(), n.network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Totals Coin', 'TOT', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Totals Coin', 'TOT')`,
 		coinID, "tot-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)

@@ -162,7 +162,6 @@ func lockEnrollmentCandidates(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.deposit_wallet_id = wallet.id
-		        AND history.job_protocol = 1
 		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 		  )
 		-- Least-failed first: a poisoned row is retried only after the healthy queue has drained.
@@ -202,7 +201,6 @@ func lockEnrollmentCandidates(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.wallet_id = wallet.id
-		        AND history.job_protocol = 1
 		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 		  )
 		FOR UPDATE OF meta SKIP LOCKED
@@ -270,7 +268,6 @@ func reenrollMainWalletsBehindTheManifest(
 		             SELECT COALESCE(MAX(history.allowlist_revision), 0)
 		             FROM history_backfill_jobs AS history
 		             WHERE history.wallet_id = wallet.id
-		               AND history.job_protocol = 1
 		               AND history.status = 'completed'
 		         )
 		   )
@@ -392,7 +389,7 @@ func liveHistoryJobExists(tx *gorm.DB, walletID uuid.UUID) (bool, error) {
 	if err := tx.Raw(`
 		SELECT EXISTS (
 			SELECT 1 FROM history_backfill_jobs
-			WHERE wallet_id = ? AND job_protocol = 1
+			WHERE wallet_id = ?
 			  AND status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 		)
 	`, walletID).Scan(&exists).Error; err != nil {
@@ -430,7 +427,6 @@ func countExistingWalletEnrollment(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.deposit_wallet_id = wallet.id
-		        AND history.job_protocol = 1
 		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 		  )
 	`, blockchainIDs).Scan(&remaining)
@@ -454,7 +450,6 @@ func countExistingWalletEnrollment(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.wallet_id = wallet.id
-		        AND history.job_protocol = 1
 		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 		  )
 	`, certifiable).Scan(&mainWallets)

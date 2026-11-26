@@ -3,7 +3,6 @@ package rates
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -295,23 +294,6 @@ func TestASuspendedSourceIsNearItsPeersOnlyWithinHalfTheBand(t *testing.T) {
 	} {
 		if judged := EvaluateRecoveries(input, now, DefaultPolicy()); len(judged) != 0 {
 			t.Errorf("%s: judged %+v", name, judged)
-		}
-	}
-}
-
-// COINS-IS-ACTIVE: a coin is quoted exactly when it has rate sources; no rates read decides by the flag.
-func TestNothingInRatesReadsIsActive(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		body, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.HasSuffix(file, "_test.go") && strings.Contains(string(body), "is_active") {
-			t.Errorf("%s reads is_active", file)
 		}
 	}
 }

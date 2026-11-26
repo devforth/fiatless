@@ -49,8 +49,7 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		job := models.HistoryBackfillJob{
 			ID: jobID, WalletID: wallet.walletID,
-			BlockchainID: network.blockchainID,
-			JobProtocol:  models.HistoryBackfillJobProtocolCanonical, DepositWalletID: &deposit.ID,
+			BlockchainID: network.blockchainID, DepositWalletID: &deposit.ID,
 			Provider: "etherscan_v2", Stream: "evm_txlist", Generation: 1,
 			FrozenUpperBoundary: datatypes.JSON([]byte(
 				`{"position":100,"block_hash":"historical-boundary","checkpoint_stream":"live:evm:canonical:v1"}`)),

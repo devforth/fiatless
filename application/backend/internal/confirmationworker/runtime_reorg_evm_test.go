@@ -165,8 +165,8 @@ func seedEVMNetwork(
 	suffix := blockchainID.String()[:8]
 
 	confirmationworker.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Ether', 'ETH', true)`, coinID, "eth-"+suffix)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Ether', 'ETH')`, coinID, "eth-"+suffix)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'EVM', 'ETH', ?, true)`, chainID,

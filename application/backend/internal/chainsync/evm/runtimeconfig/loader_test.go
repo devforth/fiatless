@@ -45,7 +45,7 @@ func newNetworkFixture(t *testing.T) networkFixture {
 	assetID := uuid.New()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: "runtime-config-" + uuid.NewString(), Name: "Runtime Config", Symbol: "RTC", IsActive: true,
+		ID: coinID, Code: "runtime-config-" + uuid.NewString(), Name: "Runtime Config", Symbol: "RTC",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -20,11 +20,10 @@ func seedConfirmationBlockchain(t *testing.T, db *gorm.DB, prefix, network strin
 
 	coinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID:       coinID,
-		Code:     prefix + "-coin-" + coinID.String(),
-		Name:     prefix + " native",
-		Symbol:   strings.ToUpper(prefix),
-		IsActive: true,
+		ID:     coinID,
+		Code:   prefix + "-coin-" + coinID.String(),
+		Name:   prefix + " native",
+		Symbol: strings.ToUpper(prefix),
 	}).Error; err != nil {
 		t.Fatalf("seed %s coin: %v", prefix, err)
 	}

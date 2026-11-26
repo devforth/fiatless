@@ -64,8 +64,8 @@ func canonicalNetwork(t *testing.T, db *gorm.DB, family networkFamily) (blockcha
 	suffix := blockchainID.String()[:8]
 	coinCode = strings.ToLower(family.symbol) + "-" + suffix
 	testutil.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, ?, ?, true)`, coinID, coinCode, family.chain+" native", family.symbol)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, ?, ?)`, coinID, coinCode, family.chain+" native", family.symbol)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, ?, ?, ?, true)`,

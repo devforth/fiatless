@@ -103,7 +103,7 @@ func TestTheXRPLSpellingRefusesAnOldSpelledRowByName(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, network := uuid.New(), uuid.New(), uuid.New()
 	suffix := network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'XRP', 'XRP', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'XRP', 'XRP')`,
 		coinID, "xrp-"+suffix)
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'XRPL', 'XRP', ?, true)`, chainID, "xrpl-"+suffix, coinID)

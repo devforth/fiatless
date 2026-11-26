@@ -38,10 +38,6 @@ var databaseRoleAdminBaselineReads = []string{
 	"chains",
 	"coins",
 	"confirmation_policy_heads",
-	"sweeping_sessions",
-	"sweeps",
-	"tokens",
-	"transactions",
 	"wallet_meta",
 	"wallets",
 }
@@ -501,8 +497,8 @@ func TestDatabaseRoleBoundaryKeepsTheConsoleNamespaceAndTheTrailToTheirWriters(t
 	})
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
 		requireConsoleRefusal(t, admin.Session(&gorm.Session{NewDB: true}).
-			Exec("SELECT count(*) FROM wallet_sync_cursors").Error,
-			"42501", "permission denied for table wallet_sync_cursors", "the console reading the history cursors")
+			Exec("SELECT count(*) FROM history_backfill_jobs").Error,
+			"42501", "permission denied for table history_backfill_jobs", "the console reading the history cursors")
 	})
 }
 

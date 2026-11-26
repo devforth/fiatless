@@ -90,10 +90,8 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
     name: "USD X",
     symbol: "USDX",
     logo_url: "/static/usdx.svg",
-    is_active: true,
     meta: { rate_sources: { kraken: "USDXUSD", gemini: "usdxusd" } },
   };
-  // is_active is not the API's: a coin is quoted when it has rate sources.
   // The code goes as typed; the backend normalises it.
   const body = {
     code: " USDx ",
@@ -141,7 +139,7 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
   assert.equal(rows[0].target_id, "usdx");
   assert.deepEqual(rows[0].after_state, body);
 
-  const { meta: _meta, ...withoutMeta } = { ...record, is_active: false };
+  const { meta: _meta, ...withoutMeta } = record;
   void _meta;
   fetchMock.mock.mockImplementationOnce(async (...[, options]: Parameters<typeof fetch>) => {
     assert.deepEqual(JSON.parse(String(options?.body)), { ...body, rate_sources: {} });
@@ -207,7 +205,7 @@ test("on mainnet, whose backend mounts no coin route, creating one is refused be
   });
   const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("404 page not found\n", { status: 404 }));
   const { rows, order, adminforth } = fakeAdminforth({ ok: true });
-  const outcome = await hook({ record: { code: "usdx", name: "USD X", symbol: "USDX", is_active: true }, adminUser: creator, resource, adminforth });
+  const outcome = await hook({ record: { code: "usdx", name: "USD X", symbol: "USDX" }, adminUser: creator, resource, adminforth });
   assert.equal(outcome.ok, false);
   assert.match(String(outcome.error), /^On mainnet, networks and assets come from the server: list a token there with fiatless admit-asset, then fiatless enable-asset, as section 5 of the mainnet launch checklist shows\.$/);
   assert.equal(outcome.redirectToRecordId, undefined);

@@ -31,7 +31,7 @@ func newFirstCheckpoint(t *testing.T) *firstCheckpoint {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Ether', 'ETH', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Ether', 'ETH')`,
 		coinID, "first-"+coinID.String())
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, 'evm-98772', 'EVM', 'ETH', ?, true)`, chainID, coinID)

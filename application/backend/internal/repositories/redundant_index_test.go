@@ -9,11 +9,9 @@ import (
 	"fiatless/internal/testutil"
 )
 
-var knownRedundantIndexes = map[string]string{
-	"idx_blockchains_chain_id": "migration 1 is published; editing it would diverge new deployments from existing ones",
-}
+var knownRedundantIndexes = map[string]string{}
 
-// Redundant: a non-unique index whose keys prefix a UNIQUE index with the same predicate.
+// Redundant: a non-unique index whose keys prefix another index of the same kind with the same predicate.
 func TestNoRedundantIndexes(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -27,6 +25,7 @@ func TestNoRedundantIndexes(t *testing.T) {
 			SELECT c.relname AS table_name,
 			       i.relname AS index_name,
 			       x.indisunique,
+			       i.relam,
 			       pg_get_expr(x.indpred, x.indrelid) AS predicate,
 			       x.indrelid,
 			       string_to_array(x.indkey::text, ' ') AS keys
@@ -40,7 +39,7 @@ func TestNoRedundantIndexes(t *testing.T) {
 		  FROM idx r
 		  JOIN idx u ON u.indrelid = r.indrelid AND u.index_name <> r.index_name
 		 WHERE NOT r.indisunique
-		   AND u.indisunique
+		   AND u.relam = r.relam
 		   -- Identical predicates only. A partial unique index constrains a
 		   -- subset of rows and cannot serve lookups outside it.
 		   AND r.predicate IS NOT DISTINCT FROM u.predicate

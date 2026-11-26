@@ -45,8 +45,8 @@ func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string
 	suffix := blockchainID.String()[:8]
 	coinCode := "bvc-" + suffix
 	mustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Balance View Coin', 'BVC', true)`, coinID, coinCode)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Balance View Coin', 'BVC')`, coinID, coinCode)
 	mustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Balance View Chain', 'BVC', ?, true)`,

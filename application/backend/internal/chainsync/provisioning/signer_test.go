@@ -25,8 +25,8 @@ func networkFixture(t *testing.T) (*gorm.DB, uuid.UUID) {
 		query string
 		args  []any
 	}{
-		{`INSERT INTO coins (id, code, name, symbol, is_active)
-		  VALUES (?, ?, 'Tron', 'TRX', true)`, []any{coinID, "trx-" + suffix}},
+		{`INSERT INTO coins (id, code, name, symbol)
+		  VALUES (?, ?, 'Tron', 'TRX')`, []any{coinID, "trx-" + suffix}},
 		{`INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		  VALUES (?, ?, 'Tron', 'TRX', ?, true)`, []any{chainID, "tron-" + suffix, coinID}},
 		{`INSERT INTO blockchains (id, chain_id, name, symbol, network)

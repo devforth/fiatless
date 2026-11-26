@@ -83,8 +83,8 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 	accountID, withdrawalID := uuid.New(), uuid.New()
 
 	if err := db.Exec(`
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Tronix', 'TRX', true)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Tronix', 'TRX')
 	`, coinID, "trx-"+suffix).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}

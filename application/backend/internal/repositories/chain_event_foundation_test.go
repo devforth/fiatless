@@ -21,7 +21,7 @@ func seedChainEventFoundationParents(t *testing.T, db *gorm.DB) (uuid.UUID, uuid
 
 	coinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: "xrpl-foundation-" + coinID.String(), Name: "XRPL issued asset", Symbol: "USD", IsActive: true,
+		ID: coinID, Code: "xrpl-foundation-" + coinID.String(), Name: "XRPL issued asset", Symbol: "USD",
 	}).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}

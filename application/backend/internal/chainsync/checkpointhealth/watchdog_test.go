@@ -48,7 +48,7 @@ func newHealthFixture(t *testing.T, db *gorm.DB, label string) healthFixture {
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: "health-coin-" + label + "-" + uuid.NewString(),
-		Name: "Health Coin", Symbol: "HLT", IsActive: true,
+		Name: "Health Coin", Symbol: "HLT",
 		CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-3 * time.Minute),
 	}).Error; err != nil {
 		t.Fatalf("seed health coin: %v", err)

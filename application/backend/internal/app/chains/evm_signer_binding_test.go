@@ -723,7 +723,7 @@ func seedDynamicBindingNetwork(t *testing.T, db *gorm.DB, chainID int64) uuid.UU
 	logicalID := constants.DeriveChainID(code)
 	blockchainID := constants.DeriveBlockchainID(code)
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: code + "-native", Name: code, Symbol: "T", IsActive: true,
+		ID: coinID, Code: code + "-native", Name: code, Symbol: "T",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -129,14 +129,6 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 	if staged.Meta == nil || !equalJSON([]byte(*staged.Meta), metaBytes) {
 		t.Fatalf("blockchains.meta = %v, want %s", staged.Meta, metaBytes)
 	}
-	// The restart seeds the native asset into chain_assets; staging writes no tokens row.
-	var tokens int64
-	if err := db.Table("tokens").Where("blockchain_id = ?", blockchainID).Count(&tokens).Error; err != nil {
-		t.Fatal(err)
-	}
-	if tokens != 0 {
-		t.Fatalf("staging wrote %d tokens rows for the network", tokens)
-	}
 
 	status, replay := postBlockchain(t, h, validDynamicEVMRequest(137))
 	if status != http.StatusAccepted || replay["id"] != body["id"] || replay["config_digest"] != body["config_digest"] {

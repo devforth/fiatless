@@ -27,7 +27,7 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 	db := testutilDB(t)
 	ctx := context.Background()
 	coin, family, network := uuid.New(), uuid.New(), uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, 'sol-scale', 'Sol', 'SOL', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'sol-scale', 'Sol', 'SOL')`,
 		coin)
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, 'solana-scale', 'Solana', 'SOL', ?, true)`, family, coin)

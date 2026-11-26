@@ -353,7 +353,6 @@ func postSpenderTreasuryMovement(tx *gorm.DB, spender uuid.UUID, operator string
 		    ON treasury.blockchain_id = effect.blockchain_id AND treasury.main_address = effect.address
 		  JOIN project_asset_accounts AS account
 		    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
-		   AND account.status <> 'closed'
 		 WHERE spender.id = ?
 		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
 		   AND effect.wallet_id IS NULL AND effect.kind IN ('balance_delta', 'fee')

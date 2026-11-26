@@ -114,7 +114,7 @@ func seedXRPLNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	networkID, assetID = uuid.New(), uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: "xrp-history-" + uuid.NewString(), Name: "History XRP",
-		Symbol: "XRP", IsActive: true, CreatedAt: now, UpdatedAt: now,
+		Symbol: "XRP", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}

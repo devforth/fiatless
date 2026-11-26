@@ -86,8 +86,8 @@ func seedConsolidationChain(t *testing.T, seed consolidationSeed) *consolidation
 		chainCode = seed.chainCode // the profile accepts only evm-<chain id>
 	}
 	testutil.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, ?, ?, true)`, coinID, seed.coinCode+"-"+suffix, seed.coinName, seed.symbol)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, ?, ?)`, coinID, seed.coinCode+"-"+suffix, seed.coinName, seed.symbol)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, ?, ?, ?, true)`, chainID, chainCode, seed.chainName, seed.symbol, coinID)

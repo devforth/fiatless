@@ -49,7 +49,7 @@ func seedSolanaCustomers(t *testing.T) solanaCustomers {
 	}
 	f.native = provisioning.DeriveCanonicalAssetID(f.blockchainID, "native")
 	f.token = provisioning.DeriveCanonicalAssetID(f.blockchainID, identity.Key().String())
-	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Solana', 'SOL', true)`,
+	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Solana', 'SOL')`,
 		coinID, "sol-"+suffix)
 	mustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)

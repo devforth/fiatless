@@ -101,7 +101,7 @@ func TestTheConsoleReadsEachPriceSourceAsTheRateStoreDoes(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	coin := func(code, sources string) uuid.UUID {
 		id := uuid.New()
-		mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active, meta) VALUES (?, ?, ?, ?, true, ?::jsonb)`,
+		mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, meta) VALUES (?, ?, ?, ?, ?::jsonb)`,
 			id, code+"-"+suffix, code+" coin", code, `{"rate_sources": `+sources+`}`)
 		return id
 	}
@@ -216,7 +216,7 @@ func catalogNetwork(t *testing.T, db *gorm.DB, network string) (uuid.UUID, uuid.
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Catalog Coin', 'CAT', true)`,
+	mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Catalog Coin', 'CAT')`,
 		coinID, "cat-"+suffix)
 	mustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Catalog Chain', 'CAT', ?, true)`,
 		chainID, "cat-"+suffix, coinID)

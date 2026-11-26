@@ -17,7 +17,7 @@ func TestTwoCoinCodesThatDifferOnlyByCaseCannotBothExist(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	insert := func(code string) error {
-		return db.Exec(`INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Case', 'CASE', true)`,
+		return db.Exec(`INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Case', 'CASE')`,
 			uuid.New(), code).Error
 	}
 	if err := insert("case-coin"); err != nil {

@@ -119,7 +119,7 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 	networkID, assetID = uuid.New(), uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: "sol-history-" + uuid.NewString(), Name: "History SOL",
-		Symbol: "SOL", IsActive: true, CreatedAt: now, UpdatedAt: now,
+		Symbol: "SOL", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}

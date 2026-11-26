@@ -1269,7 +1269,7 @@ func TestAPersonsSuspensionNeverReturnsByItself(t *testing.T) {
 func quotedNetwork(t *testing.T, db *gorm.DB, code, sources string, reference int) uuid.UUID {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	rateExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active, meta) VALUES (?, ?, ?, ?, false, ?::jsonb)`,
+	rateExec(t, db, `INSERT INTO coins (id, code, name, symbol, meta) VALUES (?, ?, ?, ?, ?::jsonb)`,
 		coinID, code, code+" coin", strings.ToUpper(code), `{"rate_sources":`+sources+`}`)
 	rateExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, ?, ?, ?, true)`,
 		chainID, "chain-"+blockchainID.String()[:8], code+" chain", strings.ToUpper(code), coinID)
@@ -1303,7 +1303,6 @@ func TestQuotedListsOnlyTheCoinsOfRunningNetworksInAnyCase(t *testing.T) {
 		}
 		return listed
 	}
-	// is_active is false on every coin here: quoting follows the mapping and the network, never the flag.
 	for name, asked := range map[string][]string{"every": nil, "lower": {"qrun"}, "upper": {"QRUN"}, "mixed": {"qRuN"}} {
 		listed, err := store.Quoted(ctx, asked, DefaultPolicy())
 		if err != nil || !slices.Equal(codes(listed), []string{"qrun"}) {

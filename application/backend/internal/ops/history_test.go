@@ -246,7 +246,7 @@ func seedHistoryOpsNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	verified := int64(1)
 	for _, row := range []any{
 		&models.Coin{ID: coinID, Code: "hist-" + coinID.String(), Name: "History",
-			Symbol: "HIS", IsActive: true},
+			Symbol: "HIS"},
 		&models.Chain{ID: chainID, Code: "hist-" + chainID.String(), Name: "History",
 			Symbol: "HIS", NativeCoinID: &coinID, IsActive: true},
 		&models.Blockchain{ID: networkID, ChainID: chainID, Name: "History Net",
@@ -363,13 +363,13 @@ func seedHistoryOpsStreamJob(
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
-				id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+				id, wallet_id, blockchain_id, deposit_wallet_id,
 				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
 				opaque_cursor, allowlist_revision, status, attempt_count, max_attempts,
 				next_attempt_at, last_error, last_error_at, completed_at
 			)
 			SELECT ?, deposit.wallet_id, deposit.blockchain_id,
-			       1, deposit.id, 'test_provider', ?, ?,
+			       deposit.id, 'test_provider', ?, ?,
 			       '{"position":1}'::jsonb, clock_timestamp(), '{}'::jsonb, 1, ?, 0, 10,
 			       CASE WHEN ? IN ('pending','retry') THEN clock_timestamp() END,
 			       'history backfill failed with code history_test', clock_timestamp(),

@@ -50,7 +50,7 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	mustCreate(t, db, &models.Coin{
 		ID: coinID, Code: "enroll-" + uuid.NewString(), Name: "Enrollment asset",
-		Symbol: "ENR", IsActive: true,
+		Symbol: "ENR",
 	})
 	mustCreate(t, db, &models.Chain{
 		ID: chainID, Code: "ethereum", Name: "ethereum", Symbol: "ENR",

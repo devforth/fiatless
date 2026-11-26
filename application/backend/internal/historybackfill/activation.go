@@ -325,13 +325,13 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		jobID := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
-				id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+				id, wallet_id, blockchain_id, deposit_wallet_id,
 				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
 				opaque_cursor, allowlist_revision, status, attempt_count, delivery_count,
 				max_attempts, next_attempt_at, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?, ?)
 		`, jobID, target.WalletID, target.BlockchainID,
-			models.HistoryBackfillJobProtocolCanonical, depositWalletID,
+			depositWalletID,
 			stream.provider, stream.stream, generation, b.encoded, capturedAt,
 			checkpoint.AllowlistRevision, models.HistoryBackfillJobStatusPending,
 			plan.maxAttempts, capturedAt, capturedAt, capturedAt).Error; err != nil {

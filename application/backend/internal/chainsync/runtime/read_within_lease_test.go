@@ -79,7 +79,7 @@ func composeSourced(
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	for _, row := range []any{
-		&models.Coin{ID: coinID, Code: "slow-" + coinID.String(), Name: "Slow", Symbol: "SLOW", IsActive: true},
+		&models.Coin{ID: coinID, Code: "slow-" + coinID.String(), Name: "Slow", Symbol: "SLOW"},
 		&models.Chain{ID: chainID, Code: "slow-" + chainID.String(), Name: "Slow", Symbol: "SLOW",
 			NativeCoinID: &coinID, IsActive: true},
 		&models.Blockchain{ID: blockchainID, ChainID: chainID, Name: "Slow block test", Symbol: "SLOW",

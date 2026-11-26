@@ -117,22 +117,11 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		t.Fatalf("canonical history jobs = %#v", jobs)
 	}
 	for _, job := range jobs {
-		if job.JobProtocol != models.HistoryBackfillJobProtocolCanonical || job.DepositWalletID == nil {
-			t.Fatalf("expected a protocol-1 canonical job, got %#v", job)
+		if job.DepositWalletID == nil {
+			t.Fatalf("expected the deposit wallet's job, got %#v", job)
 		}
 	}
 	early, late := jobs[0], jobs[1] // native_history scheduled first, token_history next
-
-	if err := fixture.db.Exec(`
-		INSERT INTO history_backfill_jobs (
-			id, wallet_id, blockchain_id, provider, stream,
-			generation, opaque_cursor, allowlist_revision
-		) VALUES (?, ?, ?, ?, ?, ?, '{}'::jsonb, ?)
-	`, uuid.New(), fixture.walletID, fixture.blockchainID,
-		"etherscan_v2", "legacy-proto0", 1, 1).Error; err == nil ||
-		!strings.Contains(err.Error(), "canonical protocol 1") {
-		t.Fatalf("protocol-0 insert error = %v, want canonical protocol 1 rejection", err)
-	}
 
 	now := time.Now().UTC()
 	cursor := datatypes.JSON([]byte(`{"continuation":{"provider":"opaque","parts":["A",17,{"marker":null}]}}`))
@@ -164,7 +153,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	const selectReady = `
 		SELECT id
 		FROM history_backfill_jobs
-		WHERE job_protocol = 1 AND status IN ('pending', 'retry')
+		WHERE status IN ('pending', 'retry')
 		  AND next_attempt_at <= ?
 		ORDER BY next_attempt_at, created_at, id
 		FOR UPDATE SKIP LOCKED
@@ -209,7 +198,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	}
 	var readyCount int64
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).
-		Where("job_protocol = 1 AND status IN ('pending','retry') AND next_attempt_at <= ?", now).
+		Where("status IN ('pending','retry') AND next_attempt_at <= ?", now).
 		Count(&readyCount).Error; err != nil {
 		t.Fatalf("count ready jobs: %v", err)
 	}
@@ -226,8 +215,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		t.Fatalf("inspect history ready index: %v", err)
 	}
 	if !strings.Contains(indexDefinition, "next_attempt_at, created_at, id") ||
-		!strings.Contains(indexDefinition, "status") ||
-		!strings.Contains(indexDefinition, "job_protocol = 1") {
+		!strings.Contains(indexDefinition, "status") {
 		t.Fatalf("history ready index is not canonical selection-shaped: %s", indexDefinition)
 	}
 

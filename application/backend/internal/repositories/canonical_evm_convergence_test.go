@@ -114,7 +114,7 @@ func seedCanonicalEVMToken(t *testing.T, network canonicalWriterNetwork) (uuid.U
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := network.db.Omit(clause.Associations).Create(&models.Coin{
 		ID: tokenCoinID, Code: "evm-convergence-token-" + uuid.NewString(),
-		Name: "EVM convergence token", Symbol: "ECT", IsActive: true,
+		Name: "EVM convergence token", Symbol: "ECT",
 	}).Error; err != nil {
 		t.Fatalf("seed EVM convergence token coin: %v", err)
 	}

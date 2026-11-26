@@ -228,7 +228,7 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 	nativeCoinID := uuid.New()
 	createModel(t, db, &models.Coin{
 		ID: nativeCoinID, Code: "outbound-lifecycle-" + uuid.NewString(),
-		Name: "Outbound Lifecycle Ether", Symbol: "OLETH", IsActive: true,
+		Name: "Outbound Lifecycle Ether", Symbol: "OLETH",
 	})
 	chainID := uuid.New()
 	createModel(t, db, &models.Chain{

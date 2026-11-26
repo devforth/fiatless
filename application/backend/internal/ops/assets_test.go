@@ -350,33 +350,3 @@ func TestARestartLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 		t.Fatal("a restart un-quarantined an asset an operator had closed")
 	}
 }
-
-// chain_assets is the only record of a listed token: admitting it, or admitting it again, writes no tokens row.
-func TestAdmissionWritesNoTokensRow(t *testing.T) {
-	db := testutilDB(t)
-	blockchainID, coinCode := tronNetwork(t, db)
-	tokens := func() int64 {
-		t.Helper()
-		var n int64
-		if err := db.Raw(`SELECT count(*) FROM tokens WHERE blockchain_id = ?`, blockchainID).Scan(&n).Error; err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	before := tokens()
-	request := AdmitAssetRequest{
-		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
-		Operator: "listing@example.com", Reason: "merchant requested USDT",
-	}
-	if _, err := AdmitAsset(context.Background(), db, request); err != nil {
-		t.Fatalf("admit: %v", err)
-	}
-	again, err := AdmitAsset(context.Background(), db, request)
-	if err != nil || !again.AlreadyAdmitted {
-		t.Fatalf("admit again = %+v, %v; want already admitted", again, err)
-	}
-	if after := tokens(); after != before {
-		t.Fatalf("the network's tokens rows went from %d to %d: admission writes chain_assets alone", before, after)
-	}
-}

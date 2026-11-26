@@ -154,8 +154,7 @@ var jobCandidateCTE = `
 			JOIN wallets AS wallet ON wallet.id = job.wallet_id
 			JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
 			LEFT JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
-			WHERE job.job_protocol = 1
-			  AND COALESCE(deposit.history_sync_status, meta.history_sync_status)
+			WHERE COALESCE(deposit.history_sync_status, meta.history_sync_status)
 			      IN ('pending', 'running')
 			  AND job.attempt_count < job.max_attempts
 			  AND (%s)
@@ -467,7 +466,7 @@ func unsynchronizedStreams(
 		FROM (
 			SELECT DISTINCT ON (job.provider, job.stream) job.status
 			FROM history_backfill_jobs AS job
-			WHERE job.wallet_id = ? AND job.job_protocol = 1
+			WHERE job.wallet_id = ?
 			ORDER BY job.provider, job.stream, job.generation DESC
 		) AS newest
 	`, walletID).Scan(&counts).Error; err != nil {

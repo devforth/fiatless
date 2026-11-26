@@ -184,7 +184,7 @@ func seedRaceTronNetwork(t *testing.T, db *gorm.DB, confirmations int64) (networ
 	networkID, assetID = uuid.New(), uuid.New()
 	mustSeed(t, db, &models.Coin{
 		ID: coinID, Code: "trx-race-" + uuid.NewString(), Name: "Race TRX",
-		Symbol: "TRX", IsActive: true, CreatedAt: now, UpdatedAt: now,
+		Symbol: "TRX", CreatedAt: now, UpdatedAt: now,
 	})
 	mustSeed(t, db, &models.Chain{
 		ID: chainID, Code: "tron-race-" + uuid.NewString(), Name: "Tron",

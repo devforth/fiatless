@@ -64,7 +64,7 @@ func seedMoneyNetwork(t *testing.T, db *gorm.DB, reference string) *moneyNetwork
 
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustSeed(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Money', 'MNY', true)`,
+	mustSeed(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Money', 'MNY')`,
 		coinID, "mny-"+suffix)
 	mustSeed(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
@@ -414,9 +414,9 @@ func (n *moneyNetwork) historyJob(t *testing.T, wallet moneyWallet, status strin
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, provider, stream, generation, frozen_upper_boundary,
 				boundary_captured_at, allowlist_revision, status, next_attempt_at, completed_at,
-				created_at, updated_at, job_protocol, deposit_wallet_id
+				created_at, updated_at, deposit_wallet_id
 			)
-			SELECT ?, ?, ?, 'money-test', 'money', ?, '{}', stamp.at, ?, ?, %s, %s, stamp.at, now(), 1, ?
+			SELECT ?, ?, ?, 'money-test', 'money', ?, '{}', stamp.at, ?, ?, %s, %s, stamp.at, now(), ?
 			  FROM stamp`, nextAttemptAt, completedAt),
 			createdAgo.Seconds(), uuid.New(), wallet.walletID, n.blockchainID, n.next(), n.revision, status,
 			wallet.depositID)
@@ -521,11 +521,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, provider, stream, generation, frozen_upper_boundary,
 				boundary_captured_at, allowlist_revision, status, next_attempt_at, completed_at,
-				created_at, updated_at, job_protocol, deposit_wallet_id
+				created_at, updated_at, deposit_wallet_id
 			)
 			SELECT md5(? || ':job:' || i)::uuid, md5(? || ':wallet:' || i)::uuid, ?, 'money-test', 'money', 1, '{}',
 			       now() - interval '31 days', ?, 'completed', NULL, now() - interval '30 days',
-			       now() - interval '31 days', now() - interval '30 days', 1, md5(? || ':deposit:' || i)::uuid
+			       now() - interval '31 days', now() - interval '30 days', md5(? || ':deposit:' || i)::uuid
 			  FROM generate_series(1, ?) AS i`, seed, seed, n.blockchainID, n.revision, seed, size)
 	})
 }

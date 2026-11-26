@@ -27,8 +27,8 @@ func xrplNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode st
 	suffix := blockchainID.String()[:8]
 	coinCode = "xrp-" + suffix
 	testutil.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'XRP', 'XRP', true)`, coinID, coinCode)
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'XRP', 'XRP')`, coinID, coinCode)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'XRPL', 'XRP', ?, true)`, chainID, "xrpl-"+suffix, coinID)

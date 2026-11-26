@@ -56,10 +56,9 @@ type IdempotencyKey struct {
 
 // OpaqueCursor belongs to the provider adapter; never interpret it here.
 type HistoryBackfillJob struct {
-	ID                  uuid.UUID `gorm:"type:uuid;primaryKey"`
-	WalletID            uuid.UUID `gorm:"type:uuid"`
-	BlockchainID        uuid.UUID `gorm:"type:uuid"`
-	JobProtocol         int16
+	ID                  uuid.UUID  `gorm:"type:uuid;primaryKey"`
+	WalletID            uuid.UUID  `gorm:"type:uuid"`
+	BlockchainID        uuid.UUID  `gorm:"type:uuid"`
 	DepositWalletID     *uuid.UUID `gorm:"type:uuid"`
 	Provider            string
 	Stream              string

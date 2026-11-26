@@ -61,7 +61,7 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 
 	coin := models.Coin{
 		ID: coinID, Code: "evm-boundary-" + coinID.String(),
-		Name: "Ether", Symbol: "ETH", IsActive: true,
+		Name: "Ether", Symbol: "ETH",
 	}
 	chain := models.Chain{
 		ID: chainID, Code: "evm-boundary-" + chainID.String(),

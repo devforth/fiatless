@@ -39,7 +39,7 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	coinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: prefix + "-coin-" + uuid.NewString(), Name: prefix + " coin", Symbol: "CW", IsActive: true,
+		ID: coinID, Code: prefix + "-coin-" + uuid.NewString(), Name: prefix + " coin", Symbol: "CW",
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer coin: %v", err)
 	}

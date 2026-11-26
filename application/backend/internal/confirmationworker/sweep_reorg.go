@@ -272,7 +272,7 @@ func freezeSweepCanonicalReorgAccounts(
 				return errors.New("EVM sweep canonical reorg account is frozen by another safety owner")
 			}
 		default:
-			return errors.New("EVM sweep canonical reorg cannot fence a closed account")
+			return fmt.Errorf("EVM sweep canonical reorg cannot fence an account in status %s", account.Status)
 		}
 
 		fence := models.EVMSweepCanonicalReorgAccountFence{

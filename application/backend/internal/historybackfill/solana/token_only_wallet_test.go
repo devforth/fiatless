@@ -95,7 +95,7 @@ func seedSolanaNetworkWithMint(t *testing.T, db *gorm.DB, mint string) (networkI
 	coinID, chainID, nativeID := uuid.New(), uuid.New(), uuid.New()
 	networkID, tokenID = uuid.New(), uuid.New()
 	seed(&models.Coin{ID: coinID, Code: "sol-token-only-" + uuid.NewString(), Name: "SOL", Symbol: "SOL",
-		IsActive: true, CreatedAt: now, UpdatedAt: now})
+		CreatedAt: now, UpdatedAt: now})
 	seed(&models.Chain{ID: chainID, Code: "solana-token-only-" + uuid.NewString(), Name: "Solana", Symbol: "SOL",
 		NativeCoinID: &coinID, IsActive: true, CreatedAt: now, UpdatedAt: now})
 	seed(&models.Blockchain{ID: networkID, ChainID: chainID, Name: "Solana Devnet", Symbol: "SOL",

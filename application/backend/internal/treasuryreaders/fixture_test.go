@@ -80,8 +80,8 @@ func seedNetwork(t *testing.T, network family) *fixture {
 	f.native = provisioning.DeriveCanonicalAssetID(f.networkID, "native")
 	coinID, tokenCoinID, chainID, suffix := uuid.New(), uuid.New(), uuid.New(), f.networkID.String()[:8]
 	testutil.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Custody Coin', 'CUS', true), (?, ?, 'Custody Token', 'CTK', true)`,
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Custody Coin', 'CUS'), (?, ?, 'Custody Token', 'CTK')`,
 		coinID, "cus-"+suffix, tokenCoinID, "ctk-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
@@ -127,7 +127,7 @@ func (f *fixture) addToken(t *testing.T, identity, state string) uuid.UUID {
 	t.Helper()
 	id, coinID := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Other Token', 'OTK', true)`,
+		INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Other Token', 'OTK')`,
 		coinID, "otk-"+id.String()[:8])
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_assets (

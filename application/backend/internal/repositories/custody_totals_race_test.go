@@ -24,7 +24,7 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 			network, treasury, account := uuid.New(), "TCustodyRaceTreasury000000000001", uuid.New()
 			native := provisioning.DeriveCanonicalAssetID(network, "native")
 			coin, chain := uuid.New(), uuid.New()
-			testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Race', 'RAC', true)`,
+			testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Race', 'RAC')`,
 				coin, "rac-"+network.String()[:8])
 			testutil.MustExec(t, db, `
 				INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Race', 'RAC', ?, true)`,

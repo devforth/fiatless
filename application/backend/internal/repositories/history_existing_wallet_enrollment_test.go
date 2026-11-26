@@ -32,7 +32,7 @@ func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture)
 	coinID := uuid.New()
 	if err := fixture.db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: "existing-history-token-" + uuid.NewString(),
-		Name: "Existing History Token", Symbol: "EHT", IsActive: true,
+		Name: "Existing History Token", Symbol: "EHT",
 		CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -176,8 +176,7 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 		t.Fatalf("existing wallet EVM jobs = %#v, want one evm_node/evm_history walk", jobs)
 	}
 	for _, job := range jobs {
-		if job.JobProtocol != models.HistoryBackfillJobProtocolCanonical ||
-			job.DepositWalletID == nil || *job.DepositWalletID != fixture.walletID {
+		if job.DepositWalletID == nil || *job.DepositWalletID != fixture.walletID {
 			t.Fatalf("existing wallet canonical job = %#v", job)
 		}
 		var boundary existingBoundary

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"fiatless/internal/sqlfrag"
@@ -349,19 +348,6 @@ func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
 		n.sweepItem(t, n.depositWallet(t), "queued", "", 3*time.Hour, 3*time.Hour)
 		n.sweepItem(t, n.depositWallet(t), "skipped", "below_threshold", 4*time.Hour, 10*time.Minute)
 		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "sweeps"), (3 * time.Hour).Seconds(), ageSlack)
-	})
-
-	t.Run("history: a job of the retired protocol is not owed", func(t *testing.T) {
-		db, n := evmMoneyNetwork(t)
-		testutil.WithTriggersDisabled(t, db, "history_backfill_jobs", func(tx *gorm.DB) {
-			testutil.MustExec(t, tx, `
-				INSERT INTO history_backfill_jobs (
-					id, wallet_id, blockchain_id, provider, stream, allowlist_revision, status, next_attempt_at,
-					created_at, updated_at, job_protocol
-				) VALUES (?, ?, ?, 'money-test', 'money', ?, 'pending', now(), now() - interval '3 hours', now(), 0)`,
-				uuid.New(), n.depositWallet(t).walletID, n.blockchainID, n.revision)
-		})
-		requireNoGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "history"))
 	})
 
 	t.Run("history: a job that died is no finish", func(t *testing.T) {

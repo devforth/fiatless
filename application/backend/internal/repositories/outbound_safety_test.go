@@ -31,7 +31,7 @@ func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 	nativeCoinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: nativeCoinID, Code: "outbound-native-" + uuid.NewString(), Name: "Outbound ETH",
-		Symbol: "OETH", IsActive: true,
+		Symbol: "OETH",
 	}).Error; err != nil {
 		t.Fatalf("seed outbound native coin: %v", err)
 	}
@@ -75,7 +75,7 @@ func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 	tokenCoinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: tokenCoinID, Code: "outbound-token-" + uuid.NewString(), Name: "Outbound USD",
-		Symbol: "OUSD", IsActive: true,
+		Symbol: "OUSD",
 	}).Error; err != nil {
 		t.Fatalf("seed outbound token coin: %v", err)
 	}

@@ -16,7 +16,6 @@ type Coin struct {
 	Symbol      string
 	LogoURL     string
 	RateSources map[string]string // seed only; runtime reads coins.meta.rate_sources
-	IsActive    bool
 }
 
 func (c Coin) CoinID() uuid.UUID {
@@ -26,35 +25,35 @@ func (c Coin) CoinID() uuid.UUID {
 // Seed data only; the live coins table is the registry.
 var Coins = []Coin{
 	{
-		Code: "trx", Name: "TRON", Symbol: "TRX", LogoURL: "/static/trx.svg", IsActive: true,
+		Code: "trx", Name: "TRON", Symbol: "TRX", LogoURL: "/static/trx.svg",
 		RateSources: map[string]string{"kraken": "TRXUSD", "bitfinex": "tTRXUSD", "bitstamp": "trxusd", "gemini": "trxusd", "btse": "TRX-USD"},
 	},
 	{
-		Code: "eth", Name: "Ethereum", Symbol: "ETH", LogoURL: "/static/eth.svg", IsActive: true,
+		Code: "eth", Name: "Ethereum", Symbol: "ETH", LogoURL: "/static/eth.svg",
 		RateSources: map[string]string{"kraken": "XETHZUSD", "bitfinex": "tETHUSD", "bitstamp": "ethusd", "gemini": "ethusd", "btse": "ETH-USD"},
 	},
 	{
-		Code: "bnb", Name: "BNB", Symbol: "BNB", LogoURL: "/static/bnb.svg", IsActive: true,
+		Code: "bnb", Name: "BNB", Symbol: "BNB", LogoURL: "/static/bnb.svg",
 		RateSources: map[string]string{"kraken": "BNBUSD", "bitstamp": "bnbusd", "gemini": "bnbusd", "btse": "BNB-USD"},
 	},
 	{
-		Code: "btc", Name: "Bitcoin", Symbol: "BTC", LogoURL: "/static/btc.svg", IsActive: true,
+		Code: "btc", Name: "Bitcoin", Symbol: "BTC", LogoURL: "/static/btc.svg",
 		RateSources: map[string]string{"kraken": "XXBTZUSD", "bitfinex": "tBTCUSD", "bitstamp": "btcusd", "gemini": "btcusd", "btse": "BTC-USD"},
 	},
 	{
-		Code: "sol", Name: "Solana", Symbol: "SOL", LogoURL: "/static/sol.svg", IsActive: true,
+		Code: "sol", Name: "Solana", Symbol: "SOL", LogoURL: "/static/sol.svg",
 		RateSources: map[string]string{"kraken": "SOLUSD", "bitfinex": "tSOLUSD", "bitstamp": "solusd", "gemini": "solusd", "btse": "SOL-USD"},
 	},
 	{
-		Code: "xrp", Name: "XRP", Symbol: "XRP", LogoURL: "/static/xrp.svg", IsActive: true,
+		Code: "xrp", Name: "XRP", Symbol: "XRP", LogoURL: "/static/xrp.svg",
 		RateSources: map[string]string{"kraken": "XXRPZUSD", "bitfinex": "tXRPUSD", "bitstamp": "xrpusd", "gemini": "xrpusd", "btse": "XRP-USD"},
 	},
 	{
-		Code: "usdt", Name: "Tether USD", Symbol: "USDT", LogoURL: "/static/usdt.svg", IsActive: true,
+		Code: "usdt", Name: "Tether USD", Symbol: "USDT", LogoURL: "/static/usdt.svg",
 		RateSources: map[string]string{"kraken": "USDTZUSD", "bitfinex": "tUSTUSD", "bitstamp": "usdtusd", "gemini": "usdtusd"},
 	},
 	{
-		Code: "usdc", Name: "USD Coin", Symbol: "USDC", LogoURL: "/static/usdc.svg", IsActive: true,
+		Code: "usdc", Name: "USD Coin", Symbol: "USDC", LogoURL: "/static/usdc.svg",
 		RateSources: map[string]string{"kraken": "USDCUSD", "bitfinex": "tUDCUSD", "bitstamp": "usdcusd", "gemini": "usdcusd"},
 	},
 }

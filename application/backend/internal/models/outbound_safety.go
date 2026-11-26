@@ -14,7 +14,6 @@ type ProjectAssetAccountStatus string
 const (
 	ProjectAssetAccountStatusActive ProjectAssetAccountStatus = "active"
 	ProjectAssetAccountStatusFrozen ProjectAssetAccountStatus = "frozen"
-	ProjectAssetAccountStatusClosed ProjectAssetAccountStatus = "closed"
 )
 
 type ProjectAssetPostingDirection string

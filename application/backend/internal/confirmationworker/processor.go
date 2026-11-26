@@ -1048,8 +1048,8 @@ func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time)
 		First(&account).Error; err != nil {
 		return models.ProjectAssetAccount{}, fmt.Errorf("load project asset account: %w", err)
 	}
-	if account.BlockchainID != effect.BlockchainID || account.Status == models.ProjectAssetAccountStatusClosed {
-		return models.ProjectAssetAccount{}, errors.New("project asset account is closed or belongs to another network")
+	if account.BlockchainID != effect.BlockchainID {
+		return models.ProjectAssetAccount{}, errors.New("project asset account belongs to another network")
 	}
 	return account, nil
 }

@@ -27,7 +27,7 @@ func seedPolicyNetwork(t *testing.T, db *gorm.DB, namespace, reference, network 
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Coin', 'C', true)`,
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Coin', 'C')`,
 		coinID, "coin-"+suffix)
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Chain', 'C', ?, true)`, chainID, "chain-"+suffix, coinID)

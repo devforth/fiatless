@@ -251,7 +251,7 @@ func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 	rows := []any{
 		&models.Coin{
 			ID: coinID, Code: "btc-" + suffix, Name: "Bitcoin",
-			Symbol: "BTC", IsActive: true,
+			Symbol: "BTC",
 		},
 		&models.Chain{
 			ID: chainID, Code: "bitcoin-" + suffix, Name: "Bitcoin",

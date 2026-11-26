@@ -97,11 +97,11 @@ func seedDepositHistoryJob(
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
-				id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+				id, wallet_id, blockchain_id, deposit_wallet_id,
 				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
 				opaque_cursor, allowlist_revision, status, attempt_count, delivery_count,
 				max_attempts, next_attempt_at, created_at, updated_at
-			) VALUES (?, ?, ?, 1, ?, 'etherscan_v2', 'evm_txlist', 1,
+			) VALUES (?, ?, ?, ?, 'etherscan_v2', 'evm_txlist', 1,
 				'{"position": 100}'::jsonb, ?, '{}'::jsonb, ?, 'pending', 0, 0, 4, ?, ?, ?)`,
 			jobID, walletID, fixture.blockchainID, walletID, now, jobRevision, now, now, now).Error; err != nil {
 			return err

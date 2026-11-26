@@ -16,7 +16,7 @@ func TestTheHaltedTreasuryMetricNamesItsNetwork(t *testing.T) {
 	ownerDB := testutil.NewPostgresDB(t)
 	coinID, chainID, halted, running := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	code := "tron-" + chainID.String()[:8]
-	mustSeed(t, ownerDB, `INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Tronix', 'TRX', true)`,
+	mustSeed(t, ownerDB, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Tronix', 'TRX')`,
 		coinID, "trx-"+coinID.String()[:8])
 	mustSeed(t, ownerDB, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, code, coinID)

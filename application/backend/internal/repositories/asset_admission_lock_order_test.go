@@ -18,8 +18,8 @@ import (
 func (f admissionFixture) secondNetwork(t *testing.T, reference string) admissionFixture {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Admission ETH 2', 'AET2', true)`, coinID, "admission-native-"+uuid.NewString())
+	testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'Admission ETH 2', 'AET2')`, coinID, "admission-native-"+uuid.NewString())
 	testutil.MustExec(t, f.db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Admission chain 2', 'AET2', ?, true)`, chainID, "evm-"+reference, coinID)
 	testutil.MustExec(t, f.db, `INSERT INTO blockchains (id, chain_id, name, symbol, network)

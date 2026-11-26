@@ -188,7 +188,7 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 	blockchainID := constants.DeriveBlockchainID(chainCode)
 	coin := models.Coin{
 		ID: nativeCoinID, Code: nativeCoinCode, Name: req.NativeName,
-		Symbol: req.NativeSymbol, IsActive: true,
+		Symbol: req.NativeSymbol,
 	}
 	chain := models.Chain{
 		ID: chainID, Code: chainCode, Name: req.Name, Symbol: req.Symbol,
