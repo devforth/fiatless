@@ -125,8 +125,8 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 	run("payment-arrivals", "-transaction", paid.String())
 	seen := f.reviewPayment(t, paid)
 	if len(seen) != 1 || seen[0].ChainAssetID != f.second || seen[0].Incidents != 4 || seen[0].Amount != "10" ||
-		seen[0].Shared != 0 || seen[0].SharedAmount != "0" {
-		t.Fatalf("the review = %+v, want 4 incidents holding 10 of the second token, none shared", seen)
+		seen[0].Shared != 0 || seen[0].SharedAmount != "0" || seen[0].Symbol != "ETH" {
+		t.Fatalf("the review = %+v, want 4 incidents holding 10 of the second token, its coin's ETH, none shared", seen)
 	}
 	if printed := out.String(); !strings.Contains(printed, "incidents:   4\n  amount:      10\n  review:      "+
 		seen[0].Review+"\n") {

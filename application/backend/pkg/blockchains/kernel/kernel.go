@@ -1,16 +1,6 @@
 // Package kernel holds dependency-free domain types so pkg/ never imports internal/; internal/models re-exports them.
 package kernel
 
-type TokenType string
-
-const (
-	TokenTypeTRC20  TokenType = "TRC-20"
-	TokenTypeTRC10  TokenType = "TRC-10"
-	TokenTypeNative TokenType = "NATIVE"
-	TokenTypeERC20  TokenType = "ERC-20"
-	TokenTypeBEP20  TokenType = "BEP-20"
-)
-
 type BlockchainNetwork string
 
 type (

@@ -65,7 +65,6 @@ func aggregateRowCounts(t *testing.T, db *gorm.DB, chainID int64) map[string]int
 		"coins":       constants.DeriveCoinID(code + "-native"),
 		"chains":      constants.DeriveChainID(code),
 		"blockchains": blockchainID,
-		"tokens":      constants.DeriveTokenID(blockchainID, ""),
 	}
 	counts := make(map[string]int64, len(ids))
 	for table, id := range ids {
@@ -130,13 +129,13 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 	if staged.Meta == nil || !equalJSON([]byte(*staged.Meta), metaBytes) {
 		t.Fatalf("blockchains.meta = %v, want %s", staged.Meta, metaBytes)
 	}
-	var native models.Token
-	if err := db.First(&native, "blockchain_id = ? AND type = ?", blockchainID, models.TokenTypeNative).Error; err != nil {
-		t.Fatalf("native token: %v", err)
+	// The restart seeds the native asset into chain_assets; staging writes no tokens row.
+	var tokens int64
+	if err := db.Table("tokens").Where("blockchain_id = ?", blockchainID).Count(&tokens).Error; err != nil {
+		t.Fatal(err)
 	}
-	if native.Decimals != 18 || native.CoinID != constants.DeriveCoinID("evm-137-native") ||
-		native.ContractAddress != nil || native.Symbol != "POL" {
-		t.Fatalf("native token = %+v", native)
+	if tokens != 0 {
+		t.Fatalf("staging wrote %d tokens rows for the network", tokens)
 	}
 
 	status, replay := postBlockchain(t, h, validDynamicEVMRequest(137))

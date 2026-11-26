@@ -122,7 +122,6 @@ type dynamicEVMCreate struct {
 	coin       models.Coin
 	chain      models.Chain
 	blockchain models.Blockchain
-	token      models.Token
 	fees       evmoutbound.NetworkPolicy
 	digest     string
 	node       runtimeconfig.ResolvedDynamicNodeProfile
@@ -201,13 +200,8 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 		ID: blockchainID, ChainID: chainID, Name: req.Name, Symbol: req.Symbol,
 		Network: "EVM", ExplorerURL: explorerURL, Meta: &metadata,
 	}
-	token := models.Token{
-		ID: constants.DeriveTokenID(blockchainID, ""), CoinID: nativeCoinID,
-		Name: req.NativeName, Symbol: req.NativeSymbol, Type: models.TokenTypeNative,
-		Decimals: *req.NativeDecimals, BlockchainID: blockchainID,
-	}
 	return dynamicEVMCreate{
-		coin: coin, chain: chain, blockchain: blockchain, token: token, fees: fees,
+		coin: coin, chain: chain, blockchain: blockchain, fees: fees,
 		digest: digest, node: resolved.Node,
 	}, nil
 }
@@ -291,9 +285,6 @@ func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCr
 		if err := ensureExactBlockchain(ctx, repos, prepared.blockchain); err != nil {
 			return err
 		}
-		if err := ensureExactToken(ctx, repos, prepared.token); err != nil {
-			return err
-		}
 		if err := ensureFirstFeePolicy(tx, prepared.blockchain.ID, prepared.fees, operator); err != nil {
 			return err
 		}
@@ -313,7 +304,7 @@ func ensureExactCoin(ctx context.Context, repos *repositories.Repositories, want
 	if err != nil {
 		return err
 	}
-	if got.Code != want.Code || got.Name != want.Name || got.Symbol != want.Symbol || !got.IsActive {
+	if got.Code != want.Code || got.Name != want.Name || got.Symbol != want.Symbol {
 		return fmt.Errorf("%w: native coin", dynamicEVMConfigConflict)
 	}
 	return nil
@@ -374,20 +365,4 @@ func ensureFirstFeePolicy(tx *gorm.DB, networkID uuid.UUID, policy evmoutbound.N
 		return fmt.Errorf("%w: fee policy", dynamicEVMConfigConflict)
 	}
 	return err
-}
-
-func ensureExactToken(ctx context.Context, repos *repositories.Repositories, want models.Token) error {
-	got, err := repos.Token.GetToken(ctx, &models.Token{ID: want.ID})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return repos.Token.AddToken(ctx, &want)
-	}
-	if err != nil {
-		return err
-	}
-	if got.CoinID != want.CoinID || got.BlockchainID != want.BlockchainID ||
-		got.Name != want.Name || got.Symbol != want.Symbol || got.Type != want.Type ||
-		got.Decimals != want.Decimals || got.ContractAddress != nil {
-		return fmt.Errorf("%w: native token", dynamicEVMConfigConflict)
-	}
-	return nil
 }

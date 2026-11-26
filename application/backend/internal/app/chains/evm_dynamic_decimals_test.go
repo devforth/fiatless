@@ -8,16 +8,12 @@ import (
 
 	"fiatless/internal/chainsync/evm/provisioning"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/registry"
 	"fiatless/pkg/wallet"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 func TestValidateDynamicNativeDecimals(t *testing.T) {
@@ -25,20 +21,17 @@ func TestValidateDynamicNativeDecimals(t *testing.T) {
 	tests := []struct {
 		name              string
 		runtimeDecimals   int
-		tokenDecimals     *int
 		canonicalDecimals int
 		wantError         string
 	}{
-		{name: "all representations agree", runtimeDecimals: 18, tokenDecimals: intPtr(18), canonicalDecimals: 18},
-		{name: "metadata is not v1", runtimeDecimals: 6, tokenDecimals: intPtr(6), canonicalDecimals: 6, wantError: "v1 requires 18"},
-		{name: "legacy token disagrees", runtimeDecimals: 18, tokenDecimals: intPtr(6), canonicalDecimals: 18, wantError: "metadata=18 legacy_token=6"},
-		{name: "canonical asset disagrees", runtimeDecimals: 18, tokenDecimals: intPtr(18), canonicalDecimals: 6, wantError: "canonical_asset=6"},
-		{name: "legacy token is missing", runtimeDecimals: 18, canonicalDecimals: 18, wantError: "has 0 legacy native tokens"},
+		{name: "metadata and canonical asset agree", runtimeDecimals: 18, canonicalDecimals: 18},
+		{name: "metadata is not v1", runtimeDecimals: 6, canonicalDecimals: 6, wantError: "v1 requires 18"},
+		{name: "canonical asset disagrees", runtimeDecimals: 18, canonicalDecimals: 6, wantError: "metadata=18 canonical_asset=6"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			chain := dynamicDecimalsFixture(t, test.runtimeDecimals, test.tokenDecimals, test.canonicalDecimals)
+			chain := dynamicDecimalsFixture(t, test.runtimeDecimals, test.canonicalDecimals)
 			// A built-in network beside it: its decimals are not the dynamic network's to fail.
 			builtin := evmruntime.Network{BlockchainID: uuid.New(), ChainID: evmSepoliaChainID}
 			dynamic := evmruntime.Network{BlockchainID: chain.dynamicRuntime[dynamicDecimalsChainID].blockchainID,
@@ -73,7 +66,7 @@ func TestValidateDynamicNativeDecimals(t *testing.T) {
 // Named as such: a runtime refusing an empty network set reads like a configuration bug.
 func TestADisagreeingOnlyNetworkLeavesNothingToCompose(t *testing.T) {
 	t.Parallel()
-	chain := dynamicDecimalsFixture(t, 18, intPtr(6), 18)
+	chain := dynamicDecimalsFixture(t, 18, 6)
 	_, err := chain.validateDynamicNativeDecimals(context.Background(), []evmruntime.Network{{
 		BlockchainID: chain.dynamicRuntime[dynamicDecimalsChainID].blockchainID, ChainID: dynamicDecimalsChainID,
 	}})
@@ -84,22 +77,12 @@ func TestADisagreeingOnlyNetworkLeavesNothingToCompose(t *testing.T) {
 
 const dynamicDecimalsChainID int64 = 137
 
-func dynamicDecimalsFixture(t *testing.T, runtimeDecimals int, tokenDecimals *int, canonicalDecimals int) *evmChain {
+func dynamicDecimalsFixture(t *testing.T, runtimeDecimals, canonicalDecimals int) *evmChain {
 	t.Helper()
 	const chainID = dynamicDecimalsChainID
 
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedDynamicBindingNetwork(t, db, chainID)
-	if tokenDecimals != nil {
-		nativeCoinID := dynamicNativeCoinID(t, db, blockchainID)
-		if err := db.Omit(clause.Associations).Create(&models.Token{
-			ID: constants.DeriveTokenID(blockchainID, ""), CoinID: nativeCoinID,
-			Type: models.TokenTypeNative, Name: "Polygon", Symbol: "POL",
-			Decimals: *tokenDecimals, BlockchainID: blockchainID,
-		}).Error; err != nil {
-			t.Fatalf("create legacy native token: %v", err)
-		}
-	}
 	if err := provisioning.SeedEVMCanonical(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, ChainID: chainID,
 		NativeDecimals: canonicalDecimals, RequiredConfirmations: 12,
@@ -121,21 +104,3 @@ func dynamicDecimalsFixture(t *testing.T, runtimeDecimals int, tokenDecimals *in
 	}
 	return chain
 }
-
-func dynamicNativeCoinID(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
-	t.Helper()
-	var blockchain models.Blockchain
-	if err := db.First(&blockchain, "id = ?", blockchainID).Error; err != nil {
-		t.Fatalf("load dynamic blockchain: %v", err)
-	}
-	var logicalChain models.Chain
-	if err := db.First(&logicalChain, "id = ?", blockchain.ChainID).Error; err != nil {
-		t.Fatalf("load dynamic logical chain: %v", err)
-	}
-	if logicalChain.NativeCoinID == nil {
-		t.Fatal("dynamic logical chain has no native coin")
-	}
-	return *logicalChain.NativeCoinID
-}
-
-func intPtr(value int) *int { return &value }

@@ -6,7 +6,6 @@ import (
 
 type Repositories struct {
 	DB         *gorm.DB
-	Token      *SQLTokenRepository
 	Coin       *SQLCoinRepository
 	Blockchain *SQLBlockchainRepository
 	Chain      *SQLChainRepository
@@ -17,7 +16,6 @@ type Repositories struct {
 func NewRepositories(db *gorm.DB) *Repositories {
 	return &Repositories{
 		DB:         db,
-		Token:      NewSQLTokenRepository(db),
 		Coin:       NewSQLCoinRepository(db),
 		Blockchain: NewSQLBlockchainRepository(db),
 		Chain:      NewSQLChainRepository(db),

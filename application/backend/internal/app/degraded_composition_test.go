@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fiatless/internal/app/chains"
+	evmprovisioning "fiatless/internal/chainsync/evm/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
@@ -64,13 +65,18 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 			reason: "API-key reference is unresolved",
 		},
 		{
-			name: "its native token disagrees on decimals",
+			name: "its native asset disagrees on decimals",
 			misconfigure: func(t *testing.T, admin *gorm.DB) {
-				execAdmin(t, admin, `UPDATE tokens SET decimals = 6 WHERE blockchain_id = ? AND type = ?`,
-					evmNetworkID(misconfiguredEVMChainID), models.TokenTypeNative)
+				// The start's seed is insert-only, so the asset seeded here is the one it checks.
+				if err := evmprovisioning.SeedEVMCanonical(context.Background(), admin, []evmprovisioning.Network{{
+					BlockchainID: evmNetworkID(misconfiguredEVMChainID), ChainID: misconfiguredEVMChainID,
+					NativeDecimals: 6, RequiredConfirmations: 12,
+				}}, "degraded-composition-test"); err != nil {
+					t.Fatalf("seed a 6-decimal native asset: %v", err)
+				}
 			},
 			leftOut: misconfiguredEVMChainID, composed: []int64{healthyEVMChainID},
-			reason: "native decimals disagree: metadata=18 legacy_token=6",
+			reason: "native decimals disagree: metadata=18 canonical_asset=6",
 		},
 		{
 			name: "a built-in network has no Etherscan key",

@@ -1028,8 +1028,8 @@ paths:
       tags: [Networks]
       summary: Add an EVM network
       description: |
-        Stages an EVM network, its native coin and its native token, with an
-        audit event, after the chosen node profile reports the chain id.
+        Stages an EVM network and its native coin, with an audit event, after
+        the chosen node profile reports the chain id.
         Nothing runs until the next restart, which admits every staged network
         or refuses to start. The request names signer, node and indexer
         profiles from the install's settings, never a secret.

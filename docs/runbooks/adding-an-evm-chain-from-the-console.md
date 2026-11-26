@@ -1,19 +1,19 @@
 # Adding an EVM chain from the console
 
 The **Add EVM Chain** dialog on the Blockchains screen stages one EIP-155
-network: it writes the `coins`, `chains`, `blockchains` and native `tokens`
-rows for the chain, with a schema-v1 `blockchains.meta` that names three
-deployment-owned profiles. Nothing goes live on Save. The running backend does
-not hot-load a chain; the next controlled restart admits every staged row that
-resolves and leaves out, naming it in `/readyz`, one that does not (see
-"Activate" below). This is testnet only: `POST /api/v1/blockchains` is not
+network: it writes the `coins`, `chains` and `blockchains` rows for the chain,
+with a schema-v1 `blockchains.meta` that names three deployment-owned
+profiles, and the network's first fee limits. Nothing goes live on Save. The
+running backend does not hot-load a chain; the next controlled restart admits
+every staged row that resolves and leaves out, naming it in `/readyz`, one that
+does not (see "Activate" below). This is testnet only: `POST /api/v1/blockchains` is not
 mounted on mainnet, and mainnet networks are provisioned by
 [`canonical-evm-runtime-provisioning.md`](canonical-evm-runtime-provisioning.md).
 
 ```
 console dialog  →  POST /admin/api/blockchains (audited, operator role)
                 →  POST /api/v1/blockchains    (backend, admin:chains scope)
-                →  profile resolution, eth_chainId preflight, four rows in one transaction
+                →  profile resolution, eth_chainId preflight, the rows in one transaction
                 →  202 pending_restart
 restart         →  signer binding, runtime identity, policy, allowlist, scanner tasks
 ```

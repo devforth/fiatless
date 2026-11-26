@@ -103,14 +103,12 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			SELECT incident.blockchain_id, incident.deposit_wallet_id, incident.chain_asset_id, deposit.wallet_id,
 			       deposit.external_id,
 			       CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored,
-			       deposit.history_floor_position, deposit.history_sync_status,
-			       COALESCE(coin.symbol, token.symbol, asset.asset_key) AS symbol
+			       deposit.history_floor_position, deposit.history_sync_status, coin.symbol
 			  FROM unrequested_arrival_incidents AS incident
 			  JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
 			  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = incident.blockchain_id
 			  JOIN chain_assets AS asset ON asset.id = incident.chain_asset_id
-			  LEFT JOIN coins AS coin ON coin.id = asset.coin_id
-			  LEFT JOIN tokens AS token ON token.id = asset.legacy_token_id
+			  JOIN coins AS coin ON coin.id = asset.coin_id
 			 WHERE incident.id = ?`, request.IncidentID).Scan(&incident)
 		if found.Error != nil {
 			return fmt.Errorf("find the unrequested arrival: %w", found.Error)

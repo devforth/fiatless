@@ -37,18 +37,10 @@ func seedChainEventFoundationParents(t *testing.T, db *gorm.DB) (uuid.UUID, uuid
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
-	contract := "USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
-	tokenID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.Token{
-		ID: tokenID, CoinID: coinID, ContractAddress: &contract, Name: "Issued USD", Symbol: "USD",
-		BlockchainID: blockchainID, Decimals: 0,
-	}).Error; err != nil {
-		t.Fatalf("seed compatibility token: %v", err)
-	}
-	return blockchainID, tokenID
+	return blockchainID, coinID
 }
 
-func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
+func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID, coinID uuid.UUID) uuid.UUID {
 	t.Helper()
 	if err := db.Exec(`
 		INSERT INTO xrpl_supported_issuers (
@@ -59,22 +51,6 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 		ON CONFLICT DO NOTHING
 	`, blockchainID).Error; err != nil {
 		t.Fatalf("approve the fixture's XRPL issuer: %v", err)
-	}
-	t.Helper()
-	var tokenIdentity struct {
-		CoinID uuid.UUID
-	}
-	if err := db.Table("tokens").
-		Select("coin_id").
-		Where("blockchain_id = ?", blockchainID).
-		Order("created_at, id").
-		Limit(1).
-		Scan(&tokenIdentity).Error; err != nil {
-		t.Fatalf("resolve canonical asset coin: %v", err)
-	}
-	coinID := tokenIdentity.CoinID
-	if coinID == uuid.Nil {
-		t.Fatal("resolve canonical asset coin: no compatibility token found")
 	}
 
 	manifest := datatypes.JSON([]byte(`[{"asset_key":"xrpl:USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","standard":"xrpl_issued"}]`))
@@ -93,7 +69,6 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 	assetID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
 		ID:                 assetID,
-		LegacyTokenID:      nil,
 		CoinID:             coinID,
 		BlockchainID:       blockchainID,
 		AssetKey:           "xrpl:USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
@@ -111,8 +86,8 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	blockchainID, _ := seedChainEventFoundationParents(t, db)
-	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID)
+	blockchainID, coinID := seedChainEventFoundationParents(t, db)
+	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID, coinID)
 
 	hash := "ledger-hash-100"
 	blockID := uuid.New()
@@ -341,8 +316,8 @@ func TestAssetAllowlistRevisionCannotBeMutated(t *testing.T) {
 func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	blockchainID, _ := seedChainEventFoundationParents(t, db)
-	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID)
+	blockchainID, coinID := seedChainEventFoundationParents(t, db)
+	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID, coinID)
 
 	var identity struct {
 		ChainID uuid.UUID
@@ -362,9 +337,9 @@ func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
 		Update("code", "changed-code").Error)
 	assertImmutable("blockchain network", db.Model(&models.Blockchain{}).Where("id = ?", blockchainID).
 		Update("network", "CHANGED_NETWORK").Error)
-	assertImmutable("asset standard", db.Model(&models.ChainAsset{}).Where("id = ?", assetID).
+	assertImmutable("asset standard", db.Model(&models.CanonicalAsset{}).Where("id = ?", assetID).
 		Update("standard", models.AssetStandardNative).Error)
-	assertImmutable("asset delete", db.Where("id = ?", assetID).Delete(&models.ChainAsset{}).Error)
+	assertImmutable("asset delete", db.Where("id = ?", assetID).Delete(&models.CanonicalAsset{}).Error)
 
 	if err := db.Model(&models.Blockchain{}).Where("id = ?", blockchainID).
 		Update("name", "XRPL renamed display").Error; err != nil {

@@ -232,11 +232,10 @@ func lostLockRace(err error) bool {
 
 // Must mirror the runtime loader exactly: it uses DisallowUnknownFields.
 type manifestEntry struct {
-	AssetID       uuid.UUID  `json:"asset_id"`
-	LegacyTokenID *uuid.UUID `json:"legacy_token_id,omitempty"`
-	AssetKey      string     `json:"asset_key"`
-	Standard      string     `json:"standard"`
-	AmountModel   string     `json:"amount_model"`
+	AssetID     uuid.UUID `json:"asset_id"`
+	AssetKey    string    `json:"asset_key"`
+	Standard    string    `json:"standard"`
+	AmountModel string    `json:"amount_model"`
 	// Pointer: xrpl_decimal rows store NULL, and the loader compares manifest and row field by field.
 	Decimals *int            `json:"decimals"`
 	Identity json.RawMessage `json:"identity"`

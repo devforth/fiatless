@@ -356,12 +356,10 @@ func arrivedAt(incidents []paymentIncident) int {
 func paymentArrivals(tx *gorm.DB, transactionID, assetID uuid.UUID) (PaymentArrivals, []paymentIncident, error) {
 	summary := PaymentArrivals{TransactionID: transactionID, ChainAssetID: assetID}
 	found := tx.Raw(`
-		SELECT payment.blockchain_id, COALESCE(payment.tx_hash, '') AS tx_hash,
-		       COALESCE(coin.symbol, token.symbol, asset.asset_key) AS symbol
+		SELECT payment.blockchain_id, COALESCE(payment.tx_hash, '') AS tx_hash, coin.symbol
 		  FROM chain_transactions AS payment
 		  JOIN chain_assets AS asset ON asset.id = ? AND asset.blockchain_id = payment.blockchain_id
-		  LEFT JOIN coins AS coin ON coin.id = asset.coin_id
-		  LEFT JOIN tokens AS token ON token.id = asset.legacy_token_id
+		  JOIN coins AS coin ON coin.id = asset.coin_id
 		 WHERE payment.id = ?`, assetID, transactionID).
 		Row().Scan(&summary.NetworkID, &summary.TxHash, &summary.Symbol)
 	if errors.Is(found, sql.ErrNoRows) {

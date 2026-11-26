@@ -107,23 +107,6 @@ type AssetAllowlistRevision struct {
 	Blockchain   Blockchain `gorm:"foreignKey:BlockchainID"`
 }
 
-// XRPL issued assets have nil Decimals (xrpl_decimal); other chains use atomic_integer with explicit decimals.
-type ChainAsset struct {
-	ID                 uuid.UUID  `gorm:"type:uuid;primaryKey"`
-	LegacyTokenID      *uuid.UUID `gorm:"type:uuid;uniqueIndex"`
-	BlockchainID       uuid.UUID  `gorm:"type:uuid"`
-	AssetKey           string
-	Standard           AssetStandard      `gorm:"type:varchar(32)"`
-	AmountModel        ledger.AmountModel `gorm:"type:varchar(32)"`
-	Decimals           *int
-	Identity           datatypes.JSON `gorm:"type:jsonb;not null"`
-	RegisteredRevision int64
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	LegacyToken        *Token     `gorm:"foreignKey:LegacyTokenID"`
-	Blockchain         Blockchain `gorm:"foreignKey:BlockchainID"`
-}
-
 // At most one canonical/skipped row may exist per position.
 type ChainBlock struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`
@@ -211,7 +194,7 @@ type ChainEffect struct {
 	Kind         ChainEffectKind `gorm:"type:varchar(32)"`
 	Metadata     datatypes.JSON  `gorm:"type:jsonb;not null"`
 	CreatedAt    time.Time
-	Event        ChainEvent `gorm:"foreignKey:EventID,BlockchainID;references:ID,BlockchainID"`
-	ChainAsset   ChainAsset `gorm:"foreignKey:ChainAssetID,BlockchainID;references:ID,BlockchainID"`
-	Wallet       *Wallet    `gorm:"foreignKey:WalletID"`
+	Event        ChainEvent     `gorm:"foreignKey:EventID,BlockchainID;references:ID,BlockchainID"`
+	ChainAsset   CanonicalAsset `gorm:"foreignKey:ChainAssetID,BlockchainID;references:ID,BlockchainID"`
+	Wallet       *Wallet        `gorm:"foreignKey:WalletID"`
 }

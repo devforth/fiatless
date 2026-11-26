@@ -8,7 +8,6 @@ import (
 
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeassets"
-	"fiatless/internal/models"
 
 	"gorm.io/gorm"
 )
@@ -52,34 +51,14 @@ func (c *evmChain) checkDynamicNativeDecimals(ctx context.Context, runtime dynam
 		)
 	}
 	return c.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var nativeTokens []models.Token
-		if err := tx.
-			Where("blockchain_id = ? AND type = ?", runtime.blockchainID, models.TokenTypeNative).
-			Order("id").
-			Find(&nativeTokens).Error; err != nil {
-			return fmt.Errorf("load dynamic EVM blockchain %s legacy native token: %w", runtime.blockchainID, err)
-		}
-		if len(nativeTokens) != 1 {
-			return fmt.Errorf(
-				"dynamic EVM blockchain %s has %d legacy native tokens; exactly one is required",
-				runtime.blockchainID, len(nativeTokens),
-			)
-		}
-		if nativeTokens[0].Decimals != runtime.nativeDecimals {
-			return fmt.Errorf(
-				"dynamic EVM blockchain %s native decimals disagree: metadata=%d legacy_token=%d",
-				runtime.blockchainID, runtime.nativeDecimals, nativeTokens[0].Decimals,
-			)
-		}
-
 		assets, err := runtimeassets.Load(ctx, tx, runtime.blockchainID)
 		if err != nil {
 			return fmt.Errorf("load dynamic EVM blockchain %s active canonical assets: %w", runtime.blockchainID, err)
 		}
 		if canonicalDecimals := int(assets.Native.Decimals); canonicalDecimals != runtime.nativeDecimals {
 			return fmt.Errorf(
-				"dynamic EVM blockchain %s native decimals disagree: metadata=%d legacy_token=%d canonical_asset=%d",
-				runtime.blockchainID, runtime.nativeDecimals, nativeTokens[0].Decimals, canonicalDecimals,
+				"dynamic EVM blockchain %s native decimals disagree: metadata=%d canonical_asset=%d",
+				runtime.blockchainID, runtime.nativeDecimals, canonicalDecimals,
 			)
 		}
 		return nil

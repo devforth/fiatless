@@ -93,7 +93,7 @@ func stageDynamicEVMNetwork(t *testing.T, db *gorm.DB, chainID int64) {
 	})
 }
 
-// The four rows the console's Add EVM Chain door stages.
+// The three rows the console's Add EVM Chain door stages.
 func stageDynamicEVMNetworkWith(t *testing.T, db *gorm.DB, meta runtimeconfig.DynamicEVMMetaV1) {
 	t.Helper()
 	code := fmt.Sprintf("evm-%d", meta.ChainID)
@@ -111,9 +111,6 @@ func stageDynamicEVMNetworkWith(t *testing.T, db *gorm.DB, meta runtimeconfig.Dy
 			NativeCoinID: &coinID, IsActive: true},
 		&models.Blockchain{ID: blockchainID, ChainID: chainRowID, Name: code, Symbol: "DYN",
 			Network: "EVM", Meta: &stored},
-		&models.Token{ID: constants.DeriveTokenID(blockchainID, ""), CoinID: coinID,
-			Name: code, Symbol: "DYN", Type: models.TokenTypeNative, Decimals: 18,
-			BlockchainID: blockchainID},
 	} {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
 			t.Fatalf("stage the dynamic network: %v", err)

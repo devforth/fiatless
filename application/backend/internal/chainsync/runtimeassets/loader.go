@@ -59,13 +59,12 @@ type TokenBinding struct {
 }
 
 type manifestEntry struct {
-	AssetID       uuid.UUID            `json:"asset_id"`
-	LegacyTokenID *uuid.UUID           `json:"legacy_token_id,omitempty"`
-	AssetKey      string               `json:"asset_key"`
-	Standard      models.AssetStandard `json:"standard"`
-	AmountModel   ledger.AmountModel   `json:"amount_model"`
-	Decimals      *int                 `json:"decimals"`
-	Identity      json.RawMessage      `json:"identity"`
+	AssetID     uuid.UUID            `json:"asset_id"`
+	AssetKey    string               `json:"asset_key"`
+	Standard    models.AssetStandard `json:"standard"`
+	AmountModel ledger.AmountModel   `json:"amount_model"`
+	Decimals    *int                 `json:"decimals"`
+	Identity    json.RawMessage      `json:"identity"`
 }
 
 type revisionRow struct {
@@ -223,17 +222,10 @@ func decodeManifest(raw []byte, expectedCount int) ([]manifestEntry, error) {
 }
 
 func manifestMatchesAsset(entry manifestEntry, row models.CanonicalAsset) bool {
-	return entry.AssetID == row.ID && entry.LegacyTokenIDEqual(row.LegacyTokenID) &&
+	return entry.AssetID == row.ID &&
 		entry.AssetKey == row.AssetKey && entry.Standard == row.Standard &&
 		entry.AmountModel == row.AmountModel && optionalIntEqual(entry.Decimals, row.Decimals) &&
 		jsonEqual(entry.Identity, row.Identity)
-}
-
-func (entry manifestEntry) LegacyTokenIDEqual(value *uuid.UUID) bool {
-	if entry.LegacyTokenID == nil || value == nil {
-		return entry.LegacyTokenID == nil && value == nil
-	}
-	return *entry.LegacyTokenID == *value
 }
 
 func optionalIntEqual(left, right *int) bool {

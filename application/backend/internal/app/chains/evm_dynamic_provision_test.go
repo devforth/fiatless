@@ -9,7 +9,6 @@ import (
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
-	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
@@ -18,7 +17,6 @@ import (
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // Deliberately not a built-in chain id: this network exists only as a blockchains row.
@@ -161,21 +159,6 @@ func seedDynamicMetaNetworkOn(
 		t.Fatalf("encode dynamic meta: %v", err)
 	}
 	blockchainID := seedDynamicBindingNetwork(t, db, chainID)
-	// Provision cross-checks metadata, legacy token and canonical asset decimals, so all three must say 18.
-	var coinID uuid.UUID
-	if err := db.Raw(
-		`SELECT native_coin_id FROM chains WHERE id = (
-		     SELECT chain_id FROM blockchains WHERE id = ?)`, blockchainID,
-	).Row().Scan(&coinID); err != nil {
-		t.Fatalf("read the network's native coin: %v", err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.Token{
-		ID: constants.DeriveTokenID(blockchainID, ""), CoinID: coinID,
-		Type: models.TokenTypeNative, Name: "Dynamic native", Symbol: "DYN",
-		Decimals: 18, BlockchainID: blockchainID,
-	}).Error; err != nil {
-		t.Fatalf("seed the legacy native token: %v", err)
-	}
 	encoded := datatypes.JSON(meta)
 	if err := db.Model(&models.Blockchain{}).Where("id = ?", blockchainID).
 		Update("meta", &encoded).Error; err != nil {

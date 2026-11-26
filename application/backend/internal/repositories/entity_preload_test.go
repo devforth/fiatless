@@ -22,44 +22,16 @@ func TestEntityReadsPreloadParents(t *testing.T) {
 	if err := constants.InitDatabaseData(ctx, repos); err != nil {
 		t.Fatalf("seed reference data: %v", err)
 	}
+	// Coins, chains and networks only: a token is listed by admission, into chain_assets.
+	var tokens int64
+	if err := db.Table("tokens").Count(&tokens).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tokens != 0 {
+		t.Fatalf("the seed wrote %d tokens rows", tokens)
+	}
 
 	ethMainnet := uuid.MustParse(constants.EthereumMainnetBlockchainID)
-
-	assertTokens := func(label string, tokens []models.Token) {
-		t.Helper()
-		if len(tokens) == 0 {
-			t.Fatalf("%s: expected tokens, got none", label)
-		}
-		for _, tk := range tokens {
-			if tk.BlockchainID != ethMainnet {
-				t.Fatalf("%s: token blockchain_id corrupted: got %s", label, tk.BlockchainID)
-			}
-			if tk.CoinID == uuid.Nil {
-				t.Fatalf("%s: token %s has nil coin_id", label, tk.ID)
-			}
-			if tk.ID == tk.CoinID {
-				t.Fatalf("%s: token id == coin id (%s) — JOIN column collision", label, tk.ID)
-			}
-			if tk.Coin.ID == uuid.Nil {
-				t.Fatalf("%s: Coin not preloaded for token %s", label, tk.ID)
-			}
-			if tk.Coin.ID != tk.CoinID {
-				t.Fatalf("%s: preloaded Coin.ID %s != token.CoinID %s", label, tk.Coin.ID, tk.CoinID)
-			}
-		}
-	}
-
-	plain, err := repos.Token.GetTokens(ctx, &models.Token{BlockchainID: ethMainnet})
-	if err != nil {
-		t.Fatalf("GetTokens: %v", err)
-	}
-	assertTokens("GetTokens", plain)
-
-	active, err := repos.Token.GetActiveTokens(ctx, &models.Token{BlockchainID: ethMainnet})
-	if err != nil {
-		t.Fatalf("GetActiveTokens: %v", err)
-	}
-	assertTokens("GetActiveTokens", active)
 
 	bc, err := repos.Blockchain.GetBlockchainByID(ctx, ethMainnet)
 	if err != nil {

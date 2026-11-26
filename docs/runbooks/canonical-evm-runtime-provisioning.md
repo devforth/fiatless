@@ -203,8 +203,8 @@ handler strictly validates the request, rejects the four reserved built-in chain
 IDs, requires explicit `native_decimals=18`, derives the selected signer, and
 performs the RPC chain-ID probe within the fixed 15s admission timeout. It then
 derives deterministic IDs from `evm-<chain_id>`, takes a transaction-scoped
-advisory lock, and creates or verifies the exact coin, logical chain, EVM
-blockchain metadata, and native token in one transaction.
+advisory lock, and creates or verifies the exact coin, logical chain and EVM
+blockchain metadata in one transaction.
 
 An identical replay is idempotent, a different immutable value is a conflict, a
 late failure rolls the whole aggregate back, and concurrent identical requests

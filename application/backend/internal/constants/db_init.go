@@ -30,10 +30,7 @@ func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) err
 		if err := initChains(ctx, repos); err != nil {
 			return err
 		}
-		if err := initBlockchains(ctx, repos); err != nil {
-			return err
-		}
-		return initTokens(ctx, repos)
+		return initBlockchains(ctx, repos)
 	})
 }
 
@@ -237,44 +234,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 		if existing == nil {
 			if err := repos.Blockchain.AddBlockchain(ctx, &blockchain); err != nil {
 				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-func initTokens(ctx context.Context, repos *repositories.Repositories) error {
-	for _, coin := range Coins {
-		for _, deployment := range coin.Deployments {
-			var contractAddress *string
-			if deployment.Address != "" {
-				addr := deployment.Address
-				contractAddress = &addr
-			}
-
-			token := models.Token{
-				ID:              deployment.TokenID(),
-				CoinID:          coin.CoinID(),
-				ContractAddress: contractAddress,
-				Name:            coin.Name,
-				Symbol:          coin.Symbol,
-				Type:            deployment.Type,
-				Decimals:        deployment.Decimals,
-				BlockchainID:    uuid.MustParse(deployment.BlockchainID),
-				LogoURL:         coin.LogoURL,
-				CreatedAt:       time.Now(),
-				UpdatedAt:       time.Now(),
-			}
-
-			existing, err := repos.Token.GetToken(ctx, &models.Token{ID: token.ID})
-			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
-			if existing == nil {
-				if err := repos.Token.AddToken(ctx, &token); err != nil {
-					return err
-				}
 			}
 		}
 	}

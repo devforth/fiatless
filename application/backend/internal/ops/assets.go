@@ -17,10 +17,8 @@ import (
 	solanaassets "fiatless/internal/chainsync/solana/runtimeassets"
 	tronassets "fiatless/internal/chainsync/tron/runtimeassets"
 	xrplassets "fiatless/internal/chainsync/xrpl/runtimeassets"
-	"fiatless/internal/constants"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
-	"fiatless/internal/repositories"
 	"fiatless/internal/tokenmeta"
 )
 
@@ -197,72 +195,7 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 	}); err != nil {
 		return result, fmt.Errorf("asset admitted as revision %d but audit failed: %w", result.Revision, err)
 	}
-	// After the audit, so a failure never costs the record; also runs when already admitted, to repair a missing row.
-	if err := ensureLegacyToken(ctx, db, request, asset, coin); err != nil {
-		return result, fmt.Errorf(
-			"asset admitted as revision %d but the legacy token row failed: %w", result.Revision, err)
-	}
 	return result, nil
-}
-
-// The console reads the legacy tokens table: mirror the seeder's row, insert-only and keyed the same way.
-func ensureLegacyToken(
-	ctx context.Context, db *gorm.DB, request AdmitAssetRequest,
-	asset assets.CanonicalAsset, coin models.Coin,
-) error {
-	tokenType, err := legacyTokenType(ctx, db, request)
-	if err != nil || tokenType == "" {
-		return err
-	}
-	// The normalised identity, not the operator's spelling: lowercase hex on EVM, exact Base58 on Tron.
-	var identity struct {
-		ContractAddress string `json:"contract_address"`
-	}
-	if err := json.Unmarshal(asset.IdentityJSON(), &identity); err != nil {
-		return err
-	}
-	contract := identity.ContractAddress
-	tokens := repositories.NewSQLTokenRepository(db)
-	existing, err := tokens.GetTokenByBlockchainAndContractAddress(ctx, request.BlockchainID, &contract)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if existing != nil {
-		return nil
-	}
-	return tokens.AddToken(ctx, &models.Token{
-		ID:              constants.DeriveTokenID(request.BlockchainID, contract),
-		CoinID:          coin.ID,
-		ContractAddress: &contract,
-		Type:            tokenType,
-		Name:            coin.Name,
-		Symbol:          coin.Symbol,
-		Decimals:        request.Decimals,
-		BlockchainID:    request.BlockchainID,
-		LogoURL:         coin.LogoURL,
-	})
-}
-
-// SPL and XRPL issued assets have no legacy type: "" means no legacy row.
-func legacyTokenType(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (models.TokenType, error) {
-	switch request.Standard {
-	case models.AssetStandardTronTRC20:
-		return models.TokenTypeTRC20, nil
-	case models.AssetStandardEVMERC20:
-		// The seed files BSC deployments as BEP-20 under chain code "bsc"; every other EVM chain is ERC-20.
-		var code string
-		if err := db.WithContext(ctx).Raw(`
-			SELECT ch.code FROM chains ch JOIN blockchains b ON b.chain_id = ch.id WHERE b.id = ?
-		`, request.BlockchainID).Scan(&code).Error; err != nil {
-			return "", fmt.Errorf("resolve chain code: %w", err)
-		}
-		if strings.EqualFold(code, "bsc") {
-			return models.TokenTypeBEP20, nil
-		}
-		return models.TokenTypeERC20, nil
-	default:
-		return "", nil
-	}
 }
 
 type EnableAssetRequest struct {

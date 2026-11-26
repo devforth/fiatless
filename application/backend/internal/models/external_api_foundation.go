@@ -117,10 +117,9 @@ func (s ProjectTransactionSource) Valid() bool {
 		s == ProjectTransactionSourceSweep || s == ProjectTransactionSourceManual
 }
 
-// Maps chain_assets; ChainAsset is the older compatibility type over the same table.
+// Maps chain_assets; Decimals is nil for an XRPL issued asset (xrpl_decimal).
 type CanonicalAsset struct {
 	ID                 uuid.UUID `gorm:"type:uuid;primaryKey"`
-	LegacyTokenID      *uuid.UUID
 	CoinID             uuid.UUID `gorm:"type:uuid"`
 	BlockchainID       uuid.UUID `gorm:"type:uuid"`
 	AssetKey           string

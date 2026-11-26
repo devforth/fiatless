@@ -7,13 +7,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/constants"
 	"fiatless/internal/models"
-	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 )
 
@@ -354,125 +351,32 @@ func TestARestartLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 	}
 }
 
-// Not the native coin, so the copied name, symbol and logo are visibly the token's.
-func listedCoin(t *testing.T, db *gorm.DB) models.Coin {
-	t.Helper()
-	coin := models.Coin{
-		ID: uuid.New(), Name: "Tether USD", Symbol: "USDT", LogoURL: "/static/usdt.svg", IsActive: true,
-	}
-	coin.Code = "usdt-" + coin.ID.String()[:8]
-	testutil.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, logo_url, is_active)
-		VALUES (?, ?, ?, ?, ?, true)`, coin.ID, coin.Code, coin.Name, coin.Symbol, coin.LogoURL)
-	return coin
-}
-
-func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
+// chain_assets is the only record of a listed token: admitting it, or admitting it again, writes no tokens row.
+func TestAdmissionWritesNoTokensRow(t *testing.T) {
 	db := testutilDB(t)
-	blockchainID, _ := tronNetwork(t, db)
-	coin := listedCoin(t, db)
-	ctx := context.Background()
-	request := AdmitAssetRequest{
-		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coin.Code,
-		Operator: "listing@example.com", Reason: "merchant requested USDT",
-	}
-	if _, err := AdmitAsset(ctx, db, request); err != nil {
-		t.Fatalf("admit: %v", err)
-	}
-
-	wantID := constants.DeriveTokenID(blockchainID, usdtNile)
-	count := func(query string, args ...any) int64 {
+	blockchainID, coinCode := tronNetwork(t, db)
+	tokens := func() int64 {
 		t.Helper()
 		var n int64
-		if err := db.Raw(query, args...).Scan(&n).Error; err != nil {
+		if err := db.Raw(`SELECT count(*) FROM tokens WHERE blockchain_id = ?`, blockchainID).Scan(&n).Error; err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
-	rows := func() int64 {
-		return count(`SELECT count(*) FROM tokens WHERE blockchain_id = ? AND contract_address = ?`,
-			blockchainID, usdtNile)
-	}
-	shaped := func() int64 {
-		return count(`
-			SELECT count(*) FROM tokens
-			 WHERE id = ? AND blockchain_id = ? AND contract_address = ? AND coin_id = ?
-			   AND type = 'TRC-20' AND decimals = 6
-			   AND name = 'Tether USD' AND symbol = 'USDT' AND logo_url = '/static/usdt.svg'
-		`, wantID, blockchainID, usdtNile, coin.ID)
-	}
-	if rows() != 1 || shaped() != 1 {
-		t.Fatalf("expected exactly one legacy token row shaped like the seeder's, got %d rows, %d shaped",
-			rows(), shaped())
-	}
-
-	again, err := AdmitAsset(ctx, db, request)
-	if err != nil {
-		t.Fatalf("admit again: %v", err)
-	}
-	if !again.AlreadyAdmitted {
-		t.Fatal("the second admission should report already admitted")
-	}
-	if rows() != 1 {
-		t.Fatalf("a second admission must not add a second legacy row, got %d", rows())
-	}
-
-	testutil.MustExec(t, db, `DELETE FROM tokens WHERE id = ?`, wantID)
-	if _, err := AdmitAsset(ctx, db, request); err != nil {
-		t.Fatalf("admit after losing the row: %v", err)
-	}
-	if shaped() != 1 {
-		t.Fatal("a re-run did not restore the missing legacy token row")
-	}
-
-	listed, err := repositories.NewSQLTokenRepository(db).GetActiveTokens(ctx, &models.Token{CoinID: coin.ID})
-	if err != nil {
-		t.Fatalf("list the coin's tokens: %v", err)
-	}
-	if len(listed) != 1 || listed[0].ID != wantID {
-		t.Fatalf("the coin's token list should hold exactly the admitted token, got %+v", listed)
-	}
-}
-
-// Forced past the (blockchain, contract) guard by parking a row on the derived id under another contract.
-func TestAdmitSurvivesALegacyTokenRowFailure(t *testing.T) {
-	db := testutilDB(t)
-	blockchainID, _ := tronNetwork(t, db)
-	coin := listedCoin(t, db)
-	testutil.MustExec(t, db, `
-		INSERT INTO tokens (id, coin_id, contract_address, type, name, symbol, decimals, blockchain_id)
-		VALUES (?, ?, 'TSquatterOnTheDerivedId', 'TRC-20', 'squatter', 'SQT', 6, ?)`,
-		constants.DeriveTokenID(blockchainID, usdtNile), coin.ID, blockchainID)
-
-	result, err := AdmitAsset(context.Background(), db, AdmitAssetRequest{
+	before := tokens()
+	request := AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coin.Code,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
-	})
-	if err == nil || !strings.Contains(err.Error(), "asset admitted as revision 2 but the legacy token row failed") {
-		t.Fatalf("the failure must name the legacy row and the revision that stood, got %v", err)
 	}
-	// Which of two unique fences reports is declaration order (a pg_dump artefact); pin the class and table.
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.TableName != "tokens" {
-		t.Fatalf("expected a unique violation on tokens to be what refused the row, got %v", err)
+	if _, err := AdmitAsset(context.Background(), db, request); err != nil {
+		t.Fatalf("admit: %v", err)
 	}
-
-	var admitted, audited int64
-	if err := db.Raw(`
-		SELECT count(*) FROM chain_asset_states
-		 WHERE chain_asset_id = ? AND blockchain_id = ? AND state = 'pending_validation'
-	`, result.ChainAssetID, blockchainID).Scan(&admitted).Error; err != nil {
-		t.Fatal(err)
+	again, err := AdmitAsset(context.Background(), db, request)
+	if err != nil || !again.AlreadyAdmitted {
+		t.Fatalf("admit again = %+v, %v; want already admitted", again, err)
 	}
-	if err := db.Raw(`
-		SELECT count(*) FROM audit_events WHERE target_id = ? AND action = 'chain_asset.admit'
-	`, result.ChainAssetID.String()).Scan(&audited).Error; err != nil {
-		t.Fatal(err)
-	}
-	if admitted != 1 || audited != 1 {
-		t.Fatalf("a legacy token row failure must not undo the admission: %d state rows, %d audit rows",
-			admitted, audited)
+	if after := tokens(); after != before {
+		t.Fatalf("the network's tokens rows went from %d to %d: admission writes chain_assets alone", before, after)
 	}
 }

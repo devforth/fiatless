@@ -29,7 +29,7 @@ func readersOf(describer tokenmeta.Describer, err error) TokenReaders {
 	}
 }
 
-type listingState struct{ revisions, assets, tokens, audits int64 }
+type listingState struct{ revisions, assets, audits int64 }
 
 func listingStateOf(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) listingState {
 	t.Helper()
@@ -37,9 +37,8 @@ func listingStateOf(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) listingSt
 	if err := db.Raw(`
 		SELECT (SELECT count(*) FROM asset_allowlist_revisions WHERE blockchain_id = ?) AS revisions,
 		       (SELECT count(*) FROM chain_asset_states WHERE blockchain_id = ?) AS assets,
-		       (SELECT count(*) FROM tokens WHERE blockchain_id = ?) AS tokens,
 		       (SELECT count(*) FROM audit_events WHERE action = 'chain_asset.admit') AS audits
-	`, blockchainID, blockchainID, blockchainID).Scan(&state).Error; err != nil {
+	`, blockchainID, blockchainID).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
 	return state

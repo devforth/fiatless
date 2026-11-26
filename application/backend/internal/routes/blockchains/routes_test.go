@@ -214,6 +214,11 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
 		t.Fatalf("idempotent replay: %v", err)
 	}
+	// coins.is_active decides nothing: a replay over a native coin marked inactive is the same staging.
+	testutil.MustExec(t, db, `UPDATE coins SET is_active = false WHERE id = ?`, prepared.coin.ID)
+	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
+		t.Fatalf("replay over a native coin marked inactive: %v", err)
+	}
 
 	conflictingRequest := validDynamicEVMRequest(137)
 	conflictingRequest.NodeProfile = "polygon-node-b"
@@ -248,8 +253,7 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	}
 
 	for table, id := range map[string]uuid.UUID{
-		"coins": prepared.coin.ID, "chains": prepared.chain.ID,
-		"blockchains": prepared.blockchain.ID, "tokens": prepared.token.ID,
+		"coins": prepared.coin.ID, "chains": prepared.chain.ID, "blockchains": prepared.blockchain.ID,
 	} {
 		var count int64
 		if err := db.Table(table).Where("id = ?", id).Count(&count).Error; err != nil {
@@ -280,13 +284,11 @@ func TestProvisionDynamicEVMRollsBackAggregateOnLateFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared.token.CoinID = uuid.New()
-	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err == nil {
-		t.Fatal("provision with invalid token FK succeeded")
-	}
+	// The fee policy is written after the coin, chain and blockchain rows, and refuses a blank author.
+	err = provisionDynamicEVM(context.Background(), db, prepared, " ")
+	testutil.RequireRefusal(t, err, "23514", "ck_evm_fee_policies_created_by", "stage with a blank operator")
 	for table, id := range map[string]uuid.UUID{
-		"coins": prepared.coin.ID, "chains": prepared.chain.ID,
-		"blockchains": prepared.blockchain.ID, "tokens": prepared.token.ID,
+		"coins": prepared.coin.ID, "chains": prepared.chain.ID, "blockchains": prepared.blockchain.ID,
 	} {
 		var count int64
 		if err := db.Table(table).Where("id = ?", id).Count(&count).Error; err != nil {
