@@ -62,9 +62,8 @@ set are all acceptable; what must survive translation is the contract below.
    `${VAR:?message}` input; a service sets only `image`, `env_file`,
    `environment`, `ports`, `depends_on`, `restart`, `profiles`, `networks`,
    `secrets` and `stop_grace_period`, so none builds an image or sets an entrypoint, a health check
-   or a start or stop hook; only `migrate` also takes `volumes` and a
-   command, made of `-path=/migrations`, `-database=${VAR:?message}` and
-   `up`; no
+   or a start or stop hook; only `migrate` also takes a command, made of
+   `migrate`, `-database=${VAR:?message}` and `up`; no
    config or secret carries inline content; and no URL in it carries a
    password. `application/deploy/production` holds only `compose.yml`,
    `fixture.env` and `production.env.reference`, and the last two hold only
@@ -80,8 +79,10 @@ set are all acceptable; what must survive translation is the contract below.
 Read `production.env.reference` top to bottom; it is the authoritative list.
 In summary:
 
-- **Three image digests** — `registry/repo@sha256:...` for the `api-runtime`,
-  `admin-runtime` and migrate images you built and verified.
+- **Two image digests** — `registry/repo@sha256:...` for the `api-runtime`
+  and `admin-runtime` images you built and verified. The migration job runs
+  the `api-runtime` image: `fiatless migrate` applies the migrations its
+  binary was built with.
 - **Two rendered environment files** — sections B and C of the reference,
   written by your secret manager at deploy time, mode `0400`, owned by the
   deploy identity. Their contents never enter this repository.
@@ -163,7 +164,7 @@ In summary:
 cd application/deploy/production
 
 # Run every step from a clean shell: compose takes a variable your shell
-# exports before --env-file, so a leftover FIATLESS_MIGRATIONS_DIR or image
+# exports before --env-file, so a leftover image or secrets-directory
 # variable silently replaces the operator file's value. One way, which reads
 # no profile and no ~/.bashrc (an interactive bash reads it and brings back
 # what it exports):
@@ -178,18 +179,14 @@ cd application/deploy/production
 # 1. Check the render with the real inputs, never printing it whole: a full
 #    render inlines every env_file value, the seed phrases included. The first
 #    command fails loudly on any missing value and prints nothing else; the
-#    other two print only the images and the directory mounted at
-#    /migrations: check they are the ones you mean to deploy.
+#    other prints only the images: check they are the ones you mean to deploy.
 docker compose --env-file /path/to/operator.env -f compose.yml config --quiet
 docker compose --env-file /path/to/operator.env -f compose.yml config --images
-docker compose --env-file /path/to/operator.env -f compose.yml config --format json |
-  jq -r '.services.migrate.volumes[].source'
 
-# 2. Prove the migration set matches the images you are about to run, in the
-#    directory step 1 shows mounted at /migrations. The manifest is the same
-#    file CI freezes; a mismatch here means the migrations directory you
-#    mounted is not the one the images were built from.
-( cd /path/to/migrations && sha256sum -c CHECKSUMS.txt )
+# 2. Nothing to mount or match: the migration job runs the api image, and its
+#    binary holds the migrations it was built with, so the api digest pins
+#    them. A database already past them (an image rolled back to) is left as
+#    it is.
 
 # 3. Note the recovery point BEFORE the schema changes: the time now, inside
 #    your point-in-time recovery window, or an on-demand snapshot from your
@@ -745,7 +742,10 @@ it is repaired with a new migration, never reversed in production.
 ### Application rollback — always available
 
 Re-render with the previous image digests and restart. Nothing else changes.
-This is the rollback you want, and it is why digests are inputs.
+This is the rollback you want, and it is why digests are inputs. The
+migration job runs the previous image first, finds the schema newer than its
+migrations and applies nothing (`the schema is at version <N>, newer than this
+binary's <M>: nothing applied`).
 
 ```sh
 FIATLESS_API_IMAGE=<previous digest> FIATLESS_ADMIN_IMAGE=<previous digest> \
@@ -873,7 +873,7 @@ dirty, in the cases this runbook names, is set back with `force`, as
 ```sh
 DSN=$(sed -n 's/^FIATLESS_MIGRATION_DATABASE_URL=//p' /path/to/operator.env)
 docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate \
-  -path=/migrations "-database=$DSN" force <N>
+  migrate "-database=$DSN" force <N>
 ```
 
 `/readyz`'s `schema` check is ok again, and the next `migrate` job runs the
@@ -881,7 +881,8 @@ migration again.
 
 ### If a migration failed halfway
 
-`golang-migrate` marks the version dirty and refuses to continue. Do not clear
+The job marks the version dirty, as golang-migrate does, and every later
+job refuses to continue. Do not clear
 the dirty flag to "unblock" the deploy: it exists because the database is in a
 state no version describes. Read the job output, decide whether the partial
 change is safe, repair forward with a new migration, and keep the applications

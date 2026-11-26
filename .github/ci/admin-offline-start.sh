@@ -4,10 +4,11 @@
 # its database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on
 # testnet, on mainnet and with the assistant, each under the one admission rule, and must turn healthy. Its SPA ships
 # built, so a start that would run npm refuses instead. The options go to every console run, as for a checkout mounted
-# into the Node image.
+# into the Node image. API_IMAGE names the api-runtime image whose fiatless migrate builds the schema.
 set -euo pipefail
 
-image=${1:?usage: admin-offline-start.sh <admin-runtime image> [docker run options...]}
+image=${1:?usage: API_IMAGE=<api-runtime image> admin-offline-start.sh <admin-runtime image> [docker run options...]}
+api=${API_IMAGE:?set API_IMAGE to the api-runtime image built from this tree: its fiatless migrate builds the schema}
 shift
 options=("$@")
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -58,9 +59,8 @@ docker cp "$root/application/deploy/bootstrap-db-roles.sh" "$run-pg:/tmp/bootstr
 docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true -e FIATLESS_SCHEMA_OWNER_PASSWORD="$password" \
     -e FIATLESS_RUNTIME_PASSWORD="$password" -e FIATLESS_ADMIN_PASSWORD="$password" -e POSTGRES_DB=fiatless \
     -e PGHOST=127.0.0.1 -e PGUSER=bootstrap -e PGPASSWORD="$password" "$run-pg" sh /tmp/bootstrap.sh >/dev/null
-docker run --rm --network "container:$run-pg" -v "$root/application/backend/migrations:/migrations:ro" \
-    migrate/migrate:v4.19.1 -path=/migrations \
-    -database="postgres://fiatless_schema_owner:$password@127.0.0.1:5432/fiatless?sslmode=disable" up >/dev/null 2>&1
+docker run --rm --network "container:$run-pg" "$api" migrate \
+    -database="postgres://fiatless_schema_owner:$password@127.0.0.1:5432/fiatless?sslmode=disable" up >/dev/null
 
 start() {
     local name=$1 mode=$2 status logs

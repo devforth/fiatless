@@ -452,6 +452,22 @@ Holding payout sends for a planned backup or a drill.
                -operator <name>     who is accountable
                -reason <text>       why the hold ends
 
+The schema, as the schema owner: the deploy's migrate job runs this.
+
+  migrate      Apply each migration the database lacks, then each function,
+               view and trigger definition whose file changed or whose object
+               is gone, and drop a definition no longer shipped. One run at a
+               time: a second waits for the first. A migration that fails
+               stays dirty, and every later run refuses until force records
+               the version the database is at. A schema newer than this
+               binary is left as it is. After the flags: up (the default),
+               down <n> or down -all (proofs and development; production
+               moves forward), force <version>, or version.
+               -database <url>      the schema owner's PostgreSQL URL; keep
+                                    its password in a passfile
+               -path <dir>          a migrations directory to apply in place
+                                    of the one this binary was built with
+
 With no command, fiatless runs the server. fiatless version prints the release
 and the commit this binary was built from, as fiatless_build_info does.
 

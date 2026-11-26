@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,9 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
-	"io"
 	"math/big"
 	"net"
 	"net/url"
@@ -20,6 +19,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,13 +28,12 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"fiatless/internal/db"
+	"fiatless/internal/migrate"
 	"fiatless/internal/testutil"
 )
 
 type privateCAPostgres struct {
 	host, port, password string
-	// Where another container reaches it, on port 5432; its certificate names this address too.
-	bridgeIP string
 	// PEM files on the host: the CA that signed the server's certificate, and one that did not.
 	caFile, otherCAFile string
 }
@@ -63,16 +62,12 @@ func startPrivateCAPostgres(t *testing.T) privateCAPostgres {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bridgeIP, err := container.ContainerIP(ctx)
-	if err != nil || bridgeIP == "" {
-		t.Fatalf("the database's address on its network: %q, %v", bridgeIP, err)
-	}
 
 	dir := t.TempDir()
 	caKey, caCert := newTestCA(t, "Fiatless test private CA")
-	serverCert, serverKey := newServerCertificate(t, caKey, caCert, host, bridgeIP)
+	serverCert, serverKey := newServerCertificate(t, caKey, caCert, host)
 	_, otherCA := newTestCA(t, "Some other private CA")
-	pg := privateCAPostgres{host: host, port: port.Port(), password: password, bridgeIP: bridgeIP,
+	pg := privateCAPostgres{host: host, port: port.Port(), password: password,
 		caFile: filepath.Join(dir, "ca.pem"), otherCAFile: filepath.Join(dir, "other-ca.pem")}
 	writePEM(t, pg.caFile, "CERTIFICATE", caCert.Raw)
 	writePEM(t, pg.otherCAFile, "CERTIFICATE", otherCA.Raw)
@@ -330,9 +325,6 @@ func TestAnUnusableDatabaseCAIsNamedWithoutThePassword(t *testing.T) {
 	}
 }
 
-// The version scripts/migrations/prove-reversible.sh and the demo stack pin.
-const migrateImage = "migrate/migrate:v4.19.1"
-
 // The reference's migration DSN holds no password: the job reads it, and a private CA's bundle, from its secrets
 // directory, so docker inspect shows neither.
 func TestTheMigrateJobTakesItsPasswordAndDatabaseCAFromItsSecretsDirectory(t *testing.T) {
@@ -340,7 +332,7 @@ func TestTheMigrateJobTakesItsPasswordAndDatabaseCAFromItsSecretsDirectory(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	documented := regexp.MustCompile(`(?m)^#\s+(pgx5://fiatless_schema_owner@<host>:5432/\S+)$`).FindSubmatch(reference)
+	documented := regexp.MustCompile(`(?m)^#\s+(postgres://fiatless_schema_owner@<host>:5432/\S+)$`).FindSubmatch(reference)
 	passLine := regexp.MustCompile(`holding one line,\s+#\s+(\S+:<password>)`).FindSubmatch(reference)
 	caDir := regexp.MustCompile(`&sslrootcert=(/run/secrets/fiatless_migrate/)<file>`).FindSubmatch(reference)
 	if documented == nil || passLine == nil || caDir == nil {
@@ -351,63 +343,39 @@ func TestTheMigrateJobTakesItsPasswordAndDatabaseCAFromItsSecretsDirectory(t *te
 		t.Fatalf("the documented migration DSN %s names no passfile in the job's secrets directory", documented[1])
 	}
 	pg := startPrivateCAPostgres(t)
-	dsn := strings.Replace(string(documented[1]), "<host>", pg.bridgeIP, 1)
-	caFile := string(caDir[1]) + "database-ca.pem"
-
-	run := func(database string) (int, string, string) {
-		t.Helper()
-		ctx := context.Background()
-		job, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{Started: true,
-			ContainerRequest: testcontainers.ContainerRequest{
-				Image: migrateImage,
-				Cmd:   []string{"-path=/migrations", "-database=" + database, "up"},
-				Files: []testcontainers.ContainerFile{
-					{HostFilePath: pg.caFile, ContainerFilePath: caFile, FileMode: 0o444},
-					{Reader: strings.NewReader(strings.Replace(string(passLine[1]), "<password>", pg.password, 1) + "\n"),
-						ContainerFilePath: string(passfile[1]), FileMode: 0o400},
-					{Reader: strings.NewReader("CREATE TABLE probe (id int);\n"),
-						ContainerFilePath: "/migrations/1_probe.up.sql", FileMode: 0o444},
-					{Reader: strings.NewReader("DROP TABLE probe;\n"),
-						ContainerFilePath: "/migrations/1_probe.down.sql", FileMode: 0o444},
-				},
-				WaitingFor: wait.ForExit().WithExitTimeout(60 * time.Second),
-			}})
-		if err != nil {
-			t.Fatalf("run %s: %v", migrateImage, err)
-		}
-		defer func() { _ = job.Terminate(context.Background()) }()
-		state, err := job.State(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		inspected, err := job.Inspect(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		shown, err := json.Marshal(inspected)
-		if err != nil {
-			t.Fatal(err)
-		}
-		logs, err := job.Logs(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer logs.Close()
-		out, err := io.ReadAll(logs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return state.ExitCode, string(out), string(shown)
+	// The job's secrets directory, here rather than at /run/secrets/fiatless_migrate/.
+	secrets := t.TempDir()
+	pass := strings.Replace(string(passLine[1]), "<password>", pg.password, 1) + "\n"
+	if err := os.WriteFile(filepath.Join(secrets, "pgpass"), []byte(pass), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	ca, err := os.ReadFile(pg.caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secrets, "database-ca.pem"), ca, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	dsn := strings.NewReplacer("<host>:5432", pg.host+":"+pg.port, string(caDir[1]), secrets+"/").
+		Replace(string(documented[1]))
+	probe := fstest.MapFS{
+		"1_probe.up.sql":   {Data: []byte("CREATE TABLE probe (id int);\n")},
+		"1_probe.down.sql": {Data: []byte("DROP TABLE probe;\n")},
+	}
+	run := func(database string) (string, error) {
+		var out bytes.Buffer
+		err := migrate.Main(context.Background(), probe, &out, []string{"-database", database})
+		return out.String(), err
 	}
 
-	if code, out, _ := run(dsn); code == 0 || !strings.Contains(out, "certificate signed by unknown authority") {
-		t.Fatalf("the documented DSN without the CA: exit %d, %s; want verify-full to refuse the database", code, out)
+	if out, err := run(dsn); err == nil || !strings.Contains(err.Error(), "certificate signed by unknown authority") {
+		t.Fatalf("the documented DSN without the CA: %v, %s; want verify-full to refuse the database", err, out)
 	}
-	code, out, shown := run(dsn + "&sslrootcert=" + caFile)
-	if code != 0 || !strings.Contains(out, "1/u probe") {
-		t.Fatalf("the documented DSN with the CA: exit %d, %s; want the migration applied", code, out)
+	out, err := run(dsn + "&sslrootcert=" + filepath.Join(secrets, "database-ca.pem"))
+	if err != nil || !strings.Contains(out, "applied 1_probe") {
+		t.Fatalf("the documented DSN with the CA: %v, %s; want the migration applied", err, out)
 	}
-	if strings.Contains(shown, pg.password) || strings.Contains(out, pg.password) {
-		t.Fatal("docker inspect or the job's output shows the schema owner's password")
+	if strings.Contains(out, pg.password) {
+		t.Fatal("the job's output shows the schema owner's password")
 	}
 }

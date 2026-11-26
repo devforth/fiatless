@@ -63,14 +63,19 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # The api's image, which the fiatless service builds: its binary applies the migrations it was built with. Never
+  # pulled, so no registry's image of that name runs with the schema owner's password.
   migrate:
-    image: migrate/migrate:v4.19.1
+    image: ${COMPOSE_PROJECT_NAME}-fiatless
+    pull_policy: never
     command:
-      - -path=/migrations
+      - migrate
       - -database=postgres://fiatless_schema_owner:${FIATLESS_SCHEMA_OWNER_PASSWORD:-fiatless-schema-owner-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=verify-full&sslrootcert=/run/secrets/fiatless-local/ca.pem
       - up
+    # A job: the image's /readyz probe has no server to ask.
+    healthcheck:
+      disable: true
     volumes:
-      - ../../backend/migrations:/migrations:ro
       - fiatless_local_secrets:/run/secrets/fiatless-local:ro
     depends_on:
       db-role-bootstrap:
@@ -78,6 +83,7 @@ services:
     restart: "no"
 
   fiatless:
+    image: ${COMPOSE_PROJECT_NAME}-fiatless
     build:
       context: ../../..
       dockerfile: application/deploy/Dockerfile

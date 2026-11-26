@@ -191,8 +191,8 @@ require_file() {
     return 0
 }
 
-# The first docker compose that renders compose.yml with --no-interpolate: up to 2.40.2 it refuses the migrate jobs'
-# ${FIATLESS_MIGRATIONS_DIR:?...}:/migrations:ro volume as "too many colons".
+# The docker compose this check is proven with: up to 2.40.2 it refused, with --no-interpolate, a short syntax that
+# holds ${VAR:?message} (the migrate job's former migrations volume) as "too many colons"; the ports hold one too.
 MINIMUM_COMPOSE=2.40.3
 
 # compose_version V prints V's major.minor.patch as one comparable number; it fails when V does not start with one.
@@ -211,9 +211,9 @@ require_tools() {
     fi
     version=$(docker compose version --short 2>/dev/null | head -n 1)
     if ! found=$(compose_version "$version") || ((found < $(compose_version "$MINIMUM_COMPOSE"))); then
-        fail "$1" "docker compose reports version ${version:-none}, and this check needs $MINIMUM_COMPOSE or later: older
-     releases cannot render the composition with --no-interpolate (they refuse the migrate jobs' volume as \"too
-     many colons\"). Upgrade the Docker Compose plugin and run this again"
+        fail "$1" "docker compose reports version ${version:-none}, and this check needs $MINIMUM_COMPOSE or later: up to
+     2.40.2 it refused, with --no-interpolate, a value that holds \${VAR:?message} beside a colon as \"too many
+     colons\". Upgrade the Docker Compose plugin and run this again"
         return 1
     fi
     if ! command -v jq >/dev/null 2>&1; then
@@ -356,7 +356,7 @@ check_image_hardening() {
         if ! rendered=$(docker compose -f "$PROD_COMPOSE" --profile '*' config --no-interpolate \
             --no-path-resolution --format json 2>/dev/null); then
             fail PC2 "docker compose cannot render ${PROD_COMPOSE#"$ROOT"/}, so how its services run cannot be checked"
-        elif ! loose=$(printf '%s' "$rendered" | jq -r '.services as $all | ("api", "admin") |
+        elif ! loose=$(printf '%s' "$rendered" | jq -r '.services as $all | ("api", "admin", "migrate") |
             select(($all[.] // {}) | .read_only == true and ((.cap_drop // []) | index("ALL")) != null and
                 ((.security_opt // []) | index("no-new-privileges:true")) != null | not)'); then
             fail PC2 "the rendered composition is not the JSON this check reads"
@@ -857,7 +857,7 @@ check_rendered_secrets() {
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
                     "profiles", "restart", "secrets", "stop_grace_period", "read_only", "tmpfs", "cap_drop",
                     "security_opt") or
-                ($service == "migrate" and IN("command", "volumes")) | not) |
+                ($service == "migrate" and . == "command") | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
             # The isolation fields only tighten: a read-only root, tmpfs paths, and no new privileges.
             (select($spec | has("read_only") and .read_only != true) | "services.\($service).read_only"),
@@ -871,7 +871,7 @@ check_rendered_secrets() {
                 "services.\($service).secrets"),
             (select($service == "migrate") | ($spec.command // []) |
                 if type == "array" then .[] else . end |
-                select(. == "-path=/migrations" or . == "up" or
+                select(. == "migrate" or . == "up" or
                     (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
                 "services.\($service).command")),
         ((.configs // {}) | to_entries[] | select(.value.content != null) | "configs.\(.key)"),
@@ -893,7 +893,7 @@ check_rendered_secrets() {
      profiles, networks, secrets, stop_grace_period, read_only: true, tmpfs, cap_drop and no-new-privileges:true,
      so none builds an image, sets an entrypoint, a user, a health check or a
      hook, shares the host's network, process or IPC namespace, or gains a privilege or capability; only
-     migrate also takes volumes and a command, of -path=/migrations, -database=\${VAR:?message} and up; a
+     migrate also takes a command, of migrate, -database=\${VAR:?message} and up; a
      service's secret mounts at /run/secrets/<name>, and each secret is a
      file: \${VAR:?message} with no content, environment or external source; no config carries inline content;
      and nothing holds a URL with a password. Remove the field, or supply the value through the
@@ -1212,9 +1212,10 @@ self_test() {
         "PC2|the api image goes back to running as root|sed -i 's/^USER fiatless$/USER root/' application/deploy/Dockerfile"
         "PC2|the admin image loses its health check|sed -i '/^HEALTHCHECK.*$/,+1d' application/deploy/Dockerfile"
         "PC2|the api image runs as uid 0 in another group|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/USER 0:hunter2/' application/deploy/Dockerfile"
-        "PC2|the api can write its image|grep -q '^    read_only: true\$' application/deploy/production/compose.yml && sed -i '0,/^    read_only: true\$/{//d}' application/deploy/production/compose.yml"
+        "PC2|the api can write its image|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^    read_only: true\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^    read_only: true\$/d}' application/deploy/production/compose.yml"
+        "PC2|the migration job can write its image|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^    read_only: true\$' && sed -i '/^  migrate:\$/,/^  api:\$/{/^    read_only: true\$/d}' application/deploy/production/compose.yml"
         "PC2|the console keeps its capabilities|grep -q '/code/.adminforth:' application/deploy/production/compose.yml && sed -i '/\/code\/\.adminforth:/,/- ALL\$/s/- ALL\$/- NET_RAW/' application/deploy/production/compose.yml"
-        "PC2|the api can gain privileges|grep -q '^      - no-new-privileges:true\$' application/deploy/production/compose.yml && sed -i '0,/^      - no-new-privileges:true\$/{//d}' application/deploy/production/compose.yml"
+        "PC2|the api can gain privileges|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      - no-new-privileges:true\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^      - no-new-privileges:true\$/d}' application/deploy/production/compose.yml"
         "PC3|a demo secret is pasted into the production composition|sed -i 's|name: fiatless|name: local-development-secret-change-me-hunter2|' application/deploy/production/compose.yml"
         "PC3|the demo stack is switched to mainnet|sed -i 's/MODE: testnet/MODE: mainnet/' application/deploy/local/compose.yml"
         "PC3|the demo stack ships a first-boot admin password again|sed -i 's|ADMINFORTH_BOOTSTRAP_PASSWORD: \${ADMINFORTH_BOOTSTRAP_PASSWORD:-}|ADMINFORTH_BOOTSTRAP_PASSWORD: hunter2|' application/deploy/local/compose.yml"
@@ -1346,17 +1347,17 @@ self_test() {
         "PC9|the api runs as root|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    user: root\n&|' application/deploy/production/compose.yml"
         "PC9|the admin runs privileged|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    privileged: true|' application/deploy/production/compose.yml"
         "PC9|the admin gains a capability|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    cap_add: [SYS_ADMIN]|' application/deploy/production/compose.yml"
-        "PC9|the api drops its seccomp profile|grep -q '^      - no-new-privileges:true\$' application/deploy/production/compose.yml && sed -i '0,/^      - no-new-privileges:true\$/s//      - no-new-privileges:true\n      - seccomp:unconfined/' application/deploy/production/compose.yml"
+        "PC9|the api drops its seccomp profile|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      - no-new-privileges:true\$' && sed -i '/^  api:\$/,/^  admin:\$/s/^      - no-new-privileges:true\$/&\n      - seccomp:unconfined/' application/deploy/production/compose.yml"
         "PC9|the services' roots go writable|grep -q '^    read_only: true\$' application/deploy/production/compose.yml && sed -i 's/^    read_only: true\$/    read_only: false/' application/deploy/production/compose.yml"
         "PC9|the api mounts the Docker socket|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]\n&|' application/deploy/production/compose.yml"
         "PASS|compose warns on stderr while the composition renders|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && sed -i 's|^name: fiatless\$|version: \"3.9\"\n&|' application/deploy/production/compose.yml"
         "PC10|the deploy runbook prints the whole render again|grep -q 'compose.yml config --quiet\$' docs/runbooks/production-deploy-and-rollback.md && sed -i 's|compose.yml config --quiet\$|compose.yml config|' docs/runbooks/production-deploy-and-rollback.md"
-        "PC10|a runbook pipes the whole render to jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq .|\" docs/runbooks/production-deploy-and-rollback.md"
-        "PC10|a runbook pipes every service to jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services'|\" docs/runbooks/production-deploy-and-rollback.md"
-        "PC10|a runbook reads a service's environment through jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.api.environment'|\" docs/runbooks/production-deploy-and-rollback.md"
-        "PC10|a runbook reads the migrate job's command, its DSN with it, through jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.migrate.command'|\" docs/runbooks/production-deploy-and-rollback.md"
-        "PC10|a runbook adds a second path to its jq read|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.migrate.volumes[].source, .services.api.environment'|\" docs/runbooks/production-deploy-and-rollback.md"
-        "PASS|a runbook reads another service's image through jq|grep -q \"^  jq -r '.services.migrate.volumes\" docs/runbooks/production-deploy-and-rollback.md && sed -i \"s|^  jq -r '.services.migrate.volumes.*|  jq -r '.services.api.image'|\" docs/runbooks/production-deploy-and-rollback.md"
+        "PC10|a runbook pipes the whole render to jq|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq .\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook pipes every service to jq|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq -r \047.services\047\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook reads a service's environment through jq|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq -r \047.services.api.environment\047\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook reads the migrate job's command, its DSN with it, through jq|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq -r \047.services.migrate.command\047\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PC10|a runbook adds a second path to its jq read|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq -r \047.services.migrate.image, .services.api.environment\047\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
+        "PASS|a runbook reads another service's image through jq|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq -r \047.services.api.image\047\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
         "PC10|a runbook writes the whole render to a file|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose --env-file operator.env -f compose.yml config -o render.yml\n\x60\x60\x60\n' >> docs/runbooks/production-deploy-and-rollback.md"
         "PC10|the definition of done prints the local render whole again|grep -q '^docker compose -f application/deploy/local/compose.yml config --quiet\$' docs/V1-DEFINITION-OF-DONE.md && sed -i 's|^\(docker compose -f application/deploy/local/compose.yml config\) --quiet\$|\1|' docs/V1-DEFINITION-OF-DONE.md"
         "PC10|the clean shell reads ~/.bashrc again|grep -q 'bash --noprofile --norc' docs/runbooks/production-deploy-and-rollback.md && sed -i 's|bash --noprofile --norc|bash|' docs/runbooks/production-deploy-and-rollback.md"

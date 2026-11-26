@@ -24,6 +24,10 @@ func usageCommands(t *testing.T) []string {
 // F22: flag parsing stops at a stray word, so an unquoted -reason kept its first word and a flag after it was dropped.
 func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 	for _, command := range usageCommands(t) {
+		// main answers migrate before the configuration; its words after the flags are golang-migrate's.
+		if command == "migrate" {
+			continue
+		}
 		var out strings.Builder
 		err := Run(context.Background(), nil, Dependencies{}, &out, []string{command, "twice"})
 		if err == nil || !strings.Contains(err.Error(), command+` takes flags only, and "twice" follows them`) {

@@ -1,0 +1,576 @@
+// Package migrate applies the schema in two layers. The versioned migrations go as golang-migrate applies them: one
+// row in schema_migrations, its dirty flag set while a migration runs, its advisory lock. Then the repeatable
+// definitions: definitions/functions/<name>.sql holds every function of that name, views/<name>.sql the view and
+// triggers/<name>.sql the trigger, whatever table it is on. A definition is applied when its text changed or its
+// object is gone, functions first, each in its own transaction recorded in schema_definitions; a trigger is dropped
+// before its file creates it, and one no longer shipped is dropped. A changed definition must still serve the previous
+// release's binary, which runs beside it until the deploy ends.
+package migrate
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"io/fs"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// The versioned migrations of a directory, oldest first, and its definitions in the order they are applied.
+type Set struct {
+	Steps       []Step
+	Definitions []Definition
+}
+
+type Step struct {
+	Version  int64
+	Name     string // the file name before .up.sql
+	Up, Down string
+	HasDown  bool
+}
+
+type Definition struct {
+	Path     string // under definitions/, as schema_definitions records it
+	Kind     string
+	Object   string
+	Body     string
+	Checksum string
+}
+
+// golang-migrate's value for no version.
+const nilVersion int64 = -1
+
+// The order definitions are applied in, and dropped in the reverse of: views and triggers call functions.
+var kinds = []string{"functions", "views", "triggers"}
+
+var (
+	stepFile   = regexp.MustCompile(`^([0-9]+)_(.+)\.(up|down)\.sql$`)
+	objectName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+)
+
+// Load reads a migrations directory: <version>_<name>.up.sql and .down.sql, and definitions/.
+func Load(fsys fs.FS) (Set, error) {
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return Set{}, fmt.Errorf("read the migrations: %w", err)
+	}
+	var set Set
+	byVersion := map[int64]*Step{}
+	ups := map[int64]bool{}
+	for _, entry := range entries {
+		match := stepFile.FindStringSubmatch(entry.Name())
+		if entry.IsDir() || match == nil {
+			continue
+		}
+		version, err := strconv.ParseInt(match[1], 10, 64)
+		if err != nil {
+			return Set{}, fmt.Errorf("migration %s: %w", entry.Name(), err)
+		}
+		body, err := fs.ReadFile(fsys, entry.Name())
+		if err != nil {
+			return Set{}, err
+		}
+		name := match[1] + "_" + match[2]
+		step := byVersion[version]
+		if step == nil {
+			step = &Step{Version: version, Name: name}
+			byVersion[version] = step
+		} else if step.Name != name {
+			return Set{}, fmt.Errorf("migrations %s and %s share version %d", step.Name, name, version)
+		}
+		if match[3] == "up" {
+			step.Up, ups[version] = string(body), true
+		} else {
+			step.Down, step.HasDown = string(body), true
+		}
+	}
+	for version, step := range byVersion {
+		if !ups[version] {
+			return Set{}, fmt.Errorf("migration %s has a down file and no up file", step.Name)
+		}
+		set.Steps = append(set.Steps, *step)
+	}
+	slices.SortFunc(set.Steps, func(a, b Step) int { return cmp.Compare(a.Version, b.Version) })
+
+	err = fs.WalkDir(fsys, "definitions", func(name string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && name == "definitions" {
+			return fs.SkipAll
+		}
+		if err != nil || entry.IsDir() || path.Ext(name) != ".sql" {
+			return err
+		}
+		relative := strings.TrimPrefix(name, "definitions/")
+		kind, file, _ := strings.Cut(relative, "/")
+		object := strings.TrimSuffix(file, ".sql")
+		if !slices.Contains(kinds, kind) || !objectName.MatchString(object) {
+			return fmt.Errorf("definition %s: want functions/, views/ or triggers/<name>.sql, the name in lower case", name)
+		}
+		body, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(body)
+		set.Definitions = append(set.Definitions, Definition{Path: relative, Kind: kind, Object: object,
+			Body: string(body), Checksum: hex.EncodeToString(sum[:])})
+		return nil
+	})
+	if err != nil {
+		return Set{}, err
+	}
+	slices.SortFunc(set.Definitions, applyOrder)
+	return set, nil
+}
+
+func applyOrder(a, b Definition) int {
+	if order := slices.Index(kinds, a.Kind) - slices.Index(kinds, b.Kind); order != 0 {
+		return order
+	}
+	return strings.Compare(a.Path, b.Path)
+}
+
+func (s Set) head() int64 {
+	if len(s.Steps) == 0 {
+		return nilVersion
+	}
+	return s.Steps[len(s.Steps)-1].Version
+}
+
+func (s Set) index(version int64) int {
+	return slices.IndexFunc(s.Steps, func(step Step) bool { return step.Version == version })
+}
+
+// golang-migrate's key: its URL path, slash included, so the two exclude each other on a DSN spelled /<database>.
+func lockKey(database string) int64 {
+	sum := crc32.ChecksumIEEE([]byte("public\x00schema_migrations\x00/" + database))
+	return int64(sum * 1486364155)
+}
+
+type runner struct {
+	conn *pgx.Conn
+	out  io.Writer
+}
+
+func (r *runner) lock(ctx context.Context) (func(), error) {
+	var database string
+	if err := r.conn.QueryRow(ctx, `SELECT current_database()`).Scan(&database); err != nil {
+		return nil, fmt.Errorf("read the database name: %w", err)
+	}
+	key := lockKey(database)
+	var locked bool
+	if err := r.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&locked); err != nil {
+		return nil, fmt.Errorf("take the migration lock: %w", err)
+	}
+	if !locked {
+		fmt.Fprintln(r.out, "waiting for another migration of this database to finish")
+		if _, err := r.conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+			return nil, fmt.Errorf("wait for the migration lock: %w", err)
+		}
+	}
+	return func() { _, _ = r.conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key) }, nil
+}
+
+// golang-migrate's table, created as it creates it.
+func (r *runner) ensureVersionTable(ctx context.Context) error {
+	_, err := r.conn.Exec(ctx,
+		`CREATE TABLE IF NOT EXISTS public.schema_migrations (version bigint not null primary key, dirty boolean not null)`)
+	return err
+}
+
+func (r *runner) version(ctx context.Context) (int64, bool, error) {
+	var version int64
+	var dirty bool
+	err := r.conn.QueryRow(ctx, `SELECT version, dirty FROM public.schema_migrations LIMIT 1`).Scan(&version, &dirty)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nilVersion, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("read the schema version: %w", err)
+	}
+	return version, dirty, nil
+}
+
+// As golang-migrate records it: the version a migration moves to, dirty while it runs.
+func (r *runner) setVersion(ctx context.Context, version int64, dirty bool) error {
+	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `TRUNCATE public.schema_migrations`); err != nil {
+			return err
+		}
+		if version == nilVersion && !dirty {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO public.schema_migrations (version, dirty) VALUES ($1, $2)`, version, dirty)
+		return err
+	})
+}
+
+func dirtyError(version int64) error {
+	return fmt.Errorf("the schema is at version %d and dirty: a migration stopped part way and may have applied some of "+
+		"itself. Repair the database, then record the version it is at with force <version>", version)
+}
+
+// A migration file holds several statements, run as golang-migrate runs them: one simple query.
+func (r *runner) run(ctx context.Context, file, body string) error {
+	if strings.TrimSpace(body) == "" {
+		return nil
+	}
+	if _, err := r.conn.Exec(ctx, body); err != nil {
+		return sqlError(file, body, err)
+	}
+	return nil
+}
+
+func sqlError(file, body string, err error) error {
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	where := file
+	// PostgreSQL counts the position in characters, from 1.
+	if runes := []rune(body); refused.Position > 0 && int(refused.Position) <= len(runes) {
+		where += fmt.Sprintf(", line %d", strings.Count(string(runes[:refused.Position-1]), "\n")+1)
+	}
+	if refused.Detail != "" {
+		return fmt.Errorf("%s: %w: %s", where, err, refused.Detail)
+	}
+	return fmt.Errorf("%s: %w", where, err)
+}
+
+// Up applies the migrations the database lacks, then the definitions. A newer schema is left as it is: the previous
+// release's image runs this job too when it is rolled back to.
+func (r *runner) up(ctx context.Context, set Set) error {
+	unlock, err := r.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := r.ensureVersionTable(ctx); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+	current, dirty, err := r.version(ctx)
+	if err != nil {
+		return err
+	}
+	if dirty {
+		return dirtyError(current)
+	}
+	if current > set.head() {
+		fmt.Fprintf(r.out, "the schema is at version %d, newer than this binary's %d: nothing applied\n", current, set.head())
+		return nil
+	}
+	if current != nilVersion && set.index(current) < 0 {
+		return fmt.Errorf("the schema is at version %d, which this binary does not ship", current)
+	}
+	changed := false
+	for _, step := range set.Steps {
+		if step.Version <= current {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("stopped before %s: %w", step.Name, context.Cause(ctx))
+		}
+		// A migration that started finishes: a stop between its statements would leave it dirty.
+		started, whole := time.Now(), context.WithoutCancel(ctx)
+		if err := r.setVersion(whole, step.Version, true); err != nil {
+			return fmt.Errorf("record version %d as dirty: %w", step.Version, err)
+		}
+		if err := r.run(whole, step.Name+".up.sql", step.Up); err != nil {
+			return fmt.Errorf("%w; version %d stays dirty", err, step.Version)
+		}
+		if err := r.setVersion(whole, step.Version, false); err != nil {
+			return fmt.Errorf("record version %d as clean: %w", step.Version, err)
+		}
+		fmt.Fprintf(r.out, "applied %s (%s)\n", step.Name, time.Since(started).Round(time.Millisecond))
+		changed = true
+	}
+	applied, err := r.applyDefinitions(ctx, set.Definitions)
+	if err != nil {
+		return err
+	}
+	if !changed && !applied {
+		fmt.Fprintf(r.out, "no change: the schema is at version %d\n", set.head())
+	}
+	return nil
+}
+
+const definitionsTable = `CREATE TABLE IF NOT EXISTS public.schema_definitions (
+	name text PRIMARY KEY,
+	checksum text NOT NULL,
+	applied_at timestamptz NOT NULL DEFAULT now()
+)`
+
+// The statements that drop each object of a kind named $1 in public; none when there is none.
+var dropStatements = map[string]string{
+	"functions": `SELECT format('DROP FUNCTION public.%I(%s)', p.proname, pg_get_function_identity_arguments(p.oid))
+	                FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1`,
+	"views": `SELECT format('DROP VIEW public.%I', c.relname)
+	            FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v' AND c.relname = $1`,
+	"triggers": `SELECT format('DROP TRIGGER %I ON public.%I', t.tgname, c.relname)
+	               FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+	              WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgname = $1`,
+}
+
+const presentObjects = `
+SELECT 'functions', proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+UNION ALL
+SELECT 'views', relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'v'
+UNION ALL
+SELECT 'triggers', t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+ WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal`
+
+// Reports whether it applied or dropped any definition. With none shipped and none recorded it creates nothing.
+func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition) (bool, error) {
+	recorded, err := r.recordedDefinitions(ctx)
+	if err != nil {
+		return false, err
+	}
+	if recorded == nil {
+		if len(definitions) == 0 {
+			return false, nil
+		}
+		if _, err := r.conn.Exec(ctx, definitionsTable); err != nil {
+			return false, fmt.Errorf("create schema_definitions: %w", err)
+		}
+	}
+	present := map[string]bool{}
+	rows, _ := r.conn.Query(ctx, presentObjects)
+	var kind, name string
+	if _, err := pgx.ForEachRow(rows, []any{&kind, &name}, func() error {
+		present[kind+"/"+name+".sql"] = true
+		return nil
+	}); err != nil {
+		return false, fmt.Errorf("read the functions, views and triggers: %w", err)
+	}
+	changed := false
+	for _, definition := range definitions {
+		// A migration may drop what a definition made: a view it rebuilds, a trigger on a table it recreates.
+		if recorded[definition.Path] == definition.Checksum && present[definition.Path] {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return changed, fmt.Errorf("stopped before definition %s: %w", definition.Path, context.Cause(ctx))
+		}
+		if err := r.applyDefinition(context.WithoutCancel(ctx), definition); err != nil {
+			return changed, err
+		}
+		fmt.Fprintf(r.out, "applied definition %s\n", definition.Path)
+		changed = true
+	}
+	shipped := map[string]bool{}
+	for _, definition := range definitions {
+		shipped[definition.Path] = true
+	}
+	var gone []Definition
+	for name := range recorded {
+		if !shipped[name] {
+			kind, file, _ := strings.Cut(name, "/")
+			gone = append(gone, Definition{Path: name, Kind: kind, Object: strings.TrimSuffix(file, ".sql")})
+		}
+	}
+	slices.SortFunc(gone, func(a, b Definition) int { return applyOrder(b, a) })
+	for _, definition := range gone {
+		if err := r.dropDefinition(context.WithoutCancel(ctx), definition); err != nil {
+			return changed, err
+		}
+		fmt.Fprintf(r.out, "dropped definition %s\n", definition.Path)
+		changed = true
+	}
+	return changed, nil
+}
+
+// nil when schema_definitions does not exist.
+func (r *runner) recordedDefinitions(ctx context.Context) (map[string]string, error) {
+	var exists bool
+	if err := r.conn.QueryRow(ctx, `SELECT to_regclass('public.schema_definitions') IS NOT NULL`).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("look for schema_definitions: %w", err)
+	}
+	if !exists {
+		return nil, nil
+	}
+	recorded := map[string]string{}
+	rows, _ := r.conn.Query(ctx, `SELECT name, checksum FROM public.schema_definitions`)
+	var name, checksum string
+	if _, err := pgx.ForEachRow(rows, []any{&name, &checksum}, func() error {
+		recorded[name] = checksum
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read schema_definitions: %w", err)
+	}
+	return recorded, nil
+}
+
+func (r *runner) applyDefinition(ctx context.Context, definition Definition) error {
+	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
+		// As pg_restore does: a SQL function may name a view that is applied after it.
+		if _, err := tx.Exec(ctx, `SET LOCAL check_function_bodies = off`); err != nil {
+			return err
+		}
+		if definition.Kind == "triggers" {
+			if err := drop(ctx, tx, definition); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, definition.Body); err != nil {
+			return sqlError("definitions/"+definition.Path, definition.Body, err)
+		}
+		// The path names the object, or a later release could not drop it.
+		var made int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM (`+dropStatements[definition.Kind]+`) objects`,
+			definition.Object).Scan(&made); err != nil {
+			return err
+		}
+		if made == 0 || (made > 1 && definition.Kind != "functions") {
+			return fmt.Errorf("definitions/%s left %d %s named %s in public, want one", definition.Path, made,
+				definition.Kind, definition.Object)
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO public.schema_definitions (name, checksum) VALUES ($1, $2)
+			ON CONFLICT (name) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = now()`,
+			definition.Path, definition.Checksum)
+		return err
+	})
+}
+
+func (r *runner) dropDefinition(ctx context.Context, definition Definition) error {
+	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
+		if err := drop(ctx, tx, definition); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM public.schema_definitions WHERE name = $1`, definition.Path)
+		return err
+	})
+}
+
+func drop(ctx context.Context, tx pgx.Tx, definition Definition) error {
+	query, known := dropStatements[definition.Kind]
+	if !known {
+		return fmt.Errorf("schema_definitions records %s, which is no function, view or trigger", definition.Path)
+	}
+	rows, _ := tx.Query(ctx, query, definition.Object)
+	statements, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("drop definition %s: %w", definition.Path, err)
+		}
+	}
+	return nil
+}
+
+// Down rolls back count migrations, every one when count is 0, for proofs and development: production moves forward.
+func (r *runner) down(ctx context.Context, set Set, count int) error {
+	unlock, err := r.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := r.ensureVersionTable(ctx); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+	current, dirty, err := r.version(ctx)
+	if err != nil {
+		return err
+	}
+	if dirty {
+		return dirtyError(current)
+	}
+	if current == nilVersion {
+		fmt.Fprintln(r.out, "no migration is applied: nothing to roll back")
+		return nil
+	}
+	at := set.index(current)
+	if at < 0 {
+		return fmt.Errorf("the schema is at version %d, which this binary does not ship: roll it back with the "+
+			"binary that applied it", current)
+	}
+	if count == 0 {
+		count = at + 1
+	}
+	if count > at+1 {
+		return fmt.Errorf("down %d asks for more than the %d migrations applied", count, at+1)
+	}
+	for _, step := range set.Steps[at+1-count : at+1] {
+		if !step.HasDown {
+			return fmt.Errorf("migration %s has no down file", step.Name)
+		}
+	}
+	// Back to nothing: the definitions go first, as a view would keep the table it reads.
+	if count == at+1 {
+		if _, err := r.applyDefinitions(context.WithoutCancel(ctx), nil); err != nil {
+			return err
+		}
+	}
+	for i := at; i > at-count; i-- {
+		step, target := set.Steps[i], nilVersion
+		if i > 0 {
+			target = set.Steps[i-1].Version
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("stopped before rolling back %s: %w", step.Name, context.Cause(ctx))
+		}
+		started, whole := time.Now(), context.WithoutCancel(ctx)
+		if err := r.setVersion(whole, target, true); err != nil {
+			return fmt.Errorf("record version %d as dirty: %w", target, err)
+		}
+		if err := r.run(whole, step.Name+".down.sql", step.Down); err != nil {
+			return fmt.Errorf("%w; version %d stays dirty", err, target)
+		}
+		if err := r.setVersion(whole, target, false); err != nil {
+			return fmt.Errorf("record version %d as clean: %w", target, err)
+		}
+		fmt.Fprintf(r.out, "rolled back %s (%s)\n", step.Name, time.Since(started).Round(time.Millisecond))
+	}
+	return nil
+}
+
+// Force records a version as clean and runs nothing, as golang-migrate's force does.
+func (r *runner) force(ctx context.Context, version int64) error {
+	unlock, err := r.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := r.ensureVersionTable(ctx); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+	if err := r.setVersion(ctx, version, false); err != nil {
+		return fmt.Errorf("record version %d: %w", version, err)
+	}
+	fmt.Fprintf(r.out, "recorded version %d as clean; nothing was run\n", version)
+	return nil
+}
+
+func (r *runner) printVersion(ctx context.Context) error {
+	var exists bool
+	if err := r.conn.QueryRow(ctx, `SELECT to_regclass('public.schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+		return fmt.Errorf("look for schema_migrations: %w", err)
+	}
+	current, dirty := nilVersion, false
+	if exists {
+		var err error
+		if current, dirty, err = r.version(ctx); err != nil {
+			return err
+		}
+	}
+	switch {
+	case current == nilVersion:
+		fmt.Fprintln(r.out, "no migration is applied")
+	case dirty:
+		fmt.Fprintf(r.out, "%d (dirty)\n", current)
+	default:
+		fmt.Fprintln(r.out, current)
+	}
+	return nil
+}

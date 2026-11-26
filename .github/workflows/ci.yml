@@ -294,6 +294,7 @@ jobs:
           ./internal/historybackfill
           ./internal/historybackfill/tron
           ./internal/historybackfill/xrpl
+          ./internal/migrate
           ./internal/ops
           ./internal/rates
           ./internal/routes/assets
@@ -431,8 +432,9 @@ jobs:
         run: docker build --progress=plain --target admin-runtime --tag fiatless-admin:ci --file application/deploy/Dockerfile .
 
       # The console fetches nothing at start: its SPA ships built, and a start that would run npm refuses instead.
+      # The api image built above builds the schema: a local tag, not an _IMAGE input PC11 pins by digest.
       - name: Start the admin image offline under the production composition's isolation
-        run: .github/ci/admin-offline-start.sh fiatless-admin:ci
+        run: API_IMAGE=fiatless-api:ci .github/ci/admin-offline-start.sh fiatless-admin:ci
 
       # What each shipped SPA was built from. Build tools (dev and optional: vite, sass, rolldown) never reach the
       # browser, so they are left out; a high or critical advisory in the rest fails the job.
@@ -594,10 +596,11 @@ jobs:
         working-directory: application/deploy/production
         run: docker compose --env-file fixture.env -f compose.yml config >/dev/null
 
-      # Fresh-schema versus upgraded-schema equivalence, on testcontainers, and the repository guards (checksums too).
-      - name: Migration upgrade suite and repository guards
+      # Fresh-schema versus upgraded-schema equivalence, on testcontainers, the migrate job's runner, and the repository
+      # guards (checksums too).
+      - name: Migration upgrade suite, the migrate runner and repository guards
         working-directory: application/backend
-        run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/guards
+        run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/migrate ./internal/guards
 
   provenance:
     name: Artifact provenance and signing (operator hook)

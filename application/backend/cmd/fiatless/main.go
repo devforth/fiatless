@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	schemahead "fiatless"
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
 	"fiatless/internal/applog"
@@ -18,6 +19,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/db"
 	"fiatless/internal/evmsweep"
+	"fiatless/internal/migrate"
 	"fiatless/internal/ops"
 	"fiatless/internal/server"
 
@@ -40,6 +42,15 @@ func main() {
 		case "version":
 			release, revision := buildinfo.Get()
 			fmt.Printf("fiatless %s %s\n", release, revision)
+			return
+		case "migrate":
+			// Before the configuration: the job connects as the schema owner, a role the api's settings refuse.
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			err := migrate.Main(ctx, schemahead.Migrations, os.Stdout, os.Args[2:])
+			stop()
+			if err != nil && !errors.Is(err, flag.ErrHelp) {
+				log.Fatalf("fiatless migrate: %v", err)
+			}
 			return
 		}
 	}

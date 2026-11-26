@@ -28,20 +28,25 @@ services:
   # Schema migration is a job, not a step inside application start. The app
   # images never migrate: two replicas starting at once would otherwise race
   # `migrate up`, and a failed migration would be discovered as a crash-looping
-  # API rather than as a failed job with output.
+  # API rather than as a failed job with output. The job runs the api image,
+  # whose binary holds the migrations it was built with: an image rolled back
+  # to runs it too, and leaves a newer schema as it is.
   migrate:
-    image: ${FIATLESS_MIGRATE_IMAGE:?supply the pinned migrate image digest}
+    image: ${FIATLESS_API_IMAGE:?supply the pinned api-runtime image digest}
     command:
-      - -path=/migrations
+      - migrate
       # docker inspect shows this DSN: keep its password in a passfile (production.env.reference).
       - -database=${FIATLESS_MIGRATION_DATABASE_URL:?supply the schema-owner DSN with sslmode=verify-full}
       - up
-    volumes:
-      - ${FIATLESS_MIGRATIONS_DIR:?supply the migrations directory shipped with the pinned images}:/migrations:ro
     # The DSN's passfile and a private-CA database's CA bundle, at /run/secrets/fiatless_migrate/<file>.
     secrets:
       - fiatless_migrate
     restart: "no"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   api:
     image: ${FIATLESS_API_IMAGE:?supply the pinned api-runtime image digest}

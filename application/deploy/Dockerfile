@@ -46,7 +46,8 @@ RUN --mount=type=cache,target=/root/.npm npm run build \
 # The standalone API image is the production-oriented backend target.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS api-runtime
 
-# No home: /app and everything in it is root's, so the service cannot replace its own binary or migrations.
+# No home: /app and everything in it is root's, so the service cannot replace its own binary, which holds the
+# migrations fiatless migrate applies.
 RUN apk add --no-cache ca-certificates libgcc libstdc++ tzdata \
     && addgroup -S fiatless \
     && adduser -S -D -H -G fiatless -h /app fiatless
@@ -54,7 +55,6 @@ RUN apk add --no-cache ca-certificates libgcc libstdc++ tzdata \
 WORKDIR /app
 COPY --from=backend-builder --chmod=0555 /out/fiatless ./fiatless
 COPY --from=backend-builder --chmod=0555 /src/static ./static
-COPY --from=backend-builder --chmod=0555 /src/migrations ./migrations
 
 USER fiatless
 EXPOSE 8080
