@@ -76,7 +76,7 @@ jobs:
   # old 150-minute timeout. Four shards balanced by .github/ci/test-weights.txt held about 29 minutes of package time
   # each on that host, the longest package 21, without the budget tests the budget job runs.
   backend:
-    name: Backend tests on PostgreSQL 18 (shard ${{ matrix.shard }} of 4)
+    name: Backend tests on PostgreSQL 19 (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:

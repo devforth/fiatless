@@ -38,6 +38,35 @@ func advisoryLocks(t *testing.T, tx *gorm.DB) int64 {
 	return held
 }
 
+// More customers than PostgreSQL's lock table holds for one transaction at its defaults: 14,912 on 18 at
+// max_locks_per_transaction 64, 17,408 on 19 at 128, both at max_connections 100.
+const moreThanTheLockTable = 20000
+
+// Fails unless n exceeds the locks one transaction takes on db's server before its table is full (SQLSTATE 53200).
+func requireMoreThanTheLockTable(t *testing.T, db *gorm.DB, n int) {
+	t.Helper()
+	var holds int
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`CREATE OR REPLACE FUNCTION pg_temp.lock_table_holds() RETURNS integer LANGUAGE plpgsql AS $$
+			DECLARE taken integer := 0;
+			BEGIN
+			    LOOP
+			        PERFORM pg_advisory_xact_lock(hashtextextended('lock-table-holds:' || taken, 0));
+			        taken := taken + 1;
+			    END LOOP;
+			EXCEPTION WHEN out_of_memory THEN RETURN taken;
+			END $$`).Error; err != nil {
+			return err
+		}
+		return tx.Raw(`SELECT pg_temp.lock_table_holds()`).Row().Scan(&holds)
+	}); err != nil {
+		t.Fatalf("fill the lock table: %v", err)
+	}
+	if n <= holds {
+		t.Fatalf("premise: one transaction holds %d locks on this server, want fewer than the %d customers", holds, n)
+	}
+}
+
 // As a rewind holds them after following other payments: 1000 locks taken before the follow.
 func holdChunkOfLocks(tx *gorm.DB) error {
 	return tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('lock-table-test:' || n, 0))
@@ -226,15 +255,18 @@ func (f tronUnrequested) multiSendConfirmedIn(
 	return node, run, hashes
 }
 
-// A TRC-20 multi-send to 16,000 customers: more naming keys and wallet keys than PostgreSQL's lock table holds for one
-// transaction at its defaults (about 14,900 at max_locks_per_transaction 64 and max_connections 100). It is written
-// inside a Tron run, its confirmation raises each customer an incident, and a reorg resolves them all, never a halt.
+// A TRC-20 multi-send to more customers than PostgreSQL's lock table holds for one transaction at its defaults, so more
+// naming keys and wallet keys. It is written inside a Tron run, its confirmation raises each customer an incident, and
+// a reorg resolves them all, never a halt.
 func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReorged(t *testing.T) {
 	testutil.Budget(t)
 	// The default lock table, which a server shared by several suites does not have.
 	testutil.StartOwnPostgres(t)
 	f := seedTronUnrequested(t)
-	n := dustCount(16000)
+	n := dustCount(moreThanTheLockTable)
+	if !raceDetector {
+		requireMoreThanTheLockTable(t, f.db, n)
+	}
 	node, run, _ := f.multiSendConfirmed(t, n, 1)
 	node.move("b", 16)
 	runPast(t, f.db, f.blockchainID, chaintron.Stream, 15, 2, run, 0)
@@ -262,17 +294,21 @@ func runbookQuery(t *testing.T, marker string) string {
 	return query
 }
 
-// The payment door deciding one payment to 16,000 customers, or one of two payments to 10,000, on statistics older than
-// the payments: it reads each address and the payments that paid it by index whatever they say, and past 1,000 wallet
-// keys it locks the incidents table as a follow does, so it fits PostgreSQL's default lock table (53200). The runbook's
-// queries that find the payment and list the oldest incidents fit the door's budgets on the same statistics.
+// The payment door deciding one payment to more customers than PostgreSQL's default lock table holds, or one of two
+// payments to 10,000, on statistics older than the payments: it reads each address and the payments that paid it by
+// index whatever they say, and past 1,000 wallet keys it locks the incidents table as a follow does, so it fits that
+// table (53200). The runbook's queries that find the payment and list the oldest incidents fit the door's budgets on
+// the same statistics.
 func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *testing.T) {
 	testutil.Budget(t)
 	testutil.StartOwnPostgres(t)
 	for _, c := range []struct {
 		outcome             string
 		payments, addresses int
-	}{{ops.ArrivalDismiss, 1, 16000}, {ops.ArrivalAccept, 1, 16000}, {ops.ArrivalAccept, 2, 10000}} {
+	}{
+		{ops.ArrivalDismiss, 1, moreThanTheLockTable}, {ops.ArrivalAccept, 1, moreThanTheLockTable},
+		{ops.ArrivalAccept, 2, 10000},
+	} {
 		t.Run(fmt.Sprintf("%s of %d payments to %d addresses", c.outcome, c.payments, c.addresses), func(t *testing.T) {
 			f := seedTronUnrequested(t)
 			// Analyzed with the customers (seedTronCustomers), never after the payment.
@@ -282,6 +318,9 @@ func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *test
 				mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 			}
 			n := dustCount(c.addresses)
+			if c.addresses == moreThanTheLockTable && !raceDetector {
+				requireMoreThanTheLockTable(t, f.db, n)
+			}
 			_, _, hashes := f.multiSendConfirmed(t, n, c.payments)
 			var payment uuid.UUID
 			if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,

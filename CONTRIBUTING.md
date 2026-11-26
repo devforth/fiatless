@@ -31,9 +31,10 @@ before `go test`. Several worktrees may use it at once;
 that need a server to themselves call `testutil.StartOwnPostgres`. CI sets
 nothing and keeps a container per package. Each of these servers runs
 `testutil.PostgresImage`, a PostgreSQL release pinned by digest, and so does
-every script, CI job and demo stack that starts one
-(`TestEveryPostgresPinIsTheTestServers`); a running shared server keeps the
-release it started with until `stop` and `start`.
+every script and CI job that starts one; the demo stack is pinned by digest
+too (`TestEveryPostgresPinIsTheTestServers`). A running shared server keeps the
+release it started with, so once the pin moves, `start` and every suite refuse
+it until it is stopped and started again with no suite using it.
 
 A test whose verdict is a wall-clock budget (a lease, a run, a scrape), or that
 seeds attacker-scale data, calls `testutil.Budget(t)` as its first statement:

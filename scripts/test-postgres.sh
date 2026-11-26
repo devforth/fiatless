@@ -14,6 +14,7 @@ set -euo pipefail
 
 NAME=fiatless-test-postgres
 PORT=55432
+IMAGE=postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
 failed=
 
 running() { [[ $(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null) == true ]]; }
@@ -42,12 +43,17 @@ start)
         failed=$(docker run -d --rm --name "$NAME" -p "127.0.0.1:$PORT:5432" --shm-size=1g \
             --tmpfs /var/lib/postgresql:rw \
             -e POSTGRES_USER=fiatless -e POSTGRES_PASSWORD=fiatless -e POSTGRES_DB=fiatless \
-            postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 \
-            -c full_page_writes=off -c max_wal_size=64MB -c max_connections=1000 2>&1 >/dev/null) || true
+            "$IMAGE" -c full_page_writes=off -c max_wal_size=64MB -c max_connections=1000 2>&1 >/dev/null) || true
     fi
     for _ in $(seq 120); do
         # Over TCP: the image's init server listens on the socket alone.
         if docker exec "$NAME" pg_isready -q -h 127.0.0.1 -U fiatless -d fiatless 2>/dev/null; then
+            # A running server keeps the release it started with, so once the pin moves it is refused, not used.
+            image=$(docker inspect -f '{{.Config.Image}}' "$NAME")
+            if [[ $image != "$IMAGE" ]]; then
+                echo "$NAME runs $image, not $IMAGE: once no suite uses it, run $0 stop, then start" >&2
+                exit 1
+            fi
             prune || true
             exit 0
         fi

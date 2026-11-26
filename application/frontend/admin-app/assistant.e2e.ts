@@ -134,7 +134,7 @@ before(async () => {
   docker(
     "run", "-d", "--name", `${RUN}-pg`, "--network", `${RUN}-net`,
     "-e", "POSTGRES_USER=bootstrap", "-e", `POSTGRES_PASSWORD=${BOOTSTRAP_PASSWORD}`, "-e", "POSTGRES_DB=postgres",
-    "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+    "postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
   );
   for (let tries = 0; ; tries += 1) {
     // Over TCP: the image's init server listens on the socket only, then restarts.
@@ -348,7 +348,7 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
   assert.ok(calls[1].tools?.some((tool) => tool.name === "get_resource_data"));
 
   const results = toolResults(calls[2]);
-  assert.ok(results.find((result) => result.name === "fetch_skill")?.output.includes("Ready to pay out"), "the fiatless_console skill did not load");
+  assert.ok(results.find((result) => result.name === "fetch_skill")?.output.includes("These are the only data tools"), "the fiatless_console skill did not load");
   const wallets = results.find((result) => result.input.resourceId === "wallets")!.output;
   const customers = results.find((result) => result.input.resourceId === "deposit_wallets")!.output;
   assert.ok(wallets.includes("m/44h/0h/0h/0/0"), "the wallet rows did not come back");

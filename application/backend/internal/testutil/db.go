@@ -57,8 +57,8 @@ const (
 	templateDBName      = "fiatless_template"
 	// A running server's superuser DSN (scripts/test-postgres.sh env): StartSharedPostgres then starts no container.
 	postgresDSNEnv = "FIATLESS_TEST_POSTGRES_DSN"
-	// Every test server, the scripts' and the demo stack's too (TestEveryPostgresPinIsTheTestServers).
-	PostgresImage = "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+	// What every test server, script and CI job starts (TestEveryPostgresPinIsTheTestServers).
+	PostgresImage = "postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
 )
 
 type sharedState struct {
@@ -234,6 +234,13 @@ func (s *sharedState) prepare(adminDB string) error {
 		return fmt.Errorf("connect admin db: %w", err)
 	}
 	s.admin = admin
+	var version int
+	if err := admin.Raw("SELECT current_setting('server_version_num')::integer").Scan(&version).Error; err != nil {
+		return fmt.Errorf("read the server's version: %w", err)
+	}
+	if err := sameRelease(version); err != nil {
+		return err
+	}
 	for _, role := range []string{PostgresSchemaOwner, PostgresRuntimeRole, PostgresAdminRole} {
 		// Roles are cluster-wide: a suite sharing the server may have made them already, or be making them now.
 		if err := admin.Exec("DO $$ BEGIN CREATE ROLE " + role + " LOGIN PASSWORD '" + testRolePassword +
@@ -260,6 +267,25 @@ func (s *sharedState) prepare(adminDB string) error {
 	}
 	if err := applyMigrations(templateDB); err != nil {
 		return fmt.Errorf("migrate template db: %w", err)
+	}
+	return nil
+}
+
+// The release PostgresImage's tag names: 19.0-alpine3.24 is 19 and 0.
+func postgresImageRelease() (major, minor int, err error) {
+	_, err = fmt.Sscanf(strings.TrimPrefix(PostgresImage, "postgres:"), "%d.%d-", &major, &minor)
+	return major, minor, err
+}
+
+// A server's server_version_num must be PostgresImage's release: a shared server keeps the one it started with.
+func sameRelease(version int) error {
+	major, minor, err := postgresImageRelease()
+	if err != nil {
+		return fmt.Errorf("read the release of %s: %w", PostgresImage, err)
+	}
+	if version != major*10000+minor {
+		return fmt.Errorf("the test server runs PostgreSQL %d.%d, not %s: once no suite uses it, run "+
+			"scripts/test-postgres.sh stop, then start", version/10000, version%10000, PostgresImage)
 	}
 	return nil
 }

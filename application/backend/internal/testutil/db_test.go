@@ -1,12 +1,17 @@
 package testutil
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/testcontainers/testcontainers-go"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+	"github.com/testcontainers/testcontainers-go/wait"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -20,6 +25,58 @@ func TestADSNValueReachesTheParserAsWritten(t *testing.T) {
 		} else if config.Password != value || config.Database != value {
 			t.Errorf("%q parsed as password %q, database %q", value, config.Password, config.Database)
 		}
+	}
+}
+
+// A suite on a server of another release, such as the shared one before its restart, would report that release's
+// verdicts as PostgresImage's: only PostgresImage's own release is served.
+func TestATestServerOfAnotherReleaseIsRefused(t *testing.T) {
+	major, minor, err := postgresImageRelease()
+	if err != nil || major < oldestAdmittedPostgresMajor {
+		t.Fatalf("%s reads as release %d.%d (%v)", PostgresImage, major, minor, err)
+	}
+	if err := sameRelease(major*10000 + minor); err != nil {
+		t.Fatalf("PostgresImage's own release: %v", err)
+	}
+	for _, version := range []int{(major-1)*10000 + minor, major*10000 + minor + 1, (major+1)*10000 + minor} {
+		if err := sameRelease(version); err == nil || !strings.Contains(err.Error(), "scripts/test-postgres.sh stop") {
+			t.Errorf("server_version_num %d: %v, want a refusal naming the restart", version, err)
+		}
+	}
+}
+
+// A release the suite does not run on: one older than migration 149 admits, which the pin rules allow a test.
+const otherReleaseImage = "postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+
+// Pointed at a server of another release, a suite stops at its start and makes nothing there.
+func TestASuiteStopsAtItsStartOnAServerOfAnotherRelease(t *testing.T) {
+	NeedsPostgres(t)
+	ctx := context.Background()
+	container, err := tcpostgres.Run(ctx, otherReleaseImage, tcpostgres.WithDatabase(adminDBName),
+		tcpostgres.WithUsername(testDBUser), tcpostgres.WithPassword(testDBPassword),
+		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw"}),
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+	if err != nil {
+		t.Fatalf("start %s: %v", otherReleaseImage, err)
+	}
+	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
+	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := useRunningPostgres(dsn); err == nil || !strings.Contains(err.Error(), "scripts/test-postgres.sh stop") {
+		t.Fatalf("a suite on %s: %v, want it refused naming the restart", otherReleaseImage, err)
+	}
+	server, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeGorm(server)
+	var made int
+	if err := server.Raw(`SELECT (SELECT count(*) FROM pg_roles WHERE rolname = ?) +
+		(SELECT count(*) FROM pg_database WHERE datname LIKE 't\_%')`, PostgresSchemaOwner).Scan(&made).Error; err != nil || made != 0 {
+		t.Fatalf("the refused suite left %d roles and databases (%v), want none", made, err)
 	}
 }
 

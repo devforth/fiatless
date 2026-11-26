@@ -137,23 +137,10 @@ func TestTheTestServerStartDropsTheDatabasesOfGoneTestBinariesAlone(t *testing.T
 		fmt.Sprintf("t_app_%d_1_4", live),
 		fmt.Sprintf("t_x_%d_1_4_extra", gone),
 	}
-	writeFiles(t, dir, map[string]string{
-		"databases.txt": strings.Join(databases, "\n") + "\n",
-		// Answers as a running, ready server does; records every call.
-		"bin/docker": "#!/bin/sh\necho \"$*\" >> \"$FAKE_DOCKER_CALLS\"\ncase \"$*\" in\n" +
-			"*inspect*) echo true ;;\n*'SELECT datname FROM pg_database'*) cat \"$FAKE_DATABASES\" ;;\nesac\nexit 0\n",
-	})
-	calls := filepath.Join(dir, "calls.txt")
-	cmd := exec.Command("bash", repositoryFile(t, "scripts", "test-postgres.sh"), "start")
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"FAKE_DOCKER_CALLS="+calls, "FAKE_DATABASES="+filepath.Join(dir, "databases.txt"))
-	out, err := cmd.CombinedOutput()
+	writeFiles(t, dir, map[string]string{"databases.txt": strings.Join(databases, "\n") + "\n"})
+	out, recorded, err := startFakeTestServer(t, dir, PostgresImage)
 	if err != nil {
 		t.Fatalf("start: %v\n%s", err, out)
-	}
-	recorded, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
 	}
 	var dropped []string
 	for _, m := range regexp.MustCompile(`DROP DATABASE IF EXISTS (\S+)`).FindAllStringSubmatch(string(recorded), -1) {
@@ -173,4 +160,41 @@ func TestTheTestServerStartDropsTheDatabasesOfGoneTestBinariesAlone(t *testing.T
 	if strings.Index(string(recorded), "pg_isready") > strings.Index(string(recorded), "SELECT datname") {
 		t.Errorf("start listed the databases before the server was ready:\n%s", recorded)
 	}
+}
+
+// A running server keeps the release it started with, so after the pin moves, start refuses it and touches nothing.
+func TestTheTestServerStartRefusesAServerOfAnotherRelease(t *testing.T) {
+	lookPaths(t, "bash", "ps")
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"databases.txt": "fiatless\n"})
+	const other = "the-previous-release"
+	out, recorded, err := startFakeTestServer(t, dir, other)
+	if err == nil || !strings.Contains(string(out), other) || !strings.Contains(string(out), PostgresImage) {
+		t.Fatalf("start on a server of %s: %v, want a refusal naming both releases:\n%s", other, err, out)
+	}
+	for _, call := range []string{"rm ", "run ", "pg_database", "DROP"} {
+		if strings.Contains(string(recorded), call) {
+			t.Errorf("start refused the server and still ran %q:\n%s", call, recorded)
+		}
+	}
+}
+
+// Runs start against a fake docker that answers as a running, ready server of image does, and records every call.
+func startFakeTestServer(t *testing.T, dir, image string) (out, calls []byte, err error) {
+	t.Helper()
+	writeFiles(t, dir, map[string]string{
+		"bin/docker": "#!/bin/sh\necho \"$*\" >> \"$FAKE_DOCKER_CALLS\"\ncase \"$*\" in\n" +
+			"*Config.Image*) echo \"$FAKE_IMAGE\" ;;\n*inspect*) echo true ;;\n" +
+			"*'SELECT datname FROM pg_database'*) cat \"$FAKE_DATABASES\" ;;\nesac\nexit 0\n",
+	})
+	record := filepath.Join(dir, "calls.txt")
+	cmd := exec.Command("bash", repositoryFile(t, "scripts", "test-postgres.sh"), "start")
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"FAKE_DOCKER_CALLS="+record, "FAKE_DATABASES="+filepath.Join(dir, "databases.txt"), "FAKE_IMAGE="+image)
+	out, err = cmd.CombinedOutput()
+	calls, readErr := os.ReadFile(record)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return out, calls, err
 }
