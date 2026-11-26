@@ -125,8 +125,8 @@ and how to check it.
 - **TLS,** as for BSC: `ETHEREUM_NODE_URL` is `https://`.
 - **State at the confirmed block.** Sweeps read balances at the block the
   confirmation policy calls confirmed, and so does a payout proving a treasury
-  nonce; `EVM_CANONICAL_TERMINAL_VERIFIER=node_state` reads at the scanner's
-  newest block. A full node keeps about 128 blocks, 25 minutes, of state. At the
+  nonce; the node-state history proof reads at the scanner's newest block. A
+  full node keeps about 128 blocks, 25 minutes, of state. At the
   64-block depth of section 3 the confirmed block is already 13 minutes old, so
   a full node survives a scanner outage of about 12 minutes; an archive node
   has no such bound.
@@ -315,14 +315,13 @@ No process starts, on any network, while any setting still holds
 names each one. Replace every placeholder the pilot uses (`DATABASE_HOST`,
 `ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`)
 and empty the rest: `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`,
-`SOLANA_NODE_URL` and `XRPL_NODE_URL`, whose networks the pilot leaves unset,
-and `ETHERSCAN_BASE_URL`, which `node_state` never reads. Node, index and
-explorer URLs are `https://`: mainnet leaves out a network whose node, index or
+`SOLANA_NODE_URL` and `XRPL_NODE_URL`, whose networks the pilot leaves unset.
+Node, index and explorer URLs are `https://`: mainnet leaves out a network whose
+node, index or
 explorer URL is plain `http://` to anything but a literal loopback or private
 address (a host name, a compose service name included, is not one), or plain
-`http://` with a query, naming the setting; and
-`ETHERSCAN_BASE_URL`, whose key rides in every request's query, is `https://`
-alone. No client follows a redirect, so set the URL the server answers at
+`http://` with a query, naming the setting. No client follows a redirect, so
+set the URL the server answers at
 itself: one that redirects fails each call with `refused redirect`.
 
 ## 4. Deploy and check each treasury

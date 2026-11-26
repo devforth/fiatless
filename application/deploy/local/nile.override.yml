@@ -14,11 +14,9 @@ services:
       # payouts:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
       API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","payouts:write"]}]'
-      # Ethereum Sepolia: the same mnemonic as Tron, a public RPC and Etherscan V2.
+      # Ethereum Sepolia: the same mnemonic as Tron and a public RPC.
       ETHEREUM_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
       ETHEREUM_NODE_URL: "https://rpc.sepolia.ethpandaops.io"
-      ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY}
-      EVM_CANONICAL_TERMINAL_VERIFIER: node_state
       EVM_OUTBOUND_ENABLED: "true"
       EVM_SWEEP_ENABLED: "true"
       # BSC testnet and two dynamic networks on the Ethereum mnemonic, so index 0
@@ -34,7 +32,6 @@ services:
       BSC_RPS: "25"
       EVM_DYNAMIC_SIGNER_PROFILES_JSON: '[{"id":"testnet-evm-signer","environment":"testnet","mnemonic_env":"ETHEREUM_WALLET_MNEMONIC"}]'
       EVM_DYNAMIC_NODE_PROFILES_JSON: '[{"id":"base-sepolia-node","environment":"testnet","chain_id":84532,"provider":"approved-rpc","rpc_url_env":"BASE_SEPOLIA_RPC_URL","rps":10},{"id":"op-sepolia-node","environment":"testnet","chain_id":11155420,"provider":"approved-rpc","rpc_url_env":"OP_SEPOLIA_RPC_URL","rps":10}]'
-      EVM_DYNAMIC_INDEXER_PROFILES_JSON: '[{"id":"etherscan-v2-testnet","environment":"testnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"ETHERSCAN_API_KEY","rps":2}]'
       BASE_SEPOLIA_RPC_URL: "https://base-sepolia-rpc.publicnode.com"
       OP_SEPOLIA_RPC_URL: "https://optimism-sepolia-rpc.publicnode.com"
       # XRPL testnet: the same mnemonic as Tron unless .env sets XRPL_WALLET_MNEMONIC,

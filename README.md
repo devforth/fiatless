@@ -168,7 +168,7 @@ An active dynamic EVM network stores only this strict, secret-free record in
 `blockchains.meta`:
 
 ```json
-{"schema_version":1,"environment":"mainnet","chain_id":8453,"signer_profile":"base-treasury","node_profile":"base-node","indexer_profile":"base-indexer","slip44":60,"native_decimals":18}
+{"schema_version":1,"environment":"mainnet","chain_id":8453,"signer_profile":"base-treasury","node_profile":"base-node","slip44":60,"native_decimals":18}
 ```
 
 Schema v1 supports exactly 18 native decimals. Chain IDs `1`, `56`, `97`, and
@@ -178,12 +178,11 @@ profiles is never published: that network alone is left out, `/readyz` names
 it, and every other network starts.
 
 Deployment-owned catalogs—not database metadata—own providers, endpoints,
-environment-variable names, API-key references, and rates:
+environment-variable names, and rates:
 
 ```sh
 EVM_DYNAMIC_SIGNER_PROFILES_JSON='[{"id":"base-treasury","environment":"mainnet","mnemonic_env":"BASE_EVM_WALLET_MNEMONIC","passphrase_env":"BASE_EVM_WALLET_PASSPHRASE"}]'
 EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"base-node","environment":"mainnet","chain_id":8453,"provider":"approved-rpc-provider","rpc_url_env":"BASE_EVM_RPC_URL","rps":45,"scanner_prefetch_depth":8}]'
-EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"base-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"BASE_EVM_INDEXER_API_KEY","rps":2}]'
 ```
 
 A node profile may also set `scanner_prefetch_depth` (0..64, unset keeps 8),
@@ -199,9 +198,9 @@ network out (a signer binding its seed does not derive halts it instead), and
 none is admitted, because which to keep would be arbitrary: each is named, and
 the built-in networks still start.
 `EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS` defaults to `false`; the exception
-applies to both dynamic node and indexer transports.
+applies to dynamic node transports.
 
-Mainnet node and indexer URLs must use HTTPS. Dynamic HTTP clients resolve and
+Mainnet node URLs must use HTTPS. Dynamic HTTP clients resolve and
 validate every DNS answer at connection time, reject mixed public/private or
 special-use answers, dial a validated IP, ignore environment proxies, refuse
 redirects, and redact endpoint details from exposed errors. Setting the
@@ -240,42 +239,20 @@ appears in, and the node then supplies every value that reaches the ledger. A
 chain whose history lane is unconfigured leaves its wallets at
 `deposit_wallets.history_sync_status = 'pending'` forever and therefore sweeps
 nothing. API keys are read from the environment only — never the database,
-logs, or AdminForth — and there is no Back Office screen for progress: the
-`wallet_sync_cursors` resource was removed because nothing writes that table.
+logs, or AdminForth — and there is no Back Office screen for progress.
 `.env.example` is the authoritative list of these settings (gated by
 `TestEveryEnvironmentVariableIsDocumented`), including the per-chain
-`*_HISTORY_*` and shared `HISTORY_BACKFILL_*` worker bounds. The two tables
-below cover only the indexer credentials of the two families that can use one.
+`*_HISTORY_*` and shared `HISTORY_BACKFILL_*` worker bounds. The table below
+covers the indexer credentials of Tron, the one family that uses one.
 
-### EVM (Ethereum, BSC, dynamic chains) — Etherscan V2
+### EVM (Ethereum, BSC, dynamic chains)
 
-An EVM wallet's history completes only through the terminal verifier
-`EVM_CANONICAL_TERMINAL_VERIFIER`, which has no code default: unset or unknown,
-every EVM network is left out and `/readyz` names each. `node_state` is the one
-the production reference sets and the one accepted on mainnet. It asks no
-indexer: it proves a wallet this deployment allocated from the network's own
-node. The block the wallet's history was frozen at must still be the node's,
-and at the live scanner's latest block the address must have nonce 0 and no
-code, and each requested asset's balance must equal what the ledger credits the
-wallet. A wallet that fails is not certified and is never swept, and
-`fiatless history-resume` refuses one whose nonce or code shows earlier use.
-Only the other verifier, `provider_boundary_block`, reads the settings below;
-it proves just that the provider serves the boundary block, so on mainnet it
-never completes a wallet's history.
-
-| Environment Variable | Acceptable Values | Default |
-|---|---|---|
-| `ETHERSCAN_API_KEY` | (Etherscan V2 multichain key) | _(none — read only when the verifier is not `node_state`; a built-in EVM network without it is then left out and named in `/readyz`)_ |
-| `ETHERSCAN_BASE_URL` | (V2 API base URL) | `https://api.etherscan.io/v2/api` |
-| `ETHERSCAN_RPS` | requests/sec | `2` |
-
-Built-in Ethereum/BSC use these directly. A schema-v1 dynamic EVM network
-selects an `indexer_profile`; the deployment catalog owns its `etherscan_v2`
-provider, base URL, API-key environment reference, and RPS. No nested metadata
-indexer block or per-row endpoint override is accepted. If the provider cannot
-serve a chain, that chain's history jobs exhaust their attempts and become
-`dead`; nothing retries them and their wallets never consolidate — see
-[`docs/runbooks/lane-backlog-alerts.md`](docs/runbooks/lane-backlog-alerts.md).
+EVM history asks no indexer: each wallet this deployment allocated is proved
+from its network's own node at the live scanner's latest block, where the
+address must have nonce 0 and no code, and each requested asset's balance must
+equal what the ledger credits it. A wallet that fails is not certified and is
+never swept, and `fiatless history-resume` refuses one whose nonce or code
+shows earlier use.
 
 ### Tron — Tronscan
 
