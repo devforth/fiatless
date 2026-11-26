@@ -107,7 +107,6 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		).Register(router)
 		coin_routes.NewHandler(a.Repositories).Register(router)
 		assetHandler := asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains))
-		assetHandler.SetLiveRevisions(chains.CollectLiveRevisions(a.Chains))
 		assetHandler.Register(router)
 	}
 
