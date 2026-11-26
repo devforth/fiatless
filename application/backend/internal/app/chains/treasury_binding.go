@@ -196,3 +196,14 @@ func (s seedSetting) settings() string {
 	}
 	return s.setting + " and " + s.passphraseSetting
 }
+
+// Every halt the composed networks hold, read on each call: the banner, the re-bind door and the alert follow it.
+func CollectTreasuryHalts(enabled []Chain) []provisioning.TreasuryHalt {
+	var halts []provisioning.TreasuryHalt
+	for _, chain := range enabled {
+		if reporter, ok := chain.(TreasuryHaltReporter); ok {
+			halts = append(halts, reporter.TreasuryHalts()...)
+		}
+	}
+	return halts
+}

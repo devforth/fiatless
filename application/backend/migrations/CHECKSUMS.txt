@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 170 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 171 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 171.
+# NEXT repair starts at version 172.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -237,6 +237,8 @@ b78f9387c5757e0cae6416a91bc197ad073dc9456c10f3ed73e952d3c4b45efd  16_assets_drop
 45da36496d76004fe61a7ad9838b92c05367d7fd12aad1964cd740813b0f3932  16_assets_drop_the_unread_yahoo_ticker.up.sql
 0e580e79b99115a754a04b6b6164054fbb7d10a85862fc4c0b868611f975d574  170_five_keyless_price_venues_and_outliers_that_return.down.sql
 7b541ea87080454929a34a219f8c7d930ef97cd98a74bb334b7465d4da0b26ad  170_five_keyless_price_venues_and_outliers_that_return.up.sql
+3072590b4ef16348dc53a3c834c702ce56d9a532568ea06184a94bd82b55e851  171_a_treasury_rebinds_only_through_its_door.down.sql
+b248126f87052fd24808c4c3035ac9f1c2c3da3bfa198b8f0261d1142c60919d  171_a_treasury_rebinds_only_through_its_door.up.sql
 a4fe9bb9e9ad0e6d7b22db042ded1d4004c93c5c14b9b5ad8f1bb45d5c34b1ba  17_main_wallets_record_their_history_sync.down.sql
 1e8de19a191fa7923260b61baccaa53adb6f87b59839cc2b4d6df2ac5acb8d23  17_main_wallets_record_their_history_sync.up.sql
 d9504cfa6ccd992dbfa21643f9db88a5ba30f7d1b8e2c2232f674e6e3adfade8  18_tron_hashes_take_their_native_spelling.down.sql

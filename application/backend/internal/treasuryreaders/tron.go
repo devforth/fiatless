@@ -236,7 +236,7 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 		if asset.Native {
 			staked = second.staked
 		}
-		if err := record(ctx, r.db, r.networkID, asset, int64(second.to.Position), second.to.Hash,
+		if err := record(ctx, r.db, r.networkID, second.treasury, asset, int64(second.to.Position), second.to.Hash,
 			balance, staked); err != nil {
 			failed = append(failed, fmt.Errorf("record the Tron treasury's asset %s: %w", asset.ID, err))
 		}

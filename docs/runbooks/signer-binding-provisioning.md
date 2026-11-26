@@ -13,7 +13,10 @@ yourself in a scripted install, or because `/readyz` names a network
 the treasury address and what that address is**. It is:
 
 - **one row per network** — `blockchain_id` is the primary key;
-- **immutable** — a trigger rejects `UPDATE` and `DELETE`;
+- **immutable outside its door** — a trigger rejects `DELETE`, and every
+  `UPDATE` but the one the console's re-bind door makes, which records the
+  binding it replaced in `chain_signer_binding_revisions` in the same
+  transaction (see [Re-bind to the current seed](#re-bind-to-the-current-seed));
 - **an inner join in withdrawal admission** on Tron, Bitcoin, Solana and XRPL,
   and in Bitcoin's treasury UTXO ingestion.
 
@@ -78,7 +81,11 @@ that network:
   the restart wait until the seed returns;
 - every other network runs as before, and `/readyz` stays `ready`.
 
-`/readyz`'s `money_lanes` check names each halted network:
+The console shows a red banner on Home and on the network's page, with the
+bound treasury and the one this seed derives (both to a holder of
+`custom:treasury.rebind`), and Prometheus fires `TreasuryBindingHalted`
+(`fiatless_treasury_binding_halted`), naming the network, after five
+minutes. `/readyz`'s `money_lanes` check names each halted network:
 
 ```
 halted by a treasury binding this seed does not derive, ...: network
@@ -90,15 +97,40 @@ against derived. **Do not edit the row**: it is the record of where the funds
 are. Restore the seed and passphrase that derive the bound treasury in your
 secret manager and recreate the `api` as above; the network runs in full again.
 
+### Re-bind to the current seed
+
+When the seed the `api` holds now is the one to keep, for example because the
+first start used a staging seed, a security_admin presses **Re-bind to this
+seed…** on the banner, types the last six characters of the new treasury and a
+reason. In one transaction the door records the old binding and what the old
+treasury was last read to hold (`chain_signer_binding_revisions`), binds the
+treasury the running seed derives, points the network's root and main wallet at
+it, drops the old treasury's custody readings, and writes an audit row
+(`chain_signer_binding.rebind`). Then restart the `api`
+(`docker compose restart api`); the network runs on the new treasury.
+
+Coins at the old treasury stay there: this seed cannot pay them out. The
+network's page lists them as left at the old treasury; move them to the new
+treasury with the old seed, and count them there with Count….
+
+The door refuses, changing nothing, while the bound seed's addresses or money
+are still in play: customer addresses issued on the network
+(`customer_addresses_issued`), money the ledger counts on it
+(`ledger_counts_money`), a payout that is not finished (`payout_in_flight`) or
+the bound treasury's history walk still running (`history_walk_running`). Restore
+the right seed in those cases.
+
 A stored address that fails its own checksum, written by hand, halts its
 network as `the bound treasury address was mistyped when bound; no seed
-derives it`: no key material can fix that row. Before the deployment takes
-any deposit, recreate the launch database and let the start or the command
-bind it; never edit the row.
+derives it`: no key material can fix that row. Re-bind it to the current
+seed on the banner, or, before the deployment takes any deposit, recreate the
+launch database and let the start or the command bind it; never edit the row.
 
 ## Related
 
 - `internal/chainsync/provisioning/signer.go` — the comparison and the halt.
+- `internal/ops/treasury_rebind.go` and the database function
+  `rebind_chain_signer_binding` — the re-bind door and what it refuses.
 - [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 4 — the
   check of each pilot treasury before it is funded.
 - [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)

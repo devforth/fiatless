@@ -11,6 +11,7 @@ import { toConsumedNonceRequest } from "../custom/consumedNonce.js";
 import { toDepositGapCreditRequest } from "../custom/depositGapCredit.js";
 import { toFailPayoutRequest } from "../custom/failPayout.js";
 import { toPaymentArrivalsRequest } from "../custom/paymentArrivals.js";
+import { toRebindRequest } from "../custom/treasuryBinding.js";
 
 // The adapter's contract: every field it reads of an answer, and every field it sends, is in the published specs.
 const SPEC_FILES = ["fiatless-v1.yaml", "fiatless-operator.yaml"].map((name) => new URL(`../../../backend/api/${name}`, import.meta.url));
@@ -164,6 +165,7 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   failPayout: toFailPayoutRequest({ withdrawal_id: ID, reason: "never payable" }, AUDIT),
   failConsumedNoncePayout: toConsumedNonceRequest({ withdrawal_id: ID, reason: "another transaction took it" }, AUDIT),
   creditDepositGap: toDepositGapCreditRequest({ incident_id: ID, expected_delta: "2", reason: "decoder gap", tx_hash: "0x" + "ab".repeat(32) }, AUDIT),
+  rebindTreasury: toRebindRequest({ network_id: ID, typed_suffix: "89ujio", reason: "the first start used another seed" }, AUDIT),
   resolvePaymentArrivals: toPaymentArrivalsRequest({
     transaction_id: ID, chain_asset_id: ID, decision: "accept", incidents: 1, amount: "3", review: "0123456789abcdef", reason: "asked for",
   }, AUDIT),

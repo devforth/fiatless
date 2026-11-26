@@ -104,7 +104,7 @@ func observeReserve(
 			return AccountState{}, NetworkReserve{}, err
 		}
 		// Custody is the whole balance, the reserve included.
-		if err := treasuryreaders.RecordNative(ctx, store.db, networkID,
+		if err := treasuryreaders.RecordNative(ctx, store.db, networkID, treasury,
 			int64(account.ValidatedLedger), big.NewInt(account.BalanceDrops)); err != nil {
 			return AccountState{}, NetworkReserve{}, fmt.Errorf("record the XRPL treasury's custody: %w", err)
 		}
@@ -136,7 +136,7 @@ func observeIssuedCustody(
 			treasury, asset.Currency, asset.Issuer)
 		if err == nil {
 			read[asset.ChainAssetID] = true
-			err = recordLineCustody(ctx, store, asset, line)
+			err = recordLineCustody(ctx, store, treasury, asset, line)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("record the XRPL treasury's %s custody: %w", asset.Currency, err))
@@ -145,7 +145,9 @@ func observeIssuedCustody(
 	return read, errors.Join(failed...)
 }
 
-func recordLineCustody(ctx context.Context, store *Store, asset dueIssuedAsset, line TrustLine) error {
+func recordLineCustody(
+	ctx context.Context, store *Store, treasury string, asset dueIssuedAsset, line TrustLine,
+) error {
 	balance, err := ledger.ParseExactAmount(line.Balance)
 	if err != nil {
 		return err
@@ -157,5 +159,6 @@ func recordLineCustody(ctx context.Context, store *Store, asset dueIssuedAsset, 
 	return treasuryreaders.Record(ctx, store.db, treasurycustody.Reading{
 		BlockchainID: asset.BlockchainID, ChainAssetID: asset.ChainAssetID,
 		Position: int64(line.ObservedLedger), Source: treasurycustody.SourceNode, TreasuryBalance: balance.String(),
+		Treasury: treasury,
 	})
 }

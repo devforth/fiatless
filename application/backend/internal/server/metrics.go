@@ -15,6 +15,7 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/buildinfo"
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/outbound"
 	"fiatless/internal/routes"
 	"fiatless/internal/sqlfrag"
@@ -86,6 +87,8 @@ type metricsCollector struct {
 
 	unswept unsweptReads
 	kept    keptTotalsReads
+	// The networks halted by a treasury this seed does not derive; nil composes none.
+	halts func() []provisioning.TreasuryHalt
 }
 
 func newMetricsCollector(db *gorm.DB, scheduler gocron.Scheduler, ready readinessCheck) *metricsCollector {
@@ -377,6 +380,17 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 			name: "fiatless_ready", kind: "gauge", value: ready,
 			help: "1 while GET /readyz answers ready; 0 while it answers starting or degraded.",
 		})
+	}
+
+	if c.halts != nil {
+		for _, halt := range c.halts() {
+			samples = append(samples, metricsSample{
+				name: "fiatless_treasury_binding_halted", kind: "gauge", value: 1,
+				labels: map[string]string{"network_id": halt.BlockchainID.String()},
+				help: "1 for each network whose seed derives another treasury than the bound one: it issues no " +
+					"address and pays and sweeps nothing until the seed returns or a re-bind and a restart.",
+			})
+		}
 	}
 
 	taskHealth, err := c.collectTaskHealth(ctx)

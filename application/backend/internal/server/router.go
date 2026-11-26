@@ -7,6 +7,7 @@ import (
 	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/routes"
@@ -65,6 +66,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// Here, not with the health probes, so the route-policy walk covers it.
 	metrics := newMetricsCollector(appDatabase(a), a.Scheduler, newReadinessProbe(a))
 	metrics.kept.passes = true
+	metrics.halts = func() []provisioning.TreasuryHalt { return chains.CollectTreasuryHalts(a.Chains) }
 	registerMetricsRoute(router, metrics)
 	// Counting treasury money is an operator's job on mainnet too.
 	publicapi.NewLiveTreasuryHandler(appDatabase(a), func() map[uuid.UUID]treasurycustody.PayoutCeiling {
@@ -80,6 +82,10 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewPaymentArrivalsHandler(appDatabase(a)).Register(router)
 	// And which private addresses webhooks may reach.
 	publicapi.NewWebhookPrivateAddressesHandler(appDatabase(a)).Register(router)
+	// And moving a halted network to the treasury this seed derives.
+	publicapi.NewTreasuryBindingHandler(appDatabase(a), func() []provisioning.TreasuryHalt {
+		return chains.CollectTreasuryHalts(a.Chains)
+	}).Register(router)
 	// And the most an EVM network's payouts and sweeps may spend in fees.
 	blockchain_routes.NewFeePolicyHandler(appDatabase(a)).Register(router)
 

@@ -215,6 +215,17 @@ groups:
           summary: "A point-in-time recovery holds every payout, sweep and new deposit address until an operator accepts it."
           runbook: docs/runbooks/backup-restore-and-pitr.md#recovering-after-a-restore
 
+      - alert: TreasuryBindingHalted
+        # The seed derives another treasury than the bound one: the network issues no address and pays and sweeps
+        # nothing until the seed returns or a re-bind and a restart. Nothing clears it by itself.
+        expr: fiatless_treasury_binding_halted > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "The {{ $labels.network }} treasury is halted: this seed derives another treasury than the bound one."
+          runbook: docs/runbooks/signer-binding-provisioning.md#a-start-on-another-seed-halts-the-network
+
   - name: fiatless-outbound
     rules:
       - alert: WithdrawalsNotLeavingTheQueue

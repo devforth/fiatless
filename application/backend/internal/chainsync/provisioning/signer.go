@@ -37,6 +37,8 @@ type TreasuryHalt struct {
 	// CAIP-2, as /readyz names networks.
 	Network        string
 	Bound, Derived string
+	// What this seed derives, field for field: the binding a re-bind writes.
+	Configured SignerBinding
 	// Each field that differs, or why no seed derives Bound.
 	Reason error
 }
@@ -133,7 +135,7 @@ func TreasuryHaltFor(
 	}
 	if err := verifySignerBinding(stored[0], configured, blockchainID); err != nil {
 		return &TreasuryHalt{BlockchainID: blockchainID, Bound: stored[0].MainAddress,
-			Derived: strings.TrimSpace(configured.MainAddress), Reason: err}, nil
+			Derived: strings.TrimSpace(configured.MainAddress), Configured: configured, Reason: err}, nil
 	}
 	return nil, nil
 }

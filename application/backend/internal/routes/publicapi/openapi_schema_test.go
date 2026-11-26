@@ -102,6 +102,10 @@ var operatorOperationBodies = map[string]openAPIBodies{
 		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": depositGapConflict{},
 	}},
 	"reviewPaymentArrivals": {responses: map[string]any{"200": paymentArrivalsResponse{}}},
+	"listTreasuryBindings":  {responses: map[string]any{"200": treasuryBindingsResponse{}}},
+	"rebindTreasury": {request: rebindTreasuryRequest{}, responses: map[string]any{
+		"200": ops.ReboundTreasury{}, "409": rebindConflict{},
+	}},
 	"resolvePaymentArrivals": {request: resolvePaymentArrivalsRequest{}, responses: map[string]any{
 		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": paymentArrivalsConflict{},
 	}},

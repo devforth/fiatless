@@ -439,6 +439,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		Position  int64     `gorm:"column:position"`
 		BlockHash string    `gorm:"column:block_hash"`
 		Balance   string    `gorm:"column:balance"`
+		Treasury  string    `gorm:"column:treasury"`
 	}
 	if err := db.WithContext(ctx).Raw(`
 		WITH treasury AS (
@@ -468,7 +469,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		               treasury.covered)) AS position
 		      FROM treasury
 		)
-		SELECT settled.asset_id AS chain_asset_id, settled.position, block.block_hash,
+		SELECT settled.asset_id AS chain_asset_id, settled.position, block.block_hash, settled.address AS treasury,
 		       trim_scale(COALESCE((
 		           SELECT balance.confirmed FROM chain_address_balances AS balance
 		            WHERE balance.blockchain_id = settled.blockchain_id AND balance.chain_asset_id = settled.asset_id
@@ -485,7 +486,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 	for _, row := range rows {
 		err := Record(ctx, db, Reading{
 			BlockchainID: blockchainID, ChainAssetID: row.AssetID, Position: row.Position,
-			BlockHash: row.BlockHash, Source: SourceRecorded, TreasuryBalance: row.Balance,
+			BlockHash: row.BlockHash, Source: SourceRecorded, TreasuryBalance: row.Balance, Treasury: row.Treasury,
 		})
 		// An incomplete history can sum below zero: no reading beats a wrong one.
 		if errors.Is(err, ErrInvalidReading) {

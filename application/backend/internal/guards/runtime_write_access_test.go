@@ -20,6 +20,7 @@ var runtimeUnwritableTables = map[string]string{
 	"agent_turns":            "the console assistant's transcripts (migration 48); console-owned",
 	"schema_migrations": "golang-migrate's own bookkeeping, written by the migrate " +
 		"container as fiatless_schema_owner before the application starts",
+	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
 }
 
 func TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf(t *testing.T) {
@@ -73,12 +74,13 @@ var runtimeWithheld = map[string]map[string]string{
 		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
 	},
 	"INSERT": {
-		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
-		"admin_roles":            "console authority; fiatless_admin owns it",
-		"admin_users":            "console credentials; fiatless_admin owns it",
-		"agent_sessions":         "assistant conversations; fiatless_admin owns them",
-		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
-		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_console_sessions":         "console sign-ins; fiatless_admin owns it",
+		"admin_roles":                    "console authority; fiatless_admin owns it",
+		"admin_users":                    "console credentials; fiatless_admin owns it",
+		"agent_sessions":                 "assistant conversations; fiatless_admin owns them",
+		"agent_turns":                    "assistant transcripts; fiatless_admin owns them",
+		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
+		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
 	},
 	"UPDATE": {
 		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
@@ -122,7 +124,8 @@ var runtimeWithheld = map[string]map[string]string{
 		// Migration 156: only the append-only trigger stopped these before.
 		"audit_events": "the trail is append-only; the runtime inserts and nothing edits",
 		// Migration 169: the door and a built-in network's first start write the next revision; none changes.
-		"evm_fee_policies": "a fee policy revision is immutable; the next one replaces it",
+		"evm_fee_policies":               "a fee policy revision is immutable; the next one replaces it",
+		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -132,12 +135,13 @@ func deleteWithheld() map[string]string {
 	const evidence = "money-path evidence: the lane appends and advances, never erases (migration 23)"
 	const consoleOwned = "console-owned; fiatless_admin owns it"
 	withheld := map[string]string{
-		"admin_console_sessions": consoleOwned,
-		"admin_roles":            consoleOwned,
-		"admin_users":            consoleOwned,
-		"agent_sessions":         consoleOwned,
-		"agent_turns":            consoleOwned,
-		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_console_sessions":         consoleOwned,
+		"admin_roles":                    consoleOwned,
+		"admin_users":                    consoleOwned,
+		"agent_sessions":                 consoleOwned,
+		"agent_turns":                    consoleOwned,
+		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
+		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 	}
 	for _, table := range []string{
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",

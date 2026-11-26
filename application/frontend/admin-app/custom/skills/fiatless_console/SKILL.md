@@ -79,6 +79,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:lane_items.return`: Return to lane on Home; operator.
 - `custom:confirmation_policy.configure`: Change the confirmations a network needs; security_admin only.
 - `custom:treasury.count`: Count… and Start counting… on a network's page; security_admin only.
+- `custom:treasury.rebind`: Re-bind to this seed… on the red banner of a halted network; security_admin only.
 - `custom:deposit_gaps.credit`: Credit on a deposit gap; security_admin only.
 - `custom:unrequested_arrivals.decide`: accept or dismiss an unrequested arrival; security_admin only.
 - `custom:withdrawals.fail`: Fail payout for one that can never be paid; security_admin only.
@@ -95,6 +96,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - Money reached the treasury outside Fiatless, such as a faucet or an exchange withdrawal: payouts cannot spend it until it is counted, with Count… on the network's page.
 - A customer's payment is missing: Payments, searched by the customer; a confirming one shows its count. Check the network's scanner on Networks.
 - Something needs a person: Cases, or Needs attention on Home.
+- A red banner says a network is halted: its seed derives another treasury than the bound one, so it pays, sweeps and issues nothing. Restore the right seed (the banner's steps), or a security_admin presses Re-bind to this seed…; coins at the old treasury stay there until moved with the old seed and counted.
 - Sweeping: on a network's page, Auto sweep turns automatic sweeping on or off, and Sweep now starts one.
 - An EVM payout waiting as `rpc_estimate_failed` may be priced above its network's fee limits: it goes out once fees fall, or raise the limits with Change on the network's page; that applies when the api restarts.
 - A new teammate: Users, Invite, with a role; Roles sets what each role may do.

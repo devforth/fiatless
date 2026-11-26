@@ -246,7 +246,10 @@ func admitDynamicSignerBindings(
 						reason = provisioning.MistypedBinding(item.runtime.blockchainID, err)
 					}
 					return &provisioning.TreasuryHalt{BlockchainID: item.runtime.blockchainID,
-						Bound: binding.MainAddress, Derived: item.mainAddress, Reason: reason}
+						Bound: binding.MainAddress, Derived: item.mainAddress, Reason: reason,
+						Configured: provisioning.SignerBinding{Profile: item.runtime.signer.id, DerivationScheme: "bip44",
+							CoinType: item.runtime.slip44, MainAddress: item.mainAddress,
+							MainDerivationPath: item.mainDerivationPath}}
 				}
 			}
 			// After the binding, which names each field that differs.

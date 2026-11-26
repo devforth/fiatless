@@ -76,7 +76,7 @@ func TestTheXRPLPayableLeavesOutWhatAPayoutTookAfterTheReading(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := treasuryreaders.RecordNative(t.Context(), runtime, blockchainID, 5, big.NewInt(20_000_000)); err != nil {
+		if err := treasuryreaders.RecordNative(t.Context(), runtime, blockchainID, "", 5, big.NewInt(20_000_000)); err != nil {
 			t.Fatal(err)
 		}
 		handler := publicapi.NewTreasuryHandler(runtime, map[uuid.UUID]treasurycustody.PayoutCeiling{

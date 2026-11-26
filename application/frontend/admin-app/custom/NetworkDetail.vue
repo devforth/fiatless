@@ -25,6 +25,8 @@
         <LiveUpdates :topics="['balances']" @change="refresh('custody'); refresh('incidents'); refresh('attention')" />
         <LiveUpdates :topics="['payouts', 'cases']" @change="refresh('attention'); refresh('cases')" />
         <p v-for="(message, part) in warnings" :key="part" role="alert" class="s-bad m-0">{{ message }}</p>
+        <TreasuryBindingBanner v-if="canBalances" :bindings="binding ? [binding] : []" :names="{ [id]: title }" :may-rebind="can(user, REBIND_DOOR)"
+          :show-network="false" title-id="network-halt" @rebound="refresh('binding'); refresh('custody')" />
 
         <section v-if="canBalances" aria-labelledby="network-custody" class="s-tiles">
           <div class="s-tile flex-[1_1_340px]">
@@ -44,9 +46,10 @@
             :empty="flowError || undefined" />
         </section>
 
-        <section v-if="lines.length || incidents.length" aria-labelledby="network-attention">
+        <section v-if="lines.length || incidents.length || leftBehind.length" aria-labelledby="network-attention">
           <h2 id="network-attention" class="sr-only">Needs attention</h2>
           <ul role="list" class="s-lines">
+            <AttentionLine v-for="left in leftBehind" :key="left.key" :what="left.what" :detail="LEFT_BEHIND_STEP" />
             <AttentionLine v-for="line in lines" :key="line.key" :what="line.what" :short="line.short" :detail="line.detail" :href="line.href" :tone="line.tone">
               <a v-if="line.topUp" :href="`${CONSOLE_BASE_URL}${line.topUp}`" class="s-btn s-btn-primary">Top up</a>
               <p v-else-if="line.topUp === null" class="s-muted m-0">{{ ASK_TO_TOP_UP }}</p>
@@ -113,6 +116,7 @@
                 <div><dt>Registered</dt><dd>{{ formatConsoleDateTime(network.created_at) }}</dd></div>
                 <div><dt>Explorer</dt><dd><a v-if="explorerHome" :href="explorerHome.href" target="_blank" rel="noopener noreferrer" class="s-link">{{ explorerHome.hostname }}</a><template v-else>{{ network.explorer_url || '—' }}</template></dd></div>
                 <div><dt>Chain family</dt><dd><a v-if="familyId && can(user, 'chains:show')" :href="`${CONSOLE_BASE_URL}/resource/chains/show/${encodeURIComponent(familyId)}`" class="s-link">{{ familyLabel }}</a><template v-else>{{ familyLabel }}</template></dd></div>
+                <div v-if="binding?.last_rebind"><dt>Re-bound</dt><dd :title="binding.last_rebind.previous_address ?? undefined">{{ formatConsoleDateTime(binding.last_rebind.at) }}<template v-if="binding.last_rebind.previous_address"> · from {{ shortAddress(binding.last_rebind.previous_address) }}</template></dd></div>
                 <div v-if="treasury?.address"><dt>Treasury</dt><dd :title="treasury.address"><a v-if="walletHref" :href="walletHref" class="s-link">{{ shortAddress(treasury.address) }}</a><template v-else>{{ shortAddress(treasury.address) }}</template><a v-if="explorerHref" :href="explorerHref" target="_blank" rel="noopener noreferrer" aria-label="Open in explorer (new tab)" class="s-link min-w-[44px] justify-center">↗</a></dd></div>
               </dl>
               <div v-if="checkpoint && can(user, 'chain_sync_checkpoints:show')" class="network-links">
@@ -143,6 +147,8 @@ import LiveUpdates from "./LiveUpdates.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
 import TreasuryCount from "./TreasuryCount.vue";
 import FeeLimits from "./FeeLimits.vue";
+import TreasuryBindingBanner from "./TreasuryBindingBanner.vue";
+import { REBIND_DOOR, type TreasuryBinding } from "./treasuryBinding";
 import { feeLimitsText, type FeePolicy } from "./feeLimits";
 import AttentionLine from "./AttentionLine.vue";
 import StatusMark from "./StatusMark.vue";
@@ -200,6 +206,7 @@ const rule = ref<ConfirmationRule | null>(null);
 const sweep = ref<SweepState | null>(null);
 const treasury = ref<Treasury | null>(null);
 const custody = ref<TreasuryNetwork | null>(null);
+const binding = ref<TreasuryBinding | null>(null);
 const rates = ref<Rate[]>([]);
 const catalog = ref<AssetInfo[]>([]);
 const holdings = ref<{ days: string[]; holdings: Holding[] } | null>(null);
@@ -288,6 +295,13 @@ const assetFiguresById = computed(() => Object.fromEntries((custody.value?.asset
   ])];
 })));
 
+// What the old treasury held at a re-bind stays there, outside the ledger, until it is moved here and counted.
+const LEFT_BEHIND_STEP = "Move it here with the old seed, then count it.";
+const leftBehind = computed(() => (binding.value?.state === "bound" ? binding.value.last_rebind?.left_behind ?? [] : []).map((left) => {
+  const symbol = custody.value?.assets.find((asset) => asset.asset_id === left.chain_asset_id)?.symbol ?? "";
+  return { key: left.chain_asset_id, what: `${holding(left.amount, symbol)} left at the old treasury` };
+}));
+
 const sweepNow = computed(() => maySweep.value && sweep.value?.opens_now === true);
 const waiting = computed(() => sweepWaiting(sweep.value, custody.value, rows.value));
 const sweepLine = computed(() => [lastSweepText(sweep.value?.last_sweep_at, now.value), waiting.value && `${waiting.value} waiting`].filter(Boolean).join(" · "));
@@ -330,6 +344,9 @@ const parts: Record<string, () => unknown> = {
   fees: () => can(user.value, "blockchains:show") && json(`/admin/api/networks/${encodeURIComponent(id.value)}/fee-policy`)
     .then((answer) => { fees.value = { read: true, policy: answer.policy ?? null }; }),
   treasury: () => can(user.value, "wallets:show") && json(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`).then((answer) => { treasury.value = answer; }),
+  binding: () => canBalances.value && json("/admin/api/treasury-bindings").then((answer) => {
+    binding.value = (Array.isArray(answer.networks) ? answer.networks : []).find((row: TreasuryBinding) => row.network_id === id.value) ?? null;
+  }),
   custody: () => canBalances.value && json("/admin/api/treasury").then((answer) => { custody.value = (answer.networks ?? []).find((row: TreasuryNetwork) => row.network_id === id.value) ?? null; }),
   prices: () => can(user.value, "custom:reference.read") && Promise.all([
     json("/admin/api/rates").then((answer) => (Array.isArray(answer.data) ? answer.data : [])),
@@ -354,6 +371,7 @@ const WORDS: Record<string, string> = {
   status: "Could not read the scanner.", rule: "Could not read the confirmations.", sweep: "Could not read sweeping.",
   fees: "Could not read the fee limits.",
   treasury: "Could not read the treasury.", custody: "Could not read balances.", prices: "Could not read prices.",
+  binding: "Could not read the treasury binding.",
   incidents: "Could not read treasury incidents.", attention: "Could not read payouts.", cases: "Could not read cases.",
 };
 

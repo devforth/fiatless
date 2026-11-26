@@ -393,7 +393,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 55, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 57, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -545,7 +545,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 97,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 98,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -1170,7 +1170,7 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 56, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 58, "a console route was added or removed without a permission decision");
 });
 
 test("every console API module is started, so no gated route is left unregistered", async () => {
@@ -1186,7 +1186,7 @@ test("every console API module is started, so no gated route is left unregistere
       modules += 1;
     }
   }
-  assert.equal(modules, 19, "an API module was added or removed");
+  assert.equal(modules, 20, "an API module was added or removed");
 });
 
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin

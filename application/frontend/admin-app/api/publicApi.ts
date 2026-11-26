@@ -7,6 +7,7 @@ import type { Rate, RateStatus } from "../custom/rates.js";
 import type { CountSubmission, TreasuryAsset, TreasuryNetwork } from "../custom/treasuryCount.js";
 import type { PaymentArrivals } from "../custom/paymentArrivals.js";
 import type { WithdrawalSubmission } from "../custom/withdrawalForm.js";
+import type { BindingState, LeftBehind, TreasuryBinding } from "../custom/treasuryBinding.js";
 
 type Body = Record<string, unknown>;
 // The backend's JSON, read only in this file.
@@ -29,6 +30,8 @@ export const OPERATIONS = {
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
   reviewPaymentArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
   resolvePaymentArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
+  listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
+  rebindTreasury: { method: "POST", path: "/admin/treasury-bindings/{id}/rebind" },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; rule?: true }>;
 
 export type Operation = keyof typeof OPERATIONS;
@@ -143,6 +146,33 @@ export function arrivalsReviewOf(body: Json): { arrivals: PaymentArrivals[] } {
   };
 }
 
+const BINDING_STATES: readonly BindingState[] = ["bound", "halted", "restart_pending"];
+const addressOrNull = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+const leftBehindOf = (rows: Json): LeftBehind[] =>
+  (Array.isArray(rows) ? rows : []).map((row: Json) => ({ chain_asset_id: String(row.chain_asset_id), amount: String(row.amount) }));
+
+/** Each bound network against the seed the backend holds; an unknown state reads as halted. */
+export function treasuryBindingsOf(body: Json): { networks: TreasuryBinding[] } {
+  if (!Array.isArray(body?.networks)) throw new Error("the backend listed no bindings");
+  return {
+    networks: body.networks.map((network: Json) => {
+      const last = network.last_rebind;
+      return {
+        network_id: String(network.network_id),
+        state: BINDING_STATES.includes(network.state) ? network.state : "halted",
+        bound_address: addressOrNull(network.bound_address),
+        derived_address: addressOrNull(network.derived_address),
+        last_rebind: last ? { at: String(last.at), previous_address: addressOrNull(last.previous_address), left_behind: leftBehindOf(last.left_behind) } : null,
+      };
+    }),
+  };
+}
+
+/** A landed re-bind: what the old treasury held, which stays there. */
+export function reboundOf(body: Json): { status: string; left_behind: LeftBehind[] } {
+  return { status: String(body?.status ?? ""), left_behind: leftBehindOf(body?.left_behind) };
+}
+
 // A door whose answer the console reads only as done: the page reads the record again.
 export const doneOf = (): Body => ({});
 
@@ -160,6 +190,8 @@ export const READERS = {
   creditDepositGap: doneOf,
   reviewPaymentArrivals: arrivalsReviewOf,
   resolvePaymentArrivals: doneOf,
+  listTreasuryBindings: treasuryBindingsOf,
+  rebindTreasury: reboundOf,
 } satisfies Record<Operation, (body: Json) => Body>;
 
 /** The console's refusal: the backend's code and words (and the rule a Count failed), else its status. */
@@ -290,3 +322,7 @@ export const creditDepositGap = (incidentId: string, body: Body) => call("credit
 export const reviewPaymentArrivals = (transactionId: string) => call("reviewPaymentArrivals", { id: transactionId });
 
 export const resolvePaymentArrivals = (transactionId: string, body: Body) => call("resolvePaymentArrivals", { id: transactionId, body });
+
+export const treasuryBindings = () => call("listTreasuryBindings");
+
+export const rebindTreasury = (networkId: string, body: Body) => call("rebindTreasury", { id: networkId, body });

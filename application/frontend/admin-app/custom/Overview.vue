@@ -13,6 +13,8 @@
     <div class="console-stack">
       <p v-if="!canBalances && !canPayouts && !canPayments" class="s-muted">Ask an administrator for access.</p>
       <template v-else>
+        <TreasuryBindingBanner v-if="canBalances" :bindings="bindings" :names="networkNames" :may-rebind="mayRebind" @rebound="refresh" />
+        <p v-if="bindingError" role="alert" class="s-bad m-0">{{ bindingError }}</p>
         <section v-if="canBalances" aria-labelledby="home-custody" class="s-tiles">
           <Tile class="flex-[1_1_300px]" heading-id="home-custody" label="In custody" :figure="hero.total" :note="heroNote"
             :rows="[{ label: 'In customer addresses', value: hero.deposits }]" />
@@ -112,6 +114,8 @@ import StatusMark from "./StatusMark.vue";
 import ChainDot from "./ChainDot.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
 import SetAsideItems from "./SetAsideItems.vue";
+import TreasuryBindingBanner from "./TreasuryBindingBanner.vue";
+import { REBIND_DOOR, type TreasuryBinding } from "./treasuryBinding";
 import { can } from "./can";
 import { consoleCatalog } from "./catalogData";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
@@ -135,6 +139,7 @@ const canPayouts = computed(() => can(core.adminUser, "withdrawals:list"));
 const canPayments = computed(() => can(core.adminUser, "payments:list"));
 const canReceive = computed(() => can(core.adminUser, RECEIVE_KEY));
 const canNetworkPage = computed(() => can(core.adminUser, "blockchains:show"));
+const mayRebind = computed(() => can(core.adminUser, REBIND_DOOR));
 const testnet = computed(() => resolveDeploymentMode(runtimeModeMeta(core.config)) === "testnet");
 
 const rows = ref<HomeRow[]>([]);
@@ -144,6 +149,8 @@ const shortfalls = ref<Shortfall[] | null>(null);
 const canTopUp = ref(false);
 const incidents = ref<Incident[]>([]);
 const setAside = ref<any[]>([]);
+const bindings = ref<TreasuryBinding[]>([]);
+const bindingError = ref("");
 const assets = ref<AssetInfo[]>([]);
 const holdings = ref<{ days: string[]; holdings: { network_id: string; asset_id: string; provable: boolean; amounts: string[] | null }[] } | null>(null);
 const latestItems = ref<Record<LatestKind, LatestItem[]>>({ payment: [], payout: [], sweep: [], treasury: [] });
@@ -165,6 +172,8 @@ const hero = computed(() => homeHero(rows.value));
 // says so (and, on testnet, the prices).
 const heroNote = computed(() => totalNote(hero.value, testnet.value));
 const cards = computed(() => networkCards(rows.value, checkpoints.value, shortfalls.value));
+// The banner names a network as its card does.
+const networkNames = computed(() => Object.fromEntries(cards.value.map((card) => [card.id, card.name])));
 const series = computed(() => (holdings.value ? treasurySeries(holdings.value.holdings, rows.value) : null));
 const chart = computed(() => series.value && holdings.value
   ? stepChart(series.value, holdings.value.days, "the treasury", (value) => `about ${Math.round(value).toLocaleString("en-US")} dollars`,
@@ -298,6 +307,10 @@ async function refresh() {
     canBalances.value && read("/admin/api/treasury-incidents").then(
       (body) => { incidents.value = Array.isArray(body.incidents) ? body.incidents : []; incidentError.value = ""; },
       () => { incidentError.value = "Could not read treasury incidents."; },
+    ),
+    canBalances.value && read("/admin/api/treasury-bindings").then(
+      (body) => { bindings.value = Array.isArray(body.networks) ? body.networks : []; bindingError.value = ""; },
+      () => { bindingError.value = "Could not read the treasury bindings."; },
     ),
     canBalances.value && read("/admin/api/set-aside-items").then(
       (body) => { setAside.value = Array.isArray(body.items) ? body.items : []; setAsideError.value = ""; },

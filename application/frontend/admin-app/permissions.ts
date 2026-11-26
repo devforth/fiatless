@@ -106,6 +106,13 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "treasury.rebind",
+    label: "Re-bind a halted treasury",
+    description:
+      "Moves a network whose seed derives another treasury to this seed's treasury. Coins at the old treasury stay there until moved with the old seed.",
+    risk: "high",
+  },
+  {
     door: "treasury.receive",
     label: "Top up the treasury",
     description: "Shows the treasury's address to send money to, and what is arriving there. Each address shown is audited.",

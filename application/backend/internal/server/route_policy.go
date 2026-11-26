@@ -66,6 +66,9 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	// An operator scope: under webhooks:manage a merchant key could aim the api at the install's own network.
 	{http.MethodGet, "/api/v1/admin/webhooks/private-addresses", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/webhooks/private-addresses", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	// Custody: the console's operator key, never a merchant's.
+	{http.MethodGet, "/api/v1/admin/treasury-bindings", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/treasury-bindings/{id}/rebind", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},

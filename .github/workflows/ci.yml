@@ -223,6 +223,10 @@ jobs:
           -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles|TestAnAdmissionNeverMakesTheScannerWait|TestAnAdmissionQueuesBehindAWalletActivation|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverLosesADeadlockToAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestBSCSweepsAndAPayoutSettleWhileTheScannerDrains|TestAShallowRewindClaimsNoLegUntilTheScannerPassesItsOldReference|TestAClaimedLegWaitsOutAShallowRewindUnderItsOwnLease|TestALegSignedBeforeARewindIsNotSentWhileItsEvidenceSitsAboveTheReference|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement)$'
           ./internal/repositories
 
+      # The one custody test that races a reading against a re-bind; the package's scale tests stay in the suite.
+      - name: Race-test a custody reading against a re-bind
+        run: go test -race -count=1 -p=1 -run '^TestAReadingRacingARebindWaitsAndLandsNowhere$' ./internal/treasurycustody
+
   # Split from `race` so the non-EVM money paths get their own runner and their
   # own attributable failure, rather than doubling one job's wall clock.
   race-non-evm:

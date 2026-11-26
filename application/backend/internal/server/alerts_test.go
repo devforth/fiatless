@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/testutil"
 )
 
@@ -48,6 +49,7 @@ var requiredAlertDomains = map[string]string{
 	"recovery hold":    "fiatless_recovery_hold_open",
 	"kept totals":      "fiatless_kept_totals_drifted",
 	"kept totals age":  "fiatless_kept_totals_checked_seconds",
+	"treasury binding": "fiatless_treasury_binding_halted",
 }
 
 type alertRuleFile struct {
@@ -318,6 +320,10 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	ready := func(context.Context) readinessReport { return readinessReport{Status: readinessReady} }
 
 	collector := newMetricsCollector(runtimeDB, scheduler, ready)
+	// A halted treasury's series exists only while one is halted.
+	collector.halts = func() []provisioning.TreasuryHalt {
+		return []provisioning.TreasuryHalt{{BlockchainID: n.blockchainID}}
+	}
 	// The drift series exist once a pass has read them.
 	collector.checkKeptTotals(context.Background())
 	rendered, err := collector.render(context.Background())

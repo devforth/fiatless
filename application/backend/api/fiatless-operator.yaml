@@ -390,6 +390,118 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/treasury-bindings:
+    get:
+      operationId: listTreasuryBindings
+      tags: [Treasury]
+      summary: List treasury bindings
+      description: |
+        For the operator console. Each network's bound treasury against the
+        treasury the seed this process holds derives. A network whose seed
+        derives another treasury is `halted`: it keeps crediting the customer
+        addresses it issued, and issues no new one, pays nothing and sweeps
+        nothing until the seed that derives the bound treasury returns, or
+        until it is re-bound and the api restarts. One re-bound but not yet
+        restarted is `restart_pending`. `last_rebind` is the newest re-bind,
+        with what the old treasury held when it was last read: that money stays
+        there, outside the ledger, until it is moved to the new treasury and
+        counted there.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Every bound network.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryBindings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/treasury-bindings/{id}/rebind:
+    post:
+      operationId: rebindTreasury
+      tags: [Treasury]
+      summary: Re-bind a halted treasury
+      description: |
+        For the operator console. Binds a `halted` network to the treasury the
+        seed this process holds derives, records the binding it replaced and
+        what the old treasury held, and answers `pending_restart`: the network
+        runs on the new treasury once the api restarts. Coins at the old
+        treasury stay there and this seed cannot pay them out; move them to the
+        new treasury with the old seed and count them there.
+
+        Refused with `409`, changing nothing, when the network is not halted
+        (`network_not_halted`), `typed_suffix` is not the new address's last
+        six characters as shown (`typed_suffix_mismatch`), it is already
+        re-bound (`rebind_pending_restart`), the bound seed issued customer
+        addresses on it (`customer_addresses_issued`), the ledger counts money
+        on it (`ledger_counts_money`), a payout on it is not finished
+        (`payout_in_flight`) or the bound treasury's history is still being
+        read (`history_walk_running`). Restore the seed that derives the bound
+        treasury in those cases.
+
+        Send the `typed_suffix`, a `reason` and the id of the audit event the
+        console recorded for the person, a few minutes ago at most, for this
+        network, suffix and reason.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RebindTreasuryRequest'
+      responses:
+        '200':
+          description: The re-bind.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReboundTreasury'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RebindTreasuryConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/withdrawals/{id}/fail:
     post:
       operationId: failPayout
@@ -2240,6 +2352,161 @@ components:
             code:
               type: string
               enum: [nonce_not_proven_consumed, payout_not_awaiting_its_nonce, reconciliation_in_flight]
+            message:
+              type: string
+              minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    TreasuryBindings:
+      type: object
+      additionalProperties: false
+      required: [networks]
+      properties:
+        networks:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryBinding'
+
+    TreasuryBinding:
+      type: object
+      additionalProperties: false
+      required: [network_id, state, bound_address, derived_address, last_rebind]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [bound, halted, restart_pending]
+        bound_address:
+          type: string
+          minLength: 1
+        derived_address:
+          type: [string, 'null']
+          description: What this seed derives instead; null while the network is `bound`.
+        last_rebind:
+          oneOf:
+            - $ref: '#/components/schemas/TreasuryRebind'
+            - type: 'null'
+
+    TreasuryRebind:
+      type: object
+      additionalProperties: false
+      required: [revision, previous_address, address, at, by, left_behind]
+      properties:
+        revision:
+          type: integer
+          minimum: 1
+        previous_address:
+          type: string
+        address:
+          type: string
+        at:
+          type: string
+          format: date-time
+        by:
+          type: string
+          description: The person the console's audit event names.
+        left_behind:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeftAtTheOldTreasury'
+
+    LeftAtTheOldTreasury:
+      type: object
+      additionalProperties: false
+      required: [chain_asset_id, amount, position, read_at]
+      description: What the old treasury held when it was last read; it stays there, outside the ledger.
+      properties:
+        chain_asset_id:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/ExactAmountString'
+        position:
+          type: integer
+          minimum: 0
+        read_at:
+          type: string
+          format: date-time
+
+    RebindTreasuryRequest:
+      type: object
+      additionalProperties: false
+      required: [typed_suffix, reason, console_audit_event_id]
+      properties:
+        typed_suffix:
+          type: string
+          description: The new address's last six characters, as the console shows them.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    ReboundTreasury:
+      type: object
+      additionalProperties: false
+      required:
+        - network_id
+        - revision
+        - previous_address
+        - address
+        - status
+        - left_behind
+        - audit_event_id
+        - console_audit_event_id
+        - rebound_by
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 1
+        previous_address:
+          type: string
+        address:
+          type: string
+        status:
+          type: string
+          const: pending_restart
+          description: The network runs on the new treasury once the api restarts.
+        left_behind:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeftAtTheOldTreasury'
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        rebound_by:
+          type: string
+          description: The person the console's audit event names.
+
+    RebindTreasuryConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [network_not_halted, typed_suffix_mismatch, rebind_pending_restart, customer_addresses_issued,
+                     ledger_counts_money, payout_in_flight, history_walk_running]
             message:
               type: string
               minLength: 1

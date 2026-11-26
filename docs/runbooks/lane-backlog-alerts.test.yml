@@ -204,3 +204,21 @@ tests:
             exp_annotations:
               summary: "The alerting pipeline is alive; this alert always fires."
               runbook: docs/runbooks/lane-backlog-alerts.md#watchdog
+
+  # A halted treasury pages after five minutes and names its network; a restart on the right seed clears it.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_treasury_binding_halted{network_id="b5b50000-0000-4000-8000-000000000004", network="tron", job="fiatless", instance="api-1"}'
+        values: '1x10 _x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TreasuryBindingHalted
+      - eval_time: 6m
+        alertname: TreasuryBindingHalted
+        exp_alerts:
+          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000004, network: tron, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "The tron treasury is halted: this seed derives another treasury than the bound one."
+              runbook: docs/runbooks/signer-binding-provisioning.md#a-start-on-another-seed-halts-the-network
+      - eval_time: 16m
+        alertname: TreasuryBindingHalted
