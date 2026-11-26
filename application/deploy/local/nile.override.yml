@@ -11,9 +11,9 @@ services:
       TRON_NODE_TLS: "false"
       TRON_OUTBOUND_ENABLED: "true"
       TRON_SWEEP_ENABLED: "true"
-      # withdrawals:write is on the local key so the payout lane can be driven
+      # payouts:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
-      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]'
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","payouts:write"]}]'
       # Ethereum Sepolia: the same mnemonic as Tron, a public RPC and Etherscan V2.
       ETHEREUM_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
       ETHEREUM_NODE_URL: "https://rpc.sepolia.ethpandaops.io"

@@ -11,12 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	unsignedClaimExpiredCode   = "unsigned_claim_lease_expired"
-	unsignedClaimExhaustedCode = "withdrawal_attempts_exhausted"
-
-	unsignedClaimRetryEvent = "withdrawal.retry_scheduled"
-)
+const unsignedClaimExpiredCode = "unsigned_claim_lease_expired"
 
 var (
 	ErrInvalidUnsignedClaimRecovery = errors.New("invalid expired EVM unsigned-claim recovery")
@@ -29,16 +24,12 @@ type expiredUnsignedClaimCandidate struct {
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 	LeaseFence   int64     `gorm:"column:lease_fencing_token"`
-	AttemptCount int       `gorm:"column:attempt_count"`
-	MaxAttempts  int       `gorm:"column:max_attempts"`
 	Now          time.Time `gorm:"column:database_now"`
 
 	HasSignedIntent     bool `gorm:"column:has_signed_intent"`
 	HasNonceAllocation  bool `gorm:"column:has_nonce_allocation"`
 	HasBroadcastAttempt bool `gorm:"column:has_broadcast_attempt"`
 	HasReservation      bool `gorm:"column:has_reservation"`
-	// A point-in-time recovery is open: the last attempt may have paid after the restore's point.
-	RecoveryHeld bool `gorm:"column:recovery_held"`
 }
 
 func (candidate expiredUnsignedClaimCandidate) hasExecutionEvidence() bool {
@@ -47,6 +38,7 @@ func (candidate expiredUnsignedClaimCandidate) hasExecutionEvidence() bool {
 }
 
 // Only leases that expired before any evidence was committed; evidence-bearing rows belong to prepared recovery.
+// The last attempt requeues too: the withdrawal reaper fails it, once no recovery holds it.
 func (s *Store) RecoverExpiredUnsignedClaimForNetworks(
 	ctx context.Context,
 	actor string,
@@ -76,31 +68,13 @@ func (s *Store) recoverExpiredUnsignedClaim(
 		if candidate.hasExecutionEvidence() {
 			return ErrExpiredUnsignedClaimEvidence
 		}
-
-		status := "queued"
-		reasonCode := unsignedClaimExpiredCode
-		// Requeued while held, so recovery-match-payout can settle it; the reaper fails it once the recovery is accepted.
-		if candidate.AttemptCount >= candidate.MaxAttempts && !candidate.RecoveryHeld {
-			status = "failed"
-			reasonCode = unsignedClaimExhaustedCode
-		}
-		moved, err := transitionExpiredUnsignedClaim(tx, candidate, status, reasonCode)
-		if err != nil || !moved {
-			// Unmoved: evidence committed during the lock; the next pass leaves it to the prepared recovery or reports it.
-			return err
-		}
-		if status == "failed" {
-			// The lifecycle trigger already emits attempts_exhausted; a withdrawal.failed here would announce it twice.
-			return nil
-		}
-		return appendExpiredUnsignedClaimEvent(
-			tx, candidate, unsignedClaimRetryEvent, status, reasonCode)
+		return requeueExpiredUnsignedClaim(tx, candidate)
 	})
 	if err == nil || errors.Is(err, ErrExpiredUnsignedClaimEvidence) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	// Wrapped, so the log names the cause: the recovery hold's refusal names recovery-status.
+	// Wrapped, so the log names the cause.
 	return fmt.Errorf("%w: %w", ErrUnsignedClaimRecoveryFailed, err)
 }
 
@@ -117,10 +91,7 @@ func lockExpiredUnsignedClaim(
 		       withdrawal.blockchain_id,
 		       withdrawal.chain_asset_id,
 		       withdrawal.lease_fencing_token,
-		       withdrawal.attempt_count,
-		       withdrawal.max_attempts,
 		       db_time.now AS database_now,
-		       public.recovery_hold_open() AS recovery_held,
 		       EXISTS (
 		           SELECT 1 FROM signed_transaction_intents AS intent
 		            WHERE intent.withdrawal_id = withdrawal.id
@@ -168,8 +139,7 @@ func lockExpiredUnsignedClaim(
 	}
 	found := result.RowsAffected == 1 && candidate.WithdrawalID != uuid.Nil
 	if found && (candidate.BlockchainID == uuid.Nil ||
-		candidate.ChainAssetID == uuid.Nil || candidate.LeaseFence <= 0 ||
-		candidate.AttemptCount <= 0 || candidate.MaxAttempts <= 0 || candidate.Now.IsZero()) {
+		candidate.ChainAssetID == uuid.Nil || candidate.LeaseFence <= 0 || candidate.Now.IsZero()) {
 		return expiredUnsignedClaimCandidate{}, false, ErrExpiredUnsignedClaimEvidence
 	}
 	candidate.Now = candidate.Now.UTC()
@@ -192,96 +162,27 @@ const noUnsignedClaimEvidence = `NOT EXISTS (
 		       )`
 
 // Decides here, not at the lock: a preparation committing during the lock never updates the row it re-checks.
-func transitionExpiredUnsignedClaim(
-	tx *gorm.DB,
-	candidate expiredUnsignedClaimCandidate,
-	status, reasonCode string,
-) (bool, error) {
-	var result *gorm.DB
-	if status == "failed" {
-		result = tx.Exec(`
-			UPDATE withdrawals AS withdrawal
-			   SET status = 'failed',
-			       next_attempt_at = NULL,
-			       lease_owner = NULL,
-			       lease_acquired_at = NULL,
-			       lease_expires_at = NULL,
-			       last_error = ?,
-			       last_error_at = ?,
-			       failure_code = ?,
-			       failure_message = 'Withdrawal preparation attempts were exhausted.',
-			       failure_retryable = FALSE,
-			       completed_at = ?,
-			       updated_at = ?
-			 WHERE id = ?
-			   AND status = 'signing'
-			   AND lease_fencing_token = ?
-			   AND lease_expires_at <= ?
-			   AND `+noUnsignedClaimEvidence+`
-		`, reasonCode, candidate.Now, reasonCode, candidate.Now, candidate.Now,
-			candidate.WithdrawalID, candidate.LeaseFence, candidate.Now)
-	} else {
-		result = tx.Exec(`
-			UPDATE withdrawals AS withdrawal
-			   SET status = 'queued',
-			       next_attempt_at = ?,
-			       lease_owner = NULL,
-			       lease_acquired_at = NULL,
-			       lease_expires_at = NULL,
-			       last_error = ?,
-			       last_error_at = ?,
-			       updated_at = ?
-			 WHERE id = ?
-			   AND status = 'signing'
-			   AND lease_fencing_token = ?
-			   AND lease_expires_at <= ?
-			   AND `+noUnsignedClaimEvidence+`
-		`, candidate.Now, reasonCode, candidate.Now, candidate.Now,
-			candidate.WithdrawalID, candidate.LeaseFence, candidate.Now)
-	}
-	if result.Error != nil {
-		return false, fmt.Errorf("transition expired EVM unsigned claim: %w", result.Error)
-	}
-	// The lock holds the row, so only evidence committed since can leave it unmoved.
-	return result.RowsAffected == 1, nil
-}
-
-// The lifecycle trigger's data, from its own function, plus why and how many attempts.
-func appendExpiredUnsignedClaimEvent(
-	tx *gorm.DB,
-	candidate expiredUnsignedClaimCandidate,
-	eventType, status, reasonCode string,
-) error {
-	id := expiredUnsignedClaimEventID(candidate.WithdrawalID, candidate.LeaseFence, status)
-	deduplicationKey := fmt.Sprintf(
-		"withdrawal:%s:%s:unsigned_claim:%d",
-		candidate.WithdrawalID, eventType, candidate.LeaseFence,
-	)
+func requeueExpiredUnsignedClaim(tx *gorm.DB, candidate expiredUnsignedClaimCandidate) error {
 	result := tx.Exec(`
-		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type,
-			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		)
-		SELECT ?, ?, ?, 'withdrawal', withdrawal.id::text, 1,
-		       public.withdrawal_event_payload(withdrawal) || jsonb_build_object(
-		           'reason_code', ?::text,
-		           'attempt_count', withdrawal.attempt_count,
-		           'max_attempts', withdrawal.max_attempts),
-		       ?, ?, ?
-		  FROM withdrawals AS withdrawal
-		 WHERE withdrawal.id = ?
-	`, id, deduplicationKey, eventType, reasonCode,
-		candidate.Now, candidate.Now, candidate.Now, candidate.WithdrawalID)
+		UPDATE withdrawals AS withdrawal
+		   SET status = 'queued',
+		       next_attempt_at = ?,
+		       lease_owner = NULL,
+		       lease_acquired_at = NULL,
+		       lease_expires_at = NULL,
+		       last_error = ?,
+		       last_error_at = ?,
+		       updated_at = ?
+		 WHERE id = ?
+		   AND status = 'signing'
+		   AND lease_fencing_token = ?
+		   AND lease_expires_at <= ?
+		   AND `+noUnsignedClaimEvidence+`
+	`, candidate.Now, unsignedClaimExpiredCode, candidate.Now, candidate.Now,
+		candidate.WithdrawalID, candidate.LeaseFence, candidate.Now)
 	if result.Error != nil {
-		return fmt.Errorf("append expired EVM unsigned-claim event: %w", result.Error)
+		return fmt.Errorf("requeue expired EVM unsigned claim: %w", result.Error)
 	}
-	if result.RowsAffected != 1 {
-		return errors.New("append expired EVM unsigned-claim event: no row inserted")
-	}
+	// Unmoved: evidence committed during the lock; the next pass leaves it to the prepared recovery or reports it.
 	return nil
-}
-
-func expiredUnsignedClaimEventID(withdrawalID uuid.UUID, leaseFence int64, status string) uuid.UUID {
-	identity := fmt.Sprintf("fiatless:evm:unsigned-claim-recovery:%s:%d:%s", withdrawalID, leaseFence, status)
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(identity))
 }

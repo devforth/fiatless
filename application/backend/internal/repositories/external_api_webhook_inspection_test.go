@@ -106,7 +106,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	status := http.StatusInternalServerError
 	fixture := newWebhookFixture(t, func() int { return status })
 	store := newExternalStore(t, fixture.db)
-	fixture.emitEvent(t, "withdrawal.confirmed", `{"amount":"1"}`)
+	fixture.emitEvent(t, "payout.confirmed", `{"amount":"1"}`)
 
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("first attempt: %v", err)
@@ -134,7 +134,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("dead-letter rows = %#v, want exactly one", deadLetters)
 	}
 	dead := deadLetters[0]
-	if dead.EventType != "withdrawal.confirmed" || dead.ReplayGeneration != 0 ||
+	if dead.EventType != "payout.confirmed" || dead.ReplayGeneration != 0 ||
 		dead.ReplayedFromDeliveryID != nil || dead.TerminalAt == nil ||
 		dead.LastStatusCode == nil || *dead.LastStatusCode != http.StatusInternalServerError {
 		t.Fatalf("dead-letter evidence = %#v", dead)

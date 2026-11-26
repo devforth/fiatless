@@ -4,9 +4,9 @@ title: "Payout events"
 
 # Payout events
 
-Every `withdrawal.*` event: the fields its `data` can carry, then each event with an example from the catalog.
+Every `payout.*` event: the fields its `data` can carry, then each event with an example from the catalog.
 
-<StatusRail family="withdrawal" />
+<StatusRail family="payout" />
 
 ## Shared data {#data}
 
@@ -14,7 +14,7 @@ Every `withdrawal.*` event: the fields its `data` can carry, then each event wit
 |---|---|---|
 | `withdrawal_id` | uuid | Same as aggregate_id. |
 | `network_id` | uuid |  |
-| `status` | enum | The payout status after this event. One of `queued`, `signing`, `broadcast`, `confirming`, `confirmed`, `failed`, `reconciliation_required`. |
+| `status` | enum | The payout status after this event. One of `queued`, `signing`, `broadcast`, `confirming`, `confirmed`, `failed`, `reorged`. |
 | `transaction_id` | uuid | Optional. Omitted until linked. |
 | `tx_hash` | string | Optional. Omitted until sent. |
 | `failure_code` | string | Optional. Omitted unless failed. |
@@ -23,10 +23,10 @@ Every `withdrawal.*` event: the fields its `data` can carry, then each event wit
 | `amounts[].amount` | string | Decimal string in asset units. |
 | `last_settled_status` | string | Optional. The status before the reorg; only in reorg events. |
 | `generation` | integer | Optional. Only in reorg events. |
-| `former_inclusion_block_hash` | string | Optional. Only in withdrawal.reorg_detected. |
+| `former_inclusion_block_hash` | string | Optional. Only in payout.reorg_detected. |
 | `inclusion_block_hash` | string | Optional. Only in the events that close a reorg. |
 
-## withdrawal.queued {#withdrawal.queued}
+## payout.queued {#payout.queued}
 
 createWithdrawal accepted the payout.
 
@@ -35,7 +35,7 @@ createWithdrawal accepted the payout.
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c08",
-  "type": "withdrawal.queued",
+  "type": "payout.queued",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -54,7 +54,7 @@ createWithdrawal accepted the payout.
 }
 ```
 
-## withdrawal.signing {#withdrawal.signing}
+## payout.signing {#payout.signing}
 
 A worker is signing the payout.
 
@@ -63,7 +63,7 @@ A worker is signing the payout.
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c09",
-  "type": "withdrawal.signing",
+  "type": "payout.signing",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -82,7 +82,7 @@ A worker is signing the payout.
 }
 ```
 
-## withdrawal.broadcast {#withdrawal.broadcast}
+## payout.broadcast {#payout.broadcast}
 
 A node accepted the signed transaction.
 
@@ -91,7 +91,7 @@ A node accepted the signed transaction.
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c10",
-  "type": "withdrawal.broadcast",
+  "type": "payout.broadcast",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -111,7 +111,7 @@ A node accepted the signed transaction.
 }
 ```
 
-## withdrawal.confirming {#withdrawal.confirming}
+## payout.confirming {#payout.confirming}
 
 The transaction is on chain, below the confirmation policy.
 
@@ -120,7 +120,7 @@ The transaction is on chain, below the confirmation policy.
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c11",
-  "type": "withdrawal.confirming",
+  "type": "payout.confirming",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -141,7 +141,7 @@ The transaction is on chain, below the confirmation policy.
 }
 ```
 
-## withdrawal.confirmed {#withdrawal.confirmed}
+## payout.confirmed {#payout.confirmed}
 
 The payout arrived. This status is final.
 
@@ -150,7 +150,7 @@ The payout arrived. This status is final.
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c12",
-  "type": "withdrawal.confirmed",
+  "type": "payout.confirmed",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -171,7 +171,7 @@ The payout arrived. This status is final.
 }
 ```
 
-## withdrawal.failed {#withdrawal.failed}
+## payout.failed {#payout.failed}
 
 The payout will not be sent. Read failure_code, then create a new payout to try again.
 
@@ -180,7 +180,7 @@ The payout will not be sent. Read failure_code, then create a new payout to try 
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c13",
-  "type": "withdrawal.failed",
+  "type": "payout.failed",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -200,16 +200,16 @@ The payout will not be sent. Read failure_code, then create a new payout to try 
 }
 ```
 
-## withdrawal.attempts_exhausted {#withdrawal.attempts_exhausted}
+## payout.attempts_exhausted {#payout.attempts_exhausted}
 
-Every attempt was spent and nothing was sent. Sent instead of withdrawal.failed.
+Every attempt was spent and nothing was sent. Sent instead of payout.failed.
 
 <p class="fl-caption">Example · from the catalog</p>
 
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c14",
-  "type": "withdrawal.attempts_exhausted",
+  "type": "payout.attempts_exhausted",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -229,7 +229,7 @@ Every attempt was spent and nothing was sent. Sent instead of withdrawal.failed.
 }
 ```
 
-## withdrawal.reorg_detected {#withdrawal.reorg_detected}
+## payout.reorg_detected {#payout.reorg_detected}
 
 A reorg removed the payout's settled transaction; its outcome is being re-established.
 
@@ -238,7 +238,7 @@ A reorg removed the payout's settled transaction; its outcome is being re-establ
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c15",
-  "type": "withdrawal.reorg_detected",
+  "type": "payout.reorg_detected",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -246,7 +246,7 @@ A reorg removed the payout's settled transaction; its outcome is being re-establ
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
     "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "status": "reconciliation_required",
+    "status": "reorged",
     "last_settled_status": "confirmed",
     "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
     "tx_hash": "0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e",
@@ -262,7 +262,7 @@ A reorg removed the payout's settled transaction; its outcome is being re-establ
 }
 ```
 
-## withdrawal.reconfirmed {#withdrawal.reconfirmed}
+## payout.reconfirmed {#payout.reconfirmed}
 
 After a reorg, the payout's transaction confirmed again.
 
@@ -271,7 +271,7 @@ After a reorg, the payout's transaction confirmed again.
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c16",
-  "type": "withdrawal.reconfirmed",
+  "type": "payout.reconfirmed",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -295,7 +295,7 @@ After a reorg, the payout's transaction confirmed again.
 }
 ```
 
-## withdrawal.refailed {#withdrawal.refailed}
+## payout.refailed {#payout.refailed}
 
 After a reorg, the payout's failure stands.
 
@@ -304,7 +304,7 @@ After a reorg, the payout's failure stands.
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c17",
-  "type": "withdrawal.refailed",
+  "type": "payout.refailed",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,
@@ -328,7 +328,7 @@ After a reorg, the payout's failure stands.
 }
 ```
 
-## withdrawal.reorg_resolved {#withdrawal.reorg_resolved}
+## payout.reorg_resolved {#payout.reorg_resolved}
 
 After a reorg, a payout that had not settled is on chain again; status says where it stands.
 
@@ -337,7 +337,7 @@ After a reorg, a payout that had not settled is on chain again; status says wher
 ```json
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c19",
-  "type": "withdrawal.reorg_resolved",
+  "type": "payout.reorg_resolved",
   "aggregate_type": "withdrawal",
   "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "schema_version": 1,

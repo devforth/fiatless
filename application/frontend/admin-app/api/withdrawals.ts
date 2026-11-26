@@ -13,7 +13,7 @@ import {
 // The import cycle with fiatless.ts is inert: neither side runs anything at load time.
 import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
 import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
-import { createWithdrawal, runningAssets, send, type RunningAsset } from "./publicApi.js";
+import { createPayout, runningAssets, send, type RunningAsset } from "./publicApi.js";
 import { RECEIVE_KEY } from "../custom/treasuryReceive.js";
 import { sessionCan } from "../permissions.js";
 import { readShortfalls } from "./overview.js";
@@ -163,7 +163,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   );
 
   // The Idempotency-Key is minted once per submission in the dialog, so a retry reuses it; minting here would queue duplicates.
-  // So this route refuses a missing key instead of minting one, audits it first, and is the only caller of createWithdrawal.
+  // So this route refuses a missing key instead of minting one, audits it first, and is the only caller of createPayout.
   app.post(
     `${CONSOLE_API_BASE}/withdrawals`,
     admin.express.authorize(
@@ -180,7 +180,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
           return;
         }
         // Not req.body: the backend refuses unknown fields such as submission_id and reason.
-        send(res, await createWithdrawal(submission));
+        send(res, await createPayout(submission));
       }),
     ),
   );

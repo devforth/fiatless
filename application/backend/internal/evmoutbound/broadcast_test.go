@@ -67,35 +67,6 @@ func TestAcceptBroadcastRejectsMismatchedHashAndTokenWithoutMutation(t *testing.
 	})
 }
 
-func TestAcceptBroadcastOutboxConflictRollsBackEverything(t *testing.T) {
-	t.Parallel()
-	fixture := seedBroadcastFixture(t)
-	now := databaseTime(t, fixture.db)
-	conflicting := models.OutboxEvent{
-		ID:               uuid.New(),
-		DeduplicationKey: withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID),
-		EventType:        "withdrawal.broadcast", AggregateType: "withdrawal",
-		AggregateID: fixture.prepared.WithdrawalID.String(), SchemaVersion: 1,
-		Payload:    datatypes.JSON([]byte(`{"fixture":true,"status":"conflicting"}`)),
-		OccurredAt: now, AvailableAt: now, CreatedAt: now,
-	}
-	createModel(t, fixture.db, &conflicting)
-
-	if err := fixture.store.AcceptBroadcast(t.Context(), fixture.prepared, fixture.prepared.TxHash); err == nil {
-		t.Fatal("accepted broadcast despite conflicting deterministic outbox key")
-	}
-	assertInitialBroadcastStateWithOutbox(t, fixture, 1)
-	var count int64
-	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("deduplication_key = ?", withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID)).
-		Count(&count).Error; err != nil {
-		t.Fatalf("count conflicting outbox row: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("outbox rows after rollback = %d, want only conflicting row", count)
-	}
-}
-
 func TestMarkBroadcastAmbiguousCreatesOneDurableCaseAndIsIdempotent(t *testing.T) {
 	t.Parallel()
 	fixture := seedBroadcastFixture(t)
@@ -432,19 +403,19 @@ func loadBroadcastSnapshot(t *testing.T, fixture broadcastFixture) broadcastSnap
 	return snapshot
 }
 
-func assertInitialBroadcastState(t *testing.T, fixture broadcastFixture) {
-	t.Helper()
-	assertInitialBroadcastStateWithOutbox(t, fixture, 0)
+// The lifecycle trigger's key for a payout's payout.broadcast.
+func withdrawalBroadcastEventKey(withdrawalID uuid.UUID) string {
+	return "withdrawal:" + withdrawalID.String() + ":withdrawal.broadcast"
 }
 
-func assertInitialBroadcastStateWithOutbox(t *testing.T, fixture broadcastFixture, outboxEvents int64) {
+func assertInitialBroadcastState(t *testing.T, fixture broadcastFixture) {
 	t.Helper()
 	snapshot := loadBroadcastSnapshot(t, fixture)
 	if snapshot.AttemptStatus != "started" || snapshot.AllocationStatus != "signed" ||
 		snapshot.WithdrawalStatus != "signing" || snapshot.WithdrawalTxHash != nil ||
 		snapshot.WithdrawalBroadcast != nil || snapshot.LeaseOwner == nil ||
 		snapshot.ActiveReservations != 2 || snapshot.ReconciliationCases != 0 ||
-		snapshot.OutboxEvents != outboxEvents {
+		snapshot.OutboxEvents != 0 {
 		t.Fatalf("initial broadcast state changed: %+v", snapshot)
 	}
 }
@@ -470,7 +441,7 @@ func assertAcceptedBroadcast(t *testing.T, fixture broadcastFixture, before, aft
 	if err := json.Unmarshal([]byte(encodedPayload), &payload); err != nil {
 		t.Fatalf("decode withdrawal broadcast payload: %v", err)
 	}
-	if payload["withdrawal_id"] != fixture.prepared.WithdrawalID.String() ||
+	if payload["payout_id"] != fixture.prepared.WithdrawalID.String() ||
 		payload["tx_hash"] != fixture.prepared.TxHash || payload["status"] != "broadcast" {
 		t.Fatalf("withdrawal broadcast payload = %#v", payload)
 	}

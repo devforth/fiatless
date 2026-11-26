@@ -22,11 +22,11 @@ export const OPERATIONS = {
   listRates: { method: "GET", path: "/rates" },
   setRateSourceState: { method: "POST", path: "/rates/sources" },
   listBalances: { method: "GET", path: "/balances" },
-  createWithdrawal: { method: "POST", path: "/withdrawals" },
+  createPayout: { method: "POST", path: "/payouts" },
   getTreasury: { method: "GET", path: "/admin/treasury" },
   countTreasury: { method: "POST", path: "/treasury/counts", rule: true },
-  failPayout: { method: "POST", path: "/admin/withdrawals/{id}/fail" },
-  failConsumedNoncePayout: { method: "POST", path: "/admin/withdrawals/{id}/fail-consumed-nonce" },
+  failPayout: { method: "POST", path: "/admin/payouts/{id}/fail" },
+  failConsumedNoncePayout: { method: "POST", path: "/admin/payouts/{id}/fail-consumed-nonce" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
   reviewPaymentArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
   resolvePaymentArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
@@ -44,7 +44,7 @@ export type RunningAsset = { id: string; deposit: boolean; withdraw: boolean };
 export function assetPageOf(body: Json): { assets: RunningAsset[]; next: string | null } {
   if (!Array.isArray(body?.data)) throw new Error("the backend listed no assets");
   const assets = body.data.map((asset: Json) => ({
-    id: String(asset.id), deposit: asset.capabilities?.deposit === true, withdraw: asset.capabilities?.withdraw === true,
+    id: String(asset.id), deposit: asset.capabilities?.deposit === true, withdraw: asset.capabilities?.payout === true,
   }));
   const next = body.next_cursor;
   return { assets, next: typeof next === "string" && next !== "" ? next : null };
@@ -182,7 +182,7 @@ export const READERS = {
   listRates: ratesOf,
   setRateSourceState: doneOf,
   listBalances: balancesOf,
-  createWithdrawal: payoutOf,
+  createPayout: payoutOf,
   getTreasury: treasuryOf,
   countTreasury: countOf,
   failPayout: doneOf,
@@ -206,8 +206,8 @@ export function refusalOf(operation: Operation, status: number, body: Json): Bod
 
 // ---- What the console sends ----
 
-/** The backend's CreateWithdrawalRequest and nothing else: it has additionalProperties: false. */
-export function createWithdrawalRequest(submission: WithdrawalSubmission) {
+/** The backend's CreatePayoutRequest and nothing else: it has additionalProperties: false. */
+export function createPayoutRequest(submission: WithdrawalSubmission) {
   const { type, address, tag } = submission.destination;
   return {
     source: "treasury",
@@ -307,8 +307,8 @@ export async function treasuryNetworks(): Promise<TreasuryNetwork[]> {
 }
 
 // The Idempotency-Key is the submission's id, minted once in the dialog, so a retry of that submission replays it.
-export const createWithdrawal = (submission: WithdrawalSubmission) =>
-  call("createWithdrawal", { body: createWithdrawalRequest(submission), headers: { "Idempotency-Key": submission.submission_id } });
+export const createPayout = (submission: WithdrawalSubmission) =>
+  call("createPayout", { body: createPayoutRequest(submission), headers: { "Idempotency-Key": submission.submission_id } });
 
 export const countTreasury = (submission: CountSubmission, consoleAuditEventId: string) =>
   call("countTreasury", { body: countTreasuryRequest(submission, consoleAuditEventId) });

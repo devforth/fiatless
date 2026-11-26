@@ -25,7 +25,6 @@ var (
 	ErrNoWithdrawal           = errors.New("no eligible EVM withdrawal")
 	ErrLeaseLost              = errors.New("EVM withdrawal lease lost")
 	ErrReconciliationRequired = errors.New("persisted outbound evidence requires reconciliation")
-	ErrAttemptsExhausted      = errors.New("EVM withdrawal attempts exhausted")
 )
 
 type Store struct {
@@ -587,7 +586,8 @@ func (s *Store) Renew(ctx context.Context, lease Lease, leaseDuration time.Durat
 	return renewed.lease(), nil
 }
 
-// Refused once any reservation, nonce, signature or attempt exists: that evidence cannot be discarded.
+// Refused once any reservation, nonce, signature or attempt exists: that evidence cannot be discarded. The last
+// attempt requeues too, and the withdrawal reaper fails it.
 func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.Duration, safeErrorCode string) error {
 	return s.retryPreBroadcast(ctx, lease, delay, safeErrorCode, 0)
 }
@@ -607,12 +607,8 @@ func (s *Store) retryPreBroadcast(
 		return errors.New("invalid EVM withdrawal retry result")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		state, err := lockPreBroadcast(tx, lease)
-		if err != nil {
+		if _, err := lockPreBroadcast(tx, lease); err != nil {
 			return err
-		}
-		if refund == 0 && state.AttemptCount >= state.MaxAttempts {
-			return ErrAttemptsExhausted
 		}
 		result := tx.Exec(`
 			UPDATE withdrawals
@@ -641,21 +637,11 @@ func (s *Store) retryPreBroadcast(
 
 // The code and message must already be safe to expose.
 func (s *Store) FailPreBroadcast(ctx context.Context, lease Lease, safeCode, safeMessage string) error {
-	return s.failPreBroadcast(ctx, lease, safeCode, safeCode, safeMessage)
-}
-
-// Keeps the last retry's code readable; the lifecycle trigger announces withdrawal.attempts_exhausted.
-func (s *Store) ExhaustPreBroadcast(ctx context.Context, lease Lease, lastCode string) error {
-	return s.failPreBroadcast(ctx, lease, outbound.AttemptsExhaustedCode, lastCode,
-		"withdrawal preparation attempts exhausted")
-}
-
-func (s *Store) failPreBroadcast(ctx context.Context, lease Lease, safeCode, lastCode, safeMessage string) error {
 	if err := validateLease(lease); err != nil {
 		return err
 	}
 	safeMessage = strings.TrimSpace(safeMessage)
-	if !validSafeCode(safeCode) || !validSafeCode(lastCode) || safeMessage == "" || len(safeMessage) > 500 {
+	if !validSafeCode(safeCode) || safeMessage == "" || len(safeMessage) > 500 {
 		return errors.New("invalid EVM withdrawal failure result")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -678,7 +664,7 @@ func (s *Store) failPreBroadcast(ctx context.Context, lease Lease, safeCode, las
 			 WHERE id = ? AND status = 'signing'
 			   AND lease_owner = ? AND lease_fencing_token = ?
 			   AND lease_expires_at > clock_timestamp()
-		`, lastCode, safeCode, safeMessage, lease.WithdrawalID, lease.Owner, lease.FencingToken)
+		`, safeCode, safeCode, safeMessage, lease.WithdrawalID, lease.Owner, lease.FencingToken)
 		if result.Error != nil {
 			return fmt.Errorf("fail EVM withdrawal before broadcast: %w", result.Error)
 		}
@@ -694,15 +680,12 @@ type lockedWithdrawal struct {
 	LeaseOwner   string    `gorm:"column:lease_owner"`
 	Fence        int64     `gorm:"column:lease_fencing_token"`
 	LeaseExpires time.Time `gorm:"column:lease_expires_at"`
-	AttemptCount int       `gorm:"column:attempt_count"`
-	MaxAttempts  int       `gorm:"column:max_attempts"`
 }
 
 func lockPreBroadcast(tx *gorm.DB, lease Lease) (lockedWithdrawal, error) {
 	var state lockedWithdrawal
 	result := tx.Raw(`
-		SELECT status, lease_owner, lease_fencing_token, lease_expires_at,
-		       attempt_count, max_attempts
+		SELECT status, lease_owner, lease_fencing_token, lease_expires_at
 		  FROM withdrawals
 		 WHERE id = ?
 		 FOR UPDATE

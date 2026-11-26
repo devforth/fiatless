@@ -538,7 +538,7 @@ export function mergedSpec(spec, catalog) {
 // Local search reads each page from disk; these sections prove the generated pages were indexed.
 export async function assertSearchIndex(
   outDir,
-  anchors = ['/api/wallets#createwallet', '/webhooks/events/withdrawal#withdrawal.failed', '/operate/reference/cli#bind-treasury'],
+  anchors = ['/api/wallets#createwallet', '/webhooks/events/payout#payout.failed', '/operate/reference/cli#bind-treasury'],
 ) {
   const dir = join(outDir, 'assets/chunks')
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('@localSearchIndexroot')) : []

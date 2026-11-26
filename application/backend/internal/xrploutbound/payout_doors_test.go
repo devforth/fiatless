@@ -74,7 +74,7 @@ func failPayoutRoute(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, body map
 			t.Fatal(err)
 		}
 		request := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
-			"/api/v1/admin/withdrawals/"+withdrawalID.String()+"/fail", strings.NewReader(string(encoded)))
+			"/api/v1/admin/payouts/"+withdrawalID.String()+"/fail", strings.NewReader(string(encoded)))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
@@ -152,7 +152,7 @@ func TestAnXRPLPayoutWhoseIssuerCannotBeReadIsFailedFromTheConsoleOnceOverdue(t 
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || '/' || w.failure_code || ' events=' ||
-		       (SELECT count(*) FROM outbox_events WHERE aggregate_id = w.id::text AND event_type = 'withdrawal.failed')
+		       (SELECT count(*) FROM outbox_events WHERE aggregate_id = w.id::text AND event_type = 'payout.failed')
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID); got != "failed/failed_by_operator events=1" {
 		t.Fatalf("the payout is %s", got)
 	}

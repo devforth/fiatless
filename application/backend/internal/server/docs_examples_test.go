@@ -109,10 +109,10 @@ func TestDocsExamples(t *testing.T) {
 			want: `status "OK" is not a number`},
 		{name: "a capture that is not NAME=path", old: "WALLET_ID=id", new: "wallet_id=id",
 			want: `createWallet 201: capture "wallet_id=id" is not NAME=path`},
-		{name: "a marker without its blocks", old: "<!-- run: getWithdrawal 200 -->",
-			new:  "<!-- run: getWithdrawal 200 -->\n<!-- run: getWithdrawal 200 -->",
-			want: "getWithdrawal 200: the marker has no sh block and json response"},
-		{name: "a marker the parser skips", old: "<!-- run: getWithdrawal 200 -->", new: "Read it back. <!-- run: getWithdrawal 200 -->",
+		{name: "a marker without its blocks", old: "<!-- run: getPayout 200 -->",
+			new:  "<!-- run: getPayout 200 -->\n<!-- run: getPayout 200 -->",
+			want: "getPayout 200: the marker has no sh block and json response"},
+		{name: "a marker the parser skips", old: "<!-- run: getPayout 200 -->", new: "Read it back. <!-- run: getPayout 200 -->",
 			want: "docs_example_fixture.md: 7 run markers, but 6 stand on their own line outside a code block"},
 		{name: "a block in another language", old: "```sh\n" + networks, new: "```bash\n" + networks,
 			want: `listNetworks 200: the marker takes a sh block, then its json response; found a "bash" block`},
@@ -430,7 +430,7 @@ func startDocsInstall(t *testing.T) docsInstall {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte(docsExampleKey))
-	keys := fmt.Sprintf(`[{"id":"docs","sha256":"%s","scopes":["ledger:read","wallets:write","withdrawals:write","webhooks:manage"]}]`,
+	keys := fmt.Sprintf(`[{"id":"docs","sha256":"%s","scopes":["ledger:read","wallets:write","payouts:write","webhooks:manage"]}]`,
 		hex.EncodeToString(digest[:]))
 	webhookConfig := config.WebhookConfig{SigningKey: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))}
 	router := newRouter(&app.App{Config: &config.Config{

@@ -44,8 +44,7 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 		t.Fatal(err)
 	}
 	if withdrawal.Status != models.WithdrawalStatusBroadcast ||
-		withdrawal.LastSettledStatus != models.WithdrawalStatusBroadcast ||
-		withdrawal.EffectiveStatus != "reconciliation_required" ||
+		withdrawal.EffectiveStatus != "reorged" ||
 		withdrawal.ChainTransactionID == nil || *withdrawal.ChainTransactionID != fixture.transaction.ID ||
 		withdrawal.TxHash == nil || *withdrawal.TxHash != fixture.transaction.TxHash ||
 		withdrawal.Transaction == nil || withdrawal.Transaction.ID != fixture.transaction.ID {

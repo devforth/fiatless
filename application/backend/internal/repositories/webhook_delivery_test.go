@@ -186,7 +186,7 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
 	t.Parallel()
 	fixture := newWebhookFixture(t, func() int { return http.StatusInternalServerError })
-	eventID := fixture.emitEvent(t, "withdrawal.confirmed", `{"ok":false}`)
+	eventID := fixture.emitEvent(t, "payout.confirmed", `{"ok":false}`)
 
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("attempt webhook: %v", err)
@@ -215,7 +215,7 @@ func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
 func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
 	t.Parallel()
 	fixture := newWebhookFixture(t, func() int { return http.StatusGone })
-	eventID := fixture.emitEvent(t, "withdrawal.confirmed", `{"ok":false}`)
+	eventID := fixture.emitEvent(t, "payout.confirmed", `{"ok":false}`)
 
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("attempt webhook: %v", err)

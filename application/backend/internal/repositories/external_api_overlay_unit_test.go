@@ -17,7 +17,6 @@ func TestMarshalWithdrawalRecordUsesEffectiveAndPersistedStatuses(t *testing.T) 
 		Amount:             testutil.MustParseExactAmount("1"),
 		Status:             models.WithdrawalStatusConfirmed,
 		EffectiveStatus:    "operator_attention",
-		LastSettledStatus:  models.WithdrawalStatusConfirmed,
 		DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 	}
 	body, err := marshalWithdrawalRecord(record)
@@ -28,7 +27,7 @@ func TestMarshalWithdrawalRecordUsesEffectiveAndPersistedStatuses(t *testing.T) 
 	if err := json.Unmarshal(body, &document); err != nil {
 		t.Fatal(err)
 	}
-	if document["status"] != "operator_attention" || document["last_settled_status"] != "confirmed" {
+	if _, settled := document["last_settled_status"]; document["status"] != "operator_attention" || settled {
 		t.Fatalf("marshalled withdrawal status overlay = %#v", document)
 	}
 	for _, forbidden := range []string{"signed_transaction_bytes", "signed_bytes", "case_id", "reason_code"} {

@@ -11,16 +11,16 @@ func TestOnlyTheGenericWithdrawalRouteMovesMoney(t *testing.T) {
 	for _, definition := range apiRoutePolicyDefinitions {
 		spendsMoney := false
 		for _, scope := range definition.scopes {
-			if scope == apiauth.ScopeWithdrawalsWrite {
+			if scope == apiauth.ScopePayoutsWrite {
 				spendsMoney = true
 			}
 		}
 		if !spendsMoney {
 			continue
 		}
-		if definition.path != "/api/v1/withdrawals" {
+		if definition.path != "/api/v1/payouts" {
 			t.Fatalf(
-				"%s %s grants withdrawals:write; only POST /api/v1/withdrawals may move money, "+
+				"%s %s grants payouts:write; only POST /api/v1/payouts may move money, "+
 					"because it is the only path with a durable intent, holds and recovery",
 				definition.method, definition.path)
 		}

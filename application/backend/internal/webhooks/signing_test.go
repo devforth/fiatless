@@ -111,7 +111,7 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 	signer := testSigner(t)
 	endpoint := uuid.New()
 	signedAt := time.Unix(1_700_000_000, 0).UTC()
-	body := []byte(`{"id":"evt_1","type":"withdrawal.confirmed"}`)
+	body := []byte(`{"id":"evt_1","type":"payout.confirmed"}`)
 
 	secret, err := signer.EndpointSecret(endpoint, 1)
 	if err != nil {
@@ -168,7 +168,7 @@ func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 	}
 	first := time.Unix(1_700_000_000, 0).UTC()
 	retry := first.Add(90 * time.Second)
-	body := []byte(`{"id":"3f1b0c6e-0000-4000-8000-000000000001","type":"withdrawal.confirmed"}`)
+	body := []byte(`{"id":"3f1b0c6e-0000-4000-8000-000000000001","type":"payout.confirmed"}`)
 
 	recorded := map[string]int{}
 	for _, attempt := range []time.Time{first, retry} {

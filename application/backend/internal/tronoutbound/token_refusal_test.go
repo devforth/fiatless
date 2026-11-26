@@ -26,8 +26,7 @@ const refusedPayout = `
 	       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id AND status = 'active') || '/' ||
 	       COALESCE((SELECT string_agg(event_type, ',' ORDER BY event_type) FROM outbox_events
 	                  WHERE aggregate_id = w.id::text
-	                    AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed',
-	                                       'withdrawal.attempts_exhausted')), '-')
+	                    AND event_type IN ('payout.confirmed', 'payout.failed')), '-')
 	  FROM withdrawals AS w WHERE id = ?`
 
 // TRX and the token's balanceOf, which a frozen holder still answers.
@@ -115,7 +114,7 @@ func TestAPayoutOfATokenThatRefusesTheTreasuryFailsUnsignedAndPayableReadsZero(t
 	f.runShipped(t, node, 2)
 
 	if got := f.text(t, refusedPayout, token.withdrawalID); got !=
-		"failed/"+treasurycustody.TokenRefusesTreasury+"/1/0/0/withdrawal.failed" {
+		"failed/"+treasurycustody.TokenRefusesTreasury+"/1/0/0/payout.failed" {
 		t.Fatalf("the payout is %s, want failed by the token's refusal on its first attempt, nothing signed or held", got)
 	}
 	if node.sent != 0 || node.simulations != 3 {
@@ -152,7 +151,7 @@ func TestAPayoutToADestinationTheTokenRefusesFailsUnsignedAndKeepsPayable(t *tes
 	f.runShipped(t, node, 1)
 
 	if got := f.text(t, refusedPayout, token.withdrawalID); got !=
-		"failed/"+treasurycustody.TokenRefusesTransfer+"/1/0/0/withdrawal.failed" {
+		"failed/"+treasurycustody.TokenRefusesTransfer+"/1/0/0/payout.failed" {
 		t.Fatalf("the payout is %s, want failed by the transfer's refusal on its first attempt", got)
 	}
 	if node.sent != 0 {
@@ -400,7 +399,7 @@ func TestATronSuccessThatMovedNothingSettlesFailed(t *testing.T) {
 	f.settleWithShippedDefaults(t)
 
 	if got := f.text(t, refusedPayout, token.withdrawalID); got !=
-		"failed/protocol_execution_failed/1/1/0/withdrawal.failed" {
+		"failed/protocol_execution_failed/1/1/0/payout.failed" {
 		t.Fatalf("the payout is %s, want failed with its fee posted and nothing else charged", got)
 	}
 	if got := f.text(t, `SELECT failure_message FROM withdrawals WHERE id = ?`, token.withdrawalID); got !=

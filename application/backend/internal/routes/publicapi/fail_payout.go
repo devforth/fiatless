@@ -22,7 +22,7 @@ func NewFailPayoutHandler(db *gorm.DB) *FailPayoutHandler {
 }
 
 func (h *FailPayoutHandler) Register(router *routes.Router) {
-	router.Handle("POST /api/v1/admin/withdrawals/{id}/fail", adaptError(h.Fail))
+	router.Handle("POST /api/v1/admin/payouts/{id}/fail", adaptError(h.Fail))
 }
 
 type failPayoutConflict struct {
@@ -73,7 +73,7 @@ func (h *FailPayoutHandler) Fail(w http.ResponseWriter, r *http.Request) error {
 	case errors.Is(err, ops.ErrInvalidFailPayout):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrFailPayoutNotFound):
-		return apiError(http.StatusNotFound, errorCodeNotFound, "no such withdrawal", err)
+		return apiError(http.StatusNotFound, errorCodeNotFound, "no such payout", err)
 	case err != nil:
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
 	}

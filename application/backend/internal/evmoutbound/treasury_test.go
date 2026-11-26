@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
+	"fiatless/internal/withdrawalreaper"
 
 	"github.com/ethereum/go-ethereum/common"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -297,7 +298,8 @@ func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 	}
 }
 
-// A transfer the node refuses spends its attempt; the last one ends as withdrawal.attempts_exhausted, as on every lane.
+// A transfer the node refuses spends its attempt; the lane requeues the last one and the reaper fails it as
+// attempts_exhausted, as on every lane, keeping why that attempt ended.
 func TestAnEVMPayoutOutOfAttemptsBeforeSigningEndsAttemptsExhausted(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -318,24 +320,40 @@ func TestAnEVMPayoutOutOfAttemptsBeforeSigningEndsAttemptsExhausted(t *testing.T
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: test.node},
 				func(worker *Worker) { cycle(t, worker, 1) })
 
-			var got string
-			if err := fixture.db.Raw(`
-				SELECT status || '/' || COALESCE(failure_code, '-') || '/' || COALESCE(last_error, '-')
-				  FROM withdrawals WHERE id = ?`, withdrawalID).Scan(&got).Error; err != nil {
+			outcome := func() string {
+				var got string
+				if err := fixture.db.Raw(`
+					SELECT status || '/' || COALESCE(failure_code, '-') || '/' || COALESCE(last_error, '-')
+					  FROM withdrawals WHERE id = ?`, withdrawalID).Scan(&got).Error; err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			if got, want := outcome(), "queued/-/rpc_estimate_refused"; got != want {
+				t.Fatalf("after the lane: status/failure/last error = %s, want %s", got, want)
+			}
+			testutil.MustExec(t, fixture.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
+				withdrawalID)
+			reaper, err := withdrawalreaper.NewStore(fixture.db)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if want := "failed/attempts_exhausted/rpc_estimate_refused"; got != want {
+			if failed, err := reaper.FailExhausted(t.Context(), []uuid.UUID{fixture.blockchainID}, 10); err != nil ||
+				failed != 1 {
+				t.Fatalf("the reaper failed %d (%v), want the spent payout", failed, err)
+			}
+			if got, want := outcome(), "failed/attempts_exhausted/rpc_estimate_refused"; got != want {
 				t.Fatalf("status/failure/last error = %s, want %s", got, want)
 			}
 			var events []string
 			if err := fixture.db.Raw(`
-				SELECT event_type FROM outbox_events
-				 WHERE aggregate_id = ? AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
-				 ORDER BY occurred_at`, withdrawalID.String()).Scan(&events).Error; err != nil {
+				SELECT event_type || '/' || COALESCE(payload->'failure'->>'code', '-') FROM outbox_events
+				 WHERE aggregate_id = ? AND event_type = 'payout.failed'`, withdrawalID.String()).
+				Scan(&events).Error; err != nil {
 				t.Fatal(err)
 			}
-			if len(events) != 1 || events[0] != "withdrawal.attempts_exhausted" {
-				t.Fatalf("terminal events = %v, want exactly [withdrawal.attempts_exhausted]", events)
+			if len(events) != 1 || events[0] != "payout.failed/attempts_exhausted" {
+				t.Fatalf("terminal events = %v, want exactly one payout.failed with attempts_exhausted", events)
 			}
 		})
 	}

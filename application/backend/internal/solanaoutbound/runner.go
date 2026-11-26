@@ -159,7 +159,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		if outbound.IsInsufficientBalance(err) {
 			// A precondition, not a delivery: fail now rather than retry to the same answer.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
-				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+				"insufficient_balance", "insufficient confirmed balance for the payout")
 		}
 		if outbound.IsCheckpointUnavailable(err) {
 			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))

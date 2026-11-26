@@ -95,9 +95,9 @@ func TestTwoTokenPayoutsToOneNewOwnerPostItsRentOnce(t *testing.T) {
 	}
 	for id, want := range map[uuid.UUID]string{
 		first: "confirmed/-: - holds=account_rent:consumed,network_fee:consumed,principal:consumed " +
-			"postings=network_fee:0.000005,principal:2.5,rent:0.00203928 events=withdrawal.confirmed",
+			"postings=network_fee:0.000005,principal:2.5,rent:0.00203928 events=payout.confirmed",
 		second: "confirmed/-: - holds=account_rent:released:rent_not_charged,network_fee:consumed,principal:consumed " +
-			"postings=network_fee:0.000005,principal:1 events=withdrawal.confirmed",
+			"postings=network_fee:0.000005,principal:1 events=payout.confirmed",
 	} {
 		if got := f.scalar(t, settledPayout, id); got != want {
 			t.Errorf("payout %s settled\n%s\nwant\n%s", id, got, want)

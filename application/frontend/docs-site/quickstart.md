@@ -7,7 +7,7 @@ Give a customer an address, take a payment on it, and send a payout. Each step e
 | Variable | Value |
 |---|---|
 | `$FIATLESS_URL` | The install's API origin, from its operator |
-| `$FIATLESS_KEY` | An API key with `ledger:read`, `wallets:write`, `withdrawals:write` and `webhooks:manage` |
+| `$FIATLESS_KEY` | An API key with `ledger:read`, `wallets:write`, `payouts:write` and `webhooks:manage` |
 | `$WEBHOOK_URL` | An https URL on your server that answers `2xx`; plain http works too, with events sent in clear text |
 
 ## 1. Pick a network and an asset
@@ -63,7 +63,7 @@ curl -sS "$FIATLESS_URL/api/v1/assets?network=$NETWORK" \
       "name": "Bitcoin",
       "symbol": "BTC",
       "logo_url": "/static/btc.svg",
-      "capabilities": { "deposit": true, "withdraw": true }
+      "capabilities": { "deposit": true, "payout": true }
     }
   ],
   "next_cursor": null
@@ -208,11 +208,10 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK" \
 
 Payouts leave from the treasury. A payout the treasury cannot fund yet waits in `queued`: see [When money is short](/payouts#when-money-is-short).
 
-<!-- run: createWithdrawal 202 -->
+<!-- run: createPayout 202 -->
 ```sh
-curl -sS "$FIATLESS_URL/api/v1/withdrawals" \
+curl -sS "$FIATLESS_URL/api/v1/payouts" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
-  -H "Idempotency-Key: payout-8842-1" \
   --json @- <<JSON
 {"source": "treasury", "asset_id": "$ASSET_ID", "amount": "0.1",
  "destination": {"address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"},
@@ -220,7 +219,7 @@ curl -sS "$FIATLESS_URL/api/v1/withdrawals" \
 JSON
 ```
 
-<p class="fl-caption">202 Accepted · Location: /api/v1/withdrawals/{id}</p>
+<p class="fl-caption">202 Accepted · Location: /api/v1/payouts/{id}</p>
 
 ```json
 {
@@ -239,7 +238,6 @@ JSON
   "external_id": "payout-8842",
   "status": "queued",
   "waiting_reason": null,
-  "last_settled_status": "queued",
   "chain_transaction_id": null,
   "tx_hash": null,
   "failure": null,
@@ -250,7 +248,7 @@ JSON
 }
 ```
 
-<StatusRail family="withdrawal" current="queued" />
+<StatusRail family="payout" current="queued" />
 
 ::: danger
 A payout cannot be cancelled. Check the `destination` before you send.
@@ -258,4 +256,4 @@ A payout cannot be cancelled. Check the `destination` before you send.
 
 Retry with the same `external_id`: a repeat answers with this payout, however late, and never queues a second one.
 
-**Done when** `withdrawal.confirmed` arrives, or `getWithdrawal` shows `status: "confirmed"`.
+**Done when** `payout.confirmed` arrives, or `getPayout` shows `status: "confirmed"`.

@@ -251,22 +251,23 @@ func TestAReincludedFailedPayoutSendsRefailed(t *testing.T) {
 	if err := fixture.db.Raw(`
 		SELECT event_type, payload::text AS payload FROM outbox_events
 		 WHERE aggregate_id = ?
-		   AND event_type IN ('withdrawal.reconfirmed', 'withdrawal.refailed', 'withdrawal.reorg_resolved')
+		   AND event_type LIKE 'payout.reorg%'
 		 ORDER BY created_at, event_type
 	`, fixture.withdrawalID.String()).Scan(&events).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 1 || events[0].EventType != "withdrawal.refailed" {
-		t.Fatalf("resolution events = %+v, want one withdrawal.refailed", events)
+	if len(events) != 2 || events[1].EventType != "payout.reorg_resolved" {
+		t.Fatalf("reorg events = %+v, want payout.reorg_detected then one payout.reorg_resolved", events)
 	}
-	var data struct {
-		Status            string `json:"status"`
-		LastSettledStatus string `json:"last_settled_status"`
-		Generation        int64  `json:"generation"`
+	var data map[string]any
+	if err := json.Unmarshal([]byte(events[1].Payload), &data); err != nil || data["status"] != "failed" ||
+		data["failure"] == nil {
+		t.Fatalf("payout.reorg_resolved data = %s (err %v), want the payout failed, with its failure",
+			events[1].Payload, err)
 	}
-	if err := json.Unmarshal([]byte(events[0].Payload), &data); err != nil ||
-		data.Status != "failed" || data.LastSettledStatus != "failed" || data.Generation != 1 {
-		t.Fatalf("withdrawal.refailed data = %s (err %v), want failed after failed, generation 1",
-			events[0].Payload, err)
+	for _, dropped := range []string{"last_settled_status", "generation", "inclusion_block_hash"} {
+		if _, sent := data[dropped]; sent {
+			t.Fatalf("payout.reorg_resolved data carries %s: %s", dropped, events[1].Payload)
+		}
 	}
 }

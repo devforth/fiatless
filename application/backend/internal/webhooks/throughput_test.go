@@ -94,7 +94,7 @@ func emitEvents(t *testing.T, db *gorm.DB, n int) {
 	testutil.MustExec(t, db, `
 		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 		                           payload, occurred_at, available_at, created_at)
-		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), 'withdrawal.confirmed', 'withdrawal',
+		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), 'payout.confirmed', 'withdrawal',
 		       gen_random_uuid()::text, 1, '{}', clock_timestamp(), clock_timestamp(), clock_timestamp()
 		  FROM generate_series(1, ?)`, n)
 }

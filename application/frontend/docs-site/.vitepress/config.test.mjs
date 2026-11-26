@@ -26,7 +26,7 @@ test('the site renders facts, refuses unknown names and highlights with the two-
 
 test('the config carries the rails and the mark, and drops the footer links', () => {
   const { themeConfig } = config
-  assert.deepEqual(Object.keys(themeConfig.rails), ['transaction', 'withdrawal'])
+  assert.deepEqual(Object.keys(themeConfig.rails), ['transaction', 'payout'])
   assert.match(themeConfig.mark, /fill="currentColor"/)
   assert.deepEqual(themeConfig.docFooter, { prev: false, next: false })
   assert.equal(config.appearance, 'force-auto')

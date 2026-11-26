@@ -13,25 +13,25 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestPublicAPIWithdrawalReorgOverlayPreservesSettledStatus(t *testing.T) {
+func TestPublicAPIWithdrawalReorgOverlayReadsReorged(t *testing.T) {
 	withdrawalID := uuid.New()
 	now := time.Date(2026, time.July, 18, 10, 0, 0, 0, time.UTC)
 	store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 		ID: withdrawalID, NetworkID: uuid.New(), AssetID: uuid.New(),
 		Amount: testutil.MustParseExactAmount("1"), Source: "treasury", DestinationAddress: testBitcoinSignetP2WPKH,
 		DestinationType: "address", FeePolicy: "normal", Status: models.WithdrawalStatusConfirmed,
-		EffectiveStatus: "reconciliation_required", LastSettledStatus: models.WithdrawalStatusConfirmed,
-		CreatedAt: now, UpdatedAt: now,
+		EffectiveStatus: "reorged",
+		CreatedAt:       now, UpdatedAt: now,
 	}}
 
-	request := pathRequest(http.MethodGet, "/api/v1/withdrawals/"+withdrawalID.String(), withdrawalID)
+	request := pathRequest(http.MethodGet, "/api/v1/payouts/"+withdrawalID.String(), withdrawalID)
 	response := execute(t, newTestHandler(store).GetWithdrawal, withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	assertMatchesSpec(t, "getWithdrawal", response.Code, response.Body.Bytes())
+	assertMatchesSpec(t, "getPayout", response.Code, response.Body.Bytes())
 	document := decodeJSONDocument(t, response)
-	if document["status"] != "reconciliation_required" || document["last_settled_status"] != "confirmed" {
+	if _, settled := document["last_settled_status"]; document["status"] != "reorged" || settled {
 		t.Fatalf("withdrawal reorg status overlay = %#v", document)
 	}
 	for _, forbidden := range []string{"case_id", "reason", "signed_bytes", "signed_transaction"} {

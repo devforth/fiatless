@@ -412,7 +412,7 @@ func parityRouter(handler *publicapi.Handler, mode config.Mode) http.Handler {
 	merchant := sha256.Sum256([]byte(parityMerchantSecret))
 	sweepOnly := sha256.Sum256([]byte(paritySweepOnlySecret))
 	keysJSON := fmt.Sprintf(`[
-		{"id":"merchant","sha256":%q,"scopes":["ledger:read","wallets:write","withdrawals:write","webhooks:manage","admin:metrics","admin:chains"]},
+		{"id":"merchant","sha256":%q,"scopes":["ledger:read","wallets:write","payouts:write","webhooks:manage","admin:metrics","admin:chains"]},
 		{"id":"sweep","sha256":%q,"scopes":["admin:sweep"]}]`,
 		hex.EncodeToString(merchant[:]), hex.EncodeToString(sweepOnly[:]))
 	return newRouter(&app.App{Config: &config.Config{

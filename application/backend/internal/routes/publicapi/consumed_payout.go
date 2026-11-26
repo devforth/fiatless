@@ -22,7 +22,7 @@ func NewConsumedPayoutHandler(db *gorm.DB) *ConsumedPayoutHandler {
 }
 
 func (h *ConsumedPayoutHandler) Register(router *routes.Router) {
-	router.Handle("POST /api/v1/admin/withdrawals/{id}/fail-consumed-nonce", adaptError(h.Fail))
+	router.Handle("POST /api/v1/admin/payouts/{id}/fail-consumed-nonce", adaptError(h.Fail))
 }
 
 type consumedPayoutConflict struct {
@@ -70,7 +70,7 @@ func (h *ConsumedPayoutHandler) Fail(w http.ResponseWriter, r *http.Request) err
 	case errors.Is(err, ops.ErrInvalidConsumedPayout):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrConsumedPayoutNotFound):
-		return apiError(http.StatusNotFound, errorCodeNotFound, "no such withdrawal", err)
+		return apiError(http.StatusNotFound, errorCodeNotFound, "no such payout", err)
 	case err != nil:
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
 	}

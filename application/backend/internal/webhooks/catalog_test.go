@@ -21,7 +21,7 @@ import (
 var eventAggregates = map[string]string{
 	"wallet":      "deposit_wallet",
 	"transaction": "chain_transaction",
-	"withdrawal":  "withdrawal",
+	"payout":      "withdrawal",
 }
 
 func loadCatalog(t *testing.T) testutil.OpenAPIDocument {
@@ -328,7 +328,7 @@ func TestTheCheckFailsATestThatEmitsAnUndocumentedEvent(t *testing.T) {
 	catalog := loadCatalog(t)
 	db := testutil.NewPostgresDB(t)
 	id := insertOutboxEvent(t, db, "check:undocumented", "withdrawal.renamed", "withdrawal",
-		encode(t, exampleData(t, catalog, "withdrawal.queued")))
+		encode(t, exampleData(t, catalog, "payout.queued")))
 	removeAfterTest(t, db, id)
 
 	recorder := &recordingTB{TB: t}
@@ -343,25 +343,26 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	catalog := loadCatalog(t)
 	db := testutil.NewPostgresDB(t)
 
-	extra := exampleData(t, catalog, "withdrawal.broadcast")
+	extra := exampleData(t, catalog, "payout.broadcast")
 	extra["broadcast_attempt_id"] = uuid.NewString()
 	missing := exampleData(t, catalog, "transaction.confirmed")
 	delete(missing, "canonicality_generation")
 	mistyped := exampleData(t, catalog, "transaction.reverted")
 	mistyped["canonicality_generation"] = "2"
-	renamed := exampleData(t, catalog, "withdrawal.queued")
-	renamed["amounts"] = []any{map[string]any{"chain_asset_id": uuid.NewString(), "amount": "0.01"}}
-	amountless := exampleData(t, catalog, "withdrawal.retry_scheduled")
-	delete(amountless, "amounts")
+	renamed := exampleData(t, catalog, "payout.queued")
+	renamed["chain_asset_id"] = renamed["asset_id"]
+	delete(renamed, "asset_id")
+	amountless := exampleData(t, catalog, "payout.reorg_detected")
+	delete(amountless, "amount")
 
 	removeAfterTest(t, db,
-		insertOutboxEvent(t, db, "check:valid", "withdrawal.confirmed", "withdrawal",
-			encode(t, exampleData(t, catalog, "withdrawal.confirmed"))),
-		insertOutboxEvent(t, db, "check:extra", "withdrawal.broadcast", "withdrawal", encode(t, extra)),
+		insertOutboxEvent(t, db, "check:valid", "payout.confirmed", "withdrawal",
+			encode(t, exampleData(t, catalog, "payout.confirmed"))),
+		insertOutboxEvent(t, db, "check:extra", "payout.broadcast", "withdrawal", encode(t, extra)),
 		insertOutboxEvent(t, db, "check:missing", "transaction.confirmed", "chain_transaction", encode(t, missing)),
 		insertOutboxEvent(t, db, "check:mistyped", "transaction.reverted", "chain_transaction", encode(t, mistyped)),
-		insertOutboxEvent(t, db, "check:renamed", "withdrawal.queued", "withdrawal", encode(t, renamed)),
-		insertOutboxEvent(t, db, "check:amountless", "withdrawal.retry_scheduled", "withdrawal", encode(t, amountless)),
+		insertOutboxEvent(t, db, "check:renamed", "payout.queued", "withdrawal", encode(t, renamed)),
+		insertOutboxEvent(t, db, "check:amountless", "payout.reorg_detected", "withdrawal", encode(t, amountless)),
 		insertOutboxEvent(t, db, "check:aggregate", "wallet.deposit_credited", "withdrawal",
 			encode(t, exampleData(t, catalog, "wallet.deposit_credited"))),
 	)
@@ -369,12 +370,12 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	recorder := &recordingTB{TB: t}
 	testutil.CheckWebhookEvents(recorder, db)
 	want := []string{
-		`webhook event withdrawal.broadcast (key check:extra) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "broadcast_attempt_id"`,
+		`webhook event payout.broadcast (key check:extra) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "broadcast_attempt_id"`,
 		`webhook event transaction.confirmed (key check:missing) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "canonicality_generation"`,
 		`webhook event transaction.reverted (key check:mistyped) breaks api/fiatless-v1-webhooks.yaml: $.data.canonicality_generation: type: "2" is not integer`,
-		`webhook event withdrawal.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data.amounts[0]: required: missing property "asset_id"`,
-		`webhook event withdrawal.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data.amounts[0]: additionalProperties: unexpected property "chain_asset_id"`,
-		`webhook event withdrawal.retry_scheduled (key check:amountless) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "amounts"`,
+		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "asset_id"`,
+		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "chain_asset_id"`,
+		`webhook event payout.reorg_detected (key check:amountless) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "amount"`,
 		`webhook event wallet.deposit_credited (key check:aggregate) breaks api/fiatless-v1-webhooks.yaml: $.aggregate_type: const: "withdrawal" is not "deposit_wallet"`,
 	}
 	sort.Strings(want)
@@ -441,12 +442,12 @@ func TestTheChecksOwnExamplesNeverCountAsEmitted(t *testing.T) {
 func TestOnlyAWritersValidEventCountsAsEmitted(t *testing.T) {
 	catalog := loadCatalog(t)
 	db := testutil.NewPostgresDB(t)
-	valid := exampleData(t, catalog, "withdrawal.confirmed")
-	broken := exampleData(t, catalog, "withdrawal.broadcast")
+	valid := exampleData(t, catalog, "payout.confirmed")
+	broken := exampleData(t, catalog, "payout.broadcast")
 	broken["broadcast_attempt_id"] = uuid.NewString()
 	removeAfterTest(t, db,
-		insertOutboxEvent(t, db, "writer:valid", "withdrawal.confirmed", "withdrawal", encode(t, valid)),
-		insertOutboxEvent(t, db, "writer:broken", "withdrawal.broadcast", "withdrawal", encode(t, broken)),
+		insertOutboxEvent(t, db, "writer:valid", "payout.confirmed", "withdrawal", encode(t, valid)),
+		insertOutboxEvent(t, db, "writer:broken", "payout.broadcast", "withdrawal", encode(t, broken)),
 		insertOutboxEvent(t, db, "check:valid", "transaction.confirmed", "chain_transaction",
 			encode(t, exampleData(t, catalog, "transaction.confirmed"))),
 	)
@@ -458,9 +459,9 @@ func TestOnlyAWritersValidEventCountsAsEmitted(t *testing.T) {
 	if len(recorder.errors) != 1 || !strings.Contains(recorder.errors[0], "(key writer:broken)") {
 		t.Fatalf("the check reported %q, want one error for writer:broken", recorder.errors)
 	}
-	want := []string{"withdrawal.confirmed"}
+	want := []string{"payout.confirmed"}
 	for _, path := range testutil.WebhookDataPaths("", valid) {
-		want = append(want, "withdrawal.confirmed "+path)
+		want = append(want, "payout.confirmed "+path)
 	}
 	sort.Strings(want)
 	if got := readObserved(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -493,7 +494,7 @@ func TestCoverageGapsNameWhatNoTestEmitted(t *testing.T) {
 		t.Fatalf("full coverage reported gaps %q (err %v)", gaps, err)
 	}
 
-	delete(observed, "withdrawal.refailed")
+	delete(observed, "payout.reorg_resolved")
 	for line := range observed {
 		if strings.HasSuffix(line, " amounts[].asset_id") && family(line) == "transaction" {
 			delete(observed, line)
@@ -504,8 +505,8 @@ func TestCoverageGapsNameWhatNoTestEmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
+		"no test emitted payout.reorg_resolved",
 		"no test emitted transaction.* data property amounts[].asset_id",
-		"no test emitted withdrawal.refailed",
 	}
 	if strings.Join(gaps, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("gaps = %q, want %q", gaps, want)

@@ -104,7 +104,7 @@ func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID str
 }
 
 // Runs after every DB test, over each payout a writer left: payouts.md's rule ends at one event in every delivery
-// order, and at the final status getWithdrawal shows, unless at a reorg_detected whose case ended with no event.
+// order, and at the final status getPayout shows, unless at a reorg_detected whose case ended with no event.
 func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 	tb.Helper()
 	// A test that leaves an older schema behind has nothing this check reads.
@@ -170,7 +170,7 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		if found == nil {
 			found = &payout{status: row.Status, superseded: row.Superseded}
 			if row.Open {
-				found.status = "reconciliation_required"
+				found.status = "reorged"
 			}
 			payouts[row.AggregateID] = found
 		}
@@ -185,8 +185,8 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		}
 		end, final := ends[0], found.status == "confirmed" || found.status == "failed"
 		if final && !strings.HasSuffix(end, "/"+found.status) &&
-			!(found.superseded && end == "withdrawal.reorg_detected/reconciliation_required") {
-			tb.Errorf("payout %s: getWithdrawal shows %s, but a merchant applying payouts.md's rule ends at %s",
+			!(found.superseded && end == "payout.reorg_detected/reorged") {
+			tb.Errorf("payout %s: getPayout shows %s, but a merchant applying payouts.md's rule ends at %s",
 				id, found.status, end)
 		}
 	}

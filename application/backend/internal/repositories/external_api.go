@@ -41,7 +41,7 @@ var (
 	// A Bitcoin payout below its destination script's dust limit: no node relays such an output.
 	ErrAmountBelowDust = errors.New("amount is below the destination's dust limit")
 	// An active asset whose withdraw capability is off, by its row or its network's payout lane.
-	ErrWithdrawalsOff = fmt.Errorf("%w: withdrawals of this asset are off", ErrAssetUnavailable)
+	ErrWithdrawalsOff = fmt.Errorf("%w: payouts of this asset are off", ErrAssetUnavailable)
 	// A payout already holds this external_id with another asset, amount, destination or fee policy.
 	ErrWithdrawalExternalIDConflict = fmt.Errorf("%w: external_id was already used for another payout",
 		ErrExternalAPIConflict)
@@ -340,7 +340,6 @@ type WithdrawalRecord struct {
 	ExternalID         *string
 	Status             models.WithdrawalStatus
 	EffectiveStatus    string
-	LastSettledStatus  models.WithdrawalStatus
 	ChainTransactionID *uuid.UUID
 	TxHash             *string
 	FailureCode        *string          `json:"-"`
@@ -1235,7 +1234,6 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.requested_by,
 			withdrawal.external_id,
 			withdrawal.status,
-			withdrawal.status AS last_settled_status,
 			CASE WHEN EXISTS (
 				SELECT 1
 				  FROM outbound_canonical_reorg_cases reorg_case
@@ -1243,7 +1241,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
 				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
 				   AND reorg_case.status <> 'resolved'
-			) THEN 'reconciliation_required' ELSE withdrawal.status END AS effective_status,
+			) THEN 'reorged' ELSE withdrawal.status END AS effective_status,
 			-- A superseded case's transaction is dead: the payout's own columns name what pays it.
 			COALESCE((
 				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.chain_transaction_id END
@@ -1281,9 +1279,6 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 	}
 	if result.RowsAffected == 0 {
 		return nil, fmt.Errorf("%w: withdrawal", ErrExternalAPINotFound)
-	}
-	if record.LastSettledStatus == "" {
-		record.LastSettledStatus = record.Status
 	}
 	if record.EffectiveStatus == "" {
 		record.EffectiveStatus = string(record.Status)
@@ -1464,9 +1459,15 @@ func (s *SQLExternalAPIStore) depositAddressSource(tx *gorm.DB, networkID uuid.U
 	return source, nil
 }
 
+// claim.Key may be empty when params.ExternalID is set: the reference alone replays a retry.
 func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
-	if err := validateIdempotencyClaim(claim); err != nil {
-		return StoredCommandResponse{}, err
+	if claim.Key == "" && params.ExternalID == nil {
+		return StoredCommandResponse{}, fmt.Errorf("%w: a payout needs an external_id or an idempotency key", ErrExternalAPIInvalid)
+	}
+	if claim.Key != "" {
+		if err := validateIdempotencyClaim(claim); err != nil {
+			return StoredCommandResponse{}, err
+		}
 	}
 	params.DestinationAddress = strings.TrimSpace(params.DestinationAddress)
 	params.DestinationType = strings.TrimSpace(params.DestinationType)
@@ -1514,19 +1515,25 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 
 func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
+	keyed := claim.Key != ""
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
-			return err
-		} else if found {
-			response = replay
-			return nil
+		if keyed {
+			if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
+				return err
+			} else if found {
+				response = replay
+				return nil
+			}
 		}
 		// Before the asset's checks, as a key's replay: a payout stays retrievable after its asset is turned off.
 		if replay, found, err := loadWithdrawalReference(tx, params); err != nil {
 			return err
 		} else if found {
-			// The presenting key keeps this answer, so it refuses another body as any used key does.
 			response = replay
+			if !keyed {
+				return nil
+			}
+			// The presenting key keeps this answer, so it refuses another body as any used key does.
 			if err := createProcessingClaim(tx, claim); err != nil {
 				return err
 			}
@@ -1550,11 +1557,13 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		params.DestinationAddress = validatedDestination.CanonicalAddress
 		params.DestinationTag = validatedDestination.Tag
 		params.DestinationMemo = validatedDestination.Memo
-		if err := createProcessingClaim(tx, claim); err != nil {
-			return err
+		if keyed {
+			if err := createProcessingClaim(tx, claim); err != nil {
+				return err
+			}
 		}
 
-		// Database time: withdrawal.queued takes updated_at, and the payout's later events read after it.
+		// Database time: payout.queued takes updated_at, and the payout's later events read after it.
 		now, err := dbclock.Transaction(tx)
 		if err != nil {
 			return err
@@ -1587,10 +1596,10 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		}
 
 		response, err = queuedWithdrawalResponse(withdrawal)
-		if err != nil {
+		if err != nil || !keyed {
 			return err
 		}
-		// No event here: the withdrawals outbox trigger emits `withdrawal.queued` in this transaction.
+		// No event here: the withdrawals outbox trigger emits `payout.queued` in this transaction.
 		return completeClaim(tx, claim, "withdrawal", response)
 	})
 	return response, err
@@ -1620,7 +1629,7 @@ func queuedWithdrawalResponse(withdrawal models.Withdrawal) (StoredCommandRespon
 	if err != nil {
 		return StoredCommandResponse{}, err
 	}
-	return newStoredResponse(202, withdrawal.ID, "/api/v1/withdrawals/"+withdrawal.ID.String(), body), nil
+	return newStoredResponse(202, withdrawal.ID, "/api/v1/payouts/"+withdrawal.ID.String(), body), nil
 }
 
 // The payout an external_id names, at any age: the same request gets its first response, another is refused.
@@ -2005,10 +2014,6 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 	if effectiveStatus == "" {
 		effectiveStatus = string(record.Status)
 	}
-	lastSettledStatus := record.LastSettledStatus
-	if lastSettledStatus == "" {
-		lastSettledStatus = record.Status
-	}
 	return json.Marshal(struct {
 		ID          uuid.UUID          `json:"id"`
 		NetworkID   uuid.UUID          `json:"network_id"`
@@ -2024,7 +2029,6 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 		FeePolicy          string                          `json:"fee_policy"`
 		ExternalID         *string                         `json:"external_id"`
 		Status             string                          `json:"status"`
-		LastSettledStatus  models.WithdrawalStatus         `json:"last_settled_status"`
 		WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
 		ChainTransactionID *uuid.UUID                      `json:"chain_transaction_id"`
 		TxHash             *string                         `json:"tx_hash"`
@@ -2046,7 +2050,6 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 			Tag: record.DestinationTag, Memo: record.DestinationMemo,
 		},
 		FeePolicy: record.FeePolicy, ExternalID: record.ExternalID, Status: effectiveStatus,
-		LastSettledStatus:  lastSettledStatus,
 		WaitingReason:      record.WaitingReason,
 		ChainTransactionID: record.ChainTransactionID, TxHash: record.TxHash,
 		Failure: record.Failure, Transaction: record.Transaction, CompletedAt: record.CompletedAt,

@@ -13,7 +13,7 @@ import (
 // The merchant learns why a payout of a listed asset is refused, still under asset_unavailable.
 func TestAPayoutOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 	for err, message := range map[error]string{
-		repositories.ErrWithdrawalsOff:   "withdrawals of this asset are off",
+		repositories.ErrWithdrawalsOff:   "payouts of this asset are off",
 		repositories.ErrAssetUnavailable: "asset is not available for this operation",
 	} {
 		handler := newTestHandler(&fakePublicAPIStore{err: fmt.Errorf("wrapped store error: %w", err)})

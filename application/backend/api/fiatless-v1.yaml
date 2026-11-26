@@ -30,7 +30,7 @@ tags:
     description: One balance per asset for the whole install.
   - name: Transactions
     description: Payments, payouts and sweeps on chain.
-  - name: Withdrawals
+  - name: Payouts
     description: Payouts from your treasury.
   - name: Webhooks
     description: Signed events sent to your HTTPS endpoints.
@@ -498,14 +498,14 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /withdrawals:
+  /payouts:
     post:
-      operationId: createWithdrawal
-      tags: [Withdrawals]
+      operationId: createPayout
+      tags: [Payouts]
       summary: Create payout
       description: |
         Queues a payout from your treasury. `202` means the payout is stored,
-        not sent: follow it with `getWithdrawal` or its `withdrawal.*` events.
+        not sent: follow it with `getPayout` or its `payout.*` events.
 
         `available` in `listBalances` must cover the amount, and the native
         asset's `available` the network fee. While `spendable` is `true`, a
@@ -517,7 +517,7 @@ paths:
         while the network's scanner has stopped (stale, halted or failing) or
         is at least its confirmation count behind, or a restored database's
         recovery waits for the operator, with `network_unavailable`.
-        `getWithdrawal` names every other wait.
+        `getPayout` names every other wait.
 
         On native XRP and SOL, a payout that reaches into the treasury's
         reserve is not refused: it waits like one the treasury cannot fund. On
@@ -526,7 +526,7 @@ paths:
         then fails with `insufficient_balance` once the treasury can fund it.
         An XRPL issued-currency payout whose treasury trust line refuses to
         send for more than its balance, such as one its issuer froze, does not
-        wait: it fails at once with the refusal as `failure_code`, for example
+        wait: it fails at once with the refusal as `failure.code`, for example
         `trust_line_is_frozen_by_the_issuer`. So does one of a currency whose
         issuer set Global Freeze (`issuer_global_freeze`) or charges a
         transfer fee (`issuer_transfer_fee_unsupported`), or whose issuer's
@@ -562,24 +562,22 @@ paths:
         transaction spent, which none of its signed versions can then pay,
         with `coins_spent_elsewhere`.
 
-        Send `external_id`, your own reference for the payout, to make a retry
-        safe at any age: the install keeps a key for 24 hours only, and a key
-        reused after that queues a second payout. Every payout keeps its
-        `external_id` for good, so a repeat with the same `external_id` and
-        body returns the first response, with `Idempotent-Replayed`, however
-        late it comes and whatever its key. With another asset, amount,
-        destination or `fee_policy` it answers `409` with
-        `resource_conflict`, and nothing is queued.
-      x-required-scopes: [withdrawals:write]
+        `external_id`, your own reference for the payout, makes a retry safe
+        at any age: every payout keeps it for good, so a repeat with the same
+        `external_id` and body returns the first response, with
+        `Idempotent-Replayed`, however late it comes and whatever its key.
+        With another asset, amount, destination or `fee_policy` it answers
+        `409` with `resource_conflict`, and nothing is queued.
+      x-required-scopes: [payouts:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/PayoutIdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateWithdrawalRequest'
+              $ref: '#/components/schemas/CreatePayoutRequest'
       responses:
         '202':
           description: The payout is queued, or this is a replay of the same request.
@@ -587,13 +585,13 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
             Location:
-              $ref: '#/components/headers/WithdrawalLocation'
+              $ref: '#/components/headers/PayoutLocation'
             Idempotent-Replayed:
               $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Withdrawal'
+                $ref: '#/components/schemas/Payout'
               examples:
                 queued:
                   value:
@@ -610,7 +608,6 @@ paths:
                     fee_policy: normal
                     external_id: payout-48291
                     status: queued
-                    last_settled_status: queued
                     waiting_reason: null
                     chain_transaction_id: null
                     tx_hash: null
@@ -634,10 +631,10 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /withdrawals/{id}:
+  /payouts/{id}:
     get:
-      operationId: getWithdrawal
-      tags: [Withdrawals]
+      operationId: getPayout
+      tags: [Payouts]
       summary: Get payout
       description: |
         Returns a payout with its status, its transaction once one is linked,
@@ -655,7 +652,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Withdrawal'
+                $ref: '#/components/schemas/Payout'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -972,11 +969,24 @@ components:
       required: true
       description: |
         Your key for this call, unique among this call's keys: `createWallet`
-        and `createWithdrawal` keep separate keys, so the same text sent to each
+        and `createPayout` keep separate keys, so the same text sent to each
         is two keys. The same key with the same body returns the first response.
         With another body it answers `409` with `idempotency_key_conflict`. The
-        install keeps a key for 24 hours; after that it is free again. A
-        payout's `external_id` makes its retries safe beyond that.
+        install keeps a key for 24 hours; after that it is free again.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: '^[!-~]+$'
+    PayoutIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Optional: the payout's `external_id` already makes a retry safe at any
+        age. A key sent works as on `createWallet`: the same key with the same
+        body returns the first response, another body answers `409` with
+        `idempotency_key_conflict`, and the install keeps it for 24 hours.
       schema:
         type: string
         minLength: 1
@@ -1049,19 +1059,20 @@ components:
       schema:
         type: string
         example: /api/v1/wallets/1080986a-b3b8-458c-a9cb-855f77f0189a
-    WithdrawalLocation:
+    PayoutLocation:
       description: Where to read the queued payout.
       required: true
       schema:
         type: string
-        example: /api/v1/withdrawals/c17401b0-2256-438c-b9fd-4b860c9216a7
+        example: /api/v1/payouts/c17401b0-2256-438c-b9fd-4b860c9216a7
   responses:
     BadRequest:
       description: |
         A malformed value or query string, an unknown field or query
         parameter, a body member sent twice or matching a field only in
-        another case, a bad cursor, or no `Idempotency-Key`. The codes are
-        `invalid_request` and `idempotency_key_required`.
+        another case, a bad cursor, or no `Idempotency-Key` on a call that
+        needs one. The codes are `invalid_request` and
+        `idempotency_key_required`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1561,12 +1572,12 @@ components:
       description: What the asset can be used for now, on this install.
       required:
         - deposit
-        - withdraw
+        - payout
       properties:
         deposit:
           type: boolean
           description: A payment of it to a customer address is credited.
-        withdraw:
+        payout:
           type: boolean
           description: A payout can send it.
 
@@ -1937,13 +1948,13 @@ components:
           type: [string, 'null']
           description: The hash of the block or ledger that holds the transaction, when known.
 
-    CreateWithdrawalRequest:
+    CreatePayoutRequest:
       type: object
       additionalProperties: false
-      required: [source, asset_id, amount, destination, fee_policy]
+      required: [source, asset_id, amount, destination, fee_policy, external_id]
       properties:
         source:
-          $ref: '#/components/schemas/WithdrawalSource'
+          $ref: '#/components/schemas/PayoutSource'
         asset_id:
           type: string
           format: uuid
@@ -1952,13 +1963,13 @@ components:
             `network_id`. One that is unknown or not active answers `422` with
             `asset_unavailable`.
         destination:
-          $ref: '#/components/schemas/WithdrawalDestinationRequest'
+          $ref: '#/components/schemas/PayoutDestinationRequest'
         amount:
           $ref: '#/components/schemas/PositiveExactAmountString'
         fee_policy:
           $ref: '#/components/schemas/FeePolicy'
         external_id:
-          type: [string, 'null']
+          type: string
           minLength: 1
           maxLength: 255
           description: |
@@ -1968,7 +1979,7 @@ components:
             format (such as bidirectional or zero-width) and line separator
             characters are refused.
 
-    WithdrawalSource:
+    PayoutSource:
       type: string
       enum: [treasury]
       description: Every payout leaves from your treasury.
@@ -1977,7 +1988,7 @@ components:
       type: string
       enum: [slow, normal, fast]
 
-    WithdrawalDestinationRequest:
+    PayoutDestinationRequest:
       type: object
       additionalProperties: false
       required: [address]
@@ -2012,7 +2023,7 @@ components:
           type: [string, 'null']
           description: Refused unless null; no network takes a memo yet.
 
-    WithdrawalDestination:
+    PayoutDestination:
       type: object
       additionalProperties: false
       required: [address, type, tag, memo]
@@ -2033,11 +2044,11 @@ components:
           minLength: 1
           maxLength: 1024
 
-    WithdrawalStatus:
+    PayoutStatus:
       type: string
       description: >-
         The payout's status. While a reorganisation undoes its transaction it
-        reads `reconciliation_required`.
+        reads `reorged`.
       enum:
         - queued
         - signing
@@ -2045,20 +2056,9 @@ components:
         - confirming
         - confirmed
         - failed
-        - reconciliation_required
+        - reorged
 
-    SettledWithdrawalStatus:
-      type: string
-      description: The payout's own status, under any `reconciliation_required`.
-      enum:
-        - queued
-        - signing
-        - broadcast
-        - confirming
-        - confirmed
-        - failed
-
-    WithdrawalWaitingReason:
+    PayoutWaitingReason:
       type: string
       enum:
         - treasury_underfunded
@@ -2099,12 +2099,12 @@ components:
         else.
         `retry_scheduled`: an attempt ended without paying, and the payout is
         tried again shortly. Each such attempt counts, and when none is left it
-        ends with `withdrawal.attempts_exhausted`.
+        fails with `failure.code` `attempts_exhausted`.
         While the operator recovers the gateway's database after a restore,
         or holds every payout's send for a planned backup, a queued payout
         waits as `network_unavailable` until it ends.
 
-    Withdrawal:
+    Payout:
       type: object
       additionalProperties: false
       description: >-
@@ -2120,7 +2120,6 @@ components:
         - fee_policy
         - external_id
         - status
-        - last_settled_status
         - waiting_reason
         - chain_transaction_id
         - tx_hash
@@ -2138,12 +2137,12 @@ components:
           format: uuid
           description: The network of `asset_id`.
         source:
-          $ref: '#/components/schemas/WithdrawalSource'
+          $ref: '#/components/schemas/PayoutSource'
         asset_id:
           type: string
           format: uuid
         destination:
-          $ref: '#/components/schemas/WithdrawalDestination'
+          $ref: '#/components/schemas/PayoutDestination'
         amount:
           $ref: '#/components/schemas/ExactAmountString'
         fee_policy:
@@ -2152,16 +2151,14 @@ components:
           type: [string, 'null']
           description: Your reference for the payout, as you sent it; null without one.
         status:
-          $ref: '#/components/schemas/WithdrawalStatus'
-        last_settled_status:
-          $ref: '#/components/schemas/SettledWithdrawalStatus'
+          $ref: '#/components/schemas/PayoutStatus'
         waiting_reason:
           oneOf:
-            - $ref: '#/components/schemas/WithdrawalWaitingReason'
+            - $ref: '#/components/schemas/PayoutWaitingReason'
             - type: 'null'
           description: >-
             Why a `queued` payout waits; null while nothing holds it, in any
-            other status, and in the `202` of `createWithdrawal`.
+            other status, and in the `202` of `createPayout`.
         chain_transaction_id:
           type: [string, 'null']
           format: uuid

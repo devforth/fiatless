@@ -1,9 +1,7 @@
 package evmoutbound
 
 import (
-	"encoding/json"
 	"errors"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -11,8 +9,9 @@ import (
 
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
+	"fiatless/internal/withdrawalreaper"
 
-	"gorm.io/datatypes"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -26,7 +25,8 @@ type unsignedRecoveryFixture struct {
 	execution *Execution
 }
 
-func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(t *testing.T) {
+// The requeue announces nothing: no event says a payout went back to queued.
+func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndSendsNoEvent(t *testing.T) {
 	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 
@@ -76,32 +76,15 @@ func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(
 		}
 	}
 
-	event := loadUnsignedRecoveryEvent(t, fixture, "queued")
-	if event.EventType != unsignedClaimRetryEvent || event.DeduplicationKey !=
-		"withdrawal:"+fixture.execution.Lease.WithdrawalID.String()+":"+unsignedClaimRetryEvent+
-			":unsigned_claim:1" || event.OccurredAt.Before(before) || event.OccurredAt.After(after) ||
-		!event.OccurredAt.Equal(event.AvailableAt) || !event.OccurredAt.Equal(event.CreatedAt) {
-		t.Fatalf("unsigned recovery outbox event = %+v", event)
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		t.Fatalf("decode unsigned recovery payload: %v", err)
-	}
-	if payload["status"] != "queued" || payload["reason_code"] != unsignedClaimExpiredCode ||
-		payload["withdrawal_id"] != fixture.execution.Lease.WithdrawalID.String() ||
-		payload["network_id"] != fixture.blockchainID.String() ||
-		strings.Contains(string(event.Payload), fixture.execution.Lease.Owner) {
-		t.Fatalf("unsafe or incomplete unsigned recovery payload = %s", event.Payload)
-	}
+	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 
 	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery-worker"); err != nil {
 		t.Fatalf("replayed unsigned recovery: %v", err)
 	}
-	assertUnsignedRecoveryStatus(t, fixture, "queued", 1)
+	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 }
 
-// The lifecycle trigger's data plus why and how many attempts: one payout event shape, written as the runtime role.
-func TestTheRetryScheduledEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
+func TestTheRuntimeRoleRequeuesAnExpiredUnsignedClaim(t *testing.T) {
 	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
@@ -114,35 +97,7 @@ func TestTheRetryScheduledEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T
 			t.Fatalf("recover the expired claim as the runtime role: %v", err)
 		}
 	})
-
-	var withdrawal struct {
-		NetworkID string `gorm:"column:network_id"`
-		AssetID   string `gorm:"column:asset_id"`
-		RawAmount string `gorm:"column:raw_amount"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT blockchain_id::text AS network_id, chain_asset_id::text AS asset_id, raw_amount
-		  FROM withdrawals WHERE id = ?
-	`, fixture.execution.Lease.WithdrawalID).Scan(&withdrawal).Error; err != nil {
-		t.Fatal(err)
-	}
-	event := loadUnsignedRecoveryEvent(t, fixture, "queued")
-	var got map[string]any
-	if err := json.Unmarshal(event.Payload, &got); err != nil {
-		t.Fatalf("no decodable withdrawal.retry_scheduled event: %v (%q)", err, event.Payload)
-	}
-	want := map[string]any{
-		"withdrawal_id": fixture.execution.Lease.WithdrawalID.String(),
-		"network_id":    withdrawal.NetworkID,
-		"status":        "queued",
-		"amounts":       []any{map[string]any{"asset_id": withdrawal.AssetID, "amount": withdrawal.RawAmount}},
-		"reason_code":   unsignedClaimExpiredCode,
-		"attempt_count": float64(1),
-		"max_attempts":  float64(10),
-	}
-	if withdrawal.RawAmount == "" || !reflect.DeepEqual(got, want) {
-		t.Fatalf("withdrawal.retry_scheduled data = %v, want %v", got, want)
-	}
+	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 }
 
 func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {
@@ -174,63 +129,44 @@ func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {
 			t.Fatalf("replica unsigned recovery: %v", err)
 		}
 	}
-	assertUnsignedRecoveryStatus(t, fixture, "queued", 1)
+	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 }
 
-func TestRecoverExpiredUnsignedClaimFailsAtMaximumAttempts(t *testing.T) {
+// The lane only requeues a claim's last attempt; the reaper fails it, keeping why that attempt ended.
+func TestAnExpiredUnsignedClaimOnItsLastAttemptIsTheReapersToFail(t *testing.T) {
 	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 1, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
-	before := databaseTime(t, fixture.db)
 	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "exhausted-unsigned-recovery"); err != nil {
 		t.Fatalf("recover exhausted unsigned claim: %v", err)
 	}
-	after := databaseTime(t, fixture.db)
+	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 
-	var withdrawal struct {
-		Status           string
-		FailureCode      *string    `gorm:"column:failure_code"`
-		FailureMessage   *string    `gorm:"column:failure_message"`
-		FailureRetryable *bool      `gorm:"column:failure_retryable"`
-		CompletedAt      *time.Time `gorm:"column:completed_at"`
-		LeaseOwner       *string    `gorm:"column:lease_owner"`
+	reaper, err := withdrawalreaper.NewStore(fixture.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed, err := reaper.FailExhausted(t.Context(), []uuid.UUID{fixture.blockchainID}, 10); err != nil || failed != 1 {
+		t.Fatalf("the reaper failed %d payouts (%v), want the spent one", failed, err)
+	}
+	var row struct {
+		Outcome string `gorm:"column:outcome"`
+		Failure string `gorm:"column:failure"`
 	}
 	if err := fixture.db.Raw(`
-		SELECT status, failure_code, failure_message, failure_retryable,
-		       completed_at, lease_owner
-		  FROM withdrawals WHERE id = ?
-	`, fixture.execution.Lease.WithdrawalID).Scan(&withdrawal).Error; err != nil {
-		t.Fatalf("load exhausted unsigned claim: %v", err)
+		SELECT withdrawal.status || '/' || withdrawal.failure_code || '/' || withdrawal.last_error AS outcome,
+		       (SELECT event.payload->>'failure' FROM outbox_events AS event
+		         WHERE event.aggregate_id = withdrawal.id::text AND event.event_type = 'payout.failed') AS failure
+		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
+	`, fixture.execution.Lease.WithdrawalID).Scan(&row).Error; err != nil {
+		t.Fatal(err)
 	}
-	if withdrawal.Status != "failed" || withdrawal.FailureCode == nil ||
-		*withdrawal.FailureCode != unsignedClaimExhaustedCode || withdrawal.FailureMessage == nil ||
-		*withdrawal.FailureMessage != "Withdrawal preparation attempts were exhausted." ||
-		withdrawal.FailureRetryable == nil || *withdrawal.FailureRetryable ||
-		withdrawal.CompletedAt == nil || withdrawal.CompletedAt.Before(before) ||
-		withdrawal.CompletedAt.After(after) || withdrawal.LeaseOwner != nil {
-		t.Fatalf("exhausted unsigned claim = %+v", withdrawal)
+	if want := "failed/attempts_exhausted/" + unsignedClaimExpiredCode; row.Outcome != want ||
+		!strings.Contains(row.Failure, `"code": "attempts_exhausted"`) {
+		t.Fatalf("the spent claim = %s with failure %s, want %s announced as attempts_exhausted", row.Outcome,
+			row.Failure, want)
 	}
-	var terminal struct {
-		EventType string `gorm:"column:event_type"`
-		Payload   string `gorm:"column:payload"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT event_type, payload::text AS payload
-		  FROM outbox_events
-		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?
-		   AND event_type LIKE 'withdrawal.%'
-		   AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
-	`, fixture.execution.Lease.WithdrawalID.String()).Scan(&terminal).Error; err != nil {
-		t.Fatalf("load the exhausted terminal event: %v", err)
-	}
-	if terminal.EventType != "withdrawal.attempts_exhausted" {
-		t.Fatalf("exhausted event type = %q", terminal.EventType)
-	}
-	if !strings.Contains(terminal.Payload, `"amounts"`) ||
-		!strings.Contains(terminal.Payload, unsignedClaimExhaustedCode) {
-		t.Fatalf("exhausted event payload = %s", terminal.Payload)
-	}
-	assertUnsignedRecoveryStatus(t, fixture, "failed", 0)
+	assertUnsignedRecoveryStatus(t, fixture, "failed", 1)
 }
 
 func TestRecoverExpiredUnsignedClaimRejectsPartialEvidenceWithoutLeaks(t *testing.T) {
@@ -274,10 +210,10 @@ func TestRecoverExpiredUnsignedClaimNoWorkIsIdempotent(t *testing.T) {
 		}
 	}
 	assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[0])
-	// Excludes withdrawal.queued, which the trigger emits at creation.
+	// Excludes payout.queued, which the trigger emits at creation.
 	var count int64
 	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ? AND event_type <> 'withdrawal.queued'",
+		Where("aggregate_id = ? AND event_type <> 'payout.queued'",
 			fixture.withdrawalIDs[0].String()).Count(&count).Error; err != nil {
 		t.Fatalf("count idle unsigned recovery events: %v", err)
 	}
@@ -299,38 +235,6 @@ func TestRecoverExpiredUnsignedClaimSkipsPreparedEvidenceAlreadyInReconciliation
 	assertRecoveryCaseCount(t, fixture.db, fixture.prepared.WithdrawalID, 1)
 }
 
-func TestRecoverExpiredUnsignedClaimOutboxConflictRollsBackTransition(t *testing.T) {
-	t.Parallel()
-	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
-	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
-	now := databaseTime(t, fixture.db)
-	withdrawalID := fixture.execution.Lease.WithdrawalID
-	event := models.OutboxEvent{
-		ID: expiredUnsignedClaimEventID(withdrawalID, fixture.execution.Lease.FencingToken, "queued"),
-		DeduplicationKey: "withdrawal:" + withdrawalID.String() + ":" + unsignedClaimRetryEvent +
-			":unsigned_claim:1",
-		EventType: "conflicting.event", AggregateType: "withdrawal", AggregateID: withdrawalID.String(),
-		SchemaVersion: 1, Payload: datatypes.JSON([]byte(`{"fixture":true}`)),
-		OccurredAt: now, AvailableAt: now, CreatedAt: now,
-	}
-	createModel(t, fixture.db, &event)
-
-	err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "outbox-conflict-recovery")
-	if !errors.Is(err, ErrUnsignedClaimRecoveryFailed) ||
-		!strings.HasPrefix(err.Error(), ErrUnsignedClaimRecoveryFailed.Error()+": ") {
-		t.Fatalf("outbox conflict recovery error = %v", err)
-	}
-	assertUnsignedRecoveryStatus(t, fixture, "signing", 0)
-	var lastError *string
-	if err := fixture.db.Raw("SELECT last_error FROM withdrawals WHERE id = ?", withdrawalID).
-		Scan(&lastError).Error; err != nil {
-		t.Fatalf("load rolled-back unsigned claim: %v", err)
-	}
-	if lastError != nil {
-		t.Fatalf("outbox conflict leaked withdrawal transition: last_error=%q", *lastError)
-	}
-}
-
 func seedUnsignedRecoveryFixture(t *testing.T, maxAttempts int, leaseDuration time.Duration) unsignedRecoveryFixture {
 	t.Helper()
 	fixture := seedStoreFixture(t, fixtureOptions{
@@ -347,20 +251,6 @@ func seedUnsignedRecoveryFixture(t *testing.T, maxAttempts int, leaseDuration ti
 	return unsignedRecoveryFixture{storeFixture: fixture, execution: execution}
 }
 
-func loadUnsignedRecoveryEvent(t *testing.T, fixture unsignedRecoveryFixture, status string) models.OutboxEvent {
-	t.Helper()
-	id := expiredUnsignedClaimEventID(
-		fixture.execution.Lease.WithdrawalID,
-		fixture.execution.Lease.FencingToken,
-		status,
-	)
-	var event models.OutboxEvent
-	if err := fixture.db.First(&event, "id = ?", id).Error; err != nil {
-		t.Fatalf("load unsigned recovery event: %v", err)
-	}
-	return event
-}
-
 func assertUnsignedRecoveryStatus(t *testing.T, fixture unsignedRecoveryFixture, status string, eventCount int64) {
 	t.Helper()
 	var persistedStatus string
@@ -371,11 +261,11 @@ func assertUnsignedRecoveryStatus(t *testing.T, fixture unsignedRecoveryFixture,
 	if persistedStatus != status {
 		t.Fatalf("unsigned recovery status = %q, want %q", persistedStatus, status)
 	}
-	// Only the event this lane writes; the trigger's transitions are tested elsewhere.
+	// The payout's events past its payout.queued: a requeue announces nothing, a failure its payout.failed.
 	var count int64
 	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_type = 'withdrawal' AND aggregate_id = ? AND event_type = ?",
-			fixture.execution.Lease.WithdrawalID.String(), unsignedClaimRetryEvent).
+		Where("aggregate_type = 'withdrawal' AND aggregate_id = ? AND event_type <> 'payout.queued'",
+			fixture.execution.Lease.WithdrawalID.String()).
 		Count(&count).Error; err != nil {
 		t.Fatalf("count unsigned recovery events: %v", err)
 	}

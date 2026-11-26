@@ -1,6 +1,6 @@
 # API basics
 
-Send your API key as a bearer token, plus an `Idempotency-Key` on `createWallet` and `createWithdrawal`. Page through lists with `cursor`, and branch on the error `code`.
+Send your API key as a bearer token, an `Idempotency-Key` on `createWallet`, and an `external_id` on `createPayout`. Page through lists with `cursor`, and branch on the error `code`.
 
 ## Keys and scopes
 
@@ -10,26 +10,24 @@ Send `Authorization: Bearer <key>` with every call. A missing or unknown key get
 |---|---|
 | `ledger:read` | Reading networks, assets, rates, customer addresses, balances, payments and payouts |
 | `wallets:write` | `createWallet` |
-| `withdrawals:write` | `createWithdrawal` |
+| `payouts:write` | `createPayout` |
 | `webhooks:manage` | Webhook endpoints and deliveries. Rotating a secret returns the new one, so give this scope only to the service that holds your secrets |
 
 The install loads its keys when it starts. A new or removed key takes effect only after the operator restarts it.
 
 ## Idempotency
 
-`createWallet` and `createWithdrawal` require an `Idempotency-Key` header. The install keeps each key for {{ facts.idempotency_ttl_h }} h.
+`createWallet` requires an `Idempotency-Key` header, and `createPayout` takes one too. The install keeps each key for {{ facts.idempotency_ttl_h }} h.
 
 | You send | You get |
 |---|---|
 | The same key and body again | The first response, with `Idempotent-Replayed: true` |
 | The same key while the first call runs | The first response, once it is stored |
 | The same key with another body | `409` with `idempotency_key_conflict` |
-| The same key on the other call | A new key: `createWallet` and `createWithdrawal` keep separate keys |
-| No key | `400` with `idempotency_key_required` |
+| The same key on the other call | A new key: `createWallet` and `createPayout` keep separate keys |
+| No key on `createWallet` | `400` with `idempotency_key_required` |
 
-::: warning
-After {{ facts.idempotency_ttl_h }} h a key is forgotten, and a retried `createWithdrawal` creates a second payout unless it repeats the payout's `external_id`: see [Retry a payout safely](/payouts#retry-a-payout-safely).
-:::
+A payout needs no key: its required `external_id` makes a retry safe at any age, and a key is forgotten after {{ facts.idempotency_ttl_h }} h. See [Retry a payout safely](/payouts#retry-a-payout-safely).
 
 `registerWebhookEndpoint` takes no key: the same URL returns the same endpoint, without its secret.
 

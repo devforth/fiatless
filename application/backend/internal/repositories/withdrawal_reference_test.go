@@ -119,12 +119,12 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	// The merchant reads it back, and every event of the payout names it.
 	record, err := store.GetWithdrawal(ctx, first.ResourceID)
 	if err != nil || record.ExternalID == nil || *record.ExternalID != "order-77" {
-		t.Fatalf("getWithdrawal = %+v, %v", record, err)
+		t.Fatalf("getPayout = %+v, %v", record, err)
 	}
 	if events := countRows(t, db, `SELECT count(*) FROM outbox_events WHERE aggregate_id = ?
-	                                AND event_type = 'withdrawal.queued' AND payload ->> 'external_id' = 'order-77'`,
+	                                AND event_type = 'payout.queued' AND payload ->> 'external_id' = 'order-77'`,
 		first.ResourceID.String()); events != 1 {
-		t.Fatalf("withdrawal.queued events naming the reference = %d, want 1", events)
+		t.Fatalf("payout.queued events naming the reference = %d, want 1", events)
 	}
 	if named := countRows(t, db, `SELECT count(*) FROM outbox_events
 	                               WHERE aggregate_type = 'withdrawal' AND jsonb_exists(payload, 'external_id')`); named != 1 {
@@ -264,6 +264,60 @@ func TestTwoCreatesOfOneReferenceQueueOnePayout(t *testing.T) {
 	}
 	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 1 {
 		t.Fatalf("%d payouts, want one", payouts)
+	}
+}
+
+// The same race with no key at all, as a payout may be sent: the reference alone keeps it to one payout.
+func TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	ctx := context.Background()
+
+	holder := db.Begin()
+	t.Cleanup(func() { holder.Rollback() })
+	first, err := newExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
+		repositories.IdempotencyClaim{}, referencedPayout(fixture.AssetID, "order-89"))
+	if err != nil {
+		t.Fatalf("the held create: %v", err)
+	}
+
+	store := newExternalStore(t, db, fixture.NetworkID)
+	type answer struct {
+		response repositories.StoredCommandResponse
+		err      error
+	}
+	answers := make(chan answer, 2)
+	for range 2 {
+		go func() {
+			response, err := store.CreateQueuedWithdrawal(ctx, repositories.IdempotencyClaim{},
+				referencedPayout(fixture.AssetID, "order-89"))
+			answers <- answer{response, err}
+		}()
+	}
+	waitForTwoBlockedSessions(t, db)
+	if err := holder.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got := <-answers; got.err != nil || !got.response.Replayed || got.response.ResourceID != first.ResourceID ||
+			!bytes.Equal(got.response.Body, first.Body) {
+			t.Fatalf("a losing create = %+v, %v; want the winner's first response", got.response, got.err)
+		}
+	}
+	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 1 {
+		t.Fatalf("%d payouts, want one", payouts)
+	}
+	if keys := countRows(t, db, `SELECT count(*) FROM idempotency_keys`); keys != 0 {
+		t.Fatalf("%d idempotency keys stored for creates that sent none", keys)
+	}
+
+	// Neither a key nor a reference: nothing would replay a retry, so the store refuses it.
+	params := referencedPayout(fixture.AssetID, "")
+	params.ExternalID = nil
+	if _, err := store.CreateQueuedWithdrawal(ctx, repositories.IdempotencyClaim{}, params); !errors.Is(err,
+		repositories.ErrExternalAPIInvalid) {
+		t.Fatalf("a payout with neither a key nor a reference = %v, want ErrExternalAPIInvalid", err)
 	}
 }
 

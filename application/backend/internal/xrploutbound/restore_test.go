@@ -224,7 +224,7 @@ func (f *fixture) payAtSequence7(t *testing.T, execution *Execution) (PreparedTr
 	}
 	settled := f.scalar(t, settledPayout, f.withdrawalID)
 	if settled != "confirmed/-: - holds=network_fee:consumed,principal:consumed "+
-		"postings=network_fee:0.000012,principal:12.5 events=withdrawal.confirmed" {
+		"postings=network_fee:0.000012,principal:12.5 events=payout.confirmed" {
 		t.Fatalf("premise: the old database settled %s", settled)
 	}
 	return prepared, settled

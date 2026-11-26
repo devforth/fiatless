@@ -23,7 +23,7 @@ const settledPayout = `
 	                                   FROM project_asset_postings WHERE withdrawal_id = w.id), '-') ||
 	       ' events=' || COALESCE((SELECT string_agg(event_type, ',' ORDER BY event_type) FROM outbox_events
 	                                WHERE aggregate_id = w.id::text
-	                                  AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed')), '-')
+	                                  AND event_type IN ('payout.confirmed', 'payout.failed')), '-')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
 func (f *fixture) settleAsRuntime(t *testing.T) error {
@@ -74,7 +74,7 @@ func TestAnXRPLPayoutWhoseIssuerIsASideSettlesOnItsOneLine(t *testing.T) {
 			}
 			if got := f.scalar(t, settledPayout, f.withdrawalID); got != "confirmed/-: - "+
 				"holds=network_fee:consumed,principal:consumed postings=network_fee:0.000012,principal:"+
-				exactIssuedAmount+" events=withdrawal.confirmed" {
+				exactIssuedAmount+" events=payout.confirmed" {
 				t.Fatalf("the payout is %s", got)
 			}
 		})
@@ -125,7 +125,7 @@ func TestAnXRPPayoutTheChainLeftUnclearFailsOnlyAsRuled(t *testing.T) {
 	}
 	if got := f.scalar(t, settledPayout, f.withdrawalID); got != "failed/protocol_execution_failed: "+
 		"an operator ruled that the transaction did not deliver the payout "+
-		"holds=network_fee:consumed,principal:released postings=network_fee:0.000012 events=withdrawal.failed" {
+		"holds=network_fee:consumed,principal:released postings=network_fee:0.000012 events=payout.failed" {
 		t.Fatalf("the ruled payout is %s", got)
 	}
 }

@@ -53,7 +53,7 @@ const settledPayout = `
 	                                   FROM project_asset_postings WHERE withdrawal_id = w.id), '-') ||
 	       ' events=' || COALESCE((SELECT string_agg(event_type, ',' ORDER BY event_type) FROM outbox_events
 	                                WHERE aggregate_id = w.id::text
-	                                  AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed')), '-')
+	                                  AND event_type IN ('payout.confirmed', 'payout.failed')), '-')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
 // A success that moved none of the payout's asset failed: its principal goes back and its fee posts, in SOL and SPL.
@@ -75,7 +75,7 @@ func TestASolanaSuccessThatMovedNoneOfItsAssetFails(t *testing.T) {
 			}
 			want := "failed/protocol_execution_failed: the transaction succeeded but moved none of the payout's asset" +
 				" holds=network_fee:consumed,principal:released:protocol_execution_failed" +
-				" postings=network_fee:0.000005 events=withdrawal.failed"
+				" postings=network_fee:0.000005 events=payout.failed"
 			if got := f.scalar(t, settledPayout, f.withdrawalID); got != want {
 				t.Fatalf("the payout is\n%s\nwant\n%s", got, want)
 			}
@@ -114,7 +114,7 @@ func TestASolanaPayoutTheChainLeftUnclearSettlesOnlyAsRuled(t *testing.T) {
 		t.Fatalf("settle as ruled: %v", err)
 	}
 	if got := f.scalar(t, settledPayout, f.withdrawalID); got != "confirmed/-: - "+
-		"holds=network_fee:consumed,principal:consumed postings=network_fee:0.000005,principal:2.5 events=withdrawal.confirmed" {
+		"holds=network_fee:consumed,principal:consumed postings=network_fee:0.000005,principal:2.5 events=payout.confirmed" {
 		t.Fatalf("the ruled payout is %s", got)
 	}
 }

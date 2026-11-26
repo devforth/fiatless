@@ -11,12 +11,12 @@ The URL may be https or plain http. Over http each event crosses the network in 
 | Field | Meaning |
 |---|---|
 | `id` | The event's ID. Deduplicate on it. |
-| `type` | The event type, such as `withdrawal.confirmed` |
+| `type` | The event type, such as `payout.confirmed` |
 | `aggregate_type` | `deposit_wallet`, `chain_transaction` or `withdrawal` |
 | `aggregate_id` | The ID of that customer address, payment or payout |
 | `schema_version` | The version of `data` |
 | `occurred_at` | When the change happened, not when it was sent. [Order events](#order-events) by it. |
-| `data` | The event's own fields: see [wallet](/webhooks/events/wallet), [payment](/webhooks/events/transaction) and [payout](/webhooks/events/withdrawal) events |
+| `data` | The event's own fields: see [wallet](/webhooks/events/wallet), [payment](/webhooks/events/transaction) and [payout](/webhooks/events/payout) events |
 
 | Header | Value |
 |---|---|
@@ -40,7 +40,7 @@ Store the event, then answer `2xx` within {{ facts.webhook_timeout_s }} s. Do sl
 
 Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state. A `transaction.detected` not yet sent when a later `transaction.confirmed` or `transaction.reverted` of its payment exists is never sent, and its delivery ends `superseded`.
 
-After the install's operator restores its database to an earlier point, the events since that point come again. Those not yet delivered then come under their old `id`. A payout's whole lifecycle, `withdrawal.signing` to `withdrawal.confirmed`, comes under new ids for the same payout `id`, so act once per payout and status, not once per event `id`. A payment made after that point comes again under a new `transaction_id`, with the same `tx_hash`: before you credit it, look its `tx_hash` up on its network, and move a credit you set under the old `transaction_id` to the new one rather than add a second. The operator tells you when such a restore happened.
+After the install's operator restores its database to an earlier point, the events since that point come again. Those not yet delivered then come under their old `id`. A payout's whole lifecycle, `payout.queued` to `payout.confirmed`, comes under new ids for the same payout `id`, so act once per payout and status, not once per event `id`. A payment made after that point comes again under a new `transaction_id`, with the same `tx_hash`: before you credit it, look its `tx_hash` up on its network, and move a credit you set under the old `transaction_id` to the new one rather than add a second. The operator tells you when such a restore happened.
 
 ## Size
 
@@ -53,7 +53,7 @@ Only the chain limits how many customers one payment pays: thousands for a token
 Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](/payments#handle-an-event) has the whole rule. A payout's go by `occurred_at` alone: see [Payouts](/payouts#handle-an-event).
 
 - Parse `occurred_at` and compare times, not text. It is UTC to the microsecond with trailing zeros dropped, so `10:00:01.8093Z` is earlier than `10:00:01.809308Z` though its text sorts after.
-- Milliseconds are enough. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to. So changes made together, such as `withdrawal.confirming` and `withdrawal.confirmed`, read in the order they were made.
+- Milliseconds are enough. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to. So changes made together, such as `payout.confirming` and `payout.confirmed`, read in the order they were made.
 - Changes saved at the same moment by separate processes, such as two history reads of one customer address finishing together, can be closer than a millisecond or share a time. When two events tie at your precision, read the customer address, payment or payout for its current state.
 
 ## Retries

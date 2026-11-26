@@ -5,7 +5,7 @@ info:
   description: >-
     Every event an install POSTs to each active webhook endpoint, one entry per event type.
     Each body is the same envelope. Its data has one schema per family: wallet, transaction
-    and withdrawal. A Go test validates every event the code emits against this file.
+    and payout. A Go test validates every event the code emits against this file.
 
 webhooks:
   wallet.deposit_credited:
@@ -179,59 +179,35 @@ webhooks:
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
-  withdrawal.queued:
+  payout.queued:
     post:
       summary: Payout queued
-      description: createWithdrawal accepted the payout.
+      description: createPayout accepted the payout.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a15
-              type: withdrawal.queued
+              type: payout.queued
               aggregate_type: withdrawal
               aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
               schema_version: 1
               occurred_at: '2026-09-24T10:00:00.102936Z'
               data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-48291
                 network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                network: tron
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '0.01'
                 status: queued
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
-  withdrawal.signing:
-    post:
-      summary: Payout signing
-      description: A worker began signing the payout.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a16
-              type: withdrawal.signing
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
-              occurred_at: '2026-09-24T10:00:01.338470Z'
-              data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: signing
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  withdrawal.broadcast:
+  payout.broadcast:
     post:
       summary: Payout broadcast
       description: A node accepted the signed transaction, which tx_hash names.
@@ -239,309 +215,265 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a17
-              type: withdrawal.broadcast
+              type: payout.broadcast
               aggregate_type: withdrawal
               aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
               schema_version: 1
               occurred_at: '2026-09-24T10:00:03.905512Z'
               data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-48291
                 network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                network: tron
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '0.01'
                 status: broadcast
-                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
+                tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
-  withdrawal.confirming:
+  payout.confirming:
     post:
       summary: Payout confirming
-      description: The transaction is on chain and matched to the payout; withdrawal.confirmed, or withdrawal.failed if it moved nothing, reverted or an operator rules it undelivered, follows once it meets the network's confirmation policy and settles. A transfer the chain leaves unclear settles only once an operator rules on it.
+      description: The transaction is on chain and matched to the payout; payout.confirmed, or payout.failed if it moved nothing, reverted or an operator rules it undelivered, follows once it meets the network's confirmation policy and settles. A transfer the chain leaves unclear settles only once an operator rules on it.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a18
-              type: withdrawal.confirming
+              type: payout.confirming
               aggregate_type: withdrawal
               aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
               schema_version: 1
               occurred_at: '2026-09-24T10:01:12.660048Z'
               data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-48291
                 network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                network: tron
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '0.01'
                 status: confirming
                 transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
+                tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
-  withdrawal.confirmed:
+  payout.confirmed:
     post:
       summary: Payout confirmed
-      description: The payout arrived. This status is final unless a reorganisation includes the payout's transaction again and it fails there; withdrawal.failed then follows.
+      description: The payout arrived. This status is final unless a reorganisation includes the payout's transaction again and it fails there; payout.failed then follows.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a19
-              type: withdrawal.confirmed
+              type: payout.confirmed
               aggregate_type: withdrawal
               aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
               schema_version: 1
               occurred_at: '2026-09-24T10:12:30.477191Z'
               data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-48291
                 network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                network: tron
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '0.01'
                 status: confirmed
                 transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
+                tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
-  withdrawal.failed:
+  payout.failed:
     post:
       summary: Payout failed
-      description: The amount did not leave, and failure_code says why, failed_by_operator when an operator failed a payout that could never be paid. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, withdrawal.confirmed follows.
+      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent and failed_by_operator when an operator failed a payout that could never be paid. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, payout.confirmed follows.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a20
-              type: withdrawal.failed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
-              occurred_at: '2026-09-24T10:00:01.338470Z'
-              data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: failed
-                failure_code: insufficient_balance
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
+            examples:
+              refused:
+                summary: Refused before anything was sent
+                value:
+                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a20
+                  type: payout.failed
+                  aggregate_type: withdrawal
+                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                  schema_version: 1
+                  occurred_at: '2026-09-24T10:00:01.338470Z'
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-48291
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    network: tron
+                    asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    asset: usdt
                     amount: '0.01'
+                    status: failed
+                    failure:
+                      code: insufficient_balance
+                      message: insufficient confirmed balance for the payout
+              exhausted:
+                summary: Every attempt was spent
+                value:
+                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a21
+                  type: payout.failed
+                  aggregate_type: withdrawal
+                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                  schema_version: 1
+                  occurred_at: '2026-09-24T11:03:55.019834Z'
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-48291
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    network: tron
+                    asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    asset: usdt
+                    amount: '0.01'
+                    status: failed
+                    failure:
+                      code: attempts_exhausted
+                      message: every delivery attempt was spent before a transaction was signed
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
-  withdrawal.attempts_exhausted:
-    post:
-      summary: Payout attempts exhausted
-      description: Every attempt was spent and the amount did not leave. It replaces withdrawal.failed.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a21
-              type: withdrawal.attempts_exhausted
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
-              occurred_at: '2026-09-24T11:03:55.019834Z'
-              data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: failed
-                failure_code: attempts_exhausted
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  withdrawal.retry_scheduled:
-    post:
-      summary: Payout signing retried
-      description: On an EVM network, a signing claim lapsed before anything was signed, so the payout is queued again. Other retries send no event.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a22
-              type: withdrawal.retry_scheduled
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
-              occurred_at: '2026-09-24T10:05:01.845663Z'
-              data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: queued
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
-                reason_code: unsigned_claim_lease_expired
-                attempt_count: 1
-                max_attempts: 10
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  withdrawal.reorg_detected:
+  payout.reorg_detected:
     post:
       summary: Payout reorganised out
-      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed, another version of a Bitcoin payout settling it, or an operator closing the case), when the payout shows its own status. No event says the case ended, but a step that also settles or fails the payout sends withdrawal.confirmed, withdrawal.failed or withdrawal.attempts_exhausted as usual. A settled payout whose transaction confirms again with the other outcome takes it, and withdrawal.failed or withdrawal.confirmed says so.
+      description: A reorganisation removed the payout's transaction; the payout shows reorged until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed, another version of a Bitcoin payout settling it, or an operator closing the case), when the payout shows its own status. No event says the case ended, but a step that also settles or fails the payout sends payout.confirmed or payout.failed as usual. A settled payout whose transaction confirms again with the other outcome takes it, and payout.failed or payout.confirmed says so.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a23
-              type: withdrawal.reorg_detected
+              type: payout.reorg_detected
               aggregate_type: withdrawal
               aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
               schema_version: 1
               occurred_at: '2026-09-24T10:20:44.391026Z'
               data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-48291
                 network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: reconciliation_required
-                last_settled_status: confirmed
+                network: tron
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '0.01'
+                status: reorged
                 transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                generation: 1
-                former_inclusion_block_hash: '0x1f3a5c7e9b0d2f4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a'
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
+                tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
-  withdrawal.reconfirmed:
-    post:
-      summary: Payout confirmed again
-      description: After a reorganisation, the payout's transaction confirmed again. The payout stays confirmed.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a24
-              type: withdrawal.reconfirmed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
-              occurred_at: '2026-09-24T10:31:09.556271Z'
-              data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: confirmed
-                last_settled_status: confirmed
-                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                generation: 1
-                inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  withdrawal.refailed:
-    post:
-      summary: Payout failed again
-      description: After a reorganisation, the payout's failed transaction was included again. The payout stays failed.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
-            example:
-              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a25
-              type: withdrawal.refailed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
-              occurred_at: '2026-09-24T10:31:09.556271Z'
-              data:
-                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                status: failed
-                last_settled_status: failed
-                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                generation: 1
-                inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.01'
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  withdrawal.reorg_resolved:
+  payout.reorg_resolved:
     post:
       summary: Payout back on chain
-      description: After a reorganisation, a payout that had not settled is on chain again; status says where it stands.
+      description: After a reorganisation, the payout's transaction is on chain again with the outcome it had, and status says where the payout stands, as before the reorganisation.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
             examples:
-              confirming:
-                summary: The payout was confirming
-                value:
-                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a26
-                  type: withdrawal.reorg_resolved
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
-                  occurred_at: '2026-09-24T10:31:09.556271Z'
-                  data:
-                    withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                    status: confirming
-                    last_settled_status: confirming
-                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                    tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                    generation: 1
-                    inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
-                    amounts:
-                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                        amount: '0.01'
               broadcast:
                 summary: The payout was broadcast
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a27
-                  type: withdrawal.reorg_resolved
+                  type: payout.reorg_resolved
                   aggregate_type: withdrawal
                   aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
                   schema_version: 1
                   occurred_at: '2026-09-24T10:31:09.556271Z'
                   data:
-                    withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-48291
                     network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    network: tron
+                    asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    asset: usdt
+                    amount: '0.01'
                     status: broadcast
-                    last_settled_status: broadcast
                     transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                    tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
-                    generation: 1
-                    inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
-                    amounts:
-                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                        amount: '0.01'
+                    tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+              confirming:
+                summary: The payout was confirming
+                value:
+                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a26
+                  type: payout.reorg_resolved
+                  aggregate_type: withdrawal
+                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                  schema_version: 1
+                  occurred_at: '2026-09-24T10:31:09.556271Z'
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-48291
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    network: tron
+                    asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    asset: usdt
+                    amount: '0.01'
+                    status: confirming
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+              confirmed:
+                summary: The payout had confirmed
+                value:
+                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a24
+                  type: payout.reorg_resolved
+                  aggregate_type: withdrawal
+                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                  schema_version: 1
+                  occurred_at: '2026-09-24T10:31:09.556271Z'
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-48291
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    network: tron
+                    asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    asset: usdt
+                    amount: '0.01'
+                    status: confirmed
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+              failed:
+                summary: The payout had failed on chain
+                value:
+                  id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a25
+                  type: payout.reorg_resolved
+                  aggregate_type: withdrawal
+                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                  schema_version: 1
+                  occurred_at: '2026-09-24T10:31:09.556271Z'
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-48291
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    network: tron
+                    asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    asset: usdt
+                    amount: '0.01'
+                    status: failed
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: '7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                    failure:
+                      code: protocol_execution_failed
+                      message: the Tron transaction was included but its contract result was not SUCCESS
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
@@ -562,7 +494,7 @@ components:
           description: The event's id. Deduplicate on it.
         type:
           type: string
-          description: The event type, such as withdrawal.confirmed.
+          description: The event type, such as payout.confirmed.
         aggregate_type:
           type: string
           enum: [deposit_wallet, chain_transaction, withdrawal]
@@ -786,78 +718,75 @@ components:
           minimum: 1
           description: The reorganisation case of a payout's transaction, when it had one.
 
-    WithdrawalEvent:
+    PayoutEvent:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'
         - properties:
             aggregate_type:
               const: withdrawal
             data:
-              $ref: '#/components/schemas/WithdrawalEventData'
+              $ref: '#/components/schemas/PayoutEventData'
 
-    WithdrawalEventData:
+    PayoutEventData:
       type: object
       additionalProperties: false
-      required: [withdrawal_id, network_id, status, amounts]
+      description: >-
+        Part of what getPayout returns, with the same meanings: payout_id is its id, transaction_id its
+        chain_transaction_id, and failure leaves out retryable. network and asset add the codes of network_id and
+        asset_id.
+      required: [payout_id, network_id, network, asset_id, asset, amount, status]
       properties:
-        withdrawal_id:
+        payout_id:
           type: string
           format: uuid
-          description: The payout, the same as aggregate_id.
+          description: The payout's id, as getPayout takes it; the same as aggregate_id.
         external_id:
           type: string
           minLength: 1
-          description: Your reference for the payout, when createWithdrawal sent one; in every event of that payout.
+          description: Your reference for the payout, as you sent it to createPayout; in every event of that payout.
         network_id:
           type: string
           format: uuid
           description: The network's id, as listNetworks reports it.
+        network:
+          type: string
+          minLength: 1
+          description: The network's code, such as tron.
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset's id, as listAssets reports it.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's code, such as usdt. Two assets of one network can share a code; asset_id names the one.
+        amount:
+          type: string
+          pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
+          description: The payout's amount, a decimal string in the asset's own units.
         status:
           type: string
-          enum: [queued, signing, broadcast, confirming, confirmed, failed, reconciliation_required]
-          description: The payout's status after this event.
+          enum: [queued, broadcast, confirming, confirmed, failed, reorged]
+          description: The payout's status after this event. No event announces signing.
         transaction_id:
           type: string
           format: uuid
-          description: The payout's transaction, once linked.
+          description: The id of the payout's transaction, once linked.
         tx_hash:
           type: string
           minLength: 1
           description: The payout's transaction hash, once broadcast.
-        failure_code:
-          type: string
-          minLength: 1
-          description: Why the payout failed, such as insufficient_balance. Only when status is failed.
-        amounts:
-          type: array
-          items:
-            $ref: '#/components/schemas/EventAmount'
-          description: The payout's asset and positive amount.
-        last_settled_status:
-          type: string
-          enum: [broadcast, confirming, confirmed, failed]
-          description: The payout's status before the reorganisation. Only in reorganisation events.
-        generation:
-          type: integer
-          minimum: 1
-          description: Counts the payout's reorganisations. Only in reorganisation events; it orders nothing, so apply a payout's events by occurred_at alone.
-        former_inclusion_block_hash:
-          type: string
-          minLength: 1
-          description: The block the reorganisation removed. Only in withdrawal.reorg_detected.
-        inclusion_block_hash:
-          type: string
-          minLength: 1
-          description: The block that includes the transaction again. Only in the events that end a reorganisation.
-        reason_code:
-          type: string
-          minLength: 1
-          description: Why the payout is queued again. Only in withdrawal.retry_scheduled.
-        attempt_count:
-          type: integer
-          minimum: 0
-          description: Signing attempts spent. Only in withdrawal.retry_scheduled.
-        max_attempts:
-          type: integer
-          minimum: 1
-          description: Signing attempts allowed. Only in withdrawal.retry_scheduled.
+        failure:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          description: Why the payout failed, while it is failed, and under reorged for a payout that had failed.
+          properties:
+            code:
+              type: string
+              pattern: '^[a-z][a-z0-9_]*$'
+              description: Such as insufficient_balance, or attempts_exhausted when every attempt was spent.
+            message:
+              type: string
+              minLength: 1
+              description: For people; branch on code.

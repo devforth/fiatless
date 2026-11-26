@@ -63,25 +63,28 @@ func requireLifecycleEvent(
 	return payload
 }
 
-func requireMoney(t *testing.T, payload map[string]any, assetID uuid.UUID, amount string) {
+// The payout's asset and amount as getPayout names them, with the asset's and the network's codes beside the ids.
+func requireMoney(t *testing.T, db *gorm.DB, payload map[string]any, assetID uuid.UUID, amount string) {
 	t.Helper()
-	raw, ok := payload["amounts"].([]any)
-	if !ok || len(raw) != 1 {
-		t.Fatalf("payload amounts = %v, want exactly one entry", payload["amounts"])
+	var codes struct {
+		Network string `gorm:"column:network"`
+		Asset   string `gorm:"column:asset"`
 	}
-	entry, ok := raw[0].(map[string]any)
-	if !ok {
-		t.Fatalf("payload amount entry = %v, want an object", raw[0])
+	if err := db.Raw(`
+		SELECT chain.code AS network, coin.code AS asset
+		  FROM chain_assets AS asset
+		  JOIN coins AS coin ON coin.id = asset.coin_id
+		  JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id
+		  JOIN chains AS chain ON chain.id = blockchain.chain_id
+		 WHERE asset.id = ?`, assetID).Scan(&codes).Error; err != nil {
+		t.Fatal(err)
 	}
-	if entry["asset_id"] != assetID.String() || entry["amount"] != amount {
-		t.Fatalf("payload amount entry = %v, want asset %s amount %s",
-			entry, assetID, amount)
+	if payload["asset_id"] != assetID.String() || payload["amount"] != amount || codes.Asset == "" ||
+		payload["asset"] != codes.Asset || payload["network"] != codes.Network {
+		t.Fatalf("payload = %v, want asset %s (%s on %s) amount %s", payload, assetID, codes.Asset, codes.Network, amount)
 	}
-	if _, duplicated := payload["amount"]; duplicated {
-		t.Fatal("payload states the amount twice")
-	}
-	if _, duplicated := payload["asset_id"]; duplicated {
-		t.Fatal("payload states the asset twice")
+	if _, nested := payload["amounts"]; nested {
+		t.Fatal("payload states the amount as a list")
 	}
 }
 
@@ -91,11 +94,12 @@ func TestEveryWithdrawalTransitionWritesItsEvent(t *testing.T) {
 	fixture := seedOutboundAssetFixture(t, db)
 	withdrawalID := seedExhaustibleWithdrawal(t, db, fixture, 0, 10)
 
-	queued := requireLifecycleEvent(t, db, withdrawalID, "withdrawal.queued")
-	if queued["status"] != "queued" || queued["network_id"] != fixture.BlockchainID.String() {
+	queued := requireLifecycleEvent(t, db, withdrawalID, "payout.queued")
+	if queued["status"] != "queued" || queued["network_id"] != fixture.BlockchainID.String() ||
+		queued["payout_id"] != withdrawalID.String() {
 		t.Fatalf("queued payload = %v", queued)
 	}
-	requireMoney(t, queued, fixture.NativeAssetID, "1")
+	requireMoney(t, db, queued, fixture.NativeAssetID, "1")
 
 	for _, step := range []struct {
 		status string
@@ -122,22 +126,16 @@ func TestEveryWithdrawalTransitionWritesItsEvent(t *testing.T) {
 		if err := db.Exec(step.update, withdrawalID).Error; err != nil {
 			t.Fatalf("transition to %s: %v", step.status, err)
 		}
-		payload := requireLifecycleEvent(t, db, withdrawalID, "withdrawal."+step.status)
-		if payload["status"] != step.status {
-			t.Fatalf("%s payload status = %v", step.status, payload["status"])
-		}
 	}
 
-	broadcast := requireLifecycleEvent(t, db, withdrawalID, "withdrawal.broadcast")
-	requireMoney(t, broadcast, fixture.NativeAssetID, "1")
+	broadcast := requireLifecycleEvent(t, db, withdrawalID, "payout.broadcast")
+	requireMoney(t, db, broadcast, fixture.NativeAssetID, "1")
 	if broadcast["tx_hash"] != "0xab11" {
 		t.Fatalf("broadcast payload tx_hash = %v, want 0xab11", broadcast["tx_hash"])
 	}
 
-	// confirming/confirmed need a settled transaction, so the settlement tests cover them.
-	want := []string{
-		"withdrawal.queued", "withdrawal.signing", "withdrawal.broadcast",
-	}
+	// No event announces signing; confirming/confirmed need a settled transaction, so the settlement tests cover them.
+	want := []string{"payout.queued", "payout.broadcast"}
 	got := lifecycleEventTypes(t, db, withdrawalID)
 	if len(got) != len(want) {
 		t.Fatalf("lifecycle events = %v, want %v", got, want)
@@ -176,8 +174,8 @@ func TestAWithdrawalEventCannotOutliveARolledBackTransition(t *testing.T) {
 		t.Fatalf("withdrawal status = %s, want the rolled-back queued", got)
 	}
 	for _, event := range lifecycleEventTypes(t, db, withdrawalID) {
-		if event == "withdrawal.failed" {
-			t.Fatal("a rolled-back transition left a withdrawal.failed event behind")
+		if event == "payout.failed" {
+			t.Fatal("a rolled-back transition left a payout.failed event behind")
 		}
 	}
 
@@ -192,11 +190,12 @@ func TestAWithdrawalEventCannotOutliveARolledBackTransition(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("commit the failing transition: %v", err)
 	}
-	failed := requireLifecycleEvent(t, db, withdrawalID, "withdrawal.failed")
-	if failed["failure_code"] != "committed" {
-		t.Fatalf("failed payload = %v, want failure_code committed", failed)
+	failed := requireLifecycleEvent(t, db, withdrawalID, "payout.failed")
+	if failure, _ := failed["failure"].(map[string]any); failure["code"] != "committed" ||
+		failure["message"] != "committed" || len(failure) != 2 {
+		t.Fatalf("failed payload = %v, want failure {code, message} committed", failed)
 	}
-	requireMoney(t, failed, fixture.NativeAssetID, "1")
+	requireMoney(t, db, failed, fixture.NativeAssetID, "1")
 }
 
 var errAbandonLifecycleTransition = &lifecycleRollback{}
@@ -205,7 +204,8 @@ type lifecycleRollback struct{}
 
 func (*lifecycleRollback) Error() string { return "abandon the lifecycle transition" }
 
-func TestExhaustedAttemptsAnnounceThemselves(t *testing.T) {
+// Spent attempts are a failure like any other: one payout.failed, its code attempts_exhausted.
+func TestExhaustedAttemptsAnnounceAPayoutFailure(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -220,16 +220,14 @@ func TestExhaustedAttemptsAnnounceThemselves(t *testing.T) {
 		t.Fatalf("reaped %d (err %v), want 1", reaped, err)
 	}
 
-	payload := requireLifecycleEvent(t, db, withdrawalID, "withdrawal.attempts_exhausted")
-	if payload["failure_code"] != withdrawalreaper.FailureCode || payload["status"] != "failed" {
+	payload := requireLifecycleEvent(t, db, withdrawalID, "payout.failed")
+	if failure, _ := payload["failure"].(map[string]any); failure["code"] != withdrawalreaper.FailureCode ||
+		payload["status"] != "failed" {
 		t.Fatalf("attempts-exhausted payload = %v", payload)
 	}
-	requireMoney(t, payload, fixture.NativeAssetID, "1")
-
-	for _, event := range lifecycleEventTypes(t, db, withdrawalID) {
-		if event == "withdrawal.failed" {
-			t.Fatal("attempts exhaustion emitted a second terminal event")
-		}
+	requireMoney(t, db, payload, fixture.NativeAssetID, "1")
+	if got := lifecycleEventTypes(t, db, withdrawalID); len(got) != 2 {
+		t.Fatalf("lifecycle events = %v, want payout.queued and one payout.failed", got)
 	}
 }
 
@@ -263,9 +261,9 @@ func TestARepeatedStatusEmitsOneEvent(t *testing.T) {
 		}
 	}
 
-	got := lifecycleEventTypes(t, db, withdrawalID)
-	if len(got) != 2 {
-		t.Fatalf("lifecycle events = %v, want one queued and one signing", got)
+	// Signing is never announced, and queued only the first time.
+	if got := lifecycleEventTypes(t, db, withdrawalID); len(got) != 1 || got[0] != "payout.queued" {
+		t.Fatalf("lifecycle events = %v, want one payout.queued", got)
 	}
 }
 
@@ -288,5 +286,5 @@ func TestTheRuntimeRoleCanWriteLifecycleEvents(t *testing.T) {
 		}
 	})
 
-	requireLifecycleEvent(t, db, withdrawalID, "withdrawal.failed")
+	requireLifecycleEvent(t, db, withdrawalID, "payout.failed")
 }

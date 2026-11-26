@@ -14,8 +14,8 @@ func TestATronPayoutSettledInOneStepEndsAtItsOutcomeInEveryDeliveryOrder(t *test
 		succeeded      bool
 		outcome, state string
 	}{
-		{succeeded: true, outcome: "withdrawal.confirmed", state: "confirmed"},
-		{succeeded: false, outcome: "withdrawal.failed", state: "failed"},
+		{succeeded: true, outcome: "payout.confirmed", state: "confirmed"},
+		{succeeded: false, outcome: "payout.failed", state: "failed"},
 	} {
 		t.Run(test.state, func(t *testing.T) {
 			f := newAdoptionFixture(t)
@@ -25,9 +25,9 @@ func TestATronPayoutSettledInOneStepEndsAtItsOutcomeInEveryDeliveryOrder(t *test
 			f.settleWithShippedDefaults(t)
 
 			if got := f.text(t, `SELECT string_agg(event_type, ',' ORDER BY created_at) FROM outbox_events
-				WHERE aggregate_id = ?::text AND event_type IN ('withdrawal.confirming', 'withdrawal.confirmed',
-				                                              'withdrawal.failed')`, f.withdrawalID); got !=
-				"withdrawal.confirming,"+test.outcome {
+				WHERE aggregate_id = ?::text AND event_type IN ('payout.confirming', 'payout.confirmed',
+				                                              'payout.failed')`, f.withdrawalID); got !=
+				"payout.confirming,"+test.outcome {
 				t.Fatalf("premise: the settlement wrote %s, want confirming and then its outcome", got)
 			}
 			want := []string{test.outcome + "/" + test.state}

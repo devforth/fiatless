@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// The operations idempotency keys are stored under; a payout's keeps its first path, so a stored key still replays.
 const (
 	createWalletOperation     = "POST /api/v1/wallets"
 	createWithdrawalOperation = "POST /api/v1/withdrawals"
@@ -93,8 +94,8 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/balances", adaptError(h.ListBalances))
 	router.Handle("GET /api/v1/transactions", adaptError(h.ListTransactions))
 	router.Handle("GET /api/v1/transactions/{id}", adaptError(h.GetTransaction))
-	router.Handle("POST /api/v1/withdrawals", adaptError(h.CreateWithdrawal))
-	router.Handle("GET /api/v1/withdrawals/{id}", adaptError(h.GetWithdrawal))
+	router.Handle("POST /api/v1/payouts", adaptError(h.CreateWithdrawal))
+	router.Handle("GET /api/v1/payouts/{id}", adaptError(h.GetWithdrawal))
 	router.Handle("POST /api/v1/webhook-endpoints", adaptError(h.RegisterWebhookEndpoint))
 	router.Handle("GET /api/v1/webhook-endpoints", adaptError(h.ListWebhookEndpoints))
 	router.Handle("POST /api/v1/webhook-endpoints/{id}/disable", adaptError(h.DisableWebhookEndpoint))
@@ -395,7 +396,8 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	key, err := idempotencyKey(r)
+	// Optional: the required external_id replays a retry at any age, the key for 24 hours only.
+	key, err := optionalIdempotencyKey(r)
 	if err != nil {
 		return err
 	}
@@ -432,7 +434,7 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 		DestinationMemo:    request.Destination.Memo,
 		FeePolicy:          request.FeePolicy,
 		RequestedBy:        principal.KeyID(),
-		ExternalID:         request.ExternalID,
+		ExternalID:         &request.ExternalID,
 	})
 	if err != nil {
 		return err
@@ -518,10 +520,8 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 	default:
 		return ledger.ExactAmount{}, invalidField("fee_policy", nil)
 	}
-	if request.ExternalID != nil {
-		if err := validatePlainValue(*request.ExternalID, 255); err != nil {
-			return ledger.ExactAmount{}, invalidField("external_id", err)
-		}
+	if err := validatePlainValue(request.ExternalID, 255); err != nil {
+		return ledger.ExactAmount{}, invalidField("external_id", err)
 	}
 	return amount, nil
 }

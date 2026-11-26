@@ -84,7 +84,7 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 		t.Fatalf("the door printed %q", out.String())
 	}
 	const want = "failed/coins_spent_elsewhere/false/active=0/released=2/cases=cancelled:coins_spent_elsewhere" +
-		"/events=withdrawal.failed/audited=cli:operator@example.test"
+		"/events=payout.failed/audited=cli:operator@example.test"
 	if got := f.scalar(t, `
 		SELECT w.status || '/' || w.failure_code || '/' || w.failure_retryable ||
 		       '/active=' || (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id AND status = 'active') ||
@@ -93,7 +93,7 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 		       '/cases=' || (SELECT string_agg(status || ':' || COALESCE(resolution_code, '-'), ',')
 		                       FROM outbound_reconciliation_cases WHERE withdrawal_id = w.id) ||
 		       '/events=' || (SELECT string_agg(event_type, ',') FROM outbox_events
-		                       WHERE aggregate_id = w.id::text AND event_type = 'withdrawal.failed') ||
+		                       WHERE aggregate_id = w.id::text AND event_type = 'payout.failed') ||
 		       '/audited=' || (SELECT string_agg(actor_id, ',') FROM audit_events
 		                        WHERE target_id = w.id::text AND action = 'withdrawal.failed_on_coins_spent_elsewhere')
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID); got != want {

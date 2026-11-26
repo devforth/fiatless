@@ -170,9 +170,9 @@ components:
       type: string
       enum: [detected, confirming, confirmed, reverted]
 
-    WithdrawalStatus:
+    PayoutStatus:
       type: string
-      enum: [queued, signing, broadcast, confirming, confirmed, failed, reconciliation_required]
+      enum: [queued, signing, broadcast, confirming, confirmed, failed, reorged]
 
     CreateWalletRequest:
       type: object

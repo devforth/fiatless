@@ -4,7 +4,7 @@ import test from "node:test";
 import { parse } from "yaml";
 
 import {
-  OPERATIONS, READERS, assetPageQuery, balancesQuery, countTreasuryRequest, createWithdrawalRequest, rateSourceRequest, refusalOf,
+  OPERATIONS, READERS, assetPageQuery, balancesQuery, countTreasuryRequest, createPayoutRequest, rateSourceRequest, refusalOf,
   type Operation,
 } from "./publicApi.js";
 import { toConsumedNonceRequest } from "../custom/consumedNonce.js";
@@ -157,7 +157,7 @@ const AUDIT = "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d";
 // What the adapter sends on each door, built by the same code the doors run.
 const REQUESTS: Partial<Record<Operation, unknown>> = {
   setRateSourceState: rateSourceRequest({ coin_code: "btc", provider: "kraken", enabled: true, reason: "back in the band" }),
-  createWithdrawal: createWithdrawalRequest({
+  createPayout: createPayoutRequest({
     submission_id: ID, asset_id: ID, amount: "1.5", destination: { type: "address", address: "rTag", tag: 7 },
     fee_policy: "normal", reason: "refund",
   }),
@@ -214,8 +214,8 @@ test("the contract check fails on a renamed field, a removed operation and a req
   assert.ok(contractProblems(moved).includes("countTreasury: no POST /treasury/counts in the spec"), "a moved path passes");
 
   const dropped = loadSpec();
-  delete dropped.components.schemas.CreateWithdrawalRequest.properties.source;
-  assert.ok(contractProblems(dropped).includes("createWithdrawal: request.source is not in the spec"), "a dropped request field passes");
+  delete dropped.components.schemas.CreatePayoutRequest.properties.source;
+  assert.ok(contractProblems(dropped).includes("createPayout: request.source is not in the spec"), "a dropped request field passes");
 
   const handed = loadSpec();
   assert.ok(readsOutside(example(handed, handed.components.schemas.TreasuryOverview), (body) => body).length > 0,
@@ -275,7 +275,7 @@ test("only the adapter calls an operation of the published API", () => {
   }
   // Anti-vacuity: the sweep and listing doors the adapter does not list are found too, and stay where they are.
   assert.ok(calls.some((call) => call.startsWith("api/sweeps.ts: /sweeps/")), `the scan found ${calls.length} calls`);
-  assert.ok(published.some((pattern) => pattern.test("/admin/withdrawals/${id}/fail")), "the pattern misses a hole");
+  assert.ok(published.some((pattern) => pattern.test("/admin/payouts/${id}/fail")), "the pattern misses a hole");
   assert.ok(!published.some((pattern) => pattern.test("/transactions/${id}/bitcoin-flow")), "the pattern runs past a segment");
   assert.deepEqual(outside, [], `published operations called outside ${ADAPTER}:\n  ${outside.join("\n  ")}`);
   assert.doesNotMatch(readFileSync(new URL(ADAPTER, ROOT), "utf8"), /proxyToFiatless/, "the adapter hands an answer on unread");

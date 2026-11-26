@@ -75,12 +75,11 @@ func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing
 		t.Fatalf("active holds = %s after a terminal recovery, want none", got)
 	}
 	if got := f.scalar(t, `
-		SELECT COALESCE(string_agg(event_type, ',' ORDER BY event_type), '<none>')
+		SELECT COALESCE(string_agg(event_type || '/' || (payload->'failure'->>'code'), ',' ORDER BY event_type), '<none>')
 		  FROM outbox_events
-		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
-		   AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
-	`, f.withdrawalID); got != "withdrawal.attempts_exhausted" {
-		t.Fatalf("terminal event = %s, want withdrawal.attempts_exhausted", got)
+		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text AND event_type = 'payout.failed'
+	`, f.withdrawalID); got != "payout.failed/attempts_exhausted" {
+		t.Fatalf("terminal event = %s, want payout.failed/attempts_exhausted", got)
 	}
 	if err := f.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a failed withdrawal was recovered again: %v", err)

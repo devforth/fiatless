@@ -51,7 +51,7 @@ curl -sS "$FIATLESS_URL/api/v1/assets?network=$NETWORK_ID" \
       "logo_url": "/static/btc.svg",
       "capabilities": {
         "deposit": true,
-        "withdraw": true
+        "payout": true
       }
     }
   ],
@@ -125,9 +125,9 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK_ID" \
 }
 ```
 
-<!-- run: createWithdrawal 202 WITHDRAWAL_ID=id -->
+<!-- run: createPayout 202 PAYOUT_ID=id -->
 ```sh
-curl -sS "$FIATLESS_URL/api/v1/withdrawals" \
+curl -sS "$FIATLESS_URL/api/v1/payouts" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
   -H "Idempotency-Key: payout-5521" \
   --json @- <<JSON
@@ -135,7 +135,8 @@ curl -sS "$FIATLESS_URL/api/v1/withdrawals" \
  "asset_id": "$ASSET_ID",
  "amount": "0.1",
  "destination": {"address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"},
- "fee_policy": "normal"}
+ "fee_policy": "normal",
+ "external_id": "payout-5521"}
 JSON
 ```
 
@@ -153,9 +154,8 @@ JSON
     "memo": null
   },
   "fee_policy": "normal",
-  "external_id": null,
+  "external_id": "payout-5521",
   "status": "queued",
-  "last_settled_status": "queued",
   "waiting_reason": null,
   "chain_transaction_id": null,
   "tx_hash": null,
@@ -167,9 +167,9 @@ JSON
 }
 ```
 
-<!-- run: getWithdrawal 200 -->
+<!-- run: getPayout 200 -->
 ```sh
-curl -sS "$FIATLESS_URL/api/v1/withdrawals/$WITHDRAWAL_ID" \
+curl -sS "$FIATLESS_URL/api/v1/payouts/$PAYOUT_ID" \
   -H "Authorization: Bearer $FIATLESS_KEY"
 ```
 
@@ -187,9 +187,8 @@ curl -sS "$FIATLESS_URL/api/v1/withdrawals/$WITHDRAWAL_ID" \
     "memo": null
   },
   "fee_policy": "normal",
-  "external_id": null,
+  "external_id": "payout-5521",
   "status": "queued",
-  "last_settled_status": "queued",
   "waiting_reason": null,
   "chain_transaction_id": null,
   "tx_hash": null,

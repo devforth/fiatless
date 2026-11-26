@@ -27,7 +27,7 @@ const settledTokenPayout = `
 	                                   FROM project_asset_postings WHERE withdrawal_id = w.id), '-') ||
 	       ' events=' || COALESCE((SELECT string_agg(event_type, ',' ORDER BY event_type) FROM outbox_events
 	                                WHERE aggregate_id = w.id::text
-	                                  AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed')), '-')
+	                                  AND event_type IN ('payout.confirmed', 'payout.failed')), '-')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
 // The token payout sent and landed, the treasury debited its 7.5 and the destination credited credited.
@@ -74,7 +74,7 @@ func TestATRC20ThatSkimsInTransitPaysThePayoutBesideAnIncident(t *testing.T) {
 		t.Fatalf("settle: %v", err)
 	}
 	if got := f.text(t, settledTokenPayout, token.withdrawalID); got != "confirmed/- "+
-		"holds=network_fee:consumed,principal:consumed postings=network_fee:0.645,principal:7.5 events=withdrawal.confirmed" {
+		"holds=network_fee:consumed,principal:consumed postings=network_fee:0.645,principal:7.5 events=payout.confirmed" {
 		t.Fatalf("the payout is %s", got)
 	}
 	if got, want := f.text(t, `
@@ -112,7 +112,7 @@ func TestAShortfallNoWalletOfOursCanNameSettlesOnlyAsRuled(t *testing.T) {
 		t.Fatalf("settle as ruled: %v", err)
 	}
 	if got := f.text(t, settledTokenPayout, token.withdrawalID); got != "confirmed/- "+
-		"holds=network_fee:consumed,principal:consumed postings=network_fee:0.645,principal:7.5 events=withdrawal.confirmed" {
+		"holds=network_fee:consumed,principal:consumed postings=network_fee:0.645,principal:7.5 events=payout.confirmed" {
 		t.Fatalf("the ruled payout is %s", got)
 	}
 }

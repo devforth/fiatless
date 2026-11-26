@@ -76,29 +76,29 @@ func bitcoinPayoutHandler(descriptorErr error) *Handler {
 
 func postPayout(t *testing.T, handler *Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	return execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/withdrawals", body, true)))
+	return execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/payouts", body, true)))
 }
 
 // The commonest payout refusal is an end user's mistyped destination: the merchant's app must tell which member.
 func TestAPayoutRefusalNamesTheMemberItRefuses(t *testing.T) {
 	asset := uuid.NewString()
 	for field, body := range map[string]string{
-		"destination.address": fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":"not-an-address"},"fee_policy":"normal"}`, asset),
-		"destination.tag":     fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"tag":7},"fee_policy":"normal"}`, asset, testBitcoinSignetP2WPKH),
-		"destination.type":    fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"type":"wallet_owner"},"fee_policy":"normal"}`, asset, testBitcoinSignetP2WPKH),
-		"amount":              fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":12.5,"destination":{"address":%q},"fee_policy":"normal"}`, asset, testBitcoinSignetP2WPKH),
-		"destination.tag ":    fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"tag":"7"},"fee_policy":"normal"}`, asset, testBitcoinSignetP2WPKH),
+		"destination.address": fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":"not-an-address"},"fee_policy":"normal","external_id":"payout-1"}`, asset),
+		"destination.tag":     fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"tag":7},"fee_policy":"normal","external_id":"payout-1"}`, asset, testBitcoinSignetP2WPKH),
+		"destination.type":    fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"type":"wallet_owner"},"fee_policy":"normal","external_id":"payout-1"}`, asset, testBitcoinSignetP2WPKH),
+		"amount":              fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":12.5,"destination":{"address":%q},"fee_policy":"normal","external_id":"payout-1"}`, asset, testBitcoinSignetP2WPKH),
+		"destination.tag ":    fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"tag":"7"},"fee_policy":"normal","external_id":"payout-1"}`, asset, testBitcoinSignetP2WPKH),
 	} {
 		response := postPayout(t, bitcoinPayoutHandler(nil), body)
-		assertFieldError(t, "createWithdrawal", response, http.StatusBadRequest, "invalid_request", strings.TrimSpace(field))
+		assertFieldError(t, "createPayout", response, http.StatusBadRequest, "invalid_request", strings.TrimSpace(field))
 	}
 
 	// An unknown asset is unavailable for the call, as a disabled one is: never a missing endpoint.
 	unknown := &repositories.FieldError{Field: "asset_id", Message: "asset_id names no active asset on this install",
 		Err: repositories.ErrAssetUnavailable}
 	response := postPayout(t, bitcoinPayoutHandler(unknown), fmt.Sprintf(
-		`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},"fee_policy":"normal"}`, asset, testBitcoinSignetP2WPKH))
-	assertFieldError(t, "createWithdrawal", response, http.StatusUnprocessableEntity, "asset_unavailable", "asset_id")
+		`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},"fee_policy":"normal","external_id":"payout-1"}`, asset, testBitcoinSignetP2WPKH))
+	assertFieldError(t, "createPayout", response, http.StatusUnprocessableEntity, "asset_unavailable", "asset_id")
 }
 
 // A refused query or header parameter is named as the field, as a body member is.
@@ -125,7 +125,7 @@ func TestARefusedParameterIsNamedAsTheField(t *testing.T) {
 		}},
 		{"console_audit_event_id", "failPayout", func() *httptest.ResponseRecorder {
 			id := uuid.New()
-			request := jsonRequest(http.MethodPost, "/api/v1/admin/withdrawals/"+id.String()+"/fail", `{"reason":"never payable"}`, false)
+			request := jsonRequest(http.MethodPost, "/api/v1/admin/payouts/"+id.String()+"/fail", `{"reason":"never payable"}`, false)
 			request.SetPathValue("id", id.String())
 			return execute(t, NewFailPayoutHandler(nil).Fail, withPublicAPIPrincipal(t, request))
 		}},

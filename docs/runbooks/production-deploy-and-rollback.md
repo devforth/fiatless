@@ -517,7 +517,7 @@ this release.
 
 Migration 148 (`148_an_idempotency_key_is_unique_per_call`) rebuilds
 `uq_idempotency_keys_key` over the key and its call, so `createWallet` and
-`createWithdrawal` keep separate keys, in one statement. Until it commits,
+`createPayout` keep separate keys, in one statement. Until it commits,
 wallet and payout creation wait: on a test server 1.2 s at 2,000,000 keys (on
 disk) and 0.3 s at 400,000 (in memory); `SELECT count(*) FROM
 idempotency_keys;` gives the count. It sets no `lock_timeout`, so it first
@@ -845,7 +845,7 @@ and expiry its node names and stores the node's block heights unchecked, so
 where Solana payouts or sweeps run, roll every replica back together
 (migrations 145 and 146 under Deploy). One from before migration 148 looks an
 idempotency key up by its text alone: the same key text sent to `createWallet`
-and `createWithdrawal` can answer `409` `idempotency_key_conflict` or fail the
+and `createPayout` can answer `409` `idempotency_key_conflict` or fail the
 call, and nothing is created twice. One from before migration 149 runs on the
 new payout trigger and `customer_payments` view, which keep their columns and
 their queue. A console from before migration 150 does not read the held

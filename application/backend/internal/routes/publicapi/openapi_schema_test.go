@@ -61,8 +61,8 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"listBalances":     {responses: map[string]any{"200": projectBalancesResponse{}}},
 	"listTransactions": {responses: map[string]any{"200": pageEnvelope[transactionResponse]{}}},
 	"getTransaction":   {responses: map[string]any{"200": transactionResponse{}}},
-	"createWithdrawal": {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
-	"getWithdrawal":    {responses: map[string]any{"200": withdrawalResponse{}}},
+	"createPayout":     {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
+	"getPayout":        {responses: map[string]any{"200": withdrawalResponse{}}},
 	"registerWebhookEndpoint": {request: registerWebhookEndpointRequest{}, responses: map[string]any{
 		"200": webhookEndpointResponse{}, "201": webhookEndpointWithSecretResponse{},
 	}},
@@ -244,7 +244,7 @@ func TestOperationSummariesAreShort(t *testing.T) {
 func TestAMalformedIDIsADocumented400(t *testing.T) {
 	handler := newTestHandler(&fakePublicAPIStore{})
 	for operationID, call := range map[string]apiHandler{
-		"getWallet": handler.GetWallet, "getTransaction": handler.GetTransaction, "getWithdrawal": handler.GetWithdrawal,
+		"getWallet": handler.GetWallet, "getTransaction": handler.GetTransaction, "getPayout": handler.GetWithdrawal,
 		"disableWebhookEndpoint": handler.DisableWebhookEndpoint, "rotateWebhookEndpointSecret": handler.RotateWebhookEndpointSecret,
 		"replayWebhookDelivery":   handler.ReplayWebhookDelivery,
 		"failConsumedNoncePayout": NewConsumedPayoutHandler(nil).Fail,
@@ -274,7 +274,7 @@ func TestThePositiveAmountPatternMatchesTheHandler(t *testing.T) {
 		documented := len(doc.Validate(amount, schema, "$")) == 0
 		request := createWithdrawalRequest{
 			Source: "treasury", AssetID: uuid.New(), Amount: amount,
-			Destination: withdrawalDestinationRequest{Address: "destination"}, FeePolicy: "normal",
+			Destination: withdrawalDestinationRequest{Address: "destination"}, FeePolicy: "normal", ExternalID: "payout-1",
 		}
 		_, err := normalizeAndValidateWithdrawalRequest(&request)
 		if documented != (err == nil) {

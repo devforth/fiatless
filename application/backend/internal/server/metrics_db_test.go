@@ -92,7 +92,7 @@ func TestTheWebhookDeliveryAgeCountsOnlyWhatIsDue(t *testing.T) {
 		mustSeed(t, db, `
 			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 			                           payload, occurred_at, available_at, published_at)
-			VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
 			event, "test:"+event.String(), event.String())
 		mustSeed(t, db, `
 			INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count,

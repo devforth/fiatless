@@ -170,7 +170,7 @@ func announceChangedOutcome(
 		       ?, ?, clock_timestamp()
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
 		ON CONFLICT (deduplication_key) DO NOTHING`,
-		key+":reorg:"+strconv.FormatInt(reorgCase.Generation, 10), "withdrawal."+string(status),
+		key+":reorg:"+strconv.FormatInt(reorgCase.Generation, 10), "payout."+string(status),
 		now, now, reorgCase.WithdrawalID).Error; err != nil {
 		return fmt.Errorf("announce the payout's %s again: %w", status, err)
 	}

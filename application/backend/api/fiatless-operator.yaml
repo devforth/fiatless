@@ -28,7 +28,7 @@ security:
 tags:
   - name: Treasury
     description: Custody against the ledger, the Count, deposit gaps and a payment's unrequested arrivals.
-  - name: Withdrawals
+  - name: Payouts
     description: Payouts only a person can end.
   - name: Sweeping
     description: Sweep policies, each network's Auto sweep, Sweep now and the cases a sweep left for a person.
@@ -502,18 +502,18 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /admin/withdrawals/{id}/fail:
+  /admin/payouts/{id}/fail:
     post:
       operationId: failPayout
-      tags: [Withdrawals]
+      tags: [Payouts]
       summary: Fail an unpayable payout
       description: |
         For the operator console. Ends a queued payout that can never be paid:
         one its lane set aside after the same failure five times in a row, such
-        as one of a token no longer enabled for withdrawals, or one queued for
+        as one of a token no longer enabled for payouts, or one queued for
         more than an hour, such as an XRPL payout whose issuer cannot be read.
         The payout fails with `failed_by_operator`, its amount and fee are
-        available again, and `withdrawal.failed` is sent. Nothing is sent to
+        available again, and `payout.failed` is sent. Nothing is sent to
         the chain.
 
         The call is refused with `409` unless the payout is queued
@@ -583,10 +583,10 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /admin/withdrawals/{id}/fail-consumed-nonce:
+  /admin/payouts/{id}/fail-consumed-nonce:
     post:
       operationId: failConsumedNoncePayout
-      tags: [Withdrawals]
+      tags: [Payouts]
       summary: Fail consumed-nonce payout
       description: |
         For the operator console. Ends an EVM payout that can never be paid
@@ -1661,8 +1661,9 @@ components:
       description: |
         A malformed value or query string, an unknown field or query
         parameter, a body member sent twice or matching a field only in
-        another case, a bad cursor, or no `Idempotency-Key`. The codes are
-        `invalid_request` and `idempotency_key_required`.
+        another case, a bad cursor, or no `Idempotency-Key` on a call that
+        needs one. The codes are `invalid_request` and
+        `idempotency_key_required`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'

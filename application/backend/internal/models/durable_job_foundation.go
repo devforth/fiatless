@@ -7,19 +7,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-type APIScope string
-
-const (
-	APIScopeWalletsWrite     APIScope = "wallets:write"
-	APIScopeLedgerRead       APIScope = "ledger:read"
-	APIScopeWithdrawalsWrite APIScope = "withdrawals:write"
-	APIScopeWebhooksManage   APIScope = "webhooks:manage"
-	APIScopeAdminSweep       APIScope = "admin:sweep"
-	APIScopeAdminChains      APIScope = "admin:chains"
-	APIScopeAdminMetrics     APIScope = "admin:metrics"
-	APIScopeAdminAssets      APIScope = "admin:assets"
-)
-
 type IdempotencyStatus string
 
 const (

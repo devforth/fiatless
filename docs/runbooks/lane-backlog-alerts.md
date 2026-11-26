@@ -656,7 +656,7 @@ currency's issuer holds no line, so when the treasury or the destination issues
 it, the other side's line is the whole transfer. A success that moved none of
 the payout's asset (a TRC-20 or ERC-20 returning false) settles as
 `protocol_execution_failed`: the principal is released, the fee posted and
-`withdrawal.failed` sent. A token that skims in transit (the treasury debited
+`payout.failed` sent. A token that skims in transit (the treasury debited
 the amount, the destination credited less) settles as delivered at what the
 treasury paid, beside a `transfer_shortfall` treasury incident at the treasury
 naming what the destination lacks. Anything else, such as the treasury paying
@@ -670,7 +670,7 @@ fiatless settle-payout -withdrawal <id> -as delivered|failed -operator <name> -r
 
 The payout's lane settles it as ruled on its next cycle. Delivered posts the
 principal and the fee. Failed releases the principal, posts the fee and sends
-`withdrawal.failed`. The database takes a ruling only for a refused payout's own
+`payout.failed`. The database takes a ruling only for a refused payout's own
 confirmed transaction whose transfer is short or unclear, or for a failed
 payout's own transaction its open reorg case brought back (see
 **OutboundReorgCasesOpen**), records it beside its audit event, and keeps it.
@@ -1348,7 +1348,7 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (the treasury's debit and the destination's credit of its amount; see
    **LaneFailingEveryCycle**): one that moved none of its asset after all
    settles as `protocol_execution_failed` with its principal released, its fee
-   posted and `withdrawal.failed` sent. On EVM an ERC-20 that returns false is
+   posted and `payout.failed` sent. On EVM an ERC-20 that returns false is
    sent, since an estimate does not read the return, and settles the same way.
 8. On Bitcoin, is a payout sending the same bytes again? A payout whose send
    went unanswered or was refused goes back to the queue with its coins held,
@@ -1429,7 +1429,7 @@ Withdrawals are accepted but not claimed. Customer-visible.
    ```
 
    It fails as `failed_by_operator`: any holds go back to the project, its
-   set-aside case ends and the merchant gets `withdrawal.failed`, all audited
+   set-aside case ends and the merchant gets `payout.failed`, all audited
    under your name. Nothing is sent. The door refuses a payout that is not
    queued (`payout_not_queued`), one its lane has not set aside that was
    requested less than an hour ago (`payout_still_in_its_lane`), and one that
@@ -1736,7 +1736,7 @@ fiatless settle-spent-payout -withdrawal <id> -spender-is-this-payout -operator 
 ```
 
 The payout ends `confirmed` on that transaction and the merchant gets
-`withdrawal.confirmed` (one that was queued gets `withdrawal.broadcast` first).
+`payout.confirmed` (one that was queued gets `payout.broadcast` first).
 The ledger counts that transaction's treasury movement once: the treasury
 funding branch posted it already where it runs, a Count counted it if one read
 the treasury at or above its block, and otherwise the door posts it as the
@@ -1760,7 +1760,7 @@ fiatless fail-spent-payout -withdrawal <id> -spender-is-not-this-payout -operato
 
 It fails as `coins_spent_elsewhere`: both holds go back to the project, any of
 its coins no transaction spent go back to the treasury, its cases close, a
-reorg case too, and the merchant gets `withdrawal.failed`, all audited under
+reorg case too, and the merchant gets `payout.failed`, all audited under
 your name. The door refuses a payout with no signed version, or one that is
 neither queued, broadcast nor left `signing` by a claim whose lease lapsed
 (`payout_not_awaiting_its_coins`, as while a live claim holds it), and one with
@@ -1881,10 +1881,10 @@ block charged. So does one with the other outcome, and the payout takes it: a
 confirmed payout re-included as failed becomes failed
 (`protocol_execution_failed`), its principal and any account rent stay reversed,
 the ledger charges the fee the failed inclusion burned, and the merchant
-receives `withdrawal.failed`; a failed payout re-included as succeeded becomes
+receives `payout.failed`; a failed payout re-included as succeeded becomes
 confirmed, its principal and any rent are charged again, even where the
 project's balance no longer covers them, and the merchant receives
-`withdrawal.confirmed`. On every chain the outcome is what the transaction
+`payout.confirmed`. On every chain the outcome is what the transaction
 moved: a success that moved none of the payout's asset is a failure here too,
 and one its token skimmed confirms beside its `transfer_shortfall` incident. A
 failed payout back as a success whose transfer is anything else is refused
@@ -1903,7 +1903,7 @@ closed can never land again, and its network's payouts wait behind the freeze
 until you end its case with the door below, once the same proof holds: until
 then the door refuses with "the settled Tron payout's transaction is out of
 the chain but may still land" and changes nothing. The door fails a confirmed
-payout as `failed_by_operator` and the merchant receives `withdrawal.failed`
+payout as `failed_by_operator` and the merchant receives `payout.failed`
 (the merchant pays the customer with a new payout); a payout that had failed on
 chain stays failed. Nothing is sent. The reversal of its settlement stands, so
 what the payout charged the project is the project's again, as it is still the
@@ -1985,7 +1985,7 @@ even when the database refuses it only at commit, and confirms the network's
 other transactions meanwhile. The door first re-debits what the reorg reversed,
 so the payout keeps the status and the charges it settled with, then thaws the
 network. No event tells the merchant: the payout's newest event stays
-`withdrawal.reorg_detected`, and `getWithdrawal` shows the status it kept. The
+`payout.reorg_detected`, and `getPayout` shows the status it kept. The
 chain now disagrees with that payout, so reconcile it by hand
 before you close the incident: a payout that stays confirmed never reached the
 customer, and one that stays failed did, although the ledger still counts its
@@ -2226,7 +2226,7 @@ SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id
  WHERE incident.kind = 'failed_payout_landed' AND incident.acknowledged_at IS NULL;
 ```
 
-The merchant received `withdrawal.failed` and may have sent the payout again.
+The merchant received `payout.failed` and may have sent the payout again.
 There is no in-app debit for this: escalate it to the owner, settle the amount
 with the merchant, then acknowledge the incident from the console with what was
 done.

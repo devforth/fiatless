@@ -630,7 +630,7 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	if err != nil {
 		t.Fatalf("create queued withdrawal: %v", err)
 	}
-	if response.StatusCode != 202 || response.Headers["Location"] != "/api/v1/withdrawals/"+response.ResourceID.String() {
+	if response.StatusCode != 202 || response.Headers["Location"] != "/api/v1/payouts/"+response.ResourceID.String() {
 		t.Fatalf("withdrawal response = %#v", response)
 	}
 	var body struct {

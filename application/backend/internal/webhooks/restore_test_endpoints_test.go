@@ -34,7 +34,7 @@ func TestTheRestoreTestCopyCallsNoMerchant(t *testing.T) {
 		testutil.MustExec(t, db, `
 			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 			                           payload, occurred_at, available_at, created_at)
-			VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
 			id, "test:"+id.String(), id.String())
 	}
 	store, err := webhooks.NewStore(db)

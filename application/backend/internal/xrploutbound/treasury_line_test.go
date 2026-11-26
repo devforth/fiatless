@@ -72,7 +72,7 @@ func (f *issuedFixture) frozenLinePayoutFailsAtOnce(t *testing.T, balance string
 
 	lastErr := f.runLane(t, node, 3)
 
-	if got := f.failedAtOnce(t); got != "failed/"+RefusalIssuerFroze+"/false/1/0/0/withdrawal.failed" {
+	if got := f.failedAtOnce(t); got != "failed/"+RefusalIssuerFroze+"/false/1/0/0/payout.failed" {
 		t.Fatalf("status/failure/retryable/attempts/holds/intents/events = %s (last cycle answered %v), want failed "+
 			"by the issuer's freeze on its first attempt, nothing held or signed", got, lastErr)
 	}

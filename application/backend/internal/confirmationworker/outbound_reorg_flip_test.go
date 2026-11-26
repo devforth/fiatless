@@ -30,9 +30,9 @@ func flippedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 		                       WHERE account.blockchain_id = withdrawal.blockchain_id AND account.status <> 'active')
 		    || ' confirmed=' || (SELECT count(*) FROM outbox_events AS event
 		                          WHERE event.aggregate_id = withdrawal.id::text
-		                            AND event.event_type = 'withdrawal.confirmed')
+		                            AND event.event_type = 'payout.confirmed')
 		    || ' failed=' || (SELECT count(*) FROM outbox_events AS event
-		                       WHERE event.aggregate_id = withdrawal.id::text AND event.event_type = 'withdrawal.failed')
+		                       WHERE event.aggregate_id = withdrawal.id::text AND event.event_type = 'payout.failed')
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?`, withdrawalID).Row().Scan(&line); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestATronPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 }
 
 // A payout whose outcome changed can be reorganised again: each re-inclusion leaves the ledger exact, and each change
-// of outcome reaches the merchant, the second withdrawal.confirmed or withdrawal.failed included.
+// of outcome reaches the merchant, the second payout.confirmed or payout.failed included.
 func TestATronPayoutWhoseOutcomeChangedIsReorganisedAgainExactly(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

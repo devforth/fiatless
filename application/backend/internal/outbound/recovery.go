@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The lifecycle trigger announces this code as withdrawal.attempts_exhausted, not withdrawal.failed.
+// Spent attempts, one spelling for the reaper and the lanes alike: payout.failed carries it as failure.code.
 const AttemptsExhaustedCode = "attempts_exhausted"
 
 // Safe only on proof that nothing the withdrawal signed can pay anyone.

@@ -199,7 +199,7 @@ func idempotencyClaim(
 	return newIdempotencyClaim(key, operation, requestHash), nil
 }
 
-// No persistence: withdrawal creation calls this first so a bad key never reaches the database.
+// No persistence: a bad key never reaches the database.
 func idempotencyKey(r *http.Request) (string, error) {
 	values := r.Header.Values("Idempotency-Key")
 	if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
@@ -220,6 +220,14 @@ func idempotencyKey(r *http.Request) (string, error) {
 		}
 	}
 	return key, nil
+}
+
+// "" without the header; one sent is checked as a required one is.
+func optionalIdempotencyKey(r *http.Request) (string, error) {
+	if len(r.Header.Values("Idempotency-Key")) == 0 {
+		return "", nil
+	}
+	return idempotencyKey(r)
 }
 
 func newIdempotencyClaim(key, operation string, requestHash [sha256.Size]byte) repositories.IdempotencyClaim {

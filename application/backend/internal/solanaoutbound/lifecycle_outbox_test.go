@@ -18,19 +18,18 @@ func TestTheLifecycleTriggerAnnouncesEverySolanaTransitionExactlyOnce(t *testing
 		  FROM (SELECT event_type, count(*) AS events FROM outbox_events
 		         WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
 		         GROUP BY event_type) AS counted
-	`, f.withdrawalID); got != "withdrawal.broadcast=1,withdrawal.confirmed=1,"+
-		"withdrawal.confirming=1,withdrawal.queued=1,withdrawal.signing=1" {
-		t.Fatalf("lifecycle events = %s, want exactly one per transition", got)
+	`, f.withdrawalID); got != "payout.broadcast=1,payout.confirmed=1,"+
+		"payout.confirming=1,payout.queued=1" {
+		t.Fatalf("lifecycle events = %s, want exactly one per transition, none for signing", got)
 	}
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
-		 WHERE withdrawal.id = ? AND event.event_type = 'withdrawal.confirmed'
+		 WHERE withdrawal.id = ? AND event.event_type = 'payout.confirmed'
 		   AND event.payload ->> 'tx_hash' = withdrawal.tx_hash
 		   AND event.payload ->> 'transaction_id' = withdrawal.chain_transaction_id::text
-		   AND event.payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
-		           'asset_id', withdrawal.chain_asset_id::text,
-		           'amount', withdrawal.raw_amount))
+		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
+		   AND event.payload ->> 'amount' = withdrawal.raw_amount
 	`, f.withdrawalID); got != "1" {
 		t.Fatal("the confirmed event does not carry the hash, the transaction and the amount the trigger states")
 	}

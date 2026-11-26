@@ -116,7 +116,7 @@ test("the audit row comes first, names the person, and records the reason and at
   assert.match(String(row.id), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
   assert.equal(h.fetched.length, 1);
-  assert.equal(new URL(h.fetched[0].url).pathname, `/api/v1/admin/withdrawals/${PAYOUT}/fail-consumed-nonce`);
+  assert.equal(new URL(h.fetched[0].url).pathname, `/api/v1/admin/payouts/${PAYOUT}/fail-consumed-nonce`);
   assert.equal(h.fetched[0].method, "POST");
   // The backend refuses unknown fields, and finds the person through this row's id.
   assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...valid, console_audit_event_id: row.id });

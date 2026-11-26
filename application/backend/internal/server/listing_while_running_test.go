@@ -346,8 +346,8 @@ func (api listingAPI) call(method, path, key string, body any) listingReply {
 }
 
 func (api listingAPI) payout(key string, asset uuid.UUID, amount string) listingReply {
-	return api.call(http.MethodPost, "/api/v1/withdrawals", key, map[string]any{
-		"source": "treasury", "asset_id": asset, "amount": amount, "fee_policy": "normal",
+	return api.call(http.MethodPost, "/api/v1/payouts", key, map[string]any{
+		"source": "treasury", "asset_id": asset, "amount": amount, "fee_policy": "normal", "external_id": key,
 		"destination": map[string]any{"type": "address", "address": listingDestination},
 	})
 }
@@ -368,7 +368,7 @@ func (api listingAPI) withdrawable(network uuid.UUID) map[string]bool {
 	for _, raw := range reply.body["data"].([]any) {
 		asset := raw.(map[string]any)
 		capabilities := asset["capabilities"].(map[string]any)
-		published[asset["id"].(string)] = capabilities["withdraw"] == true && capabilities["deposit"] == true
+		published[asset["id"].(string)] = capabilities["payout"] == true && capabilities["deposit"] == true
 	}
 	return published
 }
@@ -466,7 +466,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 		t.Fatalf("compose the public API store: %v", err)
 	}
 	digest := sha256.Sum256([]byte(listingSecret))
-	keys := fmt.Sprintf(`[{"id":"merchant","sha256":%q,"scopes":["ledger:read","wallets:write","withdrawals:write",
+	keys := fmt.Sprintf(`[{"id":"merchant","sha256":%q,"scopes":["ledger:read","wallets:write","payouts:write",
 		"admin:metrics"]}]`, hex.EncodeToString(digest[:]))
 	api := listingAPI{t: t, router: newRouter(&app.App{
 		Config:       &config.Config{Mode: config.ModeMainnet, APIAuth: config.APIAuthConfig{KeysJSON: keys}},

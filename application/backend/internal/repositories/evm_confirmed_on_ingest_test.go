@@ -133,7 +133,7 @@ func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(
 				}
 			}
 			if ends := testutil.MerchantEndStates(t, f.db, "withdrawal", payout.ID.String()); !reflect.DeepEqual(
-				ends, []string{"withdrawal.confirmed/confirmed"}) {
+				ends, []string{"payout.confirmed/confirmed"}) {
 				t.Fatalf("the payout: a merchant ends at %v", ends)
 			}
 			// The payout's events in write order, each at least a millisecond after the one before.
@@ -155,8 +155,8 @@ func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(
 						event.Type, event.OccurredAt.Sub(written[index-1].OccurredAt))
 				}
 			}
-			if want := []string{"withdrawal.queued", "withdrawal.signing", "withdrawal.broadcast",
-				"withdrawal.confirming", "withdrawal.confirmed"}; !reflect.DeepEqual(lifecycle, want) {
+			if want := []string{"payout.queued", "payout.broadcast",
+				"payout.confirming", "payout.confirmed"}; !reflect.DeepEqual(lifecycle, want) {
 				t.Fatalf("the payout's events %v, want %v", lifecycle, want)
 			}
 		})

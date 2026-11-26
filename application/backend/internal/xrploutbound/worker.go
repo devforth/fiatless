@@ -42,6 +42,7 @@ type strandedWithdrawal struct {
 	Fence        int64     `gorm:"column:lease_fencing_token"`
 	LandedHash   string    `gorm:"column:landed_hash"`
 	Exhausted    bool      `gorm:"column:exhausted"`
+	Signed       bool      `gorm:"column:signed"`
 }
 
 const (
@@ -87,7 +88,10 @@ func (s *Store) recover(
 			SELECT withdrawal.id AS withdrawal_id, withdrawal.blockchain_id, withdrawal.status,
 			       withdrawal.lease_fencing_token,
 			       COALESCE(landed.tx_hash, '') AS landed_hash,
-			       `+sqlfrag.WithdrawalExhausted+` AS exhausted
+			       `+sqlfrag.WithdrawalExhausted+` AS exhausted,
+			       EXISTS (SELECT 1 FROM xrpl_transaction_intents AS intent
+			                WHERE intent.withdrawal_id = withdrawal.id
+			                  AND intent.blockchain_id = withdrawal.blockchain_id) AS signed
 			  FROM withdrawals AS withdrawal
 			  LEFT JOIN LATERAL (
 			      SELECT chain.tx_hash
@@ -155,7 +159,8 @@ func (s *Store) recover(
 			held = candidate.WithdrawalID
 			return holdForOperator(tx, candidate.WithdrawalID, candidate.BlockchainID, intentID, candidate.Fence, owner)
 		}
-		if candidate.Exhausted {
+		// An unsigned claim's last attempt requeues too: the withdrawal reaper fails it.
+		if candidate.Exhausted && candidate.Signed {
 			return outbound.FailExhausted(tx, candidate.WithdrawalID, candidate.Fence, owner)
 		}
 		return requeueStranded(tx, candidate, owner, retryDelay)

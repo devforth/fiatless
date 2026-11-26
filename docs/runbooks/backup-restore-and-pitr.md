@@ -253,7 +253,7 @@ database:
 - **Webhooks.** Merchants receive events again for the work redone after the
   point. Events not yet delivered at the point come again under their old
   ids; a payout matched to the transfer that paid it announces its whole
-  lifecycle again (`withdrawal.signing` to `withdrawal.confirmed`) under new
+  lifecycle again (`payout.queued` to `payout.confirmed`) under new
   ids, so a merchant that acts once per event id acts twice. A payment made
   after the point is scanned again and announced under a new
   `transaction_id`, with the same `tx_hash`. Tell them a recovery happened,
@@ -281,7 +281,7 @@ statistics as the schema owner
      `recovery-match-payout -withdrawal <uuid> -tx <hash>` for every queued
      payout the transfer pays exactly (asset, amount and destination, from the
      treasury). The payout settles on that transfer as its lane would have
-     (holds, postings, `withdrawal.confirmed` to the merchant) and is never
+     (holds, postings, `payout.confirmed` to the merchant) and is never
      sent again, on every network: the principal, the fee the chain shows and,
      on Solana, the rent of the token account the transfer opened. The door
      settles only a transfer that moved from the treasury exactly that, which

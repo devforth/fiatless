@@ -8,8 +8,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) {
@@ -157,29 +155,6 @@ func TestResolveObservedReconciliationEvidenceConflictsRollBack(t *testing.T) {
 		}
 		state := loadObservedReconciliationSnapshot(t, fixture)
 		assertObservedReconciliationDidNotTransition(t, state, 1, 0)
-	})
-
-	t.Run("outbox conflict", func(t *testing.T) {
-		fixture, lease := claimObservedReconciliationFixture(t, "outbox-conflict-observed-worker", time.Minute)
-		now := databaseTime(t, fixture.db)
-		result := fixture.db.Exec(`
-			INSERT INTO outbox_events (
-				id, deduplication_key, event_type, aggregate_type,
-				aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-			) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
-			          '{"fixture":true,"conflicting":true}'::jsonb, ?, ?, ?)
-		`, uuid.New(), withdrawalBroadcastEventKey(lease.WithdrawalID),
-			lease.WithdrawalID.String(), now, now, now)
-		if result.Error != nil || result.RowsAffected != 1 {
-			t.Fatalf("seed conflicting observed outbox rows=%d err=%v", result.RowsAffected, result.Error)
-		}
-		if err := fixture.store.ResolveObservedReconciliation(
-			t.Context(), lease,
-		); !errors.Is(err, ErrObservedReconciliationConflict) {
-			t.Fatalf("outbox-conflict observed resolution error = %v, want conflict", err)
-		}
-		state := loadObservedReconciliationSnapshot(t, fixture)
-		assertObservedReconciliationDidNotTransition(t, state, 2, 1)
 	})
 }
 

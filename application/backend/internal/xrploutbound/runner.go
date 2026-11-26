@@ -185,7 +185,7 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 		if outbound.IsInsufficientBalance(err) {
 			// A precondition, not a delivery: fail now rather than retry to the same answer.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
-				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+				"insufficient_balance", "insufficient confirmed balance for the payout")
 		}
 		var refused treasuryLineRefused
 		if errors.As(err, &refused) {

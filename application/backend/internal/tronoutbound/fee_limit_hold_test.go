@@ -74,8 +74,8 @@ func TestAHoldBackLeavesASpentPayoutAndATreasuryWaitAsTheyWere(t *testing.T) {
 	if failed, err := reaper.FailExhausted(context.Background(), f.networks(), 50); err != nil || failed != 1 {
 		t.Fatalf("the reaper failed %d, %v, want the spent payout it can reach", failed, err)
 	}
-	if got := f.text(t, payoutRow, spent); got != "failed/1/"+withdrawalreaper.FailureCode+"/"+
-		withdrawalreaper.FailureCode+"/0" {
+	// The reaper keeps why the last attempt ended.
+	if got := f.text(t, payoutRow, spent); got != "failed/1/"+withdrawalreaper.FailureCode+"/signing_failed/0" {
 		t.Fatalf("the spent payout is %s, want failed as attempts_exhausted", got)
 	}
 }

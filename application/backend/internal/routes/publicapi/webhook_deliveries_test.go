@@ -23,7 +23,7 @@ func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing
 
 	store := &fakePublicAPIStore{webhookDeliveries: []repositories.WebhookDeliveryRecord{{
 		ID: deliveryID, EndpointID: endpointID, EventID: eventID,
-		EventType: "withdrawal.confirmed", Status: "failed",
+		EventType: "payout.confirmed", Status: "failed",
 		AttemptCount: 12, MaxAttempts: 12,
 		LastStatusCode: &statusCode, LastErrorCode: &errorCode,
 		LastAttemptAt: &now, TerminalAt: &now,
@@ -49,7 +49,7 @@ func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing
 	}
 	row := rows[0].(map[string]any)
 	if row["id"] != deliveryID.String() || row["status"] != "failed" ||
-		row["event_type"] != "withdrawal.confirmed" ||
+		row["event_type"] != "payout.confirmed" ||
 		fmt.Sprint(row["last_status_code"]) != "503" ||
 		row["last_error_code"] != "endpoint_rejected" ||
 		fmt.Sprint(row["attempt_count"]) != "12" ||
@@ -70,7 +70,7 @@ func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
 
 	store := &fakePublicAPIStore{webhookDelivery: repositories.WebhookDeliveryRecord{
 		ID: replayID, EndpointID: uuid.New(), EventID: uuid.New(),
-		EventType: "withdrawal.confirmed", Status: "pending",
+		EventType: "payout.confirmed", Status: "pending",
 		AttemptCount: 0, MaxAttempts: 12,
 		ReplayGeneration: 1, ReplayedFromDeliveryID: &deadLetterID,
 		OccurredAt: now, CreatedAt: now, UpdatedAt: now,

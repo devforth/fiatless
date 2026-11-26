@@ -30,7 +30,7 @@ func TestRentChargedAboveItsHoldSettlesBesideAnIncident(t *testing.T) {
 		t.Fatalf("settle a payout charged rent above its hold: %v", err)
 	}
 	want := "confirmed/-: - holds=account_rent:consumed,network_fee:consumed,principal:consumed " +
-		"postings=network_fee:0.000005,principal:2.5,rent:0.00204028 events=withdrawal.confirmed"
+		"postings=network_fee:0.000005,principal:2.5,rent:0.00204028 events=payout.confirmed"
 	if got := f.scalar(t, settledPayout, f.withdrawalID); got != want {
 		t.Fatalf("payout settled\n%s\nwant\n%s", got, want)
 	}

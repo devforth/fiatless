@@ -29,8 +29,8 @@ type networkResponse struct {
 }
 
 type assetCapabilitiesResponse struct {
-	Deposit  bool `json:"deposit"`
-	Withdraw bool `json:"withdraw"`
+	Deposit bool `json:"deposit"`
+	Payout  bool `json:"payout"`
 }
 
 type assetResponse struct {
@@ -148,7 +148,6 @@ type withdrawalResponse struct {
 	FeePolicy          string                          `json:"fee_policy"`
 	ExternalID         *string                         `json:"external_id"`
 	Status             string                          `json:"status"`
-	LastSettledStatus  models.WithdrawalStatus         `json:"last_settled_status"`
 	WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
 	ChainTransactionID *uuid.UUID                      `json:"chain_transaction_id"`
 	TxHash             *string                         `json:"tx_hash"`
@@ -179,8 +178,7 @@ type createWithdrawalRequest struct {
 	Amount      string                       `json:"amount"`
 	Destination withdrawalDestinationRequest `json:"destination"`
 	FeePolicy   string                       `json:"fee_policy"`
-	// omitempty: a request without one hashes as it did before the field existed, so its key still replays.
-	ExternalID *string `json:"external_id,omitempty"`
+	ExternalID  string                       `json:"external_id"`
 }
 
 func toNetworkResponse(record repositories.ExternalNetworkRecord) networkResponse {
@@ -221,8 +219,8 @@ func toAssetResponse(record repositories.ExternalAssetRecord) assetResponse {
 		Symbol:          record.Symbol,
 		LogoURL:         record.LogoURL,
 		Capabilities: assetCapabilitiesResponse{
-			Deposit:  record.DepositEnabled,
-			Withdraw: record.WithdrawEnabled,
+			Deposit: record.DepositEnabled,
+			Payout:  record.WithdrawEnabled,
 		},
 	}
 }
@@ -317,10 +315,6 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 	if effectiveStatus == "" {
 		effectiveStatus = string(record.Status)
 	}
-	lastSettledStatus := record.LastSettledStatus
-	if lastSettledStatus == "" {
-		lastSettledStatus = record.Status
-	}
 	response := withdrawalResponse{
 		ID:        record.ID,
 		NetworkID: record.NetworkID,
@@ -336,7 +330,6 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 		FeePolicy:          record.FeePolicy,
 		ExternalID:         record.ExternalID,
 		Status:             effectiveStatus,
-		LastSettledStatus:  lastSettledStatus,
 		WaitingReason:      record.WaitingReason,
 		ChainTransactionID: record.ChainTransactionID,
 		TxHash:             record.TxHash,
@@ -360,8 +353,8 @@ func withdrawalFailure(record repositories.WithdrawalRecord) *asyncFailureRespon
 		return nil
 	}
 	return &asyncFailureResponse{
-		Code:      "withdrawal_failed",
-		Message:   "withdrawal failed",
+		Code:      "payout_failed",
+		Message:   "payout failed",
 		Retryable: false,
 	}
 }

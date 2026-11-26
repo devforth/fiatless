@@ -853,11 +853,10 @@ func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
 		SELECT count(*)::text FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
 		 WHERE event.aggregate_type = 'withdrawal' AND withdrawal.id = ?
-		   AND event.event_type = 'withdrawal.confirmed'
+		   AND event.event_type = 'payout.confirmed'
 		   AND event.payload ->> 'tx_hash' = withdrawal.tx_hash
-		   AND event.payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
-		           'asset_id', withdrawal.chain_asset_id::text,
-		           'amount', withdrawal.raw_amount))
+		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
+		   AND event.payload ->> 'amount' = withdrawal.raw_amount
 	`, f.withdrawalID); got != "1" {
 		t.Fatal("the confirmed Bitcoin withdrawal announced nothing, or not what it paid")
 	}

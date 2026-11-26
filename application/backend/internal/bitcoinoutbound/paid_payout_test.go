@@ -74,7 +74,7 @@ func (f *outboundFixture) settledOn(t *testing.T) string {
 		       (SELECT string_agg(status || ':' || COALESCE(release_reason_code, '-'), ',' ORDER BY purpose)
 		          FROM withdrawal_reservations WHERE withdrawal_id = w.id) || '/' ||
 		       COALESCE((SELECT payload ->> 'tx_hash' FROM outbox_events
-		                  WHERE aggregate_id = w.id::text AND event_type = 'withdrawal.confirmed'), '-')
+		                  WHERE aggregate_id = w.id::text AND event_type = 'payout.confirmed'), '-')
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID)
 }
 
@@ -247,10 +247,10 @@ func TestAQueuedPayoutPaidByHandWithOneOfItsCoinsSettles(t *testing.T) {
 		         WHERE txid IN (?, ?)) || '/' ||
 		       (SELECT status || ':' || release_reason_code FROM bitcoin_utxo_reservations WHERE withdrawal_id = ?) || '/' ||
 		       (SELECT string_agg(event_type, ',' ORDER BY event_type) FROM outbox_events
-		         WHERE aggregate_id = ?::text AND event_type IN ('withdrawal.broadcast', 'withdrawal.confirmed')) || '/' ||
+		         WHERE aggregate_id = ?::text AND event_type IN ('payout.broadcast', 'payout.confirmed')) || '/' ||
 		       (SELECT status || ':' || resolution_code FROM outbound_reconciliation_cases WHERE withdrawal_id = ?)`,
 		first, second, f.withdrawalID, f.withdrawalID, f.withdrawalID); got != first+":spent,"+second+
-		":available/released:paid_by_another_transaction/withdrawal.broadcast,withdrawal.confirmed/"+
+		":available/released:paid_by_another_transaction/payout.broadcast,payout.confirmed/"+
 		"cancelled:paid_by_another_transaction" {
 		t.Fatalf("after the door: %s", got)
 	}

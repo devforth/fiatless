@@ -262,7 +262,7 @@ func failPayoutReorgedOut(
 		INSERT INTO outbox_events (
 			id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload,
 			occurred_at, available_at, created_at)
-		SELECT gen_random_uuid(), ?, 'withdrawal.failed', 'withdrawal', withdrawal.id::text, 1,
+		SELECT gen_random_uuid(), ?, 'payout.failed', 'withdrawal', withdrawal.id::text, 1,
 		       public.withdrawal_event_payload(withdrawal), withdrawal.updated_at, withdrawal.updated_at,
 		       clock_timestamp()
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?

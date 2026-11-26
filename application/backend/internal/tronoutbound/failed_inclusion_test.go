@@ -136,9 +136,8 @@ func TestASuccessfulTronTransactionStillSettlesUnchanged(t *testing.T) {
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM outbox_events
 		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
-		   AND event_type = 'withdrawal.confirmed'
-		   AND payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
-		           'asset_id', ?::text, 'amount', '2.5'))
+		   AND event_type = 'payout.confirmed'
+		   AND payload ->> 'asset_id' = ?::text AND payload ->> 'amount' = '2.5'
 	`, fixture.withdrawalID, fixture.assetID); got != 1 {
 		t.Fatal("the confirmed Tron withdrawal announced nothing, or not what it paid")
 	}

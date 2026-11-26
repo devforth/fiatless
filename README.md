@@ -74,9 +74,9 @@ RFC 3986 unreserved characters because Compose interpolates them into database
 URLs.
 
 The API key bundled in that compose file carries `ledger:read`, `wallets:write`,
-`admin:sweep` and `admin:chains` only: it has no `withdrawals:write` and no
+`admin:sweep` and `admin:chains` only: it has no `payouts:write` and no
 `webhooks:manage`, by design: a locally generated credential must not be able
-to move money. Submitting withdrawals or
+to move money. Submitting payouts or
 managing webhooks needs a dedicated key configured with those scopes.
 
 The local Compose stack is deliberately testnet only because it ships demo
@@ -106,8 +106,8 @@ API_AUTH_KEYS_JSON='[{"id":"adminforth","sha256":"<64-hex-digest>","scopes":["le
 
 Keep the plaintext `FIATLESS_API_KEY` only in the calling backend's secret
 store. AdminForth uses it server-side and never sends it to the browser. A
-payment backend that submits withdrawals needs a separate key with
-`withdrawals:write` and sends it as `Authorization: Bearer <key>`.
+payment backend that submits payouts needs a separate key with
+`payouts:write` and sends it as `Authorization: Bearer <key>`.
 
 Key rotation is overlap-based in v1: configure old and new digests, restart,
 move clients to the new key, then remove the old digest.

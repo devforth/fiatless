@@ -32,9 +32,9 @@ func TestABitcoinPayoutSettlesOnlyOnAnOutputOfItsAmountToItsDestination(t *testi
 	t.Parallel()
 	for _, test := range []struct{ outcome, want string }{
 		{"delivered", "confirmed/-: - holds=network_fee:consumed,principal:consumed " +
-			"postings=network_fee:0.0000156,principal:0.005 events=withdrawal.confirmed"},
+			"postings=network_fee:0.0000156,principal:0.005 events=payout.confirmed"},
 		{"failed", "failed/protocol_execution_failed: an operator ruled that the transaction did not deliver the payout " +
-			"holds=network_fee:consumed,principal:released postings=network_fee:0.0000156 events=withdrawal.failed"},
+			"holds=network_fee:consumed,principal:released postings=network_fee:0.0000156 events=payout.failed"},
 	} {
 		t.Run(test.outcome, func(t *testing.T) {
 			f := newOutboundFixture(t)
@@ -81,7 +81,7 @@ func TestABitcoinPayoutSettlesOnlyOnAnOutputOfItsAmountToItsDestination(t *testi
 				                                   FROM project_asset_postings WHERE withdrawal_id = w.id), '-') ||
 				       ' events=' || COALESCE((SELECT string_agg(event_type, ',' ORDER BY event_type) FROM outbox_events
 				                                WHERE aggregate_id = w.id::text
-				                                  AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed')), '-')
+				                                  AND event_type IN ('payout.confirmed', 'payout.failed')), '-')
 				  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID); got != test.want {
 				t.Fatalf("the ruled payout is\n%s\nwant\n%s", got, test.want)
 			}

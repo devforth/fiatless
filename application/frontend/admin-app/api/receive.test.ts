@@ -51,7 +51,7 @@ const CATALOG = [
   asset("s1", BSC, TRX, "WTRX", "evm_bep20"),
 ];
 // The backend's runtime catalog: which assets run here (not s1), with fields the console never reads.
-const RUNNING = ["b1", "t1", "u1", "u2", "x9", "p1"].map((id) => ({ id, capabilities: { deposit: true, withdraw: true }, coin_id: "public" }));
+const RUNNING = ["b1", "t1", "u1", "u2", "x9", "p1"].map((id) => ({ id, capabilities: { deposit: true, payout: true }, coin_id: "public" }));
 
 function rowsFor(sql: string, params: unknown[] = []): Row[] {
   if (sql === CATALOG_ASSETS_SQL) return CATALOG;

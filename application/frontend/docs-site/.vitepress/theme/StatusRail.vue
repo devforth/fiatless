@@ -52,7 +52,6 @@ const wide = computed(() => {
     <p v-for="x in rail.flips" :key="x.from" class="fl-rail-note">
       <code>{{ x.from }}</code> can become <code>{{ x.to }}</code>, and <code>{{ x.from }}</code> again.
     </p>
-    <p v-for="n in rail.notes" :key="n.event" class="fl-rail-note">{{ n.text }} <code>{{ n.event }}</code>.</p>
     <p
       v-for="s in overlays"
       :key="s.name"

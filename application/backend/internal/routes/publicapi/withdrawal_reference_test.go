@@ -41,8 +41,8 @@ func TestACustomerReferenceIsCountedInCharacters(t *testing.T) {
 	}
 }
 
-// A payout without external_id hashes as it did before the field existed: a key's replay survives the upgrade.
-func TestAPayoutReferenceIsValidatedAndHashedOnlyWhenSent(t *testing.T) {
+// A payout needs its reference, which makes a retry safe at any age; the key is optional and a sent one is checked.
+func TestAPayoutNeedsItsReferenceAndTakesAKeyOptionally(t *testing.T) {
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000001")
 	store := &fakePublicAPIStore{
 		stored: queuedStoredResponse(uuid.MustParse("20000000-0000-0000-0000-000000000002"), false),
@@ -55,32 +55,36 @@ func TestAPayoutReferenceIsValidatedAndHashedOnlyWhenSent(t *testing.T) {
 	send := func(key, reference string) int {
 		body := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},`+
 			`"fee_policy":"normal"%s}`, assetID, testBitcoinSignetP2WPKH, reference)
-		request := jsonRequest(http.MethodPost, "/api/v1/withdrawals", body, true)
-		request.Header.Set("Idempotency-Key", key)
+		request := jsonRequest(http.MethodPost, "/api/v1/payouts", body, false)
+		if key != "" {
+			request.Header.Set("Idempotency-Key", key)
+		}
 		return execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, request)).Code
 	}
-	for index, reference := range []string{"", `,"external_id":null`, `,"external_id":"order-1"`} {
-		if code := send(fmt.Sprintf("reference-%d", index), reference); code != http.StatusAccepted {
-			t.Fatalf("payout %q answered %d", reference, code)
+	for _, missing := range []string{"", `,"external_id":null`} {
+		if code := send("reference-missing", missing); code != http.StatusBadRequest {
+			t.Fatalf("a payout without a reference (%q) answered %d, want 400", missing, code)
 		}
 	}
-	before, err := json.Marshal(struct {
-		Source      string                       `json:"source"`
-		AssetID     uuid.UUID                    `json:"asset_id"`
-		Amount      string                       `json:"amount"`
-		Destination withdrawalDestinationRequest `json:"destination"`
-		FeePolicy   string                       `json:"fee_policy"`
-	}{"treasury", assetID, "1", withdrawalDestinationRequest{Address: testBitcoinSignetP2WPKH, Type: "address"}, "normal"})
+	if code := send("reference-1", `,"external_id":"order-1"`); code != http.StatusAccepted {
+		t.Fatalf("a payout with a key answered %d", code)
+	}
+	if code := send("", `,"external_id":"order-2"`); code != http.StatusAccepted {
+		t.Fatalf("a payout without a key answered %d", code)
+	}
+	if code := send("payout key", `,"external_id":"order-3"`); code != http.StatusBadRequest {
+		t.Fatalf("a malformed key answered %d, want 400", code)
+	}
+	withHash, err := json.Marshal(createWithdrawalRequest{Source: "treasury", AssetID: assetID, Amount: "1",
+		Destination: withdrawalDestinationRequest{Address: testBitcoinSignetP2WPKH, Type: "address"},
+		FeePolicy:   "normal", ExternalID: "order-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	claims, params := store.withdrawalClaims, store.withdrawalParams
-	if claims[0].RequestHash != sha256.Sum256(before) || claims[1].RequestHash != claims[0].RequestHash {
-		t.Fatalf("a payout without a reference no longer hashes as %s", before)
-	}
-	if claims[2].RequestHash == claims[0].RequestHash || params[0].ExternalID != nil ||
-		params[2].ExternalID == nil || *params[2].ExternalID != "order-1" {
-		t.Fatalf("the reference reached the store as %v, %v", params[0].ExternalID, params[2].ExternalID)
+	if len(params) != 2 || claims[0].Key != "reference-1" || claims[0].RequestHash != sha256.Sum256(withHash) ||
+		claims[1].Key != "" || *params[0].ExternalID != "order-1" || *params[1].ExternalID != "order-2" {
+		t.Fatalf("the store got claims %+v and references %v, %v", claims, params[0].ExternalID, params[1].ExternalID)
 	}
 
 	for _, bad := range []string{`""`, `" order-1"`, `"order\u0001"`, `"` + strings.Repeat("r", 256) + `"`, `7`} {
@@ -88,7 +92,7 @@ func TestAPayoutReferenceIsValidatedAndHashedOnlyWhenSent(t *testing.T) {
 			t.Errorf("external_id %s answered %d, want 400", bad, code)
 		}
 	}
-	if len(store.withdrawalParams) != 3 {
+	if len(store.withdrawalParams) != 2 {
 		t.Fatalf("a refused reference reached the store: %d calls", len(store.withdrawalParams))
 	}
 
@@ -104,7 +108,7 @@ func TestAPayoutReferenceIsValidatedAndHashedOnlyWhenSent(t *testing.T) {
 	}
 
 	store.err = repositories.ErrWithdrawalExternalIDConflict
-	request := jsonRequest(http.MethodPost, "/api/v1/withdrawals", fmt.Sprintf(`{"source":"treasury","asset_id":%q,`+
+	request := jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,`+
 		`"amount":"2","destination":{"address":%q},"fee_policy":"normal","external_id":"order-1"}`, assetID,
 		testBitcoinSignetP2WPKH), true)
 	request.Header.Set("Idempotency-Key", "reference-conflict")

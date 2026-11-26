@@ -52,7 +52,7 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 		testutil.MustExec(t, db, `
 			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 			                           payload, occurred_at, available_at, created_at)
-			VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
 			id, "test:"+id.String(), id.String())
 		return id
 	}
@@ -139,7 +139,7 @@ func TestTheDeliveryTaskReachesAPrivateEndpointOnlyOnceAllowed(t *testing.T) {
 		testutil.MustExec(t, db, `
 			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 			                           payload, occurred_at, available_at, created_at)
-			VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
 			event, "test:"+event.String(), event.String())
 	}
 	emit()
@@ -269,7 +269,7 @@ func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 	testutil.MustExec(t, db, `
 		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 		                           payload, occurred_at, available_at, created_at)
-		VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', clock_timestamp(),
+		VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', clock_timestamp(),
 		        clock_timestamp(), clock_timestamp())`, honest, "test:"+honest.String(), honest.String())
 
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
@@ -319,7 +319,7 @@ func TestADeliveryRefusesAResponseHeaderPastItsCap(t *testing.T) {
 	testutil.MustExec(t, db, `
 		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 		                           payload, occurred_at, available_at, created_at)
-		VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+		VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
 		event, "test:"+event.String(), event.String())
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key},

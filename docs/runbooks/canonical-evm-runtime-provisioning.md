@@ -1558,14 +1558,14 @@ leg's own bytes can never land, and that proof is what releases it:
   has settled. There is no operator door for a sweep case; off mainnet, the
   console's Reconciliation page lists the ones waiting for a person, read-only.
 - **A payout is failed only by a person**, through the audited door
-  `POST /api/v1/admin/withdrawals/{id}/fail-consumed-nonce` (`admin:chains`,
+  `POST /api/v1/admin/payouts/{id}/fail-consumed-nonce` (`admin:chains`,
   mounted on mainnet too), which the console's Reconciliation page calls beside
   the payout's case. It acts only on a decision the console recorded in the
   last five minutes: an `admin_console.withdrawals.fail_consumed_nonce` audit
   row by an admin user, naming this payout, the reason and the person's
   attestation that the transaction that took the nonce is not this payout. In
   one transaction it marks the allocation `replaced`, fails the payout with
-  `nonce_consumed_elsewhere` (not retryable, announced as `withdrawal.failed`),
+  `nonce_consumed_elsewhere` (not retryable, announced as `payout.failed`),
   releases both of its holds, cancels every open case and ends the payout's
   reorg case, lifting that case's account freeze, audited as
   `withdrawal.failed_on_consumed_nonce`. It answers `409` without a proof that

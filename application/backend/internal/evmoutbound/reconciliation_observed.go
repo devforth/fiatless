@@ -78,10 +78,8 @@ func applyObservedReconciliation(
 	if err := markObservedReconciliationWithdrawal(tx, state, now); err != nil {
 		return err
 	}
-	if err := resolveCase(now); err != nil {
-		return err
-	}
-	return appendObservedReconciliationEvent(tx, state, now)
+	// The lifecycle trigger announces payout.broadcast in this transaction.
+	return resolveCase(now)
 }
 
 func lockObservedReconciliationState(
@@ -189,23 +187,6 @@ func resolveObservedReconciliationCase(
 	return requireObservedReconciliationRow(result, "resolve observed EVM reconciliation", true)
 }
 
-func appendObservedReconciliationEvent(
-	tx *gorm.DB,
-	state observedReconciliationState,
-	now time.Time,
-) error {
-	result := insertWithdrawalBroadcastEvent(tx,
-		deterministicObservedReconciliationUUID("event", state.caseRow.CaseID, state.caseRow.Fence),
-		state.evidence.WithdrawalID, now)
-	if result.Error != nil {
-		return fmt.Errorf("append observed EVM withdrawal broadcast event: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrObservedReconciliationConflict
-	}
-	return nil
-}
-
 func verifyObservedReconciliationReplay(
 	tx *gorm.DB,
 	lease ReconciliationLease,
@@ -221,16 +202,6 @@ func verifyObservedReconciliationReplay(
 		lifecycle.WithdrawalLeaseEnd != nil || lifecycle.WithdrawalTxHash == nil ||
 		*lifecycle.WithdrawalTxHash != state.evidence.TxHash || lifecycle.WithdrawalBroadcast == nil ||
 		!lifecycle.WithdrawalBroadcast.Equal(*caseRow.ResolvedAt) {
-		return ErrObservedReconciliationConflict
-	}
-
-	exact, err := withdrawalBroadcastEventReplayed(tx,
-		deterministicObservedReconciliationUUID("event", caseRow.CaseID, caseRow.Fence),
-		state.evidence.WithdrawalID, *caseRow.ResolvedAt)
-	if err != nil {
-		return fmt.Errorf("verify observed EVM withdrawal broadcast event: %w", err)
-	}
-	if !exact {
 		return ErrObservedReconciliationConflict
 	}
 	return nil

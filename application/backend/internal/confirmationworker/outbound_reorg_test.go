@@ -172,10 +172,10 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
-		 WHERE event.aggregate_id = ? AND event.event_type = 'withdrawal.reorg_detected'
-		   AND event.payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
-		           'asset_id', withdrawal.chain_asset_id::text,
-		           'amount', withdrawal.raw_amount))
+		 WHERE event.aggregate_id = ? AND event.event_type = 'payout.reorg_detected'
+		   AND event.payload ->> 'status' = 'reorged'
+		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
+		   AND event.payload ->> 'amount' = withdrawal.raw_amount
 	`, fixture.withdrawalID.String()).Scan(&events).Error; err != nil {
 		t.Fatalf("read the outbox: %v", err)
 	}

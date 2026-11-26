@@ -206,7 +206,7 @@ test("the backend receives exactly the contract's request, with the key in the h
   await post(c, submission());
   assert.equal(c.requests.length, 1);
   const request = c.requests[0];
-  assert.equal(new URL(request.url).pathname, "/api/v1/withdrawals");
+  assert.equal(new URL(request.url).pathname, "/api/v1/payouts");
   assert.equal(request.method, "POST");
   assert.deepEqual(request.headers, {
     Authorization: "Bearer console-service-key",
@@ -311,12 +311,12 @@ const CATALOG_ASSETS = [
   { id: "a-stopped", network_id: "n-tron", coin_code: "stop", symbol: "STOP", standard: "native", decimals: 6 },
 ];
 const RUNNING = [
-  { id: "a-xrp", capabilities: { withdraw: true }, code: "tron", chain_code: "tron", family: "tron", testnet: false },
-  { id: "a-sol", capabilities: { withdraw: true }, code: "xrpl", chain_code: "xrpl" },
-  { id: "a-usdc", capabilities: { withdraw: true } },
-  { id: "a-trx", capabilities: { withdraw: true } },
-  { id: "a-off", capabilities: { withdraw: false } },
-  { id: "a-gone", capabilities: { withdraw: true } },
+  { id: "a-xrp", capabilities: { payout: true }, code: "tron", chain_code: "tron", family: "tron", testnet: false },
+  { id: "a-sol", capabilities: { payout: true }, code: "xrpl", chain_code: "xrpl" },
+  { id: "a-usdc", capabilities: { payout: true } },
+  { id: "a-trx", capabilities: { payout: true } },
+  { id: "a-off", capabilities: { payout: false } },
+  { id: "a-gone", capabilities: { payout: true } },
 ];
 const catalogRows = (sql: string) => sql === CATALOG_NETWORKS_SQL ? CATALOG_NETWORKS : sql === CATALOG_ASSETS_SQL ? CATALOG_ASSETS : [];
 
@@ -382,7 +382,7 @@ test("an extra header cannot replace the service credential or the content type"
   const realFetch = globalThis.fetch;
   globalThis.fetch = c.backend as typeof fetch;
   try {
-    await proxyToFiatless({ body: {} }, res as never, "/api/v1/withdrawals", "POST", {
+    await proxyToFiatless({ body: {} }, res as never, "/api/v1/payouts", "POST", {
       Authorization: "Bearer stolen",
       "Content-Type": "text/plain",
       "Idempotency-Key": SUBMISSION_ID,

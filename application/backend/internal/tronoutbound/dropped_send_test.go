@@ -109,12 +109,11 @@ func TestADroppedTronSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing.T
 		t.Fatalf("active holds = %d after a terminal recovery, want none", got)
 	}
 	if got := fixture.text(t, `
-		SELECT COALESCE(string_agg(event_type, ',' ORDER BY event_type), '<none>')
+		SELECT COALESCE(string_agg(event_type || '/' || (payload->'failure'->>'code'), ',' ORDER BY event_type), '<none>')
 		  FROM outbox_events
-		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
-		   AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
-	`, fixture.withdrawalID); got != "withdrawal.attempts_exhausted" {
-		t.Fatalf("terminal event = %s, want withdrawal.attempts_exhausted", got)
+		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text AND event_type = 'payout.failed'
+	`, fixture.withdrawalID); got != "payout.failed/attempts_exhausted" {
+		t.Fatalf("terminal event = %s, want payout.failed/attempts_exhausted", got)
 	}
 }
 

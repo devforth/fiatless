@@ -60,7 +60,7 @@ func TestARecipientPrefundingItsTokenAccountPostsTheRentThePayoutPaid(t *testing
 		t.Fatalf("settle a payout that paid part of its rent: %v", err)
 	}
 	want := "confirmed/-: - holds=account_rent:consumed:rent_partially_charged,network_fee:consumed," +
-		"principal:consumed postings=network_fee:0.000005,principal:2.5,rent:0.0011484 events=withdrawal.confirmed"
+		"principal:consumed postings=network_fee:0.000005,principal:2.5,rent:0.0011484 events=payout.confirmed"
 	if got := f.scalar(t, settledPayout, f.withdrawalID); got != want {
 		t.Fatalf("payout settled\n%s\nwant\n%s", got, want)
 	}
@@ -151,7 +151,7 @@ func (f *fixture) signToAFundedAddress(t *testing.T, read treasuryNode) string {
 // emptying the address, so CreateIdempotent charges the whole minimum; a prefund left alone charges the rest or none.
 func TestAPayoutToAPrefundedAddressPostsWhateverItsTransactionCharged(t *testing.T) {
 	charged := "confirmed/-: - holds=account_rent:consumed,network_fee:consumed,principal:consumed " +
-		"postings=network_fee:0.000005,principal:2.5,rent:0.00203928 events=withdrawal.confirmed"
+		"postings=network_fee:0.000005,principal:2.5,rent:0.00203928 events=payout.confirmed"
 	for _, test := range []struct {
 		name string
 		read treasuryNode
@@ -163,7 +163,7 @@ func TestAPayoutToAPrefundedAddressPostsWhateverItsTransactionCharged(t *testing
 			treasuryNode{rent: destinationRentLamports - prefundedLamports}, destinationRentLamports, charged},
 		{"funded to the minimum and left so", treasuryNode{missing: true}, 0,
 			"confirmed/-: - holds=account_rent:released:rent_not_charged,network_fee:consumed,principal:consumed " +
-				"postings=network_fee:0.000005,principal:2.5 events=withdrawal.confirmed"},
+				"postings=network_fee:0.000005,principal:2.5 events=payout.confirmed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSPLFixture(t)

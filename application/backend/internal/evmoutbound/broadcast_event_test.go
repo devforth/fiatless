@@ -10,7 +10,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// One withdrawal.broadcast on every network: the lifecycle trigger's data, amounts in, lane ids out.
+// One payout.broadcast, the lifecycle trigger's, however often a lost commit acknowledgement replays it: getPayout's
+// names, the network's and the asset's codes beside their ids, no lane ids.
 func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
 	t.Parallel()
 	fixture := seedBroadcastFixture(t)
@@ -19,7 +20,6 @@ func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The second call is the replay a lost commit acknowledgement causes.
 		for call := 1; call <= 2; call++ {
 			if err := store.AcceptBroadcast(t.Context(), fixture.prepared, fixture.prepared.TxHash); err != nil {
 				t.Fatalf("accept the broadcast as the runtime role (call %d): %v", call, err)
@@ -27,33 +27,46 @@ func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
 		}
 	})
 
-	var row struct {
+	var rows []struct {
 		Payload   string `gorm:"column:payload"`
 		NetworkID string `gorm:"column:network_id"`
+		Network   string `gorm:"column:network"`
 		AssetID   string `gorm:"column:asset_id"`
+		Asset     string `gorm:"column:asset"`
 		RawAmount string `gorm:"column:raw_amount"`
 	}
 	if err := fixture.db.Raw(`
-		SELECT event.payload::text AS payload, withdrawal.blockchain_id::text AS network_id,
-		       withdrawal.chain_asset_id::text AS asset_id, withdrawal.raw_amount
+		SELECT event.payload::text AS payload, withdrawal.blockchain_id::text AS network_id, chain.code AS network,
+		       withdrawal.chain_asset_id::text AS asset_id, coin.code AS asset, withdrawal.raw_amount
 		  FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
-		 WHERE event.deduplication_key = ?
-	`, withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID)).Scan(&row).Error; err != nil {
+		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
+		  JOIN chains AS chain ON chain.id = blockchain.chain_id
+		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
+		  JOIN coins AS coin ON coin.id = asset.coin_id
+		 WHERE event.aggregate_id = ? AND event.event_type = 'payout.broadcast'
+	`, fixture.prepared.WithdrawalID.String()).Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
+	if len(rows) != 1 {
+		t.Fatalf("%d payout.broadcast events, want exactly one", len(rows))
+	}
+	row := rows[0]
 	var got map[string]any
 	if err := json.Unmarshal([]byte(row.Payload), &got); err != nil {
-		t.Fatalf("no decodable withdrawal.broadcast event: %v (%q)", err, row.Payload)
+		t.Fatalf("no decodable payout.broadcast event: %v (%q)", err, row.Payload)
 	}
 	want := map[string]any{
-		"withdrawal_id": fixture.prepared.WithdrawalID.String(),
-		"network_id":    row.NetworkID,
-		"status":        "broadcast",
-		"tx_hash":       fixture.prepared.TxHash,
-		"amounts":       []any{map[string]any{"asset_id": row.AssetID, "amount": row.RawAmount}},
+		"payout_id":  fixture.prepared.WithdrawalID.String(),
+		"network_id": row.NetworkID,
+		"network":    row.Network,
+		"asset_id":   row.AssetID,
+		"asset":      row.Asset,
+		"amount":     row.RawAmount,
+		"status":     "broadcast",
+		"tx_hash":    fixture.prepared.TxHash,
 	}
-	if row.RawAmount == "" || !reflect.DeepEqual(got, want) {
-		t.Fatalf("withdrawal.broadcast data = %v, want %v", got, want)
+	if row.RawAmount == "" || row.Network == "" || row.Asset == "" || !reflect.DeepEqual(got, want) {
+		t.Fatalf("payout.broadcast data = %v, want %v", got, want)
 	}
 }

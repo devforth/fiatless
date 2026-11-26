@@ -18,23 +18,23 @@ import (
 type Scope string
 
 const (
-	ScopeLedgerRead       Scope = "ledger:read"
-	ScopeWalletsWrite     Scope = "wallets:write"
-	ScopeWithdrawalsWrite Scope = "withdrawals:write"
-	ScopeWebhooksManage   Scope = "webhooks:manage"
-	ScopeAdminSweep       Scope = "admin:sweep"
-	ScopeAdminChains      Scope = "admin:chains"
-	ScopeAdminMetrics     Scope = "admin:metrics"
+	ScopeLedgerRead     Scope = "ledger:read"
+	ScopeWalletsWrite   Scope = "wallets:write"
+	ScopePayoutsWrite   Scope = "payouts:write"
+	ScopeWebhooksManage Scope = "webhooks:manage"
+	ScopeAdminSweep     Scope = "admin:sweep"
+	ScopeAdminChains    Scope = "admin:chains"
+	ScopeAdminMetrics   Scope = "admin:metrics"
 )
 
 var knownScopes = map[Scope]struct{}{
-	ScopeLedgerRead:       {},
-	ScopeWalletsWrite:     {},
-	ScopeWithdrawalsWrite: {},
-	ScopeWebhooksManage:   {},
-	ScopeAdminSweep:       {},
-	ScopeAdminChains:      {},
-	ScopeAdminMetrics:     {},
+	ScopeLedgerRead:     {},
+	ScopeWalletsWrite:   {},
+	ScopePayoutsWrite:   {},
+	ScopeWebhooksManage: {},
+	ScopeAdminSweep:     {},
+	ScopeAdminChains:    {},
+	ScopeAdminMetrics:   {},
 }
 
 type KeyConfig struct {

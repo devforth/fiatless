@@ -183,7 +183,7 @@ out pages someone.
 ### Keys
 
 - **No local key.** Never reuse the demo stack's API key
-  (`application/deploy/local/compose.yml`, granted `withdrawals:write` by
+  (`application/deploy/local/compose.yml`, granted `payouts:write` by
   `nile.override.yml`). Mint every production key fresh and store only its
   digest in `API_AUTH_KEYS_JSON` (`.env.example` shows how).
   `scripts/release/verify-production-contract.sh` refuses the local key on

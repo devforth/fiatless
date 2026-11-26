@@ -28,7 +28,8 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// Only unsigned withdrawals: a signed one may still land and has its own chain-specific recovery lane.
+// Only unsigned withdrawals: a signed one may still land and has its own chain-specific recovery lane. Every lane
+// requeues an unsigned payout's last attempt, so this is its one exit; last_error keeps why that attempt ended.
 func (s *Store) FailExhausted(
 	ctx context.Context, networkIDs []uuid.UUID, limit int,
 ) (int, error) {
@@ -44,7 +45,7 @@ func (s *Store) FailExhausted(
 		       failure_code = ?,
 		       failure_message = 'every delivery attempt was spent before a transaction was signed',
 		       failure_retryable = false,
-		       last_error = ?, last_error_at = clock_timestamp(),
+		       last_error = COALESCE(last_error, ?), last_error_at = COALESCE(last_error_at, clock_timestamp()),
 		       next_attempt_at = NULL,
 		       completed_at = clock_timestamp(),
 		       updated_at = clock_timestamp()

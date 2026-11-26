@@ -27,11 +27,11 @@ func TestABitcoinPayoutSettledInOneStepEndsConfirmedInEveryDeliveryOrder(t *test
 		t.Fatalf("settle: %v", err)
 	}
 	if got := f.scalar(t, `SELECT string_agg(event_type, ',' ORDER BY created_at) FROM outbox_events
-		WHERE aggregate_id = ?::text AND event_type IN ('withdrawal.confirming', 'withdrawal.confirmed')`,
-		f.withdrawalID); got != "withdrawal.confirming,withdrawal.confirmed" {
+		WHERE aggregate_id = ?::text AND event_type IN ('payout.confirming', 'payout.confirmed')`,
+		f.withdrawalID); got != "payout.confirming,payout.confirmed" {
 		t.Fatalf("premise: the settlement wrote %s, want confirming and then confirmed", got)
 	}
-	want := []string{"withdrawal.confirmed/confirmed"}
+	want := []string{"payout.confirmed/confirmed"}
 	if got := testutil.MerchantEndStates(t, f.db, "withdrawal", f.withdrawalID.String()); !slices.Equal(got, want) {
 		t.Fatalf("a merchant applying the docs' rule ends at %v, want only %v", got, want)
 	}

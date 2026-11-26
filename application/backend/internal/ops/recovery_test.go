@@ -394,7 +394,7 @@ func TestARestoredPayoutTheChainShowsPaidIsSettledOnItsTransferAndNeverSentAgain
 		          FROM outbox_events AS e WHERE e.aggregate_id = w.id::text)
 		  FROM withdrawals AS w WHERE w.id = ?`, transfer, f.payout); got !=
 		"confirmed "+paidHash+" true network_fee=1.1,principal=2.5 network_fee=consumed,principal=consumed "+
-			"withdrawal.queued,withdrawal.signing,withdrawal.broadcast,withdrawal.confirming,withdrawal.confirmed" {
+			"payout.queued,payout.broadcast,payout.confirming,payout.confirmed" {
 		t.Fatalf("the matched payout is %s", got)
 	}
 	if got := f.scalar(t, `SELECT decision || ' ' || withdrawal_id FROM recovery_outflow_decisions
@@ -1124,13 +1124,10 @@ func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 			t.Errorf("recovery-status lists payout %s as %q, want it once, marked spent: %v", id, listed, marked)
 		}
 	}
-	for _, code := range []string{outbound.AttemptsExhaustedCode, "withdrawal_attempts_exhausted"} {
-		err := failAs(spent, code)
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "55000" ||
-			!strings.Contains(pgErr.Message, "keeps its last attempt while a point-in-time recovery is open") {
-			t.Fatalf("failing it %s during the recovery: %v, want the hold's refusal", code, err)
-		}
+	var pgErr *pgconn.PgError
+	if err := failAs(spent, outbound.AttemptsExhaustedCode); !errors.As(err, &pgErr) || pgErr.Code != "55000" ||
+		!strings.Contains(pgErr.Message, "keeps its last attempt while a point-in-time recovery is open") {
+		t.Fatalf("failing it as attempts_exhausted during the recovery: %v, want the hold's refusal", err)
 	}
 	if err := failAs(f.payout, "failed_by_operator"); err != nil {
 		t.Fatalf("fail-payout's failure during the recovery: %v", err)

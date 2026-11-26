@@ -133,7 +133,7 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 	t.Setenv("MODE", string(config.ModeMainnet))
 	t.Setenv("DATABASE_DSN", testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole))
 	t.Setenv("API_AUTH_KEYS_JSON", fmt.Sprintf(`[{"id":"leak-check","sha256":%q,"scopes":[`+
-		`"ledger:read","wallets:write","withdrawals:write","webhooks:manage",`+
+		`"ledger:read","wallets:write","payouts:write","webhooks:manage",`+
 		`"admin:metrics","admin:chains","admin:sweep"]}]`, hex.EncodeToString(digest[:])))
 	// Mainnet refuses to start without one.
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))

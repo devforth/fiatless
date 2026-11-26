@@ -163,7 +163,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		case outbound.IsInsufficientBalance(err):
 			// A precondition, not a delivery: fail now rather than retry to the same answer.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
-				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+				"insufficient_balance", "insufficient confirmed balance for the payout")
 		case errors.Is(err, bitcoinutxo.ErrDustPayment):
 			// The destination's script sets the dust limit, so no later claim can pay it.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease, CodeAmountBelowDustLimit, amountBelowDustMessage)

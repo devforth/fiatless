@@ -44,7 +44,7 @@ Operator actions (each records an audit_events row):
                Tron payout whose transaction can land no more (its window closed
                and the scanner read past it) ends failed (failed_by_operator):
                the reversal of its settlement stands and the merchant gets
-               withdrawal.failed.
+               payout.failed.
                A sweep leg's reorg case ends too; its leg parks for you.
                -case <uuid>         the outbound_canonical_reorg_cases or
                                     evm_sweep_canonical_reorg_cases row
@@ -66,7 +66,7 @@ Operator actions (each records an audit_events row):
   fail-payout  Fail a queued payout that can never be paid: one its lane set
                aside, one a treasury incident's transaction already paid
                exactly, or one requested more than an hour ago. Its holds go
-               back to the project and the merchant gets withdrawal.failed with
+               back to the project and the merchant gets payout.failed with
                failed_by_operator. Refused while anything it signed can still
                land.
                -withdrawal <uuid>   the queued withdrawal
@@ -91,7 +91,7 @@ Operator actions (each records an audit_events row):
                them can land (bitcoin_signed_coins_spent_elsewhere).
                Check on chain first that the transaction did not pay this
                payout's destination. Both holds and its coins still reserved go
-               back, its cases close, and the merchant gets withdrawal.failed
+               back, its cases close, and the merchant gets payout.failed
                with coins_spent_elsewhere. Refused without such a transaction.
                -withdrawal <uuid>   the Bitcoin withdrawal
                -spender-is-not-this-payout
@@ -108,7 +108,7 @@ Operator actions (each records an audit_events row):
                payout. The ledger counts that transaction's treasury movement
                once, so both holds go back instead of posting again; its coins
                no transaction spent go back, its cases close, and the merchant
-               gets withdrawal.confirmed. Refused without such a transaction.
+               gets payout.confirmed. Refused without such a transaction.
                -withdrawal <uuid>   the Bitcoin withdrawal
                -spender-is-this-payout
                                     you checked that transaction paid it
@@ -763,7 +763,7 @@ bytes land later the ledger still posts them once, from the chain.
   audit event: %s
 
 The payout's transaction can land no more, so the payout is failed
-(failed_by_operator) and the merchant gets withdrawal.failed; a payout that had
+(failed_by_operator) and the merchant gets payout.failed; a payout that had
 already failed stays failed. The reversal of its settlement stands: what it
 charged the project is the project's again. The accounts only this case froze
 are active again. Nothing was sent: the merchant pays the customer by a new
@@ -847,7 +847,7 @@ func runFailPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []st
   released holds: %d
   audit event:    %s
 
-Nothing was sent. The merchant gets withdrawal.failed; the amount and fee are
+Nothing was sent. The merchant gets payout.failed; the amount and fee are
 available again.
 `, failed.WithdrawalID, failed.NetworkID, failed.FailureCode,
 		failed.QueuedSince.Format("2006-01-02T15:04:05Z"), failed.SetAside, failed.ReleasedHolds, failed.AuditEventID)
@@ -883,7 +883,7 @@ func runFailSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, args
   released coins: %d
   audit event:    %s
 
-None of its versions can land. The merchant gets withdrawal.failed; the amount
+None of its versions can land. The merchant gets payout.failed; the amount
 and fee are available again, and its unspent coins are back in the treasury.
 `, failed.WithdrawalID, failed.NetworkID, failed.FailureCode, failed.SpentBy, failed.ReleasedHolds,
 		failed.ReleasedCoins, failed.AuditEventID)
@@ -919,7 +919,7 @@ func runSettleSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, ar
   released coins: %d
   audit event:    %s
 
-The merchant gets withdrawal.confirmed. The ledger counts that transaction's
+The merchant gets payout.confirmed. The ledger counts that transaction's
 treasury movement once, so the holds went back instead of posting again.
 `, settled.WithdrawalID, settled.NetworkID, settled.PaidBy, settled.PostedEffects, settled.ReleasedHolds,
 		settled.ReleasedCoins, settled.AuditEventID)

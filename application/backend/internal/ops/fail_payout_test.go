@@ -78,8 +78,8 @@ func payoutAfterDoor(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 		SELECT w.status || '/' || COALESCE(w.failure_code, '-') || '/' || COALESCE(w.failure_retryable::text, '-') ||
 		       '/' || (w.completed_at IS NOT NULL)::text ||
 		       ' events=' || (SELECT count(*) FROM outbox_events AS event
-		                       WHERE event.aggregate_id = w.id::text AND event.event_type = 'withdrawal.failed'
-		                         AND event.payload ->> 'failure_code' = ?) ||
+		                       WHERE event.aggregate_id = w.id::text AND event.event_type = 'payout.failed'
+		                         AND event.payload -> 'failure' ->> 'code' = ?) ||
 		       ' audits=' || (SELECT count(*) FROM audit_events AS audit
 		                       WHERE audit.action = 'withdrawal.failed_by_operator' AND audit.target_id = w.id::text) ||
 		       ' case=' || COALESCE((SELECT max(status) FROM lane_item_quarantine WHERE item_id = w.id), 'none')

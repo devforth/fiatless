@@ -380,7 +380,7 @@ func loadFailedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) failedP
 		         WHERE c.withdrawal_id = withdrawal.id AND c.status = 'cancelled' AND c.resolution_code = ?
 		           AND audit.action = 'withdrawal.failed_on_consumed_nonce') AS cancelled_cases,
 		       (SELECT count(*) FROM outbox_events AS event
-		         WHERE event.aggregate_id = withdrawal.id::text AND event.event_type = 'withdrawal.failed') AS failed_events,
+		         WHERE event.aggregate_id = withdrawal.id::text AND event.event_type = 'payout.failed') AS failed_events,
 		       (SELECT audit.actor_id FROM audit_events AS audit
 		         WHERE audit.action = 'withdrawal.failed_on_consumed_nonce'
 		           AND audit.target_id = withdrawal.id::text) AS audit_actor
@@ -744,7 +744,7 @@ func TestTheConsumedNonceRouteRunsTheDoor(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
-			"/api/v1/admin/withdrawals/"+withdrawalID.String()+"/fail-consumed-nonce", strings.NewReader(string(encoded)))
+			"/api/v1/admin/payouts/"+withdrawalID.String()+"/fail-consumed-nonce", strings.NewReader(string(encoded)))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)

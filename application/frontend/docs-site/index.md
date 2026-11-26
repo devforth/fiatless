@@ -6,7 +6,7 @@ Creating an address or a payout answers `202` at once. The result arrives later 
 
 <StatusRail family="transaction" />
 
-<StatusRail family="withdrawal" />
+<StatusRail family="payout" />
 
 ## Start
 
@@ -15,7 +15,7 @@ Creating an address or a payout answers `202` at once. The result arrives later 
 | 1. [Create a customer address](/customer-addresses) | `createWallet` |
 | 2. [Receive a payment](/payments) | `transaction.confirmed` |
 | 3. [Check the balance](/payouts#balances) | `listBalances` |
-| 4. [Send a payout](/payouts) | `createWithdrawal` |
+| 4. [Send a payout](/payouts) | `createPayout` |
 
 The [quickstart](/quickstart) runs these steps with curl.
 

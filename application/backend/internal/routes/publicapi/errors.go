@@ -120,7 +120,7 @@ func mapStoreError(err error) *codedError {
 		return apiError(http.StatusUnprocessableEntity, errorCodeAmountBelowDustLimit,
 			"amount is below the dust limit of the destination's address type", err)
 	case errors.Is(err, repositories.ErrWithdrawalsOff):
-		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "withdrawals of this asset are off", err)
+		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "payouts of this asset are off", err)
 	case errors.Is(err, repositories.ErrAssetUnavailable):
 		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "asset is not available for this operation", err)
 	case errors.Is(err, repositories.ErrExternalAPIInvalid):

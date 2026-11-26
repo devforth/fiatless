@@ -70,10 +70,8 @@ func (s *Store) AcceptBroadcast(
 		if err := markBroadcastAllocationAccepted(tx, prepared, state, now); err != nil {
 			return err
 		}
-		if err := markWithdrawalBroadcast(tx, prepared, state, now); err != nil {
-			return err
-		}
-		return appendWithdrawalBroadcastEvent(tx, prepared, now)
+		// The lifecycle trigger announces payout.broadcast in this transaction.
+		return markWithdrawalBroadcast(tx, prepared, state, now)
 	})
 }
 
@@ -587,59 +585,6 @@ func appendDeferredBroadcastReconciliationCase(
 	return nil
 }
 
-func appendWithdrawalBroadcastEvent(
-	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	now time.Time,
-) error {
-	result := insertWithdrawalBroadcastEvent(tx,
-		deterministicBroadcastUUID("event", prepared.BroadcastAttemptID), prepared.WithdrawalID, now)
-	if result.Error != nil {
-		return fmt.Errorf("append EVM withdrawal broadcast event: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrBroadcastConflict
-	}
-	return nil
-}
-
-// The lifecycle trigger's data, from its own function. The deterministic key also refuses a second broadcast.
-func insertWithdrawalBroadcastEvent(tx *gorm.DB, eventID, withdrawalID uuid.UUID, at time.Time) *gorm.DB {
-	return tx.Exec(`
-		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type,
-			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		)
-		SELECT ?, ?, 'withdrawal.broadcast', 'withdrawal', withdrawal.id::text, 1,
-		       public.withdrawal_event_payload(withdrawal), ?, ?, ?
-		  FROM withdrawals AS withdrawal
-		 WHERE withdrawal.id = ?
-	`, eventID, withdrawalBroadcastEventKey(withdrawalID), at, at, at, withdrawalID)
-}
-
-func withdrawalBroadcastEventReplayed(tx *gorm.DB, eventID, withdrawalID uuid.UUID, at time.Time) (bool, error) {
-	var exact bool
-	err := tx.Raw(`
-		SELECT EXISTS (
-			SELECT 1
-			  FROM outbox_events AS event
-			  JOIN withdrawals AS withdrawal ON withdrawal.id = ?
-			 WHERE event.id = ?
-			   AND event.deduplication_key = ?
-			   AND event.event_type = 'withdrawal.broadcast'
-			   AND event.aggregate_type = 'withdrawal'
-			   AND event.aggregate_id = withdrawal.id::text
-			   AND event.schema_version = 1
-			   AND event.payload = public.withdrawal_event_payload(withdrawal)
-			   -- The outbox trigger may move it later, past the payout's previous event.
-			   AND event.occurred_at >= ?
-			   AND event.available_at = ?
-			   AND event.created_at = ?
-		)
-	`, withdrawalID, eventID, withdrawalBroadcastEventKey(withdrawalID), at, at, at).Scan(&exact).Error
-	return exact, err
-}
-
 func appendBroadcastReconciliationCase(
 	tx *gorm.DB,
 	prepared PreparedSignedAttempt,
@@ -691,15 +636,6 @@ func acceptedBroadcastReplay(
 		!state.AllocationBroadcastAt.Equal(*state.WithdrawalBroadcastAt) ||
 		!state.AttemptCompletedAt.Equal(*state.WithdrawalBroadcastAt) ||
 		state.PrincipalReservationStatus != "active" || state.FeeReservationStatus != "active" {
-		return ErrBroadcastConflict
-	}
-	exact, err := withdrawalBroadcastEventReplayed(tx,
-		deterministicBroadcastUUID("event", prepared.BroadcastAttemptID),
-		prepared.WithdrawalID, *state.WithdrawalBroadcastAt)
-	if err != nil {
-		return fmt.Errorf("verify EVM withdrawal broadcast replay: %w", err)
-	}
-	if !exact {
 		return ErrBroadcastConflict
 	}
 	return nil
@@ -796,10 +732,6 @@ func requireBroadcastTransitionRow(result *gorm.DB, operation string) error {
 
 func deterministicBroadcastUUID(kind string, attemptID uuid.UUID) uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("fiatless:evm:"+kind+":"+attemptID.String()))
-}
-
-func withdrawalBroadcastEventKey(withdrawalID uuid.UUID) string {
-	return "withdrawal:" + withdrawalID.String() + ":withdrawal.broadcast"
 }
 
 func validPreparedBroadcast(prepared PreparedSignedAttempt) bool {

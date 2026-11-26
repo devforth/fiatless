@@ -82,7 +82,7 @@ const signedSendMayLand = `EXISTS (
 	       ELSE FALSE END)`
 
 // Fails a queued payout that can never be paid: one its lane set aside, or one requested over PayoutOverdueAfter ago.
-// Its holds go back to the project and withdrawal.failed is sent. Refused while anything it signed can still land, and
+// Its holds go back to the project and payout.failed is sent. Refused while anything it signed can still land, and
 // during a recovery until it shows the old database did not pay it.
 func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (FailedPayout, error) {
 	reason, operator := strings.TrimSpace(request.Reason), strings.TrimSpace(request.Operator)

@@ -11,14 +11,13 @@ export const FAMILIES = {
     // No trigger limits a transaction's states, so this return is kept by hand.
     flips: [['confirmed', 'reverted']],
   },
-  withdrawal: {
+  payout: {
     title: 'Payout events',
     label: 'Payout',
-    statuses: 'WithdrawalStatus',
+    statuses: 'PayoutStatus',
     facts: 'withdrawal',
     settled: 'confirmed',
-    notes: [['Retries ran out: sent as', 'withdrawal.attempts_exhausted']],
-    overlays: { reconciliation_required: 'After a reorg' },
+    overlays: { reorged: 'After a reorg' },
   },
 }
 
@@ -46,10 +45,6 @@ export function buildRails({ spec, catalog, facts }) {
     if (!f.statuses) continue
     const enumeration = spec.components?.schemas?.[f.statuses]?.enum
     if (!Array.isArray(enumeration)) throw new Error(`${family} rail: fiatless-v1.yaml has no ${f.statuses} enum`)
-    const event = (name) => {
-      if (!known.has(name)) throw new Error(`${family} rail: unknown event ${name}, not in the event catalog`)
-      return name
-    }
     const state = (name) => {
       if (!enumeration.includes(name)) throw new Error(`${family} rail: unknown state ${name}, not in ${f.statuses}`)
       return name
@@ -65,7 +60,6 @@ export function buildRails({ spec, catalog, facts }) {
       }
     }
     Object.keys(f.overlays ?? {}).forEach(state)
-    const notes = (f.notes ?? []).map(([text, name]) => ({ text, event: event(name) }))
     const flips = (f.flips ?? []).map(([from, to]) => ({ from: state(from), to: state(to) }))
 
     // Facts may name states the public enum hides; the rail draws public ones only.
@@ -96,7 +90,7 @@ export function buildRails({ spec, catalog, facts }) {
         back.set(to, [...(back.get(to) ?? []), from].sort((a, b) => steps.indexOf(a) - steps.indexOf(b)))
       }
     }
-    rails[family] = { label: f.label, states, back: [...back].map(([to, from]) => ({ to, from })), notes, flips }
+    rails[family] = { label: f.label, states, back: [...back].map(([to, from]) => ({ to, from })), flips }
   }
   return rails
 }

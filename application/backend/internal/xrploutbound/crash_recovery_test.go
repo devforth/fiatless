@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fiatless/internal/testutil"
+	"fiatless/internal/withdrawalreaper"
 
 	"github.com/google/uuid"
 )
@@ -87,6 +88,33 @@ func TestACrashBeforeSigningIsRecovered(t *testing.T) {
 	if _, err := f.store.Claim(context.Background(), "worker-2",
 		[]uuid.UUID{f.blockchainID}, 5*time.Minute); err != nil {
 		t.Fatalf("claim the recovered withdrawal: %v", err)
+	}
+}
+
+// On its last attempt too the lane only requeues a claim that never signed: the reaper fails it, keeping which crash.
+func TestACrashBeforeSigningOnTheLastAttemptIsTheReapersToFail(t *testing.T) {
+	f := newFixture(t)
+	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp() WHERE id = ?`,
+		f.withdrawalID)
+	f.claimAndCrash(t, false)
+	if err := f.recover(t); err != nil {
+		t.Fatalf("recover a claim that never signed: %v", err)
+	}
+	const outcome = `SELECT status || '/' || COALESCE(failure_code, '-') || '/' || attempt_count || '/' || last_error
+		FROM withdrawals WHERE id = ?`
+	if got, want := f.scalar(t, outcome, f.withdrawalID), "queued/-/1/"+unsignedClaimCode; got != want {
+		t.Fatalf("after the lane: %s, want %s", got, want)
+	}
+	reaper, err := withdrawalreaper.NewStore(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed, err := reaper.FailExhausted(context.Background(), []uuid.UUID{f.blockchainID}, 10); err != nil ||
+		failed != 1 {
+		t.Fatalf("the reaper failed %d (%v), want the spent claim", failed, err)
+	}
+	if got, want := f.scalar(t, outcome, f.withdrawalID), "failed/"+exhaustedCode+"/1/"+unsignedClaimCode; got != want {
+		t.Fatalf("after the reaper: %s, want %s", got, want)
 	}
 }
 

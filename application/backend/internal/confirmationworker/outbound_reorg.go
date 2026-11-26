@@ -124,7 +124,7 @@ func (p *Processor) projectOutboundCanonicalReorg(
 	); err != nil {
 		return err
 	}
-	return appendOutboundCanonicalReorgEvent(tx, reorgCase, "withdrawal.reorg_detected", "reconciliation_required", now)
+	return appendOutboundCanonicalReorgEvent(tx, reorgCase, "payout.reorg_detected", "reorged", now)
 }
 
 func loadOutboundCanonicalReorgCandidate(
@@ -482,29 +482,18 @@ func lockPostingChainLeaf(tx *gorm.DB, root models.ProjectAssetPosting) (models.
 	return leaves[root.ID], nil
 }
 
-// The payout's amounts, and its external_id when it has one, as every payout event carries them.
-func withdrawalPrincipalAmounts(
-	tx *gorm.DB, withdrawalID, chainAssetID uuid.UUID, payload map[string]any,
-) error {
-	var row struct {
-		Amount     string  `gorm:"column:raw_amount"`
-		ExternalID *string `gorm:"column:external_id"`
+// The lifecycle trigger's data, at the case's transaction and with the status the event leaves the payout in.
+func reorgEventPayload(tx *gorm.DB, reorgCase models.OutboundCanonicalReorgCase, status string) (datatypes.JSON, error) {
+	var payload []byte
+	if err := tx.Raw(`
+		SELECT public.withdrawal_event_payload(withdrawal) || jsonb_build_object(
+		           'status', ?::text, 'transaction_id', ?::text, 'tx_hash', ?::text)
+		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?`,
+		status, reorgCase.ChainTransactionID.String(), reorgCase.TxHash, reorgCase.WithdrawalID,
+	).Row().Scan(&payload); err != nil {
+		return nil, fmt.Errorf("build the payout's reorg event: %w", err)
 	}
-	result := tx.Raw("SELECT raw_amount, external_id FROM withdrawals WHERE id = ?", withdrawalID).Scan(&row)
-	if result.Error != nil {
-		return fmt.Errorf("load withdrawal amount for outbox: %w", result.Error)
-	}
-	if result.RowsAffected != 1 || strings.TrimSpace(row.Amount) == "" {
-		return errors.New("withdrawal outbox event has no exact amount")
-	}
-	payload["amounts"] = []map[string]string{{
-		"asset_id": chainAssetID.String(),
-		"amount":   row.Amount,
-	}}
-	if row.ExternalID != nil {
-		payload["external_id"] = *row.ExternalID
-	}
-	return nil
+	return datatypes.JSON(payload), nil
 }
 
 func appendOutboundCanonicalReorgEvent(
@@ -514,25 +503,16 @@ func appendOutboundCanonicalReorgEvent(
 	effectiveStatus string,
 	now time.Time,
 ) error {
-	data := map[string]any{
-		"withdrawal_id":  reorgCase.WithdrawalID.String(),
-		"network_id":     reorgCase.BlockchainID.String(),
-		"transaction_id": reorgCase.ChainTransactionID.String(),
-		"tx_hash":        reorgCase.TxHash, "status": effectiveStatus,
-		"last_settled_status":         string(reorgCase.FormerWithdrawalStatus),
-		"generation":                  reorgCase.Generation,
-		"former_inclusion_block_hash": reorgCase.FormerInclusionBlockHash,
-	}
-	if err := withdrawalPrincipalAmounts(tx, reorgCase.WithdrawalID, reorgCase.ChainAssetID, data); err != nil {
+	payload, err := reorgEventPayload(tx, reorgCase, effectiveStatus)
+	if err != nil {
 		return err
 	}
-	payload, _ := json.Marshal(data)
-	keyEvent := strings.TrimPrefix(eventType, "withdrawal.")
+	keyEvent := strings.TrimPrefix(eventType, "payout.")
 	record := models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
 			fmt.Sprintf("%d", reorgCase.Generation) + ":" + reorgCase.FormerInclusionBlockHash,
 		EventType: eventType, AggregateType: "withdrawal", AggregateID: reorgCase.WithdrawalID.String(),
-		SchemaVersion: 1, Payload: datatypes.JSON(payload), OccurredAt: now, AvailableAt: now, CreatedAt: now,
+		SchemaVersion: 1, Payload: payload, OccurredAt: now, AvailableAt: now, CreatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
 		return fmt.Errorf("append outbound canonical reorg event: %w", err)
@@ -631,19 +611,13 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 		return err
 	}
 	if changed {
-		// withdrawal.failed or withdrawal.confirmed says so, as any settlement does.
+		// payout.failed or payout.confirmed says so, as any settlement does.
 		return nil
 	}
 
-	eventType := "withdrawal.reorg_resolved"
-	if reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusConfirmed {
-		eventType = "withdrawal.reconfirmed"
-	} else if reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusFailed {
-		eventType = "withdrawal.refailed"
-	}
 	reorgCase.Status = models.OutboundCanonicalReorgStatusResolved
 	reorgCase.ResolvedAt = &now
-	return appendOutboundCanonicalResolutionEvent(tx, reorgCase, eventType, *transaction.InclusionBlockHash, now)
+	return appendOutboundCanonicalResolutionEvent(tx, reorgCase, "payout.reorg_resolved", *transaction.InclusionBlockHash, now)
 }
 
 func appendOutboundCanonicalReappearanceAudit(
@@ -730,24 +704,16 @@ func appendOutboundCanonicalResolutionEvent(
 	blockHash string,
 	now time.Time,
 ) error {
-	data := map[string]any{
-		"withdrawal_id":  reorgCase.WithdrawalID.String(),
-		"network_id":     reorgCase.BlockchainID.String(),
-		"transaction_id": reorgCase.ChainTransactionID.String(),
-		"tx_hash":        reorgCase.TxHash, "status": string(reorgCase.FormerWithdrawalStatus),
-		"last_settled_status": string(reorgCase.FormerWithdrawalStatus),
-		"generation":          reorgCase.Generation, "inclusion_block_hash": blockHash,
-	}
-	if err := withdrawalPrincipalAmounts(tx, reorgCase.WithdrawalID, reorgCase.ChainAssetID, data); err != nil {
+	payload, err := reorgEventPayload(tx, reorgCase, string(reorgCase.FormerWithdrawalStatus))
+	if err != nil {
 		return err
 	}
-	payload, _ := json.Marshal(data)
-	keyEvent := strings.TrimPrefix(eventType, "withdrawal.")
+	keyEvent := strings.TrimPrefix(eventType, "payout.")
 	record := models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
 			fmt.Sprintf("%d", reorgCase.Generation) + ":" + blockHash,
 		EventType: eventType, AggregateType: "withdrawal", AggregateID: reorgCase.WithdrawalID.String(),
-		SchemaVersion: 1, Payload: datatypes.JSON(payload), OccurredAt: now, AvailableAt: now, CreatedAt: now,
+		SchemaVersion: 1, Payload: payload, OccurredAt: now, AvailableAt: now, CreatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
 		return fmt.Errorf("append outbound canonical reorg resolution event: %w", err)

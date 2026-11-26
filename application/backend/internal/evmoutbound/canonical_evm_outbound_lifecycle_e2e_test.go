@@ -103,11 +103,11 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	publicapi.NewHandler(externalStore, config.WebhookConfig{SigningKey: strings.Repeat("A", 43)}).Register(router)
 	principal := outboundLifecyclePrincipal(t)
 	body := fmt.Sprintf(
-		`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},"fee_policy":"normal"}`,
+		`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},"fee_policy":"normal","external_id":"e2e-payout"}`,
 		fixture.nativeAssetID, storeDestination,
 	)
 
-	created := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/withdrawals", body, "outbound-lifecycle-1")
+	created := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/payouts", body, "outbound-lifecycle-1")
 	if created.Code != http.StatusAccepted {
 		t.Fatalf("create withdrawal status=%d body=%s", created.Code, created.Body.String())
 	}
@@ -117,7 +117,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		t.Fatalf("created withdrawal document = %#v", createdDocument)
 	}
 
-	replayed := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/withdrawals", body, "outbound-lifecycle-1")
+	replayed := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/payouts", body, "outbound-lifecycle-1")
 	if replayed.Code != http.StatusAccepted || replayed.Header().Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("withdrawal replay status/header=%d/%q body=%s", replayed.Code, replayed.Header().Get("Idempotent-Replayed"), replayed.Body.String())
 	}
@@ -337,7 +337,7 @@ func outboundLifecyclePrincipal(t *testing.T) apiauth.Principal {
 	t.Helper()
 	digest := sha256.Sum256([]byte("outbound-lifecycle-secret"))
 	config := fmt.Sprintf(
-		`[{"id":"outbound-lifecycle-key","sha256":%q,"scopes":["ledger:read","withdrawals:write"]}]`,
+		`[{"id":"outbound-lifecycle-key","sha256":%q,"scopes":["ledger:read","payouts:write"]}]`,
 		hex.EncodeToString(digest[:]),
 	)
 	verifier, err := apiauth.NewVerifier(config)
@@ -435,8 +435,8 @@ func assertOutboundLifecycleCommandCount(t *testing.T, fixture preparationFixtur
 	if got := count(t, fixture, &models.IdempotencyKey{}, "idempotency_key = ?", "outbound-lifecycle-1"); got != 1 {
 		t.Fatalf("durable idempotency claims = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.OutboxEvent{}, "aggregate_id = ? AND event_type = 'withdrawal.queued'", withdrawalID.String()); got != 1 {
-		t.Fatalf("withdrawal.queued events = %d, want 1", got)
+	if got := count(t, fixture, &models.OutboxEvent{}, "aggregate_id = ? AND event_type = 'payout.queued'", withdrawalID.String()); got != 1 {
+		t.Fatalf("payout.queued events = %d, want 1", got)
 	}
 }
 
@@ -450,7 +450,7 @@ func assertOutboundLifecycleWithdrawalAPI(
 ) {
 	t.Helper()
 	response := outboundLifecycleRequest(
-		t, router, principal, http.MethodGet, "/api/v1/withdrawals/"+withdrawalID.String(), "", "",
+		t, router, principal, http.MethodGet, "/api/v1/payouts/"+withdrawalID.String(), "", "",
 	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("get outbound lifecycle withdrawal status=%d body=%s", response.Code, response.Body.String())
@@ -520,7 +520,7 @@ func assertOutboundLifecycleReplay(
 		"accepted broadcasts": count(t, fixture, &OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'accepted'", withdrawalID),
 		"chain transactions":  count(t, fixture, &models.ChainTransaction{}, "blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, strings.ToLower(txHash)),
 		"settlement postings": count(t, fixture, &models.ProjectAssetPosting{}, "withdrawal_id = ? AND source_type = 'withdrawal_settlement'", withdrawalID),
-		"confirmed events":    count(t, fixture, &models.OutboxEvent{}, "aggregate_id = ? AND event_type = 'withdrawal.confirmed'", withdrawalID.String()),
+		"confirmed events":    count(t, fixture, &models.OutboxEvent{}, "aggregate_id = ? AND event_type = 'payout.confirmed'", withdrawalID.String()),
 	} {
 		want := int64(1)
 		if name == "settlement postings" {
@@ -535,10 +535,9 @@ func assertOutboundLifecycleReplay(
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
-		 WHERE withdrawal.id = ? AND event.event_type = 'withdrawal.confirmed'
-		   AND event.payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
-		           'asset_id', withdrawal.chain_asset_id::text,
-		           'amount', withdrawal.raw_amount))
+		 WHERE withdrawal.id = ? AND event.event_type = 'payout.confirmed'
+		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
+		   AND event.payload ->> 'amount' = withdrawal.raw_amount
 	`, withdrawalID).Scan(&carriesMoney).Error; err != nil {
 		t.Fatalf("load the confirmed lifecycle event: %v", err)
 	}

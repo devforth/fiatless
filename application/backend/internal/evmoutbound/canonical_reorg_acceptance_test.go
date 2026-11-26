@@ -543,17 +543,17 @@ func assertResolvedCanonicalReorg(
 		"chain-transaction:%s:confirmed:%s:canonicality-generation:%d",
 		fixture.transaction.ID, *newBlock.BlockHash, 2*caseRow.Generation+1,
 	)
-	reconfirmedKey := fmt.Sprintf(
-		"withdrawal:%s:reconfirmed:%d:%s",
+	resolvedKey := fmt.Sprintf(
+		"withdrawal:%s:reorg_resolved:%d:%s",
 		fixture.broadcast.prepared.WithdrawalID, caseRow.Generation, *newBlock.BlockHash,
 	)
 	for eventType, key := range map[string]string{
 		"original transaction.confirmed":   oldConfirmedKey,
 		"reincluded transaction.confirmed": newConfirmedKey,
-		"withdrawal.reconfirmed":           reconfirmedKey,
+		"payout.reorg_resolved":            resolvedKey,
 	} {
 		queryType := "transaction.confirmed"
-		if eventType == "withdrawal.reconfirmed" {
+		if eventType == "payout.reorg_resolved" {
 			queryType = eventType
 		}
 		if got := canonicalReorgCount(
@@ -627,7 +627,7 @@ func assertRepeatedCanonicalReorg(
 		fixture.broadcast.prepared.WithdrawalID, *newBlock.BlockHash,
 	)
 	for eventType, key := range map[string]string{
-		"transaction.reverted": transactionKey, "withdrawal.reorg_detected": withdrawalKey,
+		"transaction.reverted": transactionKey, "payout.reorg_detected": withdrawalKey,
 	} {
 		if got := canonicalReorgCount(
 			t, fixture.broadcast.db, "outbox_events",
@@ -794,8 +794,8 @@ func assertCanonicalReorgOutbox(t *testing.T, fixture canonicalSettlementFixture
 		fixture.broadcast.prepared.WithdrawalID, caseRow.Generation, *caseRow.FormerInclusionBlockHash,
 	)
 	for eventType, key := range map[string]string{
-		"transaction.reverted":      transactionKey,
-		"withdrawal.reorg_detected": withdrawalKey,
+		"transaction.reverted":  transactionKey,
+		"payout.reorg_detected": withdrawalKey,
 	} {
 		if got := canonicalReorgCount(
 			t, fixture.broadcast.db, "outbox_events",

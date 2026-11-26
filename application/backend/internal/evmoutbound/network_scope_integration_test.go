@@ -66,7 +66,7 @@ func TestWorkerRecoverExpiredScopesUnsignedClaimToWiredNetwork(t *testing.T) {
 	if err := wired.RecoverExpired(t.Context()); err != nil {
 		t.Fatalf("recover unsigned claim for wired network: %v", err)
 	}
-	assertUnsignedRecoveryStatus(t, fixture, "queued", 1)
+	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 }
 
 func TestScopedEVMOutboundStoresRejectInvalidNetworkAllowlists(t *testing.T) {

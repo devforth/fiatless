@@ -294,10 +294,8 @@ func (s *Store) AcceptReconciliationRebroadcast(
 		if err := broadcastReconciliationWithdrawal(tx, prepared, state, now); err != nil {
 			return err
 		}
-		if err := resolveAcceptedReconciliationCase(tx, prepared, now); err != nil {
-			return err
-		}
-		return appendReconciliationWithdrawalBroadcastEvent(tx, prepared, now)
+		// The lifecycle trigger announces payout.broadcast in this transaction.
+		return resolveAcceptedReconciliationCase(tx, prepared, now)
 	})
 	return normalizeReconciliationRebroadcastError(err)
 }
@@ -915,24 +913,6 @@ func finishAmbiguousReconciliationCase(
 	return requireReconciliationRebroadcastRow(result, "retry ambiguous EVM rebroadcast", true)
 }
 
-func appendReconciliationWithdrawalBroadcastEvent(
-	tx *gorm.DB,
-	prepared PreparedReconciliationRebroadcast,
-	now time.Time,
-) error {
-	result := insertWithdrawalBroadcastEvent(tx,
-		deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
-			prepared.ReconciliationFencingToken),
-		prepared.WithdrawalID, now)
-	if result.Error != nil {
-		return fmt.Errorf("append reconciled EVM withdrawal broadcast event: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrReconciliationRebroadcastConflict
-	}
-	return nil
-}
-
 func verifyAcceptedReconciliationRebroadcastReplay(
 	tx *gorm.DB,
 	prepared PreparedReconciliationRebroadcast,
@@ -950,17 +930,6 @@ func verifyAcceptedReconciliationRebroadcastReplay(
 		lifecycle.WithdrawalLeaseStart != nil || lifecycle.WithdrawalLeaseEnd != nil ||
 		lifecycle.WithdrawalTxHash == nil || *lifecycle.WithdrawalTxHash != state.evidence.TxHash ||
 		lifecycle.WithdrawalBroadcast == nil || !lifecycle.WithdrawalBroadcast.Equal(*attempt.CompletedAt) {
-		return ErrReconciliationRebroadcastConflict
-	}
-
-	exact, err := withdrawalBroadcastEventReplayed(tx,
-		deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
-			prepared.ReconciliationFencingToken),
-		prepared.WithdrawalID, *attempt.CompletedAt)
-	if err != nil {
-		return fmt.Errorf("verify reconciled EVM withdrawal broadcast event: %w", err)
-	}
-	if !exact {
 		return ErrReconciliationRebroadcastConflict
 	}
 	return nil

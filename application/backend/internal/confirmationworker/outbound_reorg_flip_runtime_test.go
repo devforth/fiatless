@@ -110,9 +110,9 @@ func TestAnEVMPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 		end       string
 	}{
 		{"succeeded, then reverted", true, "0.000021",
-			"failed/protocol_execution_failed cases=1/1 frozen=0 confirmed=1 failed=1", "withdrawal.failed/failed"},
+			"failed/protocol_execution_failed cases=1/1 frozen=0 confirmed=1 failed=1", "payout.failed/failed"},
 		{"reverted, then succeeded", false, "2.500021",
-			"confirmed/- cases=1/1 frozen=0 confirmed=1 failed=1", "withdrawal.confirmed/confirmed"},
+			"confirmed/- cases=1/1 frozen=0 confirmed=1 failed=1", "payout.confirmed/confirmed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			payout := settleAnEIP1559PayoutAs(t, test.succeeded)
@@ -189,9 +189,9 @@ func TestTheReorgCaseDoorEndsAChangedOutcomesCaseWithItsSettlementRestored(t *te
 		payout.lane.transactionID); charged != "2.500021" {
 		t.Fatalf("after the door the payout charges %s, want its settled 2.500021", charged)
 	}
-	// payouts.md's exception: the door sends no event, so the merchant reads getWithdrawal after reorg_detected.
+	// payouts.md's exception: the door sends no event, so the merchant reads getPayout after reorg_detected.
 	if got := testutil.MerchantEndStates(t, db, "withdrawal", payout.lane.withdrawalID.String()); !slices.Equal(
-		got, []string{"withdrawal.reorg_detected/reconciliation_required"}) {
+		got, []string{"payout.reorg_detected/reorged"}) {
 		t.Fatalf("after the door a merchant applying payouts.md's rule ends at %v, want only reorg_detected", got)
 	}
 

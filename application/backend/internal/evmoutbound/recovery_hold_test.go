@@ -141,7 +141,7 @@ func TestAnExhaustedUnsignedClaimWaitsForTheRecovery(t *testing.T) {
 	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "exhausted-unsigned-recovery"); err != nil {
 		t.Fatalf("recover the exhausted claim during the recovery: %v", err)
 	}
-	assertUnsignedRecoveryStatus(t, fixture, "queued", 1)
+	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 	reaper, err := withdrawalreaper.NewStore(fixture.db)
 	if err != nil {
 		t.Fatal(err)

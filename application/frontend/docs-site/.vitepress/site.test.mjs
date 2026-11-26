@@ -69,24 +69,24 @@ test('admin operations never reach a merchant page, and each event example is it
 
 test('an event family without a page, or an event without an example, fails', () => {
   const stray = inputs()
-  stray.catalog.webhooks['sweep.reorg_detected'] = stray.catalog.webhooks['withdrawal.queued']
+  stray.catalog.webhooks['sweep.reorg_detected'] = stray.catalog.webhooks['payout.queued']
   assert.throws(() => render(stray), /event sweep\.reorg_detected: no page for the event family "sweep"/)
   const bare = inputs()
-  delete bare.catalog.webhooks['withdrawal.failed'].post.requestBody.content['application/json'].example
-  assert.throws(() => render(bare), /event withdrawal\.failed has no example/)
+  delete bare.catalog.webhooks['payout.failed'].post.requestBody.content['application/json'].example
+  assert.throws(() => render(bare), /event payout\.failed has no example/)
 })
 
 test('an event body may be a $ref, and its example may sit under examples', () => {
   const moved = inputs()
-  const body = moved.catalog.webhooks['withdrawal.failed'].post.requestBody
+  const body = moved.catalog.webhooks['payout.failed'].post.requestBody
   const media = body.content['application/json']
   const { example } = media
   delete media.example
   media.examples = { failed: { value: example } }
   moved.catalog.components.requestBodies = { Failed: body }
-  moved.catalog.webhooks['withdrawal.failed'].post.requestBody = { $ref: '#/components/requestBodies/Failed' }
-  assert.deepEqual(JSON.parse(render(moved)['.generated/events/withdrawal.failed.json']), example)
-  assert.ok(buildRails(moved).withdrawal.states.find((s) => s.name === 'failed').events.includes('withdrawal.failed'))
+  moved.catalog.webhooks['payout.failed'].post.requestBody = { $ref: '#/components/requestBodies/Failed' }
+  assert.deepEqual(JSON.parse(render(moved)['.generated/events/payout.failed.json']), example)
+  assert.ok(buildRails(moved).payout.states.find((s) => s.name === 'failed').events.includes('payout.failed'))
 })
 
 test('the merged spec keeps merchant operations, adds the catalog and drops what nothing uses', () => {
@@ -215,8 +215,8 @@ test('{{ facts.key }} becomes its value, and a key facts.json lacks fails the pa
 
 test('a backticked identifier must be a name the contracts define', async () => {
   const known = [
-    'createWallet', 'external_id', 'page.next_cursor', 'data.address', 'failure.code', 'cursor', 'withdrawal.failed',
-    'queued', 'reconciliation_required', 'resource_conflict', 'wallets:write', 'idempotency_ttl_h', 'insufficient_balance', 'null',
+    'createWallet', 'external_id', 'page.next_cursor', 'data.address', 'failure.code', 'cursor', 'payout.failed',
+    'queued', 'reorged', 'resource_conflict', 'wallets:write', 'idempotency_ttl_h', 'insufficient_balance', 'null',
   ]
   await page('ok.md', known.map((name) => `\`${name}\``).join(' '))
   await page('shapes.md', '`202` `X-Request-ID` `status: "queued"` `$FIATLESS_URL` `2xx`')
@@ -255,51 +255,46 @@ test('a dotted name must be a real property path, and facts.json lends no states
 test('the rails draw the spec enum, facts.json edges and catalog events', () => {
   const rails = buildRails(inputs())
   const shape = (family) => rails[family].states.map((s) => `${s.kind} ${s.name}${s.settled ? ' settled' : ''}`)
-  assert.deepEqual(shape('withdrawal'), [
+  assert.deepEqual(shape('payout'), [
     'step queued', 'step signing', 'step broadcast', 'step confirming',
-    'final confirmed settled', 'final failed', 'overlay reconciliation_required',
+    'final confirmed settled', 'final failed', 'overlay reorged',
   ])
-  assert.deepEqual(rails.withdrawal.back, [{ to: 'queued', from: ['signing', 'broadcast'] }])
-  assert.deepEqual(rails.withdrawal.notes, [{ text: 'Retries ran out: sent as', event: 'withdrawal.attempts_exhausted' }])
-  assert.equal(rails.withdrawal.states.at(-1).note, 'After a reorg')
+  assert.deepEqual(rails.payout.back, [{ to: 'queued', from: ['signing', 'broadcast'] }])
+  assert.equal(rails.payout.states.at(-1).note, 'After a reorg')
   assert.deepEqual(shape('transaction'), ['step detected', 'step confirming', 'step confirmed', 'step reverted'])
   assert.deepEqual(rails.transaction.states.map((s) => s.events.length), [0, 0, 1, 1])
   assert.deepEqual(rails.transaction.flips, [{ from: 'confirmed', to: 'reverted' }])
-  assert.deepEqual(rails.withdrawal.flips, [])
+  assert.deepEqual(rails.payout.flips, [])
 })
 
 test('each state lists the events whose catalog example announces it', () => {
   const events = (family, from = inputs()) => Object.fromEntries(buildRails(from)[family].states.map((s) => [s.name, s.events]))
-  // Every named example counts: withdrawal.reorg_resolved announces either status the payout had.
-  assert.deepEqual(events('withdrawal'), {
-    queued: ['withdrawal.queued'],
-    signing: ['withdrawal.signing'],
-    broadcast: ['withdrawal.broadcast', 'withdrawal.reorg_resolved'],
-    confirming: ['withdrawal.confirming', 'withdrawal.reorg_resolved'],
-    confirmed: ['withdrawal.confirmed', 'withdrawal.reconfirmed'],
-    failed: ['withdrawal.failed', 'withdrawal.attempts_exhausted', 'withdrawal.refailed'],
-    reconciliation_required: ['withdrawal.reorg_detected'],
+  // Every named example counts: payout.reorg_resolved announces either status the payout had.
+  assert.deepEqual(events('payout'), {
+    queued: ['payout.queued'],
+    signing: ['payout.signing'],
+    broadcast: ['payout.broadcast', 'payout.reorg_resolved'],
+    confirming: ['payout.confirming', 'payout.reorg_resolved'],
+    confirmed: ['payout.confirmed', 'payout.reconfirmed'],
+    failed: ['payout.failed', 'payout.attempts_exhausted', 'payout.refailed'],
+    reorged: ['payout.reorg_detected'],
   })
   const moved = inputs()
-  moved.catalog.webhooks['withdrawal.signing'].post.requestBody.content['application/json'].example.data.status = 'broadcast'
-  assert.deepEqual(events('withdrawal', moved).broadcast, ['withdrawal.signing', 'withdrawal.broadcast', 'withdrawal.reorg_resolved'])
+  moved.catalog.webhooks['payout.signing'].post.requestBody.content['application/json'].example.data.status = 'broadcast'
+  assert.deepEqual(events('payout', moved).broadcast, ['payout.signing', 'payout.broadcast', 'payout.reorg_resolved'])
 })
 
 test('a family without states draws no rail, and its event page shows none', () => {
-  assert.deepEqual(Object.keys(buildRails(inputs())), ['transaction', 'withdrawal'])
+  assert.deepEqual(Object.keys(buildRails(inputs())), ['transaction', 'payout'])
   const files = render(inputs())
   assert.doesNotMatch(files['webhooks/events/wallet.md'], /StatusRail/)
-  assert.match(files['webhooks/events/withdrawal.md'], /<StatusRail family="withdrawal" \/>/)
+  assert.match(files['webhooks/events/payout.md'], /<StatusRail family="payout" \/>/)
 })
 
 test('a rail naming a state or event the contracts lack fails', () => {
-  const noEvent = inputs()
-  delete noEvent.catalog.webhooks['withdrawal.attempts_exhausted']
-  assert.throws(() => buildRails(noEvent), /withdrawal rail: unknown event withdrawal\.attempts_exhausted, not in the event catalog/)
-
   const noState = inputs()
-  noState.spec.components.schemas.WithdrawalStatus.enum.pop()
-  assert.throws(() => buildRails(noState), /withdrawal rail: unknown state reconciliation_required, not in WithdrawalStatus/)
+  noState.spec.components.schemas.PayoutStatus.enum.pop()
+  assert.throws(() => buildRails(noState), /payout rail: unknown state reorged, not in PayoutStatus/)
 
   const shapeless = inputs()
   shapeless.facts.withdrawal_transitions = [{ from: 'queued', to: 'signing' }]
@@ -307,23 +302,23 @@ test('a rail naming a state or event the contracts lack fails', () => {
 
   const hidden = inputs()
   hidden.facts.withdrawal_transitions = [['queued', 'cancelled']]
-  assert.throws(() => buildRails(hidden), /withdrawal rail: facts\.json has no transitions between WithdrawalStatus values/)
+  assert.throws(() => buildRails(hidden), /payout rail: facts\.json has no transitions between PayoutStatus values/)
 
   const unsettled = inputs()
   unsettled.facts.withdrawal_final = ['failed']
-  assert.throws(() => buildRails(unsettled), /withdrawal rail: confirmed is not final in facts\.json/)
+  assert.throws(() => buildRails(unsettled), /payout rail: confirmed is not final in facts\.json/)
 
   const moving = inputs()
-  moving.facts.withdrawal_transitions.push(['confirming', 'reconciliation_required'])
-  assert.throws(() => buildRails(moving), /withdrawal rail: reconciliation_required moves in facts\.json, so it is not an overlay/)
+  moving.facts.withdrawal_transitions.push(['confirming', 'reorged'])
+  assert.throws(() => buildRails(moving), /payout rail: reorged moves in facts\.json, so it is not an overlay/)
 
   const announcing = inputs()
-  announcing.catalog.webhooks['withdrawal.queued'].post.requestBody.content['application/json'].example.data.status = 'cancelled'
-  assert.throws(() => buildRails(announcing), /^Error: withdrawal rail: unknown state cancelled, not in WithdrawalStatus$/)
+  announcing.catalog.webhooks['payout.queued'].post.requestBody.content['application/json'].example.data.status = 'cancelled'
+  assert.throws(() => buildRails(announcing), /^Error: payout rail: unknown state cancelled, not in PayoutStatus$/)
 
   const silent = inputs()
-  delete silent.catalog.webhooks['withdrawal.queued'].post.requestBody.content['application/json'].example
-  assert.throws(() => buildRails(silent), /^Error: withdrawal rail: event withdrawal\.queued has no example in the catalog$/)
+  delete silent.catalog.webhooks['payout.queued'].post.requestBody.content['application/json'].example
+  assert.throws(() => buildRails(silent), /^Error: payout rail: event payout\.queued has no example in the catalog$/)
 
   // No event names reverted here, so only the hand-kept line can name it.
   const unflipped = inputs()
@@ -334,11 +329,11 @@ test('a rail naming a state or event the contracts lack fails', () => {
 
 test('StatusRail refuses an unknown family or state, naming the page', () => {
   const rails = buildRails(inputs())
-  assert.equal(railFor(rails, 'withdrawal', 'queued', 'payouts.md'), rails.withdrawal)
-  assert.equal(railFor(rails, 'withdrawal', 'reconciliation_required'), rails.withdrawal)
-  assert.throws(() => railFor(rails, 'payout', undefined, 'payouts.md'), /payouts\.md: StatusRail has unknown family "payout", expected transaction, withdrawal/)
+  assert.equal(railFor(rails, 'payout', 'queued', 'payouts.md'), rails.payout)
+  assert.equal(railFor(rails, 'payout', 'reorged'), rails.payout)
+  assert.throws(() => railFor(rails, 'withdrawal', undefined, 'payouts.md'), /payouts\.md: StatusRail has unknown family "withdrawal", expected transaction, payout/)
   assert.throws(() => railFor(rails, 'wallet', undefined, 'quickstart.md'), /quickstart\.md: StatusRail has unknown family "wallet"/)
-  assert.throws(() => railFor(rails, 'withdrawal', 'queud', 'payouts.md'), /payouts\.md: StatusRail has unknown state "queud" for family "withdrawal"/)
+  assert.throws(() => railFor(rails, 'payout', 'queud', 'payouts.md'), /payouts\.md: StatusRail has unknown state "queud" for family "payout"/)
 })
 
 test('the tokens are the console values, and one below its contrast floor fails', () => {
@@ -377,15 +372,15 @@ test('the search index check passes on every section and names a missing one', a
     const json = JSON.stringify({ documentIds: Object.fromEntries(ids.map((id, i) => [i, id])) })
     writeFileSync(join(outDir, 'assets/chunks/@localSearchIndexroot.test.js'), `var e=\`${json}\`;export{e as default};`)
   }
-  index(['/api/wallets#createwallet', '/webhooks/events/withdrawal#withdrawal.failed', '/operate/reference/cli#bind-treasury'])
+  index(['/api/wallets#createwallet', '/webhooks/events/payout#payout.failed', '/operate/reference/cli#bind-treasury'])
   await assertSearchIndex(outDir)
   await assert.rejects(
     assertSearchIndex(tempDir()),
-    /the search index has no section \/api\/wallets#createwallet, \/webhooks\/events\/withdrawal#withdrawal\.failed, \/operate\/reference\/cli#bind-treasury/,
+    /the search index has no section \/api\/wallets#createwallet, \/webhooks\/events\/payout#payout\.failed, \/operate\/reference\/cli#bind-treasury/,
   )
   const second = tempDir()
   mkdirSync(join(second, 'assets/chunks'), { recursive: true })
-  const ids = { 0: '/api/wallets#createwallet', 1: '/webhooks/events/withdrawal#withdrawal.failed' }
+  const ids = { 0: '/api/wallets#createwallet', 1: '/webhooks/events/payout#payout.failed' }
   writeFileSync(join(second, 'assets/chunks/@localSearchIndexroot.a.js'), `export default ${JSON.stringify(JSON.stringify({ documentIds: ids }))}`)
   await assert.rejects(assertSearchIndex(second), /the search index has no section \/operate\/reference\/cli#bind-treasury$/)
 })

@@ -86,8 +86,9 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	if got := decodeJSONDocument(t, shown); fmt.Sprint(got) != fmt.Sprint(wallet) {
 		t.Fatalf("getWallet answers %v, createWallet answered %v: a replay and a read must agree", got, wallet)
 	}
-	payout := create("createWithdrawal", handler.CreateWithdrawal, "/api/v1/withdrawals", "payout-8842",
-		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.1","destination":{"address":%q},"fee_policy":"normal"}`,
+	payout := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8842",
+		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.1","destination":{"address":%q},"fee_policy":"normal",`+
+			`"external_id":"payout-8842"}`,
 			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
 	if payout["waiting_reason"] != nil {
 		t.Fatalf("a new payout waits for %v", payout["waiting_reason"])
@@ -96,12 +97,12 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 
 	waitingReason := func() any {
 		t.Helper()
-		request := pathRequest(http.MethodGet, "/api/v1/withdrawals/"+payoutID.String(), payoutID)
+		request := pathRequest(http.MethodGet, "/api/v1/payouts/"+payoutID.String(), payoutID)
 		response := execute(t, handler.GetWithdrawal, withPublicAPIPrincipal(t, request))
 		if response.Code != http.StatusOK {
-			t.Fatalf("getWithdrawal: status=%d body=%s", response.Code, response.Body.String())
+			t.Fatalf("getPayout: status=%d body=%s", response.Code, response.Body.String())
 		}
-		assertMatchesSpec(t, "getWithdrawal", response.Code, response.Body.Bytes())
+		assertMatchesSpec(t, "getPayout", response.Code, response.Body.Bytes())
 		document := decodeJSONDocument(t, response)
 		if document["status"] != "queued" {
 			t.Fatalf("payout status = %v, want queued", document["status"])
@@ -149,8 +150,9 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 			main_address, main_derivation_path, activated_at, created_by, change_reason
 		) VALUES (?, 'local', 'bip86', 1, 'tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7',
 		          'm/86h/1h/0h/0/0', now(), 'test', 'fixture')`, network)
-	other := create("createWithdrawal", handler.CreateWithdrawal, "/api/v1/withdrawals", "payout-8843",
-		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.2","destination":{"address":%q},"fee_policy":"normal"}`,
+	other := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8843",
+		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.2","destination":{"address":%q},"fee_policy":"normal",`+
+			`"external_id":"payout-8843"}`,
 			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
 	testutil.MustExec(t, owner, `
 		UPDATE withdrawals

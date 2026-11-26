@@ -37,7 +37,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal(err)
 	}
 	assertExternalReorgWithdrawalStatus(
-		t, withdrawal, "reconciliation_required", models.WithdrawalStatusConfirmed,
+		t, withdrawal, "reorged", models.WithdrawalStatusConfirmed,
 	)
 
 	seedCanonicalReorgExternalAPIWallet(t, fixture, withdrawal.AssetID)
@@ -65,7 +65,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal(err)
 	}
 	assertExternalReorgWithdrawalStatus(
-		t, withdrawal, "reconciliation_required", models.WithdrawalStatusConfirmed,
+		t, withdrawal, "reorged", models.WithdrawalStatusConfirmed,
 	)
 
 	unsafeAt := databaseTime(t, fixture.broadcast.db)
@@ -97,7 +97,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal(err)
 	}
 	assertExternalReorgWithdrawalStatus(
-		t, withdrawal, "reconciliation_required", models.WithdrawalStatusConfirmed,
+		t, withdrawal, "reorged", models.WithdrawalStatusConfirmed,
 	)
 	balances, err = store.GetProjectBalances(t.Context(), networkID)
 	if err != nil {
@@ -141,9 +141,8 @@ func assertExternalReorgWithdrawalStatus(
 	persisted models.WithdrawalStatus,
 ) {
 	t.Helper()
-	if withdrawal.Status != persisted || withdrawal.LastSettledStatus != persisted ||
-		withdrawal.EffectiveStatus != effective {
-		t.Fatalf("external reorg withdrawal status = persisted:%s last:%s effective:%s",
-			withdrawal.Status, withdrawal.LastSettledStatus, withdrawal.EffectiveStatus)
+	if withdrawal.Status != persisted || withdrawal.EffectiveStatus != effective {
+		t.Fatalf("external reorg withdrawal status = persisted:%s effective:%s",
+			withdrawal.Status, withdrawal.EffectiveStatus)
 	}
 }

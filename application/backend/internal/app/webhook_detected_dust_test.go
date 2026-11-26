@@ -46,7 +46,7 @@ func TestAnHonestWebhookIsNotHeldBehindDetectedDust(t *testing.T) {
 	testutil.MustExec(t, db, `
 		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
 		                           payload, occurred_at, available_at, created_at)
-		VALUES (gen_random_uuid(), 'test:honest', 'withdrawal.confirmed', 'withdrawal', 'honest', 1, '{"fixture": true}',
+		VALUES (gen_random_uuid(), 'test:honest', 'payout.confirmed', 'withdrawal', 'honest', 1, '{"fixture": true}',
 		        clock_timestamp() + interval '2 seconds', clock_timestamp(), clock_timestamp())`)
 
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
@@ -67,7 +67,7 @@ func TestAnHonestWebhookIsNotHeldBehindDetectedDust(t *testing.T) {
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	if arrived["withdrawal.confirmed"] != 1 || arrived["transaction.confirmed"] != dust || arrived["transaction.detected"] != 0 {
+	if arrived["payout.confirmed"] != 1 || arrived["transaction.confirmed"] != dust || arrived["transaction.detected"] != 0 {
 		t.Fatalf("one run sent %v, want the honest event once, each of the %d confirmations once and no detection",
 			arrived, dust)
 	}

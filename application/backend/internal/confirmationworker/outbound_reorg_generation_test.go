@@ -321,7 +321,7 @@ func assertCanonicalOrphan(
 	var events int64
 	if err := db.Raw(`
 		SELECT count(*) FROM outbox_events
-		 WHERE aggregate_id = ? AND event_type = 'withdrawal.reorg_detected'
+		 WHERE aggregate_id = ? AND event_type = 'payout.reorg_detected'
 	`, withdrawalID.String()).Scan(&events).Error; err != nil {
 		t.Fatalf("read the outbox: %v", err)
 	}
@@ -1257,7 +1257,7 @@ func assertCanonicalReappearance(
 		           AND account.status <> 'active') AS still_frozen,
 		       (SELECT count(*) FROM outbox_events event
 		         WHERE event.aggregate_id = reorg.withdrawal_id::text
-		           AND event.event_type = 'withdrawal.reconfirmed') AS reconfirmed
+		           AND event.event_type = 'payout.reorg_resolved') AS reconfirmed
 		  FROM outbound_canonical_reorg_cases reorg
 		 WHERE reorg.withdrawal_id = ?
 	`, withdrawalID).Scan(&resolution).Error; err != nil {
@@ -1269,7 +1269,7 @@ func assertCanonicalReappearance(
 		resolution.Unpaired != 0 || resolution.StillFrozen != 0 ||
 		resolution.Reconfirmed != 1 {
 		t.Fatalf("resolution = %+v, want a resolved case with %d paired "+
-			"compensations, released accounts and exactly one reconfirmed event",
+			"compensations, released accounts and exactly one payout.reorg_resolved",
 			resolution, compensations)
 	}
 }

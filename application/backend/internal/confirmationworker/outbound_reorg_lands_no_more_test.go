@@ -26,12 +26,12 @@ const landsNoMoreState = `
 	                                              ELSE -posting.amount END), 0)::text
 	                        FROM project_asset_postings AS posting WHERE posting.project_asset_account_id = ?) ||
 	       ' failed_events=' || (SELECT count(*) FROM outbox_events AS event
-	                              WHERE event.aggregate_id = w.id::text AND event.event_type = 'withdrawal.failed')
+	                              WHERE event.aggregate_id = w.id::text AND event.event_type = 'payout.failed')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
 // W8-3: a settled Tron payout whose block a reorg past the count took after its window closed can land no more, and
 // its open case froze the network. The door refuses it while the bytes may still land; once the lane's absence proof
-// holds, it fails a confirmed payout (failed_by_operator, withdrawal.failed), leaves a failed one failed, keeps the
+// holds, it fails a confirmed payout (failed_by_operator, payout.failed), leaves a failed one failed, keeps the
 // reversal of its settlement, so the project has its amount and fee back, and thaws the network.
 func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testing.T) {
 	t.Parallel()
@@ -146,7 +146,7 @@ func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testin
 					INSERT INTO outbox_events (
 						id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload,
 						occurred_at, available_at, created_at)
-					SELECT gen_random_uuid(), 'withdrawal:' || id::text || ':withdrawal.failed', 'withdrawal.failed',
+					SELECT gen_random_uuid(), 'withdrawal:' || id::text || ':withdrawal.failed', 'payout.failed',
 					       'withdrawal', id::text, 1, public.withdrawal_event_payload(w), now(), now(), now()
 					  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
 			}
@@ -159,13 +159,13 @@ func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testin
 				t.Fatalf("after the door: %s\nwant: %s", got, tc.ended)
 			}
 			var told string
-			if err := f.db.Raw(`SELECT COALESCE(string_agg(payload->>'status' || '/' || (payload->>'failure_code'), ','
-				ORDER BY created_at), '') FROM outbox_events WHERE aggregate_id = ? AND event_type = 'withdrawal.failed'`,
+			if err := f.db.Raw(`SELECT COALESCE(string_agg(payload->>'status' || '/' || (payload->'failure'->>'code'), ','
+				ORDER BY created_at), '') FROM outbox_events WHERE aggregate_id = ? AND event_type = 'payout.failed'`,
 				f.withdrawalID.String()).Scan(&told).Error; err != nil {
 				t.Fatal(err)
 			}
 			if tc.succeeded && !strings.HasSuffix(told, "failed/failed_by_operator") {
-				t.Fatalf("the merchant is told %q, want withdrawal.failed with failed_by_operator last", told)
+				t.Fatalf("the merchant is told %q, want payout.failed with failed_by_operator last", told)
 			}
 			var audits int64
 			if err := f.db.Raw(`SELECT count(*) FROM audit_events WHERE action = 'withdrawal.failed_after_reorg'

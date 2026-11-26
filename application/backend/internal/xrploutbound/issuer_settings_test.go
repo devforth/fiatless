@@ -48,7 +48,7 @@ func TestAnIssuerSettingThatStopsHolderPaymentsFailsThePayoutBeforeSigning(t *te
 				}
 				return
 			}
-			if got := f.failedAtOnce(t); got != "failed/"+tc.want+"/false/1/0/0/withdrawal.failed" {
+			if got := f.failedAtOnce(t); got != "failed/"+tc.want+"/false/1/0/0/payout.failed" {
 				t.Fatalf("status/failure/retryable/attempts/holds/intents/events = %s (last cycle answered %v), "+
 					"want failed by name on its first attempt, nothing held or signed", got, lastErr)
 			}
@@ -116,7 +116,6 @@ func (f *issuedFixture) failedAtOnce(t *testing.T) string {
 		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||
 		       COALESCE((SELECT string_agg(event_type, ',') FROM outbox_events
 		                  WHERE aggregate_id = w.id::text
-		                    AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed',
-		                                       'withdrawal.attempts_exhausted')), '-')
+		                    AND event_type IN ('payout.confirmed', 'payout.failed')), '-')
 		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
 }

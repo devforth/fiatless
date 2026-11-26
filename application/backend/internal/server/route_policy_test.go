@@ -62,7 +62,7 @@ func TestRoutePolicyDefinitionsHaveNoDuplicateOrEmptyEntries(t *testing.T) {
 
 func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 	digest := sha256.Sum256([]byte("mainnet-route-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"mainnet","sha256":"%s","scopes":["ledger:read","wallets:write","withdrawals:write","admin:sweep","admin:chains"]}]`, hex.EncodeToString(digest[:]))
+	keysJSON := fmt.Sprintf(`[{"id":"mainnet","sha256":"%s","scopes":["ledger:read","wallets:write","payouts:write","admin:sweep","admin:chains"]}]`, hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{
 			Mode:    config.ModeMainnet,

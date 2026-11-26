@@ -229,7 +229,7 @@ func (w *Worker) processFundable(
 			return w.failRefusedToken(ctx, cleanupContext, network, execution)
 		}
 		if errors.Is(err, ErrTransferRefused) {
-			return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_refused")
+			return w.store.RetryPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_refused")
 		}
 		// Back-pressure: an unanswered read or a price past the ceiling spends no attempt.
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
@@ -608,7 +608,7 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 		// The gate's nonce reading no longer holds under the lock: nothing was sent, so the next tick reads again.
 		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, "rpc_estimate_failed")
 	case errors.Is(err, ErrInsufficientBalance):
-		return w.store.FailPreBroadcast(ctx, lease, "insufficient_balance", "insufficient confirmed balance for withdrawal")
+		return w.store.FailPreBroadcast(ctx, lease, "insufficient_balance", "insufficient confirmed balance for the payout")
 	// Back-pressure since the claim, which saw neither: the attempt is refunded.
 	case errors.Is(err, ErrCanonicalCheckpointUnavailable):
 		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, checkpointUnavailableCode)
@@ -618,7 +618,7 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 		return w.store.FailPreBroadcast(ctx, lease, "signing_failed", "local transaction signing failed")
 	default:
 		// Transient (DB contention, lock timeout): requeue with backoff.
-		return w.requeue(ctx, lease, "prepare_failed")
+		return w.store.RetryPreBroadcast(ctx, lease, w.retryDelay, "prepare_failed")
 	}
 }
 
@@ -626,7 +626,7 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 func (w *Worker) failRefusedToken(ctx, cleanupContext context.Context, network Network, execution *Execution) error {
 	call, err := outboundCall(execution, common.HexToAddress(execution.MainAddress))
 	if err != nil {
-		return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_refused")
+		return w.store.RetryPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_refused")
 	}
 	probeContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
 	defer cancel()
@@ -683,12 +683,4 @@ func IsTokenRefusal(err error) bool {
 	return rpcErr.ErrorCode() == 3 || strings.Contains(message, "execution reverted") ||
 		strings.Contains(message, "invalid opcode") || strings.Contains(message, "invalidfeopcode") ||
 		strings.Contains(message, "vm exception") || strings.Contains(message, "transaction reverted")
-}
-
-func (w *Worker) requeue(ctx context.Context, lease Lease, code string) error {
-	err := w.store.RetryPreBroadcast(ctx, lease, w.retryDelay, code)
-	if errors.Is(err, ErrAttemptsExhausted) {
-		return w.store.ExhaustPreBroadcast(ctx, lease, code)
-	}
-	return err
 }

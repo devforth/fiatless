@@ -31,7 +31,7 @@ func TestAnEVMPayoutFirstSeenConfirmedEndsAtItsOutcomeInEveryDeliveryOrder(t *te
 				if err != nil || !result.Linked || !result.Settled || result.Status != test.status {
 					t.Fatalf("premise: settlement = %+v, %v; want linked and settled %s at once", result, err, test.status)
 				}
-				want := []string{"withdrawal." + string(test.status) + "/" + string(test.status)}
+				want := []string{"payout." + string(test.status) + "/" + string(test.status)}
 				if got := testutil.MerchantEndStates(t, fixture.broadcast.db, "withdrawal",
 					fixture.broadcast.prepared.WithdrawalID.String()); !slices.Equal(got, want) {
 					t.Fatalf("a merchant applying the docs' rule ends at %v, want only %v", got, want)
@@ -48,9 +48,9 @@ func TestAnEVMBroadcastTheOutboxMovedStillReplays(t *testing.T) {
 	// Stands in for a payout event saved less than a millisecond before the broadcast's own time.
 	latest := databaseTime(t, fixture.db).Add(time.Minute)
 	createModel(t, fixture.db, &models.OutboxEvent{
-		ID: uuid.New(), DeduplicationKey: "test:latest", EventType: "withdrawal.signing", AggregateType: "withdrawal",
+		ID: uuid.New(), DeduplicationKey: "test:latest", EventType: "payout.queued", AggregateType: "withdrawal",
 		AggregateID: fixture.prepared.WithdrawalID.String(), SchemaVersion: 1,
-		Payload:    datatypes.JSON([]byte(`{"status":"signing"}`)),
+		Payload:    datatypes.JSON([]byte(`{"status":"queued"}`)),
 		OccurredAt: latest, AvailableAt: latest, CreatedAt: latest,
 	})
 	for _, attempt := range []string{"accept", "replay"} {

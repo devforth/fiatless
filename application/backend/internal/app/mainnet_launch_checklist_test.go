@@ -378,13 +378,13 @@ func requireChecklistAcceptance(t *testing.T, application *app.App, approved map
 	var assets struct {
 		Data []struct {
 			Standard     string
-			Capabilities struct{ Deposit, Withdraw bool }
+			Capabilities struct{ Deposit, Payout bool }
 		}
 	}
 	get("/api/v1/assets", &assets)
 	open := 0
 	for _, asset := range assets.Data {
-		if asset.Standard != string(models.AssetStandardNative) && asset.Capabilities.Deposit && asset.Capabilities.Withdraw {
+		if asset.Standard != string(models.AssetStandardNative) && asset.Capabilities.Deposit && asset.Capabilities.Payout {
 			open++
 		}
 	}
