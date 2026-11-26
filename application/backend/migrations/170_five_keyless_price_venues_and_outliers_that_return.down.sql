@@ -66,28 +66,56 @@ BEGIN
 END;
 $evidence$;
 
-ALTER TABLE public.market_rate_source_states
-    DROP CONSTRAINT market_rate_source_states_only_a_collector_outlier_returns,
-    DROP CONSTRAINT market_rate_source_states_enabled_carries_no_evidence,
-    DROP CONSTRAINT market_rate_source_states_evidence_is_whole,
-    DROP COLUMN recovering_since,
-    DROP COLUMN peer_count,
-    ADD COLUMN detail text
+-- Empty here (the evidence guard), so made again as version 169 had it: ADD COLUMN would put detail last.
+DROP TABLE public.market_rate_source_states;
+
+CREATE TABLE public.market_rate_source_states (
+    coin_id uuid NOT NULL REFERENCES public.coins(id) ON DELETE CASCADE,
+    provider text NOT NULL
+        CHECK (provider IN ('kraken', 'bitfinex', 'bitstamp', 'gemini', 'coinranking')),
+    enabled boolean NOT NULL,
+    reason text
+        CONSTRAINT market_rate_source_states_reason_shape
+        CHECK (reason IS NULL OR (btrim(reason) <> '' AND length(reason) <= 200)),
+    detail text
         CONSTRAINT market_rate_source_states_detail_shape
         CHECK (detail IS NULL OR (btrim(detail) <> '' AND length(detail) <= 500)),
-    ADD CONSTRAINT market_rate_source_states_evidence_is_whole
+    observed_price numeric
+        CONSTRAINT market_rate_source_states_observed_price_usable
+        CHECK (observed_price IS NULL OR (observed_price > 0 AND observed_price NOT IN
+            ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric))),
+    peer_median numeric
+        CONSTRAINT market_rate_source_states_peer_median_usable
+        CHECK (peer_median IS NULL OR (peer_median > 0 AND peer_median NOT IN
+            ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric))),
+    deviation_bps integer
+        CONSTRAINT market_rate_source_states_deviation_is_a_distance
+        CHECK (deviation_bps IS NULL OR deviation_bps >= 0),
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        CONSTRAINT market_rate_source_states_changed_at_finite CHECK (isfinite(changed_at)),
+    changed_by text NOT NULL
+        CONSTRAINT market_rate_source_states_changed_by_identity
+        CHECK (changed_by = 'collector' OR changed_by ~ '^operator:[!-~]{1,64}$'),
+    PRIMARY KEY (coin_id, provider),
+    CONSTRAINT market_rate_source_states_evidence_is_whole
         CHECK ((observed_price IS NULL) = (peer_median IS NULL)
            AND (peer_median IS NULL) = (deviation_bps IS NULL)),
-    ADD CONSTRAINT market_rate_source_states_enabled_carries_no_evidence
-        CHECK (NOT enabled OR (observed_price IS NULL AND detail IS NULL));
+    CONSTRAINT market_rate_source_states_enabled_carries_no_evidence
+        CHECK (NOT enabled OR (observed_price IS NULL AND detail IS NULL)),
+    CONSTRAINT market_rate_source_states_disabled_states_a_reason
+        CHECK (enabled OR reason IS NOT NULL)
+);
+
+GRANT SELECT, INSERT, UPDATE ON TABLE public.market_rate_source_states TO fiatless_runtime;
+GRANT SELECT ON TABLE public.market_rate_source_states TO fiatless_admin;
+
+CREATE TRIGGER market_rate_source_states_console_notify
+    AFTER INSERT OR UPDATE ON public.market_rate_source_states
+    FOR EACH ROW EXECUTE FUNCTION public.notify_console_change();
 
 ALTER TABLE public.market_rate_provider_polls
     DROP CONSTRAINT market_rate_provider_polls_provider_check,
     ADD CONSTRAINT market_rate_provider_polls_provider_check
-        CHECK (provider IN ('kraken', 'bitfinex', 'bitstamp', 'gemini', 'coinranking'));
-ALTER TABLE public.market_rate_source_states
-    DROP CONSTRAINT market_rate_source_states_provider_check,
-    ADD CONSTRAINT market_rate_source_states_provider_check
         CHECK (provider IN ('kraken', 'bitfinex', 'bitstamp', 'gemini', 'coinranking'));
 
 COMMIT;
