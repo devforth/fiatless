@@ -920,10 +920,6 @@
       "default": "fiatless_runtime"
     },
     {
-      "name": "DEPOSIT_WALLET_WORKER_ENABLED",
-      "default": "true"
-    },
-    {
       "name": "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED",
       "default": ""
     },
