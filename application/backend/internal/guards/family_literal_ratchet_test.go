@@ -42,7 +42,6 @@ var (
 		"internal/historybackfill/activation.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
 		"internal/models/chain_event_foundation.go":     6,
-		"internal/ops/assets.go":                        1,
 		"internal/ops/cli.go":                           3, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_payout.go":                   3,
@@ -54,14 +53,13 @@ var (
 		"internal/ops/unrequested_arrival.go":           1,
 		"internal/outbound/claim.go":                    3,
 		"internal/outbound/settlement.go":               2,
-		"internal/repositories/external_api.go":         13, // chainFamily: a chain code's public family (Network.family)
+		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
 		"internal/routes/blockchains/routes.go":         1,
 		"internal/sqlfrag/sqlfrag.go":                   2, // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
 		"internal/treasurycustody/evaluate.go":          2,
 		"internal/treasurycustody/overview.go":          16,
 		"internal/treasurycustody/payable.go":           5,
 		"internal/treasuryreaders/record.go":            1,
-		"internal/walletallocation/repository.go":       2,
 		"internal/withdrawaldestination/destination.go": 13,
 		"pkg/chainhash/chainhash.go":                    5,
 	}
