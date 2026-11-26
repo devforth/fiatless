@@ -471,7 +471,7 @@ $(printf '%s\n' "$seeds" | sed "s|^$ROOT/||" | sed 's/^/     /')"
         if awk '/^[[:space:]]*MODE:/ && !/^[[:space:]]*MODE:[[:space:]]*testnet[[:space:]]*$/ { found = 1 }
                 END { exit !found }' "$stack_file"; then
             fail PC3 "${stack_file#"$ROOT"/} sets MODE to something other than testnet; layered over the
-     demo stack it would make the test API key that stack ships (withdrawals:write through
+     demo stack it would make the test API key that stack ships (payouts:write through
      nile.override.yml) a mainnet credential"
         fi
     done
