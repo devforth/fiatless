@@ -305,7 +305,7 @@ func seedConsumedNonceLane(t *testing.T) consumedNonceLane {
 	node.mineTreasuryTransaction(18, cancel)
 	lane.bundle, err = evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{
 		BlockchainID: blockchainID, ChainID: evmLaneChainID, NodeProvider: "evm-consumed-nonce", Node: node,
-		History: &evmLaneHistoryClient{}, TerminalVerifier: &evmLaneTerminalVerifier{},
+		State: evmLaneState{},
 	}}, evmLaneRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose the EVM runtime: %v", err)

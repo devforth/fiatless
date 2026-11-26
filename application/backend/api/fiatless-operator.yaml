@@ -1031,8 +1031,8 @@ paths:
         Stages an EVM network and its native coin, with an audit event, after
         the chosen node profile reports the chain id.
         Nothing runs until the next restart, which admits every staged network
-        or refuses to start. The request names signer, node and indexer
-        profiles from the install's settings, never a secret.
+        or refuses to start. The request names signer and node profiles from
+        the install's settings, never a secret.
 
         Refused with `409` when the network conflicts with one already staged
         or the most networks a restart admits are staged.
@@ -3281,7 +3281,6 @@ components:
         - slip44
         - signer_profile
         - node_profile
-        - indexer_profile
         - maximum_gas_limit
         - maximum_fee_per_gas_atomic
         - maximum_total_fee_atomic
@@ -3325,9 +3324,6 @@ components:
         node_profile:
           type: string
           description: A node profile the install's settings name; it must report `chain_id`.
-        indexer_profile:
-          type: string
-          description: An indexer profile the install's settings name.
         maximum_gas_limit:
           $ref: '#/components/schemas/MaximumGasLimit'
         maximum_fee_per_gas_atomic:

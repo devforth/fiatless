@@ -18,7 +18,6 @@ import (
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/testutil"
 	"fiatless/pkg/blockchains/ethereum/utils/wallet"
-	"fiatless/pkg/services/etherscan"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -36,8 +35,7 @@ func TestTheEVMRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	bundle, err := evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{
 		BlockchainID: lane.blockchainID, ChainID: evmLaneChainID,
 		NodeProvider: "evm-runtime-reorg", Node: lane.node,
-		History:          &evmLaneHistoryClient{},
-		TerminalVerifier: &evmLaneTerminalVerifier{},
+		State: evmLaneState{},
 	}}, evmLaneRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose the EVM runtime: %v", err)
@@ -519,56 +517,5 @@ func (n *evmForkNode) TransactionByHash(
 	return nil, false, errors.New("by-hash path is not exercised by this test")
 }
 
-// The bundle refuses to compose without history dependencies.
-
-type evmLaneHistoryClient struct{}
-
-func (*evmLaneHistoryClient) ListNormalTransactions(
-	context.Context, int64, string, int64, int64, int, int,
-) ([]etherscan.Transaction, error) {
-	return nil, nil
-}
-
-func (*evmLaneHistoryClient) ListInternalTransactions(
-	context.Context, int64, string, int64, int64, int, int,
-) ([]etherscan.Transaction, error) {
-	return nil, nil
-}
-
-func (*evmLaneHistoryClient) ListERC20TransferLogs(
-	context.Context, int64, string, string, bool, int64, int64, int, int,
-) ([]etherscan.TransferLog, error) {
-	return nil, nil
-}
-
-func (*evmLaneHistoryClient) GetTransactionByHash(
-	context.Context, int64, string,
-) (etherscan.ProxyTransaction, error) {
-	return etherscan.ProxyTransaction{}, nil
-}
-
-func (*evmLaneHistoryClient) GetTransactionReceipt(
-	context.Context, int64, string,
-) (etherscan.TransactionReceipt, error) {
-	return etherscan.TransactionReceipt{}, nil
-}
-
-func (*evmLaneHistoryClient) GetBlockByNumber(
-	context.Context, int64, int64,
-) (etherscan.BlockIdentity, error) {
-	return etherscan.BlockIdentity{}, nil
-}
-
-type evmLaneTerminalVerifier struct{}
-
-func (*evmLaneTerminalVerifier) Name() string { return "test_indexed_through" }
-
-func (*evmLaneTerminalVerifier) VerifyTerminal(
-	_ context.Context, request historyevm.TerminalVerificationRequest,
-) (historyevm.TerminalEvidence, error) {
-	return historyevm.TerminalEvidence{
-		Verifier: "test_indexed_through", Provider: request.Provider,
-		ChainID:        request.ChainID,
-		IndexedThrough: request.FrozenPosition, BoundaryHash: request.FrozenBlockHash,
-	}, nil
-}
+// The bundle requires the history proof's state reader; these tests run no proof.
+type evmLaneState struct{ historyevm.NodeStateReader }

@@ -28,16 +28,12 @@ func TestADeadDynamicEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
 	t.Setenv("APP_DYNAMIC_MNEMONIC",
 		"abandon abandon abandon abandon abandon abandon "+
 			"abandon abandon abandon abandon abandon about")
-	t.Setenv("APP_DYNAMIC_INDEXER_KEY", "app-dynamic-indexer-key")
 	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
 	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON",
 		`[{"id":"app-signer","environment":"testnet","mnemonic_env":"APP_DYNAMIC_MNEMONIC"}]`)
 	t.Setenv("EVM_DYNAMIC_NODE_PROFILES_JSON", fmt.Sprintf(
 		`[{"id":"app-node","environment":"testnet","chain_id":%d,"provider":"approved-rpc",`+
 			`"rpc_url_env":"APP_DYNAMIC_RPC_URL","rps":50}]`, deadDynamicEVMChainID))
-	t.Setenv("EVM_DYNAMIC_INDEXER_PROFILES_JSON",
-		`[{"id":"app-indexer","environment":"testnet","provider":"etherscan_v2",`+
-			`"base_url":"https://api.etherscan.io/v2/api","api_key_env":"APP_DYNAMIC_INDEXER_KEY","rps":2}]`)
 
 	application := composeApp(t)
 
@@ -88,8 +84,7 @@ func stageDynamicEVMNetwork(t *testing.T, db *gorm.DB, chainID int64) {
 	t.Helper()
 	stageDynamicEVMNetworkWith(t, db, runtimeconfig.DynamicEVMMetaV1{
 		SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion, Environment: "testnet",
-		ChainID: chainID, SignerProfile: "app-signer", NodeProfile: "app-node",
-		IndexerProfile: "app-indexer", Slip44: 60, NativeDecimals: 18,
+		ChainID: chainID, SignerProfile: "app-signer", NodeProfile: "app-node", Slip44: 60, NativeDecimals: 18,
 	})
 }
 

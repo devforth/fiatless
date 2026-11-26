@@ -25,8 +25,7 @@ func composeRestartedEVM(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, node
 	bundle, err := evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{
 		BlockchainID: blockchainID, ChainID: evmLaneChainID,
 		NodeProvider: "evm-restart", Node: node,
-		History:          &evmLaneHistoryClient{},
-		TerminalVerifier: &evmLaneTerminalVerifier{},
+		State: evmLaneState{},
 	}}, evmLaneRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose the EVM runtime: %v", err)

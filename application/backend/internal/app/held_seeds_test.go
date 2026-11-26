@@ -152,7 +152,6 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 	head.Store(100)
 	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, 1, head))
 	t.Setenv("BSC_NODE_URL", evmTestNode(t, 56, head))
-	t.Setenv("EVM_CANONICAL_TERMINAL_VERIFIER", "node_state")
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
 	t.Setenv("EVM_SWEEP_ENABLED", "true")
 	t.Setenv("ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED", "64")

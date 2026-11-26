@@ -71,12 +71,10 @@ func TestMainnetSeedsABuiltinEVMNetworkAtItsApprovedDepth(t *testing.T) {
 			seedBuiltinBindingNetworks(t, owner)
 			mnemonic := freshTestMnemonic(t)
 			environment := map[string]string{
-				"ETHEREUM_WALLET_MNEMONIC":        mnemonic,
-				"BSC_WALLET_MNEMONIC":             mnemonic,
-				"BSC_NODE_URL":                    evmCompositionNodeFor(t, 56),
-				"BSC_RPS":                         "50",
-				"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
-				"ETHERSCAN_API_KEY":               "",
+				"ETHEREUM_WALLET_MNEMONIC": mnemonic,
+				"BSC_WALLET_MNEMONIC":      mnemonic,
+				"BSC_NODE_URL":             evmCompositionNodeFor(t, 56),
+				"BSC_RPS":                  "50",
 			}
 			for networkID, setting := range map[uuid.UUID]string{
 				ethereum: "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED", bsc: "BSC_CANONICAL_CONFIRMATIONS_APPROVED",
@@ -148,8 +146,7 @@ func TestAChangedApprovalIsNamedWhileTheStoredPolicyGoverns(t *testing.T) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 		defer slog.SetDefault(previous)
 		chain := loadEVMChain(t, db, evmCompositionNodeFor(t, chainID), map[string]string{
-			"ETHEREUM_WALLET_MNEMONIC": mnemonic, "EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
-			"ETHERSCAN_API_KEY": "", "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": approved,
+			"ETHEREUM_WALLET_MNEMONIC": mnemonic, "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": approved,
 		}, mode)
 		t.Cleanup(func() { _ = chain.Close() })
 		if err := chain.Provision(context.Background()); err != nil || len(chain.NetworkFailures()) != 0 {
@@ -224,8 +221,7 @@ func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			seedBuiltinBindingNetworks(t, db)
 			chain := loadEVMChain(t, db, evmCompositionNodeFor(t, evmSepoliaChainID), map[string]string{
-				"EVM_CANONICAL_CONFIRMATIONS": written, "EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
-				"ETHERSCAN_API_KEY": "",
+				"EVM_CANONICAL_CONFIRMATIONS": written,
 			}, config.ModeTestnet)
 			t.Cleanup(func() { _ = chain.Close() })
 			err := chain.Provision(context.Background())

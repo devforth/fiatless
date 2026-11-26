@@ -249,7 +249,6 @@ test("network configuration records which network, without its credentials", () 
     slip44: 60,
     signer_profile: "treasury-testnet",
     node_profile: "base-sepolia-primary",
-    indexer_profile: "base-sepolia-etherscan",
     rpc_bearer_token: "super-secret",
     explorer_url: "https://sepolia.basescan.org",
   });
@@ -266,7 +265,6 @@ test("network configuration records which network, without its credentials", () 
     slip44: 60,
     signer_profile: "treasury-testnet",
     node_profile: "base-sepolia-primary",
-    indexer_profile: "base-sepolia-etherscan",
   });
   assert.ok((entry.metadata.submitted_fields as string[]).includes("rpc_bearer_token"));
 });

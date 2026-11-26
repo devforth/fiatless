@@ -94,7 +94,6 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	// Uncommented and empty in the file: its convention for "no default, supply your own".
 	operatorSupplied := map[string]string{
 		"API_AUTH_KEYS_JSON":  compositionTestAPIKeys(),
-		"ETHERSCAN_API_KEY":   "env-example-composition-key",
 		"ETHEREUM_NODE_URL":   envExampleEVMNode(t),
 		"WEBHOOK_SIGNING_KEY": strings.Repeat("A", 43),
 	}
@@ -116,7 +115,6 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	fakedInfrastructure := map[string]string{
 		"DATABASE_DSN": testutil.PostgresVerifiedRoleDSN(
 			t, testutil.NewPostgresDB(t), testutil.PostgresRuntimeRole),
-		"ETHERSCAN_BASE_URL": envExampleEVMIndexer(t),
 	}
 	for _, name := range sortedNames(fakedInfrastructure) {
 		if _, present := shipped[name]; !present {
@@ -296,37 +294,4 @@ func envExampleRequestedHeight(params []any) int64 {
 		return envExampleNodeHead
 	}
 	return height
-}
-
-// Without this stub, Provision's boundary check would call the real api.etherscan.io.
-func envExampleEVMIndexer(t *testing.T) string {
-	t.Helper()
-	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		w.Header().Set("Content-Type", "application/json")
-		if query.Get("module") != "proxy" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "0", "message": "No transactions found", "result": []any{},
-			})
-			return
-		}
-		tag := query.Get("tag")
-		height, err := strconv.ParseInt(strings.TrimPrefix(tag, "0x"), 16, 64)
-		if err != nil {
-			t.Errorf("the indexer was asked for a non-numeric block %q", tag)
-		}
-		// Etherscan V2 keys on chainid; honour it, since a wrong chain is what the boundary verifier catches.
-		if got := query.Get("chainid"); got != strconv.Itoa(envExampleSepoliaChainID) {
-			t.Errorf("the indexer was asked about chain %q, not the network "+
-				"MODE=testnet selects", got)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": 1,
-			"result": map[string]any{
-				"number": tag, "hash": envExampleHeader(height).Hash().Hex(),
-			},
-		})
-	}))
-	t.Cleanup(indexer.Close)
-	return indexer.URL
 }

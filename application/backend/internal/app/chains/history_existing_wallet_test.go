@@ -41,7 +41,7 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 		refusalCode string
 	}{
 		{name: "bitcoin", build: composedBitcoinHistory},
-		// Etherscan cannot prove an imported address has no older history, so EVM refuses it.
+		// Only an address this deployment allocated is certified, so EVM refuses an imported one.
 		{name: "evm", build: composedEVMHistory,
 			refusalCode: "history_evm_untrusted_floor"},
 		{name: "solana", build: composedSolanaHistory},
@@ -125,7 +125,7 @@ func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
 		{name: "bitcoin", build: faultedBitcoinHistory,
 			failureCode: "history_bitcoin_incomplete_enumeration"},
 		{name: "evm", build: faultedEVMHistory,
-			failureCode: "history_evm_credentials_invalid"},
+			failureCode: "history_evm_node_state_balance_mismatch"},
 		{name: "solana", build: faultedSolanaHistory,
 			failureCode: "history_solana_ledger_floor_incomplete"},
 		{name: "tron", build: faultedTronHistory,
@@ -246,15 +246,15 @@ func faultedBitcoinHistory(t *testing.T, db *gorm.DB) (
 func faultedEVMHistory(t *testing.T, db *gorm.DB) (
 	func(context.Context) error, uuid.UUID, func(), func()) {
 	t.Helper()
-	task, walletID, rejectKey := composedEVMHistoryDisagreeing(t, db)
-	// A floor as allocation records it; without one EVM refuses to certify and masks the key fault.
+	task, walletID, node := composedEVMHistoryOnStateNode(t, db)
+	// A floor as allocation records it; without one EVM refuses to certify and masks the balance fault.
 	if err := db.Exec(`
 		UPDATE deposit_wallets SET history_floor_position = 0 WHERE id = ?
 	`, walletID).Error; err != nil {
 		t.Fatalf("record the allocated wallet's history floor: %v", err)
 	}
 	return task, walletID,
-		func() { rejectKey.Store(true) }, func() { rejectKey.Store(false) }
+		func() { node.balance.Store(1) }, func() { node.balance.Store(0) }
 }
 
 func faultedSolanaHistory(t *testing.T, db *gorm.DB) (
@@ -816,19 +816,20 @@ func composedEVMHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
-	task, walletID, _ := composedEVMHistoryDisagreeing(t, db)
+	task, walletID, _ := composedEVMHistoryOnStateNode(t, db)
 	return task, walletID
 }
 
-func composedEVMHistoryDisagreeing(
+// The node answers each account's state, so the wallet's own state decides its history.
+func composedEVMHistoryOnStateNode(
 	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID, *atomic.Bool) {
+) (func(context.Context) error, uuid.UUID, *stateNode) {
 	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
-	indexerURL, disagree := evmCompositionIndexerDisagreeing(t)
-	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
-		"ETHERSCAN_BASE_URL": indexerURL,
-	})
+	head := &atomic.Int64{}
+	head.Store(100)
+	node := newStateNode(t, evmSepoliaChainID, head)
+	chain, err := provisionEVMChain(t, db, node.url, nil)
 	if err != nil {
 		t.Fatalf("provision testnet EVM: %v", err)
 	}
@@ -844,7 +845,7 @@ func composedEVMHistoryDisagreeing(
 	networkID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	walletID := seedActiveDepositWallet(
 		t, db, networkID, "evm_hex", "0x000000000000000000000000000000000000dEaD")
-	return task, walletID, disagree
+	return task, walletID, node
 }
 
 const tronHistoryTestAddress = "TQ5NMqJjW8yqvLGCzHqFKZfPjmvSbfLDCF"

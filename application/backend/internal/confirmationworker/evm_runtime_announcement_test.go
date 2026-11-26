@@ -19,8 +19,7 @@ func TestTheEVMRuntimeAnnouncesAPayoutItsLaneLinkedAfterItConfirmed(t *testing.T
 	bundle, err := evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{
 		BlockchainID: lane.blockchainID, ChainID: evmLaneChainID,
 		NodeProvider: "evm-runtime-announcement", Node: lane.node,
-		History:          &evmLaneHistoryClient{},
-		TerminalVerifier: &evmLaneTerminalVerifier{},
+		State: evmLaneState{},
 	}}, evmLaneRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose the EVM runtime: %v", err)

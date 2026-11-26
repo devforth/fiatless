@@ -22,7 +22,6 @@ import (
 	"fiatless/internal/testutil"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
 	"fiatless/pkg/registry"
-	"fiatless/pkg/services/etherscan"
 	keywallet "fiatless/pkg/wallet"
 )
 
@@ -93,39 +92,8 @@ func evmCapabilityHeader(position uint64) *types.Header {
 	return header
 }
 
-type evmCapabilityIndexer struct{}
-
-func (evmCapabilityIndexer) ListNormalTransactions(
-	context.Context, int64, string, int64, int64, int, int,
-) ([]etherscan.Transaction, error) {
-	return nil, nil
-}
-
-func (evmCapabilityIndexer) ListInternalTransactions(
-	context.Context, int64, string, int64, int64, int, int,
-) ([]etherscan.Transaction, error) {
-	return nil, nil
-}
-
-func (evmCapabilityIndexer) ListERC20TransferLogs(
-	context.Context, int64, string, string, bool, int64, int64, int, int,
-) ([]etherscan.TransferLog, error) {
-	return nil, nil
-}
-
-type evmCapabilityVerifier struct{}
-
-func (evmCapabilityVerifier) Name() string { return "test_boundary" }
-
-func (evmCapabilityVerifier) VerifyTerminal(
-	_ context.Context, request historyevm.TerminalVerificationRequest,
-) (historyevm.TerminalEvidence, error) {
-	return historyevm.TerminalEvidence{
-		Verifier: "test_boundary", Provider: request.Provider,
-		ChainID: request.ChainID, IndexedThrough: request.FrozenPosition,
-		BoundaryHash: request.FrozenBlockHash,
-	}, nil
-}
+// The bundle requires the history proof's state reader; nothing here runs a proof.
+type evmCapabilityState struct{ historyevm.NodeStateReader }
 
 // Ready() is private state no test can fake, so observing capabilities needs a provisioned bundle.
 func provisionedEVMCapabilityBundle(
@@ -137,7 +105,7 @@ func provisionedEVMCapabilityBundle(
 		runtimeNetworks = append(runtimeNetworks, evmruntime.Network{
 			BlockchainID: blockchainID, ChainID: chainID,
 			NodeProvider: "evm-capability-test", Node: &evmCapabilityNode{chainID: chainID},
-			History: evmCapabilityIndexer{}, TerminalVerifier: evmCapabilityVerifier{},
+			State: evmCapabilityState{},
 		})
 	}
 	bundle, err := evmruntime.NewBundle(context.Background(), db, runtimeNetworks,

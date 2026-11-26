@@ -27,7 +27,7 @@ refusal; it cannot supply any of it.
 2. **The console's `FIATLESS_API_KEY`** matches an `API_AUTH_KEYS_JSON` entry
    whose scopes include `admin:chains`. `application/deploy/local/compose.yml`
    already does this.
-3. **The three profile catalogs on the backend process**, each with
+3. **The two profile catalogs on the backend process**, each with
    `"environment":"testnet"`, and the environment variables they name. The
    dialog sends only the profile `id`s; every endpoint and secret comes from
    here. The node profile's `chain_id` must equal the chain you are adding.
@@ -35,28 +35,23 @@ refusal; it cannot supply any of it.
    ```sh
    EVM_DYNAMIC_SIGNER_PROFILES_JSON='[{"id":"amoy-signer","environment":"testnet","mnemonic_env":"AMOY_WALLET_MNEMONIC"}]'
    EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"amoy-node","environment":"testnet","chain_id":80002,"provider":"approved-rpc","rpc_url_env":"AMOY_RPC_URL","rps":10}]'
-   EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"amoy-indexer","environment":"testnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"AMOY_INDEXER_API_KEY","rps":2}]'
    AMOY_WALLET_MNEMONIC='<valid BIP-39 phrase>'
    AMOY_RPC_URL='https://<node that serves chain 80002>'
-   AMOY_INDEXER_API_KEY='<Etherscan V2 key>'
    ```
 
    A private or `localhost` RPC URL is refused unless
    `EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS=true`. End the node's variable in `_URL`, as
    here: only then is its `_FILE` form read, and a mainnet node profile with
-   another name is refused (testnet warns). The provider must be `etherscan_v2`.
+   another name is refused (testnet warns).
    The local compose stack sets none of these: add them to the `fiatless`
    service before opening the dialog, or every Save is refused with
    `dynamic EVM signer profile "…" is unavailable for testnet`.
 4. **The node is up and serves that chain.** Save calls `eth_chainId` on the
    node profile's URL and refuses within 15 s if it does not answer with the
    selected chain ID. Nothing is written when it does not.
-5. **`EVM_CANONICAL_TERMINAL_VERIFIER=node_state`** (or
-   `provider_boundary_block`). It has no code default; without it the restart
-   leaves every EVM network out, each named in `/readyz`, while the other
-   chains run. `node_state` proves each wallet from the chain's own node and
-   asks the indexer nothing; the chain still needs the indexer profile from
-   item 3, and its key must resolve.
+5. **The node serves recent state.** Each wallet's history is proved from its
+   own state on that node at the live scanner's latest block; no indexer is
+   asked.
 6. **The backend can reach `https://chainid.network`.** The dialog's chain
    list is fetched from there (cached for an hour). Without egress the dialog
    opens with "Could not load the chain registry".
@@ -77,7 +72,7 @@ refusal; it cannot supply any of it.
 
 1. Open **Blockchains** in the sidebar and click **Add EVM Chain**.
 2. Pick the chain. The list is searchable by name or chain ID.
-3. Type the three profile IDs exactly as they appear in the catalogs.
+3. Type the two profile IDs exactly as they appear in the catalogs.
 4. Leave **Coin type** at 60 unless the custody decision for this deployment
    says otherwise. Every EVM wallet and both built-in networks derive with 60;
    the registry's own value (966 for Polygon, 1 for testnets, absent for Base)
@@ -89,11 +84,11 @@ refusal; it cannot supply any of it.
      **Close** reloads the list, where the chain appears with network `EVM`.
      An `audit_events` row `admin_console.blockchains.configure` names you and
      the profile IDs (Audit Events in the sidebar).
-   - `Invalid dynamic EVM configuration: dynamic EVM <signer|node|indexer>
+   - `Invalid dynamic EVM configuration: dynamic EVM <signer|node>
      profile "x" is unavailable for testnet` — that `id` is not in the
      catalog for testnet, or the node profile's `chain_id` differs (the node
      message ends `for testnet chain <id>`). Fix the catalog or the typing.
-   - `… profile "x" <mnemonic|RPC|API-key> reference is unresolved` — the
+   - `… profile "x" <mnemonic|RPC> reference is unresolved` — the
      profile exists but the environment variable it names is unset.
    - `Dynamic EVM node preflight failed: node profile "x" did not report chain
      ID <id> within 15s` — the node is down, on another chain, or slow. The
@@ -105,7 +100,7 @@ refusal; it cannot supply any of it.
 ## Activate: restart the backend
 
 On startup the backend loads every active `blockchains` row with network
-`EVM`, and for each one: decodes the metadata, resolves the three profiles,
+`EVM`, and for each one: decodes the metadata, resolves the two profiles,
 asks the node for `eth_chainId`, derives the treasury address from the signer
 profile at the chosen coin type, writes the immutable `chain_signer_bindings`
 row at its first start, in both modes ([signer-binding-provisioning.md](signer-binding-provisioning.md)
@@ -114,7 +109,7 @@ says how to check it before funding the treasury, or bind it first), seeds the
 (`EVM_CANONICAL_CONFIRMATIONS`) and allowlist revision 1 with the native
 asset, and schedules the live, confirmation and watchdog tasks. A row that
 fails any of these steps only leaves its own network out: metadata or
-profiles that do not resolve (for example a missing indexer key), a node that
+profiles that do not resolve (for example an unset node URL), a node that
 is unreachable or answers for another chain, or a runtime that cannot be
 provisioned. A network without valid fee limits is not left out: it credits
 deposits and pays and sweeps nothing until its page sets them. The backend starts

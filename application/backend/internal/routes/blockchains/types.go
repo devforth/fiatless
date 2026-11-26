@@ -16,9 +16,8 @@ type CreateEVMChainRequestBody struct {
 	NativeDecimals *int    `json:"native_decimals"`
 	Slip44         *uint32 `json:"slip44"`
 
-	SignerProfile  string `json:"signer_profile"`
-	NodeProfile    string `json:"node_profile"`
-	IndexerProfile string `json:"indexer_profile"`
+	SignerProfile string `json:"signer_profile"`
+	NodeProfile   string `json:"node_profile"`
 
 	// Its fee policy's first revision, with the default estimation: no default fits every chain's wei.
 	MaximumGasLimit        uint64 `json:"maximum_gas_limit"`

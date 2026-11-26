@@ -16,7 +16,7 @@ func ComposeWithAChainAndANetworkLeftOut(t *testing.T) *App {
 	t.Helper()
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
-	t.Setenv(fmt.Sprintf("APP_INDEXER_KEY_%d", misconfiguredEVMChainID), "")
+	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", misconfiguredEVMChainID), "")
 	t.Setenv("BITCOIN_WALLET_ADDRESS_TYPE", "bech32")
 	return composeApp(t)
 }
@@ -28,13 +28,11 @@ const HealthyEVMChainID = healthyEVMChainID
 func StartedOnceWithThreeNetworks(t *testing.T) (boot func() *App) {
 	t.Helper()
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID)
+	newDynamicEVMFixture(t, admin, healthyEVMChainID)
 	head := &atomic.Int64{}
 	head.Store(100)
 	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head))
-	t.Setenv("ETHERSCAN_API_KEY", "app-indexer-key")
-	t.Setenv("ETHERSCAN_BASE_URL", fixture.indexer)
 	first := composeApp(t)
 	if len(first.ChainFailures) != 0 {
 		t.Fatalf("the first start left out %v", first.ChainFailures)

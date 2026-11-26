@@ -171,10 +171,10 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 	if err := fixture.db.Where("deposit_wallet_id = ?", fixture.walletID).Order("stream").Find(&jobs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 2 || jobs[0].Stream != "evm_tokentx" || jobs[1].Stream != "evm_txlist" {
-		t.Fatalf("existing wallet EVM jobs = %#v", jobs)
+	// One walk for the wallet: its node state proves the native and the token balance together.
+	if len(jobs) != 1 || jobs[0].Provider != "evm_node" || jobs[0].Stream != "evm_history" {
+		t.Fatalf("existing wallet EVM jobs = %#v, want one evm_node/evm_history walk", jobs)
 	}
-	wantAsset := map[string]uuid.UUID{"evm_txlist": fixture.assetID, "evm_tokentx": tokenID}
 	for _, job := range jobs {
 		if job.JobProtocol != models.HistoryBackfillJobProtocolCanonical ||
 			job.DepositWalletID == nil || *job.DepositWalletID != fixture.walletID {
@@ -193,9 +193,12 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 		if err := fixture.db.Where("history_backfill_job_id = ?", job.ID).Find(&snapshots).Error; err != nil {
 			t.Fatal(err)
 		}
-		if len(snapshots) != 1 || snapshots[0].ChainAssetID != wantAsset[job.Stream] ||
-			snapshots[0].AllowlistRevision != 1 {
-			t.Fatalf("%s asset snapshots = %#v", job.Stream, snapshots)
+		revisions := map[uuid.UUID]int64{}
+		for _, snapshot := range snapshots {
+			revisions[snapshot.ChainAssetID] = snapshot.AllowlistRevision
+		}
+		if len(snapshots) != 2 || revisions[fixture.assetID] != 1 || revisions[tokenID] != 1 {
+			t.Fatalf("%s asset snapshots = %#v, want the native and the token asset at revision 1", job.Stream, snapshots)
 		}
 	}
 
@@ -230,8 +233,8 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 		Where("deposit_wallet_id = ?", fixture.walletID).Count(&jobCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if jobCount != 2 {
-		t.Fatalf("idempotent enrollment created %d jobs, want 2", jobCount)
+	if jobCount != 1 {
+		t.Fatalf("idempotent enrollment created %d jobs, want 1", jobCount)
 	}
 }
 
@@ -328,8 +331,8 @@ func TestExistingWalletEnrollmentConcurrentReplicasCreateOneGeneration(t *testin
 	}
 	var jobs int64
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", fixture.walletID).
-		Count(&jobs).Error; err != nil || jobs != 2 {
-		t.Fatalf("concurrent jobs = %d (%v), want 2", jobs, err)
+		Count(&jobs).Error; err != nil || jobs != 1 {
+		t.Fatalf("concurrent jobs = %d (%v), want 1", jobs, err)
 	}
 }
 

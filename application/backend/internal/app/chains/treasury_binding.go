@@ -76,7 +76,7 @@ func dynamicTreasury(
 	}
 	catalog := cfg.DynamicEVM
 	profiles, err := runtimeconfig.ParseDynamicProfileCatalog(catalog.SignerProfilesJSON, catalog.NodeProfilesJSON,
-		catalog.IndexerProfilesJSON, catalog.AllowPrivateEndpoints)
+		catalog.AllowPrivateEndpoints)
 	var spec dynamicEVMRuntime
 	if err == nil {
 		spec, err = chain.decodeDynamicEVMSpec(rows[0], profiles)

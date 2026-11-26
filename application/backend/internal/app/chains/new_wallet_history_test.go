@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
@@ -111,7 +112,10 @@ func composedXRPLChain(t *testing.T, db *gorm.DB) composedChain {
 func composedEVMChain(t *testing.T, db *gorm.DB) composedChain {
 	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
+	head := &atomic.Int64{}
+	head.Store(100)
+	// The proof reads the new wallet's own state on the node: an untouched account.
+	chain, err := provisionEVMChain(t, db, newStateNode(t, evmSepoliaChainID, head).url, nil)
 	if err != nil {
 		t.Fatalf("provision testnet EVM: %v", err)
 	}

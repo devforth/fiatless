@@ -21,10 +21,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const (
-	routeTestMnemonic = "test test test test test test test test test test test junk"
-	routeTestAPIKey   = "route-test-indexer-secret"
-)
+const routeTestMnemonic = "test test test test test test test test test test test junk"
 
 func TestPrepareDynamicEVMCreatePersistsOnlyProfileReferences(t *testing.T) {
 	catalog := dynamicProfileCatalog(t, 137, "https://rpc.example.com/deployment-owned-endpoint")
@@ -38,10 +35,8 @@ func TestPrepareDynamicEVMCreatePersistsOnlyProfileReferences(t *testing.T) {
 
 	raw := []byte(*prepared.blockchain.Meta)
 	for _, forbidden := range []string{
-		"mnemonic_env", "passphrase_env", "rpc_url", "rpc_url_env", "base_url",
-		"api_key_env", "provider", "ROUTE_TEST_SIGNER_MNEMONIC",
-		"ROUTE_TEST_RPC_URL", "ROUTE_TEST_INDEXER_KEY", routeTestMnemonic,
-		routeTestAPIKey, "deployment-owned-endpoint",
+		"mnemonic_env", "passphrase_env", "rpc_url", "rpc_url_env", "provider", "ROUTE_TEST_SIGNER_MNEMONIC",
+		"ROUTE_TEST_RPC_URL", routeTestMnemonic, "deployment-owned-endpoint",
 	} {
 		if bytes.Contains(raw, []byte(forbidden)) {
 			t.Fatalf("metadata contains deployment-owned detail %q: %s", forbidden, raw)
@@ -54,7 +49,7 @@ func TestPrepareDynamicEVMCreatePersistsOnlyProfileReferences(t *testing.T) {
 	}
 	wantKeys := map[string]bool{
 		"schema_version": true, "environment": true, "chain_id": true,
-		"signer_profile": true, "node_profile": true, "indexer_profile": true,
+		"signer_profile": true, "node_profile": true,
 		"slip44": true, "native_decimals": true,
 	}
 	if len(decoded) != len(wantKeys) {
@@ -69,7 +64,6 @@ func TestPrepareDynamicEVMCreatePersistsOnlyProfileReferences(t *testing.T) {
 		decoded["environment"] != runtimeconfig.DynamicEnvironmentTestnet ||
 		decoded["signer_profile"] != "evm-hot-a" ||
 		decoded["node_profile"] != "polygon-node" ||
-		decoded["indexer_profile"] != "polygon-indexer" ||
 		decoded["native_decimals"] != float64(18) {
 		t.Fatalf("metadata = %#v", decoded)
 	}
@@ -123,8 +117,6 @@ func TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles(t *testing
 		{name: "missing node", mutate: func(req *CreateEVMChainRequestBody) { req.NodeProfile = "missing-node" }},
 		{name: "mainnet node", mutate: func(req *CreateEVMChainRequestBody) { req.NodeProfile = "main-node" }},
 		{name: "different chain node", mutate: func(req *CreateEVMChainRequestBody) { req.NodeProfile = "other-chain-node" }},
-		{name: "missing indexer", mutate: func(req *CreateEVMChainRequestBody) { req.IndexerProfile = "missing-indexer" }},
-		{name: "mainnet indexer", mutate: func(req *CreateEVMChainRequestBody) { req.IndexerProfile = "main-indexer" }},
 		{name: "invalid profile syntax", mutate: func(req *CreateEVMChainRequestBody) { req.NodeProfile = "UPPERCASE" }},
 	}
 	for _, test := range tests {
@@ -135,7 +127,7 @@ func TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles(t *testing
 			if err == nil {
 				t.Fatal("unavailable or incompatible profile was accepted")
 			}
-			for _, secret := range []string{routeTestMnemonic, routeTestAPIKey, "private-credential", "ROUTE_TEST_RPC_URL"} {
+			for _, secret := range []string{routeTestMnemonic, "private-credential", "ROUTE_TEST_RPC_URL"} {
 				if strings.Contains(err.Error(), secret) {
 					t.Fatalf("profile resolution error exposes deployment detail %q: %v", secret, err)
 				}
@@ -340,7 +332,6 @@ func validDynamicEVMRequest(chainID int64) CreateEVMChainRequestBody {
 		ExplorerURL: "https://explorer.example.com", NativeName: "Polygon",
 		NativeSymbol: "POL", NativeDecimals: &decimals, Slip44: &slip44,
 		SignerProfile: "evm-hot-a", NodeProfile: "polygon-node",
-		IndexerProfile:  "polygon-indexer",
 		MaximumGasLimit: 200_000, MaximumFeePerGasAtomic: "300000000000", MaximumTotalFeeAtomic: "60000000000000000",
 	}
 }
@@ -354,8 +345,6 @@ func dynamicProfileCatalog(t *testing.T, chainID int64, rpcURL string) *runtimec
 	t.Setenv("ROUTE_TEST_MAIN_SIGNER_MNEMONIC", routeTestMnemonic)
 	t.Setenv("ROUTE_TEST_RPC_URL", rpcURL)
 	t.Setenv("ROUTE_TEST_MAIN_RPC_URL", rpcURL)
-	t.Setenv("ROUTE_TEST_INDEXER_KEY", routeTestAPIKey)
-	t.Setenv("ROUTE_TEST_MAIN_INDEXER_KEY", routeTestAPIKey)
 
 	signers := []runtimeconfig.DynamicSignerProfileConfig{
 		{ID: "evm-hot-a", Environment: runtimeconfig.DynamicEnvironmentTestnet, MnemonicEnv: "ROUTE_TEST_SIGNER_MNEMONIC"},
@@ -367,13 +356,7 @@ func dynamicProfileCatalog(t *testing.T, chainID int64, rpcURL string) *runtimec
 		{ID: "other-chain-node", Environment: runtimeconfig.DynamicEnvironmentTestnet, ChainID: chainID + 1, Provider: "approved-rpc", RPCURLEnv: "ROUTE_TEST_RPC_URL", RPS: 10},
 		{ID: "main-node", Environment: runtimeconfig.DynamicEnvironmentMainnet, ChainID: chainID, Provider: "approved-rpc", RPCURLEnv: "ROUTE_TEST_MAIN_RPC_URL", RPS: 10},
 	}
-	indexers := []runtimeconfig.DynamicIndexerProfileConfig{
-		{ID: "polygon-indexer", Environment: runtimeconfig.DynamicEnvironmentTestnet, Provider: "etherscan_v2", BaseURL: "https://api.etherscan.io/v2/api", APIKeyEnv: "ROUTE_TEST_INDEXER_KEY", RPS: 2},
-		{ID: "main-indexer", Environment: runtimeconfig.DynamicEnvironmentMainnet, Provider: "etherscan_v2", BaseURL: "https://api.etherscan.io/v2/api", APIKeyEnv: "ROUTE_TEST_MAIN_INDEXER_KEY", RPS: 2},
-	}
-	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(
-		mustJSON(t, signers), mustJSON(t, nodes), mustJSON(t, indexers), true,
-	)
+	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(mustJSON(t, signers), mustJSON(t, nodes), true)
 	if err != nil {
 		t.Fatalf("parse dynamic profile catalog: %v", err)
 	}

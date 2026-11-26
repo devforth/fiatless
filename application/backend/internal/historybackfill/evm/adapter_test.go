@@ -8,10 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,12 +18,13 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
-	"fiatless/pkg/services/etherscan"
+	"fiatless/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 var (
@@ -40,9 +38,6 @@ var (
 
 	testContract = "0x3333333333333333333333333333333333333333"
 	testNow      = time.Date(2026, 7, 13, 12, 0, 0, 123000000, time.UTC)
-
-	testBlock99  = "0x" + strings.Repeat("b", 64)
-	testBlock100 = "0x" + strings.Repeat("c", 64)
 )
 
 const testChainID = 1
@@ -223,170 +218,79 @@ func (l *staticAssetLoader) LoadHistoryAssets(context.Context, historybackfill.J
 	return l.snapshot, l.err
 }
 
-type terminalVerifierStub struct {
-	name   string
-	verify func(context.Context, TerminalVerificationRequest) (TerminalEvidence, error)
-	calls  atomic.Int64
+// Counts every read; a test that needs an answer sets header.
+type countingState struct {
+	NodeStateReader
+	header func(context.Context) (*types.Header, error)
+	reads  atomic.Int64
 }
 
-func (v *terminalVerifierStub) Name() string {
-	if v == nil {
-		return ""
+func (s *countingState) HeaderByNumber(ctx context.Context, _ *big.Int) (*types.Header, error) {
+	s.reads.Add(1)
+	if s.header == nil {
+		return nil, errors.New("this test reads no state")
 	}
-	return v.name
+	return s.header(ctx)
 }
 
-func (v *terminalVerifierStub) VerifyTerminal(
-	ctx context.Context,
-	request TerminalVerificationRequest,
-) (TerminalEvidence, error) {
-	v.calls.Add(1)
-	return v.verify(ctx, request)
-}
-
-func acceptingTerminalVerifier() *terminalVerifierStub {
-	return &terminalVerifierStub{
-		name: "test_indexed_through",
-		verify: func(_ context.Context, request TerminalVerificationRequest) (TerminalEvidence, error) {
-			return TerminalEvidence{
-				Verifier: "test_indexed_through", Provider: request.Provider,
-				ChainID: request.ChainID, IndexedThrough: request.FrozenPosition,
-				BoundaryHash: request.FrozenBlockHash,
-			}, nil
-		},
-	}
-}
-
-func testBoundary(t *testing.T, chain *nodeChain) historybackfill.Boundary {
+func testBoundary(t *testing.T, chain *nodeChain) historybackfill.FrozenBoundary {
 	t.Helper()
-	encoded, err := json.Marshal(map[string]any{
-		"position": 100, "block_hash": chain.blockHash(100),
-		"checkpoint_id": testCheckpointID, "checkpoint_version": 9,
-		"checkpoint_stream": "live:evm:canonical:v1",
-	})
+	return historybackfill.FrozenBoundary{
+		Position: 100, BlockHash: chain.blockHash(100),
+		CheckpointID: testCheckpointID, CheckpointVersion: 9, CheckpointStream: chainevm.Stream,
+	}
+}
+
+func testJob(t *testing.T, chain *nodeChain) historybackfill.Job {
+	t.Helper()
+	encoded, err := json.Marshal(testBoundary(t, chain))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return historybackfill.Boundary(encoded)
-}
-
-func testJob(t *testing.T, chain *nodeChain, stream string) historybackfill.Job {
-	t.Helper()
 	// A recorded floor, as for an allocated wallet; without it every terminal page is refused.
 	floor := int64(0)
 	return historybackfill.Job{
 		ID: testJobID, DepositWalletID: testDepositID,
 		WalletID: testWalletID, BlockchainID: testBlockchainID,
 		Address:  strings.ToLower(chain.wallet.Hex()),
-		Provider: ProviderEtherscanV2, Stream: stream, Generation: 1,
-		FrozenUpperBoundary: testBoundary(t, chain), OpaqueCursor: json.RawMessage(`{}`),
-		HistoryFloorPosition: &floor,
-		AllowlistRevision:    7, CreatedAt: testNow.Add(-time.Minute),
+		Provider: ProviderNode, Stream: StreamHistory, Generation: 1,
+		FrozenUpperBoundary: historybackfill.Boundary(encoded), OpaqueCursor: json.RawMessage(`{}`),
+		HistoryFloorPosition: &floor, AttemptCount: 0, MaxAttempts: 5,
+		AllowlistRevision: 7, CreatedAt: testNow.Add(-time.Minute),
 	}
 }
 
-func testAdapter(
-	t *testing.T,
-	chain *nodeChain,
-	stream string,
-	pageSize int,
-	snapshot AssetSnapshot,
-	handler http.HandlerFunc,
-) (*Adapter, *staticAssetLoader) {
+// No database: each test here ends before the adapter's first query.
+func testAdapter(t *testing.T, chain *nodeChain, snapshot AssetSnapshot, state NodeStateReader) (*Adapter, *staticAssetLoader) {
 	t.Helper()
-	return testAdapterWith(t, chain, stream, pageSize, snapshot, acceptingTerminalVerifier(), handler)
-}
-
-func testAdapterWithVerifier(
-	t *testing.T,
-	chain *nodeChain,
-	stream string,
-	pageSize int,
-	snapshot AssetSnapshot,
-	verifier TerminalVerifier,
-	handler http.HandlerFunc,
-) (*Adapter, *staticAssetLoader) {
-	t.Helper()
-	return testAdapterWith(t, chain, stream, pageSize, snapshot, verifier, handler)
-}
-
-func testAdapterWith(
-	t *testing.T,
-	chain *nodeChain,
-	stream string,
-	pageSize int,
-	snapshot AssetSnapshot,
-	verifier TerminalVerifier,
-	handler http.HandlerFunc,
-) (*Adapter, *staticAssetLoader) {
-	t.Helper()
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
 	loader := &staticAssetLoader{snapshot: snapshot}
-	adapters, err := NewAdapters(
-		testBlockchainID, testChainID, etherscan.NewClient(server.URL, "secret-key", 0, nil),
-		chain.source(), loader, Config{
-			PageSize: pageSize, TerminalVerifier: verifier,
-		},
-	)
+	adapter, err := NewAdapter(testBlockchainID, new(gorm.DB), state, chain.source(), loader)
 	if err != nil {
-		t.Fatalf("new adapters: %v", err)
+		t.Fatalf("new adapter: %v", err)
 	}
-	for _, candidate := range adapters {
-		if candidate.Key().Stream == stream {
-			adapter := candidate.(*Adapter)
-			adapter.now = func() time.Time { return testNow }
-			return adapter, loader
-		}
-	}
-	t.Fatalf("stream %s not registered", stream)
-	return nil, nil
+	adapter.now = func() time.Time { return testNow }
+	return adapter, loader
 }
 
-func nativeSnapshot() AssetSnapshot {
-	native := chainevm.Asset{ChainAssetID: testNativeID, Decimals: 18}
-	return AssetSnapshot{Revision: 7, Native: &native, Tokens: map[string]chainevm.Asset{}}
-}
-
-func tokenSnapshot() AssetSnapshot {
+func testSnapshot() AssetSnapshot {
 	native := chainevm.Asset{ChainAssetID: testNativeID, Decimals: 18}
 	return AssetSnapshot{
-		Revision: 7,
-		Native:   &native,
-		Tokens: map[string]chainevm.Asset{
-			testContract: {ChainAssetID: testTokenID, Decimals: 6},
-		},
+		Revision: 7, Native: &native, NativeRequested: true,
+		Tokens: map[string]chainevm.Asset{testContract: {ChainAssetID: testTokenID, Decimals: 6}},
 	}
 }
 
-func writeEnvelope(w http.ResponseWriter, result string) {
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(w, `{"status":"1","message":"OK","result":%s}`, result)
-}
-
-// Every field but the hash is deliberately false: every field but the hash must be ignored.
-func lyingNormalRow(hash string, block int64) string {
-	return fmt.Sprintf(
-		`{"blockNumber":"%d","timeStamp":"1700000000","hash":%q,"from":"0x9999999999999999999999999999999999999999","to":"0x8888888888888888888888888888888888888888","value":"999000000000000000000","gasPrice":"1000000000","isError":"0","txreceipt_status":"1","input":"0x"}`,
-		block, hash)
-}
-
-func lyingTokenLog(hash string, block int64) string {
-	return fmt.Sprintf(
-		`{"address":%q,"topics":[%q,%q,%q],"data":%q,"blockNumber":"0x%x","blockHash":%q,"timeStamp":"0x6553f100","logIndex":"0x77","transactionHash":%q,"transactionIndex":"0x9"}`,
-		testContract, chainevm.ERC20TransferTopic,
-		addressTopic("0x9999999999999999999999999999999999999999"),
-		addressTopic("0x8888888888888888888888888888888888888888"),
-		uint256Word(999_999_999), block, "0x"+strings.Repeat("f", 64), hash)
-}
-
-func payloadBatch(t *testing.T, page historybackfill.Page) canonical.Batch {
+// As FetchPage reads the scanner's unlinked records: the relink and its classification.
+func relink(
+	t *testing.T, adapter *Adapter, chain *nodeChain, hashes ...string,
+) ([]canonical.Transaction, []canonical.BlockReference, error) {
 	t.Helper()
-	batch, ok := page.Payload.(canonical.Batch)
-	if !ok {
-		t.Fatalf("payload type = %T, want canonical.Batch", page.Payload)
+	transactions, read, err := adapter.importCandidates(
+		context.Background(), testJob(t, chain), testBoundary(t, chain), testSnapshot(), hashes)
+	if err != nil {
+		return nil, nil, historybackfill.Classify(context.Background(), "history_evm", err, sentinels...)
 	}
-	return batch
+	return transactions, read, nil
 }
 
 func safeFailure(t *testing.T, err error) *historybackfill.SafeError {
@@ -398,233 +302,118 @@ func safeFailure(t *testing.T, err error) *historybackfill.SafeError {
 	return safe
 }
 
-func addressTopic(address string) string {
-	return "0x" + strings.Repeat("0", 24) + strings.TrimPrefix(address, "0x")
-}
-
-func uint256Word(value uint64) string {
-	return "0x" + fmt.Sprintf("%064x", value)
-}
-
-func findEffect(t *testing.T, batch canonical.Batch, kind models.ChainEffectKind, address string) canonical.Effect {
+func findEffect(t *testing.T, transactions []canonical.Transaction, kind models.ChainEffectKind, address string, asset uuid.UUID) canonical.Effect {
 	t.Helper()
-	for _, transaction := range batch.Transactions {
+	for _, transaction := range transactions {
 		for _, event := range transaction.Events {
 			for _, effect := range event.Effects {
-				if effect.Kind == kind && strings.EqualFold(effect.Address, address) {
+				if effect.Kind == kind && effect.ChainAssetID == asset && strings.EqualFold(effect.Address, address) {
 					return effect
 				}
 			}
 		}
 	}
-	t.Fatalf("no %s effect for %s in %+v", kind, address, batch.Transactions)
+	t.Fatalf("no %s effect of %s for %s in %+v", kind, asset, address, transactions)
 	return canonical.Effect{}
 }
 
-func TestIndexerClaimsAreDiscardedAndOnlyNodeValuesAreWritten(t *testing.T) {
+// One walk: a native and a token record of the wallet relink together, each written from the node's receipt.
+func TestOneRelinkWritesTheNodesNativeAndTokenValues(t *testing.T) {
 	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
+	native := chain.include(includedTransaction{
 		sender: chain.otherKey, block: 99, index: 3,
 		recipient: chain.wallet, value: big.NewInt(7), succeeded: true,
 	})
-
-	adapter, _ := testAdapter(t, chain, StreamTxList, 1, nativeSnapshot(),
-		func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("action") != "txlist" {
-				t.Errorf("indexer proxy endpoint %q was called", r.URL.Query().Get("action"))
-				http.Error(w, "unexpected", http.StatusBadRequest)
-				return
-			}
-			if r.URL.Query().Get("page") == "1" {
-				writeEnvelope(w, "["+lyingNormalRow(hash, 91)+"]")
-				return
-			}
-			writeEnvelope(w, "[]")
-		})
-
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-	if err != nil {
-		t.Fatalf("first page: %v", err)
-	}
-	batch := payloadBatch(t, page)
-	if len(batch.Transactions) != 1 {
-		t.Fatalf("transactions = %+v", batch.Transactions)
-	}
-	transaction := batch.Transactions[0]
-	if transaction.TxHash != hash || transaction.Block.Position != 99 ||
-		transaction.Block.Hash != chain.blockHash(99) || transaction.TransactionIndex != 3 {
-		t.Fatalf("indexer position was written instead of the node's: %+v", transaction.Block)
-	}
-	if transaction.SenderAddress == nil || !strings.EqualFold(*transaction.SenderAddress, chain.other.Hex()) {
-		t.Fatalf("sender = %v, want the node's %s", transaction.SenderAddress, chain.other.Hex())
-	}
-	credit := findEffect(t, batch, models.ChainEffectKindBalanceDelta, chain.wallet.Hex())
-	if credit.RawAmount != "7" {
-		t.Fatalf("credited %q, want the node's 7 wei and not the indexer's 999 ETH", credit.RawAmount)
-	}
-	fee := findEffect(t, batch, models.ChainEffectKindFee, chain.other.Hex())
-	if fee.RawAmount != "-21000000000000" {
-		t.Fatalf("fee = %q, want the node receipt's gasUsed x effectiveGasPrice", fee.RawAmount)
-	}
-	if batch.Source != models.ChainEventSourceIndexer || !batch.ObservedAt.Equal(testNow) {
-		t.Fatalf("batch provenance = %+v", batch)
-	}
-}
-
-func TestIndexerSuccessClaimCannotResurrectARevertedTransaction(t *testing.T) {
-	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
-		sender: chain.otherKey, block: 99, index: 0,
-		recipient: chain.wallet, value: big.NewInt(5_000_000), succeeded: false,
-	})
-	adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(),
-		func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("action") == "txlist" {
-				writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-				return
-			}
-			http.Error(w, "unexpected", http.StatusBadRequest)
-		})
-
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-	if err != nil {
-		t.Fatalf("reverted page: %v", err)
-	}
-	batch := payloadBatch(t, page)
-	// A reverted transfer names the recipient nowhere, so it is not imported at all.
-	if len(batch.Transactions) != 0 {
-		t.Fatalf("a reverted transfer was credited: %+v", batch.Transactions)
-	}
-}
-
-// On a short-lived fork the payment may have failed and name the wallet nowhere: the page still names the block it
-// read, so the commit fence refuses a block the live scanner does not hold (W4-MC4).
-func TestAPageNamesTheBlockOfACandidateItSkips(t *testing.T) {
-	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
-		sender: chain.otherKey, block: 99, index: 0,
-		recipient: chain.wallet, value: big.NewInt(5_000_000), succeeded: false,
-	})
-	adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(),
-		func(w http.ResponseWriter, r *http.Request) {
-			writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-		})
-
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-	if err != nil {
-		t.Fatalf("fork page: %v", err)
-	}
-	if batch := payloadBatch(t, page); len(batch.Transactions) != 0 {
-		t.Fatalf("premise: the failed transfer imports nothing: %+v", batch.Transactions)
-	}
-	want := []canonical.BlockReference{{Position: 99, Hash: chain.blockHash(99)}}
-	if !reflect.DeepEqual(page.Read, want) {
-		t.Fatalf("page read %+v, want the skipped candidate's block %+v", page.Read, want)
-	}
-}
-
-func TestTokenEffectsComeFromTheNodeReceiptLogs(t *testing.T) {
-	chain := newNodeChain(t)
 	contract := common.HexToAddress(testContract)
-	hash := chain.include(includedTransaction{
-		sender: chain.otherKey, block: 99, index: 2, recipient: contract,
+	token := chain.include(includedTransaction{
+		sender: chain.otherKey, block: 100, index: 2, recipient: contract,
 		value: big.NewInt(0), succeeded: true,
 		logs: transferLog(contract, chain.other, chain.wallet, big.NewInt(1_250_000), 5),
 	})
-	adapter, _ := testAdapter(t, chain, StreamTokenTx, 10, tokenSnapshot(),
-		func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("action") != "getLogs" {
-				t.Errorf("indexer action %q was called", r.URL.Query().Get("action"))
-				http.Error(w, "unexpected", http.StatusBadRequest)
-				return
-			}
-			writeEnvelope(w, "["+lyingTokenLog(hash, 99)+"]")
-		})
+	adapter, _ := testAdapter(t, chain, testSnapshot(), &countingState{})
 
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTokenTx))
+	transactions, _, err := relink(t, adapter, chain, native, token)
 	if err != nil {
-		t.Fatalf("token page: %v", err)
+		t.Fatalf("relink: %v", err)
 	}
-	batch := payloadBatch(t, page)
-	if len(batch.Transactions) != 1 {
-		t.Fatalf("token transactions = %+v", batch.Transactions)
+	if len(transactions) != 2 {
+		t.Fatalf("relinked %d transactions, want the native and the token one: %+v", len(transactions), transactions)
 	}
-	var tokenEvent canonical.Event
-	for _, event := range batch.Transactions[0].Events {
-		if event.EventKind == chainevm.EventKindERC20Transfer {
-			tokenEvent = event
-		}
+	first := transactions[0]
+	if first.TxHash != native || first.Block.Position != 99 || first.Block.Hash != chain.blockHash(99) ||
+		first.TransactionIndex != 3 || first.SenderAddress == nil ||
+		!strings.EqualFold(*first.SenderAddress, chain.other.Hex()) {
+		t.Fatalf("native record = %+v, want the node's block 99, index 3 and sender", first)
 	}
-	wantKey := "evm:" + hash + ":erc20:" + strings.ToLower(testContract) + ":5"
-	if tokenEvent.EventKey != wantKey {
-		t.Fatalf("token event key %q, want the node log index in %q", tokenEvent.EventKey, wantKey)
+	if credit := findEffect(t, transactions, models.ChainEffectKindBalanceDelta, chain.wallet.Hex(), testNativeID); credit.RawAmount != "7" {
+		t.Fatalf("native credit = %q, want the node's 7 wei", credit.RawAmount)
 	}
-	credit := findEffect(t, batch, models.ChainEffectKindBalanceDelta, chain.wallet.Hex())
-	if credit.RawAmount != "1250000" || credit.ChainAssetID != testTokenID {
-		t.Fatalf("token credit = %+v, want the node receipt's 1250000", credit)
+	if fee := findEffect(t, transactions, models.ChainEffectKindFee, chain.other.Hex(), testNativeID); fee.RawAmount != "-21000000000000" {
+		t.Fatalf("fee = %q, want the node receipt's gasUsed x effectiveGasPrice", fee.RawAmount)
+	}
+	if credit := findEffect(t, transactions, models.ChainEffectKindBalanceDelta, chain.wallet.Hex(), testTokenID); credit.RawAmount != "1250000" {
+		t.Fatalf("token credit = %q, want the node receipt's 1250000", credit.RawAmount)
+	}
+	wantKey := "evm:" + token + ":erc20:" + strings.ToLower(testContract) + ":5"
+	var keys []string
+	for _, event := range transactions[1].Events {
+		keys = append(keys, event.EventKey)
+	}
+	if !strings.Contains(strings.Join(keys, " "), wantKey) {
+		t.Fatalf("token event keys %v, want the node log index in %q", keys, wantKey)
 	}
 }
 
-func TestIndexerInventedTokenTransferIsNotWritten(t *testing.T) {
+// A reverted transfer names the wallet nowhere, so nothing is relinked; its block is still fenced (W4-MC4).
+func TestARelinkedTransactionThatMovesNothingStillNamesItsBlock(t *testing.T) {
 	chain := newNodeChain(t)
 	hash := chain.include(includedTransaction{
 		sender: chain.otherKey, block: 99, index: 0,
-		recipient: chain.other, value: big.NewInt(1), succeeded: true,
+		recipient: chain.wallet, value: big.NewInt(5_000_000), succeeded: false,
 	})
-	adapter, _ := testAdapter(t, chain, StreamTokenTx, 10, tokenSnapshot(),
-		func(w http.ResponseWriter, r *http.Request) {
-			writeEnvelope(w, "["+lyingTokenLog(hash, 99)+"]")
-		})
+	adapter, _ := testAdapter(t, chain, testSnapshot(), &countingState{})
 
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTokenTx))
+	transactions, read, err := relink(t, adapter, chain, hash)
 	if err != nil {
-		t.Fatalf("invented token page: %v", err)
+		t.Fatalf("relink: %v", err)
 	}
-	if batch := payloadBatch(t, page); len(batch.Transactions) != 0 {
-		t.Fatalf("an invented token transfer was imported: %+v", batch.Transactions)
+	if len(transactions) != 0 {
+		t.Fatalf("a reverted transfer was relinked: %+v", transactions)
+	}
+	if want := []canonical.BlockReference{{Position: 99, Hash: chain.blockHash(99)}}; !reflect.DeepEqual(read, want) {
+		t.Fatalf("read %+v, want the skipped transaction's block %+v", read, want)
 	}
 }
 
-func TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance(t *testing.T) {
-	tests := []struct {
+func TestMissingCanonicalEvidenceFailsTheRelink(t *testing.T) {
+	for _, test := range []struct {
 		name      string
 		break_    func(*nodeChain, common.Hash)
+		code      string
 		retryable bool
 	}{
-		// Retryable on purpose: a pruned or lagging node and a lying indexer look the same from here.
-		{
-			name: "node has never seen the transaction",
-			break_: func(chain *nodeChain, hash common.Hash) {
-				delete(chain.rpc.transactions, hash)
-			},
-			retryable: true,
-		},
-		{
-			name: "node call fails",
+		// Retryable on purpose: a pruned or lagging node looks the same from here.
+		{name: "node has never seen the transaction", retryable: true, code: "history_evm_provider_unavailable",
+			break_: func(chain *nodeChain, hash common.Hash) { delete(chain.rpc.transactions, hash) }},
+		{name: "node call fails", retryable: true, code: "history_evm_provider_unavailable",
 			break_: func(chain *nodeChain, hash common.Hash) {
 				chain.rpc.failures[hash] = &net.DNSError{Err: "connection reset", IsTemporary: true}
-			},
-			retryable: true,
-		},
-		{
-			name: "receipt is missing",
-			break_: func(chain *nodeChain, hash common.Hash) {
-				delete(chain.rpc.receipts, hash)
-			},
-			retryable: true,
-		},
+			}},
+		{name: "receipt is missing", retryable: true, code: "history_evm_provider_unavailable",
+			break_: func(chain *nodeChain, hash common.Hash) { delete(chain.rpc.receipts, hash) }},
 		// What a node answers mid-reorg, reading the receipt and header either side of the switch.
-		{
-			name: "receipt block is not canonical at that height",
+		{name: "receipt block is not canonical at that height", retryable: true, code: "history_evm_provider_unavailable",
 			break_: func(chain *nodeChain, hash common.Hash) {
 				orphaned := *chain.rpc.receipts[hash]
 				orphaned.BlockHash = common.HexToHash("0xdead")
 				chain.rpc.receipts[hash] = &orphaned
-			},
-			retryable: true,
-		},
-	}
-	for _, test := range tests {
+			}},
+		// The same answer every attempt.
+		{name: "answer past the client's ceiling", code: "history_evm_response_too_large",
+			break_: func(chain *nodeChain, hash common.Hash) {
+				chain.rpc.failures[hash] = fmt.Errorf("read: %w", httpclient.ErrResponseTooLarge)
+			}},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			chain := newNodeChain(t)
 			hash := chain.include(includedTransaction{
@@ -632,386 +421,157 @@ func TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance(t *testing.T) {
 				recipient: chain.wallet, value: big.NewInt(9), succeeded: true,
 			})
 			test.break_(chain, common.HexToHash(hash))
-
-			adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(),
-				func(w http.ResponseWriter, _ *http.Request) {
-					writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-				})
-			job := testJob(t, chain, StreamTxList)
-			page, err := adapter.FetchPage(context.Background(), job)
+			adapter, _ := testAdapter(t, chain, testSnapshot(), &countingState{})
+			transactions, _, err := relink(t, adapter, chain, hash)
 			if err == nil {
-				t.Fatalf("missing canonical evidence produced page %+v", page)
+				t.Fatalf("missing canonical evidence relinked %+v", transactions)
 			}
-			if page.Payload != nil || page.OpaqueCursor != nil || page.Done {
-				t.Fatalf("failed page carried state: %+v", page)
-			}
-			if safe := safeFailure(t, err); safe.Retryable != test.retryable {
-				t.Fatalf("retryable = %v, want %v (%v)", safe.Retryable, test.retryable, err)
+			if safe := safeFailure(t, err); safe.Retryable != test.retryable || safe.Code != test.code {
+				t.Fatalf("failure = %s retryable=%v, want %s retryable=%v (%v)",
+					safe.Code, safe.Retryable, test.code, test.retryable, err)
 			}
 		})
 	}
 }
 
-// The indexer places the transaction below H, the node above it: the node decides.
-func TestFrozenBoundaryIsEnforcedOnNodeEvidence(t *testing.T) {
+// History owns the boundary block inclusive; above it, or at it with another hash, the node is refused for good.
+func TestTheFrozenBoundaryIsEnforcedOnNodeEvidence(t *testing.T) {
 	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
+	atBoundary := chain.include(includedTransaction{
+		sender: chain.otherKey, block: 100, index: 0,
+		recipient: chain.wallet, value: big.NewInt(9), succeeded: true,
+	})
+	adapter, _ := testAdapter(t, chain, testSnapshot(), &countingState{})
+	transactions, _, err := relink(t, adapter, chain, atBoundary)
+	if err != nil || len(transactions) != 1 || transactions[0].Block.Position != 100 {
+		t.Fatalf("the boundary block's own transaction = %+v, %v; live scanning has passed it, so only history "+
+			"links it", transactions, err)
+	}
+
+	above := chain.include(includedTransaction{
 		sender: chain.otherKey, block: 101, index: 0,
 		recipient: chain.wallet, value: big.NewInt(9), succeeded: true,
 	})
-	adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(),
-		func(w http.ResponseWriter, _ *http.Request) {
-			writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-		})
-	_, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-	if err == nil {
-		t.Fatal("a transaction above the frozen boundary was imported")
+	if _, _, err := relink(t, adapter, chain, above); err == nil || safeFailure(t, err).Retryable {
+		t.Fatalf("a transaction above the frozen boundary = %v, want a permanent refusal", err)
 	}
-	if safe := safeFailure(t, err); safe.Retryable {
-		t.Fatalf("boundary violation = %+v", safe)
+
+	reorged := chain.include(includedTransaction{
+		sender: chain.otherKey, block: 100, index: 1,
+		recipient: chain.wallet, value: big.NewInt(9), succeeded: true,
+	})
+	boundary := testBoundary(t, chain)
+	boundary.BlockHash = "0x" + strings.Repeat("bd", 32)
+	_, _, err = adapter.importCandidates(context.Background(), testJob(t, chain), boundary, testSnapshot(),
+		[]string{reorged})
+	if err == nil || !strings.Contains(err.Error(), "frozen boundary has a different hash") || safeFailure(t, err).Retryable {
+		t.Fatalf("a transaction at a boundary the node replaced = %v, want the permanent boundary hash refusal", err)
 	}
 }
 
-func TestTxListUsesFrozenBoundaryAndCommitsEmptyTerminalPage(t *testing.T) {
-	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
-		sender: chain.walletKey, block: 99, index: 0,
-		recipient: chain.other, value: big.NewInt(1_000), succeeded: true,
-	})
-	var listCalls atomic.Int64
-	adapter, _ := testAdapter(t, chain, StreamTxList, 1, nativeSnapshot(),
-		func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("action") != "txlist" {
-				http.Error(w, "unexpected", http.StatusBadRequest)
-				return
+// Each refusal lands before any read: a retry reads the same frozen job.
+func TestAFetchRefusesAnInvalidJobBeforeAnyRead(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*historybackfill.Job, *AssetSnapshot)
+		code   string
+	}{
+		{name: "another stream", code: "history_evm_capability_mismatch",
+			mutate: func(job *historybackfill.Job, _ *AssetSnapshot) { job.Stream = "evm_txlist" }},
+		{name: "malformed cursor", code: "history_evm_invalid_cursor",
+			mutate: func(job *historybackfill.Job, _ *AssetSnapshot) {
+				job.OpaqueCursor = json.RawMessage(`{"version":1,"page":1}`)
+			}},
+		{name: "another allowlist revision", code: "history_evm_asset_snapshot_invalid",
+			mutate: func(_ *historybackfill.Job, snapshot *AssetSnapshot) { snapshot.Revision++ }},
+		{name: "no requested asset", code: "history_evm_asset_snapshot_invalid",
+			mutate: func(_ *historybackfill.Job, snapshot *AssetSnapshot) {
+				snapshot.NativeRequested, snapshot.Tokens = false, nil
+			}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			chain := newNodeChain(t)
+			job, snapshot := testJob(t, chain), testSnapshot()
+			test.mutate(&job, &snapshot)
+			state := &countingState{}
+			adapter, _ := testAdapter(t, chain, snapshot, state)
+			_, err := adapter.FetchPage(context.Background(), job)
+			if safe := safeFailure(t, err); safe.Retryable || safe.Code != test.code {
+				t.Fatalf("failure = %+v, want a permanent %s", safe, test.code)
 			}
-			listCalls.Add(1)
-			if got := r.URL.Query().Get("endblock"); got != "100" {
-				t.Errorf("endblock = %q, want frozen H=100", got)
+			if chain.rpc.calls.Load() != 0 || state.reads.Load() != 0 {
+				t.Fatalf("the node was asked %d transactions and %d states", chain.rpc.calls.Load(), state.reads.Load())
 			}
-			if got := r.URL.Query().Get("chainid"); got != "1" {
-				t.Errorf("chainid = %q", got)
-			}
-			if r.URL.Query().Get("page") == "1" {
-				writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-				return
-			}
-			writeEnvelope(w, "[]")
 		})
+	}
+}
 
-	job := testJob(t, chain, StreamTxList)
-	first, err := adapter.FetchPage(context.Background(), job)
+// The two halves differ only in HistoryFloorPosition.
+func TestAWalletWithNoRecordedFloorIsNeverCertified(t *testing.T) {
+	chain := newNodeChain(t)
+	reached := errors.New("the proof reached the node")
+	state := &countingState{header: func(context.Context) (*types.Header, error) { return nil, reached }}
+	adapter, _ := testAdapter(t, chain, testSnapshot(), state)
+	relinked := testJob(t, chain)
+	relinked.OpaqueCursor = json.RawMessage(`{"relinked":true}`)
+	if _, err := adapter.FetchPage(context.Background(), relinked); !errors.Is(err, reached) {
+		t.Fatalf("an allocated wallet's proof = %v, want it to read the node; the refusal below would prove nothing", err)
+	}
+
+	enrolled := relinked
+	enrolled.HistoryFloorPosition = nil
+	reads := state.reads.Load()
+	page, err := adapter.FetchPage(context.Background(), enrolled)
+	if err == nil {
+		t.Fatalf("a wallet with no recorded floor was certified complete: %+v", page)
+	}
+	if safe := safeFailure(t, err); safe.Retryable || safe.Code != "history_evm_untrusted_floor" {
+		t.Fatalf("failure = %+v, want a permanent history_evm_untrusted_floor: retrying would ask the same "+
+			"unanswerable question forever and sit at 'running' instead of reaching an operator", safe)
+	}
+	if got := state.reads.Load() - reads; got != 0 {
+		t.Fatalf("the node was read %d times for a wallet that cannot be certified either way", got)
+	}
+}
+
+func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
+	chain := newNodeChain(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The worker is shutting down while this read is in flight.
+	state := &countingState{header: func(ctx context.Context) (*types.Header, error) {
+		cancel()
+		return nil, ctx.Err()
+	}}
+	adapter, _ := testAdapter(t, chain, testSnapshot(), state)
+	job := testJob(t, chain)
+	job.OpaqueCursor = json.RawMessage(`{"relinked":true}`)
+	if _, err := adapter.FetchPage(ctx, job); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want the cancellation to reach the worker's own errors.Is(context.Canceled) check unbroken", err)
+	}
+}
+
+func TestTheAdapterServesOneNodeStreamAndRefusesMissingParts(t *testing.T) {
+	chain := newNodeChain(t)
+	loader, state, db := &staticAssetLoader{}, &countingState{}, new(gorm.DB)
+	adapter, err := NewAdapter(testBlockchainID, db, state, chain.source(), loader)
 	if err != nil {
-		t.Fatalf("first page: %v", err)
-	}
-	if first.Done {
-		t.Fatal("full provider page must continue")
-	}
-	batch := payloadBatch(t, first)
-	if batch.Status != models.ChainEventStatusObserved || batch.Finality != models.ChainFinalityProvisional {
-		t.Fatalf("indexer asserted status/finality %q/%q", batch.Status, batch.Finality)
-	}
-	if len(batch.Transactions) != 1 || len(batch.Transactions[0].Events) != 2 {
-		t.Fatalf("transactions/events = %+v", batch.Transactions)
-	}
-	var state cursor
-	if err := json.Unmarshal(first.OpaqueCursor, &state); err != nil {
 		t.Fatal(err)
 	}
-	if state.Page != 2 || state.Complete {
-		t.Fatalf("first cursor = %+v", state)
+	if want := (historybackfill.AdapterKey{
+		BlockchainID: testBlockchainID, Provider: ProviderNode, Stream: StreamHistory,
+	}); adapter.Key() != want {
+		t.Fatalf("key = %+v, want %+v", adapter.Key(), want)
 	}
-
-	job.OpaqueCursor = first.OpaqueCursor
-	second, err := adapter.FetchPage(context.Background(), job)
-	if err != nil {
-		t.Fatalf("terminal page: %v", err)
-	}
-	if !second.Done || len(payloadBatch(t, second).Transactions) != 0 {
-		t.Fatalf("empty terminal page = %+v", second)
-	}
-	if listCalls.Load() != 2 {
-		t.Fatalf("list calls = %d, want 2", listCalls.Load())
-	}
-}
-
-func TestShortPageCannotAdvanceWithoutVerifiedCoverage(t *testing.T) {
-	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
-		sender: chain.walletKey, block: 99, index: 0,
-		recipient: chain.other, value: big.NewInt(1), succeeded: true,
-	})
-	tests := []struct {
-		name string
-		rows string
-	}{
-		{name: "empty terminal page", rows: "[]"},
-		{name: "nonempty terminal page", rows: "[" + lyingNormalRow(hash, 99) + "]"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			var pages []string
-			adapter, _ := testAdapterWithVerifier(
-				t, chain, StreamTxList, 10, nativeSnapshot(), nil,
-				func(w http.ResponseWriter, r *http.Request) {
-					pages = append(pages, r.URL.Query().Get("page"))
-					writeEnvelope(w, test.rows)
-				},
-			)
-			job := testJob(t, chain, StreamTxList)
-			for attempt := 0; attempt < 2; attempt++ {
-				page, err := adapter.FetchPage(context.Background(), job)
-				if err == nil {
-					t.Fatalf("attempt %d returned terminal page %+v", attempt+1, page)
-				}
-				safe := safeFailure(t, err)
-				if !safe.Retryable || safe.Code != "history_evm_terminal_verifier_unconfigured" {
-					t.Fatalf("attempt %d failure = %+v", attempt+1, safe)
-				}
-			}
-			if !reflect.DeepEqual(pages, []string{"1", "1"}) {
-				t.Fatalf("provider cursor advanced across failed proof: pages=%v", pages)
-			}
-		})
-	}
-}
-
-func TestFullPageDoesNotRequireTerminalCoverageEvidence(t *testing.T) {
-	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
-		sender: chain.walletKey, block: 99, index: 0,
-		recipient: chain.other, value: big.NewInt(1), succeeded: true,
-	})
-	adapter, _ := testAdapterWithVerifier(
-		t, chain, StreamTxList, 1, nativeSnapshot(), nil,
-		func(w http.ResponseWriter, _ *http.Request) {
-			writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-		},
-	)
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-	if err != nil {
-		t.Fatalf("full page: %v", err)
-	}
-	if page.Done {
-		t.Fatal("full page completed without exhausting provider pagination")
-	}
-	var state cursor
-	if err := json.Unmarshal(page.OpaqueCursor, &state); err != nil || state.Page != 2 {
-		t.Fatalf("full-page cursor = %+v, %v", state, err)
-	}
-}
-
-func TestTerminalCoverageEvidenceIsBoundToFrozenJob(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*TerminalEvidence)
-		err    error
-	}{
-		{name: "provider below H", mutate: func(e *TerminalEvidence) { e.IndexedThrough = 99 }},
-		{name: "boundary hash mismatch", mutate: func(e *TerminalEvidence) {
-			e.BoundaryHash = "0x" + strings.Repeat("b", 64)
-		}},
-		{name: "provider mismatch", mutate: func(e *TerminalEvidence) { e.Provider = "other" }},
-		{name: "chain mismatch", mutate: func(e *TerminalEvidence) { e.ChainID = 56 }},
-		{name: "verifier mismatch", mutate: func(e *TerminalEvidence) { e.Verifier = "other" }},
-		{name: "provider cannot verify", err: etherscan.ErrUnsupportedChain},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			chain := newNodeChain(t)
-			verifier := &terminalVerifierStub{
-				name: "test_indexed_through",
-				verify: func(_ context.Context, request TerminalVerificationRequest) (TerminalEvidence, error) {
-					if request.BlockchainID != testBlockchainID || request.ChainID != testChainID ||
-						request.Provider != ProviderEtherscanV2 || request.Stream != StreamTxList ||
-						request.FrozenPosition != 100 || request.FrozenBlockHash != chain.blockHash(100) ||
-						request.AllowlistRevision != 7 {
-						t.Errorf("terminal request = %+v", request)
-					}
-					if test.err != nil {
-						return TerminalEvidence{}, test.err
-					}
-					evidence := TerminalEvidence{
-						Verifier: "test_indexed_through", Provider: request.Provider,
-						ChainID: request.ChainID, IndexedThrough: request.FrozenPosition,
-						BoundaryHash: request.FrozenBlockHash,
-					}
-					test.mutate(&evidence)
-					return evidence, nil
-				},
-			}
-			adapter, _ := testAdapterWithVerifier(
-				t, chain, StreamTxList, 10, nativeSnapshot(), verifier,
-				func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, "[]") },
-			)
-			page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-			if err == nil {
-				t.Fatalf("unverified provider completed page %+v", page)
-			}
-			safe := safeFailure(t, err)
-			if !safe.Retryable || safe.Code != "history_evm_terminal_evidence_unavailable" {
-				t.Fatalf("failure = %+v", safe)
-			}
-			if verifier.calls.Load() != 1 {
-				t.Fatalf("verifier calls = %d", verifier.calls.Load())
-			}
-		})
-	}
-}
-
-func TestLegacyCompleteCursorStillRequiresCoverageEvidence(t *testing.T) {
-	chain := newNodeChain(t)
-	var providerCalls atomic.Int64
-	adapter, _ := testAdapterWithVerifier(
-		t, chain, StreamTxList, 10, nativeSnapshot(), nil,
-		func(http.ResponseWriter, *http.Request) { providerCalls.Add(1) },
-	)
-	job := testJob(t, chain, StreamTxList)
-	job.OpaqueCursor = json.RawMessage(`{"version":1,"page":2,"complete":true}`)
-	page, err := adapter.FetchPage(context.Background(), job)
-	if err == nil || !safeFailure(t, err).Retryable {
-		t.Fatalf("legacy complete cursor returned page=%+v err=%v", page, err)
-	}
-	if providerCalls.Load() != 0 {
-		t.Fatalf("legacy complete cursor polled transaction provider %d times", providerCalls.Load())
-	}
-}
-
-func TestProviderFailureClassificationIsRedactedAndDeterministic(t *testing.T) {
-	tests := []struct {
-		name      string
-		handler   http.HandlerFunc
-		retryable bool
-	}{
-		{
-			name: "503 transient", retryable: true,
-			handler: func(w http.ResponseWriter, _ *http.Request) {
-				http.Error(w, "private upstream body", http.StatusServiceUnavailable)
-			},
-		},
-		// Retried, not permanent: a maintenance page looks the same as a contract change.
-		{
-			name: "malformed page retried", retryable: true,
-			handler: func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, `{}`) },
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			chain := newNodeChain(t)
-			adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(), test.handler)
-			_, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-			if err == nil {
-				t.Fatal("expected failure")
-			}
-			safe := safeFailure(t, err)
-			if safe.Retryable != test.retryable {
-				t.Fatalf("retryable = %v, want %v (%v)", safe.Retryable, test.retryable, err)
-			}
-			if strings.Contains(safe.PublicMessage, "private") || strings.Contains(safe.Code, "private") {
-				t.Fatalf("public failure leaked provider body: %+v", safe)
-			}
-		})
-	}
-}
-
-func TestAdaptersRegisterOnlyNodeProvableStreams(t *testing.T) {
-	chain := newNodeChain(t)
-	client := etherscan.NewClient("http://unused.invalid", "", 0, nil)
-	loader := &staticAssetLoader{snapshot: nativeSnapshot()}
-
-	adapters, err := NewAdapters(testBlockchainID, testChainID, client, chain.source(), loader, Config{})
-	if err != nil {
-		t.Fatalf("new default adapters: %v", err)
-	}
-	var streams []string
-	for _, adapter := range adapters {
-		streams = append(streams, adapter.Key().Stream)
-	}
-	if !reflect.DeepEqual(streams, []string{StreamTxList, StreamTokenTx}) {
-		t.Fatalf("default streams = %v, an indexer-only trace stream was registered", streams)
-	}
-}
-
-func TestAdaptersRefuseToComposeWithoutACanonicalNode(t *testing.T) {
-	chain := newNodeChain(t)
-	client := etherscan.NewClient("http://unused.invalid", "", 0, nil)
-	loader := &staticAssetLoader{snapshot: nativeSnapshot()}
-	if _, err := NewAdapters(testBlockchainID, testChainID, client, nil, loader, Config{}); err == nil {
-		t.Fatal("history adapters composed without a canonical node source")
-	}
-	if _, err := NewAdapters(testBlockchainID, testChainID, nil, chain.source(), loader, Config{}); err == nil {
-		t.Fatal("history adapters composed without an indexer client")
-	}
-}
-
-func TestImmutableAllowlistRevisionFailsBeforeProviderCall(t *testing.T) {
-	chain := newNodeChain(t)
-	var providerCalls atomic.Int64
-	snapshot := tokenSnapshot()
-	snapshot.Revision++
-	adapter, loader := testAdapter(t, chain, StreamTokenTx, 10, snapshot,
-		func(http.ResponseWriter, *http.Request) { providerCalls.Add(1) })
-	_, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTokenTx))
-	if err == nil || safeFailure(t, err).Retryable {
-		t.Fatalf("revision mismatch error = %v", err)
-	}
-	if loader.calls.Load() != 1 || providerCalls.Load() != 0 {
-		t.Fatalf("loader/provider calls = %d/%d", loader.calls.Load(), providerCalls.Load())
-	}
-}
-
-func TestMalformedCursorIsPermanentAndDoesNotPollProvider(t *testing.T) {
-	chain := newNodeChain(t)
-	var calls atomic.Int64
-	adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(),
-		func(http.ResponseWriter, *http.Request) { calls.Add(1) })
-	job := testJob(t, chain, StreamTxList)
-	job.OpaqueCursor = json.RawMessage(`{"version":1,"page":1,"direction":"incoming"}`)
-	_, err := adapter.FetchPage(context.Background(), job)
-	if err == nil || safeFailure(t, err).Retryable {
-		t.Fatalf("cursor error = %v", err)
-	}
-	if calls.Load() != 0 {
-		t.Fatalf("provider called for malformed cursor")
-	}
-}
-
-func TestConfigUsesPostJuly2026EtherscanPageCap(t *testing.T) {
-	_, err := Config{PageSize: 1001}.withDefaults()
-	if err == nil {
-		t.Fatal("page size above current Etherscan cap was accepted")
-	}
-	config, err := (Config{}).withDefaults()
-	if err != nil || config.PageSize != defaultPageSize || strconv.Itoa(maximumPageSize) != "1000" {
-		t.Fatalf("config defaults = %+v, %v", config, err)
-	}
-}
-
-func TestAnUnprovableTerminalVerifierFailsPermanently(t *testing.T) {
-	chain := newNodeChain(t)
-	unprovable, err := NewUnprovableTerminalVerifier(
-		"provider_boundary_block", "it proves block availability, not index completeness")
-	if err != nil {
-		t.Fatalf("build the unprovable verifier: %v", err)
-	}
-	adapter, _ := testAdapterWithVerifier(
-		t, chain, StreamTxList, 10, nativeSnapshot(), unprovable,
-		func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, "[]") },
-	)
-
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
-	if err == nil {
-		t.Fatalf("an unprovable verifier completed page %+v", page)
-	}
-	safe := safeFailure(t, err)
-	if safe.Retryable {
-		t.Fatalf("failure is retryable (%+v); the job would ask the same "+
-			"unanswerable question forever and sit at 'running'", safe)
-	}
-	if safe.Code != "history_evm_terminal_coverage_unprovable" {
-		t.Fatalf("failure code = %q, want history_evm_terminal_coverage_unprovable "+
-			"— an operator who cannot tell this apart from a transient provider "+
-			"outage will retry instead of configuring a verifier that can answer",
-			safe.Code)
+	for name, compose := range map[string]func() (*Adapter, error){
+		"network":  func() (*Adapter, error) { return NewAdapter(uuid.Nil, db, state, chain.source(), loader) },
+		"database": func() (*Adapter, error) { return NewAdapter(testBlockchainID, nil, state, chain.source(), loader) },
+		"state":    func() (*Adapter, error) { return NewAdapter(testBlockchainID, db, nil, chain.source(), loader) },
+		"node":     func() (*Adapter, error) { return NewAdapter(testBlockchainID, db, state, nil, loader) },
+		"assets":   func() (*Adapter, error) { return NewAdapter(testBlockchainID, db, state, chain.source(), nil) },
+	} {
+		if _, err := compose(); err == nil || !strings.Contains(err.Error(), "EVM history requires") {
+			t.Fatalf("history composed without its %s: %v", name, err)
+		}
 	}
 }

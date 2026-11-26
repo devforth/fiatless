@@ -23,10 +23,6 @@
           <Input type="text" fullWidth v-model="nodeProfile" placeholder="polygon-node" />
         </div>
         <div>
-          <label class="s-muted mb-1 block">Indexer profile</label>
-          <Input type="text" fullWidth v-model="indexerProfile" placeholder="polygon-indexer" />
-        </div>
-        <div>
           <label class="s-muted mb-1 block">Coin type</label>
           <Input type="number" fullWidth v-model="slip44" />
         </div>
@@ -83,7 +79,6 @@ const availableChains = ref<RegistryChain[]>([]);
 const selectedChainId = ref<number | ''>('');
 const signerProfile = ref('');
 const nodeProfile = ref('');
-const indexerProfile = ref('');
 const slip44 = ref<number>(DEFAULT_EVM_SLIP44);
 const fees = ref(feeLimitsInput(null));
 const registryError = ref('');
@@ -123,7 +118,6 @@ const dialogButtons = computed(() =>
 function onChainSelected() {
   signerProfile.value = '';
   nodeProfile.value = '';
-  indexerProfile.value = '';
   slip44.value = DEFAULT_EVM_SLIP44;
   fees.value = feeLimitsInput(null);
   result.value = null;
@@ -146,7 +140,6 @@ async function saveBlockchain() {
   const built = buildCreateEVMChainPayload(selectedChain.value, {
     signer_profile: signerProfile.value,
     node_profile: nodeProfile.value,
-    indexer_profile: indexerProfile.value,
     slip44: slip44.value,
     fees: fees.value,
   });

@@ -57,12 +57,12 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 			reason: "decode dynamic EVM metadata v1",
 		},
 		{
-			name: "its indexer key env is unset",
+			name: "its node URL env is unset",
 			misconfigure: func(t *testing.T, _ *gorm.DB) {
-				t.Setenv(fmt.Sprintf("APP_INDEXER_KEY_%d", misconfiguredEVMChainID), "")
+				t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", misconfiguredEVMChainID), "")
 			},
 			leftOut: misconfiguredEVMChainID, composed: []int64{healthyEVMChainID},
-			reason: "API-key reference is unresolved",
+			reason: "RPC reference is unresolved",
 		},
 		{
 			name: "its native asset disagrees on decimals",
@@ -79,16 +79,16 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 			reason: "native decimals disagree: metadata=18 canonical_asset=6",
 		},
 		{
-			name: "a built-in network has no Etherscan key",
+			name: "a built-in network's prefetch depth is not a number",
 			misconfigure: func(t *testing.T, _ *gorm.DB) {
 				head := &atomic.Int64{}
 				head.Store(100)
 				t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
 				t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head)+"/rpc-path-secret")
-				t.Setenv("ETHERSCAN_API_KEY", "")
+				t.Setenv("ETHEREUM_SCANNER_PREFETCH_DEPTH", "deep")
 			},
 			leftOut: sepoliaChainID, composed: []int64{healthyEVMChainID, misconfiguredEVMChainID},
-			reason: "requires an Etherscan API key",
+			reason: "ETHEREUM_SCANNER_PREFETCH_DEPTH is not a whole number",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -188,8 +188,6 @@ func TestAnUnreadableProfileCatalogLeavesOutOnlyTheDynamicNetworks(t *testing.T)
 	head.Store(100)
 	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head))
-	t.Setenv("ETHERSCAN_API_KEY", "catalog-test-key")
-	t.Setenv("ETHERSCAN_BASE_URL", evmTestIndexer(t))
 
 	application := composeApp(t)
 	requireComposed(t, application, "Bitcoin", evmChainName)
@@ -366,7 +364,7 @@ func requireOnlyFailure(t *testing.T, application *App, chain string, fragments 
 			t.Fatalf("the recorded reason %q does not say %q", reason, fragment)
 		}
 	}
-	for _, secret := range []string{"abandon", "rpc-path-secret", "app-indexer-key", "node.invalid/key"} {
+	for _, secret := range []string{"abandon", "rpc-path-secret", "node.invalid/key"} {
 		if strings.Contains(reason, secret) {
 			t.Fatalf("the recorded reason leaked %q: %s", secret, reason)
 		}

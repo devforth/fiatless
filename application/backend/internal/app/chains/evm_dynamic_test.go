@@ -77,12 +77,12 @@ func TestDynamicEVMMetadataV1RejectsUnsafeInputs(t *testing.T) {
 		{name: "fractional chain id", chainID: 137, meta: map[string]any{
 			"schema_version": 1, "environment": "mainnet", "chain_id": 137.5,
 			"signer_profile": "evm-hot-a", "node_profile": "evm-node-a",
-			"indexer_profile": "evm-indexer-a", "slip44": 60, "native_decimals": 18,
+			"slip44": 60, "native_decimals": 18,
 		}},
 		{name: "unknown field", chainID: 137, meta: map[string]any{
 			"schema_version": 1, "environment": "mainnet", "chain_id": 137,
 			"signer_profile": "evm-hot-a", "node_profile": "evm-node-a",
-			"indexer_profile": "evm-indexer-a", "slip44": 60, "native_decimals": 18,
+			"slip44": 60, "native_decimals": 18,
 			"rpc_url": "https://secret.example.com",
 		}},
 		{name: "environment mismatch", chainID: 137, meta: func() runtimeconfig.DynamicEVMMetaV1 {
@@ -108,7 +108,7 @@ func TestDynamicEVMMetadataV1RejectsUnsafeInputs(t *testing.T) {
 		{name: "missing explicit slip44", chainID: 137, meta: map[string]any{
 			"schema_version": 1, "environment": "mainnet", "chain_id": 137,
 			"signer_profile": "evm-hot-a", "node_profile": "evm-node-a",
-			"indexer_profile": "evm-indexer-a", "native_decimals": 18,
+			"native_decimals": 18,
 		}},
 		{name: "reserved Ethereum mainnet identity", chainID: 1, meta: validDynamicMeta(runtimeconfig.DynamicEnvironmentMainnet, 1)},
 	}
@@ -213,8 +213,7 @@ func validDynamicMeta(environment string, chainID int64) runtimeconfig.DynamicEV
 	return runtimeconfig.DynamicEVMMetaV1{
 		SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion,
 		Environment:   environment, ChainID: chainID, SignerProfile: "evm-hot-a",
-		NodeProfile: "evm-node-a", IndexerProfile: "evm-indexer-a",
-		Slip44: 60, NativeDecimals: 18,
+		NodeProfile: "evm-node-a", Slip44: 60, NativeDecimals: 18,
 	}
 }
 
@@ -226,11 +225,9 @@ func dynamicTestProfileCatalog(t *testing.T, environment string, chainID int64) 
 	}
 	t.Setenv("DYNAMIC_SIGNER_MNEMONIC", mnemonic)
 	t.Setenv("DYNAMIC_RPC_URL", "https://rpc.example.com/credential")
-	t.Setenv("DYNAMIC_INDEXER_KEY", "indexer-secret")
 	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(
 		fmt.Sprintf(`[{"id":"evm-hot-a","environment":%q,"mnemonic_env":"DYNAMIC_SIGNER_MNEMONIC"}]`, environment),
 		fmt.Sprintf(`[{"id":"evm-node-a","environment":%q,"chain_id":%d,"provider":"approved-rpc","rpc_url_env":"DYNAMIC_RPC_URL","rps":10}]`, environment, chainID),
-		fmt.Sprintf(`[{"id":"evm-indexer-a","environment":%q,"provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"DYNAMIC_INDEXER_KEY","rps":2}]`, environment),
 		false,
 	)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -87,7 +88,21 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	fixture := newHistoryActivationFixture(t)
 	addExistingWalletERC20Asset(t, fixture)
 
-	if _, err := existingWalletEnqueuer(t, fixture.blockchainID).EnqueueExistingWallets(
+	// Two streams, so two of the wallet's jobs are ready at once.
+	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+		BlockchainID: fixture.blockchainID, CheckpointStream: "live:evm:canonical:v1",
+		CheckpointMaxAge: time.Minute, MaxAttempts: 4,
+		Streams: []historybackfill.StreamPlan{
+			{Provider: "test_history", Stream: "native_history",
+				AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
+			{Provider: "test_history", Stream: "token_history",
+				AssetStandards: []models.AssetStandard{models.AssetStandardEVMERC20}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enqueuer.EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 1,
 	); err != nil {
 		t.Fatalf("enroll pre-cutover wallet: %v", err)
@@ -98,7 +113,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		Order("stream").Find(&jobs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 2 || jobs[0].Stream != "evm_tokentx" || jobs[1].Stream != "evm_txlist" {
+	if len(jobs) != 2 || jobs[0].Stream != "native_history" || jobs[1].Stream != "token_history" {
 		t.Fatalf("canonical history jobs = %#v", jobs)
 	}
 	for _, job := range jobs {
@@ -106,7 +121,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 			t.Fatalf("expected a protocol-1 canonical job, got %#v", job)
 		}
 	}
-	early, late := jobs[1], jobs[0] // evm_txlist scheduled first, evm_tokentx next
+	early, late := jobs[0], jobs[1] // native_history scheduled first, token_history next
 
 	if err := fixture.db.Exec(`
 		INSERT INTO history_backfill_jobs (

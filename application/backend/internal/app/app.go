@@ -70,7 +70,6 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	dynamicEVMProfiles, catalogErr := runtimeconfig.ParseDynamicProfileCatalog(
 		cfg.DynamicEVM.SignerProfilesJSON,
 		cfg.DynamicEVM.NodeProfilesJSON,
-		cfg.DynamicEVM.IndexerProfilesJSON,
 		cfg.DynamicEVM.AllowPrivateEndpoints,
 	)
 	applog.Init(slog.LevelInfo)

@@ -46,12 +46,12 @@ type Node interface {
 }
 
 type Network struct {
-	BlockchainID     uuid.UUID
-	ChainID          int64
-	NodeProvider     string
-	Node             Node
-	History          historyevm.Client
-	TerminalVerifier historyevm.TerminalVerifier
+	BlockchainID uuid.UUID
+	ChainID      int64
+	NodeProvider string
+	Node         Node
+	// The account state the history proof reads; the node itself in production.
+	State historyevm.NodeStateReader
 	// Blocks read ahead of the scanner; zero takes the schedule's depth.
 	PrefetchDepth int
 	// How often the live scanner looks for blocks, at most the schedule's poll; zero takes it. A drain starts no step after it.
@@ -74,17 +74,15 @@ type Config struct {
 }
 
 type networkRuntime struct {
-	id                uuid.UUID
-	chainID           int64
-	allowlistRevision int64
-	opStack           bool
-	node              Node
-	terminalVerifier  historyevm.TerminalVerifier
-	scanner           *scan.Scanner[chainevm.Observation]
-	watchdog          *checkpointhealth.Watchdog
-	source            *chainevm.RPCSource
-	poll              time.Duration
-	callBound         time.Duration
+	id        uuid.UUID
+	chainID   int64
+	opStack   bool
+	node      Node
+	scanner   *scan.Scanner[chainevm.Observation]
+	watchdog  *checkpointhealth.Watchdog
+	source    *chainevm.RPCSource
+	poll      time.Duration
+	callBound time.Duration
 }
 
 type Bundle struct {
@@ -220,7 +218,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 	}
 
 	runtimes := make([]networkRuntime, 0, len(prepared))
-	allAdapters := make([]historybackfill.Adapter, 0, len(prepared)*2)
+	allAdapters := make([]historybackfill.Adapter, 0, len(prepared))
 	plans := make([]historybackfill.ActivationPlan, 0, len(prepared))
 	networkIDs := make([]uuid.UUID, 0, len(prepared))
 	for _, network := range prepared {
@@ -262,25 +260,13 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s watchdog: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
-		adapters, err := historyevm.NewAdapters(
-			network.configured.BlockchainID,
-			network.configured.ChainID,
-			network.configured.History,
-			network.source,
-			assetLoader,
-			historyevm.Config{TerminalVerifier: network.configured.TerminalVerifier},
+		adapter, err := historyevm.NewAdapter(
+			network.configured.BlockchainID, db, network.configured.State, network.source, assetLoader,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("%w: network %s history adapters: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
+			return nil, fmt.Errorf("%w: network %s history adapter: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
-		streams := make(map[string]int, len(adapters))
-		for _, adapter := range adapters {
-			streams[adapter.Key().Stream]++
-		}
-		if len(adapters) != 2 || streams[historyevm.StreamTxList] != 1 || streams[historyevm.StreamTokenTx] != 1 {
-			return nil, fmt.Errorf("%w: network %s history stream parity is not txlist+tokentx", ErrInvalidConfiguration, network.configured.BlockchainID)
-		}
-		allAdapters = append(allAdapters, adapters...)
+		allAdapters = append(allAdapters, adapter)
 		plans = append(plans, historybackfill.EVMActivationPlan(
 			network.configured.BlockchainID, resolved.CheckpointMaximumAge, historybackfill.MaxAttempts,
 		))
@@ -289,9 +275,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			poll = resolved.Schedule.ScannerPollInterval
 		}
 		runtimes = append(runtimes, networkRuntime{
-			id: network.configured.BlockchainID, chainID: network.configured.ChainID,
-			allowlistRevision: network.snapshot.Assets.Revision,
-			node:              network.configured.Node, terminalVerifier: network.configured.TerminalVerifier,
+			id: network.configured.BlockchainID, chainID: network.configured.ChainID, node: network.configured.Node,
 			scanner: scanner, watchdog: watchdog, opStack: network.source.OPStack(), source: network.source,
 			poll: poll, callBound: network.configured.NodeCallBound,
 		})
@@ -350,51 +334,10 @@ func (b *Bundle) Provision(ctx context.Context) error {
 	for index := range b.networks {
 		scanners[index] = b.networks[index].scanner
 	}
-	if _, err := scan.ProvisionAllWithPreflight(ctx, b.preflightHistoryCoverage, scanners...); err != nil {
+	if _, err := scan.ProvisionAll(ctx, scanners...); err != nil {
 		return fmt.Errorf("provision canonical EVM network set: %w", err)
 	}
 	b.provisioned.Store(true)
-	return nil
-}
-
-func (b *Bundle) preflightHistoryCoverage(
-	ctx context.Context,
-	boundaries []scan.ProvisionBoundary,
-) error {
-	if len(boundaries) != len(b.networks) {
-		return fmt.Errorf("%w: provisioning boundary set differs from runtime network set", ErrInvalidConfiguration)
-	}
-	streams := [...]string{historyevm.StreamTxList, historyevm.StreamTokenTx}
-	for index, boundary := range boundaries {
-		network := b.networks[index]
-		if boundary.BlockchainID != network.id || boundary.AllowlistRevision != network.allowlistRevision {
-			return fmt.Errorf("%w: provisioning boundary identity differs from runtime snapshot", ErrInvalidConfiguration)
-		}
-		for _, stream := range streams {
-			readCtx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
-			_, err := historyevm.VerifyTerminalCoverage(readCtx, network.terminalVerifier, historyevm.TerminalVerificationRequest{
-				BlockchainID: network.id, ChainID: network.chainID,
-				Provider: historyevm.ProviderEtherscanV2, Stream: stream,
-				FrozenPosition: boundary.Position, FrozenBlockHash: boundary.BlockHash,
-				AllowlistRevision: network.allowlistRevision,
-			})
-			cancel()
-			if err == nil {
-				continue
-			}
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			// Unprovable coverage fails the history job for good; blocking the deposit lane on it gains nothing.
-			if errors.Is(err, historyevm.ErrTerminalCoverageUnprovable) {
-				continue
-			}
-			return networkFailure(network.id, fmt.Errorf(
-				"network %s history stream %s terminal coverage is unavailable",
-				network.id, stream,
-			))
-		}
-	}
 	return nil
 }
 
@@ -690,11 +633,8 @@ func validateNetwork(network Network, schedulePoll time.Duration) error {
 	trimmedProvider := strings.TrimSpace(network.NodeProvider)
 	if network.BlockchainID == uuid.Nil || network.ChainID <= 0 ||
 		trimmedProvider == "" || network.NodeProvider != trimmedProvider || len(network.NodeProvider) > 100 ||
-		interfaceNil(network.Node) || interfaceNil(network.History) || interfaceNil(network.TerminalVerifier) {
-		return fmt.Errorf("%w: canonical network identity, node, history provider, and terminal verifier are required", ErrInvalidConfiguration)
-	}
-	if network.TerminalVerifier.Name() == "" {
-		return fmt.Errorf("%w: network %s terminal verifier has no name", ErrInvalidConfiguration, network.BlockchainID)
+		interfaceNil(network.Node) || interfaceNil(network.State) {
+		return fmt.Errorf("%w: canonical network identity, node and node state are required", ErrInvalidConfiguration)
 	}
 	if network.PrefetchDepth < 0 || network.PrefetchDepth > runtimeconfig.MaximumLivePrefetchDepth {
 		return fmt.Errorf("%w: network %s scanner prefetch depth must be 0..%d",

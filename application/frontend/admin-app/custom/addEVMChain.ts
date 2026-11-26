@@ -15,7 +15,6 @@ export type RegistryChain = {
 export type EVMChainSelection = {
   signer_profile: string;
   node_profile: string;
-  indexer_profile: string;
   slip44: number;
   // Its fee policy's first revision: no default fits every chain's wei.
   fees: FeeLimitsInput;
@@ -32,7 +31,6 @@ export type CreateEVMChainPayload = {
   slip44: number;
   signer_profile: string;
   node_profile: string;
-  indexer_profile: string;
 } & FeeLimitsPayload;
 
 // 60 like every EVM wallet: the treasury derived at this coin type is bound immutably on the first restart.
@@ -65,7 +63,6 @@ export function buildCreateEVMChainPayload(
   const profiles = {
     signer_profile: selection.signer_profile.trim(),
     node_profile: selection.node_profile.trim(),
-    indexer_profile: selection.indexer_profile.trim(),
   };
   for (const [field, value] of Object.entries(profiles)) {
     if (value === "") return { error: `${field.charAt(0).toUpperCase()}${field.slice(1).replace("_", " ")} ID is required.` };

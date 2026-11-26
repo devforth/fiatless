@@ -134,11 +134,20 @@ func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt tim
 	return walletID
 }
 
+// A native and a token stream, so a wallet that requests a token has two jobs that finish apart.
 func (f *enrollmentFixture) enqueuer(t *testing.T) *historybackfill.ActivationEnqueuer {
 	t.Helper()
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(f.blockchainID, time.Minute, 4),
-	)
+	native, token := evmStreamKeys(f.blockchainID)
+	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+		BlockchainID: f.blockchainID, CheckpointStream: "live:evm:canonical:v1",
+		CheckpointMaxAge: time.Minute, MaxAttempts: 4,
+		Streams: []historybackfill.StreamPlan{
+			{Provider: native.Provider, Stream: native.Stream,
+				AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
+			{Provider: token.Provider, Stream: token.Stream,
+				AssetStandards: []models.AssetStandard{models.AssetStandardEVMERC20}},
+		},
+	})
 	if err != nil {
 		t.Fatalf("construct history activation enqueuer: %v", err)
 	}
@@ -394,9 +403,8 @@ func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct history store: %v", err)
 	}
-	adapter := &drainProbeAdapter{key: historybackfill.AdapterKey{
-		BlockchainID: fixture.blockchainID, Provider: "etherscan_v2", Stream: "evm_txlist",
-	}}
+	native, _ := evmStreamKeys(fixture.blockchainID)
+	adapter := &drainProbeAdapter{key: native}
 	registry, err := historybackfill.NewRegistry(adapter)
 	if err != nil {
 		t.Fatalf("construct history registry: %v", err)
@@ -433,8 +441,8 @@ func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 	var attempts int
 	if err := fixture.db.Raw(`
 		SELECT attempt_count FROM history_backfill_jobs
-		WHERE deposit_wallet_id = ? AND stream = 'evm_txlist'
-	`, healthy).Scan(&attempts).Error; err != nil {
+		WHERE deposit_wallet_id = ? AND stream = ?
+	`, healthy, native.Stream).Scan(&attempts).Error; err != nil {
 		t.Fatalf("read the delivered job: %v", err)
 	}
 	if attempts != 1 {

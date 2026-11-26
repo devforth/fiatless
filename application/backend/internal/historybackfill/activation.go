@@ -28,7 +28,7 @@ type ActivationPlan struct {
 	MaxAttempts      int
 	Streams          []StreamPlan
 	// CertifiesPreexistingAddresses: the provider can prove a walk complete without a history floor.
-	// Etherscan and unattested Solana RPC cannot tell "no older history" from "my index stops here".
+	// Unattested Solana RPC cannot tell "no older history" from "my index stops here".
 	CertifiesPreexistingAddresses bool
 }
 
@@ -124,10 +124,10 @@ func EVMActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, m
 		BlockchainID: blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
 		CertifiesPreexistingAddresses: false,
-		Streams: []StreamPlan{
-			{Provider: "etherscan_v2", Stream: "evm_txlist", AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
-			{Provider: "etherscan_v2", Stream: "evm_tokentx", AssetStandards: []models.AssetStandard{models.AssetStandardEVMERC20}},
-		},
+		// One job per wallet: its node state proves native and token balances together.
+		Streams: []StreamPlan{{Provider: "evm_node", Stream: "evm_history", AssetStandards: []models.AssetStandard{
+			models.AssetStandardNative, models.AssetStandardEVMERC20,
+		}}},
 	}
 }
 

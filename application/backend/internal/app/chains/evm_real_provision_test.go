@@ -134,55 +134,6 @@ func evmRequestedHeight(params []any, head int64) int64 {
 	return height
 }
 
-// Without it Provision would call the real api.etherscan.io.
-func evmCompositionIndexer(t *testing.T) string {
-	t.Helper()
-	url, _ := evmCompositionIndexerDisagreeing(t)
-	return url
-}
-
-// Etherscan answers a bad key with HTTP 200 and a NOTOK envelope: a permanent fault that looks normal.
-func evmCompositionIndexerDisagreeing(t *testing.T) (string, *atomic.Bool) {
-	t.Helper()
-	rejectKey := &atomic.Bool{}
-	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		w.Header().Set("Content-Type", "application/json")
-		if rejectKey.Load() {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "0", "message": "NOTOK", "result": "Invalid API Key",
-			})
-			return
-		}
-		if query.Get("module") != "proxy" {
-			// Etherscan's empty answer is status "0", "No transactions found".
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "0", "message": "No transactions found", "result": []any{},
-			})
-			return
-		}
-		tag := query.Get("tag")
-		height, err := strconv.ParseInt(strings.TrimPrefix(tag, "0x"), 16, 64)
-		if err != nil {
-			t.Errorf("the indexer was asked for a non-numeric block %q", tag)
-		}
-		// Honours chainid: a stub ignoring it would confirm any boundary for any network.
-		chainID, err := strconv.ParseInt(query.Get("chainid"), 10, 64)
-		if err != nil {
-			t.Errorf("the indexer was asked without a chain id: %q", r.URL.RawQuery)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": 1,
-			"result": map[string]any{
-				"number": tag,
-				"hash":   evmCompositionHeaderFor(chainID, height).Hash().Hex(),
-			},
-		})
-	}))
-	t.Cleanup(indexer.Close)
-	return indexer.URL, rejectKey
-}
-
 func provisionEVMChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string,
 ) (*evmChain, error) {
@@ -197,12 +148,9 @@ func loadEVMChain(
 ) *evmChain {
 	t.Helper()
 	environment := map[string]string{
-		"ETHEREUM_WALLET_MNEMONIC":        dynamicTestMnemonic,
-		"ETHEREUM_NODE_URL":               nodeURL,
-		"ETHEREUM_RPS":                    "50",
-		"ETHERSCAN_API_KEY":               "composition-test-key",
-		"ETHERSCAN_BASE_URL":              evmCompositionIndexer(t),
-		"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
+		"ETHEREUM_WALLET_MNEMONIC": dynamicTestMnemonic,
+		"ETHEREUM_NODE_URL":        nodeURL,
+		"ETHEREUM_RPS":             "50",
 	}
 	if mode == config.ModeMainnet {
 		environment["ETHEREUM_WALLET_MNEMONIC"] = mainnetTestMnemonic
@@ -346,35 +294,5 @@ func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
 	if native.SweepEnabled || erc20.SweepEnabled {
 		t.Fatalf("no sweep lane was composed but consolidation was advertised: "+
 			"native=%v erc20=%v", native.SweepEnabled, erc20.SweepEnabled)
-	}
-}
-
-func TestEVMRefusesAnIndexerThatHoldsAnotherBlock(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tag := r.URL.Query().Get("tag")
-		w.Header().Set("Content-Type", "application/json")
-		// A well-formed answer for a DIFFERENT chain's block of the same height.
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": 1,
-			"result": map[string]any{"number": tag, "hash": "0x" + strings.Repeat("ee", 32)},
-		})
-	}))
-	t.Cleanup(indexer.Close)
-
-	_, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
-		"ETHERSCAN_BASE_URL": indexer.URL,
-	})
-	if err == nil || !strings.Contains(err.Error(), "terminal coverage is unavailable") {
-		t.Fatalf("provisioning against a lagging indexer = %v, want the coverage refusal", err)
-	}
-	var checkpoints int64
-	if err := db.Raw(`SELECT count(*) FROM chain_sync_checkpoints`).Scan(&checkpoints).Error; err != nil {
-		t.Fatalf("count checkpoints: %v", err)
-	}
-	if checkpoints != 0 {
-		t.Fatalf("the refused runtime left %d checkpoints behind", checkpoints)
 	}
 }

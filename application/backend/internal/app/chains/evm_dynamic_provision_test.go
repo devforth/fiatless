@@ -27,23 +27,19 @@ const dynamicProvisionSlip44 int64 = 60
 func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	nodeURL := evmCompositionNodeFor(t, dynamicProvisionChainID)
-	indexerURL := evmCompositionIndexer(t)
 
 	blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
 
 	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 	t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-	t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
 
-	catalog := dynamicProvisionCatalog(t, indexerURL)
+	catalog := dynamicProvisionCatalog(t)
 
 	chain := &evmChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(),
-		Lookuper: envconfig.MapLookuper(map[string]string{
-			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-			// No ETHEREUM_* or BSC_* mnemonic: a dynamic-only deployment.
-		}),
+		// No ETHEREUM_* or BSC_* mnemonic: a dynamic-only deployment.
+		Lookuper: envconfig.MapLookuper(map[string]string{}),
 	}); err != nil {
 		t.Fatalf("process EVM configuration: %v", err)
 	}
@@ -151,9 +147,7 @@ func seedDynamicMetaNetworkOn(
 		SchemaVersion: 1, Environment: "testnet", ChainID: chainID,
 		SignerProfile: "dynamic-provision-signer",
 		NodeProfile:   nodeProfile,
-		// Required: the global ETHERSCAN_* settings cover built-ins only.
-		IndexerProfile: "dynamic-provision-indexer",
-		Slip44:         uint32(dynamicProvisionSlip44), NativeDecimals: 18,
+		Slip44:        uint32(dynamicProvisionSlip44), NativeDecimals: 18,
 	})
 	if err != nil {
 		t.Fatalf("encode dynamic meta: %v", err)
@@ -167,13 +161,11 @@ func seedDynamicMetaNetworkOn(
 	return blockchainID
 }
 
-func dynamicProvisionCatalog(
-	t *testing.T, indexerURL string,
-) *runtimeconfig.DynamicProfileCatalog {
+func dynamicProvisionCatalog(t *testing.T) *runtimeconfig.DynamicProfileCatalog {
 	t.Helper()
-	profiles := dynamicProvisionProfiles(t, indexerURL)
+	profiles := dynamicProvisionProfiles(t)
 	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(profiles.SignerProfilesJSON, profiles.NodeProfilesJSON,
-		profiles.IndexerProfilesJSON, profiles.AllowPrivateEndpoints)
+		profiles.AllowPrivateEndpoints)
 	if err != nil {
 		t.Fatalf("parse the dynamic profile catalog: %v", err)
 	}
@@ -181,7 +173,7 @@ func dynamicProvisionCatalog(
 }
 
 // The settings the catalog is read from, as a process reads them.
-func dynamicProvisionProfiles(t *testing.T, indexerURL string) config.DynamicEVMConfig {
+func dynamicProvisionProfiles(t *testing.T) config.DynamicEVMConfig {
 	t.Helper()
 	signers, err := json.Marshal([]runtimeconfig.DynamicSignerProfileConfig{{
 		ID: "dynamic-provision-signer", Environment: "testnet",
@@ -198,14 +190,6 @@ func dynamicProvisionProfiles(t *testing.T, indexerURL string) config.DynamicEVM
 	if err != nil {
 		t.Fatal(err)
 	}
-	indexers, err := json.Marshal([]runtimeconfig.DynamicIndexerProfileConfig{{
-		ID: "dynamic-provision-indexer", Environment: "testnet",
-		Provider: "etherscan_v2", BaseURL: indexerURL,
-		APIKeyEnv: "DYNAMIC_PROVISION_INDEXER_KEY", RPS: 2,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	return config.DynamicEVMConfig{SignerProfilesJSON: string(signers), NodeProfilesJSON: string(nodes),
-		IndexerProfilesJSON: string(indexers), AllowPrivateEndpoints: true}
+		AllowPrivateEndpoints: true}
 }

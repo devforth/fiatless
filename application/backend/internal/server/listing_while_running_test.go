@@ -289,18 +289,8 @@ func (n listingPayNode) CallContext(_ context.Context, result any, method string
 	return nil
 }
 
-type listingVerifier struct{}
-
-func (listingVerifier) Name() string { return "listing_test" }
-
-func (listingVerifier) VerifyTerminal(
-	_ context.Context, request historyevm.TerminalVerificationRequest,
-) (historyevm.TerminalEvidence, error) {
-	return historyevm.TerminalEvidence{
-		Verifier: "listing_test", Provider: request.Provider, ChainID: request.ChainID,
-		IndexedThrough: request.FrozenPosition, BoundaryHash: request.FrozenBlockHash,
-	}, nil
-}
+// The history proof's reader; this test runs no history task.
+type listingState struct{ historyevm.NodeStateReader }
 
 // An external customer's signed transfer: native when data is nil, else a call on the listed token.
 func listingTransfer(t *testing.T, to common.Address, value *big.Int, data []byte) *types.Transaction {
@@ -449,7 +439,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	history.WorkerID = "listing-while-running"
 	bundle, err := evmruntime.NewBundle(ctx, db, []evmruntime.Network{{
 		BlockchainID: network, ChainID: listingChainID, NodeProvider: "listing-node",
-		Node: listingScanNode{chain}, History: historyevm.NoIndexer{}, TerminalVerifier: listingVerifier{},
+		Node: listingScanNode{chain}, State: listingState{},
 	}}, evmruntime.Config{Owner: "listing-while-running", MaxReorgDepth: 8, History: history})
 	if err != nil {
 		t.Fatalf("compose the EVM runtime: %v", err)

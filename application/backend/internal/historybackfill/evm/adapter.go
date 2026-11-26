@@ -1,4 +1,5 @@
-// Package evm imports EVM history: Etherscan V2 names the transactions, the node supplies their contents.
+// Package evm proves EVM history from the network's own node: the records the scanner holds are relinked to the
+// wallet, then the wallet's own state at the scanner's latest block proves nothing else ever touched it.
 package evm
 
 import (
@@ -15,121 +16,59 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/historybackfill"
 	"fiatless/pkg/httpclient"
-	"fiatless/pkg/services/etherscan"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 var sentinels = []historybackfill.Sentinel{
-	{Err: etherscan.ErrRateLimited, Code: "history_evm_rate_limited", Retryable: true},
-	{Err: etherscan.ErrInvalidAPIKey, Code: "history_evm_credentials_invalid"},
-	{Err: etherscan.ErrUnsupportedChain, Code: "history_evm_chain_unsupported"},
-	{Err: etherscan.ErrProxyResultNotFound, Code: "history_evm_identity_unproven"},
 	{Err: chainevm.ErrInvalidObservation, Code: "history_evm_malformed_observation"},
 	{Err: chainevm.ErrInvalidConfiguration, Code: "history_evm_malformed_observation"},
-	// Rows carry their call data, so the same page is refused again on every attempt.
 	{Err: httpclient.ErrResponseTooLarge, Code: "history_evm_response_too_large"},
-	{Err: httpclient.ErrTooManyRows, Code: "history_evm_response_too_large"},
 }
 
+// One stream for every asset: the native and token records of a wallet are relinked and proved together.
 const (
-	ProviderEtherscanV2 = "etherscan_v2"
-	StreamTxList        = "evm_txlist"
-	StreamTokenTx       = "evm_tokentx"
-
-	defaultPageSize = 100
-	maximumPageSize = 1000
-	cursorVersion   = 1
+	ProviderNode  = "evm_node"
+	StreamHistory = "evm_history"
 )
-
-var emptyMetadata = json.RawMessage(`{}`)
-
-type Client interface {
-	ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error)
-	ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error)
-}
 
 type CanonicalSource interface {
 	TransactionByHash(context.Context, string) (chainevm.CanonicalTransactionEvidence, error)
 }
 
+// Native decodes every transaction's fee; its balance is proved only when the wallet requested it.
 type AssetSnapshot struct {
-	Revision int64
-	Native   *chainevm.Asset
-	Tokens   map[string]chainevm.Asset
+	Revision        int64
+	Native          *chainevm.Asset
+	NativeRequested bool
+	Tokens          map[string]chainevm.Asset
 }
 
 type AssetLoader interface {
 	LoadHistoryAssets(context.Context, historybackfill.Job) (AssetSnapshot, error)
 }
 
-type Config struct {
-	PageSize         int
-	StartBlock       int64
-	TerminalVerifier TerminalVerifier
-}
-
-func (c Config) withDefaults() (Config, error) {
-	if c.PageSize == 0 {
-		c.PageSize = defaultPageSize
-	}
-	if c.PageSize < 1 || c.PageSize > maximumPageSize {
-		return Config{}, fmt.Errorf("EVM history page size must be between 1 and %d", maximumPageSize)
-	}
-	if c.StartBlock < 0 {
-		return Config{}, errors.New("EVM history start block cannot be negative")
-	}
-	if !interfaceNil(c.TerminalVerifier) {
-		name := c.TerminalVerifier.Name()
-		if !validTerminalVerifierName(name) {
-			return Config{}, errors.New("EVM history terminal verifier name must be canonical lowercase text")
-		}
-	}
-	return c, nil
-}
-
 type Adapter struct {
-	key      historybackfill.AdapterKey
-	chainID  int64
-	client   Client
-	node     CanonicalSource
-	assets   AssetLoader
-	config   Config
-	verifier TerminalVerifier
-	now      func() time.Time
+	key    historybackfill.AdapterKey
+	db     *gorm.DB
+	state  NodeStateReader
+	node   CanonicalSource
+	assets AssetLoader
+	now    func() time.Time
 }
 
-func NewAdapters(
-	blockchainID uuid.UUID,
-	chainID int64,
-	client Client,
-	node CanonicalSource,
-	assets AssetLoader,
-	config Config,
-) ([]historybackfill.Adapter, error) {
-	if blockchainID == uuid.Nil || chainID <= 0 || interfaceNil(client) ||
-		interfaceNil(node) || interfaceNil(assets) {
+func NewAdapter(
+	blockchainID uuid.UUID, db *gorm.DB, state NodeStateReader, node CanonicalSource, assets AssetLoader,
+) (*Adapter, error) {
+	if blockchainID == uuid.Nil || db == nil || interfaceNil(state) || interfaceNil(node) || interfaceNil(assets) {
 		return nil, errors.New(
-			"EVM history adapters require network identity, indexer client, canonical node source, and asset loader")
+			"EVM history requires the network identity, the database, the node's state and transactions, and the asset loader")
 	}
-	validated, err := config.withDefaults()
-	if err != nil {
-		return nil, err
-	}
-	// No internal-transfer stream: an indexer-claimed trace has no receipt or log to prove it.
-	streams := []string{StreamTxList, StreamTokenTx}
-	adapters := make([]historybackfill.Adapter, 0, len(streams))
-	for _, stream := range streams {
-		adapters = append(adapters, &Adapter{
-			key: historybackfill.AdapterKey{
-				BlockchainID: blockchainID, Provider: ProviderEtherscanV2, Stream: stream,
-			},
-			chainID: chainID, client: client, node: node,
-			assets: assets, config: validated,
-			verifier: validated.TerminalVerifier, now: time.Now,
-		})
-	}
-	return adapters, nil
+	return &Adapter{
+		key: historybackfill.AdapterKey{BlockchainID: blockchainID, Provider: ProviderNode, Stream: StreamHistory},
+		db:  db, state: state, node: node, assets: assets, now: time.Now,
+	}, nil
 }
 
 func (a *Adapter) Key() historybackfill.AdapterKey {
@@ -139,6 +78,7 @@ func (a *Adapter) Key() historybackfill.AdapterKey {
 	return a.key
 }
 
+// Two pages: the first links what the scanner recorded before activation, so the proof counts it as credited.
 func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (historybackfill.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return historybackfill.Page{}, err
@@ -153,7 +93,7 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_invalid_boundary", err)
 	}
-	state, err := parseCursor(job.OpaqueCursor, job.Stream)
+	state, err := parseCursor(job.OpaqueCursor)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_invalid_cursor", err)
 	}
@@ -161,51 +101,35 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_evm", err, sentinels...)
 	}
-	if err := validateSnapshot(snapshot, job); err != nil {
+	assets, err := validateSnapshot(snapshot, job)
+	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_asset_snapshot_invalid", err)
 	}
-	// The wallet's own state on the node is the whole proof, so no index is ever asked.
-	if verifier, ok := a.verifier.(*nodeStateVerifier); ok {
-		return a.nodeStatePage(ctx, verifier, job, boundary, state, snapshot)
-	}
-	if state.Complete {
-		if err := a.verifyTerminal(ctx, job, boundary, snapshot); err != nil {
-			return historybackfill.Page{}, err
-		}
-		batch, batchErr := historybackfill.NewBatch(job, boundary, nil, a.observedAt())
-		if batchErr != nil {
-			return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_batch_invalid", batchErr)
-		}
-		return historybackfill.Page{OpaqueCursor: append(json.RawMessage(nil), job.OpaqueCursor...), Payload: batch, Done: true}, nil
-	}
-
 	var transactions []canonical.Transaction
 	var read []canonical.BlockReference
-	var rowCount int
-	switch job.Stream {
-	case StreamTxList:
-		transactions, read, rowCount, err = a.fetchNormal(ctx, job, boundary, state, snapshot)
-	case StreamTokenTx:
-		transactions, read, rowCount, err = a.fetchTokenLogs(ctx, job, boundary, state, snapshot)
-	default:
-		err = historybackfill.PermanentFailure(
-			"history_evm_capability_mismatch", errors.New("unsupported EVM history stream"))
+	done := state.Relinked
+	if !state.Relinked {
+		hashes, err := a.unlinked(ctx, job, boundary.Position, assets)
+		if err != nil {
+			return historybackfill.Page{}, err
+		}
+		transactions, read, err = a.importCandidates(ctx, job, boundary, snapshot, hashes)
+		if err != nil {
+			return historybackfill.Page{}, historybackfill.Classify(ctx, "history_evm", err, sentinels...)
+		}
+		transactions, err = normalizeTransactions(transactions)
+		if err != nil {
+			return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_conflicting_observation", err)
+		}
+		state.Relinked = true
+		done = len(hashes) == 0
 	}
-	if err != nil {
-		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_evm", err, sentinels...)
-	}
-	transactions, err = normalizeTransactions(transactions)
-	if err != nil {
-		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_conflicting_observation", err)
-	}
-	// A short page is only the provider's assertion of exhaustion.
-	if rowCount < a.config.PageSize {
-		if err := a.verifyTerminal(ctx, job, boundary, snapshot); err != nil {
+	if done {
+		if err := a.verify(ctx, job, boundary, assets); err != nil {
 			return historybackfill.Page{}, err
 		}
 	}
-	next, done := advanceCursor(state, job.Stream, rowCount, a.config.PageSize, len(snapshot.Tokens))
-	encodedCursor, err := marshalCursor(next, job.Stream)
+	encoded, err := json.Marshal(state)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_cursor_encoding_failed", err)
 	}
@@ -213,81 +137,22 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 	}
-	return historybackfill.Page{OpaqueCursor: encodedCursor, Payload: batch, Done: done, Read: read}, nil
+	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: done, Read: read}, nil
 }
 
 type cursor struct {
-	Version    int    `json:"version"`
-	Page       int    `json:"page"`
-	AssetIndex int    `json:"asset_index,omitempty"`
-	Direction  string `json:"direction,omitempty"`
-	Complete   bool   `json:"complete,omitempty"`
-	// node_state only: the unlinked records at the wallet were re-delivered.
+	// The unlinked records at the wallet were re-delivered.
 	Relinked bool `json:"relinked,omitempty"`
 }
 
-func parseCursor(raw json.RawMessage, stream string) (cursor, error) {
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
-		return cursor{}, errors.New("cursor must be a JSON object")
-	}
-	if len(object) == 0 {
-		state := cursor{Version: cursorVersion, Page: 1}
-		if stream == StreamTokenTx {
-			state.Direction = "outgoing"
-		}
-		return state, nil
-	}
+func parseCursor(raw json.RawMessage) (cursor, error) {
 	var state cursor
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&state); err != nil {
 		return cursor{}, fmt.Errorf("decode cursor: %w", err)
 	}
-	if state.Version != cursorVersion || state.Page < 1 || state.AssetIndex < 0 {
-		return cursor{}, errors.New("cursor position is invalid")
-	}
-	if stream == StreamTokenTx {
-		if state.Direction != "outgoing" && state.Direction != "incoming" {
-			return cursor{}, errors.New("token cursor direction is invalid")
-		}
-	} else if state.AssetIndex != 0 || state.Direction != "" {
-		return cursor{}, errors.New("native cursor contains token position")
-	}
 	return state, nil
-}
-
-func marshalCursor(state cursor, stream string) (json.RawMessage, error) {
-	if state.Version != cursorVersion || state.Page < 1 || state.AssetIndex < 0 {
-		return nil, errors.New("invalid cursor state")
-	}
-	if stream == StreamTokenTx && state.Direction == "" {
-		return nil, errors.New("missing token cursor direction")
-	}
-	return json.Marshal(state)
-}
-
-func advanceCursor(state cursor, stream string, rows, pageSize, tokenCount int) (cursor, bool) {
-	if rows == pageSize {
-		state.Page++
-		return state, false
-	}
-	if stream != StreamTokenTx {
-		state.Complete = true
-		return state, true
-	}
-	state.Page = 1
-	if state.Direction == "outgoing" {
-		state.Direction = "incoming"
-		return state, false
-	}
-	state.AssetIndex++
-	state.Direction = "outgoing"
-	if state.AssetIndex >= tokenCount {
-		state.Complete = true
-		return state, true
-	}
-	return state, false
 }
 
 func (a *Adapter) observedAt() time.Time {
@@ -310,27 +175,28 @@ func interfaceNil(value any) bool {
 	}
 }
 
-func validateSnapshot(snapshot AssetSnapshot, job historybackfill.Job) error {
+// The assets the proof compares, native first; an empty set would certify "every asset" vacuously.
+func validateSnapshot(snapshot AssetSnapshot, job historybackfill.Job) ([]stateAsset, error) {
 	if snapshot.Revision != job.AllowlistRevision || snapshot.Revision <= 0 {
-		return errors.New("asset snapshot revision does not match job")
+		return nil, errors.New("asset snapshot revision does not match job")
 	}
-	switch job.Stream {
-	case StreamTxList:
-		if snapshot.Native == nil || snapshot.Native.ChainAssetID == uuid.Nil || len(snapshot.Tokens) != 0 {
-			return errors.New("native history stream must contain exactly one native asset")
-		}
-	case StreamTokenTx:
-		if snapshot.Native == nil || snapshot.Native.ChainAssetID == uuid.Nil || len(snapshot.Tokens) == 0 {
-			return errors.New("token history stream must contain a native fee asset and at least one ERC-20 asset")
-		}
-		for contract, asset := range snapshot.Tokens {
-			canonicalContract, err := fixedHex("token contract", contract, 20)
-			if err != nil || canonicalContract != strings.ToLower(contract) || asset.ChainAssetID == uuid.Nil {
-				return errors.New("token history snapshot contains invalid contract or asset")
-			}
-		}
-	default:
-		return errors.New("unsupported history stream")
+	if snapshot.Native == nil || snapshot.Native.ChainAssetID == uuid.Nil {
+		return nil, errors.New("history snapshot carries no native fee asset")
 	}
-	return nil
+	var assets []stateAsset
+	if snapshot.NativeRequested {
+		assets = append(assets, stateAsset{id: snapshot.Native.ChainAssetID, decimals: snapshot.Native.Decimals})
+	}
+	for _, contract := range sortedContracts(snapshot.Tokens) {
+		token := snapshot.Tokens[contract]
+		canonicalContract, err := fixedHex("token contract", contract, 20)
+		if err != nil || canonicalContract != strings.ToLower(contract) || token.ChainAssetID == uuid.Nil {
+			return nil, errors.New("history snapshot contains an invalid token contract or asset")
+		}
+		assets = append(assets, stateAsset{id: token.ChainAssetID, decimals: token.Decimals, contract: contract})
+	}
+	if len(assets) == 0 {
+		return nil, errors.New("history snapshot requests no asset")
+	}
+	return assets, nil
 }

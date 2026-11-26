@@ -46,7 +46,6 @@ type dynamicEVMRuntime struct {
 	slip44         uint32
 	prefetchDepth  int
 	signer         resolvedDynamicSigner
-	indexer        evmIndexerMeta
 }
 
 type preparedDynamicEVM struct {
@@ -142,7 +141,6 @@ func (c *evmChain) admitDynamic(ctx context.Context, d Deps, spec dynamicEVMRunt
 	}
 	published = true
 	c.canonicalRPC[spec.chainID] = rpcClient
-	c.dynamicIndexer[spec.chainID] = spec.indexer
 	// Retain only non-secret provenance: no mnemonics, passphrases or credential-bearing RPC URLs.
 	c.dynamicRuntime[spec.chainID] = dynamicEVMRuntime{
 		blockchainID:   spec.blockchainID,
@@ -380,7 +378,7 @@ func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) []dynamicEV
 	return out
 }
 
-// The row names profile IDs only; node URLs, secrets and API-key envs come from the profile JSON.
+// The row names profile IDs only; node URLs and secrets come from the profile JSON.
 func (c *evmChain) decodeDynamicEVMSpec(
 	blockchain *models.Blockchain,
 	profiles *runtimeconfig.DynamicProfileCatalog,
@@ -394,8 +392,7 @@ func (c *evmChain) decodeDynamicEVMSpec(
 		return dynamicEVMRuntime{}, fmt.Errorf("decode dynamic EVM metadata v1 for %s: %w", blockchain.ID, err)
 	}
 	if err := requireDynamicEVMFields(
-		raw, "schema_version", "environment", "chain_id", "signer_profile",
-		"node_profile", "indexer_profile", "slip44", "native_decimals",
+		raw, "schema_version", "environment", "chain_id", "signer_profile", "node_profile", "slip44", "native_decimals",
 	); err != nil {
 		return dynamicEVMRuntime{}, fmt.Errorf("decode dynamic EVM metadata v1 for %s: %w", blockchain.ID, err)
 	}
@@ -432,9 +429,7 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 	if err := validateDynamicIdentity(blockchain, meta.ChainID); err != nil {
 		return dynamicEVMRuntime{}, err
 	}
-	resolved, err := profiles.Resolve(
-		meta.Environment, meta.ChainID, meta.SignerProfile, meta.NodeProfile, meta.IndexerProfile,
-	)
+	resolved, err := profiles.Resolve(meta.Environment, meta.ChainID, meta.SignerProfile, meta.NodeProfile)
 	if err != nil {
 		return dynamicEVMRuntime{}, fmt.Errorf("dynamic EVM blockchain %s profile admission failed: %w", blockchain.ID, err)
 	}
@@ -459,11 +454,6 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 		signer: resolvedDynamicSigner{
 			id: resolved.Signer.ID, mnemonic: resolved.Signer.Mnemonic, passphrase: resolved.Signer.Passphrase,
 			mnemonicEnv: resolved.Signer.MnemonicEnv, passphraseEnv: resolved.Signer.PassphraseEnv,
-		},
-		indexer: evmIndexerMeta{
-			Enabled: true, Provider: resolved.Indexer.Provider, BaseURL: resolved.Indexer.BaseURL,
-			APIKeyEnv: resolved.Indexer.APIKeyEnv, RPS: resolved.Indexer.RPS,
-			AllowPrivate: resolved.Indexer.AllowPrivate,
 		},
 	}, nil
 }

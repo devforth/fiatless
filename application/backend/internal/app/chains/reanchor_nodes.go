@@ -90,7 +90,7 @@ func ReanchorNodes(cfg *config.Config, db *gorm.DB) func(context.Context, uuid.U
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := nodeTransportGate(cfg.Mode, "-archive or FIATLESS_ARCHIVE_URL", archiveURL, false); err != nil {
+		if err := nodeTransportGate(cfg.Mode, "-archive or FIATLESS_ARCHIVE_URL", archiveURL); err != nil {
 			configured.Close()
 			return nil, nil, err
 		}
@@ -123,7 +123,7 @@ func (c *evmChain) dynamicNode(
 			"network added from the console (its node profile)", blockchainID, c.cfg.Mode)
 	}
 	profiles, err := runtimeconfig.ParseDynamicProfileCatalog(catalog.SignerProfilesJSON, catalog.NodeProfilesJSON,
-		catalog.IndexerProfilesJSON, catalog.AllowPrivateEndpoints)
+		catalog.AllowPrivateEndpoints)
 	var spec dynamicEVMRuntime
 	if err == nil {
 		spec, err = c.decodeDynamicEVMSpec(rows[0], profiles)

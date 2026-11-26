@@ -1048,17 +1048,14 @@ or an `account_tx` page of more than 1,000 transactions; a Tronscan
 transaction page and a Tron node's block or transaction info are refused past
 256 MiB, far above any answer about standard transactions, and a Tron node's
 also when it lists more entries than its size holds in any valid answer or a
-contract larger than a transaction; a Tronscan or
-Etherscan page is refused when it lists more rows than were asked for. So the
+contract larger than a transaction; a Tronscan
+page is refused when it lists more rows than were asked for, and an EVM node's
+transaction or receipt past the client's ceiling. So the
 node, the index or a proxy in front of it is broken:
 point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL`,
-`TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL` or `XRPL_NODE_URL`, whichever the
-code's family reads, at another one, recreate the `api`, then run
-`fiatless history-resume` for the wallet. One valid answer is an exception.
-An Etherscan page is refused past 32 MiB, and its
-rows carry their call data: on EVM the code means
-`EVM_CANONICAL_TERMINAL_VERIFIER` is `provider_boundary_block`, so set it to
-`node_state`, which asks no indexer, recreate the `api`, and resume the wallet.
+`TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`, `XRPL_NODE_URL` or the EVM network's
+node URL, whichever the code's family reads, at another one, recreate the
+`api`, then run `fiatless history-resume` for the wallet.
 
 A `running` wallet whose job is in `retry` (`fiatless history` counts it under
 `RETRYING`) names its last failed read in the job's `last_error`:

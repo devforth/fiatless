@@ -44,13 +44,11 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 		}
 
 		chain := loadEVMChain(t, runtimeRoleDB(t, owner), evmCompositionNodeFor(t, 1), map[string]string{
-			"BSC_WALLET_MNEMONIC":             mainnetTestMnemonic,
-			"BSC_NODE_URL":                    evmCompositionNodeFor(t, 56),
-			"BSC_RPS":                         "50",
-			"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
-			"ETHERSCAN_API_KEY":               "",
-			"EVM_OUTBOUND_ENABLED":            "true",
-			"EVM_SWEEP_ENABLED":               "true",
+			"BSC_WALLET_MNEMONIC":  mainnetTestMnemonic,
+			"BSC_NODE_URL":         evmCompositionNodeFor(t, 56),
+			"BSC_RPS":              "50",
+			"EVM_OUTBOUND_ENABLED": "true",
+			"EVM_SWEEP_ENABLED":    "true",
 
 			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
 			"BSC_CANONICAL_CONFIRMATIONS_APPROVED":      "12",
@@ -76,9 +74,7 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 		ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 		auditMainnetEVM(t, owner, map[uuid.UUID]int64{ethereum: 1})
 		chain := loadEVMChain(t, runtimeRoleDB(t, owner), evmCompositionNodeFor(t, 1), map[string]string{
-			"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
-			"ETHERSCAN_API_KEY":               "",
-			"EVM_OUTBOUND_ENABLED":            "true",
+			"EVM_OUTBOUND_ENABLED": "true",
 			// On when unset (config.ReadSettings): turned off by hand.
 			"EVM_SWEEP_ENABLED": "false",
 

@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -33,7 +31,6 @@ import (
 	depositreaders "fiatless/internal/depositrecon/readers"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
-	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
@@ -42,9 +39,7 @@ import (
 	"fiatless/internal/treasuryreaders"
 	evm_wallet "fiatless/internal/wallets/evm"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
-	"fiatless/pkg/httpclient"
 	"fiatless/pkg/registry"
-	"fiatless/pkg/services/etherscan"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
@@ -60,7 +55,6 @@ type evmConfig struct {
 	// Blocks the live scanner reads ahead; unset keeps the schedule's depth. Text, so a value
 	// that is not a number leaves out its own network, not every EVM network.
 	EthereumScannerPrefetchDepth string `env:"ETHEREUM_SCANNER_PREFETCH_DEPTH"`
-	EtherscanAPIKey              string `env:"ETHERSCAN_API_KEY"`
 
 	BSCMnemonic             string  `env:"BSC_WALLET_MNEMONIC"`
 	BSCPassphrase           string  `env:"BSC_WALLET_PASSPHRASE"`
@@ -68,11 +62,7 @@ type evmConfig struct {
 	BSCRPS                  float64 `env:"BSC_RPS, default=10"`
 	BSCScannerPrefetchDepth string  `env:"BSC_SCANNER_PREFETCH_DEPTH"`
 
-	EtherscanBaseURL string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
-	EtherscanRPS     float64 `env:"ETHERSCAN_RPS, default=2"`
-
-	CanonicalTerminalVerifier string `env:"EVM_CANONICAL_TERMINAL_VERIFIER"`
-	CanonicalRuntime          evmruntime.Config
+	CanonicalRuntime evmruntime.Config
 	// Seeds testnet auto-provisioning only; mainnet ignores it. Text, read by decimalSetting.
 	CanonicalConfirmations string `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
 	// Mainnet seeds each built-in network's policy at this depth, written by value; there is no default.
@@ -85,17 +75,6 @@ type evmConfig struct {
 	Sweep evmSweepConfig
 }
 
-// APIKeyEnv names the env var holding the key; the key itself is never stored.
-type evmIndexerMeta struct {
-	Enabled       bool
-	Provider      string
-	BaseURL       string
-	APIKeyEnv     string
-	Confirmations int64
-	RPS           float64
-	AllowPrivate  bool
-}
-
 // The scanner reads traces as they arrive only through this: a trace answer has no gas-bounded size.
 var _ chainevm.StreamRPC = (*eth_client.EthereumClient)(nil)
 
@@ -105,7 +84,6 @@ type evmChain struct {
 	deps     Deps
 
 	builtinChainIDs map[int64]bool
-	dynamicIndexer  map[int64]evmIndexerMeta
 	dynamicRuntime  map[int64]dynamicEVMRuntime
 	// Composed while the network's secret was in scope; the mnemonic itself is never retained.
 	dynamicSweepResolver map[int64]*registryEVMSweepSourceSignerResolver
@@ -133,9 +111,6 @@ type evmChain struct {
 	networkFailures []error
 	// Networks whose bound treasury is not their seed's: scanned, with no address, payout or sweep.
 	halts map[uuid.UUID]chainprovisioning.TreasuryHalt
-
-	// Each dynamic network's indexer dials through its own transport.
-	indexerTransports []*http.Transport
 }
 
 func (c *evmChain) Name() string { return "EVM (Ethereum/BSC)" }
@@ -144,9 +119,6 @@ func (c *evmChain) Name() string { return "EVM (Ethereum/BSC)" }
 func (c *evmChain) Close() error {
 	for _, node := range c.canonicalRPC {
 		node.Close()
-	}
-	for _, transport := range c.indexerTransports {
-		transport.CloseIdleConnections()
 	}
 	return nil
 }
@@ -249,7 +221,6 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	c.deps = d
 	c.registry = registry.NewRegistry()
 	c.builtinChainIDs = make(map[int64]bool)
-	c.dynamicIndexer = make(map[int64]evmIndexerMeta)
 	c.dynamicSweepResolver = make(map[int64]*registryEVMSweepSourceSignerResolver)
 	c.dynamicRuntime = make(map[int64]dynamicEVMRuntime)
 	c.canonicalRPC = make(map[int64]*eth_client.EthereumClient)
@@ -760,7 +731,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 	managers := c.registry.GetEVMManagers()
 	networks := make([]evmruntime.Network, 0, len(managers))
-	// Each network's own indexer key and verifier: a failure leaves out that network alone.
+	// A failure leaves out that network alone.
 	for chainID, manager := range managers {
 		node, ok := c.canonicalRPC[chainID]
 		if !ok || node == nil {
@@ -768,29 +739,6 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			continue
 		}
 		prefetchDepth, err := c.scannerPrefetchDepth(chainID)
-		if err != nil {
-			c.dropNetwork(chainID, err)
-			continue
-		}
-		var history historyevm.Client = historyevm.NoIndexer{}
-		var boundary historyevm.BoundaryBlockClient
-		// Only provider_boundary_block asks an indexer; any other choice is named by the verifier's own refusal.
-		if strings.TrimSpace(c.cfg.CanonicalTerminalVerifier) == historyevm.TerminalVerifierProviderBoundaryBlock {
-			client, err := c.canonicalEtherscanClient(chainID)
-			if err != nil && c.cfg.Mode == config.ModeMainnet {
-				// The deciding refusal: a key would not let mainnet complete a wallet's history.
-				err = errors.New("EVM_CANONICAL_TERMINAL_VERIFIER=provider_boundary_block cannot complete a mainnet " +
-					"wallet's history, with or without ETHERSCAN_API_KEY: set EVM_CANONICAL_TERMINAL_VERIFIER=node_state " +
-					"and recreate the api with the new environment")
-			}
-			if err != nil {
-				c.dropNetwork(chainID, err)
-				continue
-			}
-			history, boundary = client, client
-		}
-		verifier, err := selectCanonicalTerminalVerifier(
-			c.cfg.CanonicalTerminalVerifier, boundary, node, c.deps.DB, c.cfg.Mode)
 		if err != nil {
 			c.dropNetwork(chainID, err)
 			continue
@@ -806,8 +754,7 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			ChainID:             chainID,
 			NodeProvider:        c.canonicalProviderName(chainID),
 			Node:                node,
-			History:             history,
-			TerminalVerifier:    verifier,
+			State:               node,
 			PrefetchDepth:       prefetchDepth,
 			ScannerPollInterval: scannerPollInterval(chainID),
 			RequireTraces:       c.cfg.Mode == config.ModeMainnet,
@@ -1030,71 +977,6 @@ func (c *evmChain) scannerPrefetchDepth(chainID int64) (int, error) {
 	return depth, nil
 }
 
-func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, error) {
-	baseURL, apiKey, rps := c.cfg.EtherscanBaseURL, c.cfg.EtherscanAPIKey, c.cfg.EtherscanRPS
-	dynamic := !c.builtinChainIDs[chainID]
-	allowPrivate := false
-	if dynamic {
-		im, ok := c.dynamicIndexer[chainID]
-		if !ok {
-			return nil, fmt.Errorf("canonical EVM chain %d has no resolved indexer profile (blockchains.meta.indexer_profile)", chainID)
-		}
-		if im.BaseURL != "" {
-			baseURL = im.BaseURL
-		}
-		if im.APIKeyEnv != "" {
-			apiKey = os.Getenv(im.APIKeyEnv)
-		}
-		if im.RPS > 0 {
-			rps = im.RPS
-		}
-		allowPrivate = im.AllowPrivate
-	}
-	if strings.TrimSpace(apiKey) == "" {
-		return nil, fmt.Errorf("canonical EVM chain %d requires an Etherscan API key", chainID)
-	}
-	// The client sends the key in every request's query.
-	if err := nodeTransportGate(c.cfg.Mode, "ETHERSCAN_BASE_URL", baseURL, true); err != nil {
-		return nil, err
-	}
-	if dynamic {
-		transport := httpclient.NewRestrictedTransport(allowPrivate)
-		c.indexerTransports = append(c.indexerTransports, transport)
-		return etherscan.NewClient(baseURL, apiKey, rps, transport), nil
-	}
-	return etherscan.NewClient(baseURL, apiKey, rps, nil), nil
-}
-
-func selectCanonicalTerminalVerifier(
-	kind string, client historyevm.BoundaryBlockClient, node historyevm.NodeStateReader,
-	db *gorm.DB, mode config.Mode,
-) (historyevm.TerminalVerifier, error) {
-	switch strings.TrimSpace(kind) {
-	case "":
-		return nil, errors.New("EVM_CANONICAL_TERMINAL_VERIFIER is empty: a wallet's history is marked complete only " +
-			"by a verifier an operator chose; set EVM_CANONICAL_TERMINAL_VERIFIER=node_state, as " +
-			"production.env.reference does, and recreate the api with the new environment")
-	case historyevm.TerminalVerifierNodeState:
-		// Reads the wallet's own state from this network's node, so it certifies on mainnet too.
-		return historyevm.NewNodeStateVerifier(db, node)
-	case "provider_boundary_block":
-		// Mainnet: nothing re-runs a completed wallet, so an unproven completion would miss a deposit forever.
-		if mode == config.ModeMainnet {
-			return historyevm.NewUnprovableTerminalVerifier(
-				"provider_boundary_block",
-				"it proves the provider can serve the frozen boundary block, not that "+
-					"the account or logs index is complete through it; configure a "+
-					"verifier with a real indexed-through contract before completing "+
-					"mainnet history")
-		}
-		return historyevm.NewProviderBoundaryBlockVerifier(client)
-	default:
-		return nil, errors.New("EVM_CANONICAL_TERMINAL_VERIFIER names no verifier: set " +
-			"EVM_CANONICAL_TERMINAL_VERIFIER=node_state, or provider_boundary_block off mainnet, and recreate the api " +
-			"with the new environment")
-	}
-}
-
 type builtinEVMSpec struct {
 	name          string
 	chainID       int64
@@ -1139,7 +1021,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	if err := spec.seed.refusal(c.cfg.Mode); err != nil {
 		return err
 	}
-	if err := nodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL, false); err != nil {
+	if err := nodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL); err != nil {
 		return err
 	}
 	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
@@ -1210,9 +1092,8 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 }
 
 // Mainnet's one rule for every node, index and explorer URL: https, or plain http to a literal loopback or private
-// address (publicEndpoint) with no query, where a provider puts its key; keyInQuery is a client that adds its own
-// there. Names the setting, never the URL.
-func nodeTransportGate(mode config.Mode, setting, raw string, keyInQuery bool) error {
+// address (publicEndpoint) with no query, where a provider puts its key. Names the setting, never the URL.
+func nodeTransportGate(mode config.Mode, setting, raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if mode != config.ModeMainnet || err != nil || parsed.Host == "" || parsed.Scheme == "https" {
 		return nil
@@ -1223,7 +1104,7 @@ func nodeTransportGate(mode config.Mode, setting, raw string, keyInQuery bool) e
 		next = "run the command again with an https:// " + setting
 	}
 	// First, since no private address admits it either.
-	if keyInQuery || parsed.RawQuery != "" {
+	if parsed.RawQuery != "" {
 		return fmt.Errorf("mainnet %s must be an https:// URL: over plain http the key in its query crosses the "+
 			"network in the clear, to a private address too; %s", setting, next)
 	}
@@ -1334,7 +1215,7 @@ func (c *evmChain) builtinNode(blockchainID uuid.UUID) (string, string, float64,
 // The network's configured node, proven to serve it; also returns the chain ID it serves.
 func (c *evmChain) dialBuiltinNode(ctx context.Context, blockchainID uuid.UUID) (*eth_client.EthereumClient, int64, error) {
 	name, nodeURL, rps, chainID := c.builtinNode(blockchainID)
-	if err := nodeTransportGate(c.cfg.Mode, name, nodeURL, false); err != nil {
+	if err := nodeTransportGate(c.cfg.Mode, name, nodeURL); err != nil {
 		return nil, 0, err
 	}
 	node, err := eth_client.NewRestrictedEthereumClient(nodeURL, rps, true)

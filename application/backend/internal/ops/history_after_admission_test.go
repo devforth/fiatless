@@ -46,8 +46,7 @@ var admissionFamilies = []admissionFamily{
 		},
 		keys: func(id uuid.UUID) []historybackfill.AdapterKey {
 			return []historybackfill.AdapterKey{
-				{BlockchainID: id, Provider: "etherscan_v2", Stream: historyevm.StreamTxList},
-				{BlockchainID: id, Provider: "etherscan_v2", Stream: historyevm.StreamTokenTx},
+				{BlockchainID: id, Provider: historyevm.ProviderNode, Stream: historyevm.StreamHistory},
 			}
 		},
 		loadAssets: func(ctx context.Context, db *gorm.DB, job historybackfill.Job) error {

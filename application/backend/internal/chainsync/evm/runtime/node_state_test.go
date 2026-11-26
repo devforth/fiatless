@@ -21,7 +21,6 @@ import (
 	"fiatless/internal/ops"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
-	"fiatless/pkg/services/etherscan"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -179,18 +178,6 @@ func (n byHashNode) TransactionByHash(ctx context.Context, hash common.Hash) (*t
 	return nil, false, nil
 }
 
-type countingHistoryClient struct{ calls atomic.Int64 }
-
-func (c *countingHistoryClient) ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error) {
-	c.calls.Add(1)
-	return nil, nil
-}
-
-func (c *countingHistoryClient) ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error) {
-	c.calls.Add(1)
-	return nil, nil
-}
-
 type nodeStateFixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
@@ -198,8 +185,6 @@ type nodeStateFixture struct {
 	node         *fakeNode
 	lookups      *atomic.Int64
 	state        *fakeNodeState
-	verifier     historyevm.TerminalVerifier
-	indexer      *countingHistoryClient
 	bundle       *evmruntime.Bundle
 	tasks        []tasks.Task
 	allocated    uint32
@@ -213,15 +198,9 @@ func newNodeStateFixture(t *testing.T, config evmruntime.Config) *nodeStateFixtu
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
 	network := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
-	state := newFakeNodeState(network.node)
-	verifier, err := historyevm.NewNodeStateVerifier(db, state)
-	if err != nil {
-		t.Fatalf("build the node_state verifier: %v", err)
-	}
-	indexer, lookups := &countingHistoryClient{}, &atomic.Int64{}
+	state, lookups := newFakeNodeState(network.node), &atomic.Int64{}
 	network.network.Node = byHashNode{fakeNode: network.node, lookups: lookups}
-	network.network.History = indexer
-	network.network.TerminalVerifier = verifier
+	network.network.State = state
 	bundle, err := evmruntime.NewBundle(ctx, db, []evmruntime.Network{network.network}, config)
 	if err != nil {
 		t.Fatalf("compose canonical EVM runtime: %v", err)
@@ -240,8 +219,7 @@ func newNodeStateFixture(t *testing.T, config evmruntime.Config) *nodeStateFixtu
 	}
 	return &nodeStateFixture{
 		db: db, blockchainID: blockchainID, assetID: network.assetID,
-		node: network.node, lookups: lookups, state: state, verifier: verifier,
-		indexer: indexer, bundle: bundle, tasks: bundle.Tasks(),
+		node: network.node, lookups: lookups, state: state, bundle: bundle, tasks: bundle.Tasks(),
 	}
 }
 
@@ -301,9 +279,15 @@ func (f *nodeStateFixture) allocate(t *testing.T, afterCreation func(common.Addr
 	}).Error; err != nil {
 		t.Fatalf("create the deposit wallet: %v", err)
 	}
+	// At the latest revision, as POST /wallets pins it.
+	var revision int64
+	if err := f.db.Raw(`SELECT max(revision) FROM asset_allowlist_revisions WHERE blockchain_id = ?`,
+		f.blockchainID).Scan(&revision).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := f.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: f.blockchainID, ChainAssetID: f.assetID,
-		AllowlistRevision: 1, CreatedAt: now,
+		AllowlistRevision: revision, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("request the native asset: %v", err)
 	}
@@ -484,15 +468,12 @@ func (f *nodeStateFixture) depositEffectWallet(t *testing.T, transaction common.
 	return &owner
 }
 
-func TestAFreshWalletCompletesFromItsNodeWithNoIndexerCall(t *testing.T) {
+func TestAFreshWalletCompletesFromItsNode(t *testing.T) {
 	f := newNodeStateFixture(t, testRuntimeConfig())
 	wallet := f.allocate(t, nil)
 	f.settle(t, wallet)
 	if status, code := f.outcome(t, wallet); status != "completed" {
 		t.Fatalf("fresh wallet history = %s (%s), want completed", status, code)
-	}
-	if calls := f.indexer.calls.Load(); calls != 0 {
-		t.Fatalf("the indexer was asked %d times for an address the node proves untouched", calls)
 	}
 	// Nothing was scanned after activation, so the scanner's latest block is the boundary.
 	if f.state.readsAt(wallet.boundaryHash()) == 0 {
@@ -649,6 +630,71 @@ func TestAResumedWalkStillRequiresAnUntouchedAccount(t *testing.T) {
 	f.settle(t, wallet)
 	if status, code := f.outcome(t, wallet); status != "failed" || code != "history_evm_node_state_nonce_nonzero" {
 		t.Fatalf("resumed history = %s (%s), want failed with history_evm_node_state_nonce_nonzero", status, code)
+	}
+}
+
+// The node's token balance from position on, at every block it serves.
+func (f *nodeStateFixture) tokensFrom(t *testing.T, account, contract common.Address, position uint64, amount *big.Int) {
+	t.Helper()
+	for block := position; block <= f.node.blockNumber; block++ {
+		hash := f.headerHash(t, block)
+		f.state.mu.Lock()
+		f.state.tokens[tokenKey{account, contract, hash}] = amount
+		f.state.mu.Unlock()
+	}
+}
+
+// One walk relinks the wallet's token record beside its native one, so the proof counts what the scanner recorded
+// before the address was a wallet.
+func TestOneWalkRelinksATokenRecordedBeforeTheWallet(t *testing.T) {
+	f := newNodeStateFixture(t, testRuntimeConfig())
+	const usdt = "0xdac17f958d2ee523a2206206994597c13d831ec7"
+	token := admitToken(t, f.db, f.blockchainID, f.assetID, usdt).ChainAssetID
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_asset_states SET state = 'active', reason_code = NULL, deposit_enabled = true,
+		       verified_position = 1, verification = '{"test":true}'
+		 WHERE chain_asset_id = ?
+	`, token)
+	contract, amount := common.HexToAddress(usdt), big.NewInt(5_000_000)
+	var transfer common.Hash
+	f.beforeCreation = func(address common.Address) {
+		// Recorded because the tracked main wallet pays it; the address is no wallet yet, so it stays unlinked.
+		transaction, receipt := erc20Transfer(t, 1, contract, address, amount)
+		receipt.Logs[0].Topics[1] = topicOf(common.HexToAddress("0x" + strings.Repeat("9", 40)))
+		position := uint64(loadRuntimeCheckpoint(t, f.db, f.blockchainID).NextPosition)
+		f.node.exposeTransferBlock(t, position, transaction, receipt)
+		f.tokensFrom(t, address, contract, position, amount)
+		f.scan(t)
+		transfer = transaction.Hash()
+	}
+	wallet := f.allocate(t, func(common.Address) {
+		testutil.MustExec(t, f.db, `
+			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
+			                                              allowlist_revision, created_at)
+			SELECT id, blockchain_id, ?, 2, created_at FROM deposit_wallets WHERE blockchain_id = ?
+		`, token, f.blockchainID)
+	})
+	var unlinked int64
+	if err := f.db.Raw(`SELECT count(*) FROM chain_effects WHERE address = ? AND chain_asset_id = ? AND wallet_id IS NULL`,
+		strings.ToLower(wallet.address.Hex()), token).Scan(&unlinked).Error; err != nil || unlinked != 1 {
+		t.Fatalf("unlinked token records at the wallet = %d (%v); the fixture needs exactly the one", unlinked, err)
+	}
+
+	f.settle(t, wallet)
+	if status, code := f.outcome(t, wallet); status != "completed" {
+		t.Fatalf("history = %s (%s); the walk must relink the token it holds and prove it", status, code)
+	}
+	var owners []string
+	if err := f.db.Raw(`
+		SELECT COALESCE(effect.wallet_id::text, '') FROM chain_effects AS effect
+		  JOIN chain_events AS event ON event.id = effect.event_id
+		  JOIN chain_transactions AS chain_tx ON chain_tx.id = event.chain_transaction_id
+		 WHERE chain_tx.tx_hash = ? AND effect.address = ? AND effect.chain_asset_id = ?
+	`, strings.ToLower(transfer.Hex()), strings.ToLower(wallet.address.Hex()), token).Scan(&owners).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) != 1 || owners[0] != wallet.id.String() {
+		t.Fatalf("the token credit is owned by %v, want the wallet %s", owners, wallet.id)
 	}
 }
 
@@ -817,40 +863,74 @@ func TestAnOrphanedRecordDoesNotCount(t *testing.T) {
 
 }
 
+// The adapter the runtime composes, over a snapshot the test chooses.
+func (f *nodeStateFixture) adapter(t *testing.T, snapshot historyevm.AssetSnapshot) *historyevm.Adapter {
+	t.Helper()
+	source, err := chainevm.NewRPCSource(f.node, chainevm.RPCSourceConfig{ChainID: big.NewInt(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := historyevm.NewAdapter(f.blockchainID, f.db, f.state, source, snapshotLoader{snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return adapter
+}
+
+func historyJob(
+	t *testing.T, blockchainID uuid.UUID, boundary historybackfill.FrozenBoundary, address string, floor, revision int64,
+) historybackfill.Job {
+	t.Helper()
+	frozen, err := json.Marshal(boundary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return historybackfill.Job{
+		ID: uuid.New(), DepositWalletID: uuid.New(), WalletID: uuid.New(), BlockchainID: blockchainID,
+		Address: address, HistoryFloorPosition: &floor,
+		Provider: historyevm.ProviderNode, Stream: historyevm.StreamHistory, Generation: 2,
+		FrozenUpperBoundary: historybackfill.Boundary(frozen), OpaqueCursor: json.RawMessage(`{}`),
+		AllowlistRevision: revision, MaxAttempts: 5,
+	}
+}
+
 // Only a named wallet, and never "every asset" of an empty set.
-func TestTheNodeStateVerifierCertifiesOnlyAWalletItWasShown(t *testing.T) {
+func TestTheProofCertifiesOnlyAWalletItIsShown(t *testing.T) {
 	f := newNodeStateFixture(t, testRuntimeConfig())
 	wallet := f.allocate(t, nil)
-	floor := wallet.floor
 	native := chainevm.Asset{ChainAssetID: f.assetID, Decimals: 18}
-	request := historyevm.TerminalVerificationRequest{
-		BlockchainID: f.blockchainID, ChainID: 1, Provider: historyevm.ProviderEtherscanV2,
-		Stream: historyevm.StreamTokenTx, FrozenPosition: wallet.boundary.Position,
-		FrozenBlockHash: wallet.boundary.BlockHash, AllowlistRevision: 1,
-		WalletID: wallet.id, Address: wallet.address.Hex(), FloorPosition: &floor,
-		Assets: historyevm.AssetSnapshot{Revision: 1, Native: &native, Tokens: map[string]chainevm.Asset{}},
-	}
-	var refused *historybackfill.SafeError
-	if _, err := historyevm.VerifyTerminalCoverage(context.Background(), f.verifier, request); !errors.As(err, &refused) ||
-		refused.Code != "history_evm_asset_snapshot_invalid" {
-		t.Fatalf("an empty token set = %v, want a permanent history_evm_asset_snapshot_invalid", err)
-	}
+	complete := historyJob(t, f.blockchainID, wallet.boundary, wallet.address.Hex(), wallet.floor, 1)
+	complete.DepositWalletID, complete.WalletID = wallet.id, wallet.id
 	// An untouched wallet, so each case below is refused only for what it leaves out.
-	request.Stream = historyevm.StreamTxList
-	for name, leaveOut := range map[string]func(*historyevm.TerminalVerificationRequest){
-		"no wallet id": func(r *historyevm.TerminalVerificationRequest) { r.WalletID = uuid.Nil },
-		"no address":   func(r *historyevm.TerminalVerificationRequest) { r.Address = "" },
-		"no floor":     func(r *historyevm.TerminalVerificationRequest) { r.FloorPosition = nil },
+	for name, tc := range map[string]struct {
+		leaveOut func(*historybackfill.Job, *historyevm.AssetSnapshot)
+		code     string
+	}{
+		"every asset": {func(_ *historybackfill.Job, snapshot *historyevm.AssetSnapshot) {
+			snapshot.NativeRequested = false
+		}, "history_evm_asset_snapshot_invalid"},
+		"no wallet id": {func(job *historybackfill.Job, _ *historyevm.AssetSnapshot) {
+			job.WalletID = uuid.Nil
+		}, "history_evm_invalid_wallet"},
+		"no address": {func(job *historybackfill.Job, _ *historyevm.AssetSnapshot) {
+			job.Address = ""
+		}, "history_evm_invalid_wallet"},
+		"no floor": {func(job *historybackfill.Job, _ *historyevm.AssetSnapshot) {
+			job.HistoryFloorPosition = nil
+		}, "history_evm_untrusted_floor"},
 	} {
-		probe := request
-		leaveOut(&probe)
-		if _, err := historyevm.VerifyTerminalCoverage(context.Background(), f.verifier, probe); !errors.Is(
-			err, historyevm.ErrTerminalCoverageUnprovable) {
-			t.Fatalf("a request with %s = %v, want ErrTerminalCoverageUnprovable", name, err)
+		probe, snapshot := complete, historyevm.AssetSnapshot{Revision: 1, Native: &native, NativeRequested: true}
+		tc.leaveOut(&probe, &snapshot)
+		_, err := f.adapter(t, snapshot).FetchPage(context.Background(), probe)
+		var refused *historybackfill.SafeError
+		if !errors.As(err, &refused) || refused.Code != tc.code || refused.Retryable {
+			t.Fatalf("a walk with %s left out = %v, want a permanent %s", name, err, tc.code)
 		}
 	}
-	if _, err := historyevm.VerifyTerminalCoverage(context.Background(), f.verifier, request); err != nil {
-		t.Fatalf("the complete request was refused, so the cases above prove nothing: %v", err)
+	page, err := f.adapter(t, historyevm.AssetSnapshot{Revision: 1, Native: &native, NativeRequested: true}).
+		FetchPage(context.Background(), complete)
+	if err != nil || !page.Done {
+		t.Fatalf("the complete walk = done:%v err:%v, so the cases above prove nothing", page.Done, err)
 	}
 }
 
@@ -893,51 +973,35 @@ func (l snapshotLoader) LoadHistoryAssets(context.Context, historybackfill.Job) 
 	return l.snapshot, nil
 }
 
-// A token job proves each token's balance at the scanner's latest block, and the account untouched on every walk.
+// A token-only wallet proves each token's balance at the scanner's latest block, and the account untouched on every
+// walk; its native asset only decodes fees.
 func TestATokenBalanceIsProvedAtTheScannersTip(t *testing.T) {
 	ctx := context.Background()
 	f := newNodeStateFixture(t, testRuntimeConfig())
 	tip := f.advance(t)
-	source, err := chainevm.NewRPCSource(f.node, chainevm.RPCSourceConfig{ChainID: big.NewInt(1)})
-	if err != nil {
-		t.Fatal(err)
-	}
 	const contract = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 	native := chainevm.Asset{ChainAssetID: f.assetID, Decimals: 18}
-	snapshot := historyevm.AssetSnapshot{Revision: 2, Native: &native, Tokens: map[string]chainevm.Asset{
+	tokens := f.adapter(t, historyevm.AssetSnapshot{Revision: 2, Native: &native, Tokens: map[string]chainevm.Asset{
 		contract: {ChainAssetID: uuid.New(), Decimals: 6},
-	}}
-	indexer := &countingHistoryClient{}
-	adapters, err := historyevm.NewAdapters(f.blockchainID, 1, indexer, source, snapshotLoader{snapshot},
-		historyevm.Config{TerminalVerifier: f.verifier})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tokens historybackfill.Adapter
-	for _, adapter := range adapters {
-		if adapter.Key().Stream == historyevm.StreamTokenTx {
-			tokens = adapter
-		}
-	}
-
+	}})
 	const boundary = uint64(33)
-	frozen, err := json.Marshal(map[string]any{
-		"position": boundary, "block_hash": strings.ToLower(f.headerHash(t, boundary).Hex()),
-		"checkpoint_id": uuid.New(), "checkpoint_version": 1, "checkpoint_stream": chainevm.Stream,
-	})
-	if err != nil {
-		t.Fatal(err)
+	frozen := historybackfill.FrozenBoundary{
+		Position: int64(boundary), BlockHash: strings.ToLower(f.headerHash(t, boundary).Hex()),
+		CheckpointID: uuid.New(), CheckpointVersion: 1, CheckpointStream: chainevm.Stream,
 	}
 	for _, tc := range []struct {
 		name    string
 		floor   int64
 		nonce   uint64
+		native  int64
 		balance int64
 		code    string
 	}{
-		{"an untouched token balance", int64(boundary), 0, 0, ""},
-		{"a token balance the ledger does not hold", int64(boundary), 0, 5_000_000, "history_evm_node_state_balance_mismatch"},
-		{"a later walk after the wallet has sent", 20, 3, 0, "history_evm_node_state_nonce_nonzero"},
+		{"an untouched token balance", int64(boundary), 0, 0, 0, ""},
+		// Not requested: a native balance the ledger does not hold is not this wallet's to prove.
+		{"an unrequested native balance", int64(boundary), 0, 7, 0, ""},
+		{"a token balance the ledger does not hold", int64(boundary), 0, 0, 5_000_000, "history_evm_node_state_balance_mismatch"},
+		{"a later walk after the wallet has sent", 20, 3, 0, 0, "history_evm_node_state_nonce_nonzero"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key, err := crypto.GenerateKey()
@@ -947,15 +1011,10 @@ func TestATokenBalanceIsProvedAtTheScannersTip(t *testing.T) {
 			account := crypto.PubkeyToAddress(key.PublicKey)
 			f.state.mu.Lock()
 			f.state.nonce[stateKey{account, tip}] = tc.nonce
+			f.state.native[stateKey{account, tip}] = big.NewInt(tc.native)
 			f.state.tokens[tokenKey{account, common.HexToAddress(contract), tip}] = big.NewInt(tc.balance)
 			f.state.mu.Unlock()
-			floor := tc.floor
-			page, err := tokens.FetchPage(ctx, historybackfill.Job{
-				ID: uuid.New(), DepositWalletID: uuid.New(), WalletID: uuid.New(), BlockchainID: f.blockchainID,
-				Address: account.Hex(), HistoryFloorPosition: &floor, Provider: historyevm.ProviderEtherscanV2,
-				Stream: historyevm.StreamTokenTx, Generation: 2, FrozenUpperBoundary: historybackfill.Boundary(frozen),
-				OpaqueCursor: json.RawMessage(`{}`), AllowlistRevision: 2, MaxAttempts: 5,
-			})
+			page, err := tokens.FetchPage(ctx, historyJob(t, f.blockchainID, frozen, account.Hex(), tc.floor, 2))
 			if tc.code == "" {
 				if err != nil || !page.Done {
 					t.Fatalf("an untouched token balance was not certified: done=%v err=%v", page.Done, err)
@@ -968,14 +1027,10 @@ func TestATokenBalanceIsProvedAtTheScannersTip(t *testing.T) {
 			}
 		})
 	}
-	if calls := indexer.calls.Load(); calls != 0 {
-		t.Fatalf("the indexer was asked %d times", calls)
-	}
 }
 
 var (
 	_ historyevm.NodeStateReader = (*fakeNodeState)(nil)
 	_ evmruntime.Node            = byHashNode{}
 	_ chainevm.TransactionRPC    = byHashNode{}
-	_ historyevm.Client          = (*countingHistoryClient)(nil)
 )

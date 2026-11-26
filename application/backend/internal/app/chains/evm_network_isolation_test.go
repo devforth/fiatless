@@ -113,32 +113,7 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 
 }
 
-// A chain-wide setting fails every network, and each is reported with it: no one network is blamed alone.
-func TestAChainWideVerifierRefusalReportsEveryNetwork(t *testing.T) {
-	networks := newIsolatedEVMNetworks(t)
-	chain := networks.boot(t, map[string]string{"EVM_CANONICAL_TERMINAL_VERIFIER": ""})
-	if err := chain.Provision(context.Background()); !errors.Is(err, errNoEVMNetworkRemains) {
-		t.Fatalf("Provision without a terminal verifier = %v, want no network left to compose", err)
-	}
-	failures := chain.NetworkFailures()
-	if len(failures) != 2 {
-		t.Fatalf("failures = %v, want both networks reported", failures)
-	}
-	for _, chainID := range []int64{isolatedHealthyChainID, isolatedFailingChainID} {
-		reported := slices.ContainsFunc(failures, func(err error) bool {
-			return strings.Contains(err.Error(), fmt.Sprintf("network eip155:%d:", chainID)) &&
-				strings.Contains(err.Error(), "EVM_CANONICAL_TERMINAL_VERIFIER")
-		})
-		if !reported {
-			t.Fatalf("eip155:%d is not reported with the verifier refusal: %v", chainID, failures)
-		}
-	}
-	if got := chain.RuntimeBlockchainIDs(); len(got) != 0 {
-		t.Fatalf("networks %v still run without a terminal verifier", got)
-	}
-}
-
-// A network's own node client and indexer are checked alone: missing either leaves out that network only.
+// A network's own node client is checked alone: missing it leaves out that network only.
 func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) {
 	t.Parallel()
 	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
@@ -147,19 +122,15 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg: evmConfig{
-			Mode: config.ModeTestnet, CanonicalTerminalVerifier: "provider_boundary_block",
-			EtherscanAPIKey: "composition-test-key", EtherscanRPS: 1,
-		},
+		cfg:             evmConfig{Mode: config.ModeTestnet},
 		registry:        registry.NewRegistry(),
 		builtinChainIDs: map[int64]bool{evmSepoliaChainID: true, 97: true},
-		dynamicIndexer:  map[int64]evmIndexerMeta{},
 		canonicalRPC:    map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, isolatedHealthyChainID: node},
 	}
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	sepolia, healthy := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia), uuid.New()
 	for chainID, blockchainID := range map[int64]uuid.UUID{
 		evmSepoliaChainID: sepolia, 97: constants.GetBSCBlockchainID(models.BSCTestnet),
-		isolatedHealthyChainID: uuid.New(),
+		isolatedHealthyChainID: healthy,
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
 			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, blockchainID, 60,
@@ -172,22 +143,17 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 	if err != nil {
 		t.Fatalf("canonicalNetworks = %v, want the composable network kept", err)
 	}
-	if len(networks) != 1 || networks[0].BlockchainID != sepolia {
-		t.Fatalf("networks = %+v, want only Sepolia", networks)
+	kept := map[uuid.UUID]bool{}
+	for _, network := range networks {
+		kept[network.BlockchainID] = true
 	}
-	if got := chain.RuntimeBlockchainIDs(); len(got) != 1 || got[0] != sepolia {
-		t.Fatalf("still registered: %v, want only Sepolia", got)
+	if len(networks) != 2 || !kept[sepolia] || !kept[healthy] {
+		t.Fatalf("networks = %+v, want Sepolia and the network with its own node", networks)
 	}
-	for chainID, reason := range map[int64]string{
-		97: "no raw node client", isolatedHealthyChainID: "no resolved indexer profile",
-	} {
-		reported := slices.ContainsFunc(chain.NetworkFailures(), func(err error) bool {
-			return strings.Contains(err.Error(), fmt.Sprintf("network eip155:%d:", chainID)) &&
-				strings.Contains(err.Error(), reason)
-		})
-		if !reported {
-			t.Fatalf("eip155:%d is not reported for %q: %v", chainID, reason, chain.NetworkFailures())
-		}
+	if failures := chain.NetworkFailures(); len(failures) != 1 ||
+		!strings.Contains(failures[0].Error(), "network eip155:97:") ||
+		!strings.Contains(failures[0].Error(), "no raw node client") {
+		t.Fatalf("failures = %v, want eip155:97 alone, for its missing node client", failures)
 	}
 }
 
@@ -262,24 +228,20 @@ func newIsolatedEVMNetworks(t *testing.T) *isolatedEVMNetworks {
 	stageEVMFeePolicy(t, networks.db, networks.failing)
 
 	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
-	t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "isolation-test-key")
 	t.Setenv(isolatedRPCEnv(isolatedHealthyChainID),
 		evmCompositionNodeAt(t, isolatedHealthyChainID, networks.healthyHead))
 	// Carries secrets like a keyed provider URL: no recorded failure may repeat them.
 	t.Setenv(isolatedRPCEnv(isolatedFailingChainID),
 		switchableEVMNode(t, evmCompositionNodeAt(t, isolatedFailingChainID, failingHead),
 			networks.failingDown)+"/rpc-path-secret?key=query-secret")
-	networks.catalog = isolatedCatalog(t, evmCompositionIndexer(t))
+	networks.catalog = isolatedCatalog(t)
 	return networks
 }
 
 // A fresh evmChain over the same database is a restart.
 func (n *isolatedEVMNetworks) boot(t *testing.T, overrides map[string]string) *evmChain {
 	t.Helper()
-	environment := map[string]string{
-		"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-		"EVM_OUTBOUND_ENABLED":            "true",
-	}
+	environment := map[string]string{"EVM_OUTBOUND_ENABLED": "true"}
 	for name, value := range overrides {
 		environment[name] = value
 	}
@@ -365,8 +327,8 @@ func isolatedNodeProfile(chainID int64) string { return fmt.Sprintf("isolation-n
 
 func isolatedRPCEnv(chainID int64) string { return fmt.Sprintf("ISOLATION_RPC_URL_%d", chainID) }
 
-// One signer and one indexer for both networks; a node profile each.
-func isolatedCatalog(t *testing.T, indexerURL string) *runtimeconfig.DynamicProfileCatalog {
+// One signer for both networks; a node profile each.
+func isolatedCatalog(t *testing.T) *runtimeconfig.DynamicProfileCatalog {
 	t.Helper()
 	signers, err := json.Marshal([]runtimeconfig.DynamicSignerProfileConfig{{
 		ID: "dynamic-provision-signer", Environment: "testnet",
@@ -390,16 +352,7 @@ func isolatedCatalog(t *testing.T, indexerURL string) *runtimeconfig.DynamicProf
 	if err != nil {
 		t.Fatal(err)
 	}
-	indexers, err := json.Marshal([]runtimeconfig.DynamicIndexerProfileConfig{{
-		ID: "dynamic-provision-indexer", Environment: "testnet",
-		Provider: "etherscan_v2", BaseURL: indexerURL,
-		APIKeyEnv: "DYNAMIC_PROVISION_INDEXER_KEY", RPS: 2,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(
-		string(signers), string(nodeJSON), string(indexers), true)
+	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(string(signers), string(nodeJSON), true)
 	if err != nil {
 		t.Fatalf("parse the dynamic profile catalog: %v", err)
 	}

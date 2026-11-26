@@ -269,7 +269,7 @@ func TestTheEnrollmentPassFreezesTheHistoryBoundaryAndEnqueuesTheStreams(t *test
 		Order("stream").Find(&jobs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 1 || jobs[0].Stream != "evm_txlist" {
+	if len(jobs) != 1 || jobs[0].Stream != "evm_history" {
 		t.Fatalf("native EVM history jobs = %#v", jobs)
 	}
 	for _, historyJob := range jobs {

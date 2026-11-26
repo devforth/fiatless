@@ -46,10 +46,9 @@ const (
 
 // The catalog JSON holds public metadata and secret env-var NAMES only, never the secrets.
 type DynamicEVMConfig struct {
-	SignerProfilesJSON  string `env:"SIGNER_PROFILES_JSON"`
-	NodeProfilesJSON    string `env:"NODE_PROFILES_JSON"`
-	IndexerProfilesJSON string `env:"INDEXER_PROFILES_JSON"`
-	// Lets a dynamic network's node and indexer sit on a private address.
+	SignerProfilesJSON string `env:"SIGNER_PROFILES_JSON"`
+	NodeProfilesJSON   string `env:"NODE_PROFILES_JSON"`
+	// Lets a dynamic network's node sit on a private address.
 	AllowPrivateEndpoints bool `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
 }
 

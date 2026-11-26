@@ -32,9 +32,8 @@ func TestBindTreasuryBindsWhatEveryNetworkDerives(t *testing.T) {
 		"ETHEREUM_NODE_URL": newBuiltinChainIDRPCServer(t, 11155111).URL,
 		"BSC_NODE_URL":      newBuiltinChainIDRPCServer(t, 97).URL,
 		// The catalog's dynamic signer and node, as the api reads them.
-		"DYNAMIC_PROVISION_MNEMONIC":    dynamicTestMnemonic,
-		"DYNAMIC_PROVISION_RPC_URL":     newBuiltinChainIDRPCServer(t, dynamicProvisionChainID).URL,
-		"DYNAMIC_PROVISION_INDEXER_KEY": "dynamic-provision-test-key",
+		"DYNAMIC_PROVISION_MNEMONIC": dynamicTestMnemonic,
+		"DYNAMIC_PROVISION_RPC_URL":  newBuiltinChainIDRPCServer(t, dynamicProvisionChainID).URL,
 	}
 	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL"} {
 		environment[family+"_WALLET_MNEMONIC"] = dynamicTestMnemonic
@@ -43,7 +42,7 @@ func TestBindTreasuryBindsWhatEveryNetworkDerives(t *testing.T) {
 	for name, value := range environment {
 		t.Setenv(name, value)
 	}
-	cfg := &config.Config{Mode: config.ModeTestnet, DynamicEVM: dynamicProvisionProfiles(t, "http://127.0.0.1:1")}
+	cfg := &config.Config{Mode: config.ModeTestnet, DynamicEVM: dynamicProvisionProfiles(t)}
 	derive := Treasuries(cfg, db)
 
 	networks := map[uuid.UUID]string{
@@ -88,7 +87,7 @@ func TestBindTreasuryBindsWhatEveryNetworkDerives(t *testing.T) {
 			t.Cleanup(func() { _ = closer.Close() })
 		}
 		enabled, err := chain.Init(Deps{Context: ctx, Mode: config.ModeTestnet, DB: db,
-			Repos: repositories.NewRepositories(db), DynamicEVMProfiles: dynamicProvisionCatalog(t, "http://127.0.0.1:1"),
+			Repos: repositories.NewRepositories(db), DynamicEVMProfiles: dynamicProvisionCatalog(t),
 			DynamicEVMAdmissionTimeout: 10 * time.Second, DynamicEVMMaxNetworks: 8})
 		if err != nil || !enabled {
 			t.Fatalf("%s Init on the bound rows: enabled=%v err=%v", chain.Name(), enabled, err)

@@ -134,7 +134,6 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 	req.NativeSymbol = strings.TrimSpace(req.NativeSymbol)
 	req.SignerProfile = strings.TrimSpace(req.SignerProfile)
 	req.NodeProfile = strings.TrimSpace(req.NodeProfile)
-	req.IndexerProfile = strings.TrimSpace(req.IndexerProfile)
 	if req.ChainID <= 0 || req.Name == "" || req.Symbol == "" ||
 		req.NativeName == "" || req.NativeSymbol == "" {
 		return dynamicEVMCreate{}, errors.New("positive chain ID and non-blank chain/native names and symbols are required")
@@ -147,8 +146,7 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 		return dynamicEVMCreate{}, errors.New("v1 requires explicit native_decimals=18 and an explicit slip44 below 2^31")
 	}
 	resolved, err := profiles.Resolve(
-		runtimeconfig.DynamicEnvironmentTestnet, req.ChainID,
-		req.SignerProfile, req.NodeProfile, req.IndexerProfile,
+		runtimeconfig.DynamicEnvironmentTestnet, req.ChainID, req.SignerProfile, req.NodeProfile,
 	)
 	if err != nil {
 		return dynamicEVMCreate{}, err
@@ -173,7 +171,7 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 		Environment:   runtimeconfig.DynamicEnvironmentTestnet,
 		ChainID:       req.ChainID,
 		SignerProfile: req.SignerProfile, Slip44: *req.Slip44, NativeDecimals: *req.NativeDecimals,
-		NodeProfile: req.NodeProfile, IndexerProfile: req.IndexerProfile,
+		NodeProfile: req.NodeProfile,
 	}
 	metaBytes, err := json.Marshal(meta)
 	if err != nil {

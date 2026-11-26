@@ -25,7 +25,7 @@ func (noPageWriter) WriteHistoryPage(
 	return nil
 }
 
-// requestERC20 gives the wallet a second history stream: EVM plans evm_tokentx only for an ERC-20.
+// requestERC20 gives the wallet a second history stream: the fixture plans its token stream only for an ERC-20.
 func requestERC20(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) {
 	t.Helper()
 	canonical, err := assets.NewEVMERC20("0x00000000000000000000000000000000000000BE")
@@ -56,15 +56,16 @@ func requestERC20(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) 
 	})
 }
 
+// The enrollment fixture's two streams.
 func evmStreamKeys(blockchainID uuid.UUID) (native, token historybackfill.AdapterKey) {
 	return historybackfill.AdapterKey{
-		BlockchainID: blockchainID, Provider: "etherscan_v2", Stream: "evm_txlist",
+		BlockchainID: blockchainID, Provider: "test_history", Stream: "native_history",
 	}, historybackfill.AdapterKey{
-		BlockchainID: blockchainID, Provider: "etherscan_v2", Stream: "evm_tokentx",
+		BlockchainID: blockchainID, Provider: "test_history", Stream: "token_history",
 	}
 }
 
-// Two EVM streams finish independently: the resume must cancel the failed generation's live jobs, or
+// Two streams finish independently: the resume must cancel the failed generation's live jobs, or
 // the token job re-claims the wallet to 'running', where neither enrollment nor resume can reach it.
 func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
@@ -78,7 +79,7 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 		t.Fatalf("enroll the wallet: %v", err)
 	}
 	if state := fixture.state(t, walletID); state.Jobs != 2 {
-		t.Fatalf("enrollment created %d jobs, want 2; this test needs both EVM "+
+		t.Fatalf("enrollment created %d jobs, want 2; this test needs both "+
 			"streams to reproduce the trap", state.Jobs)
 	}
 

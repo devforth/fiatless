@@ -224,10 +224,8 @@ func adversarialAdmissionMatrix() []admissionChain {
 				); err != nil {
 					t.Fatalf("perform the audited mainnet canonical EVM provisioning step: %v", err)
 				}
-				// Mainnet sends ETHERSCAN_API_KEY over https alone; composing asks it nothing.
 				chain := loadEVMChain(t, db, evmCompositionNodeFor(t, evmEthereumMainnetChainID),
-					map[string]string{"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
-						"ETHERSCAN_BASE_URL": "https://etherscan.invalid/v2/api"}, config.ModeMainnet)
+					map[string]string{"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64"}, config.ModeMainnet)
 				if err := chain.Provision(context.Background()); err != nil {
 					t.Fatalf("provision mainnet deposit-only EVM: %v", err)
 				}

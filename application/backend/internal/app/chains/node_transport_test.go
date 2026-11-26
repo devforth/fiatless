@@ -15,7 +15,7 @@ import (
 
 // One mainnet rule for every node, index and explorer URL, on every path that dials it: plain http only to a
 // literal loopback or private address, and never with a key in the query. EVM nodes and Tronscan had it; Bitcoin,
-// its Esplora index, XRPL, Solana and ETHERSCAN_BASE_URL did not (round 29, R29N-PLAINTEXT).
+// its Esplora index, XRPL and Solana did not (round 29, R29N-PLAINTEXT).
 func TestMainnetHoldsEveryNodeURLToOneTransportRule(t *testing.T) {
 	const (
 		public  = "http://rpc.example.com:8080/path-secret"
@@ -69,28 +69,6 @@ func TestMainnetHoldsEveryNodeURLToOneTransportRule(t *testing.T) {
 			if err := nodeURLGate(config.ModeTestnet, setting, url); err != nil {
 				t.Fatalf("%s=%s on testnet: %v, want it admitted", name, url, err)
 			}
-		}
-	}
-}
-
-// The client puts ETHERSCAN_API_KEY in every request's query, so mainnet takes https alone, whatever the host.
-func TestMainnetEtherscanTakesHTTPSAlone(t *testing.T) {
-	t.Parallel()
-	for url, admitted := range map[string]bool{
-		"https://api.etherscan.io/v2/api": true, "http://127.0.0.1:8080/v2/api": false,
-		"http://api.etherscan.io/v2/api": false,
-	} {
-		chain := &evmChain{cfg: evmConfig{Mode: config.ModeMainnet, EtherscanBaseURL: url, EtherscanAPIKey: "key"},
-			builtinChainIDs: map[int64]bool{1: true}}
-		_, err := chain.canonicalEtherscanClient(1)
-		// Named for the query, never sent to a private address that would be refused next.
-		if (err == nil) != admitted || (err != nil && (!strings.Contains(err.Error(), "ETHERSCAN_BASE_URL") ||
-			!strings.Contains(err.Error(), "key in its query"))) {
-			t.Fatalf("mainnet ETHERSCAN_BASE_URL=%s: %v, want admitted %t", url, err, admitted)
-		}
-		chain.cfg.Mode = config.ModeTestnet
-		if _, err := chain.canonicalEtherscanClient(1); err != nil {
-			t.Fatalf("testnet ETHERSCAN_BASE_URL=%s: %v", url, err)
 		}
 	}
 }

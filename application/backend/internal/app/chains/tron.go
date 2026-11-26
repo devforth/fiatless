@@ -807,7 +807,7 @@ func tronscanTransportGate(mode config.Mode, raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if mode != config.ModeMainnet || (err == nil && parsed.Host != "" &&
 		(parsed.Scheme == "https" || parsed.Scheme == "http")) {
-		return nodeTransportGate(mode, "TRONSCAN_BASE_URL", raw, false)
+		return nodeTransportGate(mode, "TRONSCAN_BASE_URL", raw)
 	}
 	return errors.New("mainnet TRONSCAN_BASE_URL must be an https:// URL: plain http is allowed only to a literal " +
 		"loopback or private address, since over a public network it would carry TRONSCAN_API_KEY in the clear and " +
@@ -831,7 +831,7 @@ func withoutUserInfo(err error, address string) error {
 func nodeURLGate(mode config.Mode, setting, raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err == nil && parsed.Host != "" && (parsed.Scheme == "https" || parsed.Scheme == "http") {
-		return nodeTransportGate(mode, setting, raw, false)
+		return nodeTransportGate(mode, setting, raw)
 	}
 	return fmt.Errorf("%s is not an http:// or https:// URL with a host: set the node's URL and recreate the api with "+
 		"the new environment", setting)

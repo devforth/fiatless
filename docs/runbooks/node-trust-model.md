@@ -53,8 +53,8 @@ These checks need no second source:
 - **Transport.** On mainnet every node, index and explorer URL must be
   reached over TLS unless it sits at a literal loopback or private IP address
   (a host name, a compose service name included, is not one); a URL with a
-  query is never sent over plain `http://`, and `ETHERSCAN_BASE_URL` is
-  `https://` alone. A network whose URL breaks the rule is left out, naming
+  query is never sent over plain `http://`. A network whose URL breaks the
+  rule is left out, naming
   the setting. No client follows a redirect: a URL that redirects fails every
   call with `refused redirect` rather than reach another server.
 

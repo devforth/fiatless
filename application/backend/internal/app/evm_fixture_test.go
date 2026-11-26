@@ -108,63 +108,21 @@ func evmTestRequestedHeight(params []any, tip int64) int64 {
 	return height
 }
 
-func evmTestIndexer(t *testing.T) string {
-	t.Helper()
-	indexer := httptest.NewServer(evmTestIndexerHandler(t))
-	t.Cleanup(indexer.Close)
-	return indexer.URL
-}
-
-// Honours chainid, as Etherscan V2 does: ignoring it would confirm any boundary for any network.
-func evmTestIndexerHandler(t *testing.T) http.Handler {
-	t.Helper()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		w.Header().Set("Content-Type", "application/json")
-		if query.Get("module") != "proxy" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "0", "message": "No transactions found", "result": []any{},
-			})
-			return
-		}
-		tag := query.Get("tag")
-		height, err := strconv.ParseInt(strings.TrimPrefix(tag, "0x"), 16, 64)
-		if err != nil {
-			t.Errorf("the indexer was asked for a non-numeric block %q", tag)
-		}
-		chainID, err := strconv.ParseInt(query.Get("chainid"), 10, 64)
-		if err != nil {
-			t.Errorf("the indexer was asked without a chain id: %q", r.URL.RawQuery)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": 1,
-			"result": map[string]any{
-				"number": tag, "hash": evmTestHeader(chainID, height).Hash().Hex(),
-			},
-		})
-	})
-}
-
-// Staged dynamic networks, each with its own node and indexer profile, sharing one signer.
+// Staged dynamic networks, each with its own node profile, sharing one signer.
 type dynamicEVMFixture struct {
-	admin        *gorm.DB
-	heads        map[int64]*atomic.Int64
-	indexer      string
-	indexerConns *countingListener
+	admin *gorm.DB
+	heads map[int64]*atomic.Int64
 }
 
 func newDynamicEVMFixture(t *testing.T, admin *gorm.DB, chainIDs ...int64) *dynamicEVMFixture {
 	t.Helper()
 	fixture := &dynamicEVMFixture{admin: admin, heads: map[int64]*atomic.Int64{}}
-	fixture.indexer, fixture.indexerConns = countedServer(t, evmTestIndexerHandler(t))
-	var nodes, indexers []string
+	var nodes []string
 	for _, chainID := range chainIDs {
 		stageDynamicEVMNetworkWith(t, admin, runtimeconfig.DynamicEVMMetaV1{
 			SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion, Environment: "testnet",
 			ChainID: chainID, SignerProfile: "app-signer",
-			NodeProfile:    fmt.Sprintf("app-node-%d", chainID),
-			IndexerProfile: fmt.Sprintf("app-indexer-%d", chainID),
-			Slip44:         60, NativeDecimals: 18,
+			NodeProfile: fmt.Sprintf("app-node-%d", chainID), Slip44: 60, NativeDecimals: 18,
 		})
 		head := &atomic.Int64{}
 		head.Store(100)
@@ -172,22 +130,15 @@ func newDynamicEVMFixture(t *testing.T, admin *gorm.DB, chainIDs ...int64) *dyna
 		// Keyed like a provider URL: no recorded failure may repeat it.
 		t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", chainID),
 			evmTestNode(t, chainID, head)+"/rpc-path-secret?key=query-secret")
-		t.Setenv(fmt.Sprintf("APP_INDEXER_KEY_%d", chainID), "app-indexer-key")
 		nodes = append(nodes, fmt.Sprintf(
 			`{"id":"app-node-%d","environment":"testnet","chain_id":%d,"provider":"approved-rpc",`+
 				`"rpc_url_env":"APP_RPC_URL_%d","rps":50}`, chainID, chainID, chainID))
-		indexers = append(indexers, fmt.Sprintf(
-			`{"id":"app-indexer-%d","environment":"testnet","provider":"etherscan_v2",`+
-				`"base_url":%q,"api_key_env":"APP_INDEXER_KEY_%d","rps":50}`,
-			chainID, fixture.indexer, chainID))
 	}
 	t.Setenv("APP_DYNAMIC_MNEMONIC", compositionMnemonic)
 	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
-	t.Setenv("EVM_CANONICAL_TERMINAL_VERIFIER", "provider_boundary_block")
 	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON",
 		`[{"id":"app-signer","environment":"testnet","mnemonic_env":"APP_DYNAMIC_MNEMONIC"}]`)
 	t.Setenv("EVM_DYNAMIC_NODE_PROFILES_JSON", "["+strings.Join(nodes, ",")+"]")
-	t.Setenv("EVM_DYNAMIC_INDEXER_PROFILES_JSON", "["+strings.Join(indexers, ",")+"]")
 	return fixture
 }
 

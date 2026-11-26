@@ -18,7 +18,6 @@ import (
 	solana_client "fiatless/pkg/blockchains/solana/client"
 	"fiatless/pkg/httpclient"
 	"fiatless/pkg/services/esplora"
-	"fiatless/pkg/services/etherscan"
 	"fiatless/pkg/services/tronscan"
 )
 
@@ -81,11 +80,6 @@ func TestNoNodeClientShowsItsURLKeyOrFollowsARedirect(t *testing.T) {
 		},
 		"Tronscan (TRONSCAN_BASE_URL)": func(base string) error {
 			_, _, err := tronscan.NewClient(base, "", 0, nil).BlockByNumber(ctx, 1)
-			return err
-		},
-		"Etherscan (ETHERSCAN_BASE_URL)": func(base string) error {
-			_, err := etherscan.NewClient(base, "api-key", 0, nil).ListNormalTransactions(ctx, 1,
-				"0x1111111111111111111111111111111111111111", 0, 1, 0, 0)
 			return err
 		},
 		"EVM node (ETHEREUM_NODE_URL)": func(base string) error {

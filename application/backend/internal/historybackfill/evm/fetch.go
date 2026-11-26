@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/big"
 	"reflect"
 	"sort"
 	"strings"
@@ -14,76 +13,15 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
-	"fiatless/pkg/services/etherscan"
 )
 
-func (a *Adapter) fetchNormal(
-	ctx context.Context,
-	job historybackfill.Job,
-	boundary historybackfill.FrozenBoundary,
-	state cursor,
-	snapshot AssetSnapshot,
-) ([]canonical.Transaction, []canonical.BlockReference, int, error) {
-	rows, err := a.client.ListNormalTransactions(
-		ctx, a.chainID, job.Address, a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
-	)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	if len(rows) > a.config.PageSize {
-		return nil, nil, 0, errors.New("provider returned more normal transactions than requested")
-	}
-	hashes, err := transactionCandidates("normal transaction hash", rows)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	transactions, read, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTxList)
-	return transactions, read, len(rows), err
-}
-
-func (a *Adapter) fetchTokenLogs(
-	ctx context.Context,
-	job historybackfill.Job,
-	boundary historybackfill.FrozenBoundary,
-	state cursor,
-	snapshot AssetSnapshot,
-) ([]canonical.Transaction, []canonical.BlockReference, int, error) {
-	contracts := sortedContracts(snapshot.Tokens)
-	if state.AssetIndex >= len(contracts) {
-		return nil, nil, 0, historybackfill.PermanentFailure("history_evm_invalid_cursor",
-			errors.New("token cursor asset index exceeds immutable snapshot"))
-	}
-	contract := contracts[state.AssetIndex]
-	outgoing := state.Direction == "outgoing"
-	logs, err := a.client.ListERC20TransferLogs(
-		ctx, a.chainID, contract, job.Address, outgoing,
-		a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
-	)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	if len(logs) > a.config.PageSize {
-		return nil, nil, 0, errors.New("provider returned more token logs than requested")
-	}
-	hashes := make([]string, 0, len(logs))
-	for _, log := range logs {
-		hash, hashErr := fixedHex("token log transaction hash", log.TransactionHash, 32)
-		if hashErr != nil {
-			return nil, nil, 0, hashErr
-		}
-		hashes = append(hashes, hash)
-	}
-	transactions, read, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTokenTx)
-	return transactions, read, len(logs), err
-}
-
+// One decoder for native and token assets, so a transaction's native and token records relink in one pass.
 func (a *Adapter) importCandidates(
 	ctx context.Context,
 	job historybackfill.Job,
 	boundary historybackfill.FrozenBoundary,
 	snapshot AssetSnapshot,
 	hashes []string,
-	stream string,
 ) ([]canonical.Transaction, []canonical.BlockReference, error) {
 	if len(hashes) == 0 {
 		return nil, nil, nil
@@ -118,7 +56,7 @@ func (a *Adapter) importCandidates(
 		}
 		eventTime := evidence.BlockTime
 		// Keyed by block: a re-inclusion elsewhere, at another fee, is a new observation, as the scanner records it.
-		transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime, stream+":block:"+decoded.BlockHash)
+		transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime, ProviderNode+":block:"+decoded.BlockHash)
 		if err != nil {
 			return nil, nil, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 		}
@@ -159,19 +97,6 @@ func (a *Adapter) canonicalEvidence(
 	return evidence, nil
 }
 
-func transactionCandidates(field string, rows []etherscan.Transaction) ([]string, error) {
-	hashes := make([]string, 0, len(rows))
-	for _, row := range rows {
-		hash, err := fixedHex(field, row.Hash, 32)
-		if err != nil {
-			return nil, err
-		}
-		hashes = append(hashes, hash)
-	}
-	return hashes, nil
-}
-
-// One transaction can appear on several token log rows.
 func dedupeHashes(hashes []string) []string {
 	seen := make(map[string]struct{}, len(hashes))
 	unique := make([]string, 0, len(hashes))
@@ -274,22 +199,6 @@ func withinBoundary(block int64, blockHash string, boundary historybackfill.Froz
 		return errors.New("provider block at frozen boundary has a different hash")
 	}
 	return nil
-}
-
-func parseHexPosition(field, value string) (int64, error) {
-	if len(value) < 3 || !strings.HasPrefix(value, "0x") || (len(value) > 3 && value[2] == '0') {
-		return 0, fmt.Errorf("%s must be a canonical hex quantity", field)
-	}
-	for _, character := range value[2:] {
-		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
-			return 0, fmt.Errorf("%s must be a canonical lowercase hex quantity", field)
-		}
-	}
-	parsed, ok := new(big.Int).SetString(value[2:], 16)
-	if !ok || parsed.BitLen() > 63 {
-		return 0, fmt.Errorf("%s exceeds supported range", field)
-	}
-	return parsed.Int64(), nil
 }
 
 func fixedHex(field, value string, bytes int) (string, error) {

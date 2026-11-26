@@ -37,7 +37,6 @@ const payload = {
   slip44: 60,
   signer_profile: "evm-hot-a",
   node_profile: "base-node",
-  indexer_profile: "base-indexer",
   maximum_gas_limit: 200000,
   maximum_fee_per_gas_atomic: "1000000000",
   maximum_total_fee_atomic: "200000000000000",

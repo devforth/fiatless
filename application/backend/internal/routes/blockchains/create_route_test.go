@@ -97,7 +97,7 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 
 	wantMeta := runtimeconfig.DynamicEVMMetaV1{
 		SchemaVersion: 1, Environment: "testnet", ChainID: 137,
-		SignerProfile: "evm-hot-a", NodeProfile: "polygon-node", IndexerProfile: "polygon-indexer",
+		SignerProfile: "evm-hot-a", NodeProfile: "polygon-node",
 		Slip44: 60, NativeDecimals: 18,
 	}
 	metaBytes, err := json.Marshal(wantMeta)
@@ -190,12 +190,6 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 			wantError:  `Invalid dynamic EVM configuration: dynamic EVM node profile "other-chain-node" is unavailable for testnet chain 137`,
 		},
 		{
-			name: "indexer profile the catalog does not hold", nodeChain: "0x89",
-			body:       withField(func(r *CreateEVMChainRequestBody) { r.IndexerProfile = "missing-indexer" }),
-			wantStatus: http.StatusBadRequest,
-			wantError:  `Invalid dynamic EVM configuration: dynamic EVM indexer profile "missing-indexer" is unavailable for testnet`,
-		},
-		{
 			name: "built-in chain id", nodeChain: "0x89",
 			body:       withField(func(r *CreateEVMChainRequestBody) { r.ChainID = 1 }),
 			wantStatus: http.StatusBadRequest,
@@ -238,7 +232,7 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 			name: "field the schema does not know", nodeChain: "0x89",
 			body: `{"name":"Polygon","symbol":"POL","chain_id":137,"native_name":"Polygon","native_symbol":"POL",` +
 				`"native_decimals":18,"slip44":60,"signer_profile":"evm-hot-a","node_profile":"polygon-node",` +
-				`"indexer_profile":"polygon-indexer","rpc_url":"https://rpc.example.com"}`,
+				`"rpc_url":"https://rpc.example.com"}`,
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid request body",
 		},
@@ -254,7 +248,7 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 			if status != tc.wantStatus || errorMessage(body) != tc.wantError {
 				t.Fatalf("status = %d, error = %q; want %d %q", status, errorMessage(body), tc.wantStatus, tc.wantError)
 			}
-			for _, secret := range []string{routeTestMnemonic, routeTestAPIKey, "ROUTE_TEST_", "127.0.0.1"} {
+			for _, secret := range []string{routeTestMnemonic, "ROUTE_TEST_", "127.0.0.1"} {
 				if strings.Contains(fmt.Sprint(body["error"]), secret) {
 					t.Fatalf("public error carries deployment detail %q: %v", secret, body["error"])
 				}

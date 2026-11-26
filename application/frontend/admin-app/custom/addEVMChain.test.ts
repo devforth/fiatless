@@ -30,7 +30,6 @@ const polygon: RegistryChain = {
 const profiles = {
   signer_profile: " evm-hot-a ",
   node_profile: "base-node",
-  indexer_profile: "base-indexer",
   slip44: DEFAULT_EVM_SLIP44,
   fees: { gas: "200000", gwei: "1", total: "0.0002" },
 };
@@ -49,7 +48,6 @@ test("the payload is the backend's CreateEVMChainRequestBody, coin type 60 whate
     slip44: 60,
     signer_profile: "evm-hot-a",
     node_profile: "base-node",
-    indexer_profile: "base-indexer",
     maximum_gas_limit: 200000,
     maximum_fee_per_gas_atomic: "1000000000",
     maximum_total_fee_atomic: "200000000000000",
@@ -88,7 +86,6 @@ test("what the dialog can see is wrong is refused before a round trip, and nothi
   for (const [field, label] of [
     ["signer_profile", "Signer profile"],
     ["node_profile", "Node profile"],
-    ["indexer_profile", "Indexer profile"],
   ] as const) {
     assert.deepEqual(buildCreateEVMChainPayload(base, { ...profiles, [field]: "   " }), { error: `${label} ID is required.` });
   }

@@ -57,7 +57,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 			if err := decodeIdentity(json.RawMessage(row.Identity), &identity); err != nil || identity.Kind != "native" {
 				return AssetSnapshot{}, errors.New("EVM native asset identity is invalid")
 			}
-			snapshot.Native = &asset
+			snapshot.Native, snapshot.NativeRequested = &asset, true
 		case models.AssetStandardEVMERC20:
 			var identity struct {
 				ContractAddress string `json:"contract_address"`
@@ -80,8 +80,8 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 			return AssetSnapshot{}, fmt.Errorf("unsupported EVM history asset standard %q", row.Standard)
 		}
 	}
-	if job.Stream == StreamTokenTx {
-		// Token jobs need the native asset for the transaction fee; it is not a requested deposit asset.
+	if snapshot.Native == nil {
+		// Every fee is native: a token-only job decodes it too, and proves no native balance.
 		var nativeRows []historybackfill.HistoryAssetRow
 		if err := l.db.WithContext(ctx).Raw(`
 			SELECT asset.id AS chain_asset_id, revision.revision AS allowlist_revision,
@@ -118,11 +118,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 		if err := decodeIdentity(json.RawMessage(row.Identity), &identity); err != nil || identity.Kind != "native" {
 			return AssetSnapshot{}, errors.New("EVM token history native fee identity is invalid")
 		}
-		native := chainevm.Asset{ChainAssetID: row.ChainAssetID, Decimals: uint8(*row.Decimals)}
-		if snapshot.Native != nil && *snapshot.Native != native {
-			return AssetSnapshot{}, errors.New("EVM token history native fee asset conflicts with job snapshot")
-		}
-		snapshot.Native = &native
+		snapshot.Native = &chainevm.Asset{ChainAssetID: row.ChainAssetID, Decimals: uint8(*row.Decimals)}
 	}
 	return snapshot, nil
 }

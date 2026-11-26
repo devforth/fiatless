@@ -18,12 +18,10 @@ import (
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
-	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
-	"fiatless/pkg/services/etherscan"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -223,68 +221,6 @@ func (n *fakeNode) exposeEmptyBlock(position uint64) *types.Block {
 	return block
 }
 
-type fakeHistoryClient struct{}
-
-func (*fakeHistoryClient) ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error) {
-	return nil, nil
-}
-
-func (*fakeHistoryClient) ListInternalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error) {
-	return nil, nil
-}
-
-func (*fakeHistoryClient) ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error) {
-	return nil, nil
-}
-
-func (*fakeHistoryClient) GetTransactionByHash(context.Context, int64, string) (etherscan.ProxyTransaction, error) {
-	return etherscan.ProxyTransaction{}, nil
-}
-
-func (*fakeHistoryClient) GetTransactionReceipt(context.Context, int64, string) (etherscan.TransactionReceipt, error) {
-	return etherscan.TransactionReceipt{}, nil
-}
-
-func (*fakeHistoryClient) GetBlockByNumber(context.Context, int64, int64) (etherscan.BlockIdentity, error) {
-	return etherscan.BlockIdentity{}, nil
-}
-
-type fakeTerminalVerifier struct {
-	name string
-}
-
-type failingTerminalVerifier struct {
-	name  string
-	calls int
-}
-
-func (v *failingTerminalVerifier) Name() string { return v.name }
-
-func (v *failingTerminalVerifier) VerifyTerminal(
-	context.Context,
-	historyevm.TerminalVerificationRequest,
-) (historyevm.TerminalEvidence, error) {
-	v.calls++
-	return historyevm.TerminalEvidence{}, errors.New("provider response contained secret material")
-}
-
-func (v *fakeTerminalVerifier) Name() string {
-	if v == nil {
-		return ""
-	}
-	return v.name
-}
-
-func (v *fakeTerminalVerifier) VerifyTerminal(
-	_ context.Context,
-	request historyevm.TerminalVerificationRequest,
-) (historyevm.TerminalEvidence, error) {
-	return historyevm.TerminalEvidence{
-		Verifier: v.name, Provider: request.Provider, ChainID: request.ChainID,
-		IndexedThrough: request.FrozenPosition, BoundaryHash: request.FrozenBlockHash,
-	}, nil
-}
-
 type runtimeNetworkFixture struct {
 	network evmruntime.Network
 	node    *fakeNode
@@ -382,8 +318,7 @@ func seedRuntimeNetwork(
 		node: node, assetID: assetID,
 		network: evmruntime.Network{
 			BlockchainID: blockchainID, ChainID: evmChainID, NodeProvider: "test-node",
-			Node: node, History: &fakeHistoryClient{},
-			TerminalVerifier: &fakeTerminalVerifier{name: "test_indexed_through"},
+			Node: node, State: newFakeNodeState(node),
 		},
 	}
 }
@@ -494,8 +429,7 @@ func TestNewBundleValidationIsAllOrNothing(t *testing.T) {
 	missingNode := newFakeNode(8453, 41)
 	missing := evmruntime.Network{
 		BlockchainID: missingID, ChainID: 8453, NodeProvider: "test-node",
-		Node: missingNode, History: &fakeHistoryClient{},
-		TerminalVerifier: &fakeTerminalVerifier{name: "test_indexed_through"},
+		Node: missingNode, State: newFakeNodeState(missingNode),
 	}
 
 	bundle, err := evmruntime.NewBundle(
@@ -554,8 +488,7 @@ func TestNewBundleRejectsMissingDependenciesWithoutStartupWrites(t *testing.T) {
 		name   string
 		mutate func(*evmruntime.Network)
 	}{
-		{name: "history client", mutate: func(network *evmruntime.Network) { network.History = nil }},
-		{name: "terminal verifier", mutate: func(network *evmruntime.Network) { network.TerminalVerifier = nil }},
+		{name: "node state", mutate: func(network *evmruntime.Network) { network.State = nil }},
 		{name: "noncanonical provider", mutate: func(network *evmruntime.Network) { network.NodeProvider = " test-node " }},
 	}
 	for _, test := range tests {
@@ -747,123 +680,27 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 	}
 }
 
-func TestProvisionRejectsHistoricalCoverageBeforeAnyCheckpointWrite(t *testing.T) {
+// Provisioning reads no account state: a node that cannot serve it still credits deposits, and each wallet's
+// history fails by name (TestAStateTheNodeCannotServeRetriesThenFailsByName).
+func TestANodeThatCannotServeAccountStateStillProvisionsDeposits(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
-	verifier := &failingTerminalVerifier{name: "test_indexed_through"}
-	fixture.network.TerminalVerifier = verifier
+	state := newFakeNodeState(fixture.node)
+	state.failing = errors.New("missing trie node")
+	fixture.network.State = state
 	bundle, err := evmruntime.NewBundle(
 		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
 	)
 	if err != nil {
 		t.Fatalf("compose canonical EVM runtime: %v", err)
 	}
-	err = bundle.Provision(context.Background())
-	if err == nil || strings.Contains(err.Error(), "secret") ||
-		!strings.Contains(err.Error(), "terminal coverage is unavailable") {
-		t.Fatalf("history coverage admission error = %v", err)
+	if err := bundle.Provision(context.Background()); err != nil || !bundle.Ready() {
+		t.Fatalf("a node that cannot serve account state blocked deposit provisioning: %v", err)
 	}
-	requirePinnedOn(t, err, fixture.network.BlockchainID)
-	if verifier.calls != 1 {
-		t.Fatalf("history coverage verifier calls = %d, want fail-fast 1", verifier.calls)
-	}
-	if bundle.Ready() || bundle.Tasks() != nil {
-		t.Fatal("history coverage failure exposed runtime readiness or tasks")
-	}
-	assertRuntimeHasNoStartupWrites(t, db)
-}
-
-// Both halves on one runtime: deposits without the refusal make unproven coverage sweepable,
-// and the refusal without deposits is an outage.
-func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *testing.T) {
-	ctx := context.Background()
-	db := testutil.NewPostgresDB(t)
-	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
-	unprovable, err := historyevm.NewUnprovableTerminalVerifier(
-		"provider_boundary_block",
-		"it proves the provider can serve the frozen boundary block, not that the "+
-			"account or logs index is complete through it")
-	if err != nil {
-		t.Fatalf("build the unprovable verifier: %v", err)
-	}
-	fixture.network.TerminalVerifier = unprovable
-	bundle, err := evmruntime.NewBundle(
-		ctx, db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
-	)
-	if err != nil {
-		t.Fatalf("compose canonical EVM runtime: %v", err)
-	}
-
-	if err := bundle.Provision(ctx); err != nil {
-		t.Fatalf("an unprovable terminal verifier blocked deposit provisioning: %v", err)
-	}
-	if !bundle.Ready() || len(bundle.Tasks()) == 0 {
-		t.Fatalf("provisioned runtime exposed ready:%v tasks:%d", bundle.Ready(), len(bundle.Tasks()))
-	}
-	var checkpoints int64
-	if err := db.Model(&models.ChainSyncCheckpoint{}).
-		Where("blockchain_id = ?", blockchainID).Count(&checkpoints).Error; err != nil {
-		t.Fatal(err)
-	}
-	if checkpoints != 1 {
-		t.Fatalf("provisioned checkpoints = %d, want exactly the H/H+1 anchor", checkpoints)
-	}
-
-	verified := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verified,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("admit the native asset for deposits: %v", err)
-	}
-	walletID := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID,
-		"unprovable", 1, time.Now().UTC().Add(-time.Hour), 1)
-	enrolled, err := bundle.EnqueueExistingWallets(ctx, 5)
-	if err != nil || enrolled.Processed != 1 {
-		t.Fatalf("enrollment = %#v, %v; a runtime that provisions must still enroll", enrolled, err)
-	}
-
-	var historyTask *tasks.Task
-	emitted := bundle.Tasks()
-	for index := range emitted {
-		if emitted[index].Name == "canonical-evm-history-backfill" {
-			historyTask = &emitted[index]
-		}
-	}
-	if historyTask == nil {
-		t.Fatal("provisioned runtime emitted no history task")
-	}
-	// The retry budget is 5, so a merely retryable refusal leaves the wallet pending and fails here.
-	for attempt := 0; attempt < 2; attempt++ {
-		err := historyTask.Do(ctx)
-		if err != nil && !strings.Contains(err.Error(), "history_evm_terminal_coverage_unprovable") {
-			t.Fatalf("history task %d returned %v, want the unprovable refusal", attempt, err)
-		}
-	}
-
-	var status string
-	if err := db.Raw(
-		`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`, walletID,
-	).Scan(&status).Error; err != nil {
-		t.Fatal(err)
-	}
-	if status != "failed" {
-		t.Fatalf("wallet history status = %q, want a durable 'failed'; 'completed' "+
-			"would publish an address as fully read on coverage the verifier "+
-			"explicitly refused to certify, and nothing ever re-runs it", status)
-	}
-	var job models.HistoryBackfillJob
-	if err := db.First(&job, "deposit_wallet_id = ?", walletID).Error; err != nil {
-		t.Fatalf("load the refused job: %v", err)
-	}
-	if job.Status != models.HistoryBackfillJobStatusFailed || job.LastError == nil ||
-		!strings.Contains(*job.LastError, "history_evm_terminal_coverage_unprovable") {
-		t.Fatalf("refused job = status:%s error:%v; an operator who cannot tell this "+
-			"apart from a provider outage will retry instead of configuring a "+
-			"verifier that can answer", job.Status, job.LastError)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if len(state.reads) != 0 {
+		t.Fatalf("provisioning read account state at %d blocks, want none", len(state.reads))
 	}
 }
 
@@ -1345,9 +1182,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 }
 
 var (
-	_ evmruntime.Node             = (*fakeNode)(nil)
-	_ evmruntime.Node             = blockOnlyNode{}
-	_ historyevm.Client           = (*fakeHistoryClient)(nil)
-	_ historyevm.TerminalVerifier = (*fakeTerminalVerifier)(nil)
-	_ chainevm.RPC                = (*fakeNode)(nil)
+	_ evmruntime.Node = (*fakeNode)(nil)
+	_ evmruntime.Node = blockOnlyNode{}
+	_ chainevm.RPC    = (*fakeNode)(nil)
 )

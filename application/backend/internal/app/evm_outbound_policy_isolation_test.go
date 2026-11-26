@@ -91,13 +91,11 @@ func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
 // a restart writes nothing more.
 func TestABuiltInEVMNetworkPaysOutUnderItsCompiledDefault(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin)
+	newDynamicEVMFixture(t, admin)
 	head := &atomic.Int64{}
 	head.Store(100)
 	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head))
-	t.Setenv("ETHERSCAN_API_KEY", "app-indexer-key")
-	t.Setenv("ETHERSCAN_BASE_URL", fixture.indexer)
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
 	sepolia := evmNetworkID(sepoliaChainID)
 	for range 2 {

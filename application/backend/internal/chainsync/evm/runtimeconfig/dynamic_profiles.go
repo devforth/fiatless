@@ -38,7 +38,6 @@ type DynamicEVMMetaV1 struct {
 	ChainID        int64  `json:"chain_id"`
 	SignerProfile  string `json:"signer_profile"`
 	NodeProfile    string `json:"node_profile"`
-	IndexerProfile string `json:"indexer_profile"`
 	Slip44         uint32 `json:"slip44"`
 	NativeDecimals int    `json:"native_decimals"`
 }
@@ -61,15 +60,6 @@ type DynamicNodeProfileConfig struct {
 	ScannerPrefetchDepth int `json:"scanner_prefetch_depth"`
 }
 
-type DynamicIndexerProfileConfig struct {
-	ID          string  `json:"id"`
-	Environment string  `json:"environment"`
-	Provider    string  `json:"provider"`
-	BaseURL     string  `json:"base_url"`
-	APIKeyEnv   string  `json:"api_key_env"`
-	RPS         float64 `json:"rps"`
-}
-
 type ResolvedDynamicSignerProfile struct {
 	ID         string
 	Mnemonic   string
@@ -88,19 +78,9 @@ type ResolvedDynamicNodeProfile struct {
 	ScannerPrefetchDepth int
 }
 
-type ResolvedDynamicIndexerProfile struct {
-	ID           string
-	Provider     string
-	BaseURL      string
-	APIKeyEnv    string
-	RPS          float64
-	AllowPrivate bool
-}
-
 type ResolvedDynamicProfiles struct {
-	Signer  ResolvedDynamicSignerProfile
-	Node    ResolvedDynamicNodeProfile
-	Indexer ResolvedDynamicIndexerProfile
+	Signer ResolvedDynamicSignerProfile
+	Node   ResolvedDynamicNodeProfile
 }
 
 // Only selected profiles resolve secrets, so a stale unused profile cannot break other networks.
@@ -108,15 +88,13 @@ type DynamicProfileCatalog struct {
 	allowPrivate bool
 	signers      map[string]DynamicSignerProfileConfig
 	nodes        map[string]DynamicNodeProfileConfig
-	indexers     map[string]DynamicIndexerProfileConfig
 }
 
-func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowPrivate bool) (*DynamicProfileCatalog, error) {
+func ParseDynamicProfileCatalog(signerJSON, nodeJSON string, allowPrivate bool) (*DynamicProfileCatalog, error) {
 	catalog := &DynamicProfileCatalog{
 		allowPrivate: allowPrivate,
 		signers:      make(map[string]DynamicSignerProfileConfig),
 		nodes:        make(map[string]DynamicNodeProfileConfig),
-		indexers:     make(map[string]DynamicIndexerProfileConfig),
 	}
 
 	var signers []DynamicSignerProfileConfig
@@ -179,35 +157,15 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 		catalog.nodes[profile.ID] = profile
 	}
 
-	var indexers []DynamicIndexerProfileConfig
-	if err := decodeOptionalStrictJSONArray(indexerJSON, &indexers); err != nil {
-		return nil, catalogRefusal("EVM_DYNAMIC_INDEXER_PROFILES_JSON", "indexer", err)
-	}
-	for _, profile := range indexers {
-		if !ValidDynamicProfileName(profile.ID) ||
-			!validDynamicEnvironment(profile.Environment) ||
-			profile.Provider != "etherscan_v2" ||
-			!ValidDynamicEnvName(profile.APIKeyEnv) || !ValidDynamicRPS(profile.RPS) {
-			return nil, errors.New("EVM dynamic indexer profile catalog contains invalid identity, provider, environment reference, or RPS")
-		}
-		if err := ValidateDynamicServiceURL(profile.BaseURL, profile.Environment, allowPrivate, DynamicServiceIndexer); err != nil {
-			return nil, fmt.Errorf("EVM dynamic indexer profile %q endpoint is unsafe: %w", profile.ID, err)
-		}
-		if _, duplicate := catalog.indexers[profile.ID]; duplicate {
-			return nil, fmt.Errorf("EVM dynamic indexer profile %q is duplicated", profile.ID)
-		}
-		catalog.indexers[profile.ID] = profile
-	}
-
 	return catalog, nil
 }
 
 // Errors name only profile IDs, never env names or values.
-func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signerID, nodeID, indexerID string) (ResolvedDynamicProfiles, error) {
+func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signerID, nodeID string) (ResolvedDynamicProfiles, error) {
 	if c == nil || !validDynamicEnvironment(environment) || chainID <= 0 {
 		return ResolvedDynamicProfiles{}, errors.New("dynamic EVM profile resolution requires a catalog, environment, and positive chain ID")
 	}
-	if !ValidDynamicProfileName(signerID) || !ValidDynamicProfileName(nodeID) || !ValidDynamicProfileName(indexerID) {
+	if !ValidDynamicProfileName(signerID) || !ValidDynamicProfileName(nodeID) {
 		return ResolvedDynamicProfiles{}, errors.New("dynamic EVM metadata contains an invalid profile reference")
 	}
 
@@ -236,16 +194,8 @@ func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signe
 	if !ok || strings.TrimSpace(rpcURL) == "" {
 		return ResolvedDynamicProfiles{}, fmt.Errorf("dynamic EVM node profile %q RPC reference is unresolved", nodeID)
 	}
-	if err := ValidateDynamicServiceURL(rpcURL, environment, c.allowPrivate, DynamicServiceNode); err != nil {
+	if err := ValidateDynamicServiceURL(rpcURL, environment, c.allowPrivate); err != nil {
 		return ResolvedDynamicProfiles{}, fmt.Errorf("dynamic EVM node profile %q endpoint is unsafe: %w", nodeID, err)
-	}
-
-	indexer, ok := c.indexers[indexerID]
-	if !ok || indexer.Environment != environment {
-		return ResolvedDynamicProfiles{}, fmt.Errorf("dynamic EVM indexer profile %q is unavailable for %s", indexerID, environment)
-	}
-	if key, exists := os.LookupEnv(indexer.APIKeyEnv); !exists || strings.TrimSpace(key) == "" {
-		return ResolvedDynamicProfiles{}, fmt.Errorf("dynamic EVM indexer profile %q API-key reference is unresolved", indexerID)
 	}
 
 	return ResolvedDynamicProfiles{
@@ -257,10 +207,6 @@ func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signe
 			ID: node.ID, ChainID: node.ChainID, Provider: node.Provider,
 			RPCURL: rpcURL, RPS: node.RPS, AllowPrivate: c.allowPrivate,
 			ScannerPrefetchDepth: node.ScannerPrefetchDepth,
-		},
-		Indexer: ResolvedDynamicIndexerProfile{
-			ID: indexer.ID, Provider: indexer.Provider, BaseURL: indexer.BaseURL,
-			APIKeyEnv: indexer.APIKeyEnv, RPS: indexer.RPS, AllowPrivate: c.allowPrivate,
 		},
 	}, nil
 }
@@ -300,42 +246,22 @@ func validDynamicEnvironment(value string) bool {
 	return value == DynamicEnvironmentTestnet || value == DynamicEnvironmentMainnet
 }
 
-type DynamicServiceKind int
-
-const (
-	DynamicServiceNode DynamicServiceKind = iota
-	DynamicServiceIndexer
-)
-
 // Literal private addresses still need an explicit deployment override (SSRF).
-func ValidateDynamicServiceURL(raw, environment string, allowPrivate bool, kind DynamicServiceKind) error {
+func ValidateDynamicServiceURL(raw, environment string, allowPrivate bool) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" {
 		return errors.New("absolute service URL is required")
 	}
-	if parsed.User != nil || parsed.Fragment != "" || (kind == DynamicServiceIndexer && parsed.RawQuery != "") {
-		return errors.New("credentials, fragments, or unsupported query parameters are not allowed")
+	if parsed.User != nil || parsed.Fragment != "" {
+		return errors.New("credentials or fragments are not allowed")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	switch kind {
-	case DynamicServiceNode:
-		if environment == DynamicEnvironmentMainnet {
-			if scheme != "https" {
-				return errors.New("mainnet node URL must use HTTPS")
-			}
-		} else if scheme != "http" && scheme != "https" {
-			return errors.New("node URL must use HTTP or HTTPS")
+	if environment == DynamicEnvironmentMainnet {
+		if scheme != "https" {
+			return errors.New("mainnet node URL must use HTTPS")
 		}
-	case DynamicServiceIndexer:
-		if environment == DynamicEnvironmentMainnet {
-			if scheme != "https" {
-				return errors.New("mainnet indexer URL must use HTTPS")
-			}
-		} else if scheme != "http" && scheme != "https" {
-			return errors.New("indexer URL must use HTTP or HTTPS")
-		}
-	default:
-		return errors.New("unknown dynamic EVM service kind")
+	} else if scheme != "http" && scheme != "https" {
+		return errors.New("node URL must use HTTP or HTTPS")
 	}
 	if allowPrivate {
 		return nil

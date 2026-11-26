@@ -944,32 +944,12 @@
       "default": ""
     },
     {
-      "name": "ETHERSCAN_API_KEY",
-      "default": ""
-    },
-    {
-      "name": "ETHERSCAN_BASE_URL",
-      "default": "https://api.etherscan.io/v2/api"
-    },
-    {
-      "name": "ETHERSCAN_RPS",
-      "default": "2"
-    },
-    {
       "name": "EVM_CANONICAL_CONFIRMATIONS",
       "default": "12"
     },
     {
-      "name": "EVM_CANONICAL_TERMINAL_VERIFIER",
-      "default": ""
-    },
-    {
       "name": "EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS",
       "default": "false"
-    },
-    {
-      "name": "EVM_DYNAMIC_INDEXER_PROFILES_JSON",
-      "default": ""
     },
     {
       "name": "EVM_DYNAMIC_NODE_PROFILES_JSON",

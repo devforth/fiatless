@@ -130,7 +130,7 @@ func settleAnEIP1559PayoutAs(t *testing.T, succeeded bool) evmPayoutReinclusion 
 
 	bundle, err := evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{
 		BlockchainID: blockchainID, ChainID: evmLaneChainID, NodeProvider: "evm-runtime-reorg", Node: node,
-		History: &evmLaneHistoryClient{}, TerminalVerifier: &evmLaneTerminalVerifier{},
+		State: evmLaneState{},
 	}}, evmLaneRuntimeConfig())
 	if err != nil {
 		t.Fatal(err)

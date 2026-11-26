@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,8 @@ type stateNode struct {
 	url   string
 	mu    sync.Mutex
 	reads []stateRead
+	// The native balance every account holds; zero is untouched.
+	balance atomic.Int64
 }
 
 func newStateNode(t *testing.T, chainID int64, head *atomic.Int64) *stateNode {
@@ -76,8 +79,10 @@ func newStateNode(t *testing.T, chainID int64, head *atomic.Int64) *stateNode {
 func (n *stateNode) answer(method string, params []json.RawMessage) (any, bool) {
 	var result any
 	switch method {
-	case "eth_getTransactionCount", "eth_getBalance":
+	case "eth_getTransactionCount":
 		result = "0x0"
+	case "eth_getBalance":
+		result = fmt.Sprintf("0x%x", n.balance.Load())
 	case "eth_getCode":
 		result = "0x"
 	default:
@@ -113,28 +118,6 @@ func (n *stateNode) readsOf(account string) []stateRead {
 	return matching
 }
 
-// Counts every request; the envelope is Etherscan's empty answer so nothing downstream breaks.
-func countingIndexer(t *testing.T) (string, func() int) {
-	t.Helper()
-	var mu sync.Mutex
-	calls := 0
-	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		calls++
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": "0", "message": "No transactions found", "result": []any{},
-		})
-	}))
-	t.Cleanup(indexer.Close)
-	return indexer.URL, func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		return calls
-	}
-}
-
 // The deployment runs as fiatless_runtime; the owner connection is only for the audited mainnet step.
 func runtimeRoleDB(t *testing.T, owner *gorm.DB) *gorm.DB {
 	t.Helper()
@@ -153,7 +136,7 @@ func runtimeRoleDB(t *testing.T, owner *gorm.DB) *gorm.DB {
 	return db
 }
 
-// Mainnet boots on node_state with no Etherscan key, and an allocated wallet completes from the node alone.
+// Mainnet boots with no indexer, and an allocated wallet completes from the node alone.
 func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -173,16 +156,11 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	head := &atomic.Int64{}
 	head.Store(100)
 	node := newStateNode(t, evmEthereumMainnetChainID, head)
-	indexerURL, indexerCalls := countingIndexer(t)
 	chain := loadEVMChain(t, db, node.url, map[string]string{
-		"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
-		"ETHERSCAN_BASE_URL":              indexerURL,
-		"ETHERSCAN_API_KEY":               "",
-
 		"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
 	}, config.ModeMainnet)
 	if err := chain.Provision(ctx); err != nil {
-		t.Fatalf("mainnet EVM on node_state did not compose: %v", err)
+		t.Fatalf("mainnet EVM did not compose: %v", err)
 	}
 	scheduled := chain.Tasks()
 	if err := chain.ValidateTasks(scheduled); err != nil {
@@ -267,9 +245,6 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	}
 	if status != "completed" {
 		t.Fatalf("mainnet wallet history = %q, want completed from the node", status)
-	}
-	if calls := indexerCalls(); calls != 0 {
-		t.Fatalf("the indexer was asked %d times; node_state certifies from the node alone", calls)
 	}
 	asked := map[string]bool{}
 	for _, read := range node.readsOf(wallet.Address) {

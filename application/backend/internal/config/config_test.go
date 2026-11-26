@@ -322,12 +322,9 @@ func TestDynamicEVMConfigEnvironmentAndDefaults(t *testing.T) {
 	cfg := loadConfigFromMap(t, map[string]string{
 		"EVM_DYNAMIC_SIGNER_PROFILES_JSON":    `[{"id":"signer"}]`,
 		"EVM_DYNAMIC_NODE_PROFILES_JSON":      `[{"id":"node"}]`,
-		"EVM_DYNAMIC_INDEXER_PROFILES_JSON":   `[{"id":"indexer"}]`,
 		"EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS": "true",
 	}).DynamicEVM
-	if cfg.SignerProfilesJSON != `[{"id":"signer"}]` ||
-		cfg.NodeProfilesJSON != `[{"id":"node"}]` ||
-		cfg.IndexerProfilesJSON != `[{"id":"indexer"}]` {
+	if cfg.SignerProfilesJSON != `[{"id":"signer"}]` || cfg.NodeProfilesJSON != `[{"id":"node"}]` {
 		t.Fatalf("catalog environment mapping = %#v", cfg)
 	}
 	if !cfg.AllowPrivateEndpoints {

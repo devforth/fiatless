@@ -274,24 +274,20 @@ func TestAnAttemptThatComposesInPartKeepsNoConnectionOpen(t *testing.T) {
 	requireComposed(t, application, "Bitcoin", evmChainName)
 	requireOnlyFailure(t, application, evmChainName, fmt.Sprintf("network eip155:%d", lateEVMChainID), "identity")
 	// What the composed network itself holds open stays; the attempts may add nothing to it.
-	node, indexer := healthy.open.Load(), fixture.indexerConns.open.Load()
-	dialled, asked := healthy.accepted.Load(), fixture.indexerConns.accepted.Load()
+	node, dialled := healthy.open.Load(), healthy.accepted.Load()
 
 	retry, stop := retryLeftOut(t, application, 5*time.Millisecond, 20*time.Millisecond)
 	awaitAttempts(t, application, retry, 10)
 	stop()
-	if healthy.accepted.Load() < dialled+10 || fixture.indexerConns.accepted.Load() < asked+10 ||
-		wrong.accepted.Load() < 11 {
-		t.Fatalf("10 attempts dialled the healthy node %d times, its indexer %d and the wrong node %d: "+
-			"an attempt did not compose the healthy network", healthy.accepted.Load()-dialled,
-			fixture.indexerConns.accepted.Load()-asked, wrong.accepted.Load())
+	if healthy.accepted.Load() < dialled+10 || wrong.accepted.Load() < 11 {
+		t.Fatalf("10 attempts dialled the healthy node %d times and the wrong node %d: "+
+			"an attempt did not compose the healthy network", healthy.accepted.Load()-dialled, wrong.accepted.Load())
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for healthy.open.Load() > node || fixture.indexerConns.open.Load() > indexer || wrong.open.Load() > 0 {
+	for healthy.open.Load() > node || wrong.open.Load() > 0 {
 		if time.Now().After(deadline) {
-			t.Fatalf("after 10 attempts %d connections stay open to the healthy node (composed %d), %d to its "+
-				"indexer (composed %d) and %d to the wrong node", healthy.open.Load(), node,
-				fixture.indexerConns.open.Load(), indexer, wrong.open.Load())
+			t.Fatalf("after 10 attempts %d connections stay open to the healthy node (composed %d) and %d to "+
+				"the wrong node", healthy.open.Load(), node, wrong.open.Load())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -381,20 +377,6 @@ func TestANodeThatStopsAnsweringMidCompositionLeavesOutOnlyItsNetwork(t *testing
 			requireOnlyTheStuckNetworkLeftOut(t, asked, answers, answer)
 		})
 	}
-	t.Run("its indexer", func(t *testing.T) {
-		admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-		fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
-		url, asked, answer := stopsAnsweringAfter(t, evmTestIndexerHandler(t), 0)
-		profiles := os.Getenv("EVM_DYNAMIC_INDEXER_PROFILES_JSON")
-		profile := fmt.Sprintf(`"id":"app-indexer-%d","environment":"testnet","provider":"etherscan_v2","base_url":`,
-			lateEVMChainID)
-		if !strings.Contains(profiles, profile+fmt.Sprintf("%q", fixture.indexer)) {
-			t.Fatalf("no indexer profile for eip155:%d in %s", lateEVMChainID, profiles)
-		}
-		t.Setenv("EVM_DYNAMIC_INDEXER_PROFILES_JSON", strings.Replace(profiles,
-			profile+fmt.Sprintf("%q", fixture.indexer), profile+fmt.Sprintf("%q", url), 1))
-		requireOnlyTheStuckNetworkLeftOut(t, asked, 0, answer)
-	})
 }
 
 func requireOnlyTheStuckNetworkLeftOut(t *testing.T, asked *atomic.Int64, answers int64, answer func()) {

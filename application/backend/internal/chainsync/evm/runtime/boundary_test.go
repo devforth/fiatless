@@ -16,7 +16,6 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
-	"fiatless/pkg/services/etherscan"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -24,16 +23,6 @@ import (
 )
 
 // Lives here, not in scan: scan cannot import the EVM history adapter without a cycle.
-
-type unusedHistoryClient struct{}
-
-func (unusedHistoryClient) ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error) {
-	return nil, errors.New("unexpected history client call")
-}
-
-func (unusedHistoryClient) ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error) {
-	return nil, errors.New("unexpected history client call")
-}
 
 type unusedCanonicalSource struct{}
 
@@ -153,17 +142,16 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapters, err := historyevm.NewAdapters(
-		blockchainID, 1, unusedHistoryClient{}, unusedCanonicalSource{},
-		boundaryProbeAssetLoader{}, historyevm.Config{},
+	adapter, err := historyevm.NewAdapter(
+		blockchainID, db, newFakeNodeState(newFakeNode(1, 1)), unusedCanonicalSource{}, boundaryProbeAssetLoader{},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Reaching the asset probe proves the boundary was accepted; a rejected one fails before it.
-	_, err = adapters[0].FetchPage(context.Background(), historybackfill.Job{
-		BlockchainID: blockchainID, Provider: historyevm.ProviderEtherscanV2,
-		Stream: historyevm.StreamTxList, FrozenUpperBoundary: boundary,
+	_, err = adapter.FetchPage(context.Background(), historybackfill.Job{
+		BlockchainID: blockchainID, Provider: historyevm.ProviderNode,
+		Stream: historyevm.StreamHistory, FrozenUpperBoundary: boundary,
 		OpaqueCursor: json.RawMessage(`{}`), AllowlistRevision: 1,
 	})
 	if err == nil || !strings.Contains(err.Error(), "boundary accepted before asset probe") {

@@ -19,20 +19,17 @@ import (
 func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	nodeURL := evmCompositionNodeFor(t, dynamicProvisionChainID)
-	indexerURL := evmCompositionIndexer(t)
 	blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
 	// Sweeping prices with the network's fee policy; unpriced, the network is skipped for an unrelated reason.
 	stageEVMFeePolicy(t, db, blockchainID)
 
 	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 	t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-	t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
 
 	chain := &evmChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(),
 		Lookuper: envconfig.MapLookuper(map[string]string{
-			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 			// No built-in mnemonic, so the sweepKeyMaterial fallback cannot stand in for a lost resolver.
 			"EVM_SWEEP_ENABLED":    "true",
 			"EVM_OUTBOUND_ENABLED": "true",
@@ -44,7 +41,7 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 	enabled, err := chain.Init(Deps{
 		Context: context.Background(), Mode: config.ModeTestnet,
 		DB: db, Repos: repositories.NewRepositories(db),
-		DynamicEVMProfiles:         dynamicProvisionCatalog(t, indexerURL),
+		DynamicEVMProfiles:         dynamicProvisionCatalog(t),
 		DynamicEVMAdmissionTimeout: 10 * time.Second,
 		DynamicEVMMaxNetworks:      8,
 	})
@@ -108,15 +105,13 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 			stageEVMFeePolicy(t, db, blockchainID)
 			t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 			t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-			t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
 
 			chain := &evmChain{}
 			if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 				Target: chain.Config(),
 				Lookuper: envconfig.MapLookuper(map[string]string{
-					"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-					"EVM_SWEEP_ENABLED":               "true",
-					"EVM_OUTBOUND_ENABLED":            "true",
+					"EVM_SWEEP_ENABLED":    "true",
+					"EVM_OUTBOUND_ENABLED": "true",
 				}),
 			}); err != nil {
 				t.Fatalf("process EVM configuration: %v", err)
@@ -124,7 +119,7 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 			if enabled, err := chain.Init(Deps{
 				Context: context.Background(), Mode: config.ModeTestnet,
 				DB: db, Repos: repositories.NewRepositories(db),
-				DynamicEVMProfiles:         dynamicProvisionCatalog(t, evmCompositionIndexer(t)),
+				DynamicEVMProfiles:         dynamicProvisionCatalog(t),
 				DynamicEVMAdmissionTimeout: 10 * time.Second,
 				DynamicEVMMaxNetworks:      8,
 			}); err != nil || !enabled {

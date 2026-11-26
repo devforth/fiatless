@@ -30,11 +30,9 @@ func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) 
 			stageEVMFeePolicy(t, db, seedDynamicMetaNetwork(t, db, dynamicProvisionChainID))
 			t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 			t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-			t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
 			environment := map[string]string{
-				"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-				"EVM_SWEEP_ENABLED":               "true",
-				"EVM_OUTBOUND_ENABLED":            "true",
+				"EVM_SWEEP_ENABLED":    "true",
+				"EVM_OUTBOUND_ENABLED": "true",
 			}
 			if tc.configured != "" {
 				environment["EVM_MAX_REORG_DEPTH"] = tc.configured
@@ -48,7 +46,7 @@ func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) 
 			if enabled, err := chain.Init(Deps{
 				Context: context.Background(), Mode: config.ModeTestnet,
 				DB: db, Repos: repositories.NewRepositories(db),
-				DynamicEVMProfiles:         dynamicProvisionCatalog(t, evmCompositionIndexer(t)),
+				DynamicEVMProfiles:         dynamicProvisionCatalog(t),
 				DynamicEVMAdmissionTimeout: 10 * time.Second,
 				DynamicEVMMaxNetworks:      8,
 			}); err != nil || !enabled {

@@ -194,8 +194,7 @@ func seedUntraceableDynamicNetwork(t *testing.T, db *gorm.DB, nodeURL string) (u
 	blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
 	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 	t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-	t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
-	return blockchainID, dynamicProvisionProfiles(t, evmCompositionIndexer(t))
+	return blockchainID, dynamicProvisionProfiles(t)
 }
 
 // The BIP-39 test vector's m/44'/60'/0'/0/0 address: the dynamic network's main wallet, which the scanner tracks.
@@ -208,15 +207,13 @@ func composeDynamicNetwork(
 	t.Helper()
 	ctx := context.Background()
 	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(profiles.SignerProfilesJSON, profiles.NodeProfilesJSON,
-		profiles.IndexerProfilesJSON, profiles.AllowPrivateEndpoints)
+		profiles.AllowPrivateEndpoints)
 	if err != nil {
 		t.Fatal(err)
 	}
 	composed := &evmChain{}
 	if err := envconfig.ProcessWith(ctx, &envconfig.Config{Target: composed.Config(),
-		Lookuper: envconfig.MapLookuper(map[string]string{
-			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-		})}); err != nil {
+		Lookuper: envconfig.MapLookuper(map[string]string{})}); err != nil {
 		t.Fatal(err)
 	}
 	if enabled, err := composed.Init(Deps{Context: ctx, Mode: config.ModeTestnet, DB: db,

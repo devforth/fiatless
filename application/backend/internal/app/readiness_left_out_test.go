@@ -49,14 +49,14 @@ func TestReadinessNamesWhatWasLeftOutAndWhy(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Bitcoin: initialize: invalid bitcoin address type",
-		"EVM (Ethereum/BSC): network eip155:80003:", "API-key reference is unresolved",
+		"EVM (Ethereum/BSC): network eip155:80003:", "RPC reference is unresolved",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("the chains check %q does not say %q", detail, want)
 		}
 	}
 	body := response.Body.String()
-	for _, secret := range []string{"abandon", "rpc-path-secret", "query-secret", "app-indexer-key"} {
+	for _, secret := range []string{"abandon", "rpc-path-secret", "query-secret"} {
 		if strings.Contains(body, secret) {
 			t.Fatalf("the unauthenticated /readyz body leaked %q: %s", secret, body)
 		}
@@ -102,7 +102,7 @@ func TestReadinessNamesTheNextCompositionAttempt(t *testing.T) {
 		}
 		for _, want := range []string{
 			"next composition attempt at " + next.UTC().Format(time.RFC3339) + " (0 so far)",
-			"Bitcoin: initialize: invalid bitcoin address type", "API-key reference is unresolved",
+			"Bitcoin: initialize: invalid bitcoin address type", "RPC reference is unresolved",
 		} {
 			if check.Status != "failed" || !strings.Contains(check.Detail, want) {
 				t.Fatalf("the chains check %s %q does not say %q", check.Status, check.Detail, want)

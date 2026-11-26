@@ -60,14 +60,14 @@ func TestReadinessNamesEachNetworkTheDatabaseScannedThatThisStartDoesNotRun(t *t
 	t.Run("a network left out is reported as before, not as unwatched", func(t *testing.T) {
 		boot := app.StartedOnceWithThreeNetworks(t)
 		t.Setenv("BITCOIN_WALLET_ADDRESS_TYPE", "bech32")
-		t.Setenv("ETHERSCAN_API_KEY", "")
+		t.Setenv("ETHEREUM_SCANNER_PREFETCH_DEPTH", "deep")
 		code, chains := readinessChains(t, boot())
 		if code != http.StatusServiceUnavailable || chains.Status != "failed" {
 			t.Fatalf("/readyz = %d, chains %s, want 503 failed", code, chains.Status)
 		}
 		for _, want := range []string{
 			"configured but not composed", "Bitcoin: initialize: invalid bitcoin address type",
-			"network eip155:11155111", "requires an Etherscan API key",
+			"network eip155:11155111", "ETHEREUM_SCANNER_PREFETCH_DEPTH is not a whole number",
 		} {
 			if !strings.Contains(chains.Detail, want) {
 				t.Fatalf("the chains check %q does not say %q", chains.Detail, want)

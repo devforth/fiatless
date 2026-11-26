@@ -59,11 +59,11 @@ Prepare these non-secret values in the approved change ticket:
 - existing `blockchains.id` UUID;
 - canonical positive decimal EIP-155 chain ID;
 - exact built-in and active dynamic network set;
-- node and indexer provider names, actual provider provenance, and secret-store
+- node provider names, actual provider provenance, and secret-store
   references;
-- for dynamic EVM, the refs-only schema-v1 metadata hash and signer, node, and
-  indexer profile IDs; separately record the selected deployment-catalog
-  provider, endpoint/environment references, and RPS (never secret values);
+- for dynamic EVM, the refs-only schema-v1 metadata hash and signer and node
+  profile IDs; separately record the selected deployment-catalog provider,
+  endpoint/environment references, and RPS (never secret values);
 - for every EVM network, the exact `bip44` signer binding: signer profile,
   SLIP-44 coin type, derived index-0 main address/path, actor, reason, and
   independent derivation review; built-ins use profile `ethereum-env` or
@@ -72,8 +72,6 @@ Prepare these non-secret values in the approved change ticket:
 - restricted-transport review for every RPC endpoint: built-in Ethereum/BSC
   deliberately permit deployment-owned private/loopback addresses, while a
   dynamic endpoint requires an explicitly approved private-RPC exception;
-- terminal verifier name and evidence contract;
-- explicit approval if the weaker `provider_boundary_block` verifier is used;
 - allowlist revision/content hash;
 - every admitted asset's lifecycle state and deposit/withdraw/sweep flags;
 - confirmation policy UUID, version, mode, and count/target (for a built-in
@@ -126,14 +124,9 @@ below in your own sign-off record. At minimum:
   without a valid revision keeps its deposits and pays and sweeps nothing:
   `/readyz`'s `money_lanes` names its sweep skip, and a newest revision that
   does not validate is refused, never replaced by an older one or a default;
-- select an explicit `EVM_CANONICAL_TERMINAL_VERIFIER`: `node_state` (the
-  one accepted on mainnet, see section 5) or the weaker
-  `provider_boundary_block` proxy; unset or unknown, every EVM network is left
-  out;
-- configure built-in node endpoints/rates; `ETHERSCAN_API_KEY` is needed only
-  when the verifier is not `node_state`, which never asks an indexer, and a
-  built-in network without it is then left out;
-- configure the three dynamic profile catalogs and keep the selected profiles in
+- configure built-in node endpoints/rates; EVM history asks no indexer, so no
+  indexer key is needed (section 5);
+- configure the two dynamic profile catalogs and keep the selected profiles in
   the same environment as root `MODE` (admission is bounded by a fixed 15s
   timeout and 32 networks; above that, no dynamic network is admitted);
 - record `EVM_MAX_REORG_DEPTH` even when the approved value equals the code
@@ -161,11 +154,10 @@ below in your own sign-off record. At minimum:
 `EVM_WALLET_SYNC_ENABLED`, `EVM_WALLET_SYNC_CONFIRMATIONS`,
 `ETHERSCAN_PAGE_SIZE` and `ETHERSCAN_MAX_PAGES_PER_RUN` no longer exist: they
 belonged to the superseded recurring wallet-sync engine, which has been
-deleted along with its settings. Setting them has no effect. Under
-`provider_boundary_block`, canonical history reuses only `ETHERSCAN_API_KEY`,
-`ETHERSCAN_BASE_URL` and `ETHERSCAN_RPS`; its historical shape is fixed in code
-at page size `100`, start block `0`, `txlist + tokentx`, with internal traces
-disabled. Under `node_state` no indexer client is composed at all.
+deleted along with its settings. `ETHERSCAN_API_KEY`, `ETHERSCAN_BASE_URL`,
+`ETHERSCAN_RPS`, `EVM_CANONICAL_TERMINAL_VERIFIER` and
+`EVM_DYNAMIC_INDEXER_PROFILES_JSON` are gone too: EVM history reads only the
+network's own node. Setting them has no effect.
 
 Each chain's task set is checked on its own before anything is scheduled. An
 enabled chain that returns no tasks, or an EVM plan that differs from the one
@@ -197,7 +189,7 @@ to verify the chain afterwards are in
 
 Outside mainnet, an API key with `admin:chains` may call
 `POST /api/v1/blockchains`. The Back Office form sends only schema-v1 public
-values and signer/node/indexer profile IDs; it never sends an environment name,
+values and signer/node profile IDs; it never sends an environment name,
 mnemonic, passphrase, raw RPC URL, provider/RPS override, or API-key value. The
 handler strictly validates the request, rejects the four reserved built-in chain
 IDs, requires explicit `native_decimals=18`, derives the selected signer, and
@@ -610,33 +602,21 @@ Record the exact policy UUID/version in your mainnet sign-off record. A count
 such as TRON's test fixture `19` is not inherited by EVM and is never a universal
 mainnet default.
 
-## 5. Prepare node, indexer, and terminal coverage
+## 5. Prepare the node and its history proof
 
 For each configured network, prove all of these before calling `Provision`:
 
 1. The node's `eth_chainId` equals the migration-1 `eip155` reference.
 2. `latest` returns a non-zero header identity.
-3. Under `provider_boundary_block`, the historical client implements normal
-   transaction and ERC-20 log capabilities for the same numeric chain ID.
-   `node_state` composes no historical client.
-4. Under `provider_boundary_block`, the terminal verifier is called for both
-   `evm_txlist` and `evm_tokentx` with the exact planned
-   UUID/chain/provider/position/hash/revision request, and returns matching
-   evidence indexed through at least that position. `node_state` proves one
-   wallet at a time, so this network-wide preflight skips it without a node
-   call.
-
-5. The node answers `eth_getCode` for the GasPriceOracle predeploy, which
+3. The node answers `eth_getCode` for the GasPriceOracle predeploy, which
    decides whether the network is OP-stack (see [OP-stack networks](#op-stack-networks)).
 
 A network that fails any of these at startup is left out, and `/readyz` names
 it; the others are provisioned without it.
 
-Two verifiers are selectable, and they prove different things.
-
-`node_state` is the verifier accepted on mainnet, and the one
-`production.env.reference` sets. It proves a wallet this deployment allocated
-from the network's own node. It reads the account at the live scanner's latest
+EVM history asks no indexer, on every network: each wallet's one `evm_node` /
+`evm_history` job proves a wallet this deployment allocated from the network's
+own node. It reads the account at the live scanner's latest
 block C, bound to C's hash with `requireCanonical`, and requires all of these:
 the frozen boundary B is still the node's block at its height; C is at or above
 B; the nonce is 0; there is no code; and every balance of the job's assets
@@ -653,21 +633,9 @@ wallet that failed on `_nonce_nonzero` or `_code_present`, because that address
 was never fresh; the Count covers its balance. An address this deployment did
 not allocate has no history floor and is never certified.
 
-`provider_boundary_block` checks that the provider serves the exact boundary
-block/hash but cannot prove account or log index completeness below it, so on
-mainnet it never certifies completion. A future strong indexer verifier's
-documented contract must cover complete stream results from the fixed
-historical start block `0` through its returned `indexed_through` position.
-
 Do not record endpoint credentials or raw provider responses. Record a redacted
 test ID, provider documentation reference, position/hash, time, latency, and
 pass/fail result.
-
-On mainnet, select `node_state`. `provider_boundary_block` still composes
-there, but every deposit wallet's history then fails as
-`history_evm_terminal_coverage_unprovable`, so none is ever certified or swept.
-Setting either value is configuration, not approval, and testnet use does not
-grant mainnet approval.
 
 ## 5A. Node requirements and scanner throughput
 
@@ -1341,7 +1309,7 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   admission deadline leaves that row out; a dynamic row count above the
   configured cap leaves every dynamic row out, and the built-in networks still
   start;
-- dynamic node and indexer connections reject mixed public/private DNS answers,
+- dynamic node connections reject mixed public/private DNS answers,
   environment-proxy routing, redirects, and WS/WSS node URLs; an allow-private
   test fixture proves the explicit exception without weakening those controls;
 - each built-in proves its node chain ID before signer binding or wallet writes;
@@ -1359,8 +1327,8 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
 - the testnet Back Office sends references only; exact and concurrent replay is
   idempotent, conflict is visible, late failure rolls back all four catalog
   rows, and success returns `202 pending_restart` rather than claiming live use;
-- a missing/mismatched identity, policy, allowlist, node chain ID, terminal
-  verifier, or stream set leaves that network out;
+- a missing/mismatched identity, policy, allowlist, node chain ID or node
+  state reader leaves that network out;
 - a network that fails provisioning writes no checkpoint or block, and the
   other networks are provisioned without it;
 - successful provisioning creates exactly one checkpoint per network;
@@ -1383,7 +1351,7 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   the others schedule; a task-provider panic, an invalid task, or a duplicate
   name produces zero scheduled tasks;
 - an empty block still detects policy-head drift and does not advance;
-- indexer failure, reorg beyond the limit, and canonical content conflict fail
+- node failure, reorg beyond the limit, and canonical content conflict fail
   closed with the expected durable state.
 
 Read-only checkpoint inspection:
@@ -1414,8 +1382,7 @@ In the completed allocation transaction verify:
 
 - the checkpoint was healthy and locked;
 - its frozen boundary is `H = next_position - 1` with the exact hash/version;
-- one applicable native `evm_txlist` job and one applicable ERC-20
-  `evm_tokentx` job exist;
+- one `evm_node` / `evm_history` job exists, holding both requested assets;
 - every job has the same allowlist revision and immutable requested-asset rows;
 - the wallet is visible to live parsing only after that transaction commits;
 - history never selects a block above `H`.
@@ -1452,10 +1419,9 @@ approved.
 During the controlled window:
 
 1. deploy the reviewed manifest with exact `MODE=mainnet`,
-   `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`,
    the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, each built-in
    network's approved depth (section 4), all shared canonical values, and the
-   complete intended built-in/dynamic network set, including the three
+   complete intended built-in/dynamic network set, including the two
    deployment-owned dynamic catalogs;
 2. stop the previous deployment so no legacy or duplicate EVM task can run;
 3. take the approved backup and record restoration evidence;
@@ -1474,7 +1440,7 @@ During the controlled window:
    the configured profile, `bip44` coin type, derived index-0 address/path;
 7. verify each allowlisted asset has the approved active lifecycle state and
    deposit/withdraw/sweep flags before enabling its external operation;
-8. re-run identity, allowlist, policy, node, terminal-coverage, dynamic
+8. re-run identity, allowlist, policy, node, dynamic
    metadata/signer-reference, and SSRF checks;
 9. start the process: it provisions every network that passes and leaves out
    any that does not, naming it in `/readyz`;
@@ -1736,7 +1702,7 @@ catalog transaction and each built-in or dynamic network's signer-binding
 transaction each roll their own partial rows back. A successfully committed
 exact signer binding may remain if later manager initialization or
 canonical provisioning fails; restart revalidates it rather than replacing it.
-A terminal-coverage or provisioning failure occurs before checkpoint
+A provisioning failure occurs before checkpoint
 persistence or rolls the shared checkpoint transaction back; the networks that
 did not fail are then provisioned again without the one that did.
 

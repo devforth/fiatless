@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +28,9 @@ import (
 	"fiatless/internal/routes"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
-	"fiatless/pkg/services/etherscan"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
@@ -71,85 +70,7 @@ func (s *lifecycleEVMSource) Block(_ context.Context, position uint64) (scan.Blo
 	return block, nil
 }
 
-// Lies about everything but the hash: nothing else a provider says may reach the ledger.
-type lifecycleEVMIndexer struct {
-	address       string
-	from          string
-	txHash        string
-	blockHash     string
-	blockTime     time.Time
-	boundary      int64
-	listCalls     int
-	proxyCalls    int
-	boundaryCalls int
-	requests      []string
-}
-
-func (i *lifecycleEVMIndexer) ListNormalTransactions(
-	_ context.Context,
-	chainID int64,
-	address string,
-	startBlock, endBlock int64,
-	page, offset int,
-) ([]etherscan.Transaction, error) {
-	i.listCalls++
-	i.requests = append(i.requests, fmt.Sprintf("txlist:%d:%d:%d:%d", startBlock, endBlock, page, offset))
-	if chainID != lifecycleEVMChainID || address != i.address || startBlock != 0 ||
-		endBlock != i.boundary || page != 1 || offset != 10 {
-		return nil, errors.New("history query escaped its immutable lifecycle boundary")
-	}
-	// Adversarial on purpose: only the hash is true, so any leak moves the assertions below.
-	return []etherscan.Transaction{{
-		BlockNumber: strconv.FormatInt(i.boundary-7, 10),
-		TimeStamp:   strconv.FormatInt(i.blockTime.Add(-time.Hour).Unix(), 10),
-		Hash:        i.txHash, From: i.address, To: i.from,
-		Value: "5000000000000000000", GasPrice: "9000000000",
-		IsError: "1", TxReceiptStatus: "0", Input: "0xdeadbeef",
-	}}, nil
-}
-
-func (i *lifecycleEVMIndexer) ListInternalTransactions(
-	context.Context, int64, string, int64, int64, int, int,
-) ([]etherscan.Transaction, error) {
-	return nil, errors.New("unexpected lifecycle internal-transaction query")
-}
-
-func (i *lifecycleEVMIndexer) ListERC20TransferLogs(
-	context.Context, int64, string, string, bool, int64, int64, int, int,
-) ([]etherscan.TransferLog, error) {
-	return nil, errors.New("unexpected lifecycle token-log query")
-}
-
-// Counted and refused: never being called is what proves the amounts came from the node.
-func (i *lifecycleEVMIndexer) GetTransactionByHash(
-	context.Context, int64, string,
-) (etherscan.ProxyTransaction, error) {
-	i.proxyCalls++
-	return etherscan.ProxyTransaction{}, errors.New("indexer proxy is not canonical evidence")
-}
-
-func (i *lifecycleEVMIndexer) GetTransactionReceipt(
-	context.Context, int64, string,
-) (etherscan.TransactionReceipt, error) {
-	i.proxyCalls++
-	return etherscan.TransactionReceipt{}, errors.New("indexer proxy is not canonical evidence")
-}
-
-func (i *lifecycleEVMIndexer) GetBlockByNumber(
-	_ context.Context,
-	chainID, blockNumber int64,
-) (etherscan.BlockIdentity, error) {
-	i.boundaryCalls++
-	if chainID != lifecycleEVMChainID || blockNumber != i.boundary {
-		return etherscan.BlockIdentity{}, errors.New("unexpected lifecycle boundary proof")
-	}
-	return etherscan.BlockIdentity{
-		Number: "0x" + strconv.FormatInt(i.boundary, 16),
-		Hash:   i.blockHash,
-	}, nil
-}
-
-// Block-walking methods refuse: this path reads one transaction at a time.
+// Block-walking methods refuse: this path reads one transaction at a time, and the wallet's state is untouched.
 type lifecycleEVMNode struct {
 	header       *types.Header
 	transaction  *types.Transaction
@@ -157,6 +78,34 @@ type lifecycleEVMNode struct {
 	byHashCalls  int
 	receiptCalls int
 	headerCalls  int
+	stateCalls   int
+}
+
+func (n *lifecycleEVMNode) CallContext(_ context.Context, result any, method string, _ ...any) error {
+	n.stateCalls++
+	nonce, ok := result.(*hexutil.Uint64)
+	if !ok || method != "eth_getTransactionCount" {
+		return fmt.Errorf("lifecycle node does not answer %s", method)
+	}
+	*nonce = 0
+	return nil
+}
+
+func (n *lifecycleEVMNode) BalanceAtCanonicalHash(context.Context, common.Address, common.Hash) (*big.Int, error) {
+	n.stateCalls++
+	return new(big.Int), nil
+}
+
+func (n *lifecycleEVMNode) ERC20BalanceAtCanonicalHash(
+	context.Context, common.Address, common.Address, common.Hash,
+) (*big.Int, error) {
+	n.stateCalls++
+	return new(big.Int), nil
+}
+
+func (n *lifecycleEVMNode) CodeAtCanonicalHash(context.Context, common.Address, common.Hash) ([]byte, error) {
+	n.stateCalls++
+	return []byte{}, nil
 }
 
 func (n *lifecycleEVMNode) BlockNumber(context.Context) (uint64, error) {
@@ -335,18 +284,6 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	}
 	assertLifecycleHistoryBoundary(t, db, wallet.walletID, frozenH, *anchor.BlockHash)
 
-	historyIndexer := &lifecycleEVMIndexer{
-		address:   controlled,
-		from:      external,
-		txHash:    node.transaction.Hash().Hex(),
-		blockHash: *anchor.BlockHash,
-		blockTime: anchor.BlockTime.UTC(),
-		boundary:  frozenH,
-	}
-	terminalVerifier, err := historyevm.NewProviderBoundaryBlockVerifier(historyIndexer)
-	if err != nil {
-		t.Fatalf("construct lifecycle history verifier: %v", err)
-	}
 	assetLoader, err := historyevm.NewSQLAssetLoader(db)
 	if err != nil {
 		t.Fatalf("construct lifecycle history asset loader: %v", err)
@@ -357,18 +294,11 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("construct lifecycle canonical node source: %v", err)
 	}
-	adapters, err := historyevm.NewAdapters(
-		network.blockchainID,
-		lifecycleEVMChainID,
-		historyIndexer,
-		canonicalNode,
-		assetLoader,
-		historyevm.Config{PageSize: 10, TerminalVerifier: terminalVerifier},
-	)
+	adapter, err := historyevm.NewAdapter(network.blockchainID, db, node, canonicalNode, assetLoader)
 	if err != nil {
-		t.Fatalf("construct lifecycle history adapters: %v", err)
+		t.Fatalf("construct lifecycle history adapter: %v", err)
 	}
-	registry, err := historybackfill.NewRegistry(adapters...)
+	registry, err := historybackfill.NewRegistry(adapter)
 	if err != nil {
 		t.Fatalf("construct lifecycle history registry: %v", err)
 	}
@@ -392,34 +322,67 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("construct lifecycle history worker: %v", err)
 	}
+	// A fresh wallet is proved from its own state at H: nothing to relink, so the node is asked no transaction.
 	handled, err := historyWorker.RunOnce(ctx)
 	if err != nil || !handled {
-		t.Fatalf("ingest lifecycle history through H: handled=%v err=%v", handled, err)
+		t.Fatalf("prove lifecycle history through H: handled=%v err=%v", handled, err)
 	}
-	if historyIndexer.listCalls != 1 || historyIndexer.proxyCalls != 0 ||
-		historyIndexer.boundaryCalls != 1 {
-		t.Fatalf("history provider calls list/proxy/boundary = %d/%d/%d; requests=%v",
-			historyIndexer.listCalls, historyIndexer.proxyCalls, historyIndexer.boundaryCalls,
-			historyIndexer.requests)
-	}
-	if node.byHashCalls != 1 || node.receiptCalls != 1 || node.headerCalls != 1 {
-		t.Fatalf("canonical node calls byhash/receipt/header = %d/%d/%d",
-			node.byHashCalls, node.receiptCalls, node.headerCalls)
+	if node.byHashCalls != 0 || node.receiptCalls != 0 || node.headerCalls != 1 || node.stateCalls == 0 {
+		t.Fatalf("canonical node calls byhash/receipt/header/state = %d/%d/%d/%d",
+			node.byHashCalls, node.receiptCalls, node.headerCalls, node.stateCalls)
 	}
 	if handled, err := historyWorker.RunOnce(ctx); err != nil || handled {
 		t.Fatalf("completed history replay = handled=%v err=%v", handled, err)
 	}
 	assertLifecycleHistoryCompleted(t, db, wallet.walletID)
 
-	var transaction models.ChainTransaction
-	if err := db.First(&transaction, "blockchain_id = ? AND tx_hash = ?",
-		network.blockchainID, historyIndexer.txHash).Error; err != nil {
-		t.Fatalf("load history-created lifecycle transaction: %v", err)
+	// The customer pays the wallet in H+1, after its history: the live scanner records it.
+	txHash := strings.ToLower(node.transaction.Hash().Hex())
+	for position := frozenH + 1; position <= frozenH+14; position++ {
+		hash := lifecycleHash(position)
+		parentHash := *anchor.BlockHash
+		if position > frozenH+1 {
+			parentHash = lifecycleHash(position - 1)
+		}
+		block := scan.BlockEnvelope[chainevm.Observation]{
+			Position: uint64(position), Hash: hash, ParentHash: parentHash,
+			BlockTime: anchor.BlockTime.Add(time.Duration(position-frozenH) * time.Second).UTC(),
+		}
+		if position == frozenH+1 {
+			block.Observations = []chainevm.Observation{{
+				TxHash: txHash, BlockHash: hash, BlockNumber: uint64(position), From: external, To: &controlled,
+				ValueAtomic: "2000000000000000000", FeeAtomic: "21000000000000", Input: "0x", Succeeded: true,
+			}}
+		}
+		source.blocks[uint64(position)] = block
 	}
-	if transaction.InclusionPosition == nil || *transaction.InclusionPosition != frozenH ||
-		transaction.InclusionBlockHash == nil || *transaction.InclusionBlockHash != *anchor.BlockHash ||
-		transaction.InclusionBlockID != nil {
-		t.Fatalf("history transaction authoritative boundary = %#v", transaction)
+	scanTo := func(last int64) {
+		t.Helper()
+		head := scan.Head{Position: uint64(last), Hash: lifecycleHash(last)}
+		source.heads = scan.Heads{Observed: head, Safe: &head, Finalized: &head, ObservedAt: time.Now().UTC()}
+		for {
+			result, runErr := scanner.RunOnce(ctx)
+			if runErr != nil {
+				t.Fatalf("scan lifecycle live blocks to %d: %v", last, runErr)
+			}
+			if result.Outcome != scan.OutcomeBlock || result.Position == nil {
+				t.Fatalf("live result short of %d = %#v", last, result)
+			}
+			if *result.Position == last {
+				return
+			}
+		}
+	}
+	scanTo(frozenH + 1)
+
+	var transaction models.ChainTransaction
+	if err := db.First(&transaction, "blockchain_id = ? AND tx_hash = ?", network.blockchainID, txHash).Error; err != nil {
+		t.Fatalf("load the scanned lifecycle transaction: %v", err)
+	}
+	if transaction.InclusionPosition == nil || *transaction.InclusionPosition != frozenH+1 ||
+		transaction.InclusionBlockHash == nil || *transaction.InclusionBlockHash != lifecycleHash(frozenH+1) ||
+		transaction.InclusionBlockID == nil {
+		t.Fatalf("scanned lifecycle transaction inclusion = %#v", transaction)
 	}
 
 	processor, err := confirmationworker.NewProcessor(db, "evm-lifecycle-confirmations")
@@ -427,7 +390,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		t.Fatalf("construct lifecycle confirmation processor: %v", err)
 	}
 	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); err != nil {
-		t.Fatalf("calculate lifecycle confirmation gap at H: %v", err)
+		t.Fatalf("calculate lifecycle confirmation gap at H+1: %v", err)
 	}
 	if err := db.First(&transaction, "id = ?", transaction.ID).Error; err != nil {
 		t.Fatal(err)
@@ -435,41 +398,12 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if transaction.State != models.ChainTransactionStateConfirming ||
 		transaction.CurrentConfirmationCount == nil || *transaction.CurrentConfirmationCount != 1 ||
 		transaction.RemainingConfirmationCount == nil || *transaction.RemainingConfirmationCount != 13 {
-		t.Fatalf("confirmation gap at frozen H = %#v", transaction)
+		t.Fatalf("confirmation gap at H+1 = %#v", transaction)
 	}
 	assertLifecyclePostingCount(t, db, 0)
 
-	for position := frozenH + 1; position <= frozenH+13; position++ {
-		hash := lifecycleHash(position)
-		parentHash := *anchor.BlockHash
-		if position > frozenH+1 {
-			parentHash = lifecycleHash(position - 1)
-		}
-		source.blocks[uint64(position)] = scan.BlockEnvelope[chainevm.Observation]{
-			Position: uint64(position), Hash: hash, ParentHash: parentHash,
-			BlockTime: anchor.BlockTime.Add(time.Duration(position-frozenH) * time.Second).UTC(),
-		}
-	}
-	terminalPosition := uint64(frozenH + 13)
-	terminalHash := lifecycleHash(frozenH + 13)
-	terminalHead := scan.Head{Position: terminalPosition, Hash: terminalHash}
-	source.heads = scan.Heads{
-		Observed:   terminalHead,
-		Safe:       &terminalHead,
-		Finalized:  &terminalHead,
-		ObservedAt: time.Now().UTC(),
-	}
-	for position := frozenH + 1; position <= frozenH+13; position++ {
-		result, runErr := scanner.RunOnce(ctx)
-		if runErr != nil {
-			t.Fatalf("scan lifecycle live position %d: %v", position, runErr)
-		}
-		if result.Outcome != scan.OutcomeBlock || result.Position == nil ||
-			*result.Position != position || result.NextPosition != position+1 {
-			t.Fatalf("live result at %d = %#v", position, result)
-		}
-	}
-	if len(source.blockCalls) != 13 || source.blockCalls[0] != uint64(frozenH+1) {
+	scanTo(frozenH + 14)
+	if len(source.blockCalls) != 14 || source.blockCalls[0] != uint64(frozenH+1) {
 		t.Fatalf("live scanner calls = %v, want first H+1=%d", source.blockCalls, frozenH+1)
 	}
 	for index, position := range source.blockCalls {
@@ -488,14 +422,14 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		transaction.CurrentConfirmationCount == nil || *transaction.CurrentConfirmationCount != 14 ||
 		transaction.RemainingConfirmationCount == nil || *transaction.RemainingConfirmationCount != 0 ||
 		transaction.ProgressPercent == nil || *transaction.ProgressPercent != 100 ||
-		transaction.ProcessedPosition == nil || *transaction.ProcessedPosition != frozenH+13 {
+		transaction.ProcessedPosition == nil || *transaction.ProcessedPosition != frozenH+14 {
 		t.Fatalf("confirmed lifecycle transaction = %#v", transaction)
 	}
 	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
 		t.Fatalf("idle lifecycle confirmation worker = %v", err)
 	}
 	assertLifecyclePostingAndBalance(t, db, network, transaction.ID)
-	assertLifecyclePublicReadModel(t, db, network, wallet.walletID, transaction.ID, historyIndexer.txHash)
+	assertLifecyclePublicReadModel(t, db, network, wallet.walletID, transaction.ID, txHash)
 }
 
 func seedLifecycleDeposit(
@@ -550,7 +484,7 @@ func assertLifecycleHistoryBoundary(
 	if err := db.Where("deposit_wallet_id = ?", depositWalletID).Find(&jobs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 1 || jobs[0].Stream != historyevm.StreamTxList ||
+	if len(jobs) != 1 || jobs[0].Stream != historyevm.StreamHistory ||
 		jobs[0].Status != models.HistoryBackfillJobStatusPending {
 		t.Fatalf("activated lifecycle history jobs = %#v", jobs)
 	}
@@ -756,7 +690,7 @@ func assertLifecyclePublicReadModel(
 		lifecycleJSONNumber(confirmations["required"]) != "14" ||
 		lifecycleJSONNumber(confirmations["remaining"]) != "0" ||
 		lifecycleJSONNumber(confirmations["progress_percent"]) != "100" ||
-		lifecycleJSONNumber(confirmations["processed_position"]) != "113" {
+		lifecycleJSONNumber(confirmations["processed_position"]) != "114" {
 		t.Fatalf("lifecycle transaction API confirmations = %#v", confirmations)
 	}
 }

@@ -82,7 +82,7 @@ func TestEVMNodeTransportGateRequiresTLSForPublicMainnetNodes(t *testing.T) {
 		"http://cloudflare-eth.com", "http://203.0.113.7:8545", "HTTP://eth-node.internal:8545",
 		"http://node.example.com/v3/path-secret?key=query-secret",
 	} {
-		err := nodeTransportGate(config.ModeMainnet, "ETHEREUM_NODE_URL", public, false)
+		err := nodeTransportGate(config.ModeMainnet, "ETHEREUM_NODE_URL", public)
 		if err == nil || !strings.Contains(err.Error(), "ETHEREUM_NODE_URL") ||
 			!strings.Contains(err.Error(), "https://") || strings.Contains(err.Error(), "-secret") {
 			t.Fatalf("mainnet plaintext to %s: %v, want a refusal naming the setting and https, not the URL",
@@ -93,20 +93,20 @@ func TestEVMNodeTransportGateRequiresTLSForPublicMainnetNodes(t *testing.T) {
 		"https://eth.example.com/v3/key", "http://127.0.0.1:8545", "http://localhost:8545",
 		"http://10.0.3.9:8545", "http://192.168.1.20", "http://172.16.0.4:8545", "http://[::1]:8545",
 	} {
-		if err := nodeTransportGate(config.ModeMainnet, "BSC_NODE_URL", admitted, false); err != nil {
+		if err := nodeTransportGate(config.ModeMainnet, "BSC_NODE_URL", admitted); err != nil {
 			t.Fatalf("mainnet %s was refused: %v", admitted, err)
 		}
 	}
-	if err := nodeTransportGate(config.ModeTestnet, "BSC_NODE_URL", "http://bsc-testnet.example.com", false); err != nil {
+	if err := nodeTransportGate(config.ModeTestnet, "BSC_NODE_URL", "http://bsc-testnet.example.com"); err != nil {
 		t.Fatalf("testnet plaintext was refused: %v", err)
 	}
 	// L26-07: a door's -archive is a flag; recreating the api changes nothing.
-	err := nodeTransportGate(config.ModeMainnet, "-archive", "http://archive.example.com/v1/key", false)
+	err := nodeTransportGate(config.ModeMainnet, "-archive", "http://archive.example.com/v1/key")
 	if err == nil || !strings.HasSuffix(err.Error(), "run the command again with an https:// -archive") ||
 		strings.Contains(err.Error(), "recreate") {
 		t.Fatalf("a plaintext mainnet -archive: %v, want the command run again with an https:// -archive", err)
 	}
-	if err := nodeTransportGate(config.ModeMainnet, "ETHEREUM_NODE_URL", "http://203.0.113.7:8545", false); err == nil ||
+	if err := nodeTransportGate(config.ModeMainnet, "ETHEREUM_NODE_URL", "http://203.0.113.7:8545"); err == nil ||
 		!strings.HasSuffix(err.Error(), "recreate the api with the new environment") {
 		t.Fatalf("a plaintext mainnet node URL: %v, want the api recreated with the new environment", err)
 	}
@@ -177,7 +177,6 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 				chain.cfg.EthereumMnemonic = dynamicTestMnemonic
 				chain.cfg.EthereumNodeUrl = server.URL
 				chain.cfg.EthereumRPS = 1
-				chain.cfg.EtherscanBaseURL = "https://api.etherscan.io/v2/api"
 			},
 			refusal: "network eip155:11155111: the node at ETHEREUM_NODE_URL failed its chain id check: EVM RPC " +
 				"chain ID 1 differs from configured 11155111; point ETHEREUM_NODE_URL at a reachable node of chain " +

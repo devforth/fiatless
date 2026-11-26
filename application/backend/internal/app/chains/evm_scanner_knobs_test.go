@@ -55,8 +55,6 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
 			"ETHEREUM_SCANNER_PREFETCH_DEPTH": ethereumDepth,
 			"BSC_SCANNER_PREFETCH_DEPTH":      bscDepth,
-			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-			"ETHERSCAN_API_KEY":               "composition-test-key",
 		}),
 	}); err != nil {
 		t.Fatalf("process EVM configuration: %v", err)
@@ -69,7 +67,6 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 	t.Cleanup(node.Close)
 	chain.registry = registry.NewRegistry()
 	chain.builtinChainIDs = map[int64]bool{evmSepoliaChainID: true, 97: true}
-	chain.dynamicIndexer = map[int64]evmIndexerMeta{knobDynamicChainID: {}}
 	chain.dynamicRuntime = map[int64]dynamicEVMRuntime{knobDynamicChainID: {provider: "approved-rpc", prefetchDepth: 16}}
 	chain.canonicalRPC = map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, 97: node, knobDynamicChainID: node}
 	for chainID, blockchainID := range map[int64]uuid.UUID{
@@ -115,10 +112,7 @@ func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg: evmConfig{
-			Mode: config.ModeMainnet, CanonicalTerminalVerifier: "provider_boundary_block",
-			EtherscanAPIKey: "composition-test-key", EtherscanRPS: 1, BSCConfirmationsApproved: "12",
-		},
+		cfg:      evmConfig{Mode: config.ModeMainnet, BSCConfirmationsApproved: "12"},
 		registry: registry.NewRegistry(), builtinChainIDs: map[int64]bool{56: true},
 		canonicalRPC: map[int64]*eth_client.EthereumClient{56: node},
 	}
