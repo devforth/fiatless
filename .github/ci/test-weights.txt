@@ -36,7 +36,6 @@
 11 fiatless/internal/chainsync/evm/runtimeconfig
 10 fiatless/internal/config
 10 fiatless/internal/chainsync/tron/runtime
-9 fiatless/internal/walletallocation
 9 fiatless/internal/testutil
 9 fiatless/internal/historybackfill/xrpl
 9 fiatless/cmd/fiatless
@@ -53,6 +52,7 @@
 5 fiatless/internal/chainsync/xrpl
 5 fiatless/internal/chainsync/evm
 4 fiatless/internal/quarantine
+4 fiatless/internal/migrate
 4 fiatless/internal/historybackfill/solana
 4 fiatless/internal/chainsync/evm/runtimeassets
 4 fiatless/internal/chainsync/evm/provisioning

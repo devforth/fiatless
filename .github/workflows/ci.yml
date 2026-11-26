@@ -299,7 +299,6 @@ jobs:
           ./internal/rates
           ./internal/routes/assets
           ./internal/routes/blockchains
-          ./internal/walletallocation
           ./internal/wallets/core
           ./pkg/blockchains/tron/client/grpc
 
