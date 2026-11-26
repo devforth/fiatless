@@ -1242,10 +1242,10 @@ paths:
         Lists a token on the network as an inert asset, with an audit event:
         the scanner starts decoding it, and nothing is credited or paid in it
         until it is enabled. The contract is read again, and `decimals` must
-        be what the chain reports. The call waits a few seconds for the
-        scanner to adopt the token; `status` says whether it did (`adopted`),
-        whether it takes a restart (`pending_restart`), or that the token was
-        admitted already (`admitted`, answered with `200`).
+        be what the chain reports. `status` is `adopted` once the network's
+        checkpoint takes the token (its scanner reloads before its next
+        block), or `admitted`, answered with `200`, when the token was
+        admitted already.
 
         Refused with `409` for the reasons `describeToken` gives, when
         `decimals` differs from the chain's (`decimals_mismatch`), a scanner
@@ -3601,7 +3601,7 @@ components:
           type: boolean
         status:
           type: string
-          enum: [adopted, pending_restart, admitted]
+          enum: [adopted, admitted]
         message:
           type: string
           description: What happened and what to do next, for people.
