@@ -1,6 +1,7 @@
 package repositories_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -99,7 +100,7 @@ func TestWithdrawalSettlementNeedsTheWithdrawalTransactionRole(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
-	scenario := seedSettlementWithoutTransactionRole(t, db, fixture)
+	scenario := seedSettlementWithoutTransactionRole(t, db, fixture, true)
 
 	principal := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.principalAccount,
@@ -131,7 +132,7 @@ func TestWithdrawalSettlementNeedsTheWithdrawalTransactionRole(t *testing.T) {
 
 // seedOutboundSettlementScenario minus the project_chain_transaction_roles row; keep the two in step.
 func seedSettlementWithoutTransactionRole(
-	t *testing.T, db *gorm.DB, fixture outboundAssetFixture,
+	t *testing.T, db *gorm.DB, fixture outboundAssetFixture, succeeded bool,
 ) outboundSettlementScenario {
 	t.Helper()
 	now := time.Now().UTC()
@@ -173,7 +174,7 @@ func seedSettlementWithoutTransactionRole(
 		t.Fatalf("create the fee hold: %v", err)
 	}
 	transaction, block := createConfirmedOutboundTransaction(
-		t, db, fixture.BlockchainID, feeAmount, feeRaw, true,
+		t, db, fixture.BlockchainID, feeAmount, feeRaw, succeeded,
 	)
 	scenario := outboundSettlementScenario{
 		fixture: fixture, principalAccount: principalAccount, nativeAccount: nativeAccount,
@@ -196,53 +197,106 @@ func seedSettlementWithoutTransactionRole(
 	return scenario
 }
 
+// The family is the network's runtime identity, whatever its chain code says.
 func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
 	t.Parallel()
+	for _, code := range []string{"evm-8453", "outbound-evm"} {
+		t.Run(code, func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			fixture := seedOutboundAssetFixtureNamed(t, db, code, "eip155")
+			scenario := seedOutboundSettlementScenario(
+				t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
+				"0.000021", "21000000000000", "0.001", true, true, true,
+			)
+
+			setSender := func(address string) {
+				t.Helper()
+				result := db.Exec(`UPDATE chain_transactions SET sender_address = ? WHERE id = ?`,
+					address, scenario.transaction.ID)
+				if result.Error != nil {
+					t.Fatalf("set the transaction sender to %s: %v", address, result.Error)
+				}
+				if result.RowsAffected != 1 {
+					t.Fatalf("setting the sender touched %d rows", result.RowsAffected)
+				}
+			}
+
+			setSender(postingGuardOtherSigner)
+			principal := newOutboundSettlementPosting(
+				scenario.withdrawal, scenario.principalAccount,
+				models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
+			)
+			refusal := testutil.RequireRefusal(t,
+				insertPosting(db, principal),
+				"23514", "EVM principal settlement requires a successful bound-signer transaction",
+				"settle a principal against a stranger's transaction")
+			t.Logf("arm 119 refused from %s", refusal.Where)
+
+			fee := newOutboundSettlementPosting(
+				scenario.withdrawal, scenario.nativeAccount,
+				models.ProjectAssetPostingRoleNetworkFee, scenario.fee,
+			)
+			refusal = testutil.RequireRefusal(t,
+				insertPosting(db, fee),
+				"23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
+				"settle a fee against a stranger's transaction")
+			t.Logf("arm 262 refused from %s", refusal.Where)
+
+			setSender(outboundSettlementSigner)
+			if err := settleOutboundScenario(db, scenario, true, true,
+				scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
+			); err != nil {
+				t.Fatalf("settle against the bound signer's transaction: %v", err)
+			}
+		})
+	}
+}
+
+// A network without a runtime identity has no family, so no proof can pick its arm: it settles nothing.
+func TestWithdrawalSettlementNeedsTheNetworksRuntimeIdentity(t *testing.T) {
+	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
+	fixture := seedOutboundAssetFixtureNamed(t, db, "evm-8453", "")
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
 		"0.000021", "21000000000000", "0.001", true, true, true,
 	)
-
-	setSender := func(address string) {
-		t.Helper()
-		result := db.Exec(`UPDATE chain_transactions SET sender_address = ? WHERE id = ?`,
-			address, scenario.transaction.ID)
-		if result.Error != nil {
-			t.Fatalf("set the transaction sender to %s: %v", address, result.Error)
-		}
-		if result.RowsAffected != 1 {
-			t.Fatalf("setting the sender touched %d rows", result.RowsAffected)
-		}
+	for _, posting := range []models.ProjectAssetPosting{
+		newOutboundSettlementPosting(scenario.withdrawal, scenario.principalAccount,
+			models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount),
+		newOutboundSettlementPosting(scenario.withdrawal, scenario.nativeAccount,
+			models.ProjectAssetPostingRoleNetworkFee, scenario.fee),
+	} {
+		testutil.RequireRefusal(t, insertPosting(db, posting),
+			"23514", "withdrawal settlement requires a canonical runtime identity",
+			fmt.Sprintf("settle a %s on a network with no runtime identity", posting.Role))
 	}
 
-	setSender(postingGuardOtherSigner)
-	principal := newOutboundSettlementPosting(
-		scenario.withdrawal, scenario.principalAccount,
-		models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
-	)
-	refusal := testutil.RequireRefusal(t,
-		insertPosting(db, principal),
-		"23514", "EVM principal settlement requires a successful bound-signer transaction",
-		"settle a principal against a stranger's transaction")
-	t.Logf("arm 119 refused from %s", refusal.Where)
-
-	fee := newOutboundSettlementPosting(
-		scenario.withdrawal, scenario.nativeAccount,
-		models.ProjectAssetPostingRoleNetworkFee, scenario.fee,
-	)
-	refusal = testutil.RequireRefusal(t,
-		insertPosting(db, fee),
-		"23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
-		"settle a fee against a stranger's transaction")
-	t.Logf("arm 262 refused from %s", refusal.Where)
-
-	setSender(outboundSettlementSigner)
+	seedRuntimeIdentity(t, db, fixture.BlockchainID, "eip155", "8453")
 	if err := settleOutboundScenario(db, scenario, true, true,
 		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
 	); err != nil {
-		t.Fatalf("settle against the bound signer's transaction: %v", err)
+		t.Fatalf("settle once the network has its identity: %v", err)
+	}
+}
+
+// EVM is the network's identity, not its chain code: a failed receipt cannot confirm the payout.
+func TestAConfirmedEVMPayoutNeedsASuccessfulReceipt(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := seedOutboundAssetFixtureNamed(t, db, "outbound-evm", "eip155")
+	scenario := seedSettlementWithoutTransactionRole(t, db, fixture, false)
+	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+		ChainTransactionID: scenario.transaction.ID, BlockchainID: fixture.BlockchainID,
+		Role: models.ProjectTransactionSourceWithdrawal,
+	}).Error; err != nil {
+		t.Fatalf("link the withdrawal transaction role: %v", err)
+	}
+	testutil.RequireRefusal(t, finishOutboundWithdrawal(db, scenario.withdrawal.ID, scenario.transaction, true),
+		"23514", "confirmed EVM withdrawal requires a successful receipt outcome",
+		"confirm a payout whose receipt failed")
+	if err := finishOutboundWithdrawal(db, scenario.withdrawal.ID, scenario.transaction, false); err != nil {
+		t.Fatalf("fail the payout its receipt failed: %v", err)
 	}
 }
 
@@ -285,8 +339,6 @@ func TestWithdrawalFeeNeedsAWellFormedRawFee(t *testing.T) {
 		t.Fatalf("settle the fee against a well-formed raw fee: %v", err)
 	}
 }
-
-// The "requires a canonical runtime identity" fee arm is untested: every fixture here has an identity.
 
 // Controls here are refusals by the next arm down: a settling rent posting needs a landed Solana intent.
 func TestRentSettlementArms(t *testing.T) {

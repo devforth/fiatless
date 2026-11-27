@@ -71,7 +71,7 @@ func TestTheFeePolicyKeyReachesOnlyTheSeededOperatorNobodySaved(t *testing.T) {
 		want:   map[string]string{"operator": `["withdrawals:list"]`},
 	}, {
 		what:  "an empty operator stays empty for the console to fill",
-		roles: []role{{"operator", rolePlaceholderLabel(t), `[]`}},
+		roles: []role{{"operator", "Operator", `[]`}},
 		want:  map[string]string{"operator": `[]`},
 	}} {
 		t.Run(c.what, func(t *testing.T) {

@@ -413,11 +413,6 @@ it builds leaves the stream at `139` and dirty: repair it as
 [A stopped index build](#a-stopped-index-build) says, for
 `idx_outbound_broadcast_attempts_withdrawal` and `force 138`.
 
-Migration 140 (`140_the_shared_spend_rule_names_the_legacy_evm_networks`)
-replaces `canonical_checkpoint_admits_spend` with the same rule, its EVM arm
-moved into `evm_network_predates_identities`, and locks nothing beyond reads:
-replicas of the release before it and of this one may overlap.
-
 Migration 141 (`141_a_payouts_announcement_waits_in_the_late_work_queue`)
 makes a payout's late `transaction.confirmed` late work: a payout's status
 change and a role given to a transaction queue the transaction, and the

@@ -218,7 +218,8 @@ Run these read-only checks:
 
 ```sql
 SELECT to_regclass('public.chain_runtime_identities') AS identity_table,
-       to_regprocedure('reject_chain_runtime_identity_mutation()') AS identity_immutable_function,
+       (SELECT tgname FROM pg_trigger WHERE tgrelid = to_regclass('public.chain_runtime_identities')
+          AND tgname = 'chain_runtime_identities_immutable') AS identity_immutable_trigger,
        to_regclass('public.chain_signer_bindings') AS signer_binding_table,
        to_regprocedure('reject_chain_signer_binding_mutation()') AS signer_immutable_function;
 

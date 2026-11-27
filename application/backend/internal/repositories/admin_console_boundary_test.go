@@ -405,22 +405,22 @@ func waitForLockWaiter(t *testing.T, db *gorm.DB) {
 	t.Fatal("no backend ever waited on a lock: the second transaction did not contend")
 }
 
-// Lives in Go: the admin image lacks the migrations directory, so a TypeScript test would fail the build.
+// Lives in Go: the admin image has no database to read the guard from, so a TypeScript test would fail the build.
 func TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys(t *testing.T) {
 	t.Parallel()
-	migration := filepath.Join(testutil.MigrationsDir(t),
-		"19_console_roles_carry_their_own_permissions.up.sql")
-	sql, err := os.ReadFile(migration)
-	if err != nil {
-		t.Fatalf("read migration 19: %v", err)
+	db := testutil.NewPostgresDB(t)
+	var guard string
+	if err := db.Raw(`SELECT prosrc FROM pg_proc
+		WHERE oid = to_regprocedure('public.enforce_console_role_administration()')`).Scan(&guard).Error; err != nil {
+		t.Fatalf("read the role administration guard: %v", err)
 	}
 	declared := regexp.MustCompile(
-		`administration_keys CONSTANT JSONB := '(\[[^']*\])'::jsonb`).FindSubmatch(sql)
+		`administration_keys CONSTANT JSONB := '(\[[^']*\])'::jsonb`).FindStringSubmatch(guard)
 	if declared == nil {
-		t.Fatal("migration 19 no longer declares administration_keys")
+		t.Fatal("the role administration guard no longer declares administration_keys")
 	}
 	var fromSQL []string
-	if err := json.Unmarshal(declared[1], &fromSQL); err != nil {
+	if err := json.Unmarshal([]byte(declared[1]), &fromSQL); err != nil {
 		t.Fatalf("administration_keys is not a JSON array: %v", err)
 	}
 
@@ -446,6 +446,6 @@ func TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys(t *testing.T) {
 		t.Fatal("no resourceKey() calls found in ROLE_ADMINISTRATION_KEYS")
 	}
 	if !databaseRoleEqualStrings(fromSQL, fromTS) {
-		t.Fatalf("migration 19 counts %v, lockout.ts counts %v", fromSQL, fromTS)
+		t.Fatalf("the role administration guard counts %v, lockout.ts counts %v", fromSQL, fromTS)
 	}
 }

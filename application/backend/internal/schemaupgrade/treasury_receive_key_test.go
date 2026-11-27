@@ -77,7 +77,7 @@ func TestTheReceiveKeyReachesOnlyTheSeededRolesNobodySaved(t *testing.T) {
 	}, {
 		what: "an empty role stays empty for the console to fill, and a held key is not doubled",
 		roles: []role{
-			{"operator", rolePlaceholderLabel(t), `[]`},
+			{"operator", "Operator", `[]`},
 			{"merchant", "Merchant", `["custom:treasury.receive", "payments:list"]`},
 		},
 		want: map[string]string{"operator": `[]`, "merchant": `["custom:treasury.receive", "payments:list"]`},

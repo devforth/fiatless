@@ -27,6 +27,12 @@ type outboundAssetFixture struct {
 
 func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 	t.Helper()
+	return seedOutboundAssetFixtureNamed(t, db, "evm-8453", "eip155")
+}
+
+// The network under any chain code, with a runtime identity in namespace unless it is empty.
+func seedOutboundAssetFixtureNamed(t *testing.T, db *gorm.DB, code, namespace string) outboundAssetFixture {
+	t.Helper()
 
 	nativeCoinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
@@ -37,7 +43,7 @@ func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 	}
 	chainID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Chain{
-		ID: chainID, Code: "evm-8453", Name: "Outbound dynamic EVM", Symbol: "OETH",
+		ID: chainID, Code: code, Name: "Outbound dynamic EVM", Symbol: "OETH",
 		NativeCoinID: &nativeCoinID, IsActive: true,
 	}).Error; err != nil {
 		t.Fatalf("seed outbound EVM chain: %v", err)
@@ -48,6 +54,9 @@ func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 		Network: models.BlockchainNetwork("OUTBOUND_TEST"),
 	}).Error; err != nil {
 		t.Fatalf("seed outbound EVM network: %v", err)
+	}
+	if namespace != "" {
+		seedRuntimeIdentity(t, db, blockchainID, namespace, "8453")
 	}
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID,
@@ -110,6 +119,18 @@ func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 		BlockchainID:  blockchainID,
 		NativeAssetID: nativeAssetID,
 		TokenAssetID:  tokenAssetID,
+	}
+}
+
+// The network's runtime identity, which names its family; the database stamps it, as provisioning's write does.
+func seedRuntimeIdentity(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, namespace, reference string) {
+	t.Helper()
+	if err := db.Exec(`
+		INSERT INTO chain_runtime_identities (
+			blockchain_id, namespace, reference, activated_at, created_by, change_reason, created_at
+		) VALUES (?, ?, ?, now(), 'repositories-test', 'test fixture', now())`,
+		blockchainID, namespace, reference).Error; err != nil {
+		t.Fatalf("seed the %s runtime identity: %v", namespace, err)
 	}
 }
 

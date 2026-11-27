@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -298,6 +299,27 @@ func TestARoleAddedAfterTheLateWorkWasReadQueuesTheAnnouncement(t *testing.T) {
 	}
 	if events := transactionEvents(t, read, ""); len(events) != 1 || events[0].Type != "transaction.confirmed" {
 		t.Fatalf("events %+v, want one transaction.confirmed", events)
+	}
+}
+
+// A transaction's roles are its only visibility rows: each role queues its transaction, and no mirror table is left.
+func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	var triggers []string
+	if err := db.Raw(`SELECT tgname FROM pg_trigger
+		WHERE tgrelid = 'public.project_chain_transaction_roles'::regclass AND NOT tgisinternal ORDER BY tgname`).
+		Scan(&triggers).Error; err != nil {
+		t.Fatal(err)
+	}
+	var mirror bool
+	if err := db.Raw(`SELECT to_regclass('public.project_chain_transactions') IS NOT NULL`).
+		Scan(&mirror).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"project_chain_transaction_roles_immutable", "project_chain_transaction_roles_queue_late_work"}
+	if !slices.Equal(triggers, want) || mirror {
+		t.Fatalf("the roles' triggers are %v and the mirror table exists: %t; want %v and no mirror", triggers, mirror, want)
 	}
 }
 

@@ -238,10 +238,11 @@ func TestAPayoutHeldByAnOperatorsHoldOnSendsSaysWhyItWaits(t *testing.T) {
 	}
 }
 
-func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
+// A network nothing scans pays nothing: no identity and no lane is no exemption.
+func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	// Built by hand: a chain code is immutable, so the network must be non-canonical from the start.
+	// Built by hand: a network with no runtime identity and no canonical lane.
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	assetID, accountID, withdrawalID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
@@ -310,8 +311,6 @@ func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 		db: db, blockchainID: blockchainID, assetID: assetID,
 		withdrawalID: withdrawalID, accountID: accountID,
 	}
-	err := fixture.reserve()
-	if err != nil && strings.Contains(err.Error(), spendGateCheckpointError) {
-		t.Fatalf("gate refused a chain that has no canonical runtime: %v", err)
-	}
+	testutil.RequireRefusal(t, fixture.reserve(), "55000", "reservation_needs_healthy_checkpoint",
+		"reserve a payout on a network nothing scans")
 }

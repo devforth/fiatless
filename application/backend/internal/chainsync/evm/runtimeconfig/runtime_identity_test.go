@@ -271,18 +271,18 @@ func insertSiblingBlockchain(t *testing.T, db *gorm.DB, existingID uuid.UUID) uu
 
 func assertRuntimeIdentitySchema(t *testing.T, db *gorm.DB, want bool) {
 	t.Helper()
-	var table, function bool
+	var table, immutable bool
 	if err := db.Raw(
 		"SELECT to_regclass('public.chain_runtime_identities') IS NOT NULL",
 	).Scan(&table).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Raw(
-		"SELECT to_regprocedure('reject_chain_runtime_identity_mutation()') IS NOT NULL",
-	).Scan(&function).Error; err != nil {
+	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_trigger
+		WHERE tgrelid = to_regclass('public.chain_runtime_identities') AND tgname = 'chain_runtime_identities_immutable')`,
+	).Scan(&immutable).Error; err != nil {
 		t.Fatal(err)
 	}
-	if table != want || function != want {
-		t.Fatalf("runtime identity schema table/function = %v/%v, want %v/%v", table, function, want, want)
+	if table != want || immutable != want {
+		t.Fatalf("runtime identity schema table/immutability trigger = %v/%v, want %v/%v", table, immutable, want, want)
 	}
 }

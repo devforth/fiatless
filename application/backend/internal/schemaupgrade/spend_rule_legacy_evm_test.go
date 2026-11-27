@@ -21,9 +21,9 @@ func TestTheSpendRuleRollbackSpellsTheLegacyEVMNetworksAgain(t *testing.T) {
 	}
 }
 
-// The arm moved, not changed: an EVM network that predates runtime identities still waits for a healthy lane, and a
-// network with neither an identity, a typed lane nor an EVM chain code is not gated.
-func TestTheSpendRuleGatesALegacyEVMNetworkByName(t *testing.T) {
+// A payout spends only on a network one healthy lane scans: whatever its chain code says, one nothing scans is
+// refused, and so is one with two lanes.
+func TestTheSpendRuleRefusesANetworkNothingScans(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := func(code string) uuid.UUID {
 		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
@@ -33,18 +33,86 @@ func TestTheSpendRuleGatesALegacyEVMNetworkByName(t *testing.T) {
 			VALUES (?, ?, 'Rule Chain', 'RC', ?, true)`, chainID, code, coinID)
 		mustExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network)
 			VALUES (?, ?, 'Rule network', 'RC', 'testnet')`, blockchainID, chainID)
+		mustExec(t, db, `INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, asset_count,
+			content_hash, created_by, activated_at) VALUES (?, 1, '[]', 0, ?, 'spend-rule-test', now())`,
+			blockchainID, "sha256:rule-"+blockchainID.String())
 		return blockchainID
 	}
-	legacy := network("evm-" + strconv.Itoa(1_000_000+int(uuid.New().ID()%1_000_000)))
-	other := network("rule-" + uuid.NewString()[:8])
-	var legacyNamed, legacyAdmitted, otherNamed, otherAdmitted bool
-	if err := db.Raw(`SELECT public.evm_network_predates_identities(?), public.canonical_checkpoint_admits_spend(?, 1),
-		public.evm_network_predates_identities(?), public.canonical_checkpoint_admits_spend(?, 1)`,
-		legacy, legacy, other, other).Row().Scan(&legacyNamed, &legacyAdmitted, &otherNamed, &otherAdmitted); err != nil {
-		t.Fatal(err)
+	lane := func(blockchainID uuid.UUID, stream string) {
+		blockID, hash := uuid.New(), "0x"+strings.Repeat("1", 64)
+		mustExec(t, db, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
+			VALUES (?, ?, 100, ?, 'canonical', 'confirmed')
+			ON CONFLICT DO NOTHING`, blockID, blockchainID, hash)
+		mustExec(t, db, `
+			INSERT INTO chain_sync_checkpoints (
+				id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision,
+				version, observed_position, observed_hash, node_heads_observed_at, last_successful_scan_at,
+				scanner_stale, scanner_lag
+			) SELECT ?, ?, ?, 101, block.id, block.block_hash, 1, 1, 100, block.block_hash, clock_timestamp(),
+			         clock_timestamp(), false, 0
+			    FROM chain_blocks AS block WHERE block.blockchain_id = ? AND block.position = 100`,
+			uuid.New(), blockchainID, stream, blockchainID)
 	}
-	if !legacyNamed || legacyAdmitted || otherNamed || !otherAdmitted {
-		t.Fatalf("legacy EVM named %t admitted %t; other named %t admitted %t: want the EVM one gated, the other not",
-			legacyNamed, legacyAdmitted, otherNamed, otherAdmitted)
+	scanned, twice := network("rule-"+uuid.NewString()[:8]), network("rule-"+uuid.NewString()[:8])
+	lane(scanned, "live:evm:canonical:v1")
+	lane(twice, "live:evm:canonical:v1")
+	lane(twice, "live:tron:canonical:v1")
+	for _, tc := range []struct {
+		name    string
+		network uuid.UUID
+		admits  bool
+	}{
+		{"an EVM chain code nothing scans", network("evm-" + strconv.Itoa(1_000_000+int(uuid.New().ID()%1_000_000))), false},
+		{"another chain code nothing scans", network("rule-" + uuid.NewString()[:8]), false},
+		{"one healthy lane", scanned, true},
+		{"two lanes", twice, false},
+	} {
+		var admits bool
+		if err := db.Raw(`SELECT public.canonical_checkpoint_admits_spend(?, 1)`, tc.network).Row().
+			Scan(&admits); err != nil {
+			t.Fatal(err)
+		}
+		if admits != tc.admits {
+			t.Errorf("%s: the spend rule admits %t, want %t", tc.name, admits, tc.admits)
+		}
+	}
+}
+
+// An account nonce is kept for an account-model family, named by the network's runtime identity: never by a chain
+// code, and never for a network without one.
+func TestAnAccountNonceStateNeedsAnAccountFamilyIdentity(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	network := func(code, namespace string) uuid.UUID {
+		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
+		mustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Nonce Coin', 'NC')`,
+			coinID, "nc-"+blockchainID.String()[:8])
+		mustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
+			VALUES (?, ?, 'Nonce Chain', 'NC', ?, true)`, chainID, code, coinID)
+		mustExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network)
+			VALUES (?, ?, 'Nonce network', 'NC', 'testnet')`, blockchainID, chainID)
+		if namespace != "" {
+			mustExec(t, db, `INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at,
+				created_by, change_reason, created_at) VALUES (?, ?, ?, now(), 'nonce-rule-test', 'fixture', now())`,
+				blockchainID, namespace, blockchainID.String()[:8])
+		}
+		return blockchainID
+	}
+	nonce := func(blockchainID uuid.UUID) error {
+		return db.Exec(`INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce,
+			observed_pending_nonce, observed_at) VALUES (?, ?, '0x52908400098527886e0f7030069857d2e4169ee7', 0, 0, now())`,
+			uuid.New(), blockchainID).Error
+	}
+	suffix := func() string { return uuid.NewString()[:8] }
+	for _, refused := range []struct{ what, code, namespace string }{
+		{"an EVM chain code without an identity", "evm-" + strconv.Itoa(1_000_000+int(uuid.New().ID()%1_000_000)), ""},
+		{"a Bitcoin identity", "nonce-" + suffix(), "bip122"},
+	} {
+		testutil.RequireRefusal(t, nonce(network(refused.code, refused.namespace)), "23514",
+			"account nonce state requires a supported EVM, Tron, Solana or XRPL network", refused.what)
+	}
+	for _, namespace := range []string{"eip155", "tron", "solana", "xrpl"} {
+		if err := nonce(network("nonce-"+suffix(), namespace)); err != nil {
+			t.Errorf("a %s identity under a chain code that names no family: %v", namespace, err)
+		}
 	}
 }

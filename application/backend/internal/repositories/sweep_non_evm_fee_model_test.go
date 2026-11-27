@@ -16,15 +16,7 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 	fixture := seedOutboundAssetFixture(t, db)
 
 	// Each direction needs its own network: runtime identity rows are immutable.
-	insertObservation := func(blockchainID uuid.UUID, namespace, reference string, fence any) error {
-		if err := db.Exec(`
-			INSERT INTO chain_runtime_identities (
-				blockchain_id, namespace, reference, activated_at, created_by,
-				change_reason
-			) VALUES (?, ?, ?, now(), 'test', 'chain identity pairing test')
-		`, blockchainID, namespace, reference).Error; err != nil {
-			t.Fatalf("seed a %s runtime identity: %v", namespace, err)
-		}
+	insertObservation := func(blockchainID uuid.UUID, fence any) error {
 		// Bogus FKs on purpose: the BEFORE ROW trigger fires ahead of FK validation.
 		return db.Exec(`
 			INSERT INTO evm_sweep_balance_observations (
@@ -39,7 +31,8 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 			"0x"+strings.Repeat("b", 40), fence).Error
 	}
 
-	err := insertObservation(fixture.BlockchainID, "eip155", "8453", nil)
+	// The fixture's network carries its eip155 identity.
+	err := insertObservation(fixture.BlockchainID, nil)
 	if err == nil {
 		t.Fatal("an eip155 sweep observation was accepted with no EIP-155 chain id")
 	}
@@ -48,7 +41,8 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 	}
 
 	tronBlockchainID := seedConfirmationBlockchain(t, db, "tronpair", "testnet")
-	err = insertObservation(tronBlockchainID, "tron", "0x2b6653dc", 8453)
+	seedRuntimeIdentity(t, db, tronBlockchainID, "tron", "0x2b6653dc")
+	err = insertObservation(tronBlockchainID, 8453)
 	if err == nil {
 		t.Fatal("a tron sweep observation was accepted carrying an EIP-155 chain id")
 	}
@@ -61,12 +55,8 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 func TestZeroIsNotAValidReplayFence(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
+	// The fixture's eip155 identity passes the pairing trigger, leaving the CHECK as the only refusal.
 	fixture := seedOutboundAssetFixture(t, db)
-	// With the identity in place the pairing trigger passes, leaving the CHECK as the only refusal.
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_runtime_identities (
-			blockchain_id, namespace, reference, activated_at, created_by, change_reason
-		) VALUES (?, 'eip155', '8453', now(), 'test', 'zero fence test')`, fixture.BlockchainID)
 	err := db.Exec(`
 		INSERT INTO evm_sweep_balance_observations (
 			id, evm_sweep_item_id, blockchain_id, checkpoint_id,

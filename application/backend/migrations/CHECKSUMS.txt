@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 175 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 176 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 176.
+# NEXT repair starts at version 177.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -247,6 +247,8 @@ a9c018a19a326679119896b2af7a0460344e2af25b098923c7f789ca7ed73dcc  174_a_network_
 8f66c48ba8b0e30165955131df89d4d03d2137a9fd78b66079822047cef233e6  174_a_network_sweeps_at_its_own_pace_and_only_fresh_addresses.up.sql
 3e376117afc2f18cf9861207ce12d163417c4acc3b57b2be9dbf72f40fc4ec59  175_each_webhook_endpoint_chooses_its_events.down.sql
 d1499d37831d787b58193d607acb05abfadabb853c5794583a854b14f4d0f0e4  175_each_webhook_endpoint_chooses_its_events.up.sql
+f4a023253e89340ea0b125a9a3272c85174996b6219069f10ae196487ca22e42  176_the_legacy_shims_leave_and_one_function_refuses_every_immutable_write.down.sql
+44d8679504b1e80453af7c3f00434b512b47823cd7807d830a1f8cef5f7c5412  176_the_legacy_shims_leave_and_one_function_refuses_every_immutable_write.up.sql
 a4fe9bb9e9ad0e6d7b22db042ded1d4004c93c5c14b9b5ad8f1bb45d5c34b1ba  17_main_wallets_record_their_history_sync.down.sql
 1e8de19a191fa7923260b61baccaa53adb6f87b59839cc2b4d6df2ac5acb8d23  17_main_wallets_record_their_history_sync.up.sql
 d9504cfa6ccd992dbfa21643f9db88a5ba30f7d1b8e2c2232f674e6e3adfade8  18_tron_hashes_take_their_native_spelling.down.sql

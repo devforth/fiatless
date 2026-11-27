@@ -10,26 +10,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// The identity row is immutable, so each family needs its own network.
-func seedLaneRuntimeIdentity(
-	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, namespace, reference string,
-) {
-	t.Helper()
-	if err := db.Exec(`
-		INSERT INTO chain_runtime_identities (
-			blockchain_id, namespace, reference, activated_at, created_by, change_reason
-		) VALUES (?, ?, ?, now(), 'test', 'address lane test')
-	`, blockchainID, namespace, reference).Error; err != nil {
-		t.Fatalf("seed a %s runtime identity: %v", namespace, err)
-	}
-}
-
 // Replicas on old and new code must compute the same key, or a rolling deploy splits the mutex.
 func TestTheLaneLockKeyIsTheOneEveryReplicaComputes(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
-	seedLaneRuntimeIdentity(t, db, fixture.BlockchainID, "eip155", "8453")
 	const address = "0xab5801a7d398351b8be11c439e05c5b3259aec9b"
 
 	holder := db.Session(&gorm.Session{NewDB: true}).Begin()
@@ -71,9 +56,8 @@ func TestTheLaneLockRefusesTheAddressesNoLaneMayHold(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
-	seedLaneRuntimeIdentity(t, db, fixture.BlockchainID, "eip155", "8453")
 	tron := seedConfirmationBlockchain(t, db, "tronlane", "testnet")
-	seedLaneRuntimeIdentity(t, db, tron, "tron", "0x2b6653dc")
+	seedRuntimeIdentity(t, db, tron, "tron", "0x2b6653dc")
 
 	for _, probe := range []struct {
 		name    string

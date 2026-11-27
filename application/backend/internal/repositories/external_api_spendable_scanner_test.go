@@ -40,10 +40,6 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 			fixture: seedTreasuryFloorNetwork(t, db, "bip122", "000000000933ea01ad0ee984209779ba", 8)},
 		{name: "xrpl", stream: familyStreams["xrpl"], fixture: xrpl},
 	}
-	// The treasury page prices a payout by the runtime's family.
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at, created_by, change_reason)
-		VALUES (?, 'eip155', '8453', now(), 'scanner-gate-test', 'fixture')`, networks[0].fixture.BlockchainID)
 	ids := make([]uuid.UUID, 0, len(networks))
 	ceilings := map[uuid.UUID]treasurycustody.PayoutCeiling{}
 	for _, network := range networks {

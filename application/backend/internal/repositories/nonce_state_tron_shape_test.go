@@ -14,8 +14,9 @@ import (
 func TestNonceStateAcceptsTronAddresses(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	// The "tron" prefix gets past the network-family trigger, so only the address shape is under test.
+	// A Tron identity gets past the network-family trigger, so only the address shape is under test.
 	blockchainID := seedConfirmationBlockchain(t, db, "tron", "testnet")
+	seedRuntimeIdentity(t, db, blockchainID, "tron", blockchainID.String()[:8])
 
 	accepted := map[string]string{
 		"an EVM address": "0x52908400098527886e0f7030069857d2e4169ee7",

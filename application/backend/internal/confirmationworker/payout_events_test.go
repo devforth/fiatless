@@ -210,6 +210,22 @@ func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 		Scan(&status).Error; err != nil || !strings.EqualFold(status, "queued") {
 		t.Fatalf("the refused payout is %q (err %v), want it still queued", status, err)
 	}
+
+	// Nor can a row hold it past the guard: off the queue and never completed, so the status CHECK alone answers.
+	err = fixture.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`ALTER TABLE withdrawals DISABLE TRIGGER USER`).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision,
+				source, amount, raw_amount, destination_type, destination_address,
+				fee_policy, status, max_attempts, next_attempt_at, requested_by, created_at, updated_at
+			) VALUES (?, ?, ?, 1, 'treasury', 1, '1', 'address', ?, 'normal', 'cancelled',
+				10, NULL, 'payout-event-test', now(), now())`,
+			uuid.New(), fixture.blockchainID, fixture.assetID, "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb").Error
+	})
+	testutil.RequireRefusal(t, err, "23514", "withdrawals_status_check", "write a cancelled payout past its guard")
 }
 
 // A failed payout whose transaction a reorganisation removes and re-includes stays failed, and says so.

@@ -6,151 +6,30 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"fiatless/internal/testutil"
 )
 
-const rolePlaceholderSlug = "_the_console_lists_only_credited_payments_and_retires_role_placeholders."
-
-// Found by slug, so a renumbering at merge cannot orphan the test.
-func rolePlaceholderRetirement(t *testing.T) string {
-	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*"+rolePlaceholderSlug+"up.sql"))
-	if err != nil || len(matches) != 1 {
-		t.Fatalf("the role placeholder migration: %v %v", matches, err)
-	}
-	return filepath.Base(matches[0])
-}
-
-// The label migration 19 gave the empty rows it wrote for roles existing accounts held.
-func rolePlaceholderLabel(t *testing.T) string {
-	t.Helper()
-	match := regexp.MustCompile(`account\.role,\s*'([^']+)',\s*'\[\]'::jsonb`).FindStringSubmatch(
-		migrationText(t, "19_console_roles_carry_their_own_permissions.up.sql"))
-	if match == nil {
-		t.Fatal("migration 19 no longer writes a labelled placeholder")
-	}
-	return match[1]
-}
-
-// A placeholder the console already filled, or one an administrator saved, is not one any more.
-func TestAFilledOrSavedRolePlaceholderIsRetired(t *testing.T) {
+// Migration 19's placeholders could exist only on an upgraded database: no fence keeps their label any more, and the
+// role administration guard is the one trigger on the roles.
+func TestTheRolesKeepOnlyTheirAdministrationGuard(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	placeholder := rolePlaceholderLabel(t)
-	mustExec(t, db, `
-		INSERT INTO admin_roles (name, label, permissions) VALUES
-			('filled', ?, '["wallets:list"]'), ('emptied', ?, '[]'), ('untouched', ?, '[]')`,
-		placeholder, placeholder, placeholder)
-	for _, audit := range []struct{ action, target string }{
-		{"admin_console.admin_roles.edit", "emptied"},
-		// Neither retires untouched: another role's edit, and the console's own seeding attempt.
-		{"admin_console.admin_roles.edit", "somebody_else"},
-		{"admin_console.admin_roles.seed", "untouched"},
-	} {
-		mustExec(t, db, `
-			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-			VALUES (?, 'admin_user', 'owner@example.com', ?, 'admin_role', ?, '{}', now())`,
-			uuid.New(), audit.action, audit.target)
-	}
-
-	up := strings.TrimSpace(migrationText(t, rolePlaceholderRetirement(t)))
-	up = strings.TrimSuffix(strings.TrimPrefix(up, "BEGIN;"), "COMMIT;")
-	if err := db.Exec(up).Error; err != nil {
-		t.Fatalf("apply the migration over the placeholders: %v", err)
-	}
-
-	var rows []struct {
-		Name        string `gorm:"column:name"`
-		Label       string `gorm:"column:label"`
-		Permissions string `gorm:"column:permissions"`
-	}
-	if err := db.Raw(`SELECT name, label, permissions::text AS permissions FROM admin_roles
-		WHERE name IN ('filled', 'emptied', 'untouched') ORDER BY name`).Scan(&rows).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 3 {
-		t.Fatalf("roles = %+v, want the three placeholders", rows)
-	}
-	for _, row := range rows {
-		retired := row.Label != placeholder
-		if want := row.Name != "untouched"; retired != want {
-			t.Errorf("%s: retired = %v, want %v (label %q)", row.Name, retired, want, row.Label)
-		}
-	}
-	if rows[1].Permissions != `["wallets:list"]` || rows[0].Permissions != "[]" {
-		t.Errorf("the retirement changed permissions: %+v", rows)
-	}
-}
-
-const placeholderFenceSlug = "_the_console_cannot_plant_a_role_placeholder."
-
-func placeholderFenceMigration(t *testing.T, direction string) string {
-	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*"+placeholderFenceSlug+direction+".sql"))
-	if err != nil || len(matches) != 1 {
-		t.Fatalf("the role placeholder fence %s migration: %v %v", direction, matches, err)
-	}
-	return filepath.Base(matches[0])
-}
-
-// The console's own role may not write migration 19's placeholder label.
-func TestTheConsoleRoleCannotWriteTheRolePlaceholderLabel(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	placeholder := rolePlaceholderLabel(t)
-	// A migration may: version 19 wrote its placeholders as the schema owner.
-	mustExec(t, db, `INSERT INTO admin_roles (name, label, permissions) VALUES ('legacy', ?, '[]')`, placeholder)
-
-	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
-		for _, write := range []struct {
-			what, query string
-			args        []any
-		}{
-			{"create a role carrying it", `INSERT INTO admin_roles (name, label, permissions) VALUES ('planted', ?, '[]')`, []any{placeholder}},
-			{"relabel a role with it", `UPDATE admin_roles SET label = ? WHERE name = 'security_admin'`, []any{placeholder}},
-			{"rewrite a placeholder that keeps it", `UPDATE admin_roles SET permissions = '[]' WHERE name = 'legacy'`, nil},
-		} {
-			testutil.RequireRefusal(t, console.Exec(write.query, write.args...).Error,
-				"42501", "reserved for its role placeholders", write.what)
-		}
-		// A write that replaces the label passes.
-		mustExec(t, console, `UPDATE admin_roles SET label = 'Operator', permissions = '["wallets:list"]' WHERE name = 'legacy'`)
-		mustExec(t, console, `INSERT INTO admin_roles (name, label, permissions) VALUES ('decoy', 'Seeded at version 19 from an existing account', '[]')`)
-	})
-}
-
-// prove-reversible re-applies the up before it compares, so what the rollback leaves is checked here.
-func TestThePlaceholderFenceRollbackLetsTheConsoleWriteTheLabelAgain(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	// After the head's lock and evidence blocks, which the rollback tests pin.
-	_, rollback, found := strings.Cut(migrationText(t, placeholderFenceMigration(t, "down")), "$evidence$;")
-	if !found {
-		t.Fatal("the rollback carries no evidence block")
-	}
-	mustExec(t, db, strings.TrimSuffix(strings.TrimSpace(rollback), "COMMIT;"))
-
 	var triggers []string
 	if err := db.Raw(`SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.admin_roles'::regclass AND NOT tgisinternal
 		ORDER BY tgname`).Scan(&triggers).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(triggers, []string{"admin_roles_role_administration_guard"}) {
-		t.Errorf("admin_roles triggers after the rollback = %v, want only the role administration guard", triggers)
-	}
-	var function string
-	if err := db.Raw(`SELECT COALESCE(to_regprocedure('public.enforce_console_role_placeholder_label()')::text, '')`).
-		Scan(&function).Error; err != nil || function != "" {
-		t.Errorf("the fence's function after the rollback = %q, %v; want it gone", function, err)
+		t.Errorf("admin_roles triggers = %v, want only the role administration guard", triggers)
 	}
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
 		mustExec(t, console, `INSERT INTO admin_roles (name, label, permissions) VALUES ('planted', ?, '[]')`,
-			rolePlaceholderLabel(t))
+			"Seeded at version 19 from an existing account; the console fills the permissions on boot")
 	})
 }
 
