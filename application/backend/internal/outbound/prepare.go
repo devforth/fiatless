@@ -239,13 +239,13 @@ func (s *Store) insertSignedIntent(
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
+			signed_transaction_sha256, signer_key_reference,
 			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
 	`, prepared.SignedTransactionIntentID, lease.WithdrawalID,
 		lease.BlockchainID, lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
 		s.lane.Protocol, string(identity), prepared.TxHash, signed.Wire, digest[:],
-		s.lane.Serializer, "local-chain-signer-binding-v1:"+lease.BlockchainID.String(),
+		"local-chain-signer-binding-v1:"+lease.BlockchainID.String(),
 		signerKeyVersion, lease.Owner, signedAt)
 	if result.Error != nil {
 		return fmt.Errorf("persist signed %s intent: %w", s.lane.Name, result.Error)

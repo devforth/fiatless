@@ -190,12 +190,6 @@ func TestAnSPLWithdrawalSignsInTheMintsOwnDecimals(t *testing.T) {
 		t.Fatal("the fixture cannot tell an owner from its token account")
 	}
 
-	if got := f.intentScalar(t, "amount_lamports"); got != "<null>" {
-		t.Fatalf("SPL intent carries amount_lamports = %s", got)
-	}
-	if got := f.intentScalar(t, "token_amount"); got != "2500000" {
-		t.Fatalf("intent token_amount = %s, want 2500000", got)
-	}
 	if got := f.intentScalar(t, "token_mint"); got != f.mint {
 		t.Fatalf("intent mint = %s, want %s", got, f.mint)
 	}

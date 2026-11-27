@@ -290,10 +290,10 @@ func (f *fixture) seedWithdrawalOf(
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'treasury', ?::numeric, ?, ?, ?,
+		) VALUES (?, ?, ?, ?, ?::numeric, ?, ?, ?,
 			'normal', 'queued', 10, now(), 'solana-test', now(), now())`,
 		id, f.blockchainID, assetID, revision,
 		amount, amount, destinationType, destination)

@@ -230,9 +230,9 @@ func (f *liveFixture) queueWithdrawal(t *testing.T, tx *gorm.DB) uuid.UUID {
 	id := uuid.New()
 	write(t, tx, 1, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by
-		) VALUES (?, ?, ?, 1, 'treasury', 1, '1', 'address', 'TConsoLiveTestPayoutDestination123',
+		) VALUES (?, ?, ?, 1, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123',
 		          'normal', 'queued', clock_timestamp(), 'console-live-test')`,
 		id, f.blockchainID, f.assetID)
 	return id
@@ -280,9 +280,9 @@ func (f *liveFixture) signIntent(t *testing.T, withdrawalID uuid.UUID, owner, tx
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 			protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			serializer, signer_key_reference, signer_key_version, signed_by, signed_at
+			signer_key_reference, signer_key_version, signed_by, signed_at
 		) VALUES (?, ?, ?, ?, 1, 1, 'tron', '{}'::jsonb, ?, convert_to(?, 'UTF8'),
-		          sha256(convert_to(?, 'UTF8')), 'console-live-test', 'console-live-test-key', 'v1', ?,
+		          sha256(convert_to(?, 'UTF8')), 'console-live-test-key', 'v1', ?,
 		          clock_timestamp())`,
 		id, withdrawalID, f.blockchainID, f.assetID, txHash, signed, signed, owner)
 	return id

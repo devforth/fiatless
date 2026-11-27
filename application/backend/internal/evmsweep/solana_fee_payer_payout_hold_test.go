@@ -20,9 +20,9 @@ func (f *solanaSweepFixture) holdForAPayout(t *testing.T, sol string) uuid.UUID 
 	withdrawalID, holdID := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, requested_by
-		) VALUES (?, ?, ?, 1, 'treasury', ?::numeric, ?, 'address', ?, 'normal', 'queued', 'fee-payer-test')`,
+		) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?, 'normal', 'queued', 'fee-payer-test')`,
 		withdrawalID, f.blockchainID, f.nativeAsset, sol, sol, newSolanaSweepKey(t).address)
 	// The lane's insert guard wants a live signing lease; the hold is what matters here.
 	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {

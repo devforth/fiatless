@@ -37,9 +37,9 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
-			SELECT md5('landings-scale-w' || i)::uuid, ?, ?, 1, 'treasury', 1, '1', 'address',
+			SELECT md5('landings-scale-w' || i)::uuid, ?, ?, 1, 1, '1', 'address',
 			       'TTotalsPayoutDestination0000000001', 'normal', 'broadcast', NULL, 'c' || lpad(to_hex(i), 63, '0'), now(),
 			       'landings-scale'
 			  FROM generate_series(1, ?) AS i`, n.network, n.native, settledPayouts)
@@ -48,10 +48,10 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
-				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, serializer,
+				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
 				signer_key_reference, signer_key_version, signed_by, signed_at)
 			SELECT md5('landings-scale-i' || i)::uuid, md5('landings-scale-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
-			       'c' || lpad(to_hex(i), 63, '0'), '\x01', decode('c' || lpad(to_hex(i), 63, '0'), 'hex'), 'test', 'key', 'v1',
+			       'c' || lpad(to_hex(i), 63, '0'), '\x01', decode('c' || lpad(to_hex(i), 63, '0'), 'hex'), 'key', 'v1',
 			       'landings-scale', now()
 			  FROM generate_series(1, ?) AS i`, n.network, n.native, settledPayouts)
 	})
@@ -149,9 +149,9 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 		testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 					destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
-				SELECT md5('landings-probe-w' || i)::uuid, ?, ?, 1, 'treasury', 1, '1', 'address',
+				SELECT md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, '1', 'address',
 				       'TTotalsPayoutDestination0000000001', 'normal', 'broadcast', NULL, 'd' || lpad(to_hex(i), 63, '0'),
 				       now(), 'landings-probe'
 				  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
@@ -163,10 +163,10 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
-				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, serializer,
+				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
 				signer_key_reference, signer_key_version, signed_by, signed_at)
 			SELECT md5('landings-probe-i' || i)::uuid, md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
-			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'test', 'key',
+			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
 			       'v1', 'landings-probe', now()
 			  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
 		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard`)
@@ -270,9 +270,9 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 		testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 					destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
-				SELECT md5('landings-probe-w' || i)::uuid, ?, ?, 1, 'treasury', 1, '1', 'address',
+				SELECT md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, '1', 'address',
 				       'TTotalsPayoutDestination0000000001', 'normal', 'broadcast', NULL, 'd' || lpad(to_hex(i), 63, '0'),
 				       now(), 'landings-probe'
 				  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
@@ -283,10 +283,10 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
-				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, serializer,
+				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
 				signer_key_reference, signer_key_version, signed_by, signed_at)
 			SELECT md5('landings-probe-i' || i)::uuid, md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
-			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'test', 'key',
+			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
 			       'v1', 'landings-probe', now()
 			  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
 		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard`)

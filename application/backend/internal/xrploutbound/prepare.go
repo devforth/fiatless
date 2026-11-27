@@ -156,7 +156,7 @@ func (s *Store) PrepareSignedTransaction(
 			},
 			Principal: principalHold, Fee: feeHold,
 			Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
-				return insertXRPLIntent(tx, prepared, execution, request.FeeDrops, sequence, start, lastLedger)
+				return insertXRPLIntent(tx, prepared, execution, request.FeeDrops, sequence, lastLedger)
 			},
 		}, nil
 	})
@@ -379,12 +379,8 @@ func checkUsedSequences(
 // The trigger admits a second intent only at the same sequence or once the previous is provably absent.
 func insertXRPLIntent(
 	tx *gorm.DB, prepared outbound.Prepared, execution Execution, feeDrops int64,
-	sequence, signedAtLedger, lastLedger uint32,
+	sequence, lastLedger uint32,
 ) error {
-	var tag any
-	if execution.DestinationTag != nil {
-		tag = *execution.DestinationTag
-	}
 	// Exactly one amount form per row (ck_xrpl_transaction_intents_one_amount).
 	var drops, currency, issuer, value any
 	if execution.IsIssued() {
@@ -395,14 +391,12 @@ func insertXRPLIntent(
 	result := tx.Exec(`
 		INSERT INTO xrpl_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence, signed_at_ledger,
-			source_address, destination_address, destination_tag,
+			account_sequence, last_ledger_sequence, source_address, destination_address,
 			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID,
-		sequence, lastLedger, signedAtLedger,
-		execution.SourceAddress, execution.DestinationAddress, tag,
+		execution.Lease.BlockchainID, sequence, lastLedger,
+		execution.SourceAddress, execution.DestinationAddress,
 		drops, currency, issuer, value, feeDrops)
 	if result.Error != nil {
 		return fmt.Errorf("persist XRPL transaction intent: %w", result.Error)

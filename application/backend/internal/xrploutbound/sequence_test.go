@@ -36,12 +36,12 @@ func (f *fixture) signIntentAt(
 				id, withdrawal_id, blockchain_id, chain_asset_id,
 				signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes,
-				signed_transaction_sha256, serializer, signer_key_reference,
+				signed_transaction_sha256, signer_key_reference,
 				signer_key_version, signed_by, signed_at
 			) VALUES (?, ?, ?, ?, ?, ?, 'xrpl',
 				jsonb_build_object('kind', 'xrpl_payment', 'account_sequence', ?::int,
 				                   'last_ledger_sequence', ?::int),
-				?, ?, ?, 'xrpl-binary-v1', ?, 'local-signer-v1', ?, clock_timestamp())
+				?, ?, ?, ?, 'local-signer-v1', ?, clock_timestamp())
 		`, intentID, lease.WithdrawalID, lease.BlockchainID,
 			lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
 			sequence, observedLedger+20,
@@ -51,7 +51,7 @@ func (f *fixture) signIntentAt(
 			return err
 		}
 		return insertXRPLIntent(tx, outbound.Prepared{SignedTransactionIntentID: intentID},
-			execution, 12, sequence, observedLedger, observedLedger+20)
+			execution, 12, sequence, observedLedger+20)
 	})
 }
 

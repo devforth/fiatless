@@ -76,8 +76,10 @@ func TestTheSPLWithdrawalPathPricesRentThenTakesABlockhashThenSendsTheRecordedBy
 		t.Fatalf("the lane called %v, want the treasury and its tokens read, the owner read, the rent priced and the "+
 			"transfer run dry before the send", node.trace)
 	}
-	if got := f.intentScalar(t, "recent_blockhash || '@' || signed_at_block_height"); got !=
-		newest+"@100001" {
+	if got := f.scalar(t, `SELECT (signed.protocol_identity ->> 'recent_blockhash') || '@' || intent.signed_at_block_height
+		  FROM solana_transaction_intents AS intent
+		  JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
+		 WHERE intent.withdrawal_id = ?`, f.withdrawalID); got != newest+"@100001" {
 		t.Fatalf("signed under %s, want the block the scanner read during the dry run: %s@100001", got, newest)
 	}
 

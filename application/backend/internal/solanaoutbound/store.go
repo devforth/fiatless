@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strconv"
 	"time"
 
 	chainsolana "fiatless/internal/chainsync/solana"
@@ -65,7 +64,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 		return nil, ErrInvalidStore
 	}
 	lane, err := outbound.NewStore(db, outbound.Lane{
-		Name: "Solana", Namespace: "solana", Protocol: "solana", Serializer: "solana-binary-v1",
+		Name: "Solana", Namespace: "solana", Protocol: "solana",
 	})
 	if err != nil {
 		return nil, err
@@ -315,8 +314,7 @@ func (s *Store) PrepareSignedTransaction(
 		}
 		signed.Sidecar = func(tx *gorm.DB, prepared outbound.Prepared) error {
 			return insertSolanaIntent(
-				tx, prepared.SignedTransactionIntentID, execution, plan, window,
-				request.FeeLamports, rentLamports)
+				tx, prepared.SignedTransactionIntentID, execution, plan, window, signer.Address(), rentLamports)
 		}
 		return signed, nil
 	})
@@ -368,37 +366,19 @@ func transferPlan(
 
 func insertSolanaIntent(
 	tx *gorm.DB, intentID uuid.UUID, execution Execution,
-	plan TransferPlan, window BlockhashWindow, feeLamports, rentLamports int64,
+	plan TransferPlan, window BlockhashWindow, feePayer string, rentLamports int64,
 ) error {
-	// Amounts travel as decimal text: a u64 above MaxInt64 has no Go integer parameter type.
-	var (
-		lamports    *string
-		mint        *string
-		tokenAmount *string
-		source      *string
-		destination *string
-	)
-	amount := strconv.FormatUint(execution.AmountAtomic, 10)
-	if plan.Mint == "" {
-		lamports = &amount
-	} else {
-		mint, tokenAmount = &plan.Mint, &amount
-		source, destination = &plan.SourceTokenAccount, &plan.DestinationTokenAccount
+	var mint *string
+	if plan.Mint != "" {
+		mint = &plan.Mint
 	}
 	result := tx.Exec(`
 		INSERT INTO solana_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			recent_blockhash, last_valid_block_height, signed_at_block_height,
-			source_address, destination_address, amount_lamports, fee_lamports,
-			token_mint, token_amount, source_token_account,
-			destination_token_account, rent_lamports
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::bigint, ?, ?, ?::numeric, ?, ?, ?)
-	`, intentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID,
-		window.Blockhash, window.LastValidBlockHeight, window.CurrentHeight,
-		execution.SourceAddress, execution.DestinationAddress,
-		lamports, feeLamports,
-		mint, tokenAmount, source, destination, rentLamports)
+			last_valid_block_height, signed_at_block_height, token_mint, rent_lamports, fee_payer_address
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, intentID, execution.Lease.WithdrawalID, execution.Lease.BlockchainID,
+		window.LastValidBlockHeight, window.CurrentHeight, mint, rentLamports, feePayer)
 	if result.Error != nil {
 		return fmt.Errorf("persist Solana transaction intent: %w", result.Error)
 	}

@@ -62,9 +62,9 @@ func seedXRPLIntentFixture(t *testing.T) *xrplIntentFixture {
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 10, '10', 'address', ?,
+		) VALUES (?, ?, ?, 1, 10, '10', 'address', ?,
 			'normal', 'queued', now(), 'xrpl-test', now(), now())`,
 		withdrawalID, blockchainID, assetID, xrplDestination)
 
@@ -77,12 +77,11 @@ func seedXRPLIntentFixture(t *testing.T) *xrplIntentFixture {
 }
 
 type xrplIntent struct {
-	sequence       int64
-	lastLedger     int64
-	signedAtLedger int64
-	source         string
-	destination    string
-	seed           byte
+	sequence    int64
+	lastLedger  int64
+	source      string
+	destination string
+	seed        byte
 }
 
 func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
@@ -104,10 +103,10 @@ func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
+			signed_transaction_sha256, signer_key_reference,
 			signer_key_version, signed_by, signed_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'xrpl', '{}'::jsonb, ?, ?, ?,
-			'xrpl-binary-v1', ?, 'local-signer-v1', ?, now())
+			?, 'local-signer-v1', ?, now())
 	`, intentID, f.withdrawalID, f.blockchainID,
 		f.assetID, f.generation, f.fence,
 		"0x"+strings.Repeat("0", 62)+strings.ToLower(string("0123456789abcdef"[intent.seed%16]))+"0",
@@ -119,12 +118,11 @@ func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 	return f.db.Exec(`
 		INSERT INTO xrpl_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence, signed_at_ledger,
+			account_sequence, last_ledger_sequence,
 			source_address, destination_address, amount_drops, fee_drops
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 10000000, 12)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 10000000, 12)
 	`, intentID, f.withdrawalID, f.blockchainID,
-		intent.sequence, intent.lastLedger, intent.signedAtLedger,
-		source, destination).Error
+		intent.sequence, intent.lastLedger, source, destination).Error
 }
 
 func (f *xrplIntentFixture) count(t *testing.T) int64 {
@@ -143,12 +141,12 @@ func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
 	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
+		sequence: 42, lastLedger: 1020, seed: 1,
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
 	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1010, lastLedger: 1030, seed: 2,
+		sequence: 42, lastLedger: 1030, seed: 2,
 	}); err != nil {
 		t.Fatalf("re-signing at the same sequence must be allowed: %v", err)
 	}
@@ -162,12 +160,12 @@ func TestADifferentSequenceIsRefusedWhileTheWindowIsOpen(t *testing.T) {
 	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
+		sequence: 42, lastLedger: 1020, seed: 1,
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
 	err := f.sign(t, xrplIntent{
-		sequence: 43, signedAtLedger: 1010, lastLedger: 1030, seed: 2,
+		sequence: 43, lastLedger: 1030, seed: 2,
 	})
 	if err == nil {
 		t.Fatal("a second sequence was accepted while the first could still be included")
@@ -185,7 +183,7 @@ func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
 	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
+		sequence: 42, lastLedger: 1020, seed: 1,
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
@@ -193,32 +191,12 @@ func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
 	f.ingestThrough(t, 1021)
 
 	if err := f.sign(t, xrplIntent{
-		sequence: 43, signedAtLedger: 1021, lastLedger: 1040, seed: 2,
+		sequence: 43, lastLedger: 1040, seed: 2,
 	}); err != nil {
 		t.Fatalf("a new sequence after the window closed must be allowed: %v", err)
 	}
 	if got := f.count(t); got != 2 {
 		t.Fatalf("intents = %d, want both", got)
-	}
-}
-
-func TestTheLedgerWindowMustBeForwardLookingAndBounded(t *testing.T) {
-	t.Parallel()
-	for name, intent := range map[string]xrplIntent{
-		"already closed": {sequence: 42, signedAtLedger: 1000, lastLedger: 1000, seed: 1},
-		"behind":         {sequence: 42, signedAtLedger: 1000, lastLedger: 999, seed: 1},
-		"too far ahead":  {sequence: 42, signedAtLedger: 1000, lastLedger: 1400, seed: 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := seedXRPLIntentFixture(t)
-			err := f.sign(t, intent)
-			if err == nil {
-				t.Fatal("an unusable ledger window was accepted")
-			}
-			if !strings.Contains(err.Error(), "ck_xrpl_transaction_intents_window") {
-				t.Fatalf("refused for the wrong reason: %v", err)
-			}
-		})
 	}
 }
 
@@ -231,7 +209,7 @@ func TestXRPLAddressesAreNotCaseFolded(t *testing.T) {
 		t.Fatal("the fixture address is not mixed case, so it proves nothing")
 	}
 	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
+		sequence: 42, lastLedger: 1020, seed: 1,
 	}); err != nil {
 		t.Fatalf("a mixed-case XRPL address was refused: %v", err)
 	}
@@ -241,7 +219,7 @@ func TestAnXRPLIntentIsImmutable(t *testing.T) {
 	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
+		sequence: 42, lastLedger: 1020, seed: 1,
 	}); err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -263,7 +241,7 @@ func TestAPaymentToItselfIsRefused(t *testing.T) {
 	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020,
+		sequence: 42, lastLedger: 1020,
 		source: xrplSource, destination: xrplSource, seed: 1,
 	})
 	if err == nil {
@@ -296,14 +274,14 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing
 	t.Parallel()
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
+		sequence: 42, lastLedger: 1020, seed: 1,
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
 	f.ingestThrough(t, 1005)
 
 	err := f.sign(t, xrplIntent{
-		sequence: 43, signedAtLedger: 1021, lastLedger: 1040, seed: 2,
+		sequence: 43, lastLedger: 1040, seed: 2,
 	})
 	if err == nil {
 		t.Fatal("a second sequence was admitted on a node's word alone")

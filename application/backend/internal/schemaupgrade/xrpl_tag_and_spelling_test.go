@@ -55,7 +55,7 @@ func swapOnce(t *testing.T, text, from, old, replacement string) string {
 }
 
 // prove-reversible cannot see this: its up-one re-applies 152 and 153 before the dump. Their rollbacks must leave the
-// catalog as it stood before them: the head's own text with exactly what the two versions changed taken back.
+// catalog as it stood before them: the text 153 left with exactly what the two versions changed taken back.
 func TestTheXRPLTagAndSpellingRollbacksRestoreTheCatalog(t *testing.T) {
 	up := migrationBySlug(t, xrplTagSlug, "up")
 	version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
@@ -63,24 +63,31 @@ func TestTheXRPLTagAndSpellingRollbacksRestoreTheCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := testutil.NewPostgresDB(t)
-	head := readXRPLCatalog(t, db)
-	if strings.Count(head.movement, xrplTagArm) != 1 || !head.tagFunction {
-		t.Fatalf("the head's transfer match does not hold 152's arm once:\n%s", head.movement)
-	}
-	want := xrplCatalog{
-		movement: strings.Replace(head.movement, xrplTagArm, "", 1),
-		sweepHash: swapOnce(t, swapOnce(t, head.sweepHash, "", `'^[0-9A-F]{64}$'`, `'^0x[0-9a-f]{64}$'`),
-			"<>", `repeat('0'::text, 64))`, `('0x'::text || repeat('0'::text, 64)))`),
-		feeShape: swapOnce(t, head.feeShape, "((fee_mode)::text = 'xrpl_drops'::text)",
-			`(fee_observed_block_hash ~ '^[0-9A-F]{64}$'::text) AND (fee_observed_block_hash <> '`+
-				strings.Repeat("0", 64)+`'::text)`,
-			`(fee_observed_block_hash ~ '^0x[0-9a-f]{64}$'::text) AND (fee_observed_block_hash <> '0x`+
-				strings.Repeat("0", 64)+`'::text)`),
-	}
 	rolledBack := errors.New("rolled back")
 	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, version)).Error; err != nil {
+		// A later version may rewrite these too: start from the catalog 153 left.
+		if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, version+2)).Error; err != nil {
 			return err
+		}
+		head := readXRPLCatalog(t, tx)
+		if strings.Count(head.movement, xrplTagArm) != 1 || !head.tagFunction {
+			t.Errorf("153's transfer match does not hold 152's arm once:\n%s", head.movement)
+			return rolledBack
+		}
+		want := xrplCatalog{
+			movement: strings.Replace(head.movement, xrplTagArm, "", 1),
+			sweepHash: swapOnce(t, swapOnce(t, head.sweepHash, "", `'^[0-9A-F]{64}$'`, `'^0x[0-9a-f]{64}$'`),
+				"<>", `repeat('0'::text, 64))`, `('0x'::text || repeat('0'::text, 64)))`),
+			feeShape: swapOnce(t, head.feeShape, "((fee_mode)::text = 'xrpl_drops'::text)",
+				`(fee_observed_block_hash ~ '^[0-9A-F]{64}$'::text) AND (fee_observed_block_hash <> '`+
+					strings.Repeat("0", 64)+`'::text)`,
+				`(fee_observed_block_hash ~ '^0x[0-9a-f]{64}$'::text) AND (fee_observed_block_hash <> '0x`+
+					strings.Repeat("0", 64)+`'::text)`),
+		}
+		for _, slug := range []string{xrplSpellingSlug, xrplTagSlug} {
+			if err := tx.Exec(migrationBody(t, migrationBySlug(t, slug, "down"))).Error; err != nil {
+				return err
+			}
 		}
 		if got := readXRPLCatalog(t, tx); got != want {
 			t.Errorf("the rollbacks leave\n%+v\nwant\n%+v", got, want)

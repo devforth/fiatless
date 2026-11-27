@@ -20,11 +20,11 @@ func seedExhaustibleWithdrawal(
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, attempt_count, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
 		) VALUES (
-			?, ?, ?, 1, 'treasury', 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 1, '1', 'address', 'destination-address',
 			'normal', 'queued', ?, ?, clock_timestamp() - interval '1 minute',
 			'reaper-test', now(), now()
 		)
@@ -112,11 +112,11 @@ func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
+			signed_transaction_sha256, signer_key_reference,
 			signer_key_version, signed_by, signed_at, created_at
 		) VALUES (
 			?, ?, ?, ?, 1, 1, 'bitcoin', '{}'::jsonb, ?, '\x00'::bytea,
-			sha256('\x00'::bytea), 'bitcoin-psbt', 'reaper-test-key', 'v1',
+			sha256('\x00'::bytea), 'reaper-test-key', 'v1',
 			'reaper-test', now(), now()
 		)
 	`, uuid.New(), signed, fixture.BlockchainID,

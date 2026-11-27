@@ -253,8 +253,8 @@ func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcast
 			testSignerAddress + `"}`)),
 		EVMNonceAllocationID: &allocation.ID, TxHash: txHash,
 		SignedTransactionBytes: wire, SignedTransactionSHA256: digest[:],
-		Serializer: "broadcast-test-v1", SignerKeyReference: "kms://secret/broadcast-key?token=hidden",
-		SignerKeyVersion: "secret-version", SignedBy: execution.Lease.Owner, SignedAt: signedAt,
+		SignerKeyReference: "kms://secret/broadcast-key?token=hidden",
+		SignerKeyVersion:   "secret-version", SignedBy: execution.Lease.Owner, SignedAt: signedAt,
 	}
 	createModel(t, base.db, &intent)
 	result := base.db.Exec(`

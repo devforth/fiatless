@@ -413,10 +413,10 @@ func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'treasury', 0.000001, '0.000001', 'address', ?,
+		) VALUES (?, ?, ?, ?, 0.000001, '0.000001', 'address', ?,
 			'normal', 'queued', 10, now(), 'xrpl-test',
 			now() - interval '2 hours', now() - interval '2 hours')`,
 		inFlight, f.blockchainID, f.issuedAssetID, f.revision, destinationAddress)

@@ -121,10 +121,10 @@ func (f *issuedFixture) seedIssuedWithdrawal(t *testing.T, amount string) uuid.U
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'treasury', ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, ?, ?::numeric, ?, 'address', ?,
 			'normal', 'queued', 10, now(), 'xrpl-test',
 			now() - interval '1 hour', now() - interval '1 hour')`,
 		id, f.blockchainID, f.issuedAssetID, f.revision,
@@ -421,10 +421,10 @@ func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
 	err := f.db.Exec(`
 		INSERT INTO xrpl_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence, signed_at_ledger,
-			source_address, destination_address, destination_tag,
+			account_sequence, last_ledger_sequence,
+			source_address, destination_address,
 			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, 8, 940, 900, ?, ?, NULL,
+		) VALUES (?, ?, ?, 8, 940, ?, ?,
 			NULL, 'USD', ?, ?::numeric, 12)`,
 		signedIntentID, f.withdrawalID, f.blockchainID,
 		treasuryAddress, destinationAddress, issuerAddress, exactIssuedAmount).Error
@@ -455,10 +455,10 @@ func TestTheDatabaseRefusesAnAmountTheWithdrawalIsNotFor(t *testing.T) {
 	err := f.db.Exec(`
 		INSERT INTO xrpl_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence, signed_at_ledger,
-			source_address, destination_address, destination_tag,
+			account_sequence, last_ledger_sequence,
+			source_address, destination_address,
 			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, 8, 940, 900, ?, ?, NULL,
+		) VALUES (?, ?, ?, 8, 940, ?, ?,
 			NULL, 'USD', ?, ?::numeric, 12)`,
 		signedIntentID, f.withdrawalID, f.blockchainID,
 		treasuryAddress, destinationAddress, otherIssuer, exactIssuedAmount).Error

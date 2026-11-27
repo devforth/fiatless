@@ -230,6 +230,29 @@ func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
 	}
 }
 
+// A sweep waits at its deposit address, and the lane signs fills with the treasury key alone: the door leaves that
+// gap to an operator, by name.
+func TestTheGapFillDoorLeavesADepositAddresssGapToAnOperator(t *testing.T) {
+	t.Parallel()
+	fixture, prepared, _ := evictedPayoutFixture(t)
+	wallet := testutil.SeedDepositWallet(t, fixture.db, fixture.blockchainID, "gap-fill-deposit")
+	// No lane signs a sweep yet: the fixture's payout, recast.
+	testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE withdrawals SET kind = 'sweep', source_wallet_id = wallet.id, source_address = wallet.address,
+			       max_fee_atomic = 21000, external_id = NULL
+			  FROM deposit_wallets AS wallet
+			 WHERE wallet.id = ? AND withdrawals.id = ?`, wallet, prepared.WithdrawalID)
+	})
+	_, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
+	requireGapFillRefusal(t, err, ops.GapFillNotTheTreasury)
+	var fills int64
+	if err := fixture.db.Raw(`SELECT count(*) FROM evm_nonce_gap_fills WHERE withdrawal_id = ?`,
+		prepared.WithdrawalID).Scan(&fills).Error; err != nil || fills != 0 {
+		t.Fatalf("%d fills recorded (%v), want none", fills, err)
+	}
+}
+
 // The schema holds the same line whoever writes: never a nonce the gateway signed, and signed bytes never change.
 func TestTheSchemaKeepsAGapFillToAnEmptyNonce(t *testing.T) {
 	t.Parallel()

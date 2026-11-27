@@ -28,7 +28,7 @@ func claimTreasuryPayout(t *testing.T, db *gorm.DB, asset outboundAssetFixture) 
 	amount := testutil.MustParseExactAmount("0.000000001")
 	withdrawal := models.Withdrawal{
 		ID: uuid.New(), BlockchainID: asset.BlockchainID, ChainAssetID: asset.NativeAssetID,
-		AllowlistRevision: revision, Source: "treasury", Amount: amount, RawAmount: amount.String(),
+		AllowlistRevision: revision, Amount: amount, RawAmount: amount.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,

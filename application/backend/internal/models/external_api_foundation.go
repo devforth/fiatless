@@ -78,6 +78,15 @@ const (
 	WithdrawalWaitingRetryScheduled      WithdrawalWaitingReason = "retry_scheduled"
 )
 
+// A payout is a merchant's; a sweep and a gas top-up are internal moves.
+type WithdrawalKind string
+
+const (
+	WithdrawalKindPayout   WithdrawalKind = "payout"
+	WithdrawalKindSweep    WithdrawalKind = "sweep"
+	WithdrawalKindGasTopUp WithdrawalKind = "gas_top_up"
+)
+
 type WithdrawalDestinationType string
 
 const (
@@ -198,8 +207,12 @@ type Withdrawal struct {
 	BlockchainID       uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID       uuid.UUID `gorm:"type:uuid"`
 	AllowlistRevision  int64
-	Source             string
-	Amount             ledger.ExactAmount `gorm:"type:numeric;not null"`
+	Kind               WithdrawalKind `gorm:"type:varchar(16);default:payout"`
+	SourceWalletID     *uuid.UUID     `gorm:"type:uuid"`
+	SourceAddress      *string
+	MaxFeeAtomic       *ledger.ExactAmount `gorm:"type:numeric"`
+	AfterWithdrawalID  *uuid.UUID          `gorm:"type:uuid"`
+	Amount             ledger.ExactAmount  `gorm:"type:numeric;not null"`
 	RawAmount          string
 	DestinationType    WithdrawalDestinationType
 	DestinationAddress string

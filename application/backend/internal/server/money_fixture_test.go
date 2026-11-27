@@ -224,11 +224,11 @@ func (n *moneyNetwork) payout(t *testing.T, status string, createdAgo, broadcast
 	mustSeed(t, n.db, `
 		WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
 		)
-		SELECT ?, ?, state.chain_asset_id, state.allowlist_revision, 'treasury', 1, '1', 'address', ?, 'normal',
+		SELECT ?, ?, state.chain_asset_id, state.allowlist_revision, 1, '1', 'address', ?, 'normal',
 		       'queued', 10, stamp.at, 'money not moving test', stamp.at, stamp.at
 		  FROM stamp, chain_asset_states AS state
 		 WHERE state.chain_asset_id = ?`,
@@ -269,9 +269,9 @@ func (n *moneyNetwork) signedIntent(t *testing.T, withdrawalID uuid.UUID, hash s
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				serializer, signer_key_reference, signer_key_version, signed_by, signed_at
+				signer_key_reference, signer_key_version, signed_by, signed_at
 			) VALUES (?, ?, ?, ?, ?, 1, 'bitcoin', '{}', ?, convert_to(?, 'UTF8'), sha256(convert_to(?, 'UTF8')),
-			          'money-test', 'money-test', '1', 'money-test', now())`,
+			          'money-test', '1', 'money-test', now())`,
 			uuid.New(), withdrawalID, n.blockchainID, n.assetID, n.next(), hash, hash, hash)
 	})
 }
@@ -473,11 +473,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 	testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 				destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 				failure_code, failure_message, failure_retryable, requested_by, completed_at, created_at, updated_at
 			)
-			SELECT md5(? || ':payout:' || i)::uuid, ?, state.chain_asset_id, state.allowlist_revision, 'treasury',
+			SELECT md5(? || ':payout:' || i)::uuid, ?, state.chain_asset_id, state.allowlist_revision,
 			       1, '1', 'address', ?, 'normal', 'failed', 10, NULL, 'money_test', 'money history', false,
 			       'money history', now() - interval '30 days', now() - interval '31 days', now() - interval '30 days'
 			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
@@ -488,11 +488,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				serializer, signer_key_reference, signer_key_version, signed_by, signed_at
+				signer_key_reference, signer_key_version, signed_by, signed_at
 			)
 			SELECT md5(? || ':intent:' || i)::uuid, md5(? || ':payout:' || i)::uuid, ?, ?, 1, 1, 'bitcoin', '{}',
 			       '0x' || lpad(to_hex(2000000 + i), 64, '0'), convert_to('history:' || i, 'UTF8'),
-			       sha256(convert_to(? || ':history:' || i, 'UTF8')), 'money-test', 'money-test', '1', 'money-test',
+			       sha256(convert_to(? || ':history:' || i, 'UTF8')), 'money-test', '1', 'money-test',
 			       now()
 			  FROM generate_series(1, ?) AS i`, seed, seed, n.blockchainID, n.assetID, seed, size)
 	})

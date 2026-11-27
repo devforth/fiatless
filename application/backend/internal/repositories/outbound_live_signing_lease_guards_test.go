@@ -365,7 +365,7 @@ func newOutboundLeaseGuardSignedIntent(
 		EVMNonceAllocationID:   &allocation.ID,
 		TxHash:                 "0x" + strings.Repeat(string(hashDigit), 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
-		Serializer: "eip-1559-rlp-v1", SignerKeyReference: "kms://test/treasury",
-		SignerKeyVersion: "1", SignedBy: owner, SignedAt: time.Now().UTC(),
+		SignerKeyReference: "kms://test/treasury",
+		SignerKeyVersion:   "1", SignedBy: owner, SignedAt: time.Now().UTC(),
 	}
 }

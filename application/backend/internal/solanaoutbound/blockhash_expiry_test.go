@@ -99,9 +99,10 @@ func TestAPayoutIsSignedAgainOnceTheScannerReadsPastItsExpiry(t *testing.T) {
 			t.Fatalf("second cycle: %v", err)
 		}
 	})
-	got := f.scalar(t, `SELECT status || ' ' || (SELECT string_agg(intent.recent_blockhash || '@' ||
-		intent.signed_at_block_height, ',' ORDER BY intent.signed_at_block_height) FROM solana_transaction_intents AS
-		intent WHERE intent.withdrawal_id = w.id) FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
+	got := f.scalar(t, `SELECT status || ' ' || (SELECT string_agg((signed.protocol_identity ->> 'recent_blockhash') ||
+		'@' || intent.signed_at_block_height, ',' ORDER BY intent.signed_at_block_height) FROM solana_transaction_intents AS
+		intent JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
+		WHERE intent.withdrawal_id = w.id) FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
 	if want := "broadcast " + testBlockhash + "@100000," + second + "@100183"; got != want || len(node.sent) != 2 {
 		t.Fatalf("after the scanner read height 100183: %s with %d transfers, want %s with 2", got, len(node.sent),
 			want)

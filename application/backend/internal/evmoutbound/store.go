@@ -71,7 +71,6 @@ type Execution struct {
 	NativeDecimals     uint32
 	AllowlistRevision  int64
 
-	Source             string
 	Amount             string
 	AmountAtomic       string
 	DestinationType    models.WithdrawalDestinationType
@@ -384,7 +383,6 @@ type executionRow struct {
 	NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
 	NativeDecimals     int       `gorm:"column:native_decimals"`
 	AllowlistRevision  int64     `gorm:"column:allowlist_revision"`
-	Source             string    `gorm:"column:source"`
 	Amount             string    `gorm:"column:amount"`
 	DestinationType    string    `gorm:"column:destination_type"`
 	DestinationAddress string    `gorm:"column:destination_address"`
@@ -425,7 +423,6 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
 		       withdrawal.allowlist_revision,
-		       withdrawal.source,
 		       withdrawal.raw_amount AS amount,
 		       withdrawal.destination_type,
 		       withdrawal.destination_address,
@@ -522,7 +519,7 @@ func (row executionRow) execution(lease Lease) (Execution, error) {
 		AssetIdentityJSON: row.AssetIdentityJSON, AssetContract: row.AssetContract,
 		NativeChainAssetID: row.NativeAssetID, NativeDecimals: uint32(row.NativeDecimals),
 		AllowlistRevision: row.AllowlistRevision,
-		Source:            row.Source, Amount: amount.String(), AmountAtomic: atomic.String(),
+		Amount:            amount.String(), AmountAtomic: atomic.String(),
 		DestinationType:    models.WithdrawalDestinationType(row.DestinationType),
 		DestinationAddress: row.DestinationAddress, DestinationTag: row.DestinationTag,
 		DestinationMemo: row.DestinationMemo, FeePolicy: models.WithdrawalFeePolicy(row.FeePolicy),

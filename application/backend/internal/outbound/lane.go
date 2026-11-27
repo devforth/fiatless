@@ -44,9 +44,8 @@ type Lease struct {
 type Lane struct {
 	Name string
 	// Namespace confines claims to networks the ledger is scanning.
-	Namespace  string
-	Protocol   string
-	Serializer string
+	Namespace string
+	Protocol  string
 }
 
 type Store struct {
@@ -55,8 +54,7 @@ type Store struct {
 }
 
 func NewStore(db *gorm.DB, lane Lane) (*Store, error) {
-	if db == nil || lane.Name == "" || lane.Namespace == "" ||
-		lane.Protocol == "" || lane.Serializer == "" {
+	if db == nil || lane.Name == "" || lane.Namespace == "" || lane.Protocol == "" {
 		return nil, ErrInvalidStore
 	}
 	return &Store{db: db, lane: lane}, nil

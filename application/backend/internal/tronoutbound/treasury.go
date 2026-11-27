@@ -54,13 +54,16 @@ func treasuryHeldBack(reading TreasuryReading, maximumFeeSun *big.Int) string {
 		fee.String(), othersHeld("native"), othersHeld("asset"))
 }
 
-// Other in-flight payouts' holds on the asset, atomic: the balance still shows money they will spend.
+// Other in-flight holds the treasury pays, atomic: the balance still shows money they will spend. A sweep's are its
+// deposit address's.
 func othersHeld(asset string) string {
 	return `COALESCE((
 	           SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
+	             JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id
 	            WHERE hold.blockchain_id = candidate.blockchain_id
 	              AND hold.chain_asset_id = ` + asset + `.id
-	              AND hold.status = 'active' AND hold.withdrawal_id <> candidate.id), 0)
+	              AND hold.status = 'active' AND hold.withdrawal_id <> candidate.id
+	              AND holder.source_address IS NULL), 0)
 	       * power(10::numeric, ` + asset + `.decimals)`
 }
 

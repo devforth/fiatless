@@ -30,9 +30,9 @@ func insertWithdrawalUnderGuard(db *gorm.DB, row withdrawalGuardRow) error {
 	return db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'treasury', ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, ?, ?::numeric, ?, 'address', ?,
 			'normal', 'queued', now(), 'asset-guard-test', now(), now())`,
 		uuid.New(), row.blockchainID, row.assetID, row.revision,
 		row.amount, row.amount, row.destination).Error

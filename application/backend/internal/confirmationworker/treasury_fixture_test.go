@@ -591,9 +591,9 @@ func (f *treasuryFixture) reserve(t *testing.T, amount string) error {
 	withdrawalID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by
-		) VALUES (?, ?, ?, 1, 'treasury', ?::numeric, ?, 'address', ?, 'normal', 'queued',
+		) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?, 'normal', 'queued',
 			clock_timestamp(), 'treasury-funding-test')`,
 		withdrawalID, f.blockchainID, f.assetID, amount, amount, f.network.foreign)
 	mustExec(t, f.db, `

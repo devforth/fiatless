@@ -26,7 +26,7 @@ const (
 	LeaseDuration = 120 * time.Second
 	RetryDelay    = 15 * time.Second
 	pollInterval  = 15 * time.Second
-	// Includable for this many ledgers (~4 s each); ck_xrpl_transaction_intents_window caps it at 256.
+	// Includable for this many ledgers (~4 s each); maxLedgerWindow caps it at 256.
 	LedgerWindow uint32 = 20
 	// broadcastTimeout is the submit itself, on top of the lease acquisition.
 	broadcastTimeout = 30 * time.Second

@@ -36,7 +36,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 		return nil, ErrInvalidStore
 	}
 	lane, err := outbound.NewStore(db, outbound.Lane{
-		Name: "Tron", Namespace: "tron", Protocol: "tron", Serializer: "tron-protobuf-v1",
+		Name: "Tron", Namespace: "tron", Protocol: "tron",
 	})
 	if err != nil {
 		return nil, err
@@ -265,17 +265,10 @@ func insertTronIntent(
 	parameters := signed.Parameters()
 	result := tx.Exec(`
 		INSERT INTO tron_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			ref_block_number, ref_block_bytes, ref_block_hash,
-			transaction_timestamp, expiration, fee_limit_sun,
-			source_address, destination_address, contract_address, amount_sun
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric)
+			signed_transaction_intent_id, withdrawal_id, blockchain_id, expiration, contract_address
+		) VALUES (?, ?, ?, ?, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID,
-		parameters.RefBlockNumber, parameters.RefBlockBytes, parameters.RefBlockHash,
-		parameters.TransactionTimestamp, parameters.Expiration, parameters.FeeLimitSun,
-		parameters.SourceAddress, parameters.DestinationAddress,
-		parameters.ContractAddress, parameters.AmountSun)
+		execution.Lease.BlockchainID, parameters.Expiration, parameters.ContractAddress)
 	if result.Error != nil {
 		return fmt.Errorf("persist Tron transaction intent: %w", result.Error)
 	}

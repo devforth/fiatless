@@ -36,10 +36,10 @@ func seedSpendGateFixture(t *testing.T) spendGateFixture {
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at
 		) VALUES (
-			?, ?, ?, 1, 'treasury', 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 1, '1', 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now()
 		)
 	`, withdrawalID, fixture.BlockchainID,
@@ -297,10 +297,10 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at
 		) VALUES (
-			?, ?, ?, 1, 'treasury', 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 1, '1', 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now()
 		)
 	`, withdrawalID, blockchainID, assetID).Error; err != nil {

@@ -51,6 +51,12 @@ func seedSolanaIntentFixture(t *testing.T) *solanaIntentFixture {
 	}}, "solana-intent-test"); err != nil {
 		t.Fatalf("provision the canonical Solana configuration: %v", err)
 	}
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_signer_bindings (
+			blockchain_id, signer_profile, derivation_scheme, coin_type, main_address, main_derivation_path,
+			activated_at, created_by, change_reason
+		) VALUES (?, 'solana-local', 'slip10', 501, ?, 'm/44''/501''/0''/0''', now(), 'solana-intent-test', 'test')`,
+		blockchainID, solanaSource)
 
 	var assetID uuid.UUID
 	if err := db.Raw(`
@@ -63,9 +69,9 @@ func seedSolanaIntentFixture(t *testing.T) *solanaIntentFixture {
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'solana-test', now(), now())`,
 		withdrawalID, blockchainID, assetID, solanaDestination)
 
@@ -78,10 +84,13 @@ func seedSolanaIntentFixture(t *testing.T) *solanaIntentFixture {
 }
 
 type solanaIntent struct {
-	blockhash      string
 	lastValid      int64
 	signedAtHeight int64
 	seed           byte
+	// The treasury when nil; a nil *string writes none.
+	feePayer any
+	// An SPL transfer's; empty on a native one.
+	mint string
 }
 
 func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
@@ -90,19 +99,19 @@ func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
 	intentID := uuid.New()
 	digest := make([]byte, 32)
 	digest[0] = intent.seed
-	blockhash := intent.blockhash
-	if blockhash == "" {
-		blockhash = solanaSource
+	var feePayer any = solanaSource
+	if intent.feePayer != nil {
+		feePayer = intent.feePayer
 	}
 	if err := f.db.Exec(`
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
+			signed_transaction_sha256, signer_key_reference,
 			signer_key_version, signed_by, signed_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'solana', '{}'::jsonb, ?, ?, ?,
-			'solana-binary-v1', ?, 'local-signer-v1', ?, now())
+			?, 'local-signer-v1', ?, now())
 	`, intentID, f.withdrawalID, f.blockchainID,
 		f.assetID, f.generation, f.fence,
 		"0x"+strings.Repeat("0", 63)+string("0123456789abcdef"[intent.seed%16]),
@@ -114,12 +123,35 @@ func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
 	return f.db.Exec(`
 		INSERT INTO solana_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			recent_blockhash, last_valid_block_height, signed_at_block_height,
-			source_address, destination_address, amount_lamports, fee_lamports
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2500000000, 5000)
-	`, intentID, f.withdrawalID, f.blockchainID,
-		blockhash, intent.lastValid, intent.signedAtHeight,
-		solanaSource, solanaDestination).Error
+			last_valid_block_height, signed_at_block_height, fee_payer_address, token_mint
+		) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))
+	`, intentID, f.withdrawalID, f.blockchainID, intent.lastValid, intent.signedAtHeight, feePayer, intent.mint).Error
+}
+
+// The asset decides the shape: a native payout's intent names no mint, or it would read as a token transfer.
+func TestANativeSolanaIntentNamesNoMint(t *testing.T) {
+	t.Parallel()
+	f := seedSolanaIntentFixture(t)
+	err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 1, mint: solanaDestination})
+	testutil.RequireRefusal(t, err, "23514", "a native Solana intent names no mint", "a native intent with a mint")
+	if err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 2}); err != nil {
+		t.Fatalf("control: a native intent without one: %v", err)
+	}
+}
+
+// The treasury pays the fee of every Solana send of ours, a sweep's too.
+func TestASolanaIntentsFeePayerIsTheTreasury(t *testing.T) {
+	t.Parallel()
+	for name, payer := range map[string]any{"another account": solanaDestination, "nobody": (*string)(nil)} {
+		t.Run(name, func(t *testing.T) {
+			f := seedSolanaIntentFixture(t)
+			err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 1, feePayer: payer})
+			testutil.RequireRefusal(t, err, "23514", "solana_fee_payer_is_the_treasury", "a fee payer of "+name)
+			if err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 2}); err != nil {
+				t.Fatalf("control: the treasury as fee payer: %v", err)
+			}
+		})
+	}
 }
 
 func (f *solanaIntentFixture) count(t *testing.T) int64 {
@@ -143,7 +175,7 @@ func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
 		t.Fatalf("first signing: %v", err)
 	}
 	err := f.sign(t, solanaIntent{
-		blockhash: solanaDestination, signedAtHeight: 100_050, lastValid: 100_150, seed: 2,
+		signedAtHeight: 100_050, lastValid: 100_150, seed: 2,
 	})
 	if err == nil {
 		t.Fatal("a second Solana transaction was accepted while the first could still land")
@@ -167,7 +199,7 @@ func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
 		t.Fatalf("first signing: %v", err)
 	}
 	if err := f.sign(t, solanaIntent{
-		blockhash: solanaDestination, signedAtHeight: 100_101 + 32, lastValid: 100_200, seed: 2,
+		signedAtHeight: 100_101 + 32, lastValid: 100_200, seed: 2,
 	}); err != nil {
 		t.Fatalf("re-signing after the blockhash aged out must be allowed: %v", err)
 	}
@@ -221,7 +253,7 @@ func TestASolanaIntentIsImmutable(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 	for name, query := range map[string]string{
-		"update": `UPDATE solana_transaction_intents SET fee_lamports = 1 WHERE withdrawal_id = ?`,
+		"update": `UPDATE solana_transaction_intents SET rent_lamports = 1 WHERE withdrawal_id = ?`,
 		"delete": `DELETE FROM solana_transaction_intents WHERE withdrawal_id = ?`,
 	} {
 		t.Run(name, func(t *testing.T) {

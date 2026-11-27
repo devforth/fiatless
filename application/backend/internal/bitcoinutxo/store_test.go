@@ -107,9 +107,9 @@ func (f fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 0.001, '0.001', 'address',
+		) VALUES (?, ?, ?, 1, 0.001, '0.001', 'address',
 			'bc1qdestination', 'normal', 'queued', now(), 'reservation-test', now(), now())`,
 		id, f.blockchainID, assetID)
 	return id

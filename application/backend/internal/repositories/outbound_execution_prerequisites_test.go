@@ -311,7 +311,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	withdrawal := models.Withdrawal{
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.TokenAssetID,
-		AllowlistRevision: 1, Source: "treasury", Amount: amount, RawAmount: amount.String(),
+		AllowlistRevision: 1, Amount: amount, RawAmount: amount.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: "0x52908400098527886e0f7030069857d2e4169ee7",
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -349,8 +349,8 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		EVMNonceAllocationID:   &allocation.ID,
 		TxHash:                 "0x" + strings.Repeat("d", 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
-		Serializer: "eip-1559-rlp-v1", SignerKeyReference: "kms://test/expired",
-		SignerKeyVersion: "1", SignedBy: owner, SignedAt: now,
+		SignerKeyReference: "kms://test/expired",
+		SignerKeyVersion:   "1", SignedBy: owner, SignedAt: now,
 	}
 	// The evidence needs a live lease, so it commits with the claim or not at all: a seed slower than its lease
 	// rolls back and runs again under a longer one. The database stamps the lease; nothing backdates it.

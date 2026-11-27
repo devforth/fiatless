@@ -24,9 +24,9 @@ func seedQueuedPayout(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID
 	id := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, requested_by, created_at
-		) VALUES (?, ?, ?, 1, 'treasury', 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
+		) VALUES (?, ?, ?, 1, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
 		          'normal', 'queued', 'fail-payout-test', now() - make_interval(secs => ?))`,
 		id, blockchainID, assetID, age.Seconds())
 	return id
@@ -164,7 +164,7 @@ func requeueAfterADeadClaim(t *testing.T, db *gorm.DB, network, payout uuid.UUID
 		 WHERE id = ? AND status = 'queued'`, payout)
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		lane, err := outbound.NewStore(runtime, outbound.Lane{
-			Name: "Tron", Namespace: "tron", Protocol: "tron", Serializer: "tron-protobuf-v1",
+			Name: "Tron", Namespace: "tron", Protocol: "tron",
 		})
 		if err != nil {
 			t.Fatal(err)

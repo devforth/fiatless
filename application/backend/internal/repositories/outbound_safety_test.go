@@ -249,7 +249,7 @@ func createOutboundWithdrawal(
 	withdrawal := models.Withdrawal{
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
-		AllowlistRevision: 1, Source: "treasury", Amount: exact, RawAmount: exact.String(),
+		AllowlistRevision: 1, Amount: exact, RawAmount: exact.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: "0x52908400098527886e0f7030069857d2e4169ee7",
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -582,8 +582,8 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		))),
 		EVMNonceAllocationID: &allocation.ID, TxHash: "0x" + strings.Repeat("b", 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
-		Serializer: "eip-1559-rlp-v1", SignerKeyReference: "kms://test/treasury",
-		SignerKeyVersion: "1", SignedBy: owner, SignedAt: time.Now().UTC(),
+		SignerKeyReference: "kms://test/treasury",
+		SignerKeyVersion:   "1", SignedBy: owner, SignedAt: time.Now().UTC(),
 	}
 	if err := db.Omit(clause.Associations).Create(&staleIntent).Error; err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("stale signed intent error = %v, want fenced rejection", err)

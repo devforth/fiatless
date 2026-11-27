@@ -19,6 +19,7 @@ const (
 	GapFillNonceNotBelow    = "nonce_not_below_the_payout"
 	GapFillNonceSignedByUs  = "nonce_signed_by_the_gateway"
 	GapFillAlreadyRequested = "fill_already_requested"
+	GapFillNotTheTreasury   = "nonce_gap_not_at_the_treasury"
 )
 
 var ErrInvalidNonceGapFill = errors.New("invalid nonce gap fill request")
@@ -67,10 +68,11 @@ func RequestNonceGapFill(ctx context.Context, db *gorm.DB, request NonceGapFillR
 			Address      string    `gorm:"column:address"`
 			Nonce        string    `gorm:"column:nonce"`
 			Below        bool      `gorm:"column:below"`
+			Deposit      bool      `gorm:"column:deposit"`
 		}
 		if err := tx.Raw(`
 			SELECT withdrawal.blockchain_id, allocation.address, allocation.nonce::text AS nonce,
-			       ?::numeric < allocation.nonce AS below
+			       ?::numeric < allocation.nonce AS below, withdrawal.source_address IS NOT NULL AS deposit
 			  FROM withdrawals AS withdrawal
 			  JOIN evm_nonce_allocations AS allocation
 			    ON allocation.withdrawal_id = withdrawal.id AND allocation.blockchain_id = withdrawal.blockchain_id
@@ -84,6 +86,12 @@ func RequestNonceGapFill(ctx context.Context, db *gorm.DB, request NonceGapFillR
 		if len(waiting) != 1 {
 			return &NonceGapFillRefusal{Code: GapFillPayoutNotWaiting,
 				Message: "the payout has no signed transaction waiting on its nonce"}
+		}
+		// The lane signs a fill with the treasury key alone: a deposit address's gap is an operator's to fill by hand.
+		if waiting[0].Deposit {
+			return &NonceGapFillRefusal{Code: GapFillNotTheTreasury, Message: fmt.Sprintf(
+				"the nonce gap is at deposit address %s, and the gateway fills only the treasury's: "+
+					"send a transfer at nonce %s from that address yourself", waiting[0].Address, nonce)}
 		}
 		if !waiting[0].Below {
 			return &NonceGapFillRefusal{Code: GapFillNonceNotBelow, Message: fmt.Sprintf(

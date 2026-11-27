@@ -714,7 +714,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 
 	failedWithdrawal := models.Withdrawal{
 		ID: uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
+		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1psafefailure",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusFailed,
@@ -790,7 +790,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	}
 	invalidWithdrawalLease := models.Withdrawal{
 		ID: uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
+		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pinvalidlease",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -819,7 +819,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	broadcastAt := now
 	valid := models.Withdrawal{
 		ID: uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
+		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pguard",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusConfirming,

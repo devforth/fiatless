@@ -135,7 +135,7 @@ func createPreparationWithdrawal(
 	row := models.Withdrawal{
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
-		AllowlistRevision: 1, Source: "treasury", Amount: exact, RawAmount: exact.String(),
+		AllowlistRevision: 1, Amount: exact, RawAmount: exact.String(),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: storeDestination,
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
 		MaxAttempts: 10, NextAttemptAt: &readyAt, RequestedBy: "evm-prepare-test",
@@ -299,7 +299,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	if intent.WithdrawalID != withdrawalID || intent.EVMNonceAllocationID == nil ||
 		*intent.EVMNonceAllocationID != prepared.NonceAllocationID || intent.TxHash != prepared.TxHash ||
 		!bytes.Equal(intent.SignedTransactionBytes, wire) || !bytes.Equal(intent.SignedTransactionSHA256, digest[:]) ||
-		prepared.SignedTransactionSHA256 != digest || intent.Serializer != evmV1Serializer ||
+		prepared.SignedTransactionSHA256 != digest ||
 		intent.SignerKeyReference != "local-chain-signer-binding-v1:"+fixture.blockchainID.String() ||
 		intent.SignerKeyVersion != evmV1SignerKeyVersion || intent.SignedBy != execution.Lease.Owner ||
 		!intent.SignedAt.Equal(prepared.SignedAt) {

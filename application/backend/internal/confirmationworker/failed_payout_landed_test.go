@@ -37,10 +37,10 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 			withdrawalID := uuid.New()
 			mustExec(t, f.db, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 					destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 					requested_by, created_at, updated_at
-				) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?, 'normal', 'queued', 10, now(),
+				) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?, 'normal', 'queued', 10, now(),
 					'failed-landing-test', now(), now())`, withdrawalID, f.blockchainID, f.assetID, f.network.foreign)
 			// Its lane claims and signs it, recording the hash before any send, then fails it on its proof.
 			var fence int64
@@ -58,8 +58,8 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 				INSERT INTO signed_transaction_intents (
 					id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 					protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-					serializer, signer_key_reference, signer_key_version, signed_by, signed_at
-				) VALUES (?, ?, ?, ?, 1, ?, ?, '{}'::jsonb, ?, '\x01'::bytea, sha256('\x01'::bytea), 'fixture',
+					signer_key_reference, signer_key_version, signed_by, signed_at
+				) VALUES (?, ?, ?, ?, 1, ?, ?, '{}'::jsonb, ?, '\x01'::bytea, sha256('\x01'::bytea),
 					'fixture', 'fixture', 'lane', clock_timestamp())`,
 				uuid.New(), withdrawalID, f.blockchainID, f.assetID, fence, test.protocol, test.hash)
 			if err := f.db.Transaction(func(tx *gorm.DB) error {

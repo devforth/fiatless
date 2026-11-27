@@ -212,9 +212,9 @@ func (f adoptionFixture) seedPayout(t *testing.T, assetID uuid.UUID, amount stri
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) SELECT ?, blockchain_id, ?, 1, 'treasury', ?::numeric, ?, 'address', destination_address,
+		) SELECT ?, blockchain_id, ?, 1, ?::numeric, ?, 'address', destination_address,
 			'normal', 'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp()
 		    FROM withdrawals WHERE id = ?`,
 		withdrawalID, assetID, amount, amount, f.withdrawalID)
@@ -592,10 +592,10 @@ func TestTenLostTreasuryRacesSpendNoAttempt(t *testing.T) {
 		competitor := uuid.New()
 		mustExec(t, f.db, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 				destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
 				created_at, updated_at
-			) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?, 'normal', 'queued', now(),
+			) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?, 'normal', 'queued', now(),
 				'tron-treasury-test', now() - make_interval(mins => ?), now() - make_interval(mins => ?))`,
 			competitor, f.blockchainID, f.assetID, destination, 60-round, 60-round)
 		// The earlier rounds' competitors hold theirs; this reading funds one more payout, never two.
@@ -667,6 +667,46 @@ func TestATronConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
 	f.holdSweepFee(t, uuid.New(), plentySun, "active")
 	node := &treasuryNode{trx: nativePayoutSun + treasuryMaximumFeeSun + sweepFee - 1}
 	f.waitsThenPays(t, f.withdrawalID, node, func() { node.trx++ })
+}
+
+// A sweep's fee hold is its deposit address's to pay: it never comes off the treasury's headroom.
+func TestATronSweepsFeeHoldLeavesTheTreasuryHeadroomAlone(t *testing.T) {
+	t.Parallel()
+	f := newAdoptionFixture(t)
+	f.holdDepositFee(t, 7_000_000)
+	node := &treasuryNode{trx: nativePayoutSun + treasuryMaximumFeeSun}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
+	f.assertPaid(t, f.withdrawalID, node)
+}
+
+// A sweep of this network in flight, holding a network fee: the rows the planner and the sweep lane will write.
+func (f adoptionFixture) holdDepositFee(t *testing.T, sun int64) {
+	t.Helper()
+	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "tron-sweep-holder", f.assetID)
+	sweep := uuid.New()
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				next_attempt_at, tx_hash, broadcast_at, requested_by)
+			SELECT ?, wallet.blockchain_id, ?, 1, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
+			       signer.main_address, 'normal', 'broadcast', NULL, repeat('d', 64), now(), 'tron-sweep-test'
+			  FROM deposit_wallets AS wallet
+			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = wallet.blockchain_id
+			 WHERE wallet.id = ?`, sweep, f.assetID, sun, wallet)
+	})
+	amount := decimal.NewFromInt(sun).Shift(-6).String()
+	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawal_reservations (
+				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation,
+				amount, raw_amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
+			SELECT gen_random_uuid(), ?, account.id, account.blockchain_id, account.chain_asset_id, 'network_fee', 1,
+			       ?::numeric, ?, 'active', 1, gen_random_uuid(), 'tron-sweep-test'
+			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
+			sweep, amount, amount, f.blockchainID, f.assetID)
+	})
 }
 
 // Held back is not head of line: a younger payout the treasury can fund goes first.

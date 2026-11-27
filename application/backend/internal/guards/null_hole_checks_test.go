@@ -15,10 +15,6 @@ var nullHoleExemptions = map[string]string{
 	"solana_transaction_intents.solana_transaction_intents_token_mint_check.token_mint": "" +
 		"ck_solana_transaction_intents_asset_shape requires token_mint IS NOT NULL on the " +
 		"SPL arm and IS NULL on the native arm",
-	"solana_transaction_intents.solana_transaction_intents_source_token_account_check.source_token_account": "" +
-		"same asset-shape constraint requires it IS NOT NULL on the SPL arm",
-	"solana_transaction_intents.solana_transaction_intents_destination_token_account_check.destination_token_account": "" +
-		"same asset-shape constraint requires it IS NOT NULL on the SPL arm",
 	"evm_sweep_nonce_allocations.ck_evm_sweep_nonce_allocations_nonce.nonce": "" +
 		"ck_evm_sweep_nonce_allocations_nonce_by_shape requires nonce IS NOT NULL for an " +
 		"EVM-shaped address and IS NULL for every other family",

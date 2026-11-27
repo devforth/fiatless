@@ -146,9 +146,9 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-adoption-test', now(), now())`,
 		withdrawalID, blockchainID, assetID, destinationAddress)
 

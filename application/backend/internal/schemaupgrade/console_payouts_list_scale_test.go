@@ -21,18 +21,18 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	seed := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 1, '1', 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
+		) VALUES (?, ?, ?, 1, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
 		          clock_timestamp(), 'console-scale-seed', clock_timestamp(), clock_timestamp())`, seed, f.blockchainID, f.assetID)
 	// Statistics from before the payouts, kept there: autovacuum is off for the table the list reads.
 	mustExec(t, f.db, `ANALYZE withdrawals`)
 	mustExec(t, f.db, `ALTER TABLE withdrawals SET (autovacuum_enabled = false)`)
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by, external_id, created_at, updated_at
-		) SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, source, g % 997 + 1, (g % 997 + 1)::text,
+		) SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, g % 997 + 1, (g % 997 + 1)::text,
 		         destination_type, 'TScaleDestination' || lpad(g::text, 17, '0'), fee_policy, 'queued', clock_timestamp(),
 		         'console-scale-test', 'refund-' || g, clock_timestamp() - make_interval(mins => g),
 		         clock_timestamp() - make_interval(mins => g)

@@ -203,8 +203,8 @@ func createStoreWithdrawal(t *testing.T, db *gorm.DB, fixture storeFixture) uuid
 	withdrawal := models.Withdrawal{
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
-		AllowlistRevision: 1, Source: "treasury",
-		Amount: testutil.MustParseExactAmount("1.25"), RawAmount: "1.25",
+		AllowlistRevision: 1,
+		Amount:            testutil.MustParseExactAmount("1.25"), RawAmount: "1.25",
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: storeDestination,
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -704,7 +704,7 @@ func addSignedIntent(t *testing.T, fixture storeFixture, lease Lease, allocation
 		EVMNonceAllocationID:   &allocationID,
 		TxHash:                 "0x" + fmt.Sprintf("%064x", 1),
 		SignedTransactionBytes: wire, SignedTransactionSHA256: digest[:],
-		Serializer: "evm-test", SignerKeyReference: "test-key", SignerKeyVersion: "1",
+		SignerKeyReference: "test-key", SignerKeyVersion: "1",
 		SignedBy: lease.Owner, SignedAt: databaseTime(t, fixture.db),
 	}
 	createModel(t, fixture.db, &intent)

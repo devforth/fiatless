@@ -128,7 +128,6 @@ type SignedTransactionIntent struct {
 	TxHash                  string
 	SignedTransactionBytes  []byte `gorm:"type:bytea;not null"`
 	SignedTransactionSHA256 []byte `gorm:"column:signed_transaction_sha256;type:bytea;not null"`
-	Serializer              string
 	SignerKeyReference      string
 	SignerKeyVersion        string
 	SignedBy                string

@@ -187,7 +187,7 @@ func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
 			now, one := time.Now().UTC(), testutil.MustParseExactAmount("1")
 			payout := models.Withdrawal{
 				ID: uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: f.asset.TokenAssetID,
-				AllowlistRevision: drainRevision, Source: "treasury", Amount: one, RawAmount: one.String(),
+				AllowlistRevision: drainRevision, Amount: one, RawAmount: one.String(),
 				DestinationType:    models.WithdrawalDestinationAddress,
 				DestinationAddress: common.HexToAddress("0x52908400098527886e0f7030069857d2e4169ee7").Hex(),
 				FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -684,7 +684,7 @@ func (f *drainFixture) queuePayoutTo(t *testing.T, asset uuid.UUID, amount, dest
 	now, exact := time.Now().UTC(), testutil.MustParseExactAmount(amount)
 	payout := models.Withdrawal{
 		ID: uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: asset,
-		AllowlistRevision: drainRevision, Source: "treasury", Amount: exact, RawAmount: exact.String(),
+		AllowlistRevision: drainRevision, Amount: exact, RawAmount: exact.String(),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: common.HexToAddress(destination).Hex(),
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
 		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "drain-test",

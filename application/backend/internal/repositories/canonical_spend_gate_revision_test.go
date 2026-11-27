@@ -48,9 +48,9 @@ func TestSpendGateRefusesAPayoutFromAfterTheCheckpointsRevision(t *testing.T) {
 	fixture.exec(t, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 2, 'treasury', 1, '1', 'address', 'destination-address',
+		) VALUES (?, ?, ?, 2, 1, '1', 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now())`,
 		fixture.withdrawalID, fixture.blockchainID, fixture.assetID)
 

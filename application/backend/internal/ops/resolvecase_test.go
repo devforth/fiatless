@@ -55,9 +55,9 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by
-		) VALUES (?, ?, ?, 1, 'treasury', 1.5, '1.5', 'address',
+		) VALUES (?, ?, ?, 1, 1.5, '1.5', 'address',
 		          'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'queued', ?)`,
 		withdrawalID, blockchainID, assetID, owner)
 	fence := claimForSigning(t, db, withdrawalID, owner)
@@ -70,9 +70,9 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol, protocol_identity,
 			tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			serializer, signer_key_reference, signer_key_version, signed_by, signed_at
+			signer_key_reference, signer_key_version, signed_by, signed_at
 		) VALUES (?, ?, ?, ?, 1, ?, 'tron', '{"ref_block_bytes":"4f21"}'::jsonb,
-		          ?, ?, ?, 'tron-protobuf-v1', 'kms://test/treasury', '1', ?, clock_timestamp())`,
+		          ?, ?, ?, 'kms://test/treasury', '1', ?, clock_timestamp())`,
 		intentID, withdrawalID, blockchainID, assetID, fence,
 		"0x"+strings.Repeat("ab", 32), signedBytes, digest[:], owner)
 

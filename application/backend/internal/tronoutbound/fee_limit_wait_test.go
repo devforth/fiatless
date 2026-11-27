@@ -14,8 +14,10 @@ import (
 	"fiatless/internal/outbound"
 	"fiatless/internal/testutil"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
+	core "fiatless/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
@@ -38,10 +40,29 @@ func (f adoptionFixture) usdtPayout(t *testing.T, prices *FeePrices) (trc20Payou
 		factor: usdtFactor}
 }
 
+// The fee limits the payout's transactions carry, read from the signed bytes.
 func (f adoptionFixture) signedFeeLimit(t *testing.T, withdrawalID string) string {
 	t.Helper()
-	return f.text(t, `SELECT COALESCE(string_agg(fee_limit_sun::text, ','), '-') FROM tron_transaction_intents
-		WHERE withdrawal_id = ?`, withdrawalID)
+	rows, err := f.db.Raw(`SELECT signed.signed_transaction_bytes FROM tron_transaction_intents AS intent
+		JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
+		WHERE intent.withdrawal_id = ? ORDER BY signed.signing_generation`, withdrawalID).Rows()
+	if err != nil {
+		t.Fatalf("read the signed transactions: %v", err)
+	}
+	defer rows.Close()
+	var limits []string
+	for rows.Next() {
+		var wire []byte
+		var signed core.Transaction
+		if err := rows.Scan(&wire); err != nil || proto.Unmarshal(wire, &signed) != nil || signed.RawData == nil {
+			t.Fatalf("decode a signed transaction: %v", err)
+		}
+		limits = append(limits, strconv.FormatInt(signed.RawData.FeeLimit, 10))
+	}
+	if len(limits) == 0 {
+		return "-"
+	}
+	return strings.Join(limits, ",")
 }
 
 func captureLogs(t *testing.T) *bytes.Buffer {
@@ -159,9 +180,9 @@ func TestAPayoutWhoseDestinationAloneIsPastTheFeeLimitWaitsAlone(t *testing.T) {
 	next := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) SELECT ?, blockchain_id, chain_asset_id, 1, 'treasury', amount, raw_amount, 'address', ?, 'normal',
+		) SELECT ?, blockchain_id, chain_asset_id, 1, amount, raw_amount, 'address', ?, 'normal',
 			'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp()
 		    FROM withdrawals WHERE id = ?`, next, elsewhere.String(), token.withdrawalID)
 	holder := usdtEnergy(elsewhere.String())

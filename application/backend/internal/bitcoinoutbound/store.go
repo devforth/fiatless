@@ -53,7 +53,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 		return nil, err
 	}
 	lane, err := outbound.NewStore(db, outbound.Lane{
-		Name: "Bitcoin", Namespace: "bip122", Protocol: "bitcoin", Serializer: "bitcoin-raw-v1",
+		Name: "Bitcoin", Namespace: "bip122", Protocol: "bitcoin",
 	})
 	if err != nil {
 		return nil, err

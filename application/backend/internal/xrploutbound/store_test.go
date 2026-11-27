@@ -182,10 +182,10 @@ func (f *fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 12.5, '12.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 12.5, '12.5', 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-test', now(), now())`,
 		id, f.blockchainID, f.assetID, destinationAddress)
 	return id
@@ -380,9 +380,10 @@ func (f *fixture) observeOutcomeAt(
 		Tag         *int64  `gorm:"column:destination_tag"`
 	}
 	if err := f.db.Raw(`
-		SELECT intent.destination_address, intent.destination_tag
+		SELECT intent.destination_address, withdrawal.destination_tag
 		  FROM xrpl_transaction_intents AS intent
 		  JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
+		  JOIN withdrawals AS withdrawal ON withdrawal.id = signed.withdrawal_id
 		 WHERE signed.tx_hash = ?`, txHash).Scan(&named).Error; err != nil {
 		t.Fatalf("read the signed payment's destination: %v", err)
 	}

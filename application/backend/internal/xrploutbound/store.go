@@ -23,7 +23,7 @@ var (
 )
 
 const (
-	// Mirrors ck_xrpl_transaction_intents_window.
+	// The longest window a payment is signed for, in ledgers.
 	maxLedgerWindow = 256
 	xrpDecimals     = 6
 )
@@ -45,7 +45,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 		return nil, ErrInvalidStore
 	}
 	lane, err := outbound.NewStore(db, outbound.Lane{
-		Name: "XRPL", Namespace: "xrpl", Protocol: "xrpl", Serializer: "xrpl-binary-v1",
+		Name: "XRPL", Namespace: "xrpl", Protocol: "xrpl",
 	})
 	if err != nil {
 		return nil, err

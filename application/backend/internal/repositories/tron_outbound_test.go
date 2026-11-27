@@ -132,9 +132,9 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-outbound-test', now(), now())
 	`, withdrawalID, blockchainID, assetID,
 		tronTestAddress(t, 0x22)).Error; err != nil {
@@ -266,9 +266,10 @@ func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
 		t.Fatalf("signed intents = %d, want exactly 1", got)
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM tron_transaction_intents
-		 WHERE withdrawal_id = ? AND expiration > transaction_timestamp
-		   AND contract_address IS NULL
+		SELECT count(*) FROM tron_transaction_intents AS intent
+		  JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
+		 WHERE intent.withdrawal_id = ? AND intent.expiration > signed.signed_at
+		   AND intent.contract_address IS NULL
 	`, fixture.withdrawalID); got != 1 {
 		t.Fatalf("Tron replay parameters = %d, want exactly 1", got)
 	}
@@ -303,10 +304,10 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
+			signed_transaction_sha256, signer_key_reference,
 			signer_key_version, signed_by, signed_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?,
-			'tron-protobuf-v1', ?, 'local-signer-v1', ?, now())
+			?, 'local-signer-v1', ?, now())
 	`, secondIntent, fixture.withdrawalID,
 		fixture.blockchainID, fixture.assetID, execution.Lease.AttemptCount+1,
 		execution.Lease.FencingToken, "0x"+strings.Repeat("b", 64),
@@ -318,15 +319,9 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 
 	err := fixture.db.Exec(`
 		INSERT INTO tron_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			ref_block_number, ref_block_bytes, ref_block_hash,
-			transaction_timestamp, expiration, fee_limit_sun,
-			source_address, destination_address, amount_sun
-		) VALUES (?, ?, ?, 1, '\x0102'::bytea, '\x0102030405060708'::bytea,
-			now(), now() + interval '1 minute', 0, ?, ?, 1)
-	`, secondIntent, fixture.withdrawalID,
-		fixture.blockchainID, fixture.signer.Address(),
-		tronTestAddress(t, 0x33)).Error
+			signed_transaction_intent_id, withdrawal_id, blockchain_id, expiration
+		) VALUES (?, ?, ?, now() + interval '1 minute')
+	`, secondIntent, fixture.withdrawalID, fixture.blockchainID).Error
 	if err == nil {
 		t.Fatal("a second Tron transaction was accepted while the first was still live")
 	}
@@ -505,8 +500,7 @@ func expireTronTransaction(t *testing.T, fixture tronOutboundFixture) {
 	testutil.WithTriggersDisabled(t, fixture.db, "tron_transaction_intents", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			UPDATE tron_transaction_intents
-			   SET expiration = GREATEST(transaction_timestamp + interval '1 microsecond',
-			                             clock_timestamp() - interval '1 second')
+			   SET expiration = clock_timestamp() - interval '1 second'
 			 WHERE withdrawal_id = ?`, fixture.withdrawalID)
 	})
 	testutil.MustExec(t, fixture.db, `

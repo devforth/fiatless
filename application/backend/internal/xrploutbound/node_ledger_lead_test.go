@@ -3,6 +3,7 @@ package xrploutbound
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,9 +45,9 @@ func TestASigningWindowNeverStartsFarPastTheScannersLedger(t *testing.T) {
 			if err != nil || prepared.LastLedgerSequence != tc.lastLedger {
 				t.Fatalf("signed until %d (%v), want %d", prepared.LastLedgerSequence, err, tc.lastLedger)
 			}
-			if got := f.scalar(t, `SELECT (last_ledger_sequence - signed_at_ledger)::text FROM xrpl_transaction_intents
-				 WHERE withdrawal_id = ?`, f.withdrawalID); got != "20" {
-				t.Fatalf("the recorded window is %s ledgers, want the 20 signed", got)
+			if got := f.scalar(t, `SELECT last_ledger_sequence::text FROM xrpl_transaction_intents
+				 WHERE withdrawal_id = ?`, f.withdrawalID); got != strconv.FormatUint(uint64(tc.lastLedger), 10) {
+				t.Fatalf("the recorded window ends at ledger %s, want the %d signed", got, tc.lastLedger)
 			}
 		})
 	}

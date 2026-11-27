@@ -200,10 +200,10 @@ func (f *outboundFixture) seedWithdrawal(t *testing.T, amount string) uuid.UUID 
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?,
 			'normal', 'queued', 10, now(), 'outbound-test', now(), now())`,
 		id, f.blockchainID, f.assetID, amount, amount, destination)
 	return id

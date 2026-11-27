@@ -631,10 +631,10 @@ func seedSolanaNetwork(t *testing.T, spl bool) *solanaReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, ?, 2.5, '2.5', 'address', ?,
 			'normal', 'queued', 10, now(), 'solana-reorg-test', now(), now())`,
 		fixture.withdrawalID, blockchainID, fixture.assetID,
 		revision, solanaDestinationPubkey)
@@ -940,10 +940,10 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 12.5, '12.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 12.5, '12.5', 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-reorg-test', now(), now())`,
 		withdrawalID, blockchainID, assetID, xrplDestinationAddress)
 
@@ -1131,9 +1131,9 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
+			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-reorg-test', now(), now())`,
 		withdrawalID, blockchainID, assetID, destination.String())
 

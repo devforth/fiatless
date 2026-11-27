@@ -23,14 +23,15 @@ type payoutTransfer struct {
 	Currency     string    `gorm:"column:currency"`
 	Issuer       string    `gorm:"column:issuer"`
 	Treasury     string    `gorm:"column:treasury"`
+	Sender       string    `gorm:"column:sender"`
 	Destination  string    `gorm:"column:destination"`
 	Amount       string    `gorm:"column:amount"`
 	Rent         int64     `gorm:"column:rent"`
 }
 
-// RecordPayoutTransfer writes the family decoder's record of the payout landed as txID: the treasury's debit and the
-// destination's credit of its amount, and on Solana the rent of a token account its intent opened. Bitcoin's debit is
-// the caller's spent coins; an XRPL issuer's side has no line.
+// RecordPayoutTransfer writes the family decoder's record of the payout landed as txID: its sender's debit (a sweep's
+// deposit address, else the treasury) and the destination's credit of its amount, and on Solana the rent of a token
+// account its intent opened. Bitcoin's debit is the caller's spent coins; an XRPL issuer's side has no line.
 func RecordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID) {
 	t.Helper()
 	recordPayoutTransfer(t, db, txID, "", true)
@@ -63,6 +64,7 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 		       COALESCE(asset.identity ->> 'currency', '') AS currency,
 		       COALESCE(asset.identity ->> 'issuer', '') AS issuer,
 		       signer.main_address AS treasury, withdrawal.destination_address AS destination,
+		       COALESCE(withdrawal.source_address, signer.main_address) AS sender,
 		       trim_scale(withdrawal.amount)::text AS amount,
 		       COALESCE((SELECT funded.rent_lamports
 		                   FROM solana_transaction_intents AS funded
@@ -87,20 +89,20 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 	}
 
 	type side struct{ key, address, amount string }
-	debit := side{address: payout.Treasury, amount: "-" + payout.Amount}
+	debit := side{address: payout.Sender, amount: "-" + payout.Amount}
 	credit := side{address: payout.Destination, amount: credited}
 	var key, kind string
 	switch payout.Namespace {
 	case "eip155":
 		// The decoder writes EVM addresses lowercase.
-		debit.address, credit.address = strings.ToLower(payout.Treasury), strings.ToLower(payout.Destination)
+		debit.address, credit.address = strings.ToLower(payout.Sender), strings.ToLower(payout.Destination)
 		debit.key, credit.key = "from:"+debit.address, "to:"+credit.address
 		key, kind = "evm:"+payout.TxHash+":log:0", "evm_erc20_transfer"
 		if payout.Native {
 			key, kind = "evm:"+payout.TxHash+":native", "evm_native_transfer"
 		}
 	case "tron":
-		debit.key, credit.key = "from:"+payout.Treasury, "to:"+payout.Destination
+		debit.key, credit.key = "from:"+payout.Sender, "to:"+payout.Destination
 		key, kind = "tron:"+payout.TxHash+":log:0", "tron_trc20_transfer"
 		if payout.Native {
 			key, kind = "tron:"+payout.TxHash+":native:root", "tron_native_transfer"
@@ -112,10 +114,10 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 			key, kind = "solana:"+payout.TxHash+":spl:"+payout.Mint, "solana_spl_transfer"
 		}
 	case "xrpl":
-		debit.key, credit.key = "account:"+payout.Treasury, "account:"+payout.Destination
+		debit.key, credit.key = "account:"+payout.Sender, "account:"+payout.Destination
 		if !payout.Native {
 			line := "trustline:xrpl:" + payout.Currency + ":" + payout.Issuer + ":"
-			debit.key, credit.key = line+payout.Treasury, line+payout.Destination
+			debit.key, credit.key = line+payout.Sender, line+payout.Destination
 		}
 		key, kind = "xrpl:"+payout.TxHash, "xrpl_balance_change"
 	case "bip122":
