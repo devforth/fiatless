@@ -24,7 +24,8 @@ type composedChain struct {
 }
 
 // Through POST /wallets' own store and each family's own manager, then its history task: the address is answered at
-// once, and the history pass alone queues and completes its walk from the floor the creation wrote.
+// once, and the history pass alone certifies it from the floor the creation wrote: EVM by its node-state job, every
+// other family by its node's freshness probe, which queues no job.
 func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 	t.Parallel()
 	for _, testCase := range []struct {
@@ -51,6 +52,10 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 				t.Fatalf("the created wallet has no address: %s (%v)", walletID, err)
 			}
 
+			if testCase.name == "tron" {
+				// The fixture's scanner anchors at genesis, a floor no probe can judge at; a real one sits far above.
+				testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_floor_position = 1 WHERE id = ?`, walletID)
+			}
 			ctx := context.Background()
 			for cycle := 0; cycle < 4; cycle++ {
 				if err := chain.history(ctx); err != nil {
@@ -59,9 +64,8 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 			}
 			var jobs int64
 			if err := db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", walletID).
-				Count(&jobs).Error; err != nil || jobs == 0 {
-				t.Fatalf("the history pass queued %d job(s) (%v): the merchant has an address whose history "+
-					"never runs", jobs, err)
+				Count(&jobs).Error; err != nil || (jobs == 0) == (testCase.name == "evm") {
+				t.Fatalf("the history pass queued %d job(s) (%v): only EVM's node-state proof is a job", jobs, err)
 			}
 			var deposit models.DepositWallet
 			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
@@ -147,10 +151,8 @@ func composedTronChain(t *testing.T, db *gorm.DB) composedChain {
 		_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "data": []any{}})
 	}))
 	t.Cleanup(index.Close)
-	chain, err := provisionTronChain(t, db,
-		startTronCompositionNode(t, tronruntime.NileReference), map[string]string{
-			"TRONSCAN_BASE_URL": index.URL,
-		})
+	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference),
+		map[string]string{"TRONSCAN_BASE_URL": index.URL})
 	if err != nil {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}

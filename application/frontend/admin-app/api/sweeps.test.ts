@@ -100,7 +100,7 @@ async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>, mode = "t
   }
 }
 
-test("the sweep routes are exactly six, all under the console prefix", () => {
+test("the sweep routes are exactly seven, all under the console prefix", () => {
   const { routes } = harness();
   assert.deepEqual(
     [...routes.keys()].sort(),
@@ -110,6 +110,7 @@ test("the sweep routes are exactly six, all under the console prefix", () => {
       `GET ${CONSOLE_API_BASE}/sweeps/sessions`,
       `POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`,
       `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId`,
+      `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId/interval`,
       `POST ${CONSOLE_API_BASE}/sweeps/sessions`,
     ].sort(),
   );
@@ -345,6 +346,37 @@ test("a switch with a stray field, no verdict, a bad reason or a bad network rea
     assert.equal(refused.status, 400, JSON.stringify([params, body]));
   }
   assert.deepEqual(h.order, [], "a refused switch was recorded or sent");
+});
+
+const INTERVAL = `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId/interval`;
+const pacer = session("operator", [BLOCKCHAINS_SHOW, "custom:sweeps.interval"]);
+
+async function pressInterval(h: ReturnType<typeof harness>, adminUser: unknown, params: unknown, body: unknown) {
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () => h.routes.get(INTERVAL)!({ adminUser, params, body }, res));
+  return captured;
+}
+
+// SWEEP-INTERVAL: its own key, audited before the backend's switch route takes the interval alone.
+test("the auto sweep interval is audited with its minutes and reason, then forwarded alone", async () => {
+  const h = harness();
+  const answered = await pressInterval(h, pacer, { networkId: NETWORK }, { interval_minutes: 90, reason: " fees " });
+  assert.equal(answered.status, 200);
+  assert.deepEqual(h.order, ["audit", "proxy"], "the audit row must land before the proxy call");
+  assert.equal(h.rows[0].action, "admin_console.sweeps.interval");
+  assert.deepEqual(h.rows[0].after_state, { interval_minutes: 90, reason: "fees" });
+  assert.ok(h.fetched[0].url.endsWith(`/api/v1/sweeps/networks/${NETWORK}`), h.fetched[0].url);
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { interval_minutes: 90, reason: "fees" });
+
+  const refused = await pressInterval(harness(), operator, { networkId: NETWORK }, { interval_minutes: 90, reason: "x" });
+  assert.equal(refused.status, 403, "custom:sweeps.run alone set the interval");
+  for (const body of [{ interval_minutes: -1, reason: "x" }, { interval_minutes: 10081, reason: "x" },
+    { interval_minutes: 1.5, reason: "x" }, { interval_minutes: "60", reason: "x" }, { interval_minutes: 60 },
+    { interval_minutes: 60, enabled: true, reason: "x" }]) {
+    const bad = harness();
+    assert.equal((await pressInterval(bad, pacer, { networkId: NETWORK }, body)).status, 400, JSON.stringify(body));
+    assert.deepEqual(bad.order, [], "a refused interval was recorded or sent");
+  }
 });
 
 test("the reads forward the network id and need only blockchains:show", async () => {

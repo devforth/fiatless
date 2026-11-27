@@ -79,6 +79,7 @@
                 <dt>{{ label }}</dt>
                 <dd>
                   <template v-if="label === 'ID'"><span :title="value" class="font-semibold s-num">{{ shortAddress(value) }}</span><CopyValue :value="value" what="ID" icon /></template>
+                  <template v-else-if="label === 'History failure' && failureHelp"><span class="font-semibold">{{ value }}</span> <a :href="failureHelp" target="_blank" rel="noopener noreferrer" class="s-link">What to do</a></template>
                   <span v-else class="font-semibold">{{ value }}</span>
                 </dd>
               </div>
@@ -107,7 +108,7 @@ import { foreignKeyOf, shortAddress } from "./addressDisplay";
 import { networkTitle } from "./chainHue";
 import { paymentRow } from "./ledgerQuery";
 import { setPageTitle } from "./pageTitle";
-import { CUSTOMER_STATUS, customerDetails, customerStatus } from "./walletListState";
+import { CUSTOMER_STATUS, customerDetails, customerStatus, failureLink } from "./walletListState";
 
 // The customer's newest payments; View all opens the rest on Payments.
 const SHOWN = 5;
@@ -138,6 +139,10 @@ const network = computed(() => networkTitle(record.value?._chain_name, record.va
 const address = computed(() => text(record.value?.address));
 const mark = computed(() => CUSTOMER_STATUS[customerStatus({ history_sync_status: text(record.value?.history_sync_status) || null })]);
 const details = computed(() => customerDetails(record.value ?? {}));
+const failureHelp = computed(() => failureLink({
+  history_sync_status: text(record.value?.history_sync_status) || null,
+  history_sync_failure_code: text(record.value?.history_sync_failure_code) || null,
+}));
 const payments = computed(() => records.value.map((row) => paymentRow(row, now.value)));
 const viewAll = computed(() => {
   const query = new URLSearchParams({ customer: text(record.value?.external_id), deposit_wallet: text(record.value?.id) });

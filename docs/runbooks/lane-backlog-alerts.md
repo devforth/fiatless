@@ -1032,7 +1032,59 @@ SELECT history_sync_status, count(*)
 A `failed` deposit wallet names its reason in `history_sync_failure_code`. Fix
 the cause, then `fiatless history-resume -wallet <deposit wallet id>` requeues
 it. A token admitted since the wallet was created is not a cause: the wallet
-is enrolled and resumed as usual (see `listing-a-token.md`).
+is enrolled and resumed as usual (see `listing-a-token.md`). A wallet used
+before Fiatless is not a fault to fix: see **UsedBeforeFiatless** below.
+
+A `pending` wallet whose `history_enrollment_error` names
+`history_<family>_node_unavailable` waits for its network's node to answer
+the freshness probe; it is asked again every pass and charged nothing.
+
+### UsedBeforeFiatless
+
+A deposit wallet is swept automatically only if its address was fresh when
+Fiatless created it. Every family but EVM checks this with one read of its
+own node, in the history task's pass, never inside `POST /wallets`, and judges
+the address at its creation floor (the scanner's position when the wallet was
+created), so the customer's first deposit, which activates or funds the
+address after that point, never counts against it:
+
+| Family | Fresh at the floor | Read |
+|---|---|---|
+| EVM | nonce 0, no code, the balance the ledger credits (`history_evm_node_state_*`) | the node-state job |
+| Tron | no account, or one java-tron stamps with a time at or after the floor block's | `GetAccount`, the floor block |
+| XRPL | no account now, or none in the floor ledger | `account_info` twice |
+| Bitcoin | no confirmed transaction at or below the floor | the Esplora index (`BITCOIN_HISTORY_INDEX_URL`) |
+| Solana | no signature at or below the floor, and no account no listed signature explains | `getSignaturesForAddress`, `getBalance` |
+
+Any other address fails with `history_address_used_before` (EVM: its own
+codes) and the console shows it as **Used before Fiatless**. Its deposits are
+credited as any other; it is never swept automatically, and `history-resume`
+refuses it, because the activity at its floor does not go away. A wallet with
+no creation floor is judged the same. An operator decides:
+
+- move its coins with the key, outside Fiatless, or leave them; the treasury
+  Count covers a balance that reaches the treasury;
+- give the customer a new address: an install that started on a seed with
+  used addresses keeps handing them out, so raise `wallet_meta.last_index`
+  past the used indexes, or move to a fresh seed.
+
+```sql
+SELECT id, blockchain_id, external_id, history_sync_failure_code, history_enrollment_error
+  FROM deposit_wallets
+ WHERE status = 'active' AND history_sync_failure_code IN
+       ('history_address_used_before', 'history_evm_node_state_nonce_nonzero',
+        'history_evm_node_state_code_present', 'history_evm_node_state_balance_mismatch');
+```
+
+The check is sound only for keys nobody else ever held. It cannot see an
+allowance granted by a signed permit (EIP-2612, or a TRC-20 with the same
+permit): the spender submits the signature, so the owner's nonce stays 0 and
+a Tron account stays unactivated. On Solana it trusts the node's address
+index: a node whose index is pruned shows no old signatures, so a reused
+address that still holds an old account and received again before its first
+check reads as fresh; run Solana against a node with full address-index
+retention. The treasury is outside the rule: its history is walked, and the
+same standing-permission risk applies to it.
 
 `history_bitcoin_response_too_large`, `history_evm_response_too_large`,
 `history_solana_response_too_large`, `history_tron_response_too_large` and

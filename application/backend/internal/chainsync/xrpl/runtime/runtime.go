@@ -68,7 +68,9 @@ type Network struct {
 	// Own transport, so backfill and the live scanner cannot starve each other.
 	// nil composes no history lane: every wallet stays 'pending' and is never swept.
 	HistoryDiscovery historyxrpl.Discovery
-	HistoryLedgers   historyxrpl.LedgerSource
+	// Judges each deposit wallet at its creation floor; nil leaves every one pending, never swept.
+	Freshness      historybackfill.FreshnessProbe
+	HistoryLedgers historyxrpl.LedgerSource
 }
 
 type Bundle = chainruntime.Bundle[chainxrpl.Observation]
@@ -138,12 +140,14 @@ func composeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose XRPL history adapter: %w", err)
 	}
+	plan := historyxrpl.ActivationPlan(
+		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
+		historybackfill.MaxAttempts)
+	plan.Freshness = network.Freshness
 	return chainruntime.ComposeHistory(db, "XRPL", network.BlockchainID, chainruntime.HistoryLane{
 		Adapter: adapter,
-		Plan: historyxrpl.ActivationPlan(
-			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
-			historybackfill.MaxAttempts),
-		Config: config.History,
+		Plan:    plan,
+		Config:  config.History,
 	})
 }
 

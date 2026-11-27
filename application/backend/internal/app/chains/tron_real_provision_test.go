@@ -43,6 +43,15 @@ type tronCompositionNode struct {
 	head  int64
 	// java-tron's vm.supportConstant is false.
 	noConstantCalls bool
+	// By address bytes; an absent one is an account the chain never created.
+	accounts map[string]*core.Account
+}
+
+func (n *tronCompositionNode) GetAccount(_ context.Context, request *core.Account) (*core.Account, error) {
+	if account, ok := n.accounts[string(request.GetAddress())]; ok {
+		return account, nil
+	}
+	return &core.Account{}, nil
 }
 
 func (n *tronCompositionNode) GetNodeInfo(context.Context, *api.EmptyMessage) (*core.NodeInfo, error) {

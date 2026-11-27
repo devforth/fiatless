@@ -205,10 +205,15 @@ var metricsStateQueries = []stateCountQuery{
 	},
 	{
 		metric: "fiatless_wallet_history_sync",
-		help:   "Active deposit wallets by history sync status; only 'completed' is ever consolidated.",
-		label:  "status",
-		sql: `SELECT history_sync_status, count(*) FROM deposit_wallets
-		       WHERE status = 'active' GROUP BY history_sync_status`,
+		help: "Active deposit wallets by history sync status; only 'completed' is ever consolidated, and " +
+			"'used_before' never is: an operator's case, not a stall.",
+		label: "status",
+		// The codes history-resume refuses (ops.ResumeWalletHistory): the address was never fresh.
+		sql: `SELECT CASE WHEN history_sync_status = 'failed' AND history_sync_failure_code IN (
+		                       'history_address_used_before', 'history_evm_node_state_nonce_nonzero',
+		                       'history_evm_node_state_code_present')
+		                  THEN 'used_before' ELSE history_sync_status END, count(*)
+		        FROM deposit_wallets WHERE status = 'active' GROUP BY 1`,
 	},
 	{
 		metric: "fiatless_evm_sweep_sessions",

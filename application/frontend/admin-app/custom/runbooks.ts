@@ -24,6 +24,8 @@ export const RUNBOOK_SECTIONS = {
   unrequested_arrival: "UnrequestedArrivalsOpen",
   sweep_reconciliation: "SweepReconciliationNeedsAnOperator",
   sweep_reorg: "SweepReorgCasesOpen",
+  // A customer address Fiatless will not sweep by itself: deposit_wallets.history_sync_failure_code.
+  used_before: "UsedBeforeFiatless",
 } as const;
 
 export type RunbookCase = keyof typeof RUNBOOK_SECTIONS;

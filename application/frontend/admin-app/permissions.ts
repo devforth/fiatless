@@ -87,6 +87,12 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "sweeps.interval",
+    label: "Set the auto sweep interval",
+    description: "How long Auto sweep waits after a network's last pass before it opens the next one.",
+    risk: "normal",
+  },
+  {
     door: "treasury_incidents.acknowledge",
     label: "Acknowledge treasury incidents",
     description: "Closes the alert on a treasury movement made outside Fiatless; the ledger keeps the movement.",

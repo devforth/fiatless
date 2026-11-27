@@ -207,6 +207,8 @@ func TestResumingAnAddressThatFailedTheFreshnessCheckIsRefused(t *testing.T) {
 	}{
 		{"history_evm_node_state_nonce_nonzero", false},
 		{"history_evm_node_state_code_present", false},
+		// Activity at or below the floor stays there; a node that later prunes it would answer fresh.
+		{"history_address_used_before", false},
 		// A balance is proved again on the next walk.
 		{"history_evm_node_state_balance_mismatch", true},
 	} {

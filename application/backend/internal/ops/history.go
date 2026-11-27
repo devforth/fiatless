@@ -206,7 +206,7 @@ func ResumeWalletHistory(
 		}
 		// Owner rule: an address that failed the freshness check is never treated as fresh; the Count covers it.
 		switch code := derefString(current.FailureCode); code {
-		case historyevm.NodeStateNonceNonzeroCode, historyevm.NodeStateCodePresentCode:
+		case historyevm.NodeStateNonceNonzeroCode, historyevm.NodeStateCodePresentCode, historybackfill.UsedBeforeCode:
 			return fmt.Errorf("%w (%s)", ErrHistoryNeverFresh, code)
 		}
 

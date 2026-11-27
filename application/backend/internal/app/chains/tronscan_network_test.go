@@ -51,8 +51,9 @@ func TestATronscanOfAnotherNetworkLeavesTronHistoryOutByName(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = chain.Close() })
 			gaps := strings.Join(chain.CoverageGaps(), "; ")
-			if composed := chain.bundle.HistoryTask() != nil; composed != tc.composed {
-				t.Fatalf("history composed = %v, want %v (gaps %q)", composed, tc.composed, gaps)
+			// The node's freshness probe runs whatever Tronscan answers; only the treasury's walk needs it.
+			if chain.bundle.HistoryTask() == nil {
+				t.Fatalf("no history task: the deposit wallets' probe needs no Tronscan (gaps %q)", gaps)
 			}
 			if tc.composed {
 				if strings.Contains(gaps, "TRONSCAN_BASE_URL") {
@@ -74,8 +75,8 @@ func TestATronscanOfAnotherNetworkLeavesTronHistoryOutByName(t *testing.T) {
 	}
 }
 
-// On by default, the sweep lane must not take Tron's deposits down with it: left out, and named on /readyz.
-func TestATronSweepLaneWithoutItsHistoryIsLeftOutByNameAndTronStillComposes(t *testing.T) {
+// The node certifies deposit wallets, so a Tronscan of another network leaves out the treasury's walk, not the sweep.
+func TestATronscanOfAnotherNetworkLeavesTheSweepLaneComposed(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -87,16 +88,16 @@ func TestATronSweepLaneWithoutItsHistoryIsLeftOutByNameAndTronStillComposes(t *t
 		"TRONSCAN_BASE_URL": index.URL + "/path-secret", "TRON_SWEEP_ENABLED": "true",
 	})
 	if err != nil {
-		t.Fatalf("a sweep lane without its history took Tron down: %v", err)
+		t.Fatalf("a Tronscan of another network took Tron down: %v", err)
 	}
 	t.Cleanup(func() { _ = chain.Close() })
-	skips := strings.Join(chain.SkippedSweeps(), "; ")
-	if chain.sweepWorker != nil || chain.bundle == nil || !strings.Contains(skips,
-		"network tron:"+tronruntime.NileReference+": TRON_SWEEP_ENABLED=true but Tron wallet history is not composed") {
-		t.Fatalf("sweep worker=%v bundle=%v skips %q, want the deposits composed and the lane named",
-			chain.sweepWorker != nil, chain.bundle != nil, skips)
+	skips, gaps := strings.Join(chain.SkippedSweeps(), "; "), strings.Join(chain.CoverageGaps(), "; ")
+	if chain.sweepWorker == nil || chain.bundle == nil || skips != "" ||
+		!strings.Contains(gaps, "Tron treasury history is not walked") {
+		t.Fatalf("sweep worker=%v bundle=%v skips %q gaps %q, want the lane composed and the treasury walk named",
+			chain.sweepWorker != nil, chain.bundle != nil, skips, gaps)
 	}
-	if strings.Contains(skips, "path-secret") || strings.Contains(skips, "127.0.0.1") {
-		t.Fatalf("the skip quotes the setting's value: %q", skips)
+	if strings.Contains(gaps, "path-secret") || strings.Contains(gaps, "127.0.0.1") {
+		t.Fatalf("the gap quotes the setting's value: %q", gaps)
 	}
 }

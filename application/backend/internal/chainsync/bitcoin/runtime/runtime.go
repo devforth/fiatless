@@ -75,6 +75,8 @@ type Network struct {
 	// Esplora only says which blocks touched an address; the node supplies their contents.
 	// nil composes no history lane: no coin is ever swept and no withdrawal can be paid.
 	HistoryDiscovery historybitcoin.Discovery
+	// Judges each deposit wallet at its creation floor; nil leaves every one pending, never swept.
+	Freshness historybackfill.FreshnessProbe
 
 	// Only tests that invent blocks set it: the source then reads them unproven.
 	TestBlocksWithoutProof bool
@@ -230,11 +232,13 @@ func composeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose Bitcoin history adapter: %w", err)
 	}
+	plan := historybitcoin.ActivationPlan(
+		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
+		historybackfill.MaxAttempts)
+	plan.Freshness = network.Freshness
 	return chainruntime.ComposeHistory(db, "Bitcoin", network.BlockchainID, chainruntime.HistoryLane{
-		Adapter: adapter,
-		Plan: historybitcoin.ActivationPlan(
-			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
-			historybackfill.MaxAttempts),
+		Adapter:    adapter,
+		Plan:       plan,
 		Config:     config.History,
 		PageWriter: func(w *canonical.Writer) (historybackfill.PageWriter, error) { return historybitcoin.NewPageWriter(w) },
 	})

@@ -30,6 +30,7 @@ func (h *History) Drain(ctx context.Context, db *gorm.DB, networks []uuid.UUID) 
 }
 
 type HistoryLane struct {
+	// nil walks no main wallet: the plan then carries the deposit wallets' freshness probe alone.
 	Adapter historybackfill.Adapter
 	// Streams must be ones the adapter serves: an unclaimed job leaves its wallet 'pending' forever.
 	Plan       historybackfill.ActivationPlan
@@ -40,7 +41,11 @@ type HistoryLane struct {
 func ComposeHistory(
 	db *gorm.DB, label string, networkID uuid.UUID, lane HistoryLane,
 ) (*History, error) {
-	registry, err := historybackfill.NewRegistry(lane.Adapter)
+	var adapters []historybackfill.Adapter
+	if lane.Adapter != nil {
+		adapters = append(adapters, lane.Adapter)
+	}
+	registry, err := historybackfill.NewRegistry(adapters...)
 	if err != nil {
 		return nil, fmt.Errorf("compose %s history registry: %w", label, err)
 	}

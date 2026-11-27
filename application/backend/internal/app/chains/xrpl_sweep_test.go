@@ -236,6 +236,11 @@ func xrplTestNodeAnswering(
 			}
 		}
 		switch request.Method {
+		case "account_info":
+			// Every address a test asks about is unfunded, as a new one is.
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
+				"error": "actNotFound", "status": "error", "validated": true,
+			}})
 		case "server_info":
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
 				"info": info, "status": "success",

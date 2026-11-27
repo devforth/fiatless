@@ -255,6 +255,12 @@ func assertLabelValuesArePossible(t *testing.T, db *gorm.DB, alert, metric strin
 		return // not a grouped state count, or no value of its label; nothing to compare against.
 	}
 	definitions := checkConstraintText(t, db, table)
+	// A value the metric's own query writes, such as a status it derives, is as possible as one a CHECK admits.
+	for _, query := range metricsStateQueries {
+		if query.metric == metric {
+			definitions += " " + query.sql
+		}
+	}
 	for _, matcher := range matchers {
 		label, value := matcher[1], matcher[2]
 		for _, alternative := range strings.Split(value, "|") {

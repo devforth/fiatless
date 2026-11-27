@@ -204,11 +204,16 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}
 	discovery, historyGap := c.historyDiscovery(ctx)
 	c.historyGap = historyGap
+	freshness, err := historytron.NewFreshness(c.grpcClient, c.node)
+	if err != nil {
+		return err
+	}
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
 		BlockchainID:     constants.GetTronBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
 		HistoryDiscovery: discovery,
+		Freshness:        freshness,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron runtime: %w", err)
@@ -296,7 +301,7 @@ func (c *tronChain) buildSweepWorker(
 	}
 	// The bundle parameter, not c.bundle: Provision assigns that only after this returns. On when unset, the lane is
 	// left out and named on /readyz rather than taking the chain's deposits down with it.
-	if err := tronSweepHistoryGate(bundle.HasHistory(), c.historyGap); err != nil {
+	if err := tronSweepHistoryGate(bundle.HasHistory()); err != nil {
 		c.sweepSkipped = err.Error()
 		applog.L().Error("Tron sweep lane skipped", "reason", c.sweepSkipped)
 		return nil, nil
@@ -584,10 +589,9 @@ func (c *tronChain) tronscanNetworkGap(ctx context.Context, client *tronscan.Cli
 	if strings.HasSuffix(hash, want) {
 		return ""
 	}
-	return fmt.Sprintf("Tron wallet history is not composed: Tronscan at TRONSCAN_BASE_URL serves another network "+
-		"(its genesis block ends %s, this %s network's ends %s), so no Tron deposit wallet's history completes and "+
-		"none is swept; set TRONSCAN_BASE_URL to this network's Tronscan API and recreate the api with the new "+
-		"environment",
+	return fmt.Sprintf("Tron treasury history is not walked: Tronscan at TRONSCAN_BASE_URL serves another network "+
+		"(its genesis block ends %s, this %s network's ends %s), so the treasury's balance stays partial; set "+
+		"TRONSCAN_BASE_URL to this network's Tronscan API and recreate the api with the new environment",
 		hash[56:], strings.ToLower(string(c.network())), want)
 }
 
@@ -860,16 +864,12 @@ func publicEndpoint(address string) bool {
 		!parsed.IsLinkLocalUnicast() && !parsed.IsUnspecified()
 }
 
-func tronSweepHistoryGate(hasHistory bool, historyGap string) error {
-	if !hasHistory && historyGap != "" {
-		return errors.New("TRON_SWEEP_ENABLED=true but " + historyGap)
-	}
+// The node's freshness probe certifies deposit wallets; Tronscan walks only the treasury.
+func tronSweepHistoryGate(hasHistory bool) error {
 	if !hasHistory {
 		return errors.New(
-			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane " +
-				"selects only deposit wallets at history_sync_status='completed', and only the " +
-				"history backfill advances that. Configure TRONSCAN_BASE_URL so wallet history " +
-				"can be imported")
+			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane selects only deposit " +
+				"wallets the node's freshness probe certified, and none runs here")
 	}
 	return nil
 }

@@ -85,7 +85,9 @@ type Network struct {
 	// Own client, so backfill and the live scanner cannot starve each other.
 	// nil composes no history lane: every wallet stays 'pending' and is never swept.
 	HistoryDiscovery historysolana.Discovery
-	HistoryBlocks    historysolana.BlockSource
+	// Judges each deposit wallet at its creation floor; nil leaves every one pending, never swept.
+	Freshness     historybackfill.FreshnessProbe
+	HistoryBlocks historysolana.BlockSource
 }
 
 type Bundle = chainruntime.Bundle[solana.Observation]
@@ -184,12 +186,14 @@ func composeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana history adapter: %w", err)
 	}
+	plan := historysolana.ActivationPlan(
+		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
+		historybackfill.MaxAttempts, config.HistoryAddressIndexRetentionAttested)
+	plan.Freshness = network.Freshness
 	return chainruntime.ComposeHistory(db, "Solana", network.BlockchainID, chainruntime.HistoryLane{
 		Adapter: adapter,
-		Plan: historysolana.ActivationPlan(
-			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
-			historybackfill.MaxAttempts, config.HistoryAddressIndexRetentionAttested),
-		Config: config.History,
+		Plan:    plan,
+		Config:  config.History,
 	})
 }
 

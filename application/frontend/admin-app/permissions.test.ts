@@ -160,6 +160,7 @@ const SEEDED_OPERATOR = [
   "custom:fee_policy.configure",
   "custom:lane_items.return",
   "custom:rate_sources.configure",
+  "custom:sweeps.interval",
   "custom:sweeps.run",
   "custom:treasury.receive",
   "custom:treasury_incidents.acknowledge",
@@ -199,7 +200,7 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
   assert.equal(SEEDED_MERCHANT.length, 20, "a merchant grant was added or removed without a decision");
   assert.equal(SEEDED_OBSERVER.length, 49, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 72, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 73, "an operator grant was added or removed without a decision");
 });
 
 async function menuFor(permissions: string[]): Promise<string[]> {
@@ -393,7 +394,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 57, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 58, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -545,7 +546,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 98,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 99,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -1170,7 +1171,7 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 58, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 59, "a console route was added or removed without a permission decision");
 });
 
 test("every console API module is started, so no gated route is left unregistered", async () => {

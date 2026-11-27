@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { answerOf, SweepRefusedError } from "./sweeps.js";
+import { answerOf, intervalText, SweepRefusedError } from "./sweeps.js";
 
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -19,4 +19,16 @@ test("a sweep refusal is the backend's envelope: its code is the reason, its mes
     { message: "Your role does not hold custom:sweeps.run" });
   await assert.rejects(answerOf(new Response("bad gateway", { status: 502 })), { message: "The request failed with status 502" });
   assert.deepEqual(await answerOf(answer(200, { sessions: [] })), { sessions: [] });
+});
+
+// SWEEP-INTERVAL: the pace in the fewest words, none set reading as no interval.
+test("auto sweep's interval reads in plain units", () => {
+  assert.equal(intervalText(null), "No interval");
+  assert.equal(intervalText(0), "No interval");
+  assert.equal(intervalText(1), "Every minute");
+  assert.equal(intervalText(45), "Every 45 minutes");
+  assert.equal(intervalText(60), "Every hour");
+  assert.equal(intervalText(180), "Every 3 hours");
+  assert.equal(intervalText(1440), "Every day");
+  assert.equal(intervalText(10080), "Every 7 days");
 });

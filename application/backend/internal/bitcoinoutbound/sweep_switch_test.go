@@ -192,6 +192,49 @@ func TestAScheduledOpenWaitsWhileAutoSweepIsOffAndSweepNowDoesNot(t *testing.T) 
 	}
 }
 
+// SWEEP-INTERVAL: the scheduled open waits until the newest run started the network's interval ago; Sweep now does not.
+func TestAScheduledOpenWaitsOutTheIntervalAndSweepNowDoesNot(t *testing.T) {
+	t.Parallel()
+	fixture := newOutboundFixture(t)
+	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+	ctx := context.Background()
+	pace := func(minutes any) {
+		t.Helper()
+		mustExec(t, fixture.db, `
+			INSERT INTO chain_sweep_switches (blockchain_id, enabled, interval_minutes, changed_by, change_reason)
+			VALUES (?, true, ?, 'interval-test', 'pace')
+			ON CONFLICT (blockchain_id) DO UPDATE SET interval_minutes = EXCLUDED.interval_minutes`,
+			fixture.blockchainID, minutes)
+	}
+	// A finished run half an hour old: the next scheduled open would otherwise go at once.
+	mustExec(t, fixture.db, `
+		INSERT INTO bitcoin_sweep_runs (
+			id, blockchain_id, chain_asset_id, status, treasury_address, next_attempt_at, created_by, created_at,
+			updated_at, failure_code)
+		VALUES (?, ?, ?, 'failed', ?, NULL, 'interval-test', clock_timestamp() - interval '30 minutes',
+		        clock_timestamp() - interval '30 minutes', 'attempts_exhausted')`,
+		uuid.New(), fixture.blockchainID, fixture.assetID, fixture.treasury)
+
+	pace(60)
+	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil ||
+		fixture.runsInFlight(t) != "0" {
+		t.Fatalf("an hour's interval over a run 30 minutes old: err=%v runs=%s, want it held", err,
+			fixture.runsInFlight(t))
+	}
+	pace(20)
+	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil ||
+		fixture.runsInFlight(t) != "1" {
+		t.Fatalf("a 20-minute interval at the next open: err=%v runs=%s, want one run", err, fixture.runsInFlight(t))
+	}
+	mustExec(t, fixture.db, `DELETE FROM bitcoin_sweep_runs WHERE blockchain_id = ? AND created_by <> 'interval-test'`,
+		fixture.blockchainID)
+	pace(60)
+	if err := worker.OpenSweepNow(ctx, fixture.sweepNetwork()); err != nil || fixture.runsInFlight(t) != "1" {
+		t.Fatalf("Sweep now under the interval: err=%v runs=%s, want one run", err, fixture.runsInFlight(t))
+	}
+}
+
 // The scheduled open holds its run uncommitted; Sweep now must wait on the one-run index, then open nothing, and the
 // single run spends each coin once.
 func TestSweepNowRacingTheScheduledOpenLeavesOneRunThatSpendsEachCoinOnce(t *testing.T) {

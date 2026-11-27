@@ -927,7 +927,9 @@ paths:
         new sessions. On restores them and writes the network's default policy
         for each active asset that has none and that no person declined;
         `needs_minimum` lists the assets that still sweep nothing until a
-        person sets their minimum.
+        person sets their minimum. Or sets Auto sweep's interval instead:
+        a pass for an asset opens only once its newest one started that many
+        minutes ago, 0 clears it, and Sweep now ignores it.
       x-required-scopes: [admin:sweep]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -3007,7 +3009,7 @@ components:
     SweepAssets:
       type: object
       additionalProperties: false
-      required: [network_id, lane_enabled, auto_sweep, opens_now, last_sweep_at, assets]
+      required: [network_id, lane_enabled, auto_sweep, interval_minutes, opens_now, last_sweep_at, assets]
       properties:
         network_id:
           type: string
@@ -3018,6 +3020,9 @@ components:
         auto_sweep:
           type: boolean
           description: The network's Auto sweep switch.
+        interval_minutes:
+          type: [integer, 'null']
+          description: Auto sweep's pace in minutes; null opens a pass on every tick of the lane.
         opens_now:
           type: boolean
           description: Sweep now can open a session here.
@@ -3124,10 +3129,18 @@ components:
     SetAutoSweepRequest:
       type: object
       additionalProperties: false
-      required: [enabled, reason]
+      description: One change a call, `enabled` or `interval_minutes`.
+      required: [reason]
       properties:
         enabled:
           type: boolean
+        interval_minutes:
+          type: integer
+          minimum: 0
+          maximum: 10080
+          description: >-
+            Auto sweep opens a pass for an asset only once its newest pass started this many minutes ago; 0 opens
+            one on every tick of the lane. Sweep now ignores it.
         reason:
           type: string
           minLength: 1
@@ -3137,13 +3150,16 @@ components:
     AutoSweep:
       type: object
       additionalProperties: false
-      required: [network_id, auto_sweep, needs_minimum, audit_event_id]
+      required: [network_id, auto_sweep, interval_minutes, needs_minimum, audit_event_id]
       properties:
         network_id:
           type: string
           format: uuid
         auto_sweep:
           type: boolean
+        interval_minutes:
+          type: [integer, 'null']
+          description: Auto sweep's pace in minutes; null opens a pass on every tick of the lane.
         needs_minimum:
           type: array
           items:

@@ -99,6 +99,9 @@ func (w *Worker) OpenSweep(
 	if off {
 		return nil
 	}
+	if held, err := w.store.SweepIntervalHeld(ctx, network.BlockchainID); err != nil || held {
+		return err
+	}
 	return w.OpenSweepNow(ctx, network)
 }
 

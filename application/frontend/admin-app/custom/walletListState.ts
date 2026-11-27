@@ -1,9 +1,26 @@
 import { formatConsoleUtc } from "./consoleDate.js";
+import { runbookLink } from "./runbooks.js";
 
 export type DepositLifecycle = {
   history_sync_status: string | null;
+  history_sync_failure_code?: string | null;
   history_sync_failure_message?: string | null;
 };
+
+const NOT_SWEPT = "Deposits are credited; it is not swept automatically.";
+
+// One plain text per failure code (HISTORY-FAILED WORDING); any other code shows the backend's own message.
+export const HISTORY_FAILURE_TEXT: Record<string, string> = {
+  history_address_used_before: `Used before Fiatless: this address had activity on the network before Fiatless created it. ${NOT_SWEPT}`,
+  history_evm_node_state_nonce_nonzero: `Used before Fiatless: this address has sent transactions, so its history cannot be proven. ${NOT_SWEPT}`,
+  history_evm_node_state_code_present: `Used before Fiatless: this address carries contract code, such as a delegation another key set. ${NOT_SWEPT}`,
+  history_evm_node_state_balance_mismatch: `The network holds a different balance at this address than Fiatless credited, so coins reached it before Fiatless did. ${NOT_SWEPT}`,
+};
+
+/** The runbook section for a wallet Fiatless will not sweep by itself; none for other failures. */
+export function failureLink(row: DepositLifecycle): string {
+  return HISTORY_FAILURE_TEXT[row.history_sync_failure_code ?? ""] ? runbookLink("used_before") : "";
+}
 
 // As S draws them: a ready address is the usual case, a grey check; only the exceptions take a colour.
 export const CUSTOMER_STATUS = {
@@ -21,7 +38,7 @@ export function customerStatus(row: DepositLifecycle): CustomerStatus {
 }
 
 export function failureReason(row: DepositLifecycle): string {
-  return row.history_sync_failure_message || "";
+  return HISTORY_FAILURE_TEXT[row.history_sync_failure_code ?? ""] || row.history_sync_failure_message || "";
 }
 
 const ADDRESS_TYPES: Record<string, string> = { p2pkh: "P2PKH", p2wpkh: "P2WPKH", "p2sh-p2wpkh": "P2SH-P2WPKH", p2tr: "Taproot", eip55: "EIP-55", hex: "EIP-55", base58: "Base58", base58check: "Base58Check", classic: "Classic" };
@@ -38,7 +55,8 @@ export function customerDetails(record: Record<string, unknown>): [string, strin
     ["Updated", formatConsoleUtc(record.updated_at)],
     ["Address type", ADDRESS_TYPES[type.toLowerCase()] ?? type],
     ["History sync", word(record.history_sync_status)],
-    ["History failure", joined(record.history_sync_failure_code, record.history_sync_failure_message)],
+    ["History failure", HISTORY_FAILURE_TEXT[text(record.history_sync_failure_code)]
+      ?? joined(record.history_sync_failure_code, record.history_sync_failure_message)],
     ["ID", text(record.id)],
   ];
   return rows.filter(([, value]) => value !== "");

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="mayRun && state" class="flex flex-wrap items-center gap-2">
+  <div v-if="mayRun && state" class="flex items-center gap-2">
     <Dialog v-if="state.lane_enabled" header="Auto sweep" :buttons="buttons">
       <template #trigger>
         <button type="button" role="switch" :aria-checked="state.auto_sweep" aria-label="Auto sweep" :class="face"
@@ -19,7 +19,21 @@
         <p v-if="error" role="alert" class="text-consoleNegative">{{ error }}</p>
       </div>
     </Dialog>
-    <template v-else>
+    <!-- Beside the switch on one line; a phone's bar keeps only Sweep now and the switch. -->
+    <span v-if="state.lane_enabled && mayPace" class="max-sm:hidden"><Dialog header="Auto sweep interval" :buttons="paceButtons">
+      <template #trigger>
+        <button type="button" :class="[face, 'whitespace-nowrap']" :aria-label="`Auto sweep interval: ${intervalText(state.interval_minutes)}`" @click="resetPace">{{ intervalText(state.interval_minutes) }}</button>
+      </template>
+      <div class="space-y-3 text-sm text-consoleText">
+        <p>Auto sweep waits this long after a pass before it opens the next one. Sweep now does not wait. 0 sets no interval.</p>
+        <label class="block"><span class="mb-1 block">Minutes</span>
+          <input v-model.number="minutes" type="number" min="0" :max="MAXIMUM" step="1" inputmode="numeric" required
+            class="h-11 w-full rounded-lg border border-consoleLineStrong bg-consoleRaised px-3 text-consoleText" /></label>
+        <label class="block"><span class="mb-1 block">Reason</span><Input type="text" fullWidth v-model="paceReason" /></label>
+        <p v-if="paceError" role="alert" class="text-consoleNegative">{{ paceError }}</p>
+      </div>
+    </Dialog></span>
+    <template v-else-if="!state.lane_enabled">
       <button type="button" role="switch" :aria-checked="state.auto_sweep" aria-label="Auto sweep" disabled
         aria-describedby="auto-sweep-not-running" :class="[face, 'cursor-not-allowed opacity-60']">
         <span aria-hidden="true">Auto sweep</span>
@@ -35,7 +49,7 @@
 import { computed, ref } from "vue";
 import { Dialog, Input } from "@/afcl";
 import { can } from "./can";
-import { setSweepSwitch, type SweepState } from "./sweeps";
+import { intervalText, setSweepInterval, setSweepSwitch, type SweepState } from "./sweeps";
 
 // `state` is the parent's read of /sweeps/assets; the parent re-reads it on "changed" and on the sweeps topic.
 const props = defineProps<{ networkId: string; adminUser?: unknown; state: SweepState | null }>();
@@ -80,6 +94,44 @@ async function submit(dialog: { hide: () => void }) {
     pending.value = false;
   }
 }
+
+// A week, as the backend's door allows.
+const MAXIMUM = 10080;
+const mayPace = computed(() => can(props.adminUser, "custom:sweeps.interval"));
+const minutes = ref(0);
+const paceReason = ref("");
+const paceError = ref("");
+const paceValid = computed(() => Number.isInteger(minutes.value) && minutes.value >= 0 && minutes.value <= MAXIMUM);
+
+function resetPace() {
+  minutes.value = props.state?.interval_minutes ?? 0;
+  paceReason.value = "";
+  paceError.value = "";
+}
+
+async function submitPace(dialog: { hide: () => void }) {
+  if (pending.value || !paceValid.value) return;
+  pending.value = true;
+  paceError.value = "";
+  try {
+    await setSweepInterval(props.networkId, minutes.value, paceReason.value);
+    emit("changed");
+    dialog.hide();
+  } catch (cause) {
+    paceError.value = cause instanceof Error ? cause.message : "Could not reach the console.";
+  } finally {
+    pending.value = false;
+  }
+}
+
+const paceButtons = computed(() => [
+  { label: "Cancel", options: { variant: "secondary" }, onclick: (dialog: { hide: () => void }) => dialog.hide() },
+  {
+    label: "Save",
+    options: { disabled: pending.value || !paceValid.value || !paceReason.value.trim(), loader: pending.value },
+    onclick: (dialog: { hide: () => void }) => void submitPace(dialog),
+  },
+]);
 
 // After the change only Done: there is nothing left to cancel.
 const buttons = computed(() => needs.value.length ? [

@@ -87,7 +87,8 @@ import { CUSTOMER_STATUS, customerStatus, failureReason, type CustomerStatus } f
 
 type Row = {
   id: string; external_id: string; blockchain_id: string; chain_name: string; network: string; address: string | null;
-  history_sync_status: string | null; history_sync_failure_message?: string | null; created_at: string;
+  history_sync_status: string | null; history_sync_failure_code?: string | null;
+  history_sync_failure_message?: string | null; created_at: string;
 };
 const core = useCoreStore();
 // The list route and its address key decide what is read; here they only decide what is drawn.

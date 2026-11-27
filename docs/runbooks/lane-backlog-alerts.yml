@@ -181,8 +181,9 @@ groups:
         # The silent one. A wallet whose history sync never reaches 'completed'
         # is skipped by every consolidation query without producing an error
         # anywhere: the deployment runs a full sweep schedule, consolidates
-        # nothing, and looks entirely healthy.
-        expr: sum(fiatless_wallet_history_sync{status!="completed"}) > 0
+        # nothing, and looks entirely healthy. A wallet used before Fiatless is an
+        # operator's case, never swept by design, so it does not hold this open.
+        expr: sum(fiatless_wallet_history_sync{status!~"completed|used_before"}) > 0
         for: 6h
         labels:
           severity: ticket

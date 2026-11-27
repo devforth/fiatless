@@ -32,21 +32,21 @@ import (
 	solana_client "fiatless/pkg/blockchains/solana/client"
 )
 
-func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
+// A wallet with no creation floor has no point to be judged fresh at: every family's composed task refuses it, EVM's
+// node-state job and the other families' freshness probe alike, and only EVM's carries a job.
+func TestAWalletWithNoCreationFloorIsNeverCertified(t *testing.T) {
 	t.Parallel()
 	for _, testCase := range []struct {
-		name  string
-		build func(*testing.T, *gorm.DB) (task func(context.Context) error, wallet uuid.UUID)
-		// Set where the family refuses to certify an address this deployment never allocated.
+		name        string
+		build       func(*testing.T, *gorm.DB) (task func(context.Context) error, wallet uuid.UUID)
 		refusalCode string
+		jobs        int
 	}{
-		{name: "bitcoin", build: composedBitcoinHistory},
-		// Only an address this deployment allocated is certified, so EVM refuses an imported one.
-		{name: "evm", build: composedEVMHistory,
-			refusalCode: "history_evm_untrusted_floor"},
-		{name: "solana", build: composedSolanaHistory},
-		{name: "tron", build: composedTronHistory},
-		{name: "xrpl", build: composedXRPLHistory},
+		{name: "bitcoin", build: composedBitcoinHistory, refusalCode: historybackfill.UsedBeforeCode},
+		{name: "evm", build: composedEVMHistory, refusalCode: "history_evm_untrusted_floor", jobs: 1},
+		{name: "solana", build: composedSolanaHistory, refusalCode: historybackfill.UsedBeforeCode},
+		{name: "tron", build: composedTronHistory, refusalCode: historybackfill.UsedBeforeCode},
+		{name: "xrpl", build: composedXRPLHistory, refusalCode: historybackfill.UsedBeforeCode},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -106,9 +106,9 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 			if err := db.Where("deposit_wallet_id = ?", walletID).Find(&jobs).Error; err != nil {
 				t.Fatalf("read the wallet's history jobs: %v", err)
 			}
-			if len(jobs) != 1 {
-				t.Fatalf("the wallet carries %d history jobs after a restart, want exactly 1: "+
-					"a second enrollment imports the same transactions twice", len(jobs))
+			if len(jobs) != testCase.jobs {
+				t.Fatalf("the wallet carries %d history jobs after a restart, want %d: a second enrollment "+
+					"imports the same transactions twice, and a probe queues none", len(jobs), testCase.jobs)
 			}
 		})
 	}
@@ -122,16 +122,9 @@ func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
 			task func(context.Context) error, wallet uuid.UUID, breakIt, repair func())
 		failureCode string
 	}{
-		{name: "bitcoin", build: faultedBitcoinHistory,
-			failureCode: "history_bitcoin_incomplete_enumeration"},
+		// The other families' deposit wallets are probed, not walked: a node that cannot answer is waited out.
 		{name: "evm", build: faultedEVMHistory,
 			failureCode: "history_evm_node_state_balance_mismatch"},
-		{name: "solana", build: faultedSolanaHistory,
-			failureCode: "history_solana_ledger_floor_incomplete"},
-		{name: "tron", build: faultedTronHistory,
-			failureCode: "history_tron_coverage_incomplete"},
-		{name: "xrpl", build: faultedXRPLHistory,
-			failureCode: "history_xrpl_range_incomplete"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -234,15 +227,6 @@ func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
 	}
 }
 
-func faultedBitcoinHistory(t *testing.T, db *gorm.DB) (
-	func(context.Context) error, uuid.UUID, func(), func()) {
-	t.Helper()
-	claimed := &atomic.Int64{}
-	task, walletID := composedBitcoinHistoryCounting(t, db, claimed)
-	return task, walletID,
-		func() { claimed.Store(1) }, func() { claimed.Store(0) }
-}
-
 func faultedEVMHistory(t *testing.T, db *gorm.DB) (
 	func(context.Context) error, uuid.UUID, func(), func()) {
 	t.Helper()
@@ -255,31 +239,6 @@ func faultedEVMHistory(t *testing.T, db *gorm.DB) (
 	}
 	return task, walletID,
 		func() { node.balance.Store(1) }, func() { node.balance.Store(0) }
-}
-
-func faultedSolanaHistory(t *testing.T, db *gorm.DB) (
-	func(context.Context) error, uuid.UUID, func(), func()) {
-	t.Helper()
-	// Attested, so the failure is the block store's range, not the imported-wallet refusal.
-	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db, true)
-	return task, walletID,
-		func() { ledgerFloor.Store(500_000_000) }, func() { ledgerFloor.Store(0) }
-}
-
-func faultedTronHistory(t *testing.T, db *gorm.DB) (
-	func(context.Context) error, uuid.UUID, func(), func()) {
-	t.Helper()
-	task, walletID, claimedTotal := composedTronHistoryClaiming(t, db)
-	return task, walletID,
-		func() { claimedTotal.Store(1) }, func() { claimedTotal.Store(0) }
-}
-
-func faultedXRPLHistory(t *testing.T, db *gorm.DB) (
-	func(context.Context) error, uuid.UUID, func(), func()) {
-	t.Helper()
-	task, walletID, pruned := composedXRPLHistoryNarrowing(t, db)
-	return task, walletID,
-		func() { pruned.Store(true) }, func() { pruned.Store(false) }
 }
 
 // Two streams on one asset stand in for EVM's native/token pair.
@@ -443,8 +402,12 @@ func composedSolanaHistoryOnNode(
 	if err != nil {
 		t.Fatalf("compose the Solana history sources: %v", err)
 	}
+	freshness, err := chain.freshness()
+	if err != nil {
+		t.Fatalf("compose the Solana freshness probe: %v", err)
+	}
 	assets, err := solanaruntime.LoadAssets(context.Background(), db, solanaruntime.Network{
-		BlockchainID: networkID, HistoryDiscovery: discovery, HistoryBlocks: blocks,
+		BlockchainID: networkID, HistoryDiscovery: discovery, HistoryBlocks: blocks, Freshness: freshness,
 	}, runtimeConfig)
 	if err != nil {
 		t.Fatalf("compose the Solana history lane: %v", err)
@@ -516,9 +479,13 @@ func composedXRPLHistoryNarrowing(
 	if err != nil {
 		t.Fatalf("compose the XRPL history sources: %v", err)
 	}
+	freshness, err := chain.freshness()
+	if err != nil {
+		t.Fatalf("compose the XRPL freshness probe: %v", err)
+	}
 	assets, err := xrplruntime.LoadAssets(context.Background(), db, xrplruntime.Network{
 		BlockchainID: networkID, Reference: xrplruntime.TestnetReference,
-		HistoryDiscovery: discovery, HistoryLedgers: ledgers,
+		HistoryDiscovery: discovery, HistoryLedgers: ledgers, Freshness: freshness,
 	}, runtimeConfig)
 	if err != nil {
 		t.Fatalf("compose the XRPL history lane: %v", err)
@@ -914,10 +881,11 @@ func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.
 			"floor and no retention attestation; its completion rests on a short page " +
 			"nothing can distinguish from a truncated address index")
 	}
+	// No floor, so no point to judge it fresh at: used before, whatever the attestation says.
 	if deposit.HistorySyncFailureCode == nil ||
-		*deposit.HistorySyncFailureCode != "history_solana_untrusted_floor" {
-		t.Fatalf("failure code = %v, want history_solana_untrusted_floor (last cycle: %v)",
-			deposit.HistorySyncFailureCode, lastErr)
+		*deposit.HistorySyncFailureCode != historybackfill.UsedBeforeCode {
+		t.Fatalf("failure code = %v, want %s (last cycle: %v)",
+			deposit.HistorySyncFailureCode, historybackfill.UsedBeforeCode, lastErr)
 	}
 	if deposit.HistorySyncFailureRetryable == nil || *deposit.HistorySyncFailureRetryable {
 		t.Fatalf("failure retryable = %v; this refusal can never change its mind, and a "+

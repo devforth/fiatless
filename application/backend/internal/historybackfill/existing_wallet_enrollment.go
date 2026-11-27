@@ -52,9 +52,12 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	}
 	var certifiable, uncertifiable []uuid.UUID
 	for _, network := range networks {
-		if e.plans[network].certifiesPreexisting {
+		// A probe-only plan walks no main wallet: it stays as it is.
+		switch plan := e.plans[network]; {
+		case len(plan.streams) == 0:
+		case plan.certifiesPreexisting:
 			certifiable = append(certifiable, network)
-		} else {
+		default:
 			uncertifiable = append(uncertifiable, network)
 		}
 	}
@@ -72,7 +75,23 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 		if spent >= limit {
 			break
 		}
-		enrolled, failed, err := e.enrollNetwork(ctx, db, network, slices.Contains(certifiable, network), limit-spent)
+		plan := e.plans[network]
+		if plan.freshness != nil {
+			certified, failed, err := certifyDepositWallets(ctx, db, network, plan.freshness, limit-spent)
+			result.Processed += certified
+			spent += certified + failed
+			if err != nil {
+				failures = append(failures, err)
+				if ctx.Err() != nil {
+					break
+				}
+			}
+			if len(plan.streams) == 0 || spent >= limit {
+				continue
+			}
+		}
+		enrolled, failed, err := e.enrollNetwork(
+			ctx, db, network, slices.Contains(certifiable, network), plan.freshness == nil, limit-spent)
 		result.Processed += enrolled
 		spent += enrolled + failed
 		if err != nil {
@@ -94,12 +113,12 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 // One transaction a network: its boundary is frozen once, under one checkpoint lock, for every wallet it enrolls,
 // so a burst of new wallets takes the lock once, not once a wallet.
 func (e *ActivationEnqueuer) enrollNetwork(
-	ctx context.Context, db *gorm.DB, network uuid.UUID, certifiable bool, budget int,
+	ctx context.Context, db *gorm.DB, network uuid.UUID, certifiable, deposits bool, budget int,
 ) (int, int, error) {
 	enrolled, failed := 0, 0
 	var failures []error
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		candidates, err := lockEnrollmentCandidates(tx, network, certifiable, budget)
+		candidates, err := lockEnrollmentCandidates(tx, network, certifiable, deposits, budget)
 		if err != nil || len(candidates) == 0 {
 			return err
 		}
@@ -145,14 +164,15 @@ func (e *ActivationEnqueuer) enrollNetwork(
 
 // Skip-locked, so another replica's pass and this one never enroll one wallet twice nor wait on each other.
 func lockEnrollmentCandidates(
-	tx *gorm.DB, network uuid.UUID, certifiable bool, budget int,
+	tx *gorm.DB, network uuid.UUID, certifiable, withDeposits bool, budget int,
 ) ([]enrollmentCandidate, error) {
 	var deposits []struct {
 		ID       uuid.UUID `gorm:"column:id"`
 		WalletID uuid.UUID `gorm:"column:wallet_id"`
 		Address  string    `gorm:"column:address"`
 	}
-	if err := tx.Raw(`
+	if withDeposits {
+		if err := tx.Raw(`
 		SELECT wallet.id, wallet.wallet_id, wallet.address
 		FROM deposit_wallets AS wallet
 		WHERE wallet.blockchain_id = ?
@@ -169,7 +189,8 @@ func lockEnrollmentCandidates(
 		FOR UPDATE OF wallet SKIP LOCKED
 		LIMIT ?
 	`, network, budget).Scan(&deposits).Error; err != nil {
-		return nil, fmt.Errorf("lock deposit wallets for history enrollment: %w", err)
+			return nil, fmt.Errorf("lock deposit wallets for history enrollment: %w", err)
+		}
 	}
 	candidates := make([]enrollmentCandidate, 0, len(deposits)+1)
 	for _, deposit := range deposits {
@@ -279,6 +300,11 @@ func reenrollMainWalletsBehindTheManifest(
 
 func recordEnrollmentFailure(tx *gorm.DB, subject enrollmentSubject, cause error, maxAttempts int) error {
 	code, retryable, waiting := enrollmentFailureCode(cause)
+	message := enrollmentFailureMessage
+	var safe *SafeError
+	if errors.As(cause, &safe) && safe != nil && strings.TrimSpace(safe.PublicMessage) != "" {
+		message = strings.TrimSpace(safe.PublicMessage)
+	}
 	detail := cause.Error()
 	if len(detail) > 500 {
 		detail = detail[:500]
@@ -318,7 +344,7 @@ func recordEnrollmentFailure(tx *gorm.DB, subject enrollmentSubject, cause error
 			detail,
 			!retryable, maxAttempts,
 			!retryable, maxAttempts, code,
-			!retryable, maxAttempts, enrollmentFailureMessage,
+			!retryable, maxAttempts, message,
 			!retryable, maxAttempts, retryable,
 		}, now, "history_sync_status = 'pending'"); err != nil {
 		// Zero rows is benign: another replica moved the row meanwhile.

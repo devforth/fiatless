@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CUSTOMER_STATUS, customerDetails, customerStatus, failureReason } from "./walletListState.js";
+import { CUSTOMER_STATUS, customerDetails, customerStatus, failureLink, failureReason } from "./walletListState.js";
+import { RUNBOOK_BASE } from "./runbooks.js";
 
 test("a customer address is ready only once its history is complete", () => {
   const cases: [string | null, string][] = [
@@ -18,6 +19,22 @@ test("a customer address is ready only once its history is complete", () => {
 test("a failed address names its history failure", () => {
   assert.equal(failureReason({ history_sync_status: "failed", history_sync_failure_message: "Archive node required" }), "Archive node required");
   assert.equal(failureReason({ history_sync_status: "completed" }), "");
+});
+
+// HISTORY-FAILED WORDING: each code an address is not swept for reads as one plain text, with the runbook beside it.
+test("a wallet Fiatless will not sweep says why in plain words and links what to do", () => {
+  for (const code of ["history_address_used_before", "history_evm_node_state_nonce_nonzero",
+    "history_evm_node_state_code_present", "history_evm_node_state_balance_mismatch"]) {
+    const row = { history_sync_status: "failed", history_sync_failure_code: code, history_sync_failure_message: "raw" };
+    assert.match(failureReason(row), /not swept automatically\.$/, code);
+    assert.equal(failureLink(row), `${RUNBOOK_BASE}#usedbeforefiatless`, code);
+    assert.equal(Object.fromEntries(customerDetails({ ...row, id: "d-1" }))["History failure"], failureReason(row), code);
+  }
+  assert.match(failureReason({ history_sync_status: "failed", history_sync_failure_code: "history_address_used_before" }),
+    /^Used before Fiatless: /);
+  const other = { history_sync_status: "failed", history_sync_failure_code: "history_x", history_sync_failure_message: "Node down" };
+  assert.equal(failureReason(other), "Node down");
+  assert.equal(failureLink(other), "");
 });
 
 test("customer details leave out empty facts and pair each code with its message", () => {

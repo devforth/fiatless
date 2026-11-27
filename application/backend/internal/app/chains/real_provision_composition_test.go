@@ -53,6 +53,8 @@ func solanaCompositionNodeServing(t *testing.T, genesis string) string {
 				"value": map[string]any{"blockhash": blockhash, "lastValidBlockHeight": head + 150}}
 		case "getFirstAvailableBlock":
 			result = 0
+		case "getBalance":
+			result = map[string]any{"context": map[string]any{"slot": head}, "value": 0}
 		case "getBlocks":
 			result = []uint64{head}
 		case "getBlock", "getBlockWithOpts":

@@ -37,7 +37,8 @@ services:
       # XRPL testnet: the same mnemonic as Tron unless .env sets XRPL_WALLET_MNEMONIC,
       # on the public testnet node (network_id 1). The faucet at
       # https://faucet.altnet.rippletest.net/accounts funds any address.
-      # XRPL_HISTORY_FLOOR_LEDGER is the range the node must prove it searched.
+      # XRPL_HISTORY_FLOOR_LEDGER is the range the node must prove it searched for the
+      # treasury's history; a deposit address is checked at its creation ledger instead.
       XRPL_WALLET_MNEMONIC: ${XRPL_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
       XRPL_NODE_URL: "https://s.altnet.rippletest.net:51234/"
       XRPL_OUTBOUND_ENABLED: "true"
@@ -56,7 +57,8 @@ services:
       SOLANA_SWEEP_ENABLED: "true"
       # The client's own ceiling: at 10 or less the scanner cannot keep up with devnet.
       SOLANA_RPS: ${SOLANA_RPS:-40}
-      # The range the node must prove it searched (its getFirstAvailableBlock).
+      # The range the node must prove it searched (its getFirstAvailableBlock) for a
+      # treasury walk, which runs only on a node attested to keep its address index.
       SOLANA_HISTORY_FLOOR_SLOT: "116113408"
       # Bitcoin signet: the bitcoind service below for blocks, a public Esplora
       # for the address index Core does not keep, the same mnemonic as Tron.

@@ -84,6 +84,10 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	freshness, err := c.freshness()
+	if err != nil {
+		return err
+	}
 	bundle, err := xrplruntime.New(c.deps.DB, chainxrpl.SourceConfig{
 		URL: c.cfg.NodeUrl,
 		// Rate-limited: an unlimited scanner against a shared public node gets the deployment banned.
@@ -92,7 +96,7 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		BlockchainID:     constants.GetXRPLBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
-		HistoryDiscovery: discovery, HistoryLedgers: ledgers,
+		HistoryDiscovery: discovery, HistoryLedgers: ledgers, Freshness: freshness,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical XRPL runtime: %w", err)
@@ -133,6 +137,15 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 }
 
 // Own transports, not the scanner's: a backfill sharing its rate limiter lets either starve the other.
+// Its own client, as each history reader has: none starves another's rate limit.
+func (c *xrplChain) freshness() (*historyxrpl.Freshness, error) {
+	accounts, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, xrplReadClient(c.cfg.RPS, xrplNodeTimeout))
+	if err != nil {
+		return nil, err
+	}
+	return historyxrpl.NewFreshness(accounts)
+}
+
 func (c *xrplChain) historySources() (historyxrpl.Discovery, historyxrpl.LedgerSource, error) {
 	discovery, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, xrplReadClient(c.cfg.RPS, xrplNodeTimeout))
 	if err != nil {

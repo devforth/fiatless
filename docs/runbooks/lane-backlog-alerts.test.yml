@@ -6,6 +6,28 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
+  # A wallet used before Fiatless is never swept by design and opens nothing; one stuck elsewhere tickets after 6 hours.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_wallet_history_sync{status="used_before", job="fiatless", instance="api-1"}'
+        values: '3x600'
+      - series: 'fiatless_wallet_history_sync{status="completed", job="fiatless", instance="api-1"}'
+        values: '9x600'
+      - series: 'fiatless_wallet_history_sync{status="pending", job="fiatless", instance="api-1"}'
+        values: '_x60 1x540'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: WalletHistoryNeverCompletes
+      - eval_time: 400m
+        alertname: WalletHistoryNeverCompletes
+      - eval_time: 430m
+        alertname: WalletHistoryNeverCompletes
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Active deposit wallets have been stuck outside history status 'completed' for 6 hours."
+              runbook: docs/runbooks/lane-backlog-alerts.md#wallethistorynevercompletes
+
   # A failed delivery stays failed after its replay: the alert fires on new failures and clears an hour after the last.
   - interval: 1m
     input_series:

@@ -142,12 +142,14 @@ type Asset struct {
 }
 
 type AssetsResponse struct {
-	NetworkID   uuid.UUID  `json:"network_id"`
-	LaneEnabled bool       `json:"lane_enabled"`
-	AutoSweep   bool       `json:"auto_sweep"`
-	OpensNow    bool       `json:"opens_now"`
-	LastSweepAt *time.Time `json:"last_sweep_at"`
-	Assets      []Asset    `json:"assets"`
+	NetworkID   uuid.UUID `json:"network_id"`
+	LaneEnabled bool      `json:"lane_enabled"`
+	AutoSweep   bool      `json:"auto_sweep"`
+	// Auto sweep's pace; null opens a pass on every tick of the lane.
+	IntervalMinutes *int64     `json:"interval_minutes"`
+	OpensNow        bool       `json:"opens_now"`
+	LastSweepAt     *time.Time `json:"last_sweep_at"`
+	Assets          []Asset    `json:"assets"`
 }
 
 type OpenSessionRequest struct {
@@ -181,16 +183,19 @@ const (
 	reasonNoSweepPolicy     = "no_sweep_policy"
 )
 
+// One change a call: the switch, or the interval (0 clears it).
 type SetNetworkSwitchRequest struct {
-	Enabled *bool  `json:"enabled"`
-	Reason  string `json:"reason"`
+	Enabled         *bool  `json:"enabled"`
+	IntervalMinutes *int64 `json:"interval_minutes"`
+	Reason          string `json:"reason"`
 }
 
 type NetworkSwitchResponse struct {
-	NetworkID    uuid.UUID   `json:"network_id"`
-	AutoSweep    bool        `json:"auto_sweep"`
-	NeedsMinimum []uuid.UUID `json:"needs_minimum"`
-	AuditEventID uuid.UUID   `json:"audit_event_id"`
+	NetworkID       uuid.UUID   `json:"network_id"`
+	AutoSweep       bool        `json:"auto_sweep"`
+	IntervalMinutes *int64      `json:"interval_minutes"`
+	NeedsMinimum    []uuid.UUID `json:"needs_minimum"`
+	AuditEventID    uuid.UUID   `json:"audit_event_id"`
 }
 
 func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
@@ -288,12 +293,14 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The newest settled item, by idx_evm_sweep_items_settled, or confirmed run: a network runs one at a time.
 	var state struct {
-		AutoSweep   bool       `gorm:"column:auto_sweep"`
-		LastSweepAt *time.Time `gorm:"column:last_sweep_at"`
+		AutoSweep       bool       `gorm:"column:auto_sweep"`
+		IntervalMinutes *int64     `gorm:"column:interval_minutes"`
+		LastSweepAt     *time.Time `gorm:"column:last_sweep_at"`
 	}
 	if err := h.db.WithContext(r.Context()).Raw(`
 		SELECT NOT EXISTS (
 		           SELECT 1 FROM chain_sweep_switches WHERE blockchain_id = ? AND NOT enabled) AS auto_sweep,
+		       (SELECT interval_minutes FROM chain_sweep_switches WHERE blockchain_id = ?) AS interval_minutes,
 		       GREATEST(
 		           (SELECT item.updated_at FROM evm_sweep_items AS item
 		             WHERE item.blockchain_id = ? AND item.status = 'settled'
@@ -301,13 +308,13 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 		           (SELECT run.updated_at FROM bitcoin_sweep_runs AS run
 		             WHERE run.blockchain_id = ? AND run.status = 'confirmed'
 		             ORDER BY run.updated_at DESC LIMIT 1)) AS last_sweep_at
-	`, networkID, networkID, networkID).Scan(&state).Error; err != nil {
+	`, networkID, networkID, networkID, networkID).Scan(&state).Error; err != nil {
 		return apperr.E(apperr.Internal, "could not read the network's sweeping", err)
 	}
 	_, laneEnabled := h.openers[networkID]
 	return utils.RespondWithJSON(w, http.StatusOK, AssetsResponse{
-		NetworkID: networkID, LaneEnabled: laneEnabled, AutoSweep: state.AutoSweep, OpensNow: laneEnabled,
-		LastSweepAt: state.LastSweepAt, Assets: assets,
+		NetworkID: networkID, LaneEnabled: laneEnabled, AutoSweep: state.AutoSweep,
+		IntervalMinutes: state.IntervalMinutes, OpensNow: laneEnabled, LastSweepAt: state.LastSweepAt, Assets: assets,
 	})
 }
 
@@ -321,8 +328,8 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
-	if payload == nil || payload.Enabled == nil {
-		return apperr.E(apperr.Invalid, "enabled is required", nil)
+	if payload == nil || (payload.Enabled == nil) == (payload.IntervalMinutes == nil) {
+		return apperr.E(apperr.Invalid, "send enabled or interval_minutes, one of them", nil)
 	}
 	principal, ok := apiauth.PrincipalFromContext(r.Context())
 	if !ok {
@@ -331,10 +338,20 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 	if h == nil || h.db == nil {
 		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
 	}
-	switched, err := ops.SetSweepSwitch(r.Context(), h.db, ops.SetSweepSwitchRequest{
-		NetworkID: networkID, Enabled: *payload.Enabled,
-		Operator: "operator:" + principal.KeyID(), Reason: payload.Reason,
-	}, evmsweep.DefaultSweepPolicy, evmsweep.ValidateEnteredPolicy)
+	operator := "operator:" + principal.KeyID()
+	var switched ops.SweepSwitch
+	if payload.IntervalMinutes != nil {
+		switched, err = ops.SetSweepInterval(r.Context(), h.db, ops.SetSweepIntervalRequest{
+			NetworkID: networkID, Minutes: *payload.IntervalMinutes, Operator: operator, Reason: payload.Reason,
+		})
+	} else {
+		switched, err = ops.SetSweepSwitch(r.Context(), h.db, ops.SetSweepSwitchRequest{
+			NetworkID: networkID, Enabled: *payload.Enabled, Operator: operator, Reason: payload.Reason,
+		}, evmsweep.DefaultSweepPolicy, evmsweep.ValidateEnteredPolicy)
+		if err == nil {
+			switched.IntervalMinutes, err = h.interval(r.Context(), networkID)
+		}
+	}
 	switch {
 	case errors.Is(err, ops.ErrSweepNetworkNotFound):
 		return apperr.E(apperr.NotFound, "network not found", err)
@@ -348,9 +365,23 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 		needs = []uuid.UUID{}
 	}
 	return utils.RespondWithJSON(w, http.StatusOK, NetworkSwitchResponse{
-		NetworkID: networkID, AutoSweep: switched.Enabled, NeedsMinimum: needs,
-		AuditEventID: switched.AuditEventID,
+		NetworkID: networkID, AutoSweep: switched.Enabled, IntervalMinutes: switched.IntervalMinutes,
+		NeedsMinimum: needs, AuditEventID: switched.AuditEventID,
 	})
+}
+
+func (h *Handler) interval(ctx context.Context, networkID uuid.UUID) (*int64, error) {
+	var rows []struct {
+		IntervalMinutes *int64 `gorm:"column:interval_minutes"`
+	}
+	if err := h.db.WithContext(ctx).Raw(`SELECT interval_minutes FROM chain_sweep_switches WHERE blockchain_id = ?`,
+		networkID).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the network's auto sweep interval: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return rows[0].IntervalMinutes, nil
 }
 
 // A set, changed or removed policy applies at the lane's next tick.

@@ -67,6 +67,8 @@ type Network struct {
 
 	// nil composes no history lane: every wallet stays 'pending' and is never swept.
 	HistoryDiscovery historytron.Discovery
+	// Judges each deposit wallet at its creation floor; nil leaves every one pending, never swept.
+	Freshness historybackfill.FreshnessProbe
 }
 
 type Bundle = chainruntime.Bundle[tron.Observation]
@@ -139,24 +141,31 @@ func loadAssets(
 func composeHistory(
 	db *gorm.DB, blocks historytron.BlockSource, decoder *tron.Decoder, revision int64, network Network, config Config,
 ) (*chainruntime.History, error) {
-	if network.HistoryDiscovery == nil {
+	if network.HistoryDiscovery == nil && network.Freshness == nil {
 		return nil, nil
 	}
-	loader, err := historytron.NewSQLAssetLoader(db)
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history asset loader: %w", err)
-	}
-	adapter, err := historytron.NewAdapter(
-		network.BlockchainID, network.HistoryDiscovery, blocks, decoder, revision, loader, historytron.Config{},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history adapter: %w", err)
+	plan := historytron.ActivationPlan(
+		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, historybackfill.MaxAttempts)
+	plan.Freshness = network.Freshness
+	// Without Tronscan the node still probes deposit wallets; only the treasury's walk needs it.
+	var adapter historybackfill.Adapter
+	if network.HistoryDiscovery == nil {
+		plan.Streams = nil
+	} else {
+		loader, err := historytron.NewSQLAssetLoader(db)
+		if err != nil {
+			return nil, fmt.Errorf("compose Tron history asset loader: %w", err)
+		}
+		if adapter, err = historytron.NewAdapter(
+			network.BlockchainID, network.HistoryDiscovery, blocks, decoder, revision, loader, historytron.Config{},
+		); err != nil {
+			return nil, fmt.Errorf("compose Tron history adapter: %w", err)
+		}
 	}
 	return chainruntime.ComposeHistory(db, "Tron", network.BlockchainID, chainruntime.HistoryLane{
 		Adapter: adapter,
-		Plan: historytron.ActivationPlan(
-			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, historybackfill.MaxAttempts),
-		Config: config.History,
+		Plan:    plan,
+		Config:  config.History,
 	})
 }
 

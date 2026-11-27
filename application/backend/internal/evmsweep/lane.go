@@ -40,7 +40,7 @@ type sweepReservationCandidate struct {
 
 // One session plans at a time; one still draining past followAfter lets the next open, so a wallet with news does not
 // wait for a long drain. Wallets must have finished history sync, or their confirmed balance is not trustworthy.
-// Only a person's Sweep now (manual) opens one on a network whose auto sweep is off.
+// Only a person's Sweep now (manual) opens one on a network whose auto sweep is off, or before its interval.
 func sweepSessionCandidates(
 	ctx context.Context,
 	db *gorm.DB,
@@ -70,6 +70,14 @@ func sweepSessionCandidates(
 		   AND (? OR NOT EXISTS (
 		       SELECT 1 FROM chain_sweep_switches AS switch
 		        WHERE switch.blockchain_id = deposit.blockchain_id AND NOT switch.enabled))
+		   -- The network's pace: a pass opens only once the asset's newest one started that long ago.
+		   AND (? OR NOT EXISTS (
+		       SELECT 1
+		         FROM chain_sweep_switches AS pace
+		         JOIN evm_sweep_sessions AS recent
+		           ON recent.blockchain_id = pace.blockchain_id AND recent.chain_asset_id = asset.id
+		        WHERE pace.blockchain_id = deposit.blockchain_id AND pace.interval_minutes IS NOT NULL
+		          AND recent.created_at > clock_timestamp() - make_interval(mins => pace.interval_minutes)))
 		   AND deposit.status = 'active'
 		   AND deposit.history_sync_status = 'completed'
 		   AND NOT EXISTS (
@@ -82,7 +90,7 @@ func sweepSessionCandidates(
 		               OR session.status = 'planned' AND session.created_at > clock_timestamp() - ?::interval)
 		   )
 		 ORDER BY deposit.blockchain_id, asset.id
-	`, standards, blockchainIDs, manual, followAfter.String()).Scan(&candidates)
+	`, standards, blockchainIDs, manual, manual, followAfter.String()).Scan(&candidates)
 	if result.Error != nil {
 		return nil, fmt.Errorf("select sweep session candidates: %w", result.Error)
 	}

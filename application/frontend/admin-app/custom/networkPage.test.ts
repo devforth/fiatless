@@ -190,7 +190,7 @@ const sweepAsset = (id: string, symbol: string, minimum: string | null): SweepAs
   minimum_sweep_amount: minimum, retain_amount: "0", source: minimum ? "default" : null, declined: false, updated_at: "2026-11-21T00:00:00Z",
 });
 const sweep = (assets: SweepAsset[]): SweepState =>
-  ({ network_id: NET, lane_enabled: true, auto_sweep: true, opens_now: true, last_sweep_at: "2026-11-17T12:04:00Z", assets });
+  ({ network_id: NET, lane_enabled: true, auto_sweep: true, interval_minutes: null, opens_now: true, last_sweep_at: "2026-11-17T12:04:00Z", assets });
 
 test("waiting to be swept is what customer addresses hold of an asset whose total reaches its minimum", () => {
   // The artboard's 0.00042 BTC is under its 0.001 minimum: nothing waits.

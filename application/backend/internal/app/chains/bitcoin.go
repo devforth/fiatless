@@ -272,6 +272,10 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	freshness, err := historybitcoin.NewFreshness(discovery, node)
+	if err != nil {
+		return err
+	}
 	bundle, err := bitcoinruntime.New(c.deps.DB, node, bitcoinruntime.Network{
 		BlockchainID: constants.GetBitcoinBlockchainID(c.network()),
 		Reference:    c.canonicalReference(),
@@ -279,6 +283,7 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		// Bitcoin's lane selects from bitcoin_utxos and never reads this; it is set so the database describes the deployment.
 		SweepEnabled:     c.cfg.Sweep.Enabled,
 		HistoryDiscovery: discovery,
+		Freshness:        freshness,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Bitcoin runtime: %w", err)

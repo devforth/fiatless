@@ -127,6 +127,25 @@ func (s *Store) AutoSweepOff(ctx context.Context, networkID uuid.UUID) (bool, er
 	return off, nil
 }
 
+// The network's pace: its newest consolidation started less than its interval ago.
+func (s *Store) SweepIntervalHeld(ctx context.Context, networkID uuid.UUID) (bool, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return false, ErrInvalidStore
+	}
+	var held bool
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT EXISTS (
+		    SELECT 1
+		      FROM chain_sweep_switches AS pace
+		      JOIN bitcoin_sweep_runs AS run ON run.blockchain_id = pace.blockchain_id
+		     WHERE pace.blockchain_id = ? AND pace.interval_minutes IS NOT NULL
+		       AND run.created_at > clock_timestamp() - make_interval(mins => pace.interval_minutes))`, networkID).
+		Scan(&held).Error; err != nil {
+		return false, fmt.Errorf("read the network's auto sweep interval: %w", err)
+	}
+	return held, nil
+}
+
 func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
 	var found []int
 	if err := tx.Raw(`

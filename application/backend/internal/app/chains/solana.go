@@ -88,12 +88,16 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	freshness, err := c.freshness()
+	if err != nil {
+		return err
+	}
 	bundle, err := solanaruntime.New(
 		c.deps.DB, solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), solanaruntime.Network{
 			BlockchainID:     constants.GetSolanaBlockchainID(c.network()),
 			Reference:        c.canonicalReference(),
 			Signer:           signer,
-			HistoryDiscovery: discovery, HistoryBlocks: blocks,
+			HistoryDiscovery: discovery, HistoryBlocks: blocks, Freshness: freshness,
 		}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Solana runtime: %w", err)
@@ -197,6 +201,16 @@ func (c *solanaChain) buildSweepWorker(
 		store, executions, observation, planning, outbound,
 		sweepConfig.WorkerConfig(),
 	)
+}
+
+// Its own client, as each history reader has: none starves another's rate limit.
+func (c *solanaChain) freshness() (*historysolana.Freshness, error) {
+	client := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
+	index, err := historysolana.NewNodeDiscovery(client)
+	if err != nil {
+		return nil, err
+	}
+	return historysolana.NewFreshness(index, client)
 }
 
 // Own client, not the scanner's: a backfill sharing its rate limiter lets either starve the other.

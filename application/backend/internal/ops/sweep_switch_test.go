@@ -276,6 +276,66 @@ func TestTheSweepSwitchRefusesWhatItCannotRecord(t *testing.T) {
 	}
 }
 
+// SWEEP-INTERVAL: the door writes the pace as the runtime role, audited, keeps the switch as it was (no row reads as
+// on), clears with 0 and refuses what it cannot record.
+func TestTheSweepIntervalDoorSetsClearsAndRefuses(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, _ := listedUSDT(t, db)
+	set := func(conn *gorm.DB, minutes int64, reason string) (SweepSwitch, error) {
+		return SetSweepInterval(context.Background(), conn, SetSweepIntervalRequest{
+			NetworkID: blockchainID, Minutes: minutes, Operator: "operator:test", Reason: reason,
+		})
+	}
+	for _, minutes := range []int64{-1, MaximumSweepIntervalMinutes + 1} {
+		if _, err := set(db, minutes, "out of range"); !errors.Is(err, ErrInvalidSweepPolicy) {
+			t.Fatalf("an interval of %d returned %v, want a refusal", minutes, err)
+		}
+	}
+	if _, err := set(db, 30, " "); !errors.Is(err, ErrInvalidSweepPolicy) {
+		t.Fatalf("a blank reason returned %v", err)
+	}
+	stored := func() (bool, *int64) {
+		t.Helper()
+		var row struct {
+			Enabled         bool   `gorm:"column:enabled"`
+			IntervalMinutes *int64 `gorm:"column:interval_minutes"`
+		}
+		if err := db.Raw(`SELECT enabled, interval_minutes FROM chain_sweep_switches WHERE blockchain_id = ?`,
+			blockchainID).Scan(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row.Enabled, row.IntervalMinutes
+	}
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		answer, err := set(runtime, 90, "pace the fees")
+		if err != nil || !answer.Enabled || answer.IntervalMinutes == nil || *answer.IntervalMinutes != 90 ||
+			answer.AuditEventID == uuid.Nil {
+			t.Fatalf("set 90 minutes as %s = %+v, %v", testutil.PostgresRuntimeRole, answer, err)
+		}
+	})
+	if enabled, minutes := stored(); !enabled || minutes == nil || *minutes != 90 {
+		t.Fatalf("stored on=%t interval=%v, want on and 90", enabled, minutes)
+	}
+	if _, err := switchTo(db, blockchainID, false, "off for a while"); err != nil {
+		t.Fatal(err)
+	}
+	if answer, err := set(db, 0, "every tick"); err != nil || answer.Enabled || answer.IntervalMinutes != nil {
+		t.Fatalf("clear = %+v, %v; want the interval gone and the switch left off", answer, err)
+	}
+	if enabled, minutes := stored(); enabled || minutes != nil {
+		t.Fatalf("stored on=%t interval=%v after clearing, want off and none", enabled, minutes)
+	}
+	var audits int64
+	if err := db.Raw(`SELECT count(*) FROM audit_events WHERE action = 'blockchain.sweep_interval'`).
+		Scan(&audits).Error; err != nil || audits != 2 {
+		t.Fatalf("interval audit rows = %d (%v), want 2", audits, err)
+	}
+	if err := db.Exec(`UPDATE chain_sweep_switches SET interval_minutes = 0 WHERE blockchain_id = ?`, blockchainID).
+		Error; err == nil || !strings.Contains(err.Error(), "ck_chain_sweep_switches_interval") {
+		t.Fatalf("a zero interval in the table = %v, want ck_chain_sweep_switches_interval", err)
+	}
+}
+
 // Each refusal names its own constraint: a misspelled column would be refused too, by a different name.
 func TestTheSwitchAndDeclineTablesRefuseByConstraintName(t *testing.T) {
 	db := testutilDB(t)

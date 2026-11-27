@@ -75,6 +75,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:fee_policy.configure`: Change an EVM network's fee limits on its page; operator.
 - `custom:rate_sources.configure`: switch a source on Prices; operator.
 - `custom:sweeps.run`: Sweep now and Auto sweep on a network's page; operator.
+- `custom:sweeps.interval`: Interval on a network's Auto sweep, how long it waits between passes; operator.
 - `custom:treasury_incidents.acknowledge`: Acknowledge money spent outside Fiatless; operator.
 - `custom:lane_items.return`: Return to lane on Home; operator.
 - `custom:confirmation_policy.configure`: Change the confirmations a network needs; security_admin only.

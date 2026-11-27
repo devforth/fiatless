@@ -30,6 +30,8 @@ type ActivationPlan struct {
 	// CertifiesPreexistingAddresses: the provider can prove a walk complete without a history floor.
 	// Unattested Solana RPC cannot tell "no older history" from "my index stops here".
 	CertifiesPreexistingAddresses bool
+	// Set: deposit wallets are probed for freshness instead of walked; Streams then serve the main wallet alone.
+	Freshness FreshnessProbe
 }
 
 type ActivationEnqueuer struct {
@@ -42,6 +44,7 @@ type activationPlan struct {
 	maxAttempts          int
 	streams              []activationStream
 	certifiesPreexisting bool
+	freshness            FreshnessProbe
 }
 
 type activationStream struct {
@@ -73,8 +76,8 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 		if configured.MaxAttempts <= 0 {
 			return nil, errors.New("history activation max attempts must be positive")
 		}
-		if len(configured.Streams) == 0 {
-			return nil, errors.New("history activation plan requires at least one stream")
+		if len(configured.Streams) == 0 && interfaceIsNil(configured.Freshness) {
+			return nil, errors.New("history activation plan requires at least one stream or a freshness probe")
 		}
 
 		plan := activationPlan{
@@ -83,6 +86,9 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 			maxAttempts:          configured.MaxAttempts,
 			streams:              make([]activationStream, 0, len(configured.Streams)),
 			certifiesPreexisting: configured.CertifiesPreexistingAddresses,
+		}
+		if !interfaceIsNil(configured.Freshness) {
+			plan.freshness = configured.Freshness
 		}
 		seenStreams := make(map[string]struct{}, len(configured.Streams))
 		for _, configuredStream := range configured.Streams {

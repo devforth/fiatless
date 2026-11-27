@@ -42,6 +42,8 @@ export type SweepState = {
   network_id: string;
   lane_enabled: boolean;
   auto_sweep: boolean;
+  // Auto sweep's pace in minutes; null opens a pass on every tick.
+  interval_minutes: number | null;
   opens_now: boolean;
   last_sweep_at: string | null;
   assets: SweepAsset[];
@@ -50,6 +52,7 @@ export type SweepState = {
 export type SweepSwitchAnswer = {
   network_id: string;
   auto_sweep: boolean;
+  interval_minutes: number | null;
   needs_minimum: string[];
   audit_event_id: string;
 };
@@ -142,6 +145,20 @@ export async function setSweepSwitch(networkId: string, enabled: boolean, reason
   return answerOf(
     await fetch(`/admin/api/sweeps/networks/${encodeURIComponent(networkId)}`, postJSON({ enabled, reason })),
   );
+}
+
+/** 0 clears it: Auto sweep opens a pass on every tick of the lane again. */
+export async function setSweepInterval(networkId: string, minutes: number, reason: string): Promise<SweepSwitchAnswer> {
+  return answerOf(await fetch(`/admin/api/sweeps/networks/${encodeURIComponent(networkId)}/interval`,
+    postJSON({ interval_minutes: minutes, reason })));
+}
+
+/** Auto sweep's pace in words: "No interval" when none is set. */
+export function intervalText(minutes: number | null | undefined): string {
+  if (!minutes) return "No interval";
+  if (minutes % 1440 === 0) return minutes === 1440 ? "Every day" : `Every ${minutes / 1440} days`;
+  if (minutes % 60 === 0) return minutes === 60 ? "Every hour" : `Every ${minutes / 60} hours`;
+  return minutes === 1 ? "Every minute" : `Every ${minutes} minutes`;
 }
 
 const LEG_KINDS: Record<string, string> = { native_transfer: "Transfer", token_transfer: "Token transfer", gas_top_up: "Gas top-up" };

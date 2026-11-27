@@ -9,6 +9,9 @@ import { acknowledgementReason } from "./treasuryIncidents.js";
 const SESSION_FIELDS = { network_id: isText };
 const POLICY_FIELDS = { sweep_enabled: orNull(isFlag), minimum_sweep_amount: isText, retain_amount: isText, reason: () => true };
 const SWITCH_FIELDS = { enabled: isFlag, reason: () => true };
+const INTERVAL_FIELDS = { interval_minutes: (value: unknown) => typeof value === "number", reason: () => true };
+// Mirrors ops.MaximumSweepIntervalMinutes: a week.
+export const MAXIMUM_SWEEP_INTERVAL_MINUTES = 10080;
 
 const SWEEP_CASE_FIELDS = [
   "id", "network_id", "chain_name", "network", "leg_id", "leg_kind", "symbol", "reason", "last_code",
@@ -61,6 +64,21 @@ export function sweepSwitchAudit(
     targetType: "blockchain",
     targetId: networkId,
     after: { auto_sweep: body.enabled, reason: body.reason },
+    metadata: { submitted_fields: Object.keys(body) },
+  };
+}
+
+export function sweepIntervalAudit(
+  adminUser: IAdminUserExpressRequest["adminUser"],
+  networkId: string,
+  body: { interval_minutes: number; reason: string },
+) {
+  return {
+    adminUser: adminUser as never,
+    action: "sweeps.interval",
+    targetType: "blockchain",
+    targetId: networkId,
+    after: { interval_minutes: body.interval_minutes || null, reason: body.reason },
     metadata: { submitted_fields: Object.keys(body) },
   };
 }
@@ -207,6 +225,38 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
         }
         const body = { enabled: command.value.enabled, reason };
         const recorded = await guardWithAudit(auditEvents(), sweepSwitchAudit(req.adminUser, networkId, body));
+        if (!recorded.ok) {
+          res.status(503).json({ error: recorded.error });
+          return;
+        }
+        await proxyToFiatless({ body, adminUser: req.adminUser }, res, `/api/v1/sweeps/networks/${networkId}`, "POST");
+      }),
+    ),
+  );
+
+  // Auto sweep's pace: the backend's own switch route, with the interval alone.
+  app.post(
+    `${CONSOLE_API_BASE}/sweeps/networks/:networkId/interval`,
+    admin.express.authorize(
+      requireAction("custom:sweeps.interval", async (req, res) => {
+        const networkId = request(req).params.networkId;
+        if (!isUuid(networkId)) {
+          res.status(400).json({ error: "Not a network id" });
+          return;
+        }
+        const command = exactCommand(request(req).body, INTERVAL_FIELDS);
+        const minutes = command.ok && typeof command.value.interval_minutes === "number" ? command.value.interval_minutes : NaN;
+        if (!command.ok || !Number.isInteger(minutes) || minutes < 0 || minutes > MAXIMUM_SWEEP_INTERVAL_MINUTES) {
+          res.status(400).json({ error: `Give the interval in whole minutes, 0 to ${MAXIMUM_SWEEP_INTERVAL_MINUTES}` });
+          return;
+        }
+        const reason = acknowledgementReason(command.value.reason);
+        if (reason === null) {
+          res.status(400).json({ error: "A reason is required: 1 to 200 printable characters" });
+          return;
+        }
+        const body = { interval_minutes: minutes, reason };
+        const recorded = await guardWithAudit(auditEvents(), sweepIntervalAudit(req.adminUser, networkId, body));
         if (!recorded.ok) {
           res.status(503).json({ error: recorded.error });
           return;

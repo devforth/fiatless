@@ -39,6 +39,8 @@ type SweepSwitch struct {
 	AuditEventID uuid.UUID
 	// Turned on: the active assets that still sweep nothing until a person sets their minimum.
 	NeedsMinimum []uuid.UUID
+	// Set by SetSweepInterval; nil is the lane's own tick.
+	IntervalMinutes *int64
 }
 
 // Off keeps every policy, so on restores them. On also writes the network's defaults at once, natives first.
@@ -123,6 +125,82 @@ func SetSweepSwitch(
 		}
 	}
 	return result, nil
+}
+
+// The longest pace a person may set: a week.
+const MaximumSweepIntervalMinutes = 10080
+
+type SetSweepIntervalRequest struct {
+	NetworkID uuid.UUID
+	// Zero clears it: the lane opens a pass on its own tick again.
+	Minutes  int64
+	Operator string
+	Reason   string
+}
+
+// Auto sweep opens a pass for an asset only once its newest one started this long ago; Sweep now ignores it. A
+// network with no switch row stays on.
+func SetSweepInterval(ctx context.Context, db *gorm.DB, request SetSweepIntervalRequest) (SweepSwitch, error) {
+	if db == nil || request.NetworkID == uuid.Nil {
+		return SweepSwitch{}, errors.New("set sweep interval requires a database and a network")
+	}
+	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	if err := sweepReasonRefusal(reason); err != nil {
+		return SweepSwitch{}, err
+	}
+	if !printableText(operator) {
+		return SweepSwitch{}, fmt.Errorf("%w: operator must be 1 to 200 printable characters", ErrInvalidSweepPolicy)
+	}
+	if request.Minutes < 0 || request.Minutes > MaximumSweepIntervalMinutes {
+		return SweepSwitch{}, fmt.Errorf("%w: the interval is 1 to %d minutes, or 0 to sweep on every tick",
+			ErrInvalidSweepPolicy, MaximumSweepIntervalMinutes)
+	}
+	var minutes *int64
+	if request.Minutes > 0 {
+		minutes = &request.Minutes
+	}
+	result := SweepSwitch{NetworkID: request.NetworkID, Enabled: true, IntervalMinutes: minutes}
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var found int64
+		if err := tx.Raw(`SELECT count(*) FROM blockchains WHERE id = ?`, request.NetworkID).
+			Scan(&found).Error; err != nil {
+			return fmt.Errorf("read the network: %w", err)
+		}
+		if found != 1 {
+			return fmt.Errorf("%w: %s", ErrSweepNetworkNotFound, request.NetworkID)
+		}
+		var before []struct {
+			Enabled         bool   `gorm:"column:enabled"`
+			IntervalMinutes *int64 `gorm:"column:interval_minutes"`
+		}
+		if err := tx.Raw(`SELECT enabled, interval_minutes FROM chain_sweep_switches WHERE blockchain_id = ? FOR UPDATE`,
+			request.NetworkID).Scan(&before).Error; err != nil {
+			return fmt.Errorf("read the network's auto sweep: %w", err)
+		}
+		var previous *int64
+		if len(before) == 1 {
+			result.Enabled, previous = before[0].Enabled, before[0].IntervalMinutes
+		}
+		if err := tx.Exec(`
+			INSERT INTO chain_sweep_switches (blockchain_id, enabled, interval_minutes, changed_by, change_reason)
+			VALUES (?, true, ?, ?, ?)
+			ON CONFLICT (blockchain_id) DO UPDATE
+			   SET interval_minutes = EXCLUDED.interval_minutes, changed_by = EXCLUDED.changed_by,
+			       change_reason = EXCLUDED.change_reason, updated_at = clock_timestamp()
+		`, request.NetworkID, minutes, operator, reason).Error; err != nil {
+			return fmt.Errorf("write the network's auto sweep interval: %w", err)
+		}
+		auditID, err := recordAuditTx(tx, auditEntry{
+			Operator: operator, Action: "blockchain.sweep_interval",
+			TargetType: "blockchain", TargetID: request.NetworkID.String(),
+			Before:   map[string]any{"interval_minutes": previous},
+			After:    map[string]any{"interval_minutes": minutes},
+			Metadata: map[string]any{"reason": reason},
+		})
+		result.AuditEventID = auditID
+		return err
+	})
+	return result, err
 }
 
 // Each active asset of the networks with no policy, no person's decline and its network's auto sweep on gets its
