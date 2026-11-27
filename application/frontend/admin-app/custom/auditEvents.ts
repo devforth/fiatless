@@ -10,8 +10,8 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   payouts: { label: "Payouts", patterns: ["withdrawal.%", "admin_console.withdrawals.%", "outbound_reconciliation_case.%", "payout_sends.%"] },
   assets: {
     label: "Assets and sweeps",
-    patterns: ["chain_asset.%", "sweep.%", "evm_sweep.%", "blockchain.sweep_switch", "coin.%", "admin_console.assets.%",
-      "admin_console.coins.%", "admin_console.sweeps.%"],
+    patterns: ["chain_asset.%", "sweep.%", "evm_sweep.%", "blockchain.sweep_switch", "blockchain.sweep_interval", "coin.%",
+      "admin_console.assets.%", "admin_console.coins.%", "admin_console.sweeps.%"],
   },
   networks: {
     label: "Networks and sync",
@@ -97,6 +97,8 @@ const LABELS: Record<string, string> = {
   "admin_console.sweeps.policy": "Changed a sweep policy",
   "admin_console.sweeps.switch": "Switched auto sweep",
   "blockchain.sweep_switch": "Switched auto sweep",
+  "admin_console.sweeps.interval": "Set the auto sweep interval",
+  "blockchain.sweep_interval": "Set the auto sweep interval",
   "chain_asset.sweep_policy": "Set a sweep policy",
   "chain_asset.sweep_policy_removed": "Removed a sweep policy",
   "sweep.canonical_reorg_detected": "Detected a reorged sweep",

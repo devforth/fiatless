@@ -71,7 +71,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     // The console's doors and hooks.
     "admin_console.withdrawals.create", "admin_console.withdrawals.fail", "admin_console.withdrawals.fail_consumed_nonce",
     "admin_console.coins.create", "admin_console.assets.admit", "admin_console.assets.enable", "admin_console.sweeps.run",
-    "admin_console.sweeps.policy", "admin_console.sweeps.switch", "admin_console.blockchains.configure",
+    "admin_console.sweeps.policy", "admin_console.sweeps.switch", "admin_console.sweeps.interval", "admin_console.blockchains.configure",
     "admin_console.confirmation_policy.configure", "admin_console.lane_items.return", "admin_console.rate_sources.configure",
     "admin_console.admin_users.create", "admin_console.admin_users.edit", "admin_console.admin_users.delete",
     "admin_console.admin_users.twofa_reset", "admin_console.admin_users.twofa_locked", "admin_console.admin_users.twofa_enrolled",
@@ -83,6 +83,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "withdrawal.canonical_reorg_detected", "withdrawal.failed_by_operator", "withdrawal.settlement_ruled", "withdrawal.attempts_exhausted",
     "outbound_reconciliation_case.confirmed", "outbound_reconciliation_case.adopted_landed_transaction", "payout_sends.held",
     "chain_asset.sweep_policy", "chain_asset.enable_withdraw", "chain_asset.xrpl_issuer.approve", "blockchain.sweep_switch",
+    "blockchain.sweep_interval",
     "sweep.canonical_reorg_timed_out", "evm_sweep.deposit_nonce_adopted", "coin.create",
     "chain_sync_checkpoint.clear_halt", "chain_sync_checkpoint.reanchor", "chain_signer_binding.bind", "deposit_index.recovery_floor",
     "ledger.chain_effects.reversed", "ledger.adjustment", "history.resume", "confirmation_policy.configure",
@@ -114,6 +115,8 @@ test("an event reads as a short past-tense action, never its raw code", () => {
   assert.equal(actionLabel("withdrawal.canonical_reorg_detected"), "Opened a reorg case");
   assert.equal(actionLabel("deposit_gap.superseded"), "Superseded a gap credit");
   assert.equal(actionLabel("outbound_reconciliation_case.confirmed"), "Resolved a payout case");
+  assert.equal(actionLabel("admin_console.sweeps.interval"), "Set the auto sweep interval");
+  assert.equal(actionLabel("blockchain.sweep_interval"), "Set the auto sweep interval");
   assert.equal(actionLabel("future.action"), "Recorded an event");
   assert.equal(actionTone("admin_console.admin_users.twofa_locked"), "warn");
   assert.equal(actionTone("withdrawal.canonical_reorg_detected"), "bad");
