@@ -95,9 +95,9 @@ var (
 		"queue_late_work_of_gate()":                       1,
 		"treasury_takes_root(text,uuid)":                  1, // treasurycustody's treasury spelling, kept in the total
 		"validate_new_outbound_broadcast_attempt()":       1,
-		"validate_project_asset_posting_reference()":      18,
+		"validate_project_asset_posting_reference()":      12,
 		"validate_signed_transaction_intent()":            1,
-		"validate_withdrawal_confirmation_project_link()": 3,
+		"validate_withdrawal_confirmation_project_link()": 1,
 		"withdrawal_transfer_movement(uuid,uuid)":         5, // XRPL's tag arm, by name: xrpl_transfer_names_payout
 		"withdrawal_transfer_shortfall(uuid,uuid)":        5,
 	}
