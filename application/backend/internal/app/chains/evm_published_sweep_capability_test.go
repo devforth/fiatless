@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/chainsync/evm/provisioning"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/config"
+	"fiatless/internal/evmoutbound"
 	"fiatless/internal/historybackfill"
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/models"
@@ -230,8 +231,8 @@ func evmCapabilityChain(
 		deps:           Deps{DB: db},
 		registry:       chainRegistry,
 		dynamicRuntime: dynamic,
-		dynamicSweepResolver: map[int64]*registryEVMSweepSourceSignerResolver{
-			evmSweepCompositionChainID: dynamicSweepResolverForTest(t, sweepManager),
+		dynamicDepositKeys: map[int64]*evmoutbound.DepositKeys{
+			evmSweepCompositionChainID: dynamicDepositKeysForTest(t, sweepManager),
 		},
 		// Only the sweeping network has one. The other is the unready network.
 		canonicalRPC: map[int64]*eth_client.EthereumClient{

@@ -72,8 +72,8 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 				provider: "evm-sweep-composition", nativeDecimals: 18, slip44: 60,
 			},
 		},
-		dynamicSweepResolver: map[int64]*registryEVMSweepSourceSignerResolver{
-			evmSweepCompositionChainID: dynamicSweepResolverForTest(t, manager),
+		dynamicDepositKeys: map[int64]*evmoutbound.DepositKeys{
+			evmSweepCompositionChainID: dynamicDepositKeysForTest(t, manager),
 		},
 		canonicalRPC: map[int64]*eth_client.EthereumClient{
 			evmSweepCompositionChainID: node,
@@ -342,16 +342,15 @@ func addEVMSweepCompositionNetwork(t *testing.T, chain *evmChain, db *gorm.DB, c
 	if err := chain.registry.RegisterEVMManager(chainID, manager); err != nil {
 		t.Fatalf("register EVM manager: %v", err)
 	}
-	resolver, err := newRegistryEVMSweepSourceSignerResolver(
-		manager, wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), chainID, 60)
+	keys, err := evmoutbound.NewDepositKeys(manager, wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), 60)
 	if err != nil {
-		t.Fatalf("compose the dynamic sweep resolver: %v", err)
+		t.Fatalf("compose the dynamic deposit keys: %v", err)
 	}
 	chain.dynamicRuntime[chainID] = dynamicEVMRuntime{
 		blockchainID: blockchainID, chainID: chainID,
 		provider: "evm-sweep-composition-other", nativeDecimals: 18, slip44: 60,
 	}
-	chain.dynamicSweepResolver[chainID] = resolver
+	chain.dynamicDepositKeys[chainID] = keys
 	chain.canonicalRPC[chainID] = node
 	return blockchainID
 }
@@ -423,17 +422,13 @@ func TestEVMSweepDisabledComposesNothing(t *testing.T) {
 	}
 }
 
-func dynamicSweepResolverForTest(
-	t *testing.T, manager registry.EVMWalletManager,
-) *registryEVMSweepSourceSignerResolver {
+func dynamicDepositKeysForTest(t *testing.T, manager registry.EVMWalletManager) *evmoutbound.DepositKeys {
 	t.Helper()
-	resolver, err := newRegistryEVMSweepSourceSignerResolver(
-		manager, wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""),
-		evmSweepCompositionChainID, 60)
+	keys, err := evmoutbound.NewDepositKeys(manager, wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), 60)
 	if err != nil {
-		t.Fatalf("compose the dynamic sweep resolver: %v", err)
+		t.Fatalf("compose the dynamic deposit keys: %v", err)
 	}
-	return resolver
+	return keys
 }
 
 func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {

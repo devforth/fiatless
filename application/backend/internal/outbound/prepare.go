@@ -33,6 +33,8 @@ type Signed struct {
 	Principal Hold
 	Fee       Hold
 	Extra     []Hold
+	// The key that signed, as KeyReference names it.
+	KeyReference string
 	// Sidecar's guard is the chain's single-send rule; it runs after the signed intent, before the attempt.
 	Sidecar func(tx *gorm.DB, prepared Prepared) error
 }
@@ -245,7 +247,7 @@ func (s *Store) insertSignedIntent(
 	`, prepared.SignedTransactionIntentID, lease.WithdrawalID,
 		lease.BlockchainID, lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
 		s.lane.Protocol, string(identity), prepared.TxHash, signed.Wire, digest[:],
-		"local-chain-signer-binding-v1:"+lease.BlockchainID.String(),
+		signed.KeyReference,
 		signerKeyVersion, lease.Owner, signedAt)
 	if result.Error != nil {
 		return fmt.Errorf("persist signed %s intent: %w", s.lane.Name, result.Error)

@@ -298,7 +298,7 @@ func (s *Store) PrepareSignedTransaction(
 				"recent_blockhash":        window.Blockhash,
 				"last_valid_block_height": window.LastValidBlockHeight,
 			},
-			Principal: principalHold, Fee: feeHold,
+			Principal: principalHold, Fee: feeHold, KeyReference: outbound.KeyReference(signer, lease.BlockchainID),
 		}
 		if plan.CreateDestinationAccount {
 			rentLamports = request.DestinationAccountRentLamports

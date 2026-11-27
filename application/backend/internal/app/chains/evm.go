@@ -86,7 +86,7 @@ type evmChain struct {
 	builtinChainIDs map[int64]bool
 	dynamicRuntime  map[int64]dynamicEVMRuntime
 	// Composed while the network's secret was in scope; the mnemonic itself is never retained.
-	dynamicSweepResolver map[int64]*registryEVMSweepSourceSignerResolver
+	dynamicDepositKeys map[int64]*evmoutbound.DepositKeys
 
 	// Raw client: the manager's wrapped client hides the chainevm.RPC capability the runtime needs.
 	canonicalRPC     map[int64]*eth_client.EthereumClient
@@ -221,7 +221,7 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	c.deps = d
 	c.registry = registry.NewRegistry()
 	c.builtinChainIDs = make(map[int64]bool)
-	c.dynamicSweepResolver = make(map[int64]*registryEVMSweepSourceSignerResolver)
+	c.dynamicDepositKeys = make(map[int64]*evmoutbound.DepositKeys)
 	c.dynamicRuntime = make(map[int64]dynamicEVMRuntime)
 	c.canonicalRPC = make(map[int64]*eth_client.EthereumClient)
 	c.halts = nil
@@ -508,21 +508,26 @@ func (c *evmChain) buildSweepWorker(
 			skip(chainID, err)
 			continue
 		}
-		resolver, ok := c.dynamicSweepResolver[chainID]
+		keys, ok := c.dynamicDepositKeys[chainID]
 		if !ok {
 			mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
 			if mnemonic == "" {
 				skip(chainID, errors.New("no configured signer mnemonic"))
 				continue
 			}
-			built, err := newRegistryEVMSweepSourceSignerResolver(
-				manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), chainID, coinType,
+			built, err := evmoutbound.NewDepositKeys(
+				manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), coinType,
 			)
 			if err != nil {
 				skip(chainID, fmt.Errorf("compose sweep signer: %w", err))
 				continue
 			}
-			resolver = built
+			keys = built
+		}
+		resolver, err := evmsweep.NewSourceSignerResolver(keys, chainID)
+		if err != nil {
+			skip(chainID, fmt.Errorf("compose sweep signer: %w", err))
+			continue
 		}
 		resolvers[blockchainID] = resolver
 

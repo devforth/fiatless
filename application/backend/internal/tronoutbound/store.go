@@ -244,7 +244,7 @@ func (s *Store) PrepareSignedTransaction(
 			}
 			return outbound.Signed{
 				Wire: signed.WireBytes(), TxHash: signed.TxHash(), Identity: signed.ProtocolIdentity(),
-				Principal: principalHold, Fee: feeHold,
+				Principal: principalHold, Fee: feeHold, KeyReference: outbound.KeyReference(signer, lease.BlockchainID),
 				Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
 					return insertTronIntent(tx, prepared, execution, signed)
 				},

@@ -337,9 +337,11 @@ func (c *tronChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	resolver, err := NewTronSweepSourceSignerResolver(
-		networkID, wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase),
-	)
+	keys, err := tronoutbound.NewDepositKeys(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase))
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := evmsweep.NewTronSourceSignerResolver(networkID, keys)
 	if err != nil {
 		return nil, err
 	}

@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/constants"
 	"fiatless/internal/dbclock"
+	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 	evm_wallet "fiatless/internal/wallets/evm"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
@@ -118,7 +119,7 @@ func (c *evmChain) admitDynamic(ctx context.Context, d Deps, spec dynamicEVMRunt
 		return fmt.Errorf("derive dynamic EVM main wallet for %s: %w", spec.blockchainID, err)
 	}
 	// Composed here while the secret is in scope: the published runtime keeps no mnemonic.
-	sweepResolver, err := newRegistryEVMSweepSourceSignerResolver(manager, generator, spec.chainID, spec.slip44)
+	depositKeys, err := evmoutbound.NewDepositKeys(manager, generator, spec.slip44)
 	if err != nil {
 		return fmt.Errorf("compose dynamic EVM sweep signer for %s: %w", spec.blockchainID, err)
 	}
@@ -150,7 +151,7 @@ func (c *evmChain) admitDynamic(ctx context.Context, d Deps, spec dynamicEVMRunt
 		slip44:         spec.slip44,
 		prefetchDepth:  spec.prefetchDepth,
 	}
-	c.dynamicSweepResolver[spec.chainID] = sweepResolver
+	c.dynamicDepositKeys[spec.chainID] = depositKeys
 	return nil
 }
 

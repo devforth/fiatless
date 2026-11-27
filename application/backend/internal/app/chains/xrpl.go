@@ -23,7 +23,6 @@ import (
 	"fiatless/internal/tasks"
 	"fiatless/internal/wallets/xrpl"
 	"fiatless/internal/xrploutbound"
-	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
 	"fiatless/pkg/httpclient"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
@@ -285,9 +284,11 @@ func (c *xrplChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	resolver, err := newXRPLSweepSourceSignerResolver(
-		networkID, wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase),
-	)
+	keys, err := xrploutbound.NewDepositKeys(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase))
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := evmsweep.NewXRPLSourceSignerResolver(networkID, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -496,10 +497,6 @@ func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
 const (
 	// Distinct from the withdrawal lane's "xrpl-jsonrpc" so an audit can tell which lane wrote a row.
 	xrplSweepProviderID = "xrpl-sweep-jsonrpc"
-
-	// The only role: an XRPL Payment is signed by the account the money leaves, so no treasury label.
-	xrplSweepSignerKeyReferenceLabel = "xrpl-sweep-source"
-	xrplSweepSignerKeyVersion        = "xrpl-address-v1"
 )
 
 // RetainAmount is kept on top of the ledger reserve, which is read per account (it moves with owner_count).
@@ -518,98 +515,4 @@ func resolveXRPLSweepPolicies(config evmsweep.XRPLSweepTaskConfig, feeDrops int6
 			return nil
 		},
 	)
-}
-
-type registryXRPLSweepSourceSignerResolver struct {
-	blockchainID uuid.UUID
-	keyGenerator *wallet.BIPKeyGenerator
-}
-
-func newXRPLSweepSourceSignerResolver(
-	blockchainID uuid.UUID,
-	keyGenerator *wallet.BIPKeyGenerator,
-) (evmsweep.XRPLSourceSignerResolver, error) {
-	if blockchainID == uuid.Nil {
-		return nil, errors.New("XRPL sweep source signer requires a blockchain ID")
-	}
-	if nilEVMSweepResolverDependency(keyGenerator) {
-		return nil, errors.New("XRPL sweep source signer requires a key generator")
-	}
-	return &registryXRPLSweepSourceSignerResolver{
-		blockchainID: blockchainID, keyGenerator: keyGenerator,
-	}, nil
-}
-
-// The derived address must equal the recorded one: the SDK signs any Account, and tefBAD_AUTH comes after the send is recorded.
-func (resolver *registryXRPLSweepSourceSignerResolver) ResolveXRPLSourceSigner(
-	ctx context.Context,
-	identity evmsweep.SourceSignerIdentity,
-) (evmsweep.ResolvedXRPLSourceSigner, error) {
-	if ctx == nil {
-		return evmsweep.ResolvedXRPLSourceSigner{}, errors.New("context is required")
-	}
-	if err := ctx.Err(); err != nil {
-		return evmsweep.ResolvedXRPLSourceSigner{}, err
-	}
-	if !resolver.validIdentity(identity) {
-		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-
-	key, derivationErr := resolver.keyGenerator.CreateBIP32Key(
-		utils.XRPLCoinType, 0, 0, identity.WalletIndex,
-	)
-	if err := ctx.Err(); err != nil {
-		return evmsweep.ResolvedXRPLSourceSigner{}, err
-	}
-	if derivationErr != nil || key == nil {
-		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-	// The wallet manager's own construction: a second derivation is how two spellings of one account appear.
-	signer, err := xrploutbound.NewKeySigner(xrplwallet.FromBip32Key(key))
-	if err != nil {
-		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-	// Compared exactly: base58check is case-significant.
-	if signer.Address() != identity.SourceAddress {
-		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-
-	// Lowercase throughout, so every component is a UUID or a number; no chain id, XRPL has none.
-	reference := fmt.Sprintf(
-		"local://%s/%s/%s/%s/%s/%d/%d",
-		xrplSweepSignerKeyReferenceLabel,
-		identity.BlockchainID,
-		identity.DepositWalletID,
-		identity.WalletMetaID,
-		identity.WalletID,
-		utils.XRPLCoinType,
-		identity.WalletIndex,
-	)
-	resolved, err := evmsweep.NewResolvedXRPLSourceSigner(
-		signer, reference, xrplSweepSignerKeyVersion,
-	)
-	if err != nil {
-		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-	return resolved, nil
-}
-
-// Deposit-wallet role only: serving a treasury identity would hand out the treasury's key.
-func (resolver *registryXRPLSweepSourceSignerResolver) validIdentity(
-	identity evmsweep.SourceSignerIdentity,
-) bool {
-	return resolver != nil &&
-		!nilEVMSweepResolverDependency(resolver.keyGenerator) &&
-		identity.Role == evmsweep.SignerRoleDepositWallet &&
-		identity.BlockchainID != uuid.Nil &&
-		identity.BlockchainID == resolver.blockchainID &&
-		identity.EVMSweepItemID != uuid.Nil &&
-		identity.DepositWalletID != uuid.Nil &&
-		identity.WalletID != uuid.Nil &&
-		identity.WalletMetaID != uuid.Nil &&
-		identity.EIP155ChainID == 0 &&
-		identity.CoinType == utils.XRPLCoinType &&
-		identity.WalletIndex < firstHardenedBIP32Index &&
-		identity.SourceAddress != "" &&
-		identity.DerivationPath != ""
 }

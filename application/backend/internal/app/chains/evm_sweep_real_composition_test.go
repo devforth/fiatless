@@ -53,9 +53,9 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 		t.Fatalf("provision the dynamic network: %v", err)
 	}
 
-	resolver, ok := chain.dynamicSweepResolver[dynamicProvisionChainID]
-	if !ok || resolver == nil {
-		t.Fatalf("real composition left no sweep resolver for chain %d; "+
+	keys, ok := chain.dynamicDepositKeys[dynamicProvisionChainID]
+	if !ok || keys == nil {
+		t.Fatalf("real composition left no deposit keys for chain %d; "+
 			"the publish loop dropped the signer the lane derives from",
 			dynamicProvisionChainID)
 	}
@@ -74,7 +74,7 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 	}
 
 	// Anti-vacuity: without the resolver, the same call must skip the network.
-	delete(chain.dynamicSweepResolver, dynamicProvisionChainID)
+	delete(chain.dynamicDepositKeys, dynamicProvisionChainID)
 	chain.sweepAssetKeys = nil
 	_, withoutResolver, err := chain.buildSweepWorker(
 		context.Background(), realCompositionSweepFeePolicies())

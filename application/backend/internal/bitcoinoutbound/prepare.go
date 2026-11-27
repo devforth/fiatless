@@ -162,7 +162,7 @@ func (s *Store) PrepareSignedTransaction(
 				"reservation_id": reservation.ID.String(),
 				"vsize":          signed.VSize,
 			},
-			Principal: principalHold, Fee: feeHold,
+			Principal: principalHold, Fee: feeHold, KeyReference: outbound.KeyReference(signer, lease.BlockchainID),
 			Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
 				return insertBitcoinIntent(
 					tx, prepared, execution, reservation, signed,

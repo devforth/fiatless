@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 
@@ -186,9 +185,11 @@ func (c *solanaChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	resolver, err := newSolanaSweepSourceSignerResolver(
-		networkID, wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase),
-	)
+	keys, err := solanaoutbound.NewDepositKeys(wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase))
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := evmsweep.NewSolanaSourceSignerResolver(networkID, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -475,112 +476,8 @@ func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 const (
 	// Distinct from the withdrawal lane's "solana-jsonrpc" so an audit can tell which lane wrote a row.
 	solanaSweepProviderID = "solana-sweep-jsonrpc"
-
-	// Both keys sign every consolidation (treasury pays the fee, deposit wallet is the authority), so the labels differ.
-	solanaSweepSignerKeyReferenceLabel   = "solana-sweep-source"
-	solanaSweepTreasuryKeyReferenceLabel = "solana-sweep-treasury"
-	solanaSweepSignerKeyVersion          = "solana-address-v1"
 )
 
 func resolveSolanaSweepPolicies(config evmsweep.SolanaSweepTaskConfig) (bool, error) {
 	return resolveSweepPolicies(config.Enabled, nil)
-}
-
-type registrySolanaSweepSourceSignerResolver struct {
-	blockchainID uuid.UUID
-	keyGenerator *wallet.SLIP10Ed25519KeyGenerator
-}
-
-func newSolanaSweepSourceSignerResolver(
-	blockchainID uuid.UUID,
-	keyGenerator *wallet.SLIP10Ed25519KeyGenerator,
-) (evmsweep.SolanaSourceSignerResolver, error) {
-	if blockchainID == uuid.Nil {
-		return nil, errors.New("Solana sweep source signer requires a blockchain ID")
-	}
-	if nilEVMSweepResolverDependency(keyGenerator) {
-		return nil, errors.New("Solana sweep source signer requires a key generator")
-	}
-	return &registrySolanaSweepSourceSignerResolver{
-		blockchainID: blockchainID, keyGenerator: keyGenerator,
-	}, nil
-}
-
-// The derived address must equal the recorded one: the builder takes both accounts from the signers.
-func (resolver *registrySolanaSweepSourceSignerResolver) ResolveSolanaSourceSigner(
-	ctx context.Context,
-	identity evmsweep.SourceSignerIdentity,
-) (evmsweep.ResolvedSolanaSourceSigner, error) {
-	if ctx == nil {
-		return evmsweep.ResolvedSolanaSourceSigner{}, errors.New("context is required")
-	}
-	if err := ctx.Err(); err != nil {
-		return evmsweep.ResolvedSolanaSourceSigner{}, err
-	}
-	if !resolver.validIdentity(identity) {
-		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-
-	privateKey, derivationErr := resolver.keyGenerator.CreateEd25519PrivateKey(
-		utils.SolanaCoinType, 0, 0, identity.WalletIndex,
-	)
-	if err := ctx.Err(); err != nil {
-		return evmsweep.ResolvedSolanaSourceSigner{}, err
-	}
-	if derivationErr != nil || len(privateKey) != ed25519.PrivateKeySize {
-		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-	signer, err := solanaoutbound.NewKeySigner(&privateKey)
-	if err != nil {
-		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-	// Compared exactly: base58 is case-significant.
-	if signer.Address() != identity.SourceAddress {
-		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-
-	label := solanaSweepSignerKeyReferenceLabel
-	if identity.Role == evmsweep.SignerRoleTreasury {
-		label = solanaSweepTreasuryKeyReferenceLabel
-	}
-	// Lowercase throughout, so every component is a UUID or a number; no chain id, Solana has none.
-	reference := fmt.Sprintf(
-		"local://%s/%s/%s/%s/%s/%d/%d",
-		label,
-		identity.BlockchainID,
-		identity.DepositWalletID,
-		identity.WalletMetaID,
-		identity.WalletID,
-		utils.SolanaCoinType,
-		identity.WalletIndex,
-	)
-	resolved, err := evmsweep.NewResolvedSolanaSourceSigner(
-		signer, reference, solanaSweepSignerKeyVersion,
-	)
-	if err != nil {
-		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-	return resolved, nil
-}
-
-// A non-zero EIP-155 chain id means an identity built for an EVM chain.
-func (resolver *registrySolanaSweepSourceSignerResolver) validIdentity(
-	identity evmsweep.SourceSignerIdentity,
-) bool {
-	return resolver != nil &&
-		!nilEVMSweepResolverDependency(resolver.keyGenerator) &&
-		validEVMSweepSignerRole(identity.Role) &&
-		// The treasury is the main wallet, which is index 0 by construction.
-		(identity.Role != evmsweep.SignerRoleTreasury || identity.WalletIndex == 0) &&
-		identity.BlockchainID != uuid.Nil &&
-		identity.BlockchainID == resolver.blockchainID &&
-		identity.EVMSweepItemID != uuid.Nil &&
-		identity.DepositWalletID != uuid.Nil &&
-		identity.WalletID != uuid.Nil &&
-		identity.WalletMetaID != uuid.Nil &&
-		identity.EIP155ChainID == 0 &&
-		identity.CoinType == utils.SolanaCoinType &&
-		identity.WalletIndex < firstHardenedBIP32Index &&
-		identity.SourceAddress != "" &&
-		identity.DerivationPath != ""
 }

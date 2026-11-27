@@ -154,7 +154,7 @@ func (s *Store) PrepareSignedTransaction(
 				"account_sequence":     sequence,
 				"last_ledger_sequence": lastLedger,
 			},
-			Principal: principalHold, Fee: feeHold,
+			Principal: principalHold, Fee: feeHold, KeyReference: outbound.KeyReference(signer, lease.BlockchainID),
 			Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
 				return insertXRPLIntent(tx, prepared, execution, request.FeeDrops, sequence, lastLedger)
 			},
