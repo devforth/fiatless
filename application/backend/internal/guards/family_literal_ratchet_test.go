@@ -55,7 +55,8 @@ var (
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
 		"internal/routes/blockchains/routes.go":         1,
-		"internal/sqlfrag/sqlfrag.go":                   2, // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
+		"internal/sqlfrag/sqlfrag.go":                   2,  // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
+		"internal/sweeps/profile.go":                    13, // the sweep families by namespace: namespace, stream, token key prefix, evm- chain code
 		"internal/treasurycustody/evaluate.go":          2,
 		"internal/treasurycustody/overview.go":          16,
 		"internal/treasurycustody/payable.go":           5,
@@ -77,6 +78,10 @@ var (
 		"internal/ops/solana_unreadable_check.go":                2,
 		"internal/ops/tron_unreadable_check.go":                  2,
 		"internal/routes/transactions/bitcoin_flow.go":           2,
+		"internal/sweeps/evm.go":                                 0,
+		"internal/sweeps/solana.go":                              1, // its fee policy version
+		"internal/sweeps/tron.go":                                1, // its fee policy version
+		"internal/sweeps/xrpl.go":                                1, // its fee policy version
 		"internal/treasuryreaders/evm.go":                        1,
 		"internal/treasuryreaders/solana.go":                     1,
 		"internal/treasuryreaders/tron.go":                       1,
