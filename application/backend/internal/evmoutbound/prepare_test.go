@@ -301,7 +301,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 		!bytes.Equal(intent.SignedTransactionBytes, wire) || !bytes.Equal(intent.SignedTransactionSHA256, digest[:]) ||
 		prepared.SignedTransactionSHA256 != digest ||
 		intent.SignerKeyReference != "local-chain-signer-binding-v1:"+fixture.blockchainID.String() ||
-		intent.SignerKeyVersion != evmV1SignerKeyVersion || intent.SignedBy != execution.Lease.Owner ||
+		intent.SignedBy != execution.Lease.Owner ||
 		!intent.SignedAt.Equal(prepared.SignedAt) {
 		t.Fatalf("signed intent = %+v", intent)
 	}

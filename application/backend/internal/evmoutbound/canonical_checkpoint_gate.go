@@ -263,7 +263,6 @@ func lockCanonicalSendAdmission(
 		   AND allocation.nonce::text = intent.protocol_identity ->> 'nonce'
 		   AND allocation.broadcast_at IS NULL
 		   AND intent.signer_key_reference = 'local-chain-signer-binding-v1:' || withdrawal.blockchain_id::text
-		   AND intent.signer_key_version = 'local-signer-v1'
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL

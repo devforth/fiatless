@@ -22,8 +22,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const evmV1SignerKeyVersion = "local-signer-v1"
-
 var (
 	ErrInsufficientBalance = outbound.ErrInsufficientBalance
 	ErrSigningFailed       = errors.New("local EVM transaction signing failed")
@@ -666,15 +664,13 @@ func insertPreparationSignedIntent(
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, evm_nonce_allocation_id, tx_hash,
 			signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signer_key_version,
-			signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'evm', ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)
+			signer_key_reference, signed_by, signed_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'evm', ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
 	`, id, execution.Lease.WithdrawalID,
 		execution.BlockchainID, execution.ChainAssetID, execution.Lease.AttemptCount,
 		execution.Lease.FencingToken, string(identity), allocationID,
 		signed.TxHash(), signed.WireBytes(), digest[:],
-		signerKeyReference(execution), evmV1SignerKeyVersion,
-		execution.Lease.Owner, signedAt)
+		signerKeyReference(execution), execution.Lease.Owner, signedAt)
 	if result.Error != nil {
 		return fmt.Errorf("persist immutable signed EVM transaction intent: %w", result.Error)
 	}

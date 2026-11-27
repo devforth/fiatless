@@ -583,7 +583,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		EVMNonceAllocationID: &allocation.ID, TxHash: "0x" + strings.Repeat("b", 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
 		SignerKeyReference: "kms://test/treasury",
-		SignerKeyVersion:   "1", SignedBy: owner, SignedAt: time.Now().UTC(),
+		SignedBy:           owner, SignedAt: time.Now().UTC(),
 	}
 	if err := db.Omit(clause.Associations).Create(&staleIntent).Error; err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("stale signed intent error = %v, want fenced rejection", err)

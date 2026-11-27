@@ -628,7 +628,9 @@ CREATE OR REPLACE VIEW public.active_evm_address_lanes AS
 -- What a sidecar holds is what a no-send proof, the rent posting or a validator reads; the rest was never read.
 ALTER TABLE public.signed_transaction_intents
     DROP CONSTRAINT signed_transaction_intents_serializer_check,
-    DROP COLUMN serializer;
+    DROP CONSTRAINT signed_transaction_intents_signer_key_version_check,
+    DROP COLUMN serializer,
+    DROP COLUMN signer_key_version;
 
 ALTER TABLE public.tron_transaction_intents
     DROP CONSTRAINT ck_tron_transaction_intents_window,

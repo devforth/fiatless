@@ -113,10 +113,10 @@ func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signer_key_version, signed_by, signed_at, created_at
+			signed_by, signed_at, created_at
 		) VALUES (
 			?, ?, ?, ?, 1, 1, 'bitcoin', '{}'::jsonb, ?, '\x00'::bytea,
-			sha256('\x00'::bytea), 'reaper-test-key', 'v1',
+			sha256('\x00'::bytea), 'reaper-test-key',
 			'reaper-test', now(), now()
 		)
 	`, uuid.New(), signed, fixture.BlockchainID,

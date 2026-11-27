@@ -704,8 +704,8 @@ func addSignedIntent(t *testing.T, fixture storeFixture, lease Lease, allocation
 		EVMNonceAllocationID:   &allocationID,
 		TxHash:                 "0x" + fmt.Sprintf("%064x", 1),
 		SignedTransactionBytes: wire, SignedTransactionSHA256: digest[:],
-		SignerKeyReference: "test-key", SignerKeyVersion: "1",
-		SignedBy: lease.Owner, SignedAt: databaseTime(t, fixture.db),
+		SignerKeyReference: "test-key",
+		SignedBy:           lease.Owner, SignedAt: databaseTime(t, fixture.db),
 	}
 	createModel(t, fixture.db, &intent)
 }

@@ -254,7 +254,7 @@ func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcast
 		EVMNonceAllocationID: &allocation.ID, TxHash: txHash,
 		SignedTransactionBytes: wire, SignedTransactionSHA256: digest[:],
 		SignerKeyReference: "kms://secret/broadcast-key?token=hidden",
-		SignerKeyVersion:   "secret-version", SignedBy: execution.Lease.Owner, SignedAt: signedAt,
+		SignedBy:           execution.Lease.Owner, SignedAt: signedAt,
 	}
 	createModel(t, base.db, &intent)
 	result := base.db.Exec(`
@@ -481,7 +481,7 @@ func assertAmbiguousBroadcast(t *testing.T, fixture broadcastFixture, safeCode s
 func assertBroadcastTextRedacted(t *testing.T, value string) {
 	t.Helper()
 	for _, secret := range []string{
-		broadcastSignedSecret, "kms://secret", "secret-version", "user:password", "signed_transaction_bytes",
+		broadcastSignedSecret, "kms://secret", "user:password", "signed_transaction_bytes",
 	} {
 		if strings.Contains(value, secret) {
 			t.Fatalf("broadcast text exposed forbidden value %q: %s", secret, value)

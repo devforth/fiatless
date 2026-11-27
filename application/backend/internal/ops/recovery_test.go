@@ -2126,9 +2126,9 @@ func TestRecoveryListsOnlyTheTreasuryDebitsTheRestoredDatabaseDidNotKnow(t *test
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signer_key_version, signed_by, signed_at
+			signer_key_reference, signed_by, signed_at
 		) VALUES (gen_random_uuid(), ?, ?, ?, 1, ?, 'tron', '{}', ?, '\x01'::bytea, sha256('\x01'::bytea),
-		          'recovery-test', 'v1', 'recovery-test-lane', now())`,
+		          'recovery-test', 'recovery-test-lane', now())`,
 		f.payout, f.network, f.native, lease.FencingToken, knownHash)
 	f.landed(t, knownHash, recoveryDestination, "2.5", 1100000, 0)
 	const deposit = "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy"

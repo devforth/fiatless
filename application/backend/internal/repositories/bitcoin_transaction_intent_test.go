@@ -41,9 +41,9 @@ func (f bitcoinUTXOFixture) signIntent(t *testing.T, intent bitcoinIntent) error
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signer_key_version, signed_by, signed_at
+			signed_by, signed_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'bitcoin', '{}'::jsonb, ?, ?, ?,
-			?, 'local-signer-v1', ?, now())
+			?, ?, now())
 	`, intentID, intent.withdrawalID, f.blockchainID,
 		assetID, intent.generation, intent.fence, intent.txid,
 		[]byte{intent.seed, 0x01, 0x02}, digest,

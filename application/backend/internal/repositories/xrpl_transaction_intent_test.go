@@ -104,9 +104,9 @@ func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signer_key_version, signed_by, signed_at
+			signed_by, signed_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'xrpl', '{}'::jsonb, ?, ?, ?,
-			?, 'local-signer-v1', ?, now())
+			?, ?, now())
 	`, intentID, f.withdrawalID, f.blockchainID,
 		f.assetID, f.generation, f.fence,
 		"0x"+strings.Repeat("0", 62)+strings.ToLower(string("0123456789abcdef"[intent.seed%16]))+"0",

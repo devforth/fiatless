@@ -49,9 +49,9 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signer_key_version, signed_by, signed_at)
+				signer_key_reference, signed_by, signed_at)
 			SELECT md5('landings-scale-i' || i)::uuid, md5('landings-scale-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
-			       'c' || lpad(to_hex(i), 63, '0'), '\x01', decode('c' || lpad(to_hex(i), 63, '0'), 'hex'), 'key', 'v1',
+			       'c' || lpad(to_hex(i), 63, '0'), '\x01', decode('c' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
 			       'landings-scale', now()
 			  FROM generate_series(1, ?) AS i`, n.network, n.native, settledPayouts)
 	})
@@ -164,10 +164,10 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signer_key_version, signed_by, signed_at)
+				signer_key_reference, signed_by, signed_at)
 			SELECT md5('landings-probe-i' || i)::uuid, md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
 			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
-			       'v1', 'landings-probe', now()
+			       'landings-probe', now()
 			  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
 		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard`)
 	}
@@ -284,10 +284,10 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signer_key_version, signed_by, signed_at)
+				signer_key_reference, signed_by, signed_at)
 			SELECT md5('landings-probe-i' || i)::uuid, md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
 			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
-			       'v1', 'landings-probe', now()
+			       'landings-probe', now()
 			  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
 		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard`)
 	}

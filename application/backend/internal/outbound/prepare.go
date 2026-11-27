@@ -16,8 +16,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const signerKeyVersion = "local-signer-v1"
-
 type Hold struct {
 	Purpose   string
 	AccountID uuid.UUID
@@ -242,13 +240,12 @@ func (s *Store) insertSignedIntent(
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
+			signed_by, signed_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
 	`, prepared.SignedTransactionIntentID, lease.WithdrawalID,
 		lease.BlockchainID, lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
 		s.lane.Protocol, string(identity), prepared.TxHash, signed.Wire, digest[:],
-		signed.KeyReference,
-		signerKeyVersion, lease.Owner, signedAt)
+		signed.KeyReference, lease.Owner, signedAt)
 	if result.Error != nil {
 		return fmt.Errorf("persist signed %s intent: %w", s.lane.Name, result.Error)
 	}

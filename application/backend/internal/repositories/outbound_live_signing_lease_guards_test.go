@@ -366,6 +366,6 @@ func newOutboundLeaseGuardSignedIntent(
 		TxHash:                 "0x" + strings.Repeat(string(hashDigit), 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
 		SignerKeyReference: "kms://test/treasury",
-		SignerKeyVersion:   "1", SignedBy: owner, SignedAt: time.Now().UTC(),
+		SignedBy:           owner, SignedAt: time.Now().UTC(),
 	}
 }

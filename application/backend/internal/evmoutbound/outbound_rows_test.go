@@ -129,7 +129,6 @@ type SignedTransactionIntent struct {
 	SignedTransactionBytes  []byte `gorm:"type:bytea;not null"`
 	SignedTransactionSHA256 []byte `gorm:"column:signed_transaction_sha256;type:bytea;not null"`
 	SignerKeyReference      string
-	SignerKeyVersion        string
 	SignedBy                string
 	SignedAt                time.Time
 	CreatedAt               time.Time

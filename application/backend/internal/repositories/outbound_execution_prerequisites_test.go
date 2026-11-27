@@ -350,7 +350,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		TxHash:                 "0x" + strings.Repeat("d", 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
 		SignerKeyReference: "kms://test/expired",
-		SignerKeyVersion:   "1", SignedBy: owner, SignedAt: now,
+		SignedBy:           owner, SignedAt: now,
 	}
 	// The evidence needs a live lease, so it commits with the claim or not at all: a seed slower than its lease
 	// rolls back and runs again under a longer one. The database stamps the lease; nothing backdates it.

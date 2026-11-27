@@ -20,8 +20,8 @@ func TestATronIntentExpiresAtMostADayAfterItWasSigned(t *testing.T) {
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, signer_key_reference,
-			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?, ?, 'local-signer-v1', ?, now())`,
+			signed_by, signed_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?, ?, ?, now())`,
 		intentID, f.withdrawalID, f.blockchainID, f.assetID, execution.Lease.AttemptCount,
 		execution.Lease.FencingToken, strings.Repeat("c", 64), []byte("day-test"), make([]byte, 32),
 		"local-chain-signer-binding-v1:"+f.blockchainID.String(), execution.Lease.Owner)
@@ -60,8 +60,8 @@ func TestASweepIsPaidByTheTransferFromItsDepositAddress(t *testing.T) {
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, signer_key_reference,
-				signer_key_version, signed_by, signed_at
-			) VALUES (gen_random_uuid(), ?, ?, ?, 1, 1, 'tron', '{}'::jsonb, ?, '\x01', ?, 'key', 'v1', 'sweep-test',
+				signed_by, signed_at
+			) VALUES (gen_random_uuid(), ?, ?, ?, 1, 1, 'tron', '{}'::jsonb, ?, '\x01', ?, 'key', 'sweep-test',
 			        now())`, sweep, f.blockchainID, f.assetID, txHash, make([]byte, 32))
 	})
 	transaction := f.observeTronInclusion(t, txHash, 270_000)

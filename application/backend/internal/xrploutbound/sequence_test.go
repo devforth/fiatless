@@ -37,11 +37,11 @@ func (f *fixture) signIntentAt(
 				signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes,
 				signed_transaction_sha256, signer_key_reference,
-				signer_key_version, signed_by, signed_at
+				signed_by, signed_at
 			) VALUES (?, ?, ?, ?, ?, ?, 'xrpl',
 				jsonb_build_object('kind', 'xrpl_payment', 'account_sequence', ?::int,
 				                   'last_ledger_sequence', ?::int),
-				?, ?, ?, ?, 'local-signer-v1', ?, clock_timestamp())
+				?, ?, ?, ?, ?, clock_timestamp())
 		`, intentID, lease.WithdrawalID, lease.BlockchainID,
 			lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
 			sequence, observedLedger+20,

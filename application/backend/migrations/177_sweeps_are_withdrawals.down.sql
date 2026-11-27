@@ -373,7 +373,9 @@ ALTER TABLE public.tron_transaction_intents
 
 ALTER TABLE public.signed_transaction_intents
     ADD COLUMN serializer character varying(64) NOT NULL,
-    ADD CONSTRAINT signed_transaction_intents_serializer_check CHECK ((btrim((serializer)::text) <> ''::text));
+    ADD COLUMN signer_key_version character varying(255) NOT NULL,
+    ADD CONSTRAINT signed_transaction_intents_serializer_check CHECK ((btrim((serializer)::text) <> ''::text)),
+    ADD CONSTRAINT signed_transaction_intents_signer_key_version_check CHECK ((btrim((signer_key_version)::text) <> ''::text));
 
 CREATE OR REPLACE VIEW public.active_evm_address_lanes AS
  SELECT DISTINCT blockchain_id,
