@@ -3684,8 +3684,8 @@ attempt time, so integrators hear of payments and payouts late. Each event
 waits as one delivery per active endpoint, and every confirmed payment to a
 customer address queues one, whatever its amount: outsider dust fills this
 queue too. A payment still short of its policy at its first check queues a
-`transaction.detected` as well, except to an endpoint registered with
-`transaction_detected: false`; one its payment's outcome overtook ends
+`transaction.detected` as well, except to an endpoint whose `events` leave it
+out; one an outcome its endpoint receives overtook ends
 `superseded` unsent and is neither due nor failed. Each replica drains each endpoint on its own, 4 deliveries at a
 time, and runs again at once while a run ends with work left. A delivery
 waiting out a retry, one out of attempts, and one to a disabled endpoint do not
@@ -3719,8 +3719,8 @@ SELECT endpoint.id, endpoint.url, count(*) AS due,
   interval '1 hour' GROUP BY 1`); a flood of `transaction.confirmed` and
   `transaction.detected` is usually dust. Another replica adds 4 deliveries at a time per endpoint.
   An integrator that does not show pending payments can halve a dust flood's
-  deliveries: `registerWebhookEndpoint` with the same URL and
-  `"transaction_detected": false` stops its `transaction.detected`.
+  deliveries: `updateWebhookEndpoint` with `events` listing every type but
+  `transaction.detected` stops its `transaction.detected`.
 
 ### WebhookDeliveriesFailing
 
