@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -206,7 +207,7 @@ func (s *ExecutionStore) ClaimPreparation(
 		if err != nil {
 			return err
 		}
-		if _, err := lockExecutionAuthority(tx, s.policies.current(), session); err != nil {
+		if _, err := lockExecutionAuthority(tx, s.policies.Current(), session); err != nil {
 			return err
 		}
 		evidence, err := lockPreparationPlan(tx, session, item)
@@ -521,7 +522,7 @@ func lockExecutionAuthority(
 	if err != nil {
 		return AssetPolicy{}, err
 	}
-	policy, _, err := policies.resolve(
+	policy, _, err := policies.Resolve(
 		profile.Namespace,
 		authority.Reference,
 		authority.AssetKey,
@@ -530,7 +531,7 @@ func lockExecutionAuthority(
 	)
 	if err != nil {
 		// Removed since: the family's own limits stand in for the policy's, which are the same.
-		policy = familyFreshness(profile.Namespace)
+		policy = sweeps.FamilyFreshness(profile.Namespace)
 	}
 	// No digest check: the amounts were fixed at reservation; only the freshness limits are read from it.
 	if err := lockPlanningCheckpoint(tx, planning); err != nil {

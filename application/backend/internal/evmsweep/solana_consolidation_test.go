@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 
 	"github.com/gagliardetto/solana-go"
@@ -639,23 +640,18 @@ func TestTheSolanaFeePolicyDigestFollowsItsInputs(t *testing.T) {
 	if SolanaFeePolicyDigest(5000) == SolanaFeePolicyDigest(6000) {
 		t.Fatal("two different base fees hash to one policy digest")
 	}
-	if !strings.Contains(
-		solanaFeePolicyDigestInput(5000, solanaConsolidationSignatures), "signatures=2",
-	) {
-		t.Fatal("the digest input does not carry the signature count")
-	}
 	// And the ceiling itself: two signatures, plus rent when there is any.
-	fee, err := solanaMaximumFeeLamports(SolanaFeeRequirement{LamportsPerSignature: 5000})
+	fee, err := sweeps.SolanaMaximumFeeLamports(sweeps.SolanaFeeRequirement{LamportsPerSignature: 5000})
 	if err != nil || fee != 10_000 {
 		t.Fatalf("a two-signature consolidation costs %d lamports (%v), want 10000", fee, err)
 	}
-	fee, err = solanaMaximumFeeLamports(SolanaFeeRequirement{
+	fee, err = sweeps.SolanaMaximumFeeLamports(sweeps.SolanaFeeRequirement{
 		LamportsPerSignature: 5000, AccountRentLamports: solanaSweepFixtureRent,
 	})
 	if err != nil || fee != 10_000+solanaSweepFixtureRent {
 		t.Fatalf("a consolidation that creates an account costs %d lamports (%v)", fee, err)
 	}
-	if _, err := solanaMaximumFeeLamports(SolanaFeeRequirement{}); err == nil {
+	if _, err := sweeps.SolanaMaximumFeeLamports(sweeps.SolanaFeeRequirement{}); err == nil {
 		t.Fatal("a zero base fee quoted a consolidation as costing nothing")
 	}
 }
@@ -793,23 +789,23 @@ func TestASolanaFeeCeilingRefusesAnUnusableBaseFee(t *testing.T) {
 	const unusableBaseFee = "lamports per signature is not usable"
 	for _, test := range []struct {
 		name        string
-		requirement SolanaFeeRequirement
+		requirement sweeps.SolanaFeeRequirement
 		want        string
 	}{
-		{"a zero base fee", SolanaFeeRequirement{LamportsPerSignature: 0}, unusableBaseFee},
-		{"a negative base fee", SolanaFeeRequirement{LamportsPerSignature: -1}, unusableBaseFee},
+		{"a zero base fee", sweeps.SolanaFeeRequirement{LamportsPerSignature: 0}, unusableBaseFee},
+		{"a negative base fee", sweeps.SolanaFeeRequirement{LamportsPerSignature: -1}, unusableBaseFee},
 		{
 			name:        "an absurd base fee",
-			requirement: SolanaFeeRequirement{LamportsPerSignature: solanaMaxLamportsPerSignature + 1},
+			requirement: sweeps.SolanaFeeRequirement{LamportsPerSignature: sweeps.SolanaMaxLamportsPerSignature + 1},
 			want:        unusableBaseFee,
 		},
 		{
 			name:        "negative rent",
-			requirement: SolanaFeeRequirement{LamportsPerSignature: 5000, AccountRentLamports: -1},
+			requirement: sweeps.SolanaFeeRequirement{LamportsPerSignature: 5000, AccountRentLamports: -1},
 			want:        "Solana account rent cannot be negative",
 		},
 	} {
-		_, err := solanaMaximumFeeLamports(test.requirement)
+		_, err := sweeps.SolanaMaximumFeeLamports(test.requirement)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: err = %v, want %q", test.name, err, test.want)
 		}

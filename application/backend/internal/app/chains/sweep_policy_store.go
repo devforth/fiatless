@@ -7,32 +7,32 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/applog"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/ops"
+	"fiatless/internal/sweeps"
 )
 
 // The network as its policy rows bind: by chain id on EIP-155, by runtime reference elsewhere.
-func (chain sweepPolicyChain) network(blockchainID uuid.UUID, chainID int64, reference string) evmsweep.PolicyNetwork {
-	network := evmsweep.PolicyNetwork{
+func (chain sweepPolicyChain) network(blockchainID uuid.UUID, chainID int64, reference string) sweeps.PolicyNetwork {
+	network := sweeps.PolicyNetwork{
 		BlockchainID: blockchainID, Namespace: chain.namespace, Reference: reference,
 		ReferenceMaxBlockGap: chain.referenceMaxBlockGap,
 	}
 	if chain.namespace == "" {
-		network.Namespace, network.ChainID, network.Reference = evmsweep.EIP155Profile.Namespace, chainID, ""
+		network.Namespace, network.ChainID, network.Reference = sweeps.EIP155Profile.Namespace, chainID, ""
 	}
 	return network
 }
 
 // Read at the lane's start and each session tick, the networks' defaults written first: no restart applies a change.
 func (chain sweepPolicyChain) livePolicies(
-	ctx context.Context, db *gorm.DB, networks []evmsweep.PolicyNetwork,
-) (*evmsweep.LivePolicies, error) {
+	ctx context.Context, db *gorm.DB, networks []sweeps.PolicyNetwork,
+) (*sweeps.LivePolicies, error) {
 	ids := make([]uuid.UUID, 0, len(networks))
 	for _, network := range networks {
 		ids = append(ids, network.BlockchainID)
 	}
-	live, err := evmsweep.NewLivePolicies(ctx, db, networks, func(ctx context.Context) error {
-		_, err := ops.ReconcileSweepDefaults(ctx, db, ids, evmsweep.DefaultSweepPolicy, evmsweep.ValidateEnteredPolicy)
+	live, err := sweeps.NewLivePolicies(ctx, db, networks, func(ctx context.Context) error {
+		_, err := ops.ReconcileSweepDefaults(ctx, db, ids, sweeps.DefaultSweepPolicy, sweeps.ValidateEnteredPolicy)
 		return err
 	})
 	if err != nil {

@@ -11,9 +11,9 @@ import (
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/ops"
 	"fiatless/internal/routes"
+	sweeprules "fiatless/internal/sweeps"
 	"fiatless/pkg/utils"
 
 	"github.com/google/uuid"
@@ -347,7 +347,7 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 	} else {
 		switched, err = ops.SetSweepSwitch(r.Context(), h.db, ops.SetSweepSwitchRequest{
 			NetworkID: networkID, Enabled: *payload.Enabled, Operator: operator, Reason: payload.Reason,
-		}, evmsweep.DefaultSweepPolicy, evmsweep.ValidateEnteredPolicy)
+		}, sweeprules.DefaultSweepPolicy, sweeprules.ValidateEnteredPolicy)
 		if err == nil {
 			switched.IntervalMinutes, err = h.interval(r.Context(), networkID)
 		}
@@ -440,7 +440,7 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	policy, err := ops.SetSweepPolicy(r.Context(), h.db, ops.SetSweepPolicyRequest{
 		ChainAssetID: chainAssetID, MinimumSweepAmount: minimum, RetainAmount: retain,
 		Operator: operator, Reason: payload.Reason,
-	}, evmsweep.ValidateEnteredPolicy)
+	}, sweeprules.ValidateEnteredPolicy)
 	switch {
 	case errors.Is(err, ops.ErrAssetNotAdmitted):
 		return apperr.E(apperr.NotFound, "asset not found", err)

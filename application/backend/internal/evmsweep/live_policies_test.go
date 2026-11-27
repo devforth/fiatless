@@ -162,7 +162,7 @@ func TestLegsPlannedBeforeARemovalOrTheSwitchOffStillFinish(t *testing.T) {
 					t.Fatalf("tick %d: %v", tick, err)
 				}
 			}
-			if _, _, err := live.current().resolve(TronProfile.Namespace, tronSweepFixtureReference,
+			if _, _, err := live.Current().Resolve(TronProfile.Namespace, tronSweepFixtureReference,
 				TronProfile.tokenAssetKey(trc20SweepFixtureContract), models.AssetStandardTronTRC20,
 				intPointer(6)); (err == nil) != (stop == "off") {
 				t.Fatalf("after the %s the lane's own set resolves the token: %v", stop, err)
@@ -321,7 +321,7 @@ func TestTheLiveHolderIsReadWhileItIsReplaced(t *testing.T) {
 			defer readers.Done()
 			for read := 0; read < 200; read++ {
 				_ = live.AssetKeys(f.blockchainID)
-				_, _ = live.current().digests()
+				_, _ = live.Current().Digests()
 			}
 		}()
 	}

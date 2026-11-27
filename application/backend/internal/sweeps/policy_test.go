@@ -1,4 +1,4 @@
-package evmsweep
+package sweeps
 
 import (
 	"errors"
@@ -24,11 +24,11 @@ func TestPolicySetValidatesAndDigestsDeterministically(t *testing.T) {
 		t.Fatal(err)
 	}
 	decimals := 18
-	_, firstDigest, err := first.resolve(EIP155Profile.Namespace, "56", "native", models.AssetStandardNative, &decimals)
+	_, firstDigest, err := first.Resolve(EIP155Profile.Namespace, "56", "native", models.AssetStandardNative, &decimals)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secondDigest, err := second.resolve(EIP155Profile.Namespace, "56", "native", models.AssetStandardNative, &decimals)
+	_, secondDigest, err := second.Resolve(EIP155Profile.Namespace, "56", "native", models.AssetStandardNative, &decimals)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestPolicySetFailsClosedForMissingOrExcessPrecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	decimals := 6
-	if _, _, err := set.resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
+	if _, _, err := set.Resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
 		t.Fatalf("excess-precision policy error = %v", err)
 	}
 	empty, err := NewPolicySet(nil)
@@ -104,7 +104,7 @@ func TestPolicySetFailsClosedForMissingOrExcessPrecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	decimals = 18
-	if _, _, err := empty.resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
+	if _, _, err := empty.Resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
 		t.Fatalf("missing policy error = %v", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestPolicySetRejectsValuesOutsideEVMAmountBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	decimals := 0
-	if _, _, err := set.resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
+	if _, _, err := set.Resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
 		t.Fatalf("uint256-overflow policy error = %v", err)
 	}
 
@@ -131,7 +131,7 @@ func TestPolicySetRejectsValuesOutsideEVMAmountBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	decimals = 256
-	if _, _, err := bounded.resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
+	if _, _, err := bounded.Resolve(EIP155Profile.Namespace, "1", "native", models.AssetStandardNative, &decimals); !errors.Is(err, ErrPolicyUnavailable) {
 		t.Fatalf("out-of-schema decimals policy error = %v", err)
 	}
 }
@@ -146,7 +146,7 @@ func TestPolicySetNormalizesFreshnessAndDigestsEveryField(t *testing.T) {
 		t.Fatal(err)
 	}
 	decimals := 18
-	resolved, baseDigest, err := set.resolve(
+	resolved, baseDigest, err := set.Resolve(
 		base.namespaceOrDefault(), base.reference(), base.AssetKey,
 		models.AssetStandardNative, &decimals,
 	)
@@ -171,7 +171,7 @@ func TestPolicySetNormalizesFreshnessAndDigestsEveryField(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, digest, err := changedSet.resolve(
+			_, digest, err := changedSet.Resolve(
 				base.namespaceOrDefault(), base.reference(), base.AssetKey,
 				models.AssetStandardNative, &decimals,
 			)

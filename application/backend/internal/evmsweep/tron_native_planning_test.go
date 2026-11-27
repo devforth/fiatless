@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 )
@@ -17,14 +18,7 @@ func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
 	t.Parallel()
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
-	fee := &referenceNativeFeeEvidence{
-		maximumFeeAtomic: 320_000,
-		quoteStartedAt:   claim.Observation.ObservedAt,
-		blockHash:        claim.Observation.BlockHash,
-		blockPosition:    claim.Observation.BlockPosition,
-	}
-
-	plan, err := buildTronNativePlan(claim, network, fee)
+	plan, err := buildTronNativePlan(claim, network, flatFeePlan(claim, claim.RetainAtomic, 320_000, true))
 	if err != nil {
 		t.Fatalf("build a Tron plan: %v", err)
 	}
@@ -73,7 +67,7 @@ func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
 func TestTronPlanWithNoFeeIsInert(t *testing.T) {
 	t.Parallel()
 	claim := tronPlanClaimFixture(0)
-	plan, err := buildTronNativePlan(claim, tronPlanNetworkFixture(t), nil)
+	plan, err := buildTronNativePlan(claim, tronPlanNetworkFixture(t), unpricedPlan(claim, claim.RetainAtomic))
 	if err != nil {
 		t.Fatalf("build an unquoted plan: %v", err)
 	}
@@ -97,13 +91,7 @@ func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 	t.Parallel()
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
-	fee := &referenceNativeFeeEvidence{
-		maximumFeeAtomic: 320_000,
-		quoteStartedAt:   claim.Observation.ObservedAt,
-		blockHash:        claim.Observation.BlockHash,
-		blockPosition:    claim.Observation.BlockPosition,
-	}
-	plan, err := buildTronNativePlan(claim, network, fee)
+	plan, err := buildTronNativePlan(claim, network, flatFeePlan(claim, claim.RetainAtomic, 320_000, true))
 	if err != nil {
 		t.Fatalf("build a Tron plan: %v", err)
 	}
@@ -220,10 +208,34 @@ func TestFeeQuoteRefusesAnUnstampedClock(t *testing.T) {
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
 
-	_, err := quoteTronNativeFee(context.Background(), claim, network, time.Time{})
+	_, err := sweeps.PriceTronNative(context.Background(), network.node, network.pricing(),
+		nativeHolding(claim, claim.RetainAtomic), func() (time.Time, error) { return time.Time{}, nil })
 	if err == nil ||
 		!strings.Contains(err.Error(), "Tron fee quote requires a database timestamp") {
 		t.Fatalf("a fee quote with no database timestamp gave %v, "+
 			"want the unstamped-clock refusal", err)
 	}
+}
+
+// What sweeps prices for claim at a flat fee: the source's own on Tron and XRPL, the treasury's on Solana.
+func flatFeePlan(claim nativePlanClaim, retain *big.Int, fee int64, sourcePays bool) sweeps.Plan {
+	maxFee := big.NewInt(fee)
+	term := maxFee
+	if !sourcePays {
+		term = nil
+	}
+	verdict, amount := sweeps.Amount(claim.CeilingAtomic, claim.MinimumAtomic, retain, term)
+	return sweeps.Plan{
+		Verdict: verdict, Amount: amount, MaxFee: maxFee,
+		Quote: &sweeps.Quote{
+			StartedAt: claim.Observation.ObservedAt, BlockHash: claim.Observation.BlockHash,
+			BlockPosition: claim.Observation.BlockPosition,
+		},
+	}
+}
+
+// What sweeps answers for a balance at or below its minimum: a verdict, and no fee asked.
+func unpricedPlan(claim nativePlanClaim, retain *big.Int) sweeps.Plan {
+	verdict, amount := sweeps.Amount(claim.CeilingAtomic, claim.MinimumAtomic, retain, nil)
+	return sweeps.Plan{Verdict: verdict, Amount: amount, MaxFee: new(big.Int)}
 }

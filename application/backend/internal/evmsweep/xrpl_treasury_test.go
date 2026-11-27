@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 	"fiatless/internal/xrploutbound"
 
@@ -73,13 +74,13 @@ func TestAConsolidationTheTreasuryCannotReceiveWaitsUnchargedByName(t *testing.T
 		policies     func(*testing.T) PolicySet
 		answer       func(f *xrplSweepFixture)
 	}{
-		{"an unfunded treasury and a payment below the base reserve", xrplTreasuryUnfunded, xrplSubReservePolicies,
+		{"an unfunded treasury and a payment below the base reserve", sweeps.XRPLTreasuryUnfunded, xrplSubReservePolicies,
 			func(f *xrplSweepFixture) {
 				f.node.accountErrs = map[string]error{f.treasury.address: xrplAccountNotFound()}
 			}},
-		{"a treasury that requires a destination tag", xrplTreasuryNeedsTag, xrplSweepPolicies,
+		{"a treasury that requires a destination tag", sweeps.XRPLTreasuryNeedsTag, xrplSweepPolicies,
 			func(f *xrplSweepFixture) { f.node.accountFlags = map[string]uint32{f.treasury.address: 0x00020000} }},
-		{"a treasury that requires deposit authorization", xrplTreasuryNeedsAuth, xrplSweepPolicies,
+		{"a treasury that requires deposit authorization", sweeps.XRPLTreasuryNeedsAuth, xrplSweepPolicies,
 			func(f *xrplSweepFixture) { f.node.accountFlags = map[string]uint32{f.treasury.address: 0x01000000} }},
 	} {
 		t.Run(refusal.name, func(t *testing.T) {
@@ -141,15 +142,15 @@ func TestTheBaseReserveIsTheLeastAConsolidationCreatesTheTreasuryWith(t *testing
 		want   string
 	}{
 		{1_000_000, xrplAccountNotFound(), ""},
-		{999_999, xrplAccountNotFound(), xrplTreasuryUnfunded},
+		{999_999, xrplAccountNotFound(), sweeps.XRPLTreasuryUnfunded},
 		{999_999, nil, ""},
 	} {
-		if got, err := xrplTreasuryRefusal(XRPLAccountReading{}, c.err, c.amount, 1_000_000); err != nil || got != c.want {
+		if got, err := sweeps.XRPLTreasuryRefusal(0, c.err, c.amount, 1_000_000); err != nil || got != c.want {
 			t.Fatalf("%d drops, read error %v: refusal %q (%v), want %q", c.amount, c.err, got, err, c.want)
 		}
 	}
 	unanswered := &XRPLSweepRPCError{cause: context.DeadlineExceeded}
-	if got, err := xrplTreasuryRefusal(XRPLAccountReading{}, unanswered, 1, 1_000_000); err != unanswered || got != "" {
+	if got, err := sweeps.XRPLTreasuryRefusal(0, unanswered, 1, 1_000_000); err != unanswered || got != "" {
 		t.Fatalf("an unanswered read: refusal %q (%v), want the read's error", got, err)
 	}
 }
@@ -181,9 +182,9 @@ func TestTheProductionXRPLNodeReadsTheTreasurysFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the treasury: %v", err)
 	}
-	if got, err := xrplTreasuryRefusal(reading, nil, 5_000_000, reading.ReserveBaseDrops); err != nil ||
-		got != xrplTreasuryNeedsTag {
-		t.Fatalf("flags %#x: refusal %q (%v), want %s", reading.Flags, got, err, xrplTreasuryNeedsTag)
+	if got, err := sweeps.XRPLTreasuryRefusal(reading.Flags, nil, 5_000_000, reading.ReserveBaseDrops); err != nil ||
+		got != sweeps.XRPLTreasuryNeedsTag {
+		t.Fatalf("flags %#x: refusal %q (%v), want %s", reading.Flags, got, err, sweeps.XRPLTreasuryNeedsTag)
 	}
 }
 

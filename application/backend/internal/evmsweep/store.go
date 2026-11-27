@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -140,7 +141,7 @@ func (s *Store) QueueSession(
 			policy.DatabaseTime.IsZero() {
 			return ErrPolicyDrift
 		}
-		_, _, policyDigest, treasuryAddress, err := policy.resolvePolicy(s.policies.current())
+		_, _, policyDigest, treasuryAddress, err := policy.resolvePolicy(s.policies.Current())
 		if err != nil {
 			return err
 		}
@@ -242,8 +243,8 @@ func (s *Store) ClaimPlanningForNetworks(
 		return nil, err
 	}
 	// One read of the lane's policies for the whole claim.
-	policies := s.policies.current()
-	policyDigests, err := policies.digests()
+	policies := s.policies.Current()
+	policyDigests, err := policies.Digests()
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +396,7 @@ func (s *Store) planningHeldByTheScanner(ctx context.Context, networkIDs []uuid.
 	if err != nil {
 		return false, err
 	}
-	policyDigests, err := s.policies.current().digests()
+	policyDigests, err := s.policies.Current().Digests()
 	if err != nil || len(policyDigests) == 0 {
 		return false, err
 	}
@@ -467,7 +468,7 @@ func finalizeOneSupersededSession(tx *gorm.DB, networkIDs []uuid.UUID, policies 
 		 ORDER BY session.created_at, session.id
 		 FOR UPDATE OF session SKIP LOCKED
 		 LIMIT 1
-	`, networkIDs, policies.keyTuples(), current).Scan(&row)
+	`, networkIDs, policies.KeyTuples(), current).Scan(&row)
 	if result.Error != nil {
 		return fmt.Errorf("select superseded EVM sweep session: %w", result.Error)
 	}
@@ -479,7 +480,7 @@ func finalizeOneSupersededSession(tx *gorm.DB, networkIDs []uuid.UUID, policies 
 
 // This replica's digests, and each one as it would read with the console's current amounts for its asset.
 func currentPolicyDigests(tx *gorm.DB, networkIDs []uuid.UUID, policies PolicySet) ([]string, error) {
-	current, err := policies.digests()
+	current, err := policies.Digests()
 	if err != nil {
 		return nil, err
 	}
@@ -503,9 +504,7 @@ func currentPolicyDigests(tx *gorm.DB, networkIDs []uuid.UUID, policies PolicySe
 		return nil, fmt.Errorf("read the console's sweep policies: %w", err)
 	}
 	for _, row := range rows {
-		policy, ok := policies.entries[policyKey{
-			namespace: row.Namespace, reference: row.Reference, assetKey: row.AssetKey,
-		}]
+		policy, ok := policies.Lookup(row.Namespace, row.Reference, row.AssetKey)
 		minimum, minimumErr := ledger.ParseExactAmount(row.Minimum)
 		retain, retainErr := ledger.ParseExactAmount(row.Retain)
 		if !ok || minimumErr != nil || retainErr != nil {
@@ -513,7 +512,7 @@ func currentPolicyDigests(tx *gorm.DB, networkIDs []uuid.UUID, policies PolicySe
 		}
 		// Rendered as composition renders them: numeric::text gives "1.0".
 		policy.MinimumSweepAmount, policy.RetainAmount = minimum.String(), retain.String()
-		digest, err := policy.digest()
+		digest, err := policy.Digest()
 		if err != nil {
 			return nil, err
 		}
@@ -582,7 +581,7 @@ func (s *Store) finalizeOneAuthoritativeDriftSession(
 		 ORDER BY session.created_at, session.id
 		 FOR UPDATE OF session SKIP LOCKED
 		 LIMIT 1
-	`, networkIDs, sweepableStandardNames()).Scan(&session)
+	`, networkIDs, sweeps.SweepableStandards()).Scan(&session)
 	if result.Error != nil {
 		return false, fmt.Errorf("select authoritative EVM sweep policy drift: %w", result.Error)
 	}
@@ -700,7 +699,7 @@ func (s *Store) AdvancePlanningPage(
 			return ErrLeaseLost
 		}
 		cursor := session.PlanningCursor
-		if err := lockSweepPolicy(tx, session, s.policies.current(), true); err != nil {
+		if err := lockSweepPolicy(tx, session, s.policies.Current(), true); err != nil {
 			if errors.Is(err, ErrPolicyDrift) {
 				if failErr := failPlanningSession(tx, session.SessionID, planningPolicyDriftCode); failErr != nil {
 					return failErr
@@ -805,7 +804,7 @@ func (s *Store) AdvancePlanningPage(
 				          -- A wallet an earlier session still sweeps stays with it: a following session plans the rest.
 				          AND (previous.status IN ('queued', 'reserved') AND previous.session_id <> ?
 				           OR (previous.skip_reason_code IN ('zero_balance', 'below_threshold',
-				                   '` + xrplTreasuryUnfunded + `', '` + xrplTreasuryNeedsTag + `', '` + xrplTreasuryNeedsAuth + `')
+				                   '` + sweeps.XRPLTreasuryUnfunded + `', '` + sweeps.XRPLTreasuryNeedsTag + `', '` + sweeps.XRPLTreasuryNeedsAuth + `')
 				               OR previous.status = 'settled' AND EXISTS (
 				                   SELECT 1
 				                     FROM evm_sweep_leg_executions AS failed
@@ -1065,7 +1064,7 @@ func lockSweepPolicy(tx *gorm.DB, session planningSessionRow, policies PolicySet
 	if err != nil {
 		return err
 	}
-	if !sweepableStandards[row.Standard][profile.Namespace] {
+	if !sweeps.Sweepable(row.Standard, profile.Namespace) {
 		return fmt.Errorf(
 			"%w: asset standard %q is not sweepable on %s",
 			ErrPolicyUnavailable, row.Standard, profile.Namespace,
@@ -1074,7 +1073,7 @@ func lockSweepPolicy(tx *gorm.DB, session planningSessionRow, policies PolicySet
 	if !sameDigest {
 		return nil
 	}
-	_, digest, err := policies.resolve(
+	_, digest, err := policies.Resolve(
 		profile.Namespace, row.Reference, row.AssetKey, row.Standard, row.Decimals,
 	)
 	if err != nil {

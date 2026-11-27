@@ -3,24 +3,13 @@ package evmsweep
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
-	"math"
 	"math/big"
 
 	"fiatless/internal/models"
-	"fiatless/internal/solanaoutbound"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-)
-
-var (
-	ErrSolanaSPLPlanNode = errors.New("Solana SPL sweep planning node identity is invalid")
-	// A refusal, never a clamp.
-	ErrSolanaSPLAmountRange = errors.New(
-		"Solana SPL sweep amount does not fit the instruction's u64",
-	)
 )
 
 // Always one leg: the treasury pays fee and rent in the same transaction, so there is no top-up.
@@ -59,52 +48,19 @@ func priceSolanaSPLPlan(
 	proposed erc20PlanEvidence,
 	network SolanaPlanningNetwork,
 ) (erc20PlanEvidence, error) {
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedReference, err := network.node.NetworkReference(ctx)
-		if err != nil {
-			return err
-		}
-		if observedReference != network.reference {
-			return ErrSolanaSPLPlanNode
-		}
-		return nil
-	}); err != nil {
-		return erc20PlanEvidence{}, err
-	}
-
-	transferData, err := solanaSPLTransferData(
-		proposed.plan.TokenAmountAtomic.Coefficient(), claim.Item.TokenDecimals,
-	)
+	priced, err := sweeps.PriceSolanaSPL(ctx, network.node, network.pricing(), network.lamportsPerSignature,
+		tokenHolding(claim), planningClock(ctx, db))
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-
-	quoteStartedAt, err := loadPlanningDatabaseTime(db)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	// Asked of the node, and a node error stops the plan: a wrong rent either way misprices the hold.
-	rent, err := network.node.TokenAccountRentLamports(
-		ctx, proposed.plan.TreasuryAddress, claim.Item.TokenContractAddress,
-	)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	maximumFee, err := solanaMaximumFeeLamports(SolanaFeeRequirement{
-		LamportsPerSignature: network.lamportsPerSignature,
-		AccountRentLamports:  rent,
-	})
-	if err != nil {
-		return erc20PlanEvidence{}, fmt.Errorf("%w: %v", ErrSolanaSPLPlanNode, err)
-	}
-
+	quoteStartedAt := priced.Quote.StartedAt
 	proposed.plan.FeePolicy = solanaSweepFeePolicy
 	proposed.plan.FeePolicyDigest = network.policyDigest
 	proposed.plan.FeeQuoteStartedAt = &quoteStartedAt
 	proposed.legs = append(proposed.legs, buildSolanaSPLPlanLeg(
-		proposed.plan, claim, transferData, network.provider, maximumFee,
+		proposed.plan, claim, priced.Legs[0].Data, network.provider, priced.MaxFee.Int64(),
 	))
-	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(big.NewInt(maximumFee))
+	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(priced.MaxFee)
 	return proposed, nil
 }
 
@@ -162,7 +118,7 @@ func validSolanaSPLPlan(
 		return false
 	}
 	leg := evidence.legs[0]
-	data, err := solanaSPLTransferData(
+	data, err := sweeps.SolanaSPLTransferData(
 		plan.TokenAmountAtomic.Coefficient(), claim.Item.TokenDecimals,
 	)
 	if err != nil {
@@ -189,21 +145,4 @@ func validSolanaSPLPlan(
 		leg.MaximumFeeAtomic.Exponent() == 0 &&
 		leg.MaximumFeeAtomic.Cmp(exactAtomic(new(big.Int))) > 0 &&
 		plan.AggregateMaximumFeeAtomic.Cmp(leg.MaximumFeeAtomic) == 0
-}
-
-// Encoded by the signing package, so the bytes priced are the bytes later signed.
-func solanaSPLTransferData(amount *big.Int, decimals int) ([]byte, error) {
-	if amount == nil || amount.Sign() <= 0 {
-		return nil, fmt.Errorf("%w: a Solana SPL sweep needs a positive amount",
-			ErrSolanaSPLPlanNode)
-	}
-	// Checked before the conversion: Uint64 on a wider value truncates.
-	if !amount.IsUint64() {
-		return nil, ErrSolanaSPLAmountRange
-	}
-	if decimals < 0 || decimals > math.MaxUint8 {
-		return nil, fmt.Errorf(
-			"%w: a mint scale of %d is not a u8", ErrSolanaSPLPlanNode, decimals)
-	}
-	return solanaoutbound.SPLTransferCheckedData(amount.Uint64(), uint8(decimals))
 }

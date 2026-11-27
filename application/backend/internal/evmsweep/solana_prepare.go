@@ -95,7 +95,7 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 			return ErrExecutionLeaseLost
 		}
 		authority, err := lockPreparationAuthority(
-			tx, s.policies.current(), lease, session, sourceIdentity, signedAlready,
+			tx, s.policies.Current(), lease, session, sourceIdentity, signedAlready,
 		)
 		if err != nil {
 			return err

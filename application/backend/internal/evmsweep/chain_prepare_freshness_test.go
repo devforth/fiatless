@@ -16,11 +16,12 @@ import (
 // Short enough to outwait, long enough for the steps before it on a loaded host.
 const expiringQuoteMaxAge = 3 * MinimumProviderQuoteMaxAge
 
-// quoteExpiringPolicies sets a short quote window, so a test can outwait it.
-func quoteExpiringPolicies(t *testing.T, set PolicySet) PolicySet {
+// quoteExpiringPolicies sets a short quote window on the network's policies, so a test can outwait it.
+func quoteExpiringPolicies(t *testing.T, set PolicySet, namespace, reference string) PolicySet {
 	t.Helper()
-	entries := make([]AssetPolicy, 0, len(set.entries))
-	for _, entry := range set.entries {
+	var entries []AssetPolicy
+	for _, key := range set.AssetKeys(namespace, reference) {
+		entry, _ := set.Lookup(namespace, reference, key)
 		entry.ProviderQuoteMaxAge = expiringQuoteMaxAge
 		entries = append(entries, entry)
 	}
@@ -34,7 +35,7 @@ func quoteExpiringPolicies(t *testing.T, set PolicySet) PolicySet {
 func outwaitTheQuote() { time.Sleep(expiringQuoteMaxAge + 500*time.Millisecond) }
 
 func TestAnXRPLPlanIsNotSignedAfterItsQuoteExpired(t *testing.T) {
-	f := newXRPLSweepFixtureWithPolicies(t, quoteExpiringPolicies(t, xrplSweepPolicies(t)))
+	f := newXRPLSweepFixtureWithPolicies(t, quoteExpiringPolicies(t, xrplSweepPolicies(t), XRPLProfile.Namespace, xrplSweepFixtureReference))
 	ctx := context.Background()
 	f.enrol(t)
 	if err := f.worker.ReserveNext(ctx); err != nil {
@@ -60,7 +61,7 @@ func TestAnXRPLPlanIsNotSignedAfterItsQuoteExpired(t *testing.T) {
 
 func TestASolanaPlanIsNotSignedAfterItsQuoteExpired(t *testing.T) {
 	f := newSolanaSweepFixtureWithPolicies(
-		t, models.AssetStandardNative, true, quoteExpiringPolicies(t, solanaSweepPolicies(t)),
+		t, models.AssetStandardNative, true, quoteExpiringPolicies(t, solanaSweepPolicies(t), SolanaProfile.Namespace, solanaSweepFixtureReference),
 	)
 	ctx := context.Background()
 	f.sweepToReservation(t)

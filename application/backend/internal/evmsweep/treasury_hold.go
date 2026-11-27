@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/treasurycustody"
 	"fiatless/internal/tronoutbound"
 
@@ -109,31 +110,6 @@ func (s *Store) recordTreasuryHold(ctx context.Context, target treasuryProbeTarg
 			"transfer of nothing; the sweeps resume by themselves once the token accepts the treasury's own "+
 			"transfer (docs/runbooks/lane-backlog-alerts.md, DepositsNotSwept)")
 	return nil
-}
-
-// The encoders refuse a zero amount, so the probe clears the amount word's last byte of 1.
-func zeroAmount(data []byte, err error) ([]byte, error) {
-	if err == nil {
-		data[len(data)-1] = 0
-	}
-	return data, err
-}
-
-// The treasury's transfer to itself of nothing, then, if that is refused, of 1 unit: some tokens refuse any transfer
-// of nothing, while a freeze or a pause refuses both.
-func refusesTheTreasury(encode func(*big.Int) ([]byte, error), refuses func([]byte) (bool, error)) (bool, error) {
-	nothing, err := zeroAmount(encode(big.NewInt(1)))
-	if err != nil {
-		return false, err
-	}
-	if refused, err := refuses(nothing); err != nil || !refused {
-		return false, err
-	}
-	one, err := encode(big.NewInt(1))
-	if err != nil {
-		return false, err
-	}
-	return refuses(one)
 }
 
 // At the reference this pass reads; the block it answered at, so a plan at that block need not ask again.
@@ -245,7 +221,7 @@ func (w *SweepWorker) treasuryRefusesAt(
 	ctx context.Context, network SweepWorkerNetwork, target treasuryProbeTarget, blockHash string,
 ) (bool, error) {
 	treasury, contract := common.HexToAddress(target.Treasury), common.HexToAddress(target.Contract)
-	return refusesTheTreasury(func(amount *big.Int) ([]byte, error) {
+	return sweeps.RefusesTheTreasury(func(amount *big.Int) ([]byte, error) {
 		return erc20TransferCalldata(treasury, amount)
 	}, func(data []byte) (bool, error) {
 		probeContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
@@ -301,7 +277,7 @@ func (s *Store) tokensNotAccepted(
 
 // At the head, as the plan simulates; read as the payout reads it, so Tron USDT's false with its Transfer log passes.
 func (w *TronSweepWorker) probeTreasury(ctx context.Context, target treasuryProbeTarget) (bool, error) {
-	return refusesTheTreasury(func(amount *big.Int) ([]byte, error) {
+	return sweeps.RefusesTheTreasury(func(amount *big.Int) ([]byte, error) {
 		return tronTRC20TransferCalldataFor(target.Treasury, amount)
 	}, func(data []byte) (bool, error) {
 		probeContext, cancel := context.WithTimeout(ctx, w.nodeTimeout)

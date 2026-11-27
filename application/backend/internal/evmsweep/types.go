@@ -10,8 +10,6 @@ import (
 var (
 	ErrNoPlanningSession     = errors.New("no eligible EVM sweep planning session")
 	ErrLeaseLost             = errors.New("EVM sweep planning lease lost")
-	ErrPolicyDrift           = errors.New("EVM sweep planning policy drift")
-	ErrPolicyUnavailable     = errors.New("EVM sweep deployment policy unavailable on this replica")
 	ErrCheckpointUnavailable = errors.New(
 		"EVM sweep canonical checkpoint is temporarily unavailable",
 	)

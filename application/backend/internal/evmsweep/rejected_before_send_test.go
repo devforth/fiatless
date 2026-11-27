@@ -66,7 +66,7 @@ func TestATronLegRejectedBeforeSendReleasesItsHoldAtOnce(t *testing.T) {
 }
 
 func TestAnXRPLLegRejectedBeforeSendReleasesItsHold(t *testing.T) {
-	f := newXRPLSweepFixtureWithPolicies(t, quoteExpiringPolicies(t, xrplSweepPolicies(t)))
+	f := newXRPLSweepFixtureWithPolicies(t, quoteExpiringPolicies(t, xrplSweepPolicies(t), XRPLProfile.Namespace, xrplSweepFixtureReference))
 	ctx := context.Background()
 	f.enrol(t)
 	if err := f.worker.ReserveNext(ctx); err != nil {

@@ -10,6 +10,8 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
+	"fiatless/internal/tasks"
 
 	"github.com/google/uuid"
 )
@@ -99,7 +101,7 @@ func (w *chainSweepWorker) queueSessions(ctx context.Context, manual bool) error
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	if err := refreshPolicies(ctx, w.store.policies); err != nil {
+	if err := sweeps.RefreshPolicies(ctx, w.store.policies); err != nil {
 		return err
 	}
 	if _, err := w.store.CompleteFinishedSessions(ctx, w.networkIDs); err != nil {
@@ -184,7 +186,7 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	ctx = identifyOncePerBurst(ctx)
+	ctx = sweeps.IdentifyOncePerBurst(ctx)
 	candidate, found, err := w.nextReservableItem(ctx, waiting)
 	if err == nil && !found {
 		held, readErr := reservationHeldByTheScanner(ctx, w.store.db, w.networkIDs, w.lane.Namespace())
@@ -201,7 +203,7 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 	}
 	if err == nil || errors.Is(err, ErrNoReservablePlan) {
 		// Reserved, or the plan said do not sweep and the item is already durably skipped.
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 		return nil
 	}
 	if errors.Is(err, ErrAddressLaneBusy) || errors.Is(err, ErrTreasuryHold) {
@@ -306,7 +308,7 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 		},
 	)
 	if err == nil {
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 	}
 	return err
 }
@@ -320,7 +322,7 @@ func (w *chainSweepWorker) SettleNext(ctx context.Context) error {
 		return nil
 	}
 	if err == nil && result.Settled {
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 	}
 	return err
 }
@@ -357,7 +359,7 @@ func stepped(ctx context.Context, moved uuid.UUID, err, none error) error {
 		return nil
 	}
 	if err == nil && moved != uuid.Nil {
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 	}
 	return err
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tronoutbound"
 	api_tronpb "fiatless/pkg/proto/tron/api"
 	core_tronpb "fiatless/pkg/proto/tron/core"
@@ -242,13 +243,13 @@ func TestATronTokenLegCoversTheNextMaintenancePeriodAtEveryFactor(t *testing.T) 
 	undercounted := false
 	for factor := int64(0); factor <= prices.EnergyMaxFactor; factor += 250 {
 		node := periodTronNode{treasuryTransfer: data, holder: holder, newHolder: newHolder, factor: factor}
-		quote, err := quoteTronTRC20Transfer(context.Background(), node, prices, source, token, data)
+		quote, err := sweeps.QuoteTronTRC20Transfer(context.Background(), node, prices, source, token, data)
 		if err != nil {
 			t.Fatal(err)
 		}
 		// ContractStateCapsule.catchUpToCycle: one rise at most, capped at the highest factor.
 		next := min(prices.EnergyMaxFactor, (factor+10_000)*(10_000+prices.EnergyIncreaseFactor)/10_000-10_000)
-		feeLimit := quote - tronTRC20TransferBytes*prices.BandwidthPerByte
+		feeLimit := quote - sweeps.TronTRC20TransferBytes*prices.BandwidthPerByte
 		if burns := chargedAt(newHolder, next).Used * prices.EnergyPerUnit; feeLimit < burns {
 			t.Fatalf("at factor %d the leg signs a fee limit of %d, below the %d the next period burns", factor,
 				feeLimit, burns)
@@ -265,12 +266,12 @@ func TestATronTokenLegCoversTheNextMaintenancePeriodAtEveryFactor(t *testing.T) 
 		t.Fatal("premise: energy_used times the rise covered every factor, so this test proves nothing")
 	}
 
-	native, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
-	if err != nil || native != tronNativeTransferBytes*1000 {
+	native, err := sweeps.TronMaximumFeeSun(sweeps.TronNativeTransferRequirement(), prices)
+	if err != nil || native != sweeps.TronNativeTransferBytes*1000 {
 		t.Fatalf("native ceiling = %d, %v, want its bandwidth alone: a TRX transfer burns no energy", native, err)
 	}
 	prices.EnergyIncreaseFactor = -1
-	if _, err := quoteTronTRC20Transfer(context.Background(), periodTronNode{treasuryTransfer: data, holder: holder,
+	if _, err := sweeps.QuoteTronTRC20Transfer(context.Background(), periodTronNode{treasuryTransfer: data, holder: holder,
 		newHolder: newHolder}, prices, source, token, data); err == nil {
 		t.Fatal("a negative increase factor priced a token leg")
 	}

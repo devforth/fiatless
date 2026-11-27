@@ -3,23 +3,14 @@ package evmsweep
 import (
 	"bytes"
 	"context"
-	"errors"
 	"math/big"
 
-	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tronoutbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-)
-
-var (
-	ErrTronTRC20PlanNode         = errors.New("Tron TRC-20 sweep planning node identity is invalid")
-	ErrTronTRC20PlanUnaffordable = errors.New("Tron TRC-20 sweep plan cannot fund its own fees")
-	// Back-pressure: the token's sweeps wait unplanned, uncharged, until the price falls or the limit rises.
-	ErrTronTokenLegOverTheFeeLimit = errors.New("a Tron token sweep needs a fee limit above " +
-		"TRON_OUTBOUND_FEE_LIMIT_SUN at today's energy price")
 )
 
 // Shortfall funded by a TRX top-up: resource delegation would need staking and a reclaim lifecycle.
@@ -59,129 +50,31 @@ func priceTronTRC20Plan(
 	proposed erc20PlanEvidence,
 	network TronPlanningNetwork,
 ) (erc20PlanEvidence, error) {
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedReference, err := network.node.NetworkReference(ctx)
-		if err != nil {
-			return err
-		}
-		if observedReference != network.reference {
-			return ErrTronTRC20PlanNode
-		}
-		return nil
-	}); err != nil {
-		return erc20PlanEvidence{}, err
-	}
-
-	transferData, err := tronTRC20TransferCalldataFor(
-		proposed.plan.TreasuryAddress, proposed.plan.TokenAmountAtomic.Coefficient(),
+	priced, err := sweeps.PriceTronTRC20(
+		ctx, network.node, network.pricing(), network.feeLimitSun, tokenHolding(claim), planningClock(ctx, db),
 	)
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-
-	quoteStartedAt, err := loadPlanningDatabaseTime(db)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	prices, err := network.node.FeePricesAtHead(ctx)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	tokenFeeSun, err := quoteTronTRC20Transfer(
-		ctx, network.node, prices, claim.Item.SourceAddress, claim.Item.TokenContractAddress, transferData)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	// The fee limit the leg would sign (its ceiling less its bandwidth): a node's quote alone sets the treasury's
-	// top-up, so the payouts' limit caps it.
-	bandwidthSun, err := tronMultiply(tronTRC20TransferBytes, prices.BandwidthPerByte)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	if network.feeLimitSun > 0 && tokenFeeSun-bandwidthSun > network.feeLimitSun {
-		return erc20PlanEvidence{}, ErrTronTokenLegOverTheFeeLimit
-	}
-
-	blockHash := claim.Observation.BlockHash
+	quoteStartedAt := priced.Quote.StartedAt
 	proposed.plan.FeePolicy = tronSweepFeePolicy
 	proposed.plan.FeePolicyDigest = network.policyDigest
 	proposed.plan.FeeQuoteStartedAt = &quoteStartedAt
-
-	// Against the observed native ceiling (what conservation checks), not a fresh head read.
-	tokenMaximum := big.NewInt(tokenFeeSun)
-	shortfall := new(big.Int).Sub(new(big.Int).Set(tokenMaximum), claim.NativeCeiling)
-	if shortfall.Sign() < 0 {
-		shortfall.SetInt64(0)
-	}
-
-	tokenOrdinal := int16(0)
 	var dependency *uuid.UUID
-	aggregate := new(big.Int).Set(tokenMaximum)
-	if shortfall.Sign() > 0 {
-		topUpFeeSun, feeErr := tronMaximumFeeSun(
-			TronAccountActivatingTransferRequirement(), prices,
-		)
-		if feeErr != nil {
-			return erc20PlanEvidence{}, feeErr
+	for ordinal, leg := range priced.Legs {
+		kind := models.EVMSweepERC20PlanLegKindTokenTransfer
+		if leg.Kind == sweeps.LegGasTopUp {
+			kind = models.EVMSweepERC20PlanLegKindGasTopUp
 		}
-		topUp := buildTronTRC20PlanLeg(
-			proposed.plan.ID, proposed.plan.BlockchainID, 0,
-			models.EVMSweepERC20PlanLegKindGasTopUp, nil,
-			proposed.plan.TreasuryAddress, claim.Item.SourceAddress,
-			shortfall, nil, blockHash, claim.Observation.BlockPosition,
-			network.provider, topUpFeeSun,
-		)
-		proposed.legs = append(proposed.legs, topUp)
-		dependency = &proposed.legs[0].ID
-		tokenOrdinal = 1
-		aggregate.Add(aggregate, big.NewInt(topUpFeeSun))
+		proposed.legs = append(proposed.legs, buildTronTRC20PlanLeg(
+			proposed.plan.ID, proposed.plan.BlockchainID, int16(ordinal), kind, dependency,
+			leg.From, leg.To, leg.Value, leg.Data, priced.Quote.BlockHash, priced.Quote.BlockPosition,
+			network.provider, leg.MaxFee.Int64(),
+		))
+		dependency = &proposed.legs[ordinal].ID
 	}
-	if aggregate.Sign() <= 0 || aggregate.BitLen() > 256 {
-		return erc20PlanEvidence{}, ErrTronTRC20PlanUnaffordable
-	}
-	proposed.legs = append(proposed.legs, buildTronTRC20PlanLeg(
-		proposed.plan.ID, proposed.plan.BlockchainID, tokenOrdinal,
-		models.EVMSweepERC20PlanLegKindTokenTransfer, dependency,
-		claim.Item.SourceAddress, claim.Item.TokenContractAddress,
-		new(big.Int), transferData, blockHash, claim.Observation.BlockPosition,
-		network.provider, tokenFeeSun,
-	))
-	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(aggregate)
+	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(priced.MaxFee)
 	return proposed, nil
-}
-
-// A token leg's ceiling in sun at prices, as planning holds it and signing checks it again: the energy a payout of the
-// token signs for (tronoutbound.TRC20FeeLimitEnergy), and the bandwidth beside it.
-func quoteTronTRC20Transfer(
-	ctx context.Context, node TronSweepRPC, prices TronFeePrices, source, contract string, transferData []byte,
-) (int64, error) {
-	// Also proves the transfer moves: a revert errors, and so does a return but true with no Transfer logged.
-	own, err := node.EstimateEnergyAtHead(ctx, source, contract, transferData)
-	if err != nil {
-		return 0, err
-	}
-	// A treasury a payout empties first is written as a new holder, at about twice a holder's energy on USDT.
-	newHolder, err := node.EstimateEnergyAtHead(ctx, source, contract, evmoutbound.NewHolderTransferData(transferData))
-	held := &newHolder
-	// A token that refuses a new holder is priced one more write from zero.
-	if errors.Is(err, tronoutbound.ErrTransferRefused) {
-		held, err = nil, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	factor, err := node.EnergyFactorAtHead(ctx, contract)
-	if err != nil {
-		return 0, err
-	}
-	energy, err := tronoutbound.TRC20FeeLimitEnergy(prices, factor, own, held)
-	if err != nil {
-		return 0, err
-	}
-	if !energy.IsInt64() {
-		return 0, errors.New("Tron token energy ceiling overflows int64")
-	}
-	return tronMaximumFeeSun(TronTRC20TransferRequirement(energy.Int64()), prices)
 }
 
 func buildTronTRC20PlanLeg(
@@ -265,10 +158,7 @@ func validTronTRC20Plan(
 	}
 
 	tokenMaximum := token.MaximumFeeAtomic.Coefficient()
-	shortfall := new(big.Int).Sub(new(big.Int).Set(tokenMaximum), claim.NativeCeiling)
-	if shortfall.Sign() < 0 {
-		shortfall.SetInt64(0)
-	}
+	shortfall := sweeps.TopUpShortfall(tokenMaximum, claim.NativeCeiling)
 	aggregate := new(big.Int).Set(tokenMaximum)
 	if shortfall.Sign() == 0 {
 		return len(evidence.legs) == 1 && token.Ordinal == 0 &&

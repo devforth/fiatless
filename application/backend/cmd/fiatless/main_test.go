@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"fiatless/internal/config"
-	"fiatless/internal/evmsweep"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 )
 
@@ -140,7 +140,7 @@ func TestTheTerminalDoorsGetEveryDependency(t *testing.T) {
 		t.Fatalf("operator dependencies = %+v, want every one set", deps)
 	}
 	if deps.SweepPolicyRules == nil ||
-		reflect.ValueOf(deps.SweepPolicyRules).Pointer() != reflect.ValueOf(evmsweep.ValidateEnteredPolicy).Pointer() {
+		reflect.ValueOf(deps.SweepPolicyRules).Pointer() != reflect.ValueOf(sweeps.ValidateEnteredPolicy).Pointer() {
 		t.Fatal("set-sweep-policy does not check a policy with the rules the console's sweep door checks")
 	}
 }

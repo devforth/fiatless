@@ -14,12 +14,6 @@ var (
 	ErrXRPLObservationNode = errors.New(
 		"XRPL sweep observation node identity is invalid",
 	)
-	ErrXRPLBalanceBehindLedger = errors.New(
-		"XRPL node validated balance is below the confirmed canonical balance",
-	)
-	ErrXRPLReserveUnobserved = errors.New(
-		"XRPL account reserve has not been observed",
-	)
 	ErrXRPLReserveGrew = errors.New(
 		"XRPL account reserve grew after its sweep observation was recorded",
 	)

@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/tasks"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -587,7 +588,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 		},
 	)
 	if err == nil {
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 	}
 	return err
 }
@@ -691,7 +692,7 @@ func (w *SweepWorker) SettleNext(ctx context.Context) error {
 		return nil
 	}
 	if err == nil && result.Settled {
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 	}
 	return err
 }

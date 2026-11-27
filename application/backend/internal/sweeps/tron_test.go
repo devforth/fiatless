@@ -1,4 +1,4 @@
-package evmsweep
+package sweeps
 
 import (
 	"encoding/hex"
@@ -12,6 +12,8 @@ import (
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 )
 
+const tronNodeTestAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+
 // Encoding all 21 address bytes instead of the trailing 20 silently sends the tokens to an unowned address.
 func TestTRC20TransferCalldataDropsTheTronPrefix(t *testing.T) {
 	t.Parallel()
@@ -21,7 +23,7 @@ func TestTRC20TransferCalldataDropsTheTronPrefix(t *testing.T) {
 	}
 	raw := to.Bytes()
 
-	data, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, big.NewInt(1_500_000))
+	data, err := tronoutbound.TRC20TransferData(tronNodeTestAddress, big.NewInt(1_500_000))
 	if err != nil {
 		t.Fatalf("encode transfer: %v", err)
 	}
@@ -55,7 +57,7 @@ func TestTRC20TransferCalldataRefusesUnencodableInputs(t *testing.T) {
 		"a bad checksum": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u",
 		"not an address": "not-an-address",
 	} {
-		_, err := tronTRC20TransferCalldataFor(destination, big.NewInt(1))
+		_, err := tronoutbound.TRC20TransferData(destination, big.NewInt(1))
 		if err == nil || !strings.Contains(err.Error(), "decode Tron address") {
 			t.Fatalf("%s destination: err = %v, want the address-decode refusal", name, err)
 		}
@@ -65,20 +67,20 @@ func TestTRC20TransferCalldataRefusesUnencodableInputs(t *testing.T) {
 		"zero":     big.NewInt(0),
 		"negative": big.NewInt(-1),
 	} {
-		_, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, amount)
+		_, err := tronoutbound.TRC20TransferData(tronNodeTestAddress, amount)
 		if err == nil || !errors.Is(err, tronoutbound.ErrInvalidRequest) ||
 			!strings.Contains(err.Error(), "TRC-20 transfer needs a positive amount") {
 			t.Fatalf("a %s amount: err = %v, want the positive-amount refusal", name, err)
 		}
 	}
 	tooWide := new(big.Int).Lsh(big.NewInt(1), 256)
-	_, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, tooWide)
+	_, err := tronoutbound.TRC20TransferData(tronNodeTestAddress, tooWide)
 	if err == nil || !errors.Is(err, tronoutbound.ErrInvalidRequest) ||
 		!strings.Contains(err.Error(), "TRC-20 amount needs 257 bits") {
 		t.Fatalf("an amount wider than uint256: err = %v, want the width refusal", err)
 	}
 	maxWord := new(big.Int).Sub(tooWide, big.NewInt(1))
-	data, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, maxWord)
+	data, err := tronoutbound.TRC20TransferData(tronNodeTestAddress, maxWord)
 	if err != nil {
 		t.Fatalf("a full uint256 amount was refused: %v", err)
 	}
@@ -90,21 +92,21 @@ func TestTRC20TransferCalldataRefusesUnencodableInputs(t *testing.T) {
 // Unlike withdrawals, ignore free resources: they may be spent before the pinned plan signs.
 func TestFeeCeilingIgnoresAvailableResources(t *testing.T) {
 	t.Parallel()
-	prices := TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210}
+	prices := tronoutbound.FeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210}
 
-	native, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
+	native, err := TronMaximumFeeSun(TronNativeTransferRequirement(), prices)
 	if err != nil {
 		t.Fatalf("quote a native ceiling: %v", err)
 	}
-	if want := tronNativeTransferBytes * 1000; native != want {
+	if want := TronNativeTransferBytes * 1000; native != want {
 		t.Fatalf("native ceiling = %d, want %d (full bandwidth, no discount)", native, want)
 	}
 
-	token, err := tronMaximumFeeSun(TronTRC20TransferRequirement(65_000), prices)
+	token, err := TronMaximumFeeSun(TronTRC20TransferRequirement(65_000), prices)
 	if err != nil {
 		t.Fatalf("quote a token ceiling: %v", err)
 	}
-	if want := tronTRC20TransferBytes*1000 + 65_000*210; token != want {
+	if want := TronTRC20TransferBytes*1000 + 65_000*210; token != want {
 		t.Fatalf("token ceiling = %d, want %d", token, want)
 	}
 	if token <= native {
@@ -116,19 +118,19 @@ func TestFeeCeilingIgnoresAvailableResources(t *testing.T) {
 func TestFeeCeilingRefusesUnusablePrices(t *testing.T) {
 	t.Parallel()
 	const unusablePrices = "Tron fee prices must both be positive to quote a ceiling"
-	for name, prices := range map[string]TronFeePrices{
+	for name, prices := range map[string]tronoutbound.FeePrices{
 		"no bandwidth price":       {BandwidthPerByte: 0, EnergyPerUnit: 210},
 		"no energy price":          {BandwidthPerByte: 1000, EnergyPerUnit: 0},
 		"neither":                  {},
 		"negative bandwidth price": {BandwidthPerByte: -1000, EnergyPerUnit: 210},
 	} {
-		_, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
+		_, err := TronMaximumFeeSun(TronNativeTransferRequirement(), prices)
 		if err == nil || !strings.Contains(err.Error(), unusablePrices) {
 			t.Fatalf("%s: err = %v, want %q", name, err, unusablePrices)
 		}
 	}
 
-	prices := TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210}
+	prices := tronoutbound.FeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210}
 	for _, test := range []struct {
 		name        string
 		requirement TronFeeRequirement
@@ -150,7 +152,7 @@ func TestFeeCeilingRefusesUnusablePrices(t *testing.T) {
 			want:        "Tron fee requirement energy cannot be negative",
 		},
 	} {
-		_, err := tronMaximumFeeSun(test.requirement, prices)
+		_, err := TronMaximumFeeSun(test.requirement, prices)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 		}
@@ -160,21 +162,21 @@ func TestFeeCeilingRefusesUnusablePrices(t *testing.T) {
 // Both operands come from the node; a silent int64 wrap would under-reserve.
 func TestFeeCeilingOverflowsLoudly(t *testing.T) {
 	t.Parallel()
-	if _, err := tronMaximumFeeSun(
+	if _, err := TronMaximumFeeSun(
 		TronTRC20TransferRequirement(math.MaxInt64/2),
-		TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 1000},
+		tronoutbound.FeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 1000},
 	); err == nil {
 		t.Fatal("an overflowing energy fee produced a ceiling")
 	}
-	if _, err := tronMaximumFeeSun(
+	if _, err := TronMaximumFeeSun(
 		TronFeeRequirement{Bandwidth: math.MaxInt64},
-		TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210},
+		tronoutbound.FeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210},
 	); err == nil {
 		t.Fatal("an overflowing bandwidth fee produced a ceiling")
 	}
-	if _, err := tronMaximumFeeSun(
+	if _, err := TronMaximumFeeSun(
 		TronFeeRequirement{Bandwidth: 400, Energy: 1_000_000},
-		TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 1000},
+		tronoutbound.FeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 1000},
 	); err != nil {
 		t.Fatalf("a large but representable ceiling was refused: %v", err)
 	}
@@ -184,15 +186,15 @@ func TestFeeCeilingOverflowsLoudly(t *testing.T) {
 func TestTransactionSizesAreOverEstimates(t *testing.T) {
 	t.Parallel()
 	const measuredNative, measuredTRC20 = 270, 345
-	if tronNativeTransferBytes <= measuredNative {
+	if TronNativeTransferBytes <= measuredNative {
 		t.Fatalf("native size %d does not exceed the measured %d",
-			tronNativeTransferBytes, measuredNative)
+			TronNativeTransferBytes, measuredNative)
 	}
-	if tronTRC20TransferBytes <= measuredTRC20 {
+	if TronTRC20TransferBytes <= measuredTRC20 {
 		t.Fatalf("TRC-20 size %d does not exceed the measured %d",
-			tronTRC20TransferBytes, measuredTRC20)
+			TronTRC20TransferBytes, measuredTRC20)
 	}
-	if tronTRC20TransferBytes <= tronNativeTransferBytes {
+	if TronTRC20TransferBytes <= TronNativeTransferBytes {
 		t.Fatal("the TRC-20 size estimate is not above the native one")
 	}
 }

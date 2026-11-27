@@ -7,7 +7,7 @@ import (
 	"math/big"
 
 	"fiatless/internal/models"
-	"fiatless/internal/xrploutbound"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -74,7 +74,7 @@ func (s *Store) ObserveXRPLNativeBalance(
 		return XRPLObservedAccount{}, ErrXRPLObservationNode
 	}
 
-	if err := onceABurst(ctx, network.blockchainID, func() error {
+	if err := sweeps.OnceABurst(ctx, network.blockchainID, func() error {
 		observedReference, err := network.node.NetworkReference(ctx)
 		if err != nil {
 			return err
@@ -88,7 +88,10 @@ func (s *Store) ObserveXRPLNativeBalance(
 	}
 
 	reading, err := network.node.AccountAtValidatedLedger(ctx, claim.SourceAddress)
-	if errors.Is(err, xrploutbound.ErrAccountNotFound) {
+	if unfunded, refused := sweeps.XRPLUnfunded(err, claim.ConfirmedAtomic); unfunded {
+		if refused != nil {
+			return XRPLObservedAccount{}, refused
+		}
 		return XRPLObservedAccount{}, s.skipUnfundedXRPLItem(ctx, claim)
 	}
 	if err != nil {
@@ -99,7 +102,7 @@ func (s *Store) ObserveXRPLNativeBalance(
 		return XRPLObservedAccount{}, ErrXRPLObservationNode
 	}
 	// One-sided: only this lane spends from a deposit address, so the node's balance may only be higher.
-	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
+	if !sweeps.HeadCovers(headBalance, claim.ConfirmedAtomic) {
 		return XRPLObservedAccount{}, ErrXRPLBalanceBehindLedger
 	}
 
@@ -133,12 +136,8 @@ func (s *Store) ObserveXRPLNativeBalance(
 	return observed, nil
 }
 
-// An address nobody funded yet (actNotFound) holds nothing: skipped like any zero balance, never retried as an error.
+// Skipped like any zero balance, never retried as an error.
 func (s *Store) skipUnfundedXRPLItem(ctx context.Context, claim nativeObservationClaim) error {
-	// One-sided like a reading: an account the ledger has credited cannot be missing.
-	if claim.ConfirmedAtomic.Sign() != 0 {
-		return ErrXRPLBalanceBehindLedger
-	}
 	result := s.db.WithContext(ctx).Exec(`
 		UPDATE evm_sweep_items
 		   SET status = 'skipped', skip_reason_code = ?, updated_at = clock_timestamp()

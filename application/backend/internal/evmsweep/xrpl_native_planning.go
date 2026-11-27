@@ -6,15 +6,19 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
-var ErrXRPLPlanningNode = errors.New("XRPL sweep planning node identity is invalid")
+// What an XRPL plan row records of its fee.
+const (
+	xrplDropsFeeMode   = models.EVMSweepFeeMode("xrpl_drops")
+	xrplSweepFeePolicy = "normal"
+)
 
 type XRPLPlanningNetwork struct {
 	blockchainID uuid.UUID
@@ -42,13 +46,17 @@ func NewXRPLPlanningNetwork(
 			"%q is not an XRPL runtime reference", reference,
 		)
 	}
-	if _, err := xrplMaximumFeeDrops(feeDrops); err != nil {
+	if _, err := sweeps.XRPLMaximumFeeDrops(feeDrops); err != nil {
 		return XRPLPlanningNetwork{}, err
 	}
 	return XRPLPlanningNetwork{
 		blockchainID: blockchainID, reference: reference, provider: provider,
 		node: node, policyDigest: XRPLFeePolicyDigest(feeDrops), feeDrops: feeDrops,
 	}, nil
+}
+
+func (network XRPLPlanningNetwork) pricing() sweeps.ReferenceNetwork {
+	return sweeps.ReferenceNetwork{BlockchainID: network.blockchainID, Reference: network.reference}
 }
 
 // Carries the reserve pinned to the observation: a replay that re-read it could refuse its own plan.
@@ -84,16 +92,13 @@ func (s *Store) PlanXRPLNativeLeg(
 					quoted.nativePlanClaim, revalidated.nativePlanClaim,
 				) && quoted.ReserveDrops == revalidated.ReserveDrops
 			},
-			needsFee: xrplPlanNeedsFee,
-			quote: func(
-				ctx context.Context, claim xrplPlanClaim, quoteStartedAt time.Time,
-			) (*referenceNativeFeeEvidence, error) {
-				return quoteXRPLNativeFee(ctx, claim, network, quoteStartedAt)
+			// Not the policy retain alone: with it, an account holding only its reserve looks sweepable.
+			price: func(ctx context.Context, claim xrplPlanClaim, now sweeps.Clock) (sweeps.Plan, error) {
+				return sweeps.PriceXRPLNative(ctx, network.node, network.pricing(), network.feeDrops,
+					nativeHolding(claim.nativePlanClaim, claim.RetainWithReserve), now)
 			},
-			build: func(
-				claim xrplPlanClaim, fee *referenceNativeFeeEvidence,
-			) (models.EVMSweepNativePlan, error) {
-				return buildXRPLNativePlan(claim, network, fee), nil
+			build: func(claim xrplPlanClaim, priced sweeps.Plan) (models.EVMSweepNativePlan, error) {
+				return buildXRPLNativePlan(claim, network, priced), nil
 			},
 		})
 }
@@ -115,7 +120,7 @@ func (s *Store) prepareXRPLNativePlan(
 	if err != nil {
 		return xrplPlanClaim{}, nil, err
 	}
-	retain, err := xrplRetainDrops(claim.RetainAtomic, reserveDrops)
+	retain, err := sweeps.XRPLRetainDrops(claim.RetainAtomic, reserveDrops)
 	if err != nil {
 		return xrplPlanClaim{}, nil, err
 	}
@@ -124,83 +129,27 @@ func (s *Store) prepareXRPLNativePlan(
 	}, existing, nil
 }
 
-func quoteXRPLNativeFee(
-	ctx context.Context,
-	claim xrplPlanClaim,
-	network XRPLPlanningNetwork,
-	quoteStartedAt time.Time,
-) (*referenceNativeFeeEvidence, error) {
-	// Identity first: a node on the wrong network returns a well-formed quote for another chain.
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedReference, err := network.node.NetworkReference(ctx)
-		if err != nil {
-			return err
-		}
-		if observedReference != network.reference {
-			return ErrXRPLPlanningNode
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if quoteStartedAt.IsZero() {
-		return nil, errors.New("XRPL fee quote requires a database timestamp")
-	}
-	maximumFee, err := xrplMaximumFeeDrops(network.feeDrops)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrXRPLPlanningNode, err)
-	}
-	// Anchored to the observation's canonical ledger, where the balance was projected, not the head.
-	if claim.Observation.BlockHash == "" {
-		return nil, fmt.Errorf(
-			"%w: observation carries no canonical ledger hash", ErrXRPLPlanningNode,
-		)
-	}
-	return &referenceNativeFeeEvidence{
-		maximumFeeAtomic: maximumFee,
-		quoteStartedAt:   quoteStartedAt,
-		blockHash:        claim.Observation.BlockHash,
-		blockPosition:    claim.Observation.BlockPosition,
-	}, nil
-}
-
-// Not nativePlanNeedsFee: with the policy retain alone, an account holding only its reserve looks sweepable.
-func xrplPlanNeedsFee(claim xrplPlanClaim) bool {
-	if claim.CeilingAtomic.Sign() == 0 {
-		return false
-	}
-	afterRetain := new(big.Int).Sub(
-		new(big.Int).Set(claim.CeilingAtomic), claim.RetainWithReserve,
-	)
-	return afterRetain.Cmp(claim.MinimumAtomic) > 0
-}
-
 func buildXRPLNativePlan(
 	claim xrplPlanClaim,
 	network XRPLPlanningNetwork,
-	fee *referenceNativeFeeEvidence,
+	priced sweeps.Plan,
 ) models.EVMSweepNativePlan {
-	var maximumFee *big.Int
-	if fee != nil {
-		maximumFee = big.NewInt(fee.maximumFeeAtomic)
-	}
-	outcome, amount := calculateNativePlan(
-		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainWithReserve, maximumFee,
-	)
 	// The reserve rides inside the retain, so the database's money CHECK enforces it.
-	plan := newNativePlanShell(claim.nativePlanClaim, outcome, amount, claim.RetainWithReserve)
-	if fee == nil {
+	plan := newNativePlanShell(
+		claim.nativePlanClaim, nativeOutcome(priced.Verdict), priced.Amount, claim.RetainWithReserve,
+	)
+	if priced.Quote == nil {
 		return plan
 	}
 	plan.FeeMode = xrplDropsFeeMode
 	plan.FeePolicy = xrplSweepFeePolicy
 	plan.FeeProvider = network.provider
 	plan.FeePolicyDigest = network.policyDigest
-	quoteStartedAt := fee.quoteStartedAt
+	quoteStartedAt := priced.Quote.StartedAt
 	plan.FeeQuoteStartedAt = &quoteStartedAt
-	plan.FeeObservedBlockHash = fee.blockHash
-	plan.FeeObservedBlockPosition = fee.blockPosition
-	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
+	plan.FeeObservedBlockHash = priced.Quote.BlockHash
+	plan.FeeObservedBlockPosition = priced.Quote.BlockPosition
+	plan.MaximumFeeAtomic = exactAtomic(priced.MaxFee)
 	plan.GasLimit = 0
 	return plan
 }

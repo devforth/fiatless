@@ -31,12 +31,12 @@ func (w *pacedLaneWorker) move(ctx context.Context, stage string) error {
 	time.Sleep(w.step)
 	if w.fail[stage] {
 		w.fail[stage] = false
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 		return errors.New("the item failed")
 	}
 	if w.left[stage] > 0 {
 		w.left[stage]--
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 	}
 	return nil
 }
@@ -59,8 +59,8 @@ func fakeBurstClock(t *testing.T, step time.Duration) {
 	t.Helper()
 	var now atomic.Int64
 	now.Store(time.Now().UnixNano())
-	burstNow = func() time.Time { return time.Unix(0, now.Add(int64(step))) }
-	t.Cleanup(func() { burstNow = time.Now })
+	tasks.BurstNow = func() time.Time { return time.Unix(0, now.Add(int64(step))) }
+	t.Cleanup(func() { tasks.BurstNow = time.Now })
 }
 
 // As the scheduler runs one tick of a task.
@@ -136,9 +136,9 @@ func TestEveryMovingSweepStageRunsAgainAtOnceWithinItsBudget(t *testing.T) {
 
 // Runs step as its lane does, and whether it marked the run moved.
 func movedBy(step func(context.Context) error) (bool, error) {
-	var moved atomic.Bool
-	err := step(context.WithValue(context.Background(), movedKey{}, &moved))
-	return moved.Load(), err
+	run := tasks.Burst(tasks.Task{Do: step}, 0)
+	err := run.Do(context.Background())
+	return run.Again(), err
 }
 
 // One reserve tick takes the planned wallets back to back for a quarter of the tick, where it took one.
@@ -187,25 +187,6 @@ func TestTheChainWorkerMarksTheRunsThatMovedALeg(t *testing.T) {
 	}
 	if moved, err := movedBy(f.worker.SettleNext); err != nil || moved {
 		t.Fatalf("a run with no leg to settle marked itself moved %t (%v)", moved, err)
-	}
-}
-
-// A step that marks its run moved and then panics ends its burst: the runner recovers the panic and asks Again, so a
-// kept mark would run the step again at once, in a loop on an unbudgeted burst.
-func TestAStepThatPanicsAfterMarkingItsRunEndsTheBurst(t *testing.T) {
-	t.Parallel()
-	for _, budget := range []time.Duration{0, time.Hour} {
-		task := burst(tasks.Task{Do: func(ctx context.Context) error {
-			markMoved(ctx)
-			panic("the step broke after it moved its item")
-		}}, budget)
-		func() {
-			defer func() { _ = recover() }()
-			_ = task.Do(context.Background())
-		}()
-		if !task.AgainAfterFailure || task.Again() {
-			t.Fatalf("budget %s: a run that panicked after marking itself moved asks to run again", budget)
-		}
 	}
 }
 

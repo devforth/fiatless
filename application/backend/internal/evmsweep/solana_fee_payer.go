@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"fiatless/internal/applog"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -80,22 +81,21 @@ func (w *SolanaSweepWorker) feePayerShort(
 			return nil, false, err
 		}
 	}
-	fee, err := solanaMaximumFeeLamports(SolanaFeeRequirement{
+	fee, err := sweeps.SolanaMaximumFeeLamports(sweeps.SolanaFeeRequirement{
 		LamportsPerSignature: w.planning.lamportsPerSignature, AccountRentLamports: rent,
 	})
 	if err != nil {
 		return nil, false, err
 	}
-	need := new(big.Int).Add(new(big.Int).SetUint64(treasury.RentExemptLamports), held)
-	need.Add(need, big.NewInt(fee))
-	lamports := new(big.Int).SetUint64(treasury.Lamports)
-	if lamports.Cmp(need) >= 0 {
+	room, shortfall := sweeps.FeePayerRoom(
+		new(big.Int).SetUint64(treasury.Lamports), new(big.Int).SetUint64(treasury.RentExemptLamports), held, fee,
+	)
+	if shortfall == nil {
 		if _, was := w.feePayerShortAssets.LoadAndDelete(candidate.ChainAssetID); was {
 			applog.L().Info("the Solana treasury can pay a consolidation's fee again: its sweeps resume",
 				"network_id", candidate.BlockchainID, "asset_id", candidate.ChainAssetID, "treasury", item.Treasury)
 		}
-		room = new(big.Int).Sub(lamports, big.NewInt(fee))
-		return room.Sub(room, new(big.Int).SetUint64(treasury.RentExemptLamports)), false, nil
+		return room, false, nil
 	}
 	if _, was := w.feePayerShortAssets.LoadOrStore(candidate.ChainAssetID, true); !was {
 		applog.L().Warn("the Solana treasury cannot pay a consolidation's fee above its rent-exempt minimum: "+
@@ -103,7 +103,7 @@ func (w *SolanaSweepWorker) feePayerShort(
 			"network_id", candidate.BlockchainID, "asset_id", candidate.ChainAssetID, "treasury", item.Treasury,
 			"lamports", treasury.Lamports, "rent_exempt_minimum", treasury.RentExemptLamports,
 			"held_for_sweeps_and_payouts", held.String(), "fee", fee,
-			"shortfall", new(big.Int).Sub(need, lamports).String(),
+			"shortfall", shortfall.String(),
 			"cause", "the treasury signs every consolidation as its fee payer, and the cluster refuses a fee payer "+
 				"the fee would leave below its rent-exempt minimum: a fresh treasury that never held SOL, one "+
 				"payouts, fees or a transfer elsewhere have drained, or one whose SOL the payouts in flight hold",

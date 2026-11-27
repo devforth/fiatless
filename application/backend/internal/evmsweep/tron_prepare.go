@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tronoutbound"
+
 	"github.com/google/uuid"
 
 	"gorm.io/gorm"
@@ -101,7 +103,7 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 			return ErrExecutionLeaseLost
 		}
 		authority, err := lockPreparationAuthority(
-			tx, s.policies.current(), lease, session, preIdentity, signedAlready,
+			tx, s.policies.Current(), lease, session, preIdentity, signedAlready,
 		)
 		if err != nil {
 			return err
@@ -345,7 +347,7 @@ func tronTRC20SweepRequest(
 			)
 		}
 		// fee_limit caps only energy; the bandwidth is burned on top, so it takes the ceiling's energy share.
-		bandwidth, err := tronMultiply(tronTRC20TransferBytes, bandwidthSunPerByte)
+		bandwidth, err := sweeps.TronMultiply(sweeps.TronTRC20TransferBytes, bandwidthSunPerByte)
 		if err != nil || bandwidthSunPerByte <= 0 || bandwidth >= feeCeiling.Int64() {
 			return tronoutbound.Request{}, fmt.Errorf(
 				"%w: the TRC-20 leg's fee ceiling leaves no energy beside its bandwidth",
@@ -404,7 +406,7 @@ func (s *ExecutionStore) quoteTronTokenLeg(
 	if result.RowsAffected != 1 {
 		return tronTokenLegCall{}, ErrExecutionConflict
 	}
-	quote, err := quoteTronTRC20Transfer(ctx, network.node, prices, lease.SourceAddress, leg.Contract, leg.Calldata)
+	quote, err := sweeps.QuoteTronTRC20Transfer(ctx, network.node, prices, lease.SourceAddress, leg.Contract, leg.Calldata)
 	if err != nil {
 		return tronTokenLegCall{}, err
 	}

@@ -43,8 +43,8 @@ its result depends on the host's load, so the ordinary suite skips it.
 `FIATLESS_BUDGET_TESTS=1`, as CI's budget job does; run it on a quiet host
 before you call a change to code they measure done, and give a new test of
 either kind the same first line. A logic test that only needs time to pass,
-or a time-boxed loop to last, takes a clock it controls instead (as the sweep
-bursts' `burstNow` does) and stays in the ordinary suite.
+or a time-boxed loop to last, takes a clock it controls instead (as the lane
+bursts' `tasks.BurstNow` does) and stays in the ordinary suite.
 
 ## Family rules in shared money code
 

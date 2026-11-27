@@ -600,12 +600,12 @@ func TestOnlyAFailureAboutTheWalletCountsTowardSettingItAside(t *testing.T) {
 		counts bool
 	}{
 		{"a refusal by the ledger", live, fmt.Errorf("hold: %w", &pgconn.PgError{Code: "23514"}), true},
-		{"a native transfer the node says reverts", live, &NativePlanningRPCError{cause: revertAnswer{}}, true},
-		{"a token transfer the node says reverts", live, &ERC20PlanningRPCError{cause: revertAnswer{}}, true},
-		{"an EVM balance read unanswered", live, &NativeObservationRPCError{cause: outage}, false},
-		{"an EVM token balance read unanswered", live, &ERC20ObservationRPCError{cause: outage}, false},
-		{"an EVM native estimate unanswered", live, &NativePlanningRPCError{cause: outage}, false},
-		{"an EVM token estimate unanswered", live, &ERC20PlanningRPCError{cause: outage}, false},
+		{"a native transfer the node says reverts", live, &NativePlanningRPCError{Cause: revertAnswer{}}, true},
+		{"a token transfer the node says reverts", live, &ERC20PlanningRPCError{Cause: revertAnswer{}}, true},
+		{"an EVM balance read unanswered", live, &NativeObservationRPCError{Cause: outage}, false},
+		{"an EVM token balance read unanswered", live, &ERC20ObservationRPCError{Cause: outage}, false},
+		{"an EVM native estimate unanswered", live, &NativePlanningRPCError{Cause: outage}, false},
+		{"an EVM token estimate unanswered", live, &ERC20PlanningRPCError{Cause: outage}, false},
 		{"a Tron node", live, &TronSweepRPCError{cause: outage}, false},
 		{"a Solana node", live, &SolanaSweepRPCError{cause: outage}, false},
 		{"an XRPL node", live, &XRPLSweepRPCError{cause: outage}, false},
@@ -644,12 +644,12 @@ func TestOnlyTheTokensRefusalIsNamedAsIt(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"an ERC-20 transfer the node says reverts", &ERC20PlanningRPCError{cause: revertAnswer{}},
+		{"an ERC-20 transfer the node says reverts", &ERC20PlanningRPCError{Cause: revertAnswer{}},
 			treasurycustody.TokenRefusesTransfer},
 		{"a TRC-20 transfer java-tron refuses", fmt.Errorf("plan: %w", tronoutbound.ErrTransferRefused),
 			treasurycustody.TokenRefusesTransfer},
-		{"an ERC-20 estimate unanswered", &ERC20PlanningRPCError{cause: outage}, "reservation_failed"},
-		{"a native transfer the node says reverts", &NativePlanningRPCError{cause: revertAnswer{}}, "reservation_failed"},
+		{"an ERC-20 estimate unanswered", &ERC20PlanningRPCError{Cause: outage}, "reservation_failed"},
+		{"a native transfer the node says reverts", &NativePlanningRPCError{Cause: revertAnswer{}}, "reservation_failed"},
 		{"a refusal by the ledger", fmt.Errorf("hold: %w", &pgconn.PgError{Code: "23514"}), "reservation_failed"},
 	} {
 		if got := sweepItemFailureCode(tc.err); got != tc.want {
@@ -689,10 +689,10 @@ func TestARecordedRefusalIsNamedThroughTheProductsClient(t *testing.T) {
 			From: common.HexToAddress("0x41cf80852ee6ad1972cdbe69ed6a17951d2da546"), To: &token,
 			Data: []byte{0xa9, 0x05, 0x9c, 0xbb},
 		}, common.HexToHash("0x01"))
-		if got := sweepItemFailureCode(&ERC20PlanningRPCError{cause: err}); got != treasurycustody.TokenRefusesTransfer {
+		if got := sweepItemFailureCode(&ERC20PlanningRPCError{Cause: err}); got != treasurycustody.TokenRefusesTransfer {
 			t.Errorf("%s through the client (%v) is named %q, want the token's refusal", name, err, got)
 		}
-		if !sweepItemSpecific(context.Background(), &ERC20PlanningRPCError{cause: err}) {
+		if !sweepItemSpecific(context.Background(), &ERC20PlanningRPCError{Cause: err}) {
 			t.Errorf("%s through the client is read as an unanswered node, not charged to the item", name)
 		}
 	}

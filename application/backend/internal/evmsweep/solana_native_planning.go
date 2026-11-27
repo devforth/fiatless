@@ -6,15 +6,17 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 )
 
-var (
-	ErrSolanaPlanningNode = errors.New("Solana sweep planning node identity is invalid")
+// What a Solana plan row records of its fee.
+const (
+	solanaLamportsFeeMode = models.EVMSweepFeeMode("solana_lamports")
+	solanaSweepFeePolicy  = "normal"
 )
 
 type SolanaPlanningNetwork struct {
@@ -43,7 +45,7 @@ func NewSolanaPlanningNetwork(
 			"%q is not a Solana runtime reference", reference,
 		)
 	}
-	if _, err := solanaMaximumFeeLamports(SolanaFeeRequirement{
+	if _, err := sweeps.SolanaMaximumFeeLamports(sweeps.SolanaFeeRequirement{
 		LamportsPerSignature: lamportsPerSignature,
 	}); err != nil {
 		return SolanaPlanningNetwork{}, err
@@ -53,6 +55,10 @@ func NewSolanaPlanningNetwork(
 		node: node, policyDigest: SolanaFeePolicyDigest(lamportsPerSignature),
 		lamportsPerSignature: lamportsPerSignature,
 	}, nil
+}
+
+func (network SolanaPlanningNetwork) pricing() sweeps.ReferenceNetwork {
+	return sweeps.ReferenceNetwork{BlockchainID: network.blockchainID, Reference: network.reference}
 }
 
 func (s *Store) PlanSolanaNativeLeg(
@@ -75,85 +81,35 @@ func (s *Store) PlanSolanaNativeLeg(
 				return validSolanaNativePlan(plan, claim, network)
 			},
 			sameClaim: sameNativePlanClaim,
-			needsFee:  nativePlanNeedsFee,
-			quote: func(
-				ctx context.Context, claim nativePlanClaim, quoteStartedAt time.Time,
-			) (*referenceNativeFeeEvidence, error) {
-				return quoteSolanaNativeFee(ctx, claim, network, quoteStartedAt)
+			price: func(ctx context.Context, claim nativePlanClaim, now sweeps.Clock) (sweeps.Plan, error) {
+				return sweeps.PriceSolanaNative(ctx, network.node, network.pricing(), network.lamportsPerSignature,
+					nativeHolding(claim, claim.RetainAtomic), now)
 			},
-			build: func(
-				claim nativePlanClaim, fee *referenceNativeFeeEvidence,
-			) (models.EVMSweepNativePlan, error) {
-				return buildSolanaNativePlan(claim, network, fee), nil
+			build: func(claim nativePlanClaim, priced sweeps.Plan) (models.EVMSweepNativePlan, error) {
+				return buildSolanaNativePlan(claim, network, priced), nil
 			},
 		})
 }
 
-func quoteSolanaNativeFee(
-	ctx context.Context,
-	claim nativePlanClaim,
-	network SolanaPlanningNetwork,
-	quoteStartedAt time.Time,
-) (*referenceNativeFeeEvidence, error) {
-	// Identity first: a node on the wrong cluster returns a well-formed quote for another chain.
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedReference, err := network.node.NetworkReference(ctx)
-		if err != nil {
-			return err
-		}
-		if observedReference != network.reference {
-			return ErrSolanaPlanningNode
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if quoteStartedAt.IsZero() {
-		return nil, errors.New("Solana fee quote requires a database timestamp")
-	}
-	// No account rent on the native path: the treasury system account exists.
-	maximumFee, err := solanaMaximumFeeLamports(SolanaFeeRequirement{
-		LamportsPerSignature: network.lamportsPerSignature,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrSolanaPlanningNode, err)
-	}
-	// Anchored to the observation's canonical block, where the balance was projected, not the head.
-	if claim.Observation.BlockHash == "" {
-		return nil, fmt.Errorf(
-			"%w: observation carries no canonical block hash", ErrSolanaPlanningNode,
-		)
-	}
-	return &referenceNativeFeeEvidence{
-		maximumFeeAtomic: maximumFee,
-		quoteStartedAt:   quoteStartedAt,
-		blockHash:        claim.Observation.BlockHash,
-		blockPosition:    claim.Observation.BlockPosition,
-	}, nil
-}
-
+// No fee term in the amount: the treasury pays it, so amount = ceiling - retain.
 func buildSolanaNativePlan(
 	claim nativePlanClaim,
 	network SolanaPlanningNetwork,
-	fee *referenceNativeFeeEvidence,
+	priced sweeps.Plan,
 ) models.EVMSweepNativePlan {
-	// No fee term: the treasury pays it, so amount = ceiling - retain.
-	outcome, amount := calculateNativePlan(
-		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, nil,
-	)
-	plan := newNativePlanShell(claim, outcome, amount, claim.RetainAtomic)
-	if fee == nil {
+	plan := newNativePlanShell(claim, nativeOutcome(priced.Verdict), priced.Amount, claim.RetainAtomic)
+	if priced.Quote == nil {
 		return plan
 	}
 	plan.FeeMode = solanaLamportsFeeMode
 	plan.FeePolicy = solanaSweepFeePolicy
 	plan.FeeProvider = network.provider
 	plan.FeePolicyDigest = network.policyDigest
-	quoteStartedAt := fee.quoteStartedAt
+	quoteStartedAt := priced.Quote.StartedAt
 	plan.FeeQuoteStartedAt = &quoteStartedAt
-	plan.FeeObservedBlockHash = fee.blockHash
-	plan.FeeObservedBlockPosition = fee.blockPosition
-	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
+	plan.FeeObservedBlockHash = priced.Quote.BlockHash
+	plan.FeeObservedBlockPosition = priced.Quote.BlockPosition
+	plan.MaximumFeeAtomic = exactAtomic(priced.MaxFee)
 	plan.GasLimit = 0
 	return plan
 }

@@ -1,4 +1,4 @@
-package evmsweep
+package sweeps
 
 import (
 	"testing"

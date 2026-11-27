@@ -1,4 +1,4 @@
-package evmsweep
+package sweeps
 
 import (
 	"context"
@@ -14,9 +14,9 @@ import (
 )
 
 // What the planner and the executor read a lane's policies through: a fixed set, or one lane's live one.
-type policySource interface{ current() PolicySet }
+type PolicySource interface{ Current() PolicySet }
 
-func (set PolicySet) current() PolicySet { return set }
+func (set PolicySet) Current() PolicySet { return set }
 
 // A network a lane sweeps, as its policy rows bind: ChainID on eip155, Reference elsewhere.
 type PolicyNetwork struct {
@@ -65,7 +65,7 @@ func NewLivePolicies(
 	return live, live.Refresh(ctx)
 }
 
-func (l *LivePolicies) current() PolicySet { return l.state.Load().set }
+func (l *LivePolicies) Current() PolicySet { return l.state.Load().set }
 
 // The asset keys a network sweeps now: none while its auto sweep is off.
 func (l *LivePolicies) AssetKeys(networkID uuid.UUID) []string {
@@ -152,9 +152,18 @@ func (l *LivePolicies) read(ctx context.Context) (*liveState, error) {
 }
 
 // The lane's own source refreshes; a fixed set has nothing to read.
-func refreshPolicies(ctx context.Context, source policySource) error {
+func RefreshPolicies(ctx context.Context, source PolicySource) error {
 	if live, ok := source.(*LivePolicies); ok {
 		return live.Refresh(ctx)
 	}
 	return nil
+}
+
+// True for a pass, aliased pass in the caller's query, that started less than its network's sweep interval ago: an
+// asset with such a pass waits. A network with no interval keeps the lane's own tick.
+func PaceHeld(pass string) string {
+	return `EXISTS (
+		       SELECT 1 FROM chain_sweep_switches AS pace
+		        WHERE pace.blockchain_id = ` + pass + `.blockchain_id AND pace.interval_minutes IS NOT NULL
+		          AND ` + pass + `.created_at > clock_timestamp() - make_interval(mins => pace.interval_minutes))`
 }

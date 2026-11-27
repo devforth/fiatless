@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 )
@@ -36,5 +37,5 @@ func validXRPLReservationNetwork(network XRPLPlanningNetwork) bool {
 		validObservationProvider(network.provider) &&
 		matchesPOSIX(XRPLProfile.ReferencePattern, network.reference) &&
 		matchesPOSIX(`^sha256:[0-9a-f]{64}$`, network.policyDigest) &&
-		network.feeDrops > 0 && network.feeDrops <= xrplMaxFeeDrops
+		network.feeDrops > 0 && network.feeDrops <= sweeps.XRPLMaxFeeDrops
 }

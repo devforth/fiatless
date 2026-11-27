@@ -399,15 +399,6 @@ func TestTronFeePolicyDigestTracksTheFeeModel(t *testing.T) {
 	if digest != TronFeePolicyDigest() {
 		t.Fatal("the fee policy digest is not stable across calls")
 	}
-	if !strings.Contains(
-		tronFeePolicyDigestInput(tronNativeTransferBytes, tronTRC20TransferBytes),
-		"native_bytes=320",
-	) {
-		t.Fatal("the digest input does not carry the native byte estimate")
-	}
-	if tronFeePolicyDigestInput(320, 400) == tronFeePolicyDigestInput(321, 400) {
-		t.Fatal("changing the native byte estimate did not change the digest input")
-	}
 }
 
 // The scanner past the count at the planning claim, or falling past it inside the claim after its gate passed: a chain

@@ -380,10 +380,9 @@ func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 		ReserveDrops:      reserveDrops,
 		RetainWithReserve: big.NewInt(retainDrops),
 	}
-	base := buildXRPLNativePlan(claim, network, &referenceNativeFeeEvidence{
-		maximumFeeAtomic: feeDrops, quoteStartedAt: time.Now().UTC(),
-		blockHash: blockHash, blockPosition: 1,
-	})
+	priced := flatFeePlan(claim.nativePlanClaim, claim.RetainWithReserve, feeDrops, true)
+	priced.Quote.StartedAt, priced.Quote.BlockPosition = time.Now().UTC(), 1
+	base := buildXRPLNativePlan(claim, network, priced)
 	base.PlanGeneration = 1
 	if base.AmountAtomic.Coefficient().Cmp(big.NewInt(expectedDrops)) != 0 {
 		t.Fatalf("the builder produced amount %s, want %d drops -- the fixture is "+

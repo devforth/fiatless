@@ -1,4 +1,4 @@
-package evmsweep
+package sweeps
 
 import (
 	"crypto/sha256"
@@ -96,6 +96,57 @@ func (p AssetPolicy) normalized() AssetPolicy {
 	return p
 }
 
+func (p AssetPolicy) reference() string {
+	if p.namespaceOrDefault() == EIP155Profile.Namespace {
+		return strconv.FormatInt(p.ChainID, 10)
+	}
+	return p.Reference
+}
+
+func (p AssetPolicy) namespaceOrDefault() string {
+	if p.Namespace == "" {
+		return EIP155Profile.Namespace
+	}
+	return p.Namespace
+}
+
+func (p AssetPolicy) validateProtocol() error {
+	profile, err := ProfileFor(p.namespaceOrDefault())
+	if err != nil {
+		return err
+	}
+	if profile.Namespace == EIP155Profile.Namespace {
+		if p.ChainID <= 0 {
+			return errors.New("EIP-155 sweep policy requires a positive chain ID")
+		}
+		if p.Reference != "" {
+			return errors.New(
+				"EIP-155 sweep policy must not set a reference; it is derived from the chain ID",
+			)
+		}
+		return nil
+	}
+	if p.ChainID != 0 {
+		return fmt.Errorf(
+			"sweep policy for namespace %q must not carry an EIP-155 chain ID",
+			profile.Namespace,
+		)
+	}
+	if p.Reference == "" {
+		return fmt.Errorf(
+			"sweep policy for namespace %q requires a runtime reference",
+			profile.Namespace,
+		)
+	}
+	if !MatchesPOSIX(profile.ReferencePattern, p.Reference) {
+		return fmt.Errorf(
+			"sweep policy reference %q does not match namespace %q",
+			p.Reference, profile.Namespace,
+		)
+	}
+	return nil
+}
+
 func (p AssetPolicy) validate() error {
 	if err := p.validateProtocol(); err != nil {
 		return err
@@ -105,8 +156,8 @@ func (p AssetPolicy) validate() error {
 		len(p.AssetKey) > 255 {
 		return errors.New("asset key must be canonical non-empty text")
 	}
-	profile, profileErr := profileFor(p.namespaceOrDefault())
-	if profileErr != nil || !profile.canonicalAssetKey(p.AssetKey) {
+	profile, profileErr := ProfileFor(p.namespaceOrDefault())
+	if profileErr != nil || !profile.CanonicalAssetKey(p.AssetKey) {
 		return errors.New("asset key must be canonical for its chain family")
 	}
 	minimum, err := canonicalPolicyAmount(p.MinimumSweepAmount)
@@ -145,7 +196,7 @@ func (p AssetPolicy) validate() error {
 }
 
 // What a lane binds every policy of its family with; in-flight work whose policy a person removed reads it here.
-func familyFreshness(namespace string) AssetPolicy {
+func FamilyFreshness(namespace string) AssetPolicy {
 	gaps := map[string]int64{
 		TronProfile.Namespace: TronReferenceMaxBlockGap, SolanaProfile.Namespace: SolanaReferenceMaxBlockGap,
 		XRPLProfile.Namespace: XRPLReferenceMaxBlockGap,
@@ -159,6 +210,19 @@ func canonicalPolicyAmount(raw string) (ledger.ExactAmount, error) {
 		return ledger.ExactAmount{}, errors.New("amount is not canonical")
 	}
 	return amount, nil
+}
+
+// A policy amount in the asset's atomic units.
+func PolicyAmountAtomic(raw string, decimals int) (*big.Int, error) {
+	amount, err := canonicalPolicyAmount(raw)
+	if err != nil || decimals < 0 {
+		return nil, ErrPolicyUnavailable
+	}
+	atomic, err := amount.AtomicUnits(uint32(decimals))
+	if err != nil || atomic.Sign() < 0 || atomic.BitLen() > 256 {
+		return nil, ErrPolicyUnavailable
+	}
+	return atomic, nil
 }
 
 // Checked at policy validation, before any hold exists; TRC-10 is absent (needs its own encoder).
@@ -175,9 +239,34 @@ var sweepableStandards = map[models.AssetStandard]map[string]bool{
 	// No Token-2022: transfer hooks and fees make the amount received differ from the amount sent.
 }
 
+// Per family, not a flat list: an ERC-20 policy on Tron would encode a call the chain cannot run.
+func Sweepable(standard models.AssetStandard, namespace string) bool {
+	return sweepableStandards[standard][namespace]
+}
+
+func SweepableStandards() []models.AssetStandard {
+	names := make([]models.AssetStandard, 0, len(sweepableStandards))
+	for standard := range sweepableStandards {
+		names = append(names, standard)
+	}
+	sort.Slice(names, func(i, j int) bool { return names[i] < names[j] })
+	return names
+}
+
+func TokenStandardFor(profile ProtocolProfile) models.AssetStandard {
+	switch profile.Namespace {
+	case TronProfile.Namespace:
+		return models.AssetStandardTronTRC20
+	case SolanaProfile.Namespace:
+		return models.AssetStandardSolanaSPL
+	default:
+		return models.AssetStandardEVMERC20
+	}
+}
+
 func (p AssetPolicy) validateAsset(standard models.AssetStandard, decimals *int) error {
 	namespace := p.namespaceOrDefault()
-	if !sweepableStandards[standard][namespace] {
+	if !Sweepable(standard, namespace) {
 		return fmt.Errorf(
 			"sweep policy asset standard %q is not sweepable on namespace %q",
 			standard, namespace,
@@ -206,7 +295,7 @@ func (p AssetPolicy) validateAsset(standard models.AssetStandard, decimals *int)
 	return nil
 }
 
-func (p AssetPolicy) digest() (string, error) {
+func (p AssetPolicy) Digest() (string, error) {
 	p = p.normalized()
 	canonical := struct {
 		SchemaVersion                  int    `json:"schema_version"`
@@ -237,14 +326,14 @@ func (p AssetPolicy) digest() (string, error) {
 }
 
 // Never defaults the namespace: a caller that failed to read it would get an EVM policy for Tron.
-func (set PolicySet) resolve(
+func (set PolicySet) Resolve(
 	namespace string,
 	reference string,
 	assetKey string,
 	standard models.AssetStandard,
 	decimals *int,
 ) (AssetPolicy, string, error) {
-	if _, err := profileFor(namespace); err != nil {
+	if _, err := ProfileFor(namespace); err != nil {
 		return AssetPolicy{}, "", err
 	}
 	policy, ok := set.entries[policyKey{
@@ -256,17 +345,23 @@ func (set PolicySet) resolve(
 	if err := policy.validateAsset(standard, decimals); err != nil {
 		return AssetPolicy{}, "", fmt.Errorf("%w: %v", ErrPolicyUnavailable, err)
 	}
-	digest, err := policy.digest()
+	digest, err := policy.Digest()
 	if err != nil {
 		return AssetPolicy{}, "", err
 	}
 	return policy, digest, nil
 }
 
-func (set PolicySet) digests() ([]string, error) {
+// The set's policy for an asset as it holds it, unvalidated against the asset.
+func (set PolicySet) Lookup(namespace, reference, assetKey string) (AssetPolicy, bool) {
+	policy, ok := set.entries[policyKey{namespace: namespace, reference: reference, assetKey: assetKey}]
+	return policy, ok
+}
+
+func (set PolicySet) Digests() ([]string, error) {
 	digests := make([]string, 0, len(set.entries))
 	for _, policy := range set.entries {
-		digest, err := policy.digest()
+		digest, err := policy.Digest()
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +372,7 @@ func (set PolicySet) digests() ([]string, error) {
 }
 
 // (namespace, reference, asset key) per policy, for a SQL row-value IN.
-func (set PolicySet) keyTuples() [][]any {
+func (set PolicySet) KeyTuples() [][]any {
 	tuples := make([][]any, 0, len(set.entries))
 	for key := range set.entries {
 		tuples = append(tuples, []any{key.namespace, key.reference, key.assetKey})
@@ -327,7 +422,7 @@ func ValidateEnteredPolicy(
 		MinimumSweepAmount: minimum.String(),
 		RetainAmount:       retain.String(),
 	}
-	if _, err := profileFor(policy.namespaceOrDefault()); err != nil {
+	if _, err := ProfileFor(policy.namespaceOrDefault()); err != nil {
 		return "", "", fmt.Errorf("sweep policies are not supported on %q: %w", namespace, err)
 	}
 	if err := policy.validateAsset(standard, decimals); err != nil {

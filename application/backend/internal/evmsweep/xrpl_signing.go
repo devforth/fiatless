@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/xrploutbound"
 	"fiatless/pkg/chainhash"
 
@@ -176,7 +177,7 @@ func validXRPLSigningInput(
 	if err := xrploutbound.RequireBlobHash(signed.WireBytes, signed.TxHash); err != nil {
 		return fmt.Errorf("%w: %v", ErrExecutionSigning, err)
 	}
-	if signed.FeeDrops <= 0 || signed.FeeDrops > xrplMaxFeeDrops {
+	if signed.FeeDrops <= 0 || signed.FeeDrops > sweeps.XRPLMaxFeeDrops {
 		return fmt.Errorf(
 			"%w: an XRPL consolidation fee of %d drops is not usable",
 			ErrExecutionSigning, signed.FeeDrops,

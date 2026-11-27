@@ -12,11 +12,10 @@ import (
 
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -27,18 +26,7 @@ var (
 	ErrERC20PlanConflict = errors.New(
 		"EVM ERC-20 sweep plan conflicts with persisted evidence",
 	)
-	ErrERC20PlanNode = errors.New("EVM ERC-20 sweep planning node identity is invalid")
 )
-
-// Read-only on purpose: no pending nonce, signing, keys, holds or send.
-type ERC20PlanningRPC interface {
-	ChainID(context.Context) (*big.Int, error)
-	CanonicalHeaderAtHash(context.Context, common.Hash, int64) (int64, *big.Int, error)
-	CodeAtCanonicalHash(context.Context, common.Address, common.Hash) ([]byte, error)
-	CallAtCanonicalHash(context.Context, ethereum.CallMsg, common.Hash) ([]byte, error)
-	EstimateGasAtCanonicalHash(context.Context, ethereum.CallMsg, common.Hash) (uint64, error)
-	evmoutbound.TransferFeeQuoteRPC
-}
 
 type ERC20PlanningNetwork struct {
 	blockchainID uuid.UUID
@@ -55,6 +43,12 @@ type ERC20PlanningNetwork struct {
 func (n ERC20PlanningNetwork) OnOPStack() ERC20PlanningNetwork {
 	n.opStack = true
 	return n
+}
+
+func (n ERC20PlanningNetwork) pricing() sweeps.EVMNetwork {
+	return sweeps.EVMNetwork{
+		BlockchainID: n.blockchainID, ChainID: n.chainID, Policy: n.policy, FeePolicy: n.feePolicy, OPStack: n.opStack,
+	}
 }
 
 func NewERC20PlanningNetwork(
@@ -77,17 +71,6 @@ func NewERC20PlanningNetwork(
 		blockchainID: blockchainID, chainID: chainID, provider: provider, node: node,
 		policy: policy, feePolicy: feePolicy, policyDigest: digest,
 	}, nil
-}
-
-type ERC20PlanningRPCError struct{ cause error }
-
-func (e *ERC20PlanningRPCError) Error() string { return "EVM ERC-20 sweep planning RPC failed" }
-
-func (e *ERC20PlanningRPCError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.cause
 }
 
 type erc20PlanItem struct {
@@ -289,10 +272,10 @@ func probeERC20Replay(
 	claim erc20PlanClaim,
 	existing erc20PlanEvidence,
 ) error {
-	if err := onceABurst(ctx, network.blockchainID, func() error {
+	if err := sweeps.OnceABurst(ctx, network.blockchainID, func() error {
 		observedChainID, err := network.node.ChainID(ctx)
 		if err != nil {
-			return &ERC20PlanningRPCError{cause: err}
+			return &ERC20PlanningRPCError{Cause: err}
 		}
 		if observedChainID == nil || !observedChainID.IsInt64() ||
 			observedChainID.Int64() != network.chainID {
@@ -303,7 +286,7 @@ func probeERC20Replay(
 		return err
 	}
 	canonicalHash := common.HexToHash(claim.Observation.BlockHash)
-	if err := requireCodeFreeSweepAccounts(
+	if err := sweeps.RequireCodeFreeAccounts(
 		ctx, network.node, canonicalHash,
 		common.HexToAddress(existing.plan.SourceAddress),
 		common.HexToAddress(existing.plan.TreasuryAddress),
@@ -311,7 +294,7 @@ func probeERC20Replay(
 		if errors.Is(err, ErrUnsupportedSweepAccount) {
 			return err
 		}
-		return &ERC20PlanningRPCError{cause: err}
+		return &ERC20PlanningRPCError{Cause: err}
 	}
 	transferData, err := erc20TransferCalldata(
 		common.HexToAddress(existing.plan.TreasuryAddress),
@@ -327,9 +310,9 @@ func probeERC20Replay(
 		Value: new(big.Int), Data: transferData,
 	}, canonicalHash)
 	if err != nil {
-		return &ERC20PlanningRPCError{cause: err}
+		return &ERC20PlanningRPCError{Cause: err}
 	}
-	return requireERC20TransferReturn(ctx, network.node, canonicalHash, token, callOutput)
+	return sweeps.RequireERC20TransferReturn(ctx, network.node, canonicalHash, token, callOutput)
 }
 
 func (s *Store) prepareERC20Plan(
@@ -363,7 +346,7 @@ func (s *Store) prepareERC20Plan(
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
 	}
-	policy, digest, err := s.policies.current().resolve(
+	policy, digest, err := s.policies.Current().Resolve(
 		profile.Namespace, authority.Reference,
 		authority.AssetKey, authority.Standard, authority.Decimals,
 	)
@@ -421,19 +404,19 @@ func (s *Store) prepareERC20Plan(
 		}
 	}
 
-	minimum, err := policyAmountAtomic(policy.MinimumSweepAmount, item.TokenDecimals)
+	minimum, err := sweeps.PolicyAmountAtomic(policy.MinimumSweepAmount, item.TokenDecimals)
 	if err != nil || minimum.Sign() <= 0 {
 		return erc20PlanClaim{}, nil, ErrPolicyUnavailable
 	}
-	retain, err := policyAmountAtomic(policy.RetainAmount, item.TokenDecimals)
+	retain, err := sweeps.PolicyAmountAtomic(policy.RetainAmount, item.TokenDecimals)
 	if err != nil || retain.Sign() < 0 {
 		return erc20PlanClaim{}, nil, ErrPolicyUnavailable
 	}
-	tokenCeiling := lowerAtomic(
+	tokenCeiling := sweeps.Lower(
 		observation.ConfirmedEffectsTokenBalanceAtomic.Coefficient(),
 		observation.NodeTokenBalanceAtomic.Coefficient(),
 	)
-	nativeCeiling := lowerAtomic(
+	nativeCeiling := sweeps.Lower(
 		observation.ConfirmedEffectsNativeBalanceAtomic.Coefficient(),
 		observation.NodeNativeBalanceAtomic.Coefficient(),
 	)
@@ -737,166 +720,40 @@ func priceERC20Plan(
 	proposed erc20PlanEvidence,
 	network ERC20PlanningNetwork,
 ) (erc20PlanEvidence, error) {
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		chainID, err := network.node.ChainID(ctx)
-		if err != nil {
-			return &ERC20PlanningRPCError{cause: err}
-		}
-		if chainID == nil || !chainID.IsInt64() || chainID.Int64() != network.chainID {
-			return ErrERC20PlanNode
-		}
-		return nil
-	}); err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	blockHash := strings.ToLower(claim.Observation.BlockHash)
-	position, baseFee, err := network.node.CanonicalHeaderAtHash(
-		ctx, common.HexToHash(blockHash), claim.Observation.BlockPosition,
-	)
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	if position != claim.Observation.BlockPosition || position < 0 ||
-		(baseFee != nil && (baseFee.Sign() < 0 || baseFee.BitLen() > 256)) {
-		return erc20PlanEvidence{}, ErrERC20PlanNode
-	}
-	canonicalHash := common.HexToHash(blockHash)
-	if err := requireCodeFreeSweepAccounts(
-		ctx, network.node, canonicalHash,
-		common.HexToAddress(claim.Item.SourceAddress),
-		common.HexToAddress(proposed.plan.TreasuryAddress),
-	); err != nil {
-		if errors.Is(err, ErrUnsupportedSweepAccount) {
-			return erc20PlanEvidence{}, err
-		}
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	header := &types.Header{Number: big.NewInt(position)}
-	if baseFee != nil {
-		header.BaseFee = new(big.Int).Set(baseFee)
-	}
-	tokenData, err := erc20TransferCalldata(
-		common.HexToAddress(proposed.plan.TreasuryAddress),
-		proposed.plan.TokenAmountAtomic.Coefficient(),
-	)
+	priced, err := sweeps.PriceERC20(ctx, network.node, network.pricing(), tokenHolding(claim), planningClock(ctx, db))
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-	tokenCall := ethereum.CallMsg{
-		From:  common.HexToAddress(claim.Item.SourceAddress),
-		To:    addressPointer(common.HexToAddress(claim.Item.TokenContractAddress)),
-		Value: new(big.Int), Data: tokenData,
-	}
-	callOutput, err := network.node.CallAtCanonicalHash(ctx, tokenCall, canonicalHash)
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	if err := requireERC20TransferReturn(
-		ctx, network.node, canonicalHash, *tokenCall.To, callOutput,
-	); err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	tokenGas, err := network.node.EstimateGasAtCanonicalHash(
-		ctx, tokenCall, canonicalHash,
-	)
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	// A treasury a payout empties first is written as a new holder; a token refusing one keeps the allowance.
-	newHolderCall := tokenCall
-	newHolderCall.Data = evmoutbound.NewHolderTransferData(tokenData)
-	newHolderGas, err := network.node.EstimateGasAtCanonicalHash(ctx, newHolderCall, canonicalHash)
-	if evmoutbound.IsTokenRefusal(err) {
-		newHolderGas, err = 0, nil
-	}
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	quoteStartedAt, err := loadPlanningDatabaseTime(db)
-	if err != nil {
-		return erc20PlanEvidence{}, err
-	}
-	quote, err := evmoutbound.ObserveTransferFeeQuote(ctx, network.node, header)
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	tokenFee, err := evmoutbound.PriceTransferFeeFromQuote(
-		network.policy.ForTokenTransfer(newHolderGas), network.feePolicy, tokenGas, header, quote,
-	)
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	if tokenFee.GasLimit > maxDatabaseGasLimit {
-		return erc20PlanEvidence{}, ErrERC20PlanNode
-	}
-	rollupFee, err := planningRollupFee(
-		ctx, network.opStack, network.node, network.policy,
-		common.HexToAddress(claim.Item.SourceAddress), canonicalHash, tokenFee.MaximumFeeAtomic,
-	)
-	if err != nil {
-		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
-	}
-	// The top-up must leave the source able to pay the token leg's L1 fee too.
-	tokenMaximum := new(big.Int).Add(tokenFee.MaximumFeeAtomic, rollupFee)
-
+	quoteStartedAt := priced.Quote.StartedAt
 	proposed.plan.FeePolicy = string(network.feePolicy)
 	proposed.plan.FeePolicyDigest = network.policyDigest
 	proposed.plan.FeeQuoteStartedAt = &quoteStartedAt
-	shortfall := new(big.Int).Sub(new(big.Int).Set(tokenMaximum), claim.NativeCeiling)
-	if shortfall.Sign() < 0 {
-		shortfall.SetInt64(0)
-	}
-	tokenOrdinal := int16(0)
 	var dependency *uuid.UUID
-	aggregate := new(big.Int).Set(tokenMaximum)
-	if shortfall.Sign() > 0 {
-		topUpCall := ethereum.CallMsg{
-			From:  common.HexToAddress(proposed.plan.TreasuryAddress),
-			To:    addressPointer(common.HexToAddress(claim.Item.SourceAddress)),
-			Value: new(big.Int).Set(shortfall),
+	for ordinal, leg := range priced.Legs {
+		kind := models.EVMSweepERC20PlanLegKindTokenTransfer
+		if leg.Kind == sweeps.LegGasTopUp {
+			kind = models.EVMSweepERC20PlanLegKindGasTopUp
 		}
-		topUpGas, estimateErr := network.node.EstimateGasAtCanonicalHash(
-			ctx, topUpCall, canonicalHash,
-		)
-		if estimateErr != nil {
-			return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: estimateErr}
-		}
-		topUpFee, priceErr := evmoutbound.PriceTransferFeeFromQuote(
-			network.policy, network.feePolicy, topUpGas, header, quote,
-		)
-		if priceErr != nil {
-			return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: priceErr}
-		}
-		if topUpFee.GasLimit > maxDatabaseGasLimit {
-			return erc20PlanEvidence{}, ErrERC20PlanNode
-		}
-		topUpMaximum := new(big.Int).Add(topUpFee.MaximumFeeAtomic, rollupFee)
-		if topUpMaximum.Cmp(network.policy.MaximumTotalFeeAtomic) > 0 {
-			return erc20PlanEvidence{}, &ERC20PlanningRPCError{
-				cause: errors.New("EVM total fee with its L1 data fee exceeds configured ceiling")}
-		}
-		topUp := buildERC20PlanLeg(
-			proposed.plan.ID, proposed.plan.BlockchainID, 0,
-			models.EVMSweepERC20PlanLegKindGasTopUp, nil,
-			proposed.plan.TreasuryAddress, claim.Item.SourceAddress,
-			shortfall, nil, blockHash, baseFee, network.provider, topUpFee, rollupFee,
-		)
-		proposed.legs = append(proposed.legs, topUp)
-		dependency = &proposed.legs[0].ID
-		tokenOrdinal = 1
-		aggregate.Add(aggregate, topUpMaximum)
+		proposed.legs = append(proposed.legs, buildERC20PlanLeg(
+			proposed.plan.ID, proposed.plan.BlockchainID, int16(ordinal), kind, dependency,
+			leg.From, leg.To, leg.Value, leg.Data, priced.Quote.BlockHash, priced.Quote.BaseFee,
+			network.provider, *leg.EVM, leg.RollupFee,
+		))
+		dependency = &proposed.legs[ordinal].ID
 	}
-	if aggregate.Sign() <= 0 || aggregate.BitLen() > 256 {
-		return erc20PlanEvidence{}, ErrERC20PlanNode
-	}
-	proposed.legs = append(proposed.legs, buildERC20PlanLeg(
-		proposed.plan.ID, proposed.plan.BlockchainID, tokenOrdinal,
-		models.EVMSweepERC20PlanLegKindTokenTransfer, dependency,
-		claim.Item.SourceAddress, claim.Item.TokenContractAddress,
-		new(big.Int), tokenData, blockHash, baseFee, network.provider, tokenFee, rollupFee,
-	))
-	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(aggregate)
+	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(priced.MaxFee)
 	return proposed, nil
+}
+
+// The claim's token holding as sweeps prices it, beside the native that pays its leg.
+func tokenHolding(claim erc20PlanClaim) sweeps.Holding {
+	return sweeps.Holding{
+		Source: claim.Item.SourceAddress, Treasury: claim.Session.TreasuryAddress,
+		BlockHash: claim.Observation.BlockHash, BlockPosition: claim.Observation.BlockPosition,
+		Ceiling: claim.TokenCeiling, Minimum: claim.MinimumAtomic, Retain: claim.RetainAtomic,
+		Token: claim.Item.TokenContractAddress, TokenDecimals: claim.Item.TokenDecimals,
+		NativeCeiling: claim.NativeCeiling,
+	}
 }
 
 func buildERC20PlanLeg(
@@ -1219,10 +1076,7 @@ func validERC20Plan(
 		return false
 	}
 	tokenMaximum := token.MaximumFeeAtomic.Coefficient()
-	shortfall := new(big.Int).Sub(new(big.Int).Set(tokenMaximum), claim.NativeCeiling)
-	if shortfall.Sign() < 0 {
-		shortfall.SetInt64(0)
-	}
+	shortfall := sweeps.TopUpShortfall(tokenMaximum, claim.NativeCeiling)
 	aggregate := new(big.Int).Set(tokenMaximum)
 	if shortfall.Sign() == 0 {
 		return len(evidence.legs) == 1 && token.Ordinal == 0 && token.DependsOnLegID == nil &&
@@ -1404,37 +1258,19 @@ func sameERC20PlanLeg(left, right models.EVMSweepERC20PlanLeg) bool {
 		left.RollupFeeAtomic.Cmp(right.RollupFeeAtomic) == 0
 }
 
+// The amount rule, sweeps.Amount, in the row's outcomes: a token's fee is the native's, never its own term.
 func calculateERC20Plan(
 	ceiling, minimum, retain *big.Int,
 ) (models.EVMSweepERC20PlanOutcome, *big.Int) {
-	if ceiling.Sign() == 0 {
-		return models.EVMSweepERC20PlanOutcomeZeroBalance, new(big.Int)
+	verdict, amount := sweeps.Amount(ceiling, minimum, retain, nil)
+	if verdict == sweeps.VerdictTransfer {
+		return models.EVMSweepERC20PlanOutcomeTransfer, amount
 	}
-	available := new(big.Int).Sub(new(big.Int).Set(ceiling), retain)
-	if available.Sign() <= 0 || available.Cmp(minimum) <= 0 {
-		return models.EVMSweepERC20PlanOutcomeBelowThreshold, new(big.Int)
-	}
-	return models.EVMSweepERC20PlanOutcomeTransfer, available
-}
-
-func lowerAtomic(left, right *big.Int) *big.Int {
-	lower := new(big.Int).Set(left)
-	if right.Cmp(lower) < 0 {
-		lower.Set(right)
-	}
-	return lower
+	return models.EVMSweepERC20PlanOutcome(verdict), amount
 }
 
 func erc20TransferCalldata(destination common.Address, amount *big.Int) ([]byte, error) {
-	if destination == (common.Address{}) || amount == nil || amount.Sign() <= 0 ||
-		amount.BitLen() > 256 {
-		return nil, errors.New("invalid EVM ERC-20 transfer calldata")
-	}
-	data := make([]byte, 4+32+32)
-	copy(data[:4], crypto.Keccak256([]byte("transfer(address,uint256)"))[:4])
-	copy(data[4+12:4+32], destination[:])
-	amount.FillBytes(data[4+32:])
-	return data, nil
+	return sweeps.ERC20TransferData(destination, amount)
 }
 
 func calldataDigest(data []byte) string {

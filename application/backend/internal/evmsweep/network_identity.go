@@ -1,42 +1,16 @@
 package evmsweep
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-type identifiedKey struct{}
-
-// Reservation asks each network's identity once a burst: the burst ends at any failed run, and the next asks again.
-// Signing paths never carry it, so every leg that signs asks.
-func identifyOncePerBurst(ctx context.Context) context.Context {
-	return context.WithValue(ctx, identifiedKey{}, ctx.Value(burstKey{}))
-}
-
-// Runs check unless this burst's reservation already saw the network's node answer as itself.
-func onceABurst(ctx context.Context, network uuid.UUID, check func() error) error {
-	seen, _ := ctx.Value(identifiedKey{}).(*sync.Map)
-	if seen != nil {
-		if _, ok := seen.Load(network); ok {
-			return nil
-		}
-	}
-	if err := check(); err != nil {
-		return err
-	}
-	if seen != nil {
-		seen.Store(network, true)
-	}
-	return nil
-}
 
 // Selected, not filtered on: as WHERE clauses a family mismatch would read as zero rows.
 type NetworkIdentity struct {
@@ -216,13 +190,13 @@ func (identity NetworkIdentity) resolvePolicy(
 		return ProtocolProfile{}, AssetPolicy{}, "", "", err
 	}
 	// Per family, not a flat list: an ERC-20 policy on Tron would encode a call the chain cannot run.
-	if !sweepableStandards[identity.AssetStandard][profile.Namespace] {
+	if !sweeps.Sweepable(identity.AssetStandard, profile.Namespace) {
 		return ProtocolProfile{}, AssetPolicy{}, "", "", fmt.Errorf(
 			"%w: asset standard %q is not sweepable on %s",
 			ErrPolicyUnavailable, identity.AssetStandard, profile.Namespace,
 		)
 	}
-	policy, digest, err := policies.resolve(
+	policy, digest, err := policies.Resolve(
 		profile.Namespace, identity.Reference, identity.AssetKey,
 		identity.AssetStandard, identity.AssetDecimals,
 	)
@@ -257,6 +231,10 @@ type sweepReferenceObservationNetwork[N any] struct {
 	reference    string
 	provider     string
 	node         N
+}
+
+func (network sweepReferenceObservationNetwork[N]) pricing() sweeps.ReferenceNetwork {
+	return sweeps.ReferenceNetwork{BlockchainID: network.blockchainID, Reference: network.reference}
 }
 
 func newSweepReferenceObservationNetwork[N any](

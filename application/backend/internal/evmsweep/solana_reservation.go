@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 )
@@ -55,5 +56,5 @@ func validSolanaReservationNetwork(network SolanaPlanningNetwork) bool {
 		matchesPOSIX(SolanaProfile.ReferencePattern, network.reference) &&
 		matchesPOSIX(`^sha256:[0-9a-f]{64}$`, network.policyDigest) &&
 		network.lamportsPerSignature > 0 &&
-		network.lamportsPerSignature <= solanaMaxLamportsPerSignature
+		network.lamportsPerSignature <= sweeps.SolanaMaxLamportsPerSignature
 }

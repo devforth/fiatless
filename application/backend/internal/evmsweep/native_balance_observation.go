@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/sweeps"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -26,7 +27,6 @@ var (
 	ErrNativeObservationConflict = errors.New(
 		"EVM native balance observation conflicts with persisted evidence",
 	)
-	ErrNativeObservationNode = errors.New("EVM native balance observation node identity is invalid")
 )
 
 type NativeBalanceRPC interface {
@@ -46,20 +46,6 @@ func NewNativeObservationNetwork(
 		blockchainID, chainID, provider, node,
 		errors.New("invalid EVM native observation network"),
 	)
-}
-
-// Log-safe: Error() omits the cause so no endpoint or response body reaches a log.
-type NativeObservationRPCError struct{ cause error }
-
-func (e *NativeObservationRPCError) Error() string {
-	return "EVM native balance observation RPC failed"
-}
-
-func (e *NativeObservationRPCError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.cause
 }
 
 type nativeObservationClaim struct {
@@ -147,28 +133,12 @@ func (s *Store) ObserveNativeBalance(
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationNode
 	}
 
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedChainID, err := network.node.ChainID(ctx)
-		if err != nil {
-			return &NativeObservationRPCError{cause: err}
-		}
-		if observedChainID == nil || !observedChainID.IsInt64() || observedChainID.Int64() != network.chainID {
-			return ErrNativeObservationNode
-		}
-		return nil
-	}); err != nil {
-		return models.EVMSweepBalanceObservation{}, false, err
-	}
-	nodeBalance, err := network.node.BalanceAtCanonicalHash(
-		ctx, common.HexToAddress(claim.SourceAddress), common.HexToHash(claim.ReferenceHash),
+	nodeBalance, err := sweeps.ReadEVMNative(
+		ctx, network.blockchainID, network.chainID, network.node, claim.SourceAddress, claim.ReferenceHash,
 	)
 	if err != nil {
-		return models.EVMSweepBalanceObservation{}, false, &NativeObservationRPCError{cause: err}
+		return models.EVMSweepBalanceObservation{}, false, err
 	}
-	if nodeBalance == nil || nodeBalance.Sign() < 0 || nodeBalance.BitLen() > 256 {
-		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationNode
-	}
-	nodeBalance = new(big.Int).Set(nodeBalance)
 
 	var observation models.EVMSweepBalanceObservation
 	var replayed bool
@@ -211,7 +181,7 @@ func (s *Store) prepareNativeObservation(
 	if err != nil {
 		return nativeObservationClaim{}, err
 	}
-	if err := lockSweepPolicy(tx, session, s.policies.current(), !reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.Current(), !reserved); err != nil {
 		return nativeObservationClaim{}, err
 	}
 	reference, block, err := lockNativeObservationReference(tx, session)
@@ -253,7 +223,7 @@ func (s *Store) persistNativeObservation(
 	if !sameNativeObservationSession(session, claim.Session) {
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationStale
 	}
-	if err := lockSweepPolicy(tx, session, s.policies.current(), !claim.Reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.Current(), !claim.Reserved); err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
 	}
 	currentReference, currentReferenceBlock, err := lockNativeObservationReference(tx, session)
@@ -661,17 +631,6 @@ func validObservationProvider(provider string) bool {
 	return observationProviderPattern.MatchString(provider)
 }
 
-// One-sided: head may exceed confirmed (later deposits) but never fall short; the lane mutex owns spending.
-func headBalanceIsConsistent(head, confirmed *big.Int) bool {
-	if head == nil || confirmed == nil {
-		return false
-	}
-	if head.Sign() < 0 || confirmed.Sign() < 0 {
-		return false
-	}
-	return head.Cmp(confirmed) >= 0
-}
-
 type sweepReferenceNode interface {
 	NetworkReference(context.Context) (string, error)
 }
@@ -723,30 +682,12 @@ func observeReferenceNativeBalance[N sweepReferenceNode](
 		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
 	}
 
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedReference, err := network.node.NetworkReference(ctx)
-		if err != nil {
-			return err
-		}
-		if observedReference != network.reference {
-			return chain.nodeErr
-		}
-		return nil
-	}); err != nil {
-		return models.EVMSweepBalanceObservation{}, false, err
-	}
-
-	headBalance, err := chain.balanceAtHead(network.node, ctx, claim.SourceAddress)
+	headBalance, err := sweeps.ReadHead(ctx, network.pricing(), network.node,
+		func(ctx context.Context) (*big.Int, error) {
+			return chain.balanceAtHead(network.node, ctx, claim.SourceAddress)
+		}, claim.ConfirmedAtomic, chain.nodeErr, chain.behindErr)
 	if err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
-	}
-	if !validObservedAtomic(headBalance) {
-		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
-	}
-	headBalance = new(big.Int).Set(headBalance)
-	// Refuse, never clamp: a lower head balance means the ledger believes in money the chain does not show.
-	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
-		return models.EVMSweepBalanceObservation{}, false, chain.behindErr
 	}
 
 	var observation models.EVMSweepBalanceObservation

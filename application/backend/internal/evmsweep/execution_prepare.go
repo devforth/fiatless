@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -107,7 +108,7 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 			return ErrExecutionLeaseLost
 		}
 		authority, err := lockPreparationAuthority(
-			tx, s.policies.current(), lease, session, preIdentity, signedAlready,
+			tx, s.policies.Current(), lease, session, preIdentity, signedAlready,
 		)
 		if err != nil {
 			return err
@@ -531,7 +532,7 @@ func validatePreparationPlanFreshness(
 				return ErrStalePlanEvidence
 			}
 			// A newer look must still show the balance the plan was built on.
-			if lowerAtomic(
+			if sweeps.Lower(
 				signedOn.ConfirmedEffectsBalanceAtomic.Coefficient(),
 				signedOn.NodeBalanceAtomic.Coefficient(),
 			).Cmp(plan.BalanceCeilingAtomic.Coefficient()) < 0 {
@@ -619,11 +620,11 @@ func validatePreparationPlanFreshness(
 			return ErrStalePlanEvidence
 		}
 		// A newer look must still show both balances the plan was built on.
-		if lowerAtomic(
+		if sweeps.Lower(
 			signedOn.ConfirmedEffectsTokenBalanceAtomic.Coefficient(),
 			signedOn.NodeTokenBalanceAtomic.Coefficient(),
 		).Cmp(plan.TokenBalanceCeilingAtomic.Coefficient()) < 0 ||
-			lowerAtomic(
+			sweeps.Lower(
 				signedOn.ConfirmedEffectsNativeBalanceAtomic.Coefficient(),
 				signedOn.NodeNativeBalanceAtomic.Coefficient(),
 			).Cmp(plan.NativeBalanceCeilingAtomic.Coefficient()) < 0 {
@@ -754,11 +755,11 @@ func validateDependentTokenLegEvidence(
 	); err != nil {
 		return ErrExecutionConflict
 	}
-	native := lowerAtomic(
+	native := sweeps.Lower(
 		observation.ConfirmedEffectsNativeBalanceAtomic.Coefficient(),
 		observation.NodeNativeBalanceAtomic.Coefficient(),
 	)
-	token := lowerAtomic(
+	token := sweeps.Lower(
 		observation.ConfirmedEffectsTokenBalanceAtomic.Coefficient(),
 		observation.NodeTokenBalanceAtomic.Coefficient(),
 	)

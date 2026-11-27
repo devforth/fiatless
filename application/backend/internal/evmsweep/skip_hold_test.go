@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fiatless/internal/depositrecon"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -95,13 +96,13 @@ func TestASkipHoldsFromWhenItWasMadeNotFromItsEnrolment(t *testing.T) {
 	time.Sleep(3500 * time.Millisecond)
 	testutil.MustExec(t, f.db, `
 		UPDATE evm_sweep_items SET status = 'skipped', skip_reason_code = ?, updated_at = clock_timestamp()
-		 WHERE blockchain_id = ? AND status = 'queued'`, xrplTreasuryUnfunded, f.blockchainID)
+		 WHERE blockchain_id = ? AND status = 'queued'`, sweeps.XRPLTreasuryUnfunded, f.blockchainID)
 	if _, err := f.store.CompleteFinishedSessions(ctx, []uuid.UUID{f.blockchainID}); err != nil {
 		t.Fatal(err)
 	}
 	f.holdSession(t, "zero_balance")
 	for _, wallet := range []uuid.UUID{f.depositID, idle} {
-		if got := f.newestItem(t, wallet); got != "skipped/"+xrplTreasuryUnfunded {
+		if got := f.newestItem(t, wallet); got != "skipped/"+sweeps.XRPLTreasuryUnfunded {
 			t.Fatalf("a wallet skipped a moment ago was planned again (%s): its hold ran from its enrolment", got)
 		}
 	}

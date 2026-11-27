@@ -3,11 +3,12 @@ package evmsweep
 import (
 	"context"
 	"math/big"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"fiatless/internal/sweeps"
+	"fiatless/internal/tasks"
 	"fiatless/internal/tronoutbound"
 )
 
@@ -106,9 +107,14 @@ func TestALegThatSignsReadsTheNetworksIdentityItself(t *testing.T) {
 		referenceBlock: tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)},
 	}}
 	worker := f.workerOver(t, node)
-	seen := new(sync.Map)
-	seen.Store(f.blockchainID, true)
-	if err := worker.ProcessNext(context.WithValue(context.Background(), burstKey{}, seen)); err != nil {
+	// The burst's reservation saw the network answer as itself, then the leg signs in the same burst.
+	run := tasks.Burst(tasks.Task{Do: func(ctx context.Context) error {
+		if err := sweeps.OnceABurst(sweeps.IdentifyOncePerBurst(ctx), f.blockchainID, func() error { return nil }); err != nil {
+			return err
+		}
+		return worker.ProcessNext(ctx)
+	}}, 0)
+	if err := run.Do(context.Background()); err != nil {
 		t.Fatalf("broadcast the leg: %v", err)
 	}
 	if got := node.references.Load(); got == 0 {

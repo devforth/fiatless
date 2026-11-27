@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tronoutbound"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -366,6 +367,12 @@ func TestReplayFenceValidityIsPerFamily(t *testing.T) {
 	if validReplayFenceForProfile(TronProfile, 56) {
 		t.Fatal("an EIP-155 fence was accepted on Tron")
 	}
+	if !validReplayFenceForProfile(SolanaProfile, 0) {
+		t.Fatal("a Solana item with no EIP-155 fence is rejected")
+	}
+	if validReplayFenceForProfile(SolanaProfile, 1) {
+		t.Fatal("a Solana item carrying an EIP-155 chain id is accepted")
+	}
 }
 
 // A deposit that needs a top-up never held TRX, so it is unactivated and the sender pays account creation.
@@ -377,12 +384,12 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 		AccountCreationSun: 1_000_000,
 	}
 
-	plain, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
+	plain, err := sweeps.TronMaximumFeeSun(sweeps.TronNativeTransferRequirement(), prices)
 	if err != nil {
 		t.Fatalf("price a plain transfer: %v", err)
 	}
-	activating, err := tronMaximumFeeSun(
-		TronAccountActivatingTransferRequirement(), prices,
+	activating, err := sweeps.TronMaximumFeeSun(
+		sweeps.TronAccountActivatingTransferRequirement(), prices,
 	)
 	if err != nil {
 		t.Fatalf("price an activating transfer: %v", err)
@@ -397,8 +404,8 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 	}
 	free := prices
 	free.AccountCreationSun = 0
-	zeroCost, err := tronMaximumFeeSun(
-		TronAccountActivatingTransferRequirement(), free,
+	zeroCost, err := sweeps.TronMaximumFeeSun(
+		sweeps.TronAccountActivatingTransferRequirement(), free,
 	)
 	if err != nil {
 		t.Fatalf("price against a zero activation fee: %v", err)
@@ -409,18 +416,9 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 	// A negative parameter is a node answering nonsense, not a discount.
 	broken := prices
 	broken.AccountCreationSun = -1
-	if _, err := tronMaximumFeeSun(
-		TronAccountActivatingTransferRequirement(), broken,
+	if _, err := sweeps.TronMaximumFeeSun(
+		sweeps.TronAccountActivatingTransferRequirement(), broken,
 	); err == nil {
 		t.Fatal("a negative activation fee was accepted")
-	}
-	// The fee model is part of the policy digest, so this change must show in it.
-	if !strings.Contains(
-		tronFeePolicyDigestInput(320, 400), "top_up_assumes_account_activation=true",
-	) {
-		t.Fatal("the fee policy digest does not cover the activation assumption")
-	}
-	if !strings.Contains(tronFeePolicyDigestInput(320, 400), "v3") {
-		t.Fatal("the fee policy version was not bumped for the new derivation")
 	}
 }

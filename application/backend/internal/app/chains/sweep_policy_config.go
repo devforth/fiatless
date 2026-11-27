@@ -1,6 +1,6 @@
 package chains
 
-import "fiatless/internal/evmsweep"
+import "fiatless/internal/sweeps"
 
 type sweepPolicyChain struct {
 	label string
@@ -12,19 +12,19 @@ type sweepPolicyChain struct {
 var (
 	evmSweepPolicyChain = sweepPolicyChain{
 		label:                "EVM",
-		referenceMaxBlockGap: evmsweep.DefaultReferenceMaxBlockGap,
+		referenceMaxBlockGap: sweeps.DefaultReferenceMaxBlockGap,
 	}
 	tronSweepPolicyChain = sweepPolicyChain{
-		label: "Tron", namespace: evmsweep.TronProfile.Namespace,
-		referenceMaxBlockGap: evmsweep.TronReferenceMaxBlockGap,
+		label: "Tron", namespace: sweeps.TronProfile.Namespace,
+		referenceMaxBlockGap: sweeps.TronReferenceMaxBlockGap,
 	}
 	solanaSweepPolicyChain = sweepPolicyChain{
-		label: "Solana", namespace: evmsweep.SolanaProfile.Namespace,
-		referenceMaxBlockGap: evmsweep.SolanaReferenceMaxBlockGap,
+		label: "Solana", namespace: sweeps.SolanaProfile.Namespace,
+		referenceMaxBlockGap: sweeps.SolanaReferenceMaxBlockGap,
 	}
 	xrplSweepPolicyChain = sweepPolicyChain{
-		label: "XRPL", namespace: evmsweep.XRPLProfile.Namespace,
-		referenceMaxBlockGap: evmsweep.XRPLReferenceMaxBlockGap,
+		label: "XRPL", namespace: sweeps.XRPLProfile.Namespace,
+		referenceMaxBlockGap: sweeps.XRPLReferenceMaxBlockGap,
 	}
 )
 

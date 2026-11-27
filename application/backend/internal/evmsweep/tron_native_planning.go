@@ -6,17 +6,17 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 )
 
-var (
-	ErrTronPlanningNode = errors.New("Tron sweep planning node identity is invalid")
-	ErrNoTronPlanItem   = errors.New("no eligible Tron native sweep item")
-)
+var ErrNoTronPlanItem = errors.New("no eligible Tron native sweep item")
+
+// The fee_policy a Tron plan row records.
+const tronSweepFeePolicy = "normal"
 
 type TronPlanningNetwork struct {
 	blockchainID uuid.UUID
@@ -32,6 +32,10 @@ type TronPlanningNetwork struct {
 func (network TronPlanningNetwork) WithFeeLimit(sun int64) TronPlanningNetwork {
 	network.feeLimitSun = sun
 	return network
+}
+
+func (network TronPlanningNetwork) pricing() sweeps.ReferenceNetwork {
+	return sweeps.ReferenceNetwork{BlockchainID: network.blockchainID, Reference: network.reference}
 }
 
 func NewTronPlanningNetwork(
@@ -82,89 +86,35 @@ func (s *Store) PlanTronNativeLeg(
 				return validTronNativePlan(plan, claim, network)
 			},
 			sameClaim: sameNativePlanClaim,
-			needsFee:  nativePlanNeedsFee,
-			quote: func(
-				ctx context.Context, claim nativePlanClaim, quoteStartedAt time.Time,
-			) (*referenceNativeFeeEvidence, error) {
-				return quoteTronNativeFee(ctx, claim, network, quoteStartedAt)
+			price: func(ctx context.Context, claim nativePlanClaim, now sweeps.Clock) (sweeps.Plan, error) {
+				return sweeps.PriceTronNative(
+					ctx, network.node, network.pricing(), nativeHolding(claim, claim.RetainAtomic), now,
+				)
 			},
-			build: func(
-				claim nativePlanClaim, fee *referenceNativeFeeEvidence,
-			) (models.EVMSweepNativePlan, error) {
-				return buildTronNativePlan(claim, network, fee)
+			build: func(claim nativePlanClaim, priced sweeps.Plan) (models.EVMSweepNativePlan, error) {
+				return buildTronNativePlan(claim, network, priced)
 			},
 		})
-}
-
-func quoteTronNativeFee(
-	ctx context.Context,
-	claim nativePlanClaim,
-	network TronPlanningNetwork,
-	quoteStartedAt time.Time,
-) (*referenceNativeFeeEvidence, error) {
-	// Identity first: a node on the wrong network returns well-formed prices for another chain.
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedReference, err := network.node.NetworkReference(ctx)
-		if err != nil {
-			return err
-		}
-		if observedReference != network.reference {
-			return ErrTronPlanningNode
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-
-	// Stamped before the round trip, so its duration counts against the freshness window.
-	if quoteStartedAt.IsZero() {
-		return nil, errors.New("Tron fee quote requires a database timestamp")
-	}
-	prices, err := network.node.FeePricesAtHead(ctx)
-	if err != nil {
-		return nil, err
-	}
-	maximumFeeSun, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrTronPlanningNode, err)
-	}
-	// Anchored to the observation's canonical block, where the balance was projected, not the head.
-	if claim.Observation.BlockHash == "" {
-		return nil, fmt.Errorf("%w: observation carries no canonical block hash", ErrTronPlanningNode)
-	}
-	return &referenceNativeFeeEvidence{
-		maximumFeeAtomic: maximumFeeSun,
-		quoteStartedAt:   quoteStartedAt,
-		blockHash:        claim.Observation.BlockHash,
-		blockPosition:    claim.Observation.BlockPosition,
-	}, nil
 }
 
 func buildTronNativePlan(
 	claim nativePlanClaim,
 	network TronPlanningNetwork,
-	fee *referenceNativeFeeEvidence,
+	priced sweeps.Plan,
 ) (models.EVMSweepNativePlan, error) {
-	var maximumFee *big.Int
-	if fee != nil {
-		maximumFee = big.NewInt(fee.maximumFeeAtomic)
-	}
-	outcome, amount := calculateNativePlan(
-		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, maximumFee,
-	)
-	plan := newNativePlanShell(claim, outcome, amount, claim.RetainAtomic)
-	if fee == nil {
+	plan := newNativePlanShell(claim, nativeOutcome(priced.Verdict), priced.Amount, claim.RetainAtomic)
+	if priced.Quote == nil {
 		return plan, nil
 	}
 	plan.FeeMode = models.EVMSweepFeeModeTronResource
 	plan.FeePolicy = tronSweepFeePolicy
 	plan.FeeProvider = network.provider
 	plan.FeePolicyDigest = network.policyDigest
-	quoteStartedAt := fee.quoteStartedAt
+	quoteStartedAt := priced.Quote.StartedAt
 	plan.FeeQuoteStartedAt = &quoteStartedAt
-	plan.FeeObservedBlockHash = fee.blockHash
-	plan.FeeObservedBlockPosition = fee.blockPosition
-	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
+	plan.FeeObservedBlockHash = priced.Quote.BlockHash
+	plan.FeeObservedBlockPosition = priced.Quote.BlockPosition
+	plan.MaximumFeeAtomic = exactAtomic(priced.MaxFee)
 	plan.GasLimit = 0
 	return plan, nil
 }

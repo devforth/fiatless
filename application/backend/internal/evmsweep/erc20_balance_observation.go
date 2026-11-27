@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -22,7 +23,6 @@ var (
 	ErrERC20ObservationConflict = errors.New(
 		"EVM ERC-20 balance observation conflicts with persisted evidence",
 	)
-	ErrERC20ObservationNode = errors.New("EVM ERC-20 balance observation node identity is invalid")
 )
 
 type ERC20BalanceRPC interface {
@@ -48,20 +48,6 @@ func NewERC20ObservationNetwork(
 		blockchainID, chainID, provider, node,
 		errors.New("invalid EVM ERC-20 observation network"),
 	)
-}
-
-// Log-safe: Error() omits the cause so no endpoint or response body reaches a log.
-type ERC20ObservationRPCError struct{ cause error }
-
-func (e *ERC20ObservationRPCError) Error() string {
-	return "EVM ERC-20 balance observation RPC failed"
-}
-
-func (e *ERC20ObservationRPCError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.cause
 }
 
 type erc20ObservationClaim struct {
@@ -138,43 +124,11 @@ func (s *Store) ObserveERC20Balances(
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationNode
 	}
 
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedChainID, err := network.node.ChainID(ctx)
-		if err != nil {
-			return &ERC20ObservationRPCError{cause: err}
-		}
-		if observedChainID == nil || !observedChainID.IsInt64() ||
-			observedChainID.Int64() != network.chainID {
-			return ErrERC20ObservationNode
-		}
-		return nil
-	}); err != nil {
+	tokenBalance, nativeBalance, err := sweeps.ReadERC20(ctx, network.blockchainID, network.chainID, network.node,
+		claim.SourceAddress, claim.TokenContractAddress, claim.ReferenceHash)
+	if err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
-
-	source := common.HexToAddress(claim.SourceAddress)
-	blockHash := common.HexToHash(claim.ReferenceHash)
-	tokenBalance, err := network.node.ERC20BalanceAtCanonicalHash(
-		ctx, source, common.HexToAddress(claim.TokenContractAddress), blockHash,
-	)
-	if err != nil {
-		return models.EVMSweepERC20BalanceObservation{}, false,
-			&ERC20ObservationRPCError{cause: err}
-	}
-	if !validObservedAtomic(tokenBalance) {
-		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationNode
-	}
-	tokenBalance = new(big.Int).Set(tokenBalance)
-
-	nativeBalance, err := network.node.BalanceAtCanonicalHash(ctx, source, blockHash)
-	if err != nil {
-		return models.EVMSweepERC20BalanceObservation{}, false,
-			&ERC20ObservationRPCError{cause: err}
-	}
-	if !validObservedAtomic(nativeBalance) {
-		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationNode
-	}
-	nativeBalance = new(big.Int).Set(nativeBalance)
 
 	var observation models.EVMSweepERC20BalanceObservation
 	var replayed bool
@@ -219,7 +173,7 @@ func (s *Store) prepareERC20Observation(
 		}
 		return erc20ObservationClaim{}, err
 	}
-	if err := lockSweepPolicy(tx, session, s.policies.current(), !reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.Current(), !reserved); err != nil {
 		return erc20ObservationClaim{}, err
 	}
 	reference, block, err := lockNativeObservationReference(tx, session)
@@ -278,7 +232,7 @@ func (s *Store) persistERC20Observation(
 	if !sameNativeObservationSession(session, claim.Session) {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationStale
 	}
-	if err := lockSweepPolicy(tx, session, s.policies.current(), !claim.Reserved); err != nil {
+	if err := lockSweepPolicy(tx, session, s.policies.Current(), !claim.Reserved); err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
 	currentReference, currentBlock, err := lockNativeObservationReference(tx, session)
@@ -667,56 +621,21 @@ func observeReferenceTokenBalances[N sweepReferenceNode](
 		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
 	}
 
-	if err := onceABurst(ctx, network.blockchainID, func() error {
-		observedReference, err := network.node.NetworkReference(ctx)
-		if err != nil {
-			return err
+	var held func(context.Context) (*big.Int, error)
+	if chain.tokenBalanceHeld != nil {
+		held = func(ctx context.Context) (*big.Int, error) {
+			return chain.tokenBalanceHeld(ctx, network.node, claim.SourceAddress, claim.TokenContractAddress)
 		}
-		if observedReference != network.reference {
-			return chain.nodeErr
-		}
-		return nil
-	}); err != nil {
-		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
-
-	tokenBalance, err := chain.tokenBalanceAtHead(
-		ctx, network.node, claim.SourceAddress, claim.TokenContractAddress,
-	)
+	tokenBalance, nativeBalance, err := sweeps.ReadHeadToken(ctx, network.pricing(), network.node,
+		func(ctx context.Context) (*big.Int, error) {
+			return chain.tokenBalanceAtHead(ctx, network.node, claim.SourceAddress, claim.TokenContractAddress)
+		}, held, func(ctx context.Context) (*big.Int, error) {
+			return chain.nativeBalanceAtHead(network.node, ctx, claim.SourceAddress)
+		}, claim.ConfirmedTokenAtomic, chain.nodeErr, chain.behindErr)
 	if err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
-	if !validObservedAtomic(tokenBalance) {
-		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
-	}
-	tokenBalance = new(big.Int).Set(tokenBalance)
-	if !headBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
-		if chain.tokenBalanceHeld == nil {
-			return models.EVMSweepERC20BalanceObservation{}, false, chain.behindErr
-		}
-		// Not behind if the wallet holds the rest elsewhere: the plan moves what the head read holds, never more.
-		held, err := chain.tokenBalanceHeld(ctx, network.node, claim.SourceAddress, claim.TokenContractAddress)
-		if err != nil {
-			return models.EVMSweepERC20BalanceObservation{}, false, err
-		}
-		if !validObservedAtomic(held) {
-			return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
-		}
-		if !headBalanceIsConsistent(held, claim.ConfirmedTokenAtomic) {
-			return models.EVMSweepERC20BalanceObservation{}, false, chain.behindErr
-		}
-	}
-
-	nativeBalance, err := chain.nativeBalanceAtHead(
-		network.node, ctx, claim.SourceAddress,
-	)
-	if err != nil {
-		return models.EVMSweepERC20BalanceObservation{}, false, err
-	}
-	if !validObservedAtomic(nativeBalance) {
-		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
-	}
-	nativeBalance = new(big.Int).Set(nativeBalance)
 
 	var observation models.EVMSweepERC20BalanceObservation
 	var replayed bool

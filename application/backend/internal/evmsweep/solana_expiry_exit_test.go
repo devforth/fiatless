@@ -6,9 +6,10 @@ import (
 	"errors"
 	"fiatless/internal/testutil"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgconn"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/models"

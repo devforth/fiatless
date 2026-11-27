@@ -14,6 +14,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tasks"
 	"fiatless/internal/treasurycustody"
 	"fiatless/internal/tronoutbound"
@@ -73,11 +74,9 @@ func sweepSessionCandidates(
 		   -- The network's pace: a pass opens only once the asset's newest one started that long ago.
 		   AND (? OR NOT EXISTS (
 		       SELECT 1
-		         FROM chain_sweep_switches AS pace
-		         JOIN evm_sweep_sessions AS recent
-		           ON recent.blockchain_id = pace.blockchain_id AND recent.chain_asset_id = asset.id
-		        WHERE pace.blockchain_id = deposit.blockchain_id AND pace.interval_minutes IS NOT NULL
-		          AND recent.created_at > clock_timestamp() - make_interval(mins => pace.interval_minutes)))
+		         FROM evm_sweep_sessions AS recent
+		        WHERE recent.blockchain_id = deposit.blockchain_id AND recent.chain_asset_id = asset.id
+		          AND `+sweeps.PaceHeld("recent")+`))
 		   AND deposit.status = 'active'
 		   AND deposit.history_sync_status = 'completed'
 		   AND NOT EXISTS (
@@ -380,7 +379,7 @@ func (s *Store) queueDueEVMSessions(
 	if s == nil || s.db == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	if err := refreshPolicies(ctx, s.policies); err != nil {
+	if err := sweeps.RefreshPolicies(ctx, s.policies); err != nil {
 		return err
 	}
 	if _, err := s.CompleteFinishedSessions(ctx, blockchainIDs); err != nil {
@@ -443,7 +442,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	ctx = identifyOncePerBurst(ctx)
+	ctx = sweeps.IdentifyOncePerBurst(ctx)
 	accepted, waiting := map[uuid.UUID]string{}, []uuid.UUID{}
 	if err := w.planning.holdRefusedTreasuries(ctx, w.networkIDs, models.AssetStandardEVMERC20,
 		func(ctx context.Context, target treasuryProbeTarget) (bool, error) {
@@ -542,7 +541,7 @@ func (w *SweepWorker) reserveCandidate(
 	}
 	if err == nil || errors.Is(err, ErrNoReservablePlan) {
 		// Reserved, or the plan said do not sweep and the item is already durably skipped.
-		markMoved(ctx)
+		tasks.MarkMoved(ctx)
 		return nil
 	}
 	if errors.Is(err, ErrAddressLaneBusy) || errors.Is(err, ErrTreasuryHold) {
