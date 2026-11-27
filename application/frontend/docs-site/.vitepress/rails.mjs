@@ -19,6 +19,10 @@ export const FAMILIES = {
     settled: 'confirmed',
     overlays: { reorged: 'After a reorg' },
   },
+  // sendWebhookTestEvent's one event: no states either.
+  endpoint: {
+    title: 'Test event',
+  },
 }
 
 // An event's JSON body in the catalog: its schema, its first example, and every example.

@@ -53,16 +53,17 @@ type fakePublicAPIStore struct {
 	withdrawalDescriptor    repositories.WithdrawalDestinationDescriptor
 	withdrawalDescriptorErr error
 
-	webhookEndpoint    repositories.WebhookEndpointRecord
-	webhookEndpoints   []repositories.WebhookEndpointRecord
-	webhookCreated     bool
-	webhookQuery       repositories.WebhookEndpointListQuery
-	webhookIDs         []uuid.UUID
-	webhookReasonCodes []string
-	webhookParams      []repositories.RegisterWebhookEndpointParams
+	webhookEndpoint  repositories.WebhookEndpointRecord
+	webhookEndpoints []repositories.WebhookEndpointRecord
+	webhookCreated   bool
+	webhookQuery     repositories.WebhookEndpointListQuery
+	webhookIDs       []uuid.UUID
+	webhookParams    []repositories.RegisterWebhookEndpointParams
+	webhookSettings  []repositories.WebhookEndpointSettings
 
 	webhookDelivery   repositories.WebhookDeliveryRecord
 	webhookDeliveries []repositories.WebhookDeliveryRecord
+	webhookBody       []byte
 	deliveryQuery     repositories.WebhookDeliveryListQuery
 	replayCreated     bool
 	replayRequestedBy []string
@@ -189,11 +190,29 @@ func (s *fakePublicAPIStore) ListWebhookEndpoints(_ context.Context, query repos
 	return s.webhookEndpoints, s.err
 }
 
-func (s *fakePublicAPIStore) DisableWebhookEndpoint(_ context.Context, id uuid.UUID, reasonCode, _ string) (repositories.WebhookEndpointRecord, error) {
+func (s *fakePublicAPIStore) UpdateWebhookEndpoint(_ context.Context, id uuid.UUID, settings repositories.WebhookEndpointSettings, _ string) (repositories.WebhookEndpointRecord, error) {
+	s.record("UpdateWebhookEndpoint")
+	s.webhookIDs = append(s.webhookIDs, id)
+	s.webhookSettings = append(s.webhookSettings, settings)
+	return s.webhookEndpoint, s.err
+}
+
+func (s *fakePublicAPIStore) DisableWebhookEndpoint(_ context.Context, id uuid.UUID, _ string) (repositories.WebhookEndpointRecord, error) {
 	s.record("DisableWebhookEndpoint")
 	s.webhookIDs = append(s.webhookIDs, id)
-	s.webhookReasonCodes = append(s.webhookReasonCodes, reasonCode)
 	return s.webhookEndpoint, s.err
+}
+
+func (s *fakePublicAPIStore) SendWebhookTestEvent(_ context.Context, id uuid.UUID, _ string) (repositories.WebhookDeliveryRecord, error) {
+	s.record("SendWebhookTestEvent")
+	s.webhookIDs = append(s.webhookIDs, id)
+	return s.webhookDelivery, s.err
+}
+
+func (s *fakePublicAPIStore) GetWebhookDelivery(_ context.Context, id uuid.UUID) (repositories.WebhookDeliveryDetail, error) {
+	s.record("GetWebhookDelivery")
+	s.webhookIDs = append(s.webhookIDs, id)
+	return repositories.WebhookDeliveryDetail{WebhookDeliveryRecord: s.webhookDelivery, Body: s.webhookBody}, s.err
 }
 
 func (s *fakePublicAPIStore) RotateWebhookEndpointSecret(_ context.Context, id uuid.UUID, _ string) (repositories.WebhookEndpointRecord, error) {
@@ -237,9 +256,12 @@ func TestPublicAPIRegisterMountsOnlyApprovedSlice(t *testing.T) {
 
 		"POST /api/v1/webhook-endpoints":                    {},
 		"GET /api/v1/webhook-endpoints":                     {},
+		"POST /api/v1/webhook-endpoints/{id}":               {},
 		"POST /api/v1/webhook-endpoints/{id}/disable":       {},
 		"POST /api/v1/webhook-endpoints/{id}/rotate-secret": {},
+		"POST /api/v1/webhook-endpoints/{id}/test":          {},
 		"GET /api/v1/webhook-deliveries":                    {},
+		"GET /api/v1/webhook-deliveries/{id}":               {},
 		"POST /api/v1/webhook-deliveries/{id}/replay":       {},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -297,6 +319,17 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 		{name: "list webhook endpoints", operationID: "listWebhookEndpoints", methodName: "ListWebhookEndpoints", handler: func(h *Handler) apiHandler { return h.ListWebhookEndpoints }, request: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/api/v1/webhook-endpoints", nil)
 		}, wantStatus: http.StatusOK},
+		{name: "update webhook endpoint", operationID: "updateWebhookEndpoint", methodName: "UpdateWebhookEndpoint", handler: func(h *Handler) apiHandler { return h.UpdateWebhookEndpoint }, request: func() *http.Request {
+			request := jsonRequest(http.MethodPost, "/api/v1/webhook-endpoints/"+resourceID.String(), `{"events":["payout.failed"]}`, false)
+			request.SetPathValue("id", resourceID.String())
+			return request
+		}, wantStatus: http.StatusOK},
+		{name: "send a webhook test event", operationID: "sendWebhookTestEvent", methodName: "SendWebhookTestEvent", handler: func(h *Handler) apiHandler { return h.SendWebhookTestEvent }, request: func() *http.Request {
+			return pathRequest(http.MethodPost, "/api/v1/webhook-endpoints/"+resourceID.String()+"/test", resourceID)
+		}, wantStatus: http.StatusCreated},
+		{name: "get webhook delivery", operationID: "getWebhookDelivery", methodName: "GetWebhookDelivery", handler: func(h *Handler) apiHandler { return h.GetWebhookDelivery }, request: func() *http.Request {
+			return pathRequest(http.MethodGet, "/api/v1/webhook-deliveries/"+resourceID.String(), resourceID)
+		}, wantStatus: http.StatusOK},
 		{name: "disable webhook endpoint", operationID: "disableWebhookEndpoint", methodName: "DisableWebhookEndpoint", handler: func(h *Handler) apiHandler { return h.DisableWebhookEndpoint }, request: func() *http.Request {
 			return pathRequest(http.MethodPost, "/api/v1/webhook-endpoints/"+resourceID.String()+"/disable", resourceID)
 		}, wantStatus: http.StatusOK},
@@ -333,7 +366,7 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 			}
 			delivery := repositories.WebhookDeliveryRecord{
 				ID: resourceID, EndpointID: resourceID, EventID: resourceID, EventType: "payout.queued", Status: "failed",
-				AttemptCount: 12, MaxAttempts: 12, TerminalAt: &now, OccurredAt: now, CreatedAt: now, UpdatedAt: now,
+				AttemptCount: 12, CompletedAt: &now, OccurredAt: now, CreatedAt: now, UpdatedAt: now,
 			}
 			store := &fakePublicAPIStore{
 				networks: []repositories.ExternalNetworkRecord{{
@@ -375,6 +408,8 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 				webhookCreated:    test.created,
 				webhookDelivery:   delivery,
 				webhookDeliveries: []repositories.WebhookDeliveryRecord{delivery},
+				webhookBody: []byte(fmt.Sprintf(`{"id":%q,"type":"payout.queued","aggregate_type":"withdrawal",`+
+					`"aggregate_id":%q,"schema_version":1,"occurred_at":"2026-07-12T10:00:00Z","data":{}}`, resourceID, resourceID)),
 			}
 			handler := newTestHandler(store)
 			handler.now = func() time.Time { return now }

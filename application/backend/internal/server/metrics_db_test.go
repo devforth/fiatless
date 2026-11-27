@@ -128,8 +128,8 @@ func TestTheWebhookDeliveryAgeCountsOnlyWhatIsDue(t *testing.T) {
 	exhausted := due(active, "-30 minutes")
 	mustSeed(t, db, `UPDATE webhook_deliveries SET attempt_count = max_attempts WHERE id = ?`, exhausted)
 	due(disabled, "-1 hour")
-	mustSeed(t, db, `UPDATE webhook_endpoints SET status = 'disabled', disabled_reason_code = 'metrics_test',
-		updated_at = clock_timestamp() WHERE id = ?`, disabled)
+	mustSeed(t, db, `UPDATE webhook_endpoints SET status = 'disabled', updated_at = clock_timestamp() WHERE id = ?`,
+		disabled)
 	due(active, "-2 minutes")
 	if got := age(); got < 115 || got > 300 {
 		t.Fatalf("the oldest due delivery aged %.1f s, want about 120: only the one due 2 minutes ago counts", got)

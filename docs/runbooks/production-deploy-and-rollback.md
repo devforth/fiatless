@@ -359,9 +359,7 @@ deliveries, and all webhook work queues behind it meanwhile. Stop the `api`
 before step 4 (`docker compose --env-file /path/to/operator.env -f compose.yml
 stop api`), then run steps 4 and 5; the console reads no webhook table. Beside a new
 replica, an older one's webhook lane delivers `transaction.detected` to every
-endpoint, the opted-out ones too, lets no outcome supersede it, and leaves a
-delivery whose lease expired on its last attempt pending; the new lane
-dead-letters that one.
+endpoint, the opted-out ones too, and lets no outcome supersede it.
 
 Migration 137
 (`137_final_webhook_deliveries_are_counted_as_they_end_and_expire_after_the_replay_window`)

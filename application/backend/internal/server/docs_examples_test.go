@@ -146,7 +146,7 @@ func TestDocsExamples(t *testing.T) {
 func TestDocsExampleComparison(t *testing.T) {
 	sent := map[string]any{
 		"id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f", "created_at": "2026-09-24T12:34:56.123456Z",
-		"secret": "whsec_" + strings.Repeat("ab", 32), "amount": "0.5", "tag": nil, "items": []any{1.0},
+		"secret": "whsec_" + strings.Repeat("ab", 21) + "a=", "amount": "0.5", "tag": nil, "items": []any{1.0},
 	}
 	shown := func(key string, value any) map[string]any {
 		page := map[string]any{}
@@ -500,7 +500,8 @@ func (install docsInstall) run(spec docsSpec, example docsExample, vars map[stri
 	return nil
 }
 
-var docsSecret = regexp.MustCompile(`^whsec_[0-9a-f]{64}$`)
+// Standard Webhooks' form: whsec_ and the base64 of 32 key bytes.
+var docsSecret = regexp.MustCompile(`^whsec_[A-Za-z0-9+/]{43}=$`)
 
 // Keys and types always; ids, times and secrets by format; everything else by value.
 func compareDocsExample(shown, sent any, path string, problems *[]string) {

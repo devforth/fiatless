@@ -1,28 +1,60 @@
 # Verify signatures
 
-Recompute the HMAC-SHA256 in `X-Fiatless-Signature` with your endpoint's `secret`, and compare. Reject the request when the MAC differs or its time is outside the window.
+<a href="https://www.standardwebhooks.com" rel="noopener"><img src="./standard-webhooks.svg" width="120" height="45" alt="Webhooks follow the Standard Webhooks spec"></a>
 
-## The header
+Every request is signed as [Standard Webhooks](https://www.standardwebhooks.com) defines, so its official libraries verify it with your endpoint's `secret` as it is. Verify before you trust the body, and reject the request when the check fails.
 
-`X-Fiatless-Signature: t=<unix time>,w=<window>,v1=<hex MAC>`
+## With a library
 
-| Key | Value |
+The libraries take the whole `whsec_…` secret and the raw request bytes, before any JSON parsing, and refuse a request whose time is more than 5 minutes from your clock. Install one:
+
+```sh
+npm install standardwebhooks      # Node
+pip install standardwebhooks      # Python
+go get github.com/standard-webhooks/standard-webhooks/libraries
+```
+
+::: code-group
+
+```js [Node]
+import { Webhook } from 'standardwebhooks'
+
+const webhook = new Webhook(process.env.FIATLESS_WEBHOOK_SECRET) // the whole whsec_… string
+const event = webhook.verify(rawBody, request.headers) // throws unless the install signed it
+```
+
+```py [Python]
+from standardwebhooks.webhooks import Webhook
+
+webhook = Webhook(os.environ["FIATLESS_WEBHOOK_SECRET"])  # the whole whsec_… string
+event = webhook.verify(raw_body, request.headers)  # raises unless the install signed it
+```
+
+<<< @/../../backend/internal/webhooks/standard_webhooks_test.go#library [Go]
+
+:::
+
+A test of the install sends a real delivery and checks it with the official Go library, and checks that the library refuses it once a byte changes, its time is stale or it is signed the way the install did before.
+
+## The headers
+
+| Header | Value |
 |---|---|
-| `t=` | Unix time of this attempt, in seconds |
-| `w=` | The window in seconds, now {{ facts.signature_window_s }} |
-| `v1=` | The MAC, in hex |
+| `webhook-id` | The event's `id`. Deduplicate on it. |
+| `webhook-timestamp` | Unix time of this attempt, in seconds |
+| `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of this attempt. The spec allows a space-separated list; the install sends one entry. |
 
-The MAC covers `w=`, so nobody can widen the window. Ignore keys you do not know.
+## Check a request by hand
 
-## Check a request
+Only where no library fits your language:
 
 1. Take the raw request bytes, before any JSON parsing.
-2. Split the header at each comma, and each part at its first `=`.
-3. Compute HMAC-SHA256 over `"<t>.<w>."` followed by the raw bytes. The key is the whole `whsec_…` string, not its hex decoding.
-4. Compare the result with `v1=` in constant time.
-5. Reject the request when `t=` is more than `w=` seconds from your clock, in either direction.
+2. Take your secret without its leading whsec_, and decode the rest from base64: those bytes are the key.
+3. Compute HMAC-SHA256 over `<webhook-id>.<webhook-timestamp>.` followed by the raw bytes, and encode it in base64.
+4. Compare it in constant time with each space-separated entry of `webhook-signature` that starts with `v1,`; one must match.
+5. Reject the request when `webhook-timestamp` is more than 5 minutes from your clock, in either direction.
 
-A retry is signed again when it is sent, so it passes these checks. Deduplicate on the event `id`, never on the signature.
+A retry is signed again when it is sent, with a new `webhook-timestamp`, so it passes these checks. Deduplicate on the event `id`, never on the signature.
 
 ::: code-group
 
@@ -38,13 +70,13 @@ The Node and Python functions raise an error unless the request is genuine, and 
 
 ## Test your code
 
-The real signer produced this request. Your code must accept it at its `"now"`, and reject it once any byte of the body changes.
+The real signer produced this request. Your code must accept it at its `"now"`, and reject it once any byte of the body changes. To try a live request, call `sendWebhookTestEvent`: it sends one `endpoint.test` event to your endpoint, signed like every event.
 
 <<< @/../../backend/api/webhook-signature-vector.json
 
 ## Rotate the secret
 
-`rotateWebhookEndpointSecret` returns a new `secret`, and the old one stops signing at once. A delivery already on its way when you rotate the secret, or disable the endpoint, can still arrive up to 2 × {{ facts.webhook_timeout_s }} s later, signed with the old one. Until your server uses the new one, deliveries fail its check and are retried. Rotate also when you have lost the secret: no call returns an endpoint's current one, and registering its URL again answers without it.
+`rotateWebhookEndpointSecret` returns a new `secret`, and the old one stops signing at once; the install signs with one secret at a time. A delivery already on its way when you rotate the secret, or disable the endpoint, can still arrive up to 2 × {{ facts.webhook_timeout_s }} s later, signed with the old one. Until your server uses the new one, deliveries fail its check and are retried. Rotate also when you have lost the secret: no call returns an endpoint's current one, and registering its URL again answers without it.
 
 ::: danger
 Anyone who holds the `secret` can sign events your server will trust. Keep it out of logs and source code. Any key with `webhooks:manage` can rotate it and receive the new one, so keep that scope with the service that holds the secret, and read a payment with `getTransaction` before you credit it.

@@ -1,6 +1,10 @@
 {
   "body": "{\"id\":\"9f1a2b3c-4d5e-4f60-8a71-b2c3d4e5f607\",\"type\":\"wallet.deposit_credited\",\"aggregate_type\":\"deposit_wallet\",\"aggregate_id\":\"1080986a-b3b8-458c-a9cb-855f77f0189a\",\"schema_version\":1,\"occurred_at\":\"2026-09-23T10:00:00Z\",\"data\":{\"amounts\":[{\"amount\":\"0.25\",\"asset_id\":\"311d52dc-f56b-40b3-b77d-b68fab806e29\"}],\"credit_id\":\"4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60\",\"external_id\":\"customer-42\",\"network_id\":\"7845483d-e3b5-4754-bcec-cc6c2019ad89\",\"wallet_id\":\"1080986a-b3b8-458c-a9cb-855f77f0189a\"}}",
-  "header": "t=1700000000,w=300,v1=ddd5f9d98fde767b9141a71bd0b500b6256b732c540c1de602b78d1adcdcae9f",
+  "headers": {
+    "webhook-id": "9f1a2b3c-4d5e-4f60-8a71-b2c3d4e5f607",
+    "webhook-signature": "v1,WHZM+odnmEoj4Km+V/yMShmkr1o0VcB85aK7E9jztVA=",
+    "webhook-timestamp": "1700000000"
+  },
   "now": 1700000100,
-  "secret": "whsec_5db90cb49696125d60fd885faa26d4213bcb98c3d59c17733f0c435e05314cdf"
+  "secret": "whsec_XbkMtJaWEl1g/YhfqibUITvLmMPVnBdzPwxDXgUxTN8="
 }

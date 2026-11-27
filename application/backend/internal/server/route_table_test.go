@@ -67,9 +67,12 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/payouts/" + id, status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-endpoints", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/webhook-endpoints", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/webhook-endpoints/" + id, status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-endpoints/" + id + "/disable", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-endpoints/" + id + "/rotate-secret", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/webhook-endpoints/" + id + "/test", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/webhook-deliveries", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/webhook-deliveries/" + id, status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-deliveries/" + id + "/replay", status: 401, want: public401},
 
 		{method: "GET", path: "/api/v1/metrics", status: 401, want: public401},

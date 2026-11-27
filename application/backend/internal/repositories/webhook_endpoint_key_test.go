@@ -61,8 +61,8 @@ func TestARegistrationAgainReturnsNoSecretAndEachChangeNamesItsKey(t *testing.T)
 	id := created["id"].(string)
 
 	status, again := webhookCallAs(t, router, "leaked-monitoring-key", http.MethodPost, "/api/v1/webhook-endpoints",
-		`{"url":"`+url+`","transaction_detected":false}`)
-	if status != http.StatusOK || again["id"] != id || again["transaction_detected"] != false {
+		`{"url":"`+url+`","events":["transaction.confirmed"]}`)
+	if status != http.StatusOK || again["id"] != id || fmt.Sprint(again["events"]) != "[transaction.confirmed]" {
 		t.Fatalf("re-registration = %d %v", status, again)
 	}
 	if _, leaked := again["secret"]; leaked {
@@ -78,7 +78,7 @@ func TestARegistrationAgainReturnsNoSecretAndEachChangeNamesItsKey(t *testing.T)
 		t.Fatalf("rotate = %d %v", status, rotated)
 	}
 	if status, disabled := webhookCallAs(t, router, "leaked-monitoring-key", http.MethodPost,
-		"/api/v1/webhook-endpoints/"+id+"/disable", `{"reason_code":"merchant_offboarded"}`); status != http.StatusOK {
+		"/api/v1/webhook-endpoints/"+id+"/disable", ""); status != http.StatusOK {
 		t.Fatalf("disable = %d %v", status, disabled)
 	}
 	// Disabling again changes nothing, so it records nothing.
@@ -101,10 +101,10 @@ func TestARegistrationAgainReturnsNoSecretAndEachChangeNamesItsKey(t *testing.T)
 		t.Fatal(err)
 	}
 	want := []string{
-		`admin_user operator:integrator webhook_endpoint.register  {"status": "active", "secret_version": 1, "transaction_detected": true}`,
-		`admin_user operator:leaked-monitoring-key webhook_endpoint.set_transaction_detected {"transaction_detected": true} {"transaction_detected": false}`,
+		`admin_user operator:integrator webhook_endpoint.register  {"events": null, "status": "active", "secret_version": 1}`,
+		`admin_user operator:leaked-monitoring-key webhook_endpoint.update {"events": null} {"events": ["transaction.confirmed"]}`,
 		`admin_user operator:leaked-monitoring-key webhook_endpoint.rotate_secret {"secret_version": 1} {"secret_version": 2}`,
-		`admin_user operator:leaked-monitoring-key webhook_endpoint.disable {"status": "active"} {"status": "disabled", "disabled_reason_code": "merchant_offboarded"}`,
+		`admin_user operator:leaked-monitoring-key webhook_endpoint.disable {"status": "active"} {"status": "disabled"}`,
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("audit rows = %+v, want %d", rows, len(want))

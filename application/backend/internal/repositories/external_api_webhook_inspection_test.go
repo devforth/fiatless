@@ -16,7 +16,7 @@ import (
 // Two explicit transactions, not goroutines: a goroutine race measures connection setup and hides the bug.
 func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	t.Parallel()
-	const quota = 20
+	const quota = 50
 	db := testutil.NewPostgresDB(t)
 	store := newExternalStore(t, db)
 
@@ -79,8 +79,8 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 		t.Context(), repositories.RegisterWebhookEndpointParams{
 			URL:          "https://quota.example.com/contender",
 			RegisteredBy: "quota-test",
-		}); !errors.Is(err, repositories.ErrExternalAPIConflict) {
-		t.Fatalf("over-quota registration error = %v, want a conflict", err)
+		}); !isConflict(err, "webhook_endpoint_limit_reached") {
+		t.Fatalf("over-quota registration error = %v, want webhook_endpoint_limit_reached", err)
 	}
 
 	var active int64
@@ -134,8 +134,8 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("dead-letter rows = %#v, want exactly one", deadLetters)
 	}
 	dead := deadLetters[0]
-	if dead.EventType != "payout.confirmed" || dead.ReplayGeneration != 0 ||
-		dead.ReplayedFromDeliveryID != nil || dead.TerminalAt == nil ||
+	if dead.EventType != "payout.confirmed" ||
+		dead.ReplayedFromDeliveryID != nil || dead.CompletedAt == nil ||
 		dead.LastStatusCode == nil || *dead.LastStatusCode != http.StatusInternalServerError {
 		t.Fatalf("dead-letter evidence = %#v", dead)
 	}
@@ -147,10 +147,14 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay dead letter: %v", err)
 	}
-	if !created || replay.Status != "pending" || replay.ReplayGeneration != 1 ||
+	if !created || replay.Status != "pending" ||
 		replay.ReplayedFromDeliveryID == nil || *replay.ReplayedFromDeliveryID != dead.ID ||
 		replay.EventID != dead.EventID || replay.AttemptCount != 0 {
 		t.Fatalf("replay delivery = %#v created=%v", replay, created)
+	}
+	if got := webhookScalar(t, fixture.db, `SELECT count(*) FROM webhook_deliveries WHERE id = ? AND replay_generation = 1`,
+		replay.ID); got != 1 {
+		t.Fatal("the replay is not the next generation of its event and endpoint")
 	}
 
 	repeat, repeatCreated, err := store.ReplayWebhookDelivery(
@@ -190,8 +194,8 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 
 	if _, _, err := store.ReplayWebhookDelivery(
 		t.Context(), replay.ID, "operator-key",
-	); !errors.Is(err, repositories.ErrExternalAPIConflict) {
-		t.Fatalf("replaying a delivered delivery error = %v, want a conflict", err)
+	); !isConflict(err, "webhook_delivery_not_failed") {
+		t.Fatalf("replaying a delivered delivery error = %v, want webhook_delivery_not_failed", err)
 	}
 	resolved, resolvedCreated, err := store.ReplayWebhookDelivery(
 		t.Context(), dead.ID, "operator-key")
@@ -211,4 +215,10 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("unknown delivery replay error = %v, want not found", err)
 	}
+}
+
+// A conflict the API names by code, still an ErrExternalAPIConflict for callers that test the class.
+func isConflict(err error, code string) bool {
+	var conflict *repositories.ConflictError
+	return errors.As(err, &conflict) && conflict.Code == code && errors.Is(err, repositories.ErrExternalAPIConflict)
 }

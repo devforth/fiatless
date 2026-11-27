@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"fiatless/internal/sqlfrag"
 )
 
 const (
@@ -40,8 +42,19 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// A payment seen before it confirms; an endpoint may leave it out, and its payment's outcome supersedes it.
+// A payment seen before it confirms; an outcome of its payment the endpoint receives supersedes it.
 const DetectedEvent = "transaction.detected"
+
+// What an endpoint may choose to receive, in the catalog's order: every documented type but TestEvent.
+var EventTypes = []string{
+	"wallet.deposit_credited",
+	DetectedEvent, "transaction.confirmed", "transaction.reverted",
+	"payout.queued", "payout.broadcast", "payout.confirming", "payout.confirmed", "payout.failed",
+	"payout.reorg_detected", "payout.reorg_resolved",
+}
+
+// Sent to one endpoint on request, whatever it chose; written published, so FanOut never sees it.
+const TestEvent, TestEventAggregate = "endpoint.test", "webhook_endpoint"
 
 // A merchant receives these aggregates' events and no others (treasury, sweeps).
 func Delivered(aggregateType string) bool {
@@ -83,18 +96,16 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 		if len(events) == 0 {
 			return nil
 		}
-		all, delivered := make([]string, 0, len(events)), make([]string, 0, len(events))
-		var detected []string
+		all := make([]string, 0, len(events))
+		var delivered, types []string
 		for _, event := range events {
 			all = append(all, event.ID.String())
 			if Delivered(event.AggregateType) {
-				delivered = append(delivered, event.ID.String())
-			}
-			if event.EventType == DetectedEvent {
-				detected = append(detected, event.ID.String())
+				delivered, types = append(delivered, event.ID.String()), append(types, event.EventType)
 			}
 		}
-		// A microsecond apart in the batch's order, so each endpoint's claims still go oldest first.
+		// A microsecond apart in the batch's order, so each endpoint's claims still go oldest first. An endpoint gets
+		// the types it chose; one that chose none gets every type.
 		if err := tx.Exec(`
 			INSERT INTO webhook_deliveries (
 				id, outbox_event_id, webhook_endpoint_id,
@@ -103,18 +114,18 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			)
 			SELECT gen_random_uuid(), event.id, endpoint.id,
 			       'pending', 0, stamp.at, 0, stamp.at, stamp.at
-			  FROM unnest(?::uuid[]) WITH ORDINALITY AS event (id, position)
+			  FROM unnest(?::uuid[], ?::text[]) WITH ORDINALITY AS event (id, type, position)
 			 CROSS JOIN (SELECT clock_timestamp() AS now) AS db_time
 			 CROSS JOIN LATERAL (SELECT db_time.now + event.position * interval '1 microsecond' AS at) AS stamp
 			 CROSS JOIN webhook_endpoints AS endpoint
 			 WHERE endpoint.status = 'active'
-			   AND (endpoint.transaction_detected OR NOT (event.id = ANY (?::uuid[])))
+			   AND (endpoint.events IS NULL OR event.type = ANY (endpoint.events))
 			-- Fan-out always writes generation 0, so this stays the same
 			-- deduplication it was before manual replay existed
 			-- (migration 78 widened the identity).
 			ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
 			DO NOTHING
-		`, "{"+strings.Join(delivered, ",")+"}", "{"+strings.Join(detected, ",")+"}").Error; err != nil {
+		`, "{"+strings.Join(delivered, ",")+"}", sqlfrag.TextArray(types)).Error; err != nil {
 			return fmt.Errorf("fan out webhook deliveries: %w", err)
 		}
 		if err := tx.Exec(`
@@ -176,16 +187,6 @@ func (s *Store) RecoverExpired(ctx context.Context) error {
 		   AND lease_expires_at <= clock_timestamp()
 	`).Error; err != nil {
 		return fmt.Errorf("recover expired webhook deliveries: %w", err)
-	}
-	// What an older build, still running beside this one, put back to pending at its last attempt.
-	if err := s.db.WithContext(ctx).Exec(`
-		UPDATE webhook_deliveries
-		   SET status = 'failed', next_attempt_at = NULL, terminal_at = clock_timestamp(),
-		       last_error_code = COALESCE(last_error_code, 'delivery_lease_expired'),
-		       updated_at = clock_timestamp()
-		 WHERE status = 'pending' AND attempt_count >= max_attempts
-	`).Error; err != nil {
-		return fmt.Errorf("dead-letter exhausted webhook deliveries: %w", err)
 	}
 	return nil
 }
@@ -261,15 +262,18 @@ func (s *Store) ClaimDue(
 			 LIMIT `+strconv.Itoa(limit)+`
 			 FOR UPDATE OF delivery SKIP LOCKED
 		), judged AS MATERIALIZED (
-			-- A detection its payment's confirmation or revert came after ends here, unsent and spending no attempt.
+			-- A detection its payment's confirmation or revert came after ends here, unsent and spending no attempt,
+			-- when the endpoint receives that outcome: one that chose not to has the detection as its news.
 			SELECT due.id, event.event_type = ? AND EXISTS (
 			           SELECT 1 FROM outbox_events AS outcome
 			            WHERE outcome.aggregate_type = event.aggregate_type AND outcome.aggregate_id = event.aggregate_id
 			              AND outcome.occurred_at > event.occurred_at
-			              AND outcome.event_type IN ('transaction.confirmed', 'transaction.reverted')) AS superseded
+			              AND outcome.event_type IN ('transaction.confirmed', 'transaction.reverted')
+			              AND (endpoint.events IS NULL OR outcome.event_type = ANY (endpoint.events))) AS superseded
 			  FROM due
 			  JOIN webhook_deliveries AS delivery ON delivery.id = due.id
 			  JOIN outbox_events AS event ON event.id = delivery.outbox_event_id
+			  JOIN webhook_endpoints AS endpoint ON endpoint.id = delivery.webhook_endpoint_id
 		), dropped AS (
 			UPDATE webhook_deliveries AS delivery
 			   SET status = 'superseded', next_attempt_at = NULL, terminal_at = db_time.now, updated_at = db_time.now

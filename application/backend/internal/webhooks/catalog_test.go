@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ var eventAggregates = map[string]string{
 	"wallet":      "deposit_wallet",
 	"transaction": "chain_transaction",
 	"payout":      "withdrawal",
+	"endpoint":    webhooks.TestEventAggregate,
 }
 
 func loadCatalog(t *testing.T) testutil.OpenAPIDocument {
@@ -150,7 +152,7 @@ func TestTheCatalogDocumentsEveryEventWithAValidExample(t *testing.T) {
 	dataOf := map[string]string{}
 	for _, eventType := range types {
 		aggregate, known := eventAggregates[family(eventType)]
-		if !known || !webhooks.Delivered(aggregate) {
+		if !known || !webhooks.Delivered(aggregate) && eventType != webhooks.TestEvent {
 			t.Errorf("%s: the family %q is not one a merchant receives", eventType, family(eventType))
 			continue
 		}
@@ -203,10 +205,35 @@ func TestTheCatalogDocumentsEveryEventWithAValidExample(t *testing.T) {
 	}
 }
 
+// An endpoint may choose every type the catalog documents but the test event, in the order the spec's
+// WebhookEventType and facts.json list them.
+func TestTheChoosableEventTypesAreTheCatalogsAndTheSpecs(t *testing.T) {
+	want := slices.DeleteFunc(catalogEventTypes(loadCatalog(t)), func(eventType string) bool {
+		return eventType == webhooks.TestEvent
+	})
+	if got := slices.Sorted(slices.Values(webhooks.EventTypes)); !slices.Equal(got, want) {
+		t.Errorf("webhooks.EventTypes holds %v, want the catalog's %v", got, want)
+	}
+	spec, err := testutil.LoadOpenAPIDocument("api/fiatless-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas, _ := spec.Root["components"].(map[string]any)["schemas"].(map[string]any)
+	choosable, _ := schemas["WebhookEventType"].(map[string]any)
+	enum, _ := choosable["enum"].([]any)
+	var listed []string
+	for _, value := range enum {
+		listed = append(listed, fmt.Sprint(value))
+	}
+	if !slices.Equal(listed, webhooks.EventTypes) {
+		t.Errorf("the spec's WebhookEventType lists %v, want webhooks.EventTypes %v in its order", listed, webhooks.EventTypes)
+	}
+}
+
 func TestOnlyCustomerAddressPaymentAndPayoutEventsAreDelivered(t *testing.T) {
 	for aggregate, want := range map[string]bool{
 		"deposit_wallet": true, "chain_transaction": true, "withdrawal": true,
-		"main_wallet": false, "evm_sweep_leg_execution": false, "": false,
+		"main_wallet": false, "evm_sweep_leg_execution": false, "": false, webhooks.TestEventAggregate: false,
 	} {
 		if got := webhooks.Delivered(aggregate); got != want {
 			t.Errorf("Delivered(%q) = %v, want %v", aggregate, got, want)

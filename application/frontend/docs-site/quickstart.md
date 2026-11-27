@@ -93,22 +93,20 @@ JSON
   "url": "https://example.com/fiatless/events",
   "description": null,
   "status": "active",
-  "secret_version": 1,
-  "disabled_reason_code": null,
-  "transaction_detected": true,
+  "events": null,
   "created_at": "2026-09-24T09:00:01Z",
   "updated_at": "2026-09-24T09:00:01Z",
   "secret": "whsec_…"
 }
 ```
 
-The same URL again answers `200` with the same endpoint and no `secret`: if you lose the secret, [rotate it](/webhooks/signatures#rotate-the-secret).
+`events` `null` is every event type; send a list in `events` to take only some. The same URL again answers `200` with the same endpoint and no `secret`: if you lose the secret, [rotate it](/webhooks/signatures#rotate-the-secret). The secret is in the form [Standard Webhooks](/webhooks/signatures) defines, so its libraries verify each event with it as it is.
 
 ::: danger
 Anyone who holds the `secret` can sign events your server will trust. Keep it out of logs and source code.
 :::
 
-**Done when** the `secret` is stored on your server.
+**Done when** the `secret` is stored on your server. To check your handler now, call `sendWebhookTestEvent`: it sends one signed `endpoint.test` event.
 
 ## 3. Create a customer address
 

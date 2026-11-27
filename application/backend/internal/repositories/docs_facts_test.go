@@ -30,19 +30,21 @@ const docsFactsPath = "../../api/facts.json"
 
 // The numbers and lifecycles the docs site prints, the keys its {{ facts.<key> }}, and the codes the console describes.
 type docsFacts struct {
-	WebhookTimeoutS         int         `json:"webhook_timeout_s"`
-	WebhookMaxAttempts      int         `json:"webhook_max_attempts"`
-	WebhookFirstRetryS      int         `json:"webhook_first_retry_s"`
-	WebhookLastAttemptAfter string      `json:"webhook_last_attempt_after"`
-	WebhookConcurrency      int         `json:"webhook_concurrency"`
-	WebhookReplayDays       int         `json:"webhook_replay_days"`
-	WebhookHeaderKiB        int         `json:"webhook_response_header_kib"`
-	SignatureWindowS        int         `json:"signature_window_s"`
-	IdempotencyTTLH         int         `json:"idempotency_ttl_h"`
-	WalletTransitions       [][2]string `json:"wallet_transitions"`
-	WalletFinal             []string    `json:"wallet_final"`
-	WithdrawalTransitions   [][2]string `json:"withdrawal_transitions"`
-	WithdrawalFinal         []string    `json:"withdrawal_final"`
+	WebhookTimeoutS         int    `json:"webhook_timeout_s"`
+	WebhookMaxAttempts      int    `json:"webhook_max_attempts"`
+	WebhookFirstRetryS      int    `json:"webhook_first_retry_s"`
+	WebhookLastAttemptAfter string `json:"webhook_last_attempt_after"`
+	WebhookConcurrency      int    `json:"webhook_concurrency"`
+	WebhookReplayDays       int    `json:"webhook_replay_days"`
+	WebhookHeaderKiB        int    `json:"webhook_response_header_kib"`
+	WebhookEndpointLimit    int    `json:"webhook_endpoint_limit"`
+	// What an endpoint may choose, in the catalog's order; the console's event picker reads it.
+	WebhookEventTypes     []string    `json:"webhook_event_types"`
+	IdempotencyTTLH       int         `json:"idempotency_ttl_h"`
+	WalletTransitions     [][2]string `json:"wallet_transitions"`
+	WalletFinal           []string    `json:"wallet_final"`
+	WithdrawalTransitions [][2]string `json:"withdrawal_transitions"`
+	WithdrawalFinal       []string    `json:"withdrawal_final"`
 	// A queued payout's last_error while it waits, not fails: custom/withdrawalState.ts WAITING says why for each.
 	PayoutWaitingCodes []string `json:"payout_waiting_codes"`
 }
@@ -54,6 +56,13 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 	attempts, err := docsDeliveryMaxAttempts(db)
 	if err != nil {
 		t.Fatal(err)
+	}
+	limit, err := docsWebhookEndpointQuota(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit != maxWebhookEndpoints {
+		t.Fatalf("the quota trigger allows %d active endpoints, the refusal says %d", limit, maxWebhookEndpoints)
 	}
 	// The worker waits RetryDelay(n) after failed attempt n, so the last attempt follows attempts-1 waits.
 	var lastAttempt time.Duration
@@ -82,7 +91,8 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 		WebhookConcurrency:      webhooks.EndpointConcurrency,
 		WebhookReplayDays:       int(webhooks.ReplayWindow / (24 * time.Hour)),
 		WebhookHeaderKiB:        webhooks.MaxResponseHeaderBytes >> 10,
-		SignatureWindowS:        int(webhooks.FreshnessWindow / time.Second),
+		WebhookEndpointLimit:    limit,
+		WebhookEventTypes:       webhooks.EventTypes,
 		IdempotencyTTLH:         int(idempotencyTTL / time.Hour),
 		WalletTransitions:       walletTransitions,
 		WalletFinal:             walletFinal,
@@ -178,6 +188,20 @@ func docsDeliveryMaxAttempts(db *gorm.DB) (int, error) {
 		return 0, fmt.Errorf("webhook_deliveries.max_attempts default is %q, want a positive integer", maxAttempts)
 	}
 	return attempts, nil
+}
+
+// The quota trigger's constant, the authority on how many endpoints may be active.
+func docsWebhookEndpointQuota(db *gorm.DB) (int, error) {
+	var definition string
+	if err := db.Raw(`SELECT pg_get_functiondef('public.enforce_webhook_endpoint_quota()'::regprocedure)`).
+		Scan(&definition).Error; err != nil {
+		return 0, fmt.Errorf("read the webhook endpoint quota trigger: %w", err)
+	}
+	match := regexp.MustCompile(`quota CONSTANT INTEGER := ([0-9]+);`).FindStringSubmatch(definition)
+	if match == nil {
+		return 0, errors.New("the webhook endpoint quota trigger states no quota constant")
+	}
+	return strconv.Atoi(match[1])
 }
 
 func docsTriggerLifecycle(db *gorm.DB, table, trigger string) ([][2]string, []string, error) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"fiatless/internal/apperr"
 	"fiatless/internal/applog"
@@ -28,6 +29,10 @@ const (
 	errorCodeServiceUnavailable     errorCode = "service_unavailable"
 	// Written by the server's authorization middleware, before any handler runs.
 	errorCodePermissionDenied errorCode = "permission_denied"
+	// The webhook 409s a repositories.ConflictError names.
+	errorCodeWebhookEndpointLimitReached errorCode = "webhook_endpoint_limit_reached"
+	errorCodeWebhookEndpointDisabled     errorCode = "webhook_endpoint_disabled"
+	errorCodeWebhookDeliveryNotFailed    errorCode = "webhook_delivery_not_failed"
 )
 
 type codedError struct {
@@ -94,6 +99,12 @@ func mapError(err error) *codedError {
 	var coded *codedError
 	if errors.As(err, &coded) {
 		return coded
+	}
+	// Only a code the spec's ErrorCode lists; another reads as resource_conflict.
+	var conflict *repositories.ConflictError
+	if errors.As(err, &conflict) && slices.Contains([]errorCode{errorCodeWebhookEndpointLimitReached,
+		errorCodeWebhookEndpointDisabled, errorCodeWebhookDeliveryNotFailed}, errorCode(conflict.Code)) {
+		return apiError(http.StatusConflict, errorCode(conflict.Code), conflict.Message, err)
 	}
 	mapped := mapStoreError(err)
 	var named *repositories.FieldError

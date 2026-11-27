@@ -34,7 +34,7 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 	)
 	merchant := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		mu.Lock()
-		seen[request.Header.Get("X-Fiatless-Event-Id")]++
+		seen[request.Header.Get("webhook-id")]++
 		mu.Unlock()
 		if silence.CompareAndSwap(true, false) {
 			proxy.Freeze()
@@ -252,7 +252,7 @@ func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 	)
 	merchant := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		mu.Lock()
-		arrived[request.Header.Get("X-Fiatless-Event-Id")]++
+		arrived[request.Header.Get("webhook-id")]++
 		mu.Unlock()
 		writer.WriteHeader(http.StatusOK)
 	}))

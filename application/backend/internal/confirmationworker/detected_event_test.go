@@ -277,13 +277,14 @@ func TestADetectedPaymentIsAnnouncedOnceBeforeItConfirms(t *testing.T) {
 	}
 }
 
-// With no endpoint that takes transaction.detected, the first check records none; one that left it out counts as none.
+// With no endpoint that takes transaction.detected, the first check records none; one whose events leave it out counts
+// as none, and so does a disabled one that took every type.
 func TestNoDetectionIsRecordedWhenNoEndpointTakesIt(t *testing.T) {
 	t.Parallel()
 	n := seedDetectedNetwork(t, detectedFamilies(t)[0], 12)
-	mustExec(t, n.db, `UPDATE webhook_endpoints SET transaction_detected = false`)
-	mustExec(t, n.db, `INSERT INTO webhook_endpoints (id, url, created_by, status, disabled_reason_code)
-		VALUES (gen_random_uuid(), 'https://merchant.example.com/off', 'detected-test', 'disabled', 'test')`)
+	mustExec(t, n.db, `UPDATE webhook_endpoints SET events = '{transaction.confirmed,transaction.reverted}'`)
+	mustExec(t, n.db, `INSERT INTO webhook_endpoints (id, url, created_by, status)
+		VALUES (gen_random_uuid(), 'https://merchant.example.com/off', 'detected-test', 'disabled')`)
 	transactionID := n.pay(t, "0x"+strings.Repeat("d3", 32), 100)
 	n.check(t, 100)
 	var state string

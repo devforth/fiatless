@@ -24,9 +24,9 @@ func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing
 	store := &fakePublicAPIStore{webhookDeliveries: []repositories.WebhookDeliveryRecord{{
 		ID: deliveryID, EndpointID: endpointID, EventID: eventID,
 		EventType: "payout.confirmed", Status: "failed",
-		AttemptCount: 12, MaxAttempts: 12,
+		AttemptCount:   12,
 		LastStatusCode: &statusCode, LastErrorCode: &errorCode,
-		LastAttemptAt: &now, TerminalAt: &now,
+		LastAttemptAt: &now, CompletedAt: &now,
 		OccurredAt: now, CreatedAt: now, UpdatedAt: now,
 	}}}
 
@@ -48,15 +48,17 @@ func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing
 		t.Fatalf("delivery page = %#v", document["data"])
 	}
 	row := rows[0].(map[string]any)
+	event, _ := row["event"].(map[string]any)
 	if row["id"] != deliveryID.String() || row["status"] != "failed" ||
-		row["event_type"] != "payout.confirmed" ||
+		event["id"] != eventID.String() || event["type"] != "payout.confirmed" || event["data"] != nil ||
 		fmt.Sprint(row["last_status_code"]) != "503" ||
 		row["last_error_code"] != "endpoint_rejected" ||
-		fmt.Sprint(row["attempt_count"]) != "12" ||
-		fmt.Sprint(row["replay_generation"]) != "0" || row["replayed_from_delivery_id"] != nil {
+		fmt.Sprint(row["attempt_count"]) != "12" || row["completed_at"] == nil ||
+		row["replayed_from_delivery_id"] != nil {
 		t.Fatalf("delivery evidence = %#v", row)
 	}
-	for _, forbidden := range []string{"secret", "signature", "payload", "url", "response_body"} {
+	for _, forbidden := range []string{"secret", "signature", "payload", "url", "response_body", "max_attempts",
+		"replay_generation", "delivered_at", "terminal_at", "event_id", "event_type"} {
 		if _, exposed := row[forbidden]; exposed {
 			t.Fatalf("delivery exposed %q: %#v", forbidden, row)
 		}
@@ -71,23 +73,23 @@ func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
 	store := &fakePublicAPIStore{webhookDelivery: repositories.WebhookDeliveryRecord{
 		ID: replayID, EndpointID: uuid.New(), EventID: uuid.New(),
 		EventType: "payout.confirmed", Status: "pending",
-		AttemptCount: 0, MaxAttempts: 12,
-		ReplayGeneration: 1, ReplayedFromDeliveryID: &deadLetterID,
+		AttemptCount: 0, ReplayedFromDeliveryID: &deadLetterID,
 		OccurredAt: now, CreatedAt: now, UpdatedAt: now,
 	}}
 
+	// 201 when this call made the replay, 200 when an earlier one did, as registerWebhookEndpoint answers.
 	for attempt, created := range []bool{true, false} {
 		store.replayCreated = created
 		request := pathRequest(http.MethodPost,
 			"/api/v1/webhook-deliveries/"+deadLetterID.String()+"/replay", deadLetterID)
 		response := execute(t, newTestHandler(store).ReplayWebhookDelivery,
 			withPublicAPIPrincipal(t, request))
-		if response.Code != http.StatusOK {
-			t.Fatalf("replay %d status=%d body=%s", attempt, response.Code, response.Body.String())
+		if want := map[bool]int{true: http.StatusCreated, false: http.StatusOK}[created]; response.Code != want {
+			t.Fatalf("replay %d status=%d body=%s, want %d", attempt, response.Code, response.Body.String(), want)
 		}
+		assertMatchesSpec(t, "replayWebhookDelivery", response.Code, response.Body.Bytes())
 		document := decodeJSONDocument(t, response)
 		if document["id"] != replayID.String() ||
-			fmt.Sprint(document["replay_generation"]) != "1" ||
 			document["replayed_from_delivery_id"] != deadLetterID.String() {
 			t.Fatalf("replay %d body = %#v", attempt, document)
 		}

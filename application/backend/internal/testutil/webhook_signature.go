@@ -3,8 +3,9 @@ package testutil
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -17,63 +18,32 @@ var (
 	ErrWebhookSignatureExpired   = errors.New("webhook signature is outside its freshness window")
 )
 
-func VerifyWebhookSignature(secret string, signature string, receivedAt time.Time, body []byte) error {
-	timestamp, window, provided, ok := parseWebhookSignature(signature)
-	if !ok {
+// How far webhook-timestamp may be from the receiver's clock, as the Standard Webhooks libraries allow.
+const WebhookSignatureTolerance = 5 * time.Minute
+
+// Standard Webhooks' check, written from its spec: secret is the whole whsec_ string, and a request passes when one v1
+// entry of webhook-signature matches "<webhook-id>.<webhook-timestamp>.<body>".
+func VerifyWebhookSignature(secret string, headers http.Header, receivedAt time.Time, body []byte) error {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+	id, stamp, signatures := headers.Get("webhook-id"), headers.Get("webhook-timestamp"), headers.Get("webhook-signature")
+	signedAt, stampErr := strconv.ParseInt(stamp, 10, 64)
+	if err != nil || !strings.HasPrefix(secret, "whsec_") || id == "" || stampErr != nil || signatures == "" {
 		return ErrWebhookSignatureMalformed
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(strconv.FormatInt(timestamp, 10)))
-	mac.Write([]byte("."))
-	mac.Write([]byte(strconv.FormatInt(window, 10)))
-	mac.Write([]byte("."))
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(id + "." + stamp + "."))
 	mac.Write(body)
-	if !hmac.Equal(provided, mac.Sum(nil)) {
+	expected, matched := mac.Sum(nil), false
+	for _, entry := range strings.Fields(signatures) {
+		version, value, _ := strings.Cut(entry, ",")
+		provided, err := base64.StdEncoding.DecodeString(value)
+		matched = matched || version == "v1" && err == nil && hmac.Equal(provided, expected)
+	}
+	if !matched {
 		return ErrWebhookSignatureMismatch
 	}
-	skew := receivedAt.UTC().Unix() - timestamp
-	if skew < 0 {
-		skew = -skew
-	}
-	if skew > window {
+	if skew := receivedAt.Sub(time.Unix(signedAt, 0)); skew > WebhookSignatureTolerance || -skew > WebhookSignatureTolerance {
 		return ErrWebhookSignatureExpired
 	}
 	return nil
-}
-
-func parseWebhookSignature(signature string) (int64, int64, []byte, bool) {
-	var timestamp, window int64
-	var digest []byte
-	for _, part := range strings.Split(signature, ",") {
-		name, value, found := strings.Cut(strings.TrimSpace(part), "=")
-		if !found {
-			return 0, 0, nil, false
-		}
-		switch name {
-		case "t":
-			parsed, err := strconv.ParseInt(value, 10, 64)
-			if err != nil {
-				return 0, 0, nil, false
-			}
-			timestamp = parsed
-		case "w":
-			parsed, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || parsed <= 0 {
-				return 0, 0, nil, false
-			}
-			window = parsed
-		case "v1":
-			decoded, err := hex.DecodeString(value)
-			if err != nil || len(decoded) != sha256.Size {
-				return 0, 0, nil, false
-			}
-			digest = decoded
-		default:
-			return 0, 0, nil, false
-		}
-	}
-	if timestamp <= 0 || window <= 0 || digest == nil {
-		return 0, 0, nil, false
-	}
-	return timestamp, window, digest, true
 }

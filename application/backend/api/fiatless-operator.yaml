@@ -1885,6 +1885,9 @@ components:
         - permission_denied
         - rates_unavailable
         - service_unavailable
+        - webhook_endpoint_limit_reached
+        - webhook_endpoint_disabled
+        - webhook_delivery_not_failed
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
         authentication_required: The key is missing or unknown; send a key the operator issued.
@@ -1900,6 +1903,9 @@ components:
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
+        webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
+        webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
+        webhook_delivery_not_failed: Only a `failed` delivery can be replayed; wait for it to end, or replay the one that failed.
 
     ErrorBody:
       type: object

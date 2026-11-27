@@ -65,7 +65,7 @@ func TestSpellingsOfOneURLRegisterOneEndpoint(t *testing.T) {
 	}
 }
 
-// The dialer refused these later; registered, each took one of the 20 active slots and failed every delivery.
+// The dialer refused these later; registered, each took one of the 50 active slots and failed every delivery.
 func TestRegistrationRefusesUnusableAndPrivateURLs(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -126,21 +126,6 @@ func TestAnEndpointMayTakePlainHTTP(t *testing.T) {
 	}
 }
 
-// url is immutable, so an endpoint an earlier release stored in another spelling keeps it; that spelling finds it.
-func TestAnEndpointStoredInAnOlderSpellingIsFoundByThatSpelling(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	store := newExternalStore(t, db)
-	old := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (?, ?, 'earlier-release')`,
-		old, "https://HOOKS.example.com:443/fiat%6Cess")
-	record, created, err := store.RegisterWebhookEndpoint(context.Background(), repositories.RegisterWebhookEndpointParams{
-		URL: "https://HOOKS.example.com:443/fiat%6Cess", RegisteredBy: "integrator"})
-	if err != nil || created || record.ID != old {
-		t.Fatalf("the stored spelling again = %+v, created %v, %v; want endpoint %s", record, created, err, old)
-	}
-}
-
 // Two re-registrations of one URL: the second waits for the first and reads its change, so no audit row records a
 // stale before-state and nothing is written twice.
 func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
@@ -148,16 +133,16 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
 	store := newExternalStore(t, db)
-	detected := false
+	confirmed := repositories.WebhookEndpointSettings{Events: &[]string{"transaction.confirmed"}}
 	first, _, err := store.RegisterWebhookEndpoint(ctx, repositories.RegisterWebhookEndpointParams{
 		URL: "https://hooks.example.com/race", RegisteredBy: "integrator"})
-	if err != nil || !first.TransactionDetected {
+	if err != nil || first.Events != nil {
 		t.Fatalf("premise: register = %+v, %v", first, err)
 	}
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
 	if _, _, err := newExternalStore(t, holder).RegisterWebhookEndpoint(ctx, repositories.RegisterWebhookEndpointParams{
-		URL: "https://hooks.example.com/race", RegisteredBy: "first-key", TransactionDetected: &detected}); err != nil {
+		URL: "https://hooks.example.com/race", RegisteredBy: "first-key", WebhookEndpointSettings: confirmed}); err != nil {
 		t.Fatalf("the held re-registration: %v", err)
 	}
 	done := make(chan error, 1)
@@ -165,23 +150,23 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 	go func() {
 		var err error
 		second, _, err = store.RegisterWebhookEndpoint(ctx, repositories.RegisterWebhookEndpointParams{
-			URL: "https://HOOKS.example.com:443/race", RegisteredBy: "second-key", TransactionDetected: &detected})
+			URL: "https://HOOKS.example.com:443/race", RegisteredBy: "second-key", WebhookEndpointSettings: confirmed})
 		done <- err
 	}()
 	awaitLockWait(t, db, "the second re-registration")
 	if err := holder.Commit().Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil || second.ID != first.ID || second.TransactionDetected {
-		t.Fatalf("the second re-registration = %+v, %v; want the endpoint with transaction_detected false", second, err)
+	if err := <-done; err != nil || second.ID != first.ID || len(second.Events) != 1 {
+		t.Fatalf("the second re-registration = %+v, %v; want the endpoint with transaction.confirmed alone", second, err)
 	}
 	var rows []string
-	if err := db.Raw(`SELECT actor_id || ' ' || (before_state->>'transaction_detected') FROM audit_events
-		WHERE action = 'webhook_endpoint.set_transaction_detected'`).Scan(&rows).Error; err != nil {
+	if err := db.Raw(`SELECT actor_id || ' ' || (before_state->'events' = 'null'::jsonb)::text FROM audit_events
+		WHERE action = 'webhook_endpoint.update'`).Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || rows[0] != "operator:first-key true" {
-		t.Fatalf("audit rows %q, want only the first key's change from true", rows)
+		t.Fatalf("audit rows %q, want only the first key's change from every type", rows)
 	}
 }
 
@@ -220,8 +205,9 @@ func TestTwoFirstRegistrationsInTwoSpellingsShareOneEndpoint(t *testing.T) {
 	}
 }
 
-// No door revives a disabled endpoint, and the runtime role cannot either: its URL is retired, a new URL registers.
-func TestTheRuntimeRoleCannotReviveADisabledEndpoint(t *testing.T) {
+// No door revives a disabled endpoint, and the runtime role cannot either: its URL registers a new endpoint, with a
+// new secret, and the disabled one stays as it was.
+func TestADisabledEndpointsURLRegistersANewEndpoint(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	runtime := runtimeRoleDB(t, db)
@@ -233,20 +219,27 @@ func TestTheRuntimeRoleCannotReviveADisabledEndpoint(t *testing.T) {
 	}
 	id := uuid.MustParse(created["id"].(string))
 	if status, _ := webhookCallAs(t, router, "integrator", http.MethodPost,
-		"/api/v1/webhook-endpoints/"+id.String()+"/disable", `{"reason_code":"compromised"}`); status != http.StatusOK {
+		"/api/v1/webhook-endpoints/"+id.String()+"/disable", ""); status != http.StatusOK {
 		t.Fatalf("premise: disable = %d", status)
 	}
-	err := runtime.Exec(`UPDATE webhook_endpoints SET status = 'active', disabled_reason_code = NULL,
-	                       updated_at = clock_timestamp() WHERE id = ?`, id).Error
+	err := runtime.Exec(`UPDATE webhook_endpoints SET status = 'active', updated_at = clock_timestamp() WHERE id = ?`,
+		id).Error
 	testutil.RequireRefusal(t, err, "55000", "a disabled webhook endpoint stays disabled", "revive a disabled endpoint")
-	// Still a disabled endpoint can change what it would receive; registering its URL again returns it as it is.
-	if err := runtime.Exec(`UPDATE webhook_endpoints SET transaction_detected = false, updated_at = clock_timestamp()
-	                         WHERE id = ?`, id).Error; err != nil {
-		t.Fatalf("a disabled endpoint's other change was refused: %v", err)
+
+	status, again := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
+		`{"url":"https://merchant.example.com/f18","events":["payout.failed"]}`)
+	if status != http.StatusCreated || again["id"] == created["id"] || again["status"] != "active" ||
+		again["secret"] == nil || again["secret"] == created["secret"] {
+		t.Fatalf("registering the disabled URL again = %d %v, want a new active endpoint with its own secret", status, again)
 	}
-	if status, again := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
-		`{"url":"https://merchant.example.com/f18"}`); status != http.StatusOK || again["status"] != "disabled" {
-		t.Fatalf("registering the disabled URL again = %d %v, want it back disabled", status, again)
+	// The URL is unique among active endpoints only: a second active one at it is refused by the schema.
+	err = runtime.Exec(`INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+		"https://merchant.example.com/f18").Error
+	testutil.RequireRefusal(t, err, "23505", "uq_webhook_endpoints_active_url", "a second active endpoint at one URL")
+	var disabled string
+	if err := db.Raw(`SELECT status || ' ' || coalesce(to_json(events)::text, 'every type') FROM webhook_endpoints
+		WHERE id = ?`, id).Scan(&disabled).Error; err != nil || disabled != "disabled every type" {
+		t.Fatalf("the disabled endpoint reads %q (%v), want it left as it was", disabled, err)
 	}
 }
 

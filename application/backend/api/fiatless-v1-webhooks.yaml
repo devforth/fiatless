@@ -3,9 +3,15 @@ info:
   title: Fiatless webhook events
   version: 1.0.0
   description: >-
-    Every event an install POSTs to each active webhook endpoint, one entry per event type.
-    Each body is the same envelope. Its data has one schema per family: wallet, transaction
-    and payout. A Go test validates every event the code emits against this file.
+    Every event an install POSTs to each active webhook endpoint that receives its type, one
+    entry per event type, and the endpoint.test event sendWebhookTestEvent sends to one
+    endpoint. Each body is the same envelope. Its data has one schema per family: wallet,
+    transaction, payout and endpoint. Each request is signed as Standard Webhooks defines
+    (standardwebhooks.com): webhook-id carries the event's id, webhook-timestamp the attempt's
+    Unix time in seconds, and webhook-signature "v1," and the base64 HMAC-SHA256 of
+    "<webhook-id>.<webhook-timestamp>.<body>", keyed by the base64-decoded part of the
+    endpoint's secret after whsec_. A Go test validates every event the code emits against
+    this file.
 
 webhooks:
   wallet.deposit_credited:
@@ -39,7 +45,7 @@ webhooks:
   transaction.detected:
     post:
       summary: Payment detected, not credited
-      description: A transaction paying one of your customer addresses is on chain and waits for its network's confirmation policy. Nothing is credited, so never credit, ship or release anything on this event; only transaction.confirmed is money in. When it is the newest event of the payment you have, set each of the payment's credits to 0 and show its wallets as pending, since a newer canonicality_generation means every earlier credit was taken back. It is sent for a payment of any amount, dust included; an endpoint registered with transaction_detected false receives none. It is sent once a canonicality_generation, at the install's first check of the payment, with the canonicality_generation its transaction.confirmed or transaction.reverted will carry; a payment that already meets its policy at that check sends none, as every payment does on Solana and XRPL under their default policy of one confirmation, since their scanners read only final data. If the operator raises the policy there, each payment, already final on chain, sends one until it reaches that policy. One not yet sent when a later transaction.confirmed or transaction.reverted of its payment exists is never sent, and its delivery ends superseded. A transaction.reverted of the same canonicality_generation means the payment left the chain before it confirmed.
+      description: A transaction paying one of your customer addresses is on chain and waits for its network's confirmation policy. Nothing is credited, so never credit, ship or release anything on this event; only transaction.confirmed is money in. When it is the newest event of the payment you have, set each of the payment's credits to 0 and show its wallets as pending, since a newer canonicality_generation means every earlier credit was taken back. It is sent for a payment of any amount, dust included; an endpoint whose events leave it out receives none. It is sent once a canonicality_generation, at the install's first check of the payment, with the canonicality_generation its transaction.confirmed or transaction.reverted will carry; a payment that already meets its policy at that check sends none, as every payment does on Solana and XRPL under their default policy of one confirmation, since their scanners read only final data. If the operator raises the policy there, each payment, already final on chain, sends one until it reaches that policy. One not yet sent to an endpoint when a later transaction.confirmed or transaction.reverted of its payment exists for that endpoint is never sent there, and its delivery ends superseded; an endpoint that does not receive the outcome gets the detection. A transaction.reverted of the same canonicality_generation means the payment left the chain before it confirmed.
       requestBody:
         required: true
         content:
@@ -477,6 +483,27 @@ webhooks:
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
+  endpoint.test:
+    post:
+      summary: Test event
+      description: Sent by sendWebhookTestEvent to the one endpoint it names, whatever the endpoint's events, signed and retried like every event. It says nothing about money; answer 2xx once your signature check passes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EndpointEvent' }
+            example:
+              id: 2c7e9a41-5b3d-4f08-9e6a-1d4b8c2f7a30
+              type: endpoint.test
+              aggregate_type: webhook_endpoint
+              aggregate_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+              schema_version: 1
+              occurred_at: '2026-09-24T09:00:05.183920Z'
+              data:
+                endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+      responses:
+        '2XX': { $ref: '#/components/responses/Delivered' }
+
 components:
   responses:
     Delivered:
@@ -497,11 +524,11 @@ components:
           description: The event type, such as payout.confirmed.
         aggregate_type:
           type: string
-          enum: [deposit_wallet, chain_transaction, withdrawal]
+          enum: [deposit_wallet, chain_transaction, withdrawal, webhook_endpoint]
         aggregate_id:
           type: string
           format: uuid
-          description: The id of that customer address, payment or payout.
+          description: The id of that customer address, payment, payout or webhook endpoint.
         schema_version:
           type: integer
           const: 1
@@ -610,6 +637,25 @@ components:
           description: >-
             The transaction the money came in, when the operator found it. Only in
             wallet.deposit_credited, and not always there.
+
+    EndpointEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            aggregate_type:
+              const: webhook_endpoint
+            data:
+              $ref: '#/components/schemas/EndpointEventData'
+
+    EndpointEventData:
+      type: object
+      additionalProperties: false
+      required: [endpoint_id]
+      properties:
+        endpoint_id:
+          type: string
+          format: uuid
+          description: The endpoint the test was sent to, the same as aggregate_id.
 
     TransactionEvent:
       allOf:

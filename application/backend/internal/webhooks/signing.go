@@ -4,16 +4,13 @@ package webhooks
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 )
-
-const SignatureHeader = "X-Fiatless-Signature"
 
 var (
 	ErrInvalidSigningKey = errors.New("invalid webhook signing key")
@@ -32,50 +29,47 @@ func NewSigner(key []byte) (*Signer, error) {
 	return &Signer{key: append([]byte(nil), key...)}, nil
 }
 
+// Standard Webhooks' form: whsec_ and the base64 of the 32 bytes the MAC is keyed with.
 func (s *Signer) EndpointSecret(endpointID uuid.UUID, version int) (string, error) {
+	key, err := s.endpointKey(endpointID, version)
+	if err != nil {
+		return "", err
+	}
+	return "whsec_" + base64.StdEncoding.EncodeToString(key), nil
+}
+
+func (s *Signer) endpointKey(endpointID uuid.UUID, version int) ([]byte, error) {
 	if s == nil || len(s.key) == 0 {
-		return "", ErrInvalidSigningKey
+		return nil, ErrInvalidSigningKey
 	}
 	if endpointID == uuid.Nil || version <= 0 {
-		return "", ErrInvalidEndpoint
+		return nil, ErrInvalidEndpoint
 	}
 	mac := hmac.New(sha256.New, s.key)
 	mac.Write([]byte("fiatless-webhook-secret:v1:"))
 	mac.Write([]byte(endpointID.String()))
 	mac.Write([]byte(":"))
 	mac.Write([]byte(strconv.Itoa(version)))
-	return "whsec_" + hex.EncodeToString(mac.Sum(nil)), nil
+	return mac.Sum(nil), nil
 }
 
-// Sent in the signature and covered by the MAC, so it cannot be widened.
-const FreshnessWindow = 5 * time.Minute
-
-// Header: t=<unix>,w=<window-seconds>,v1=<hex>; the MAC covers "<t>.<w>.<body>".
+// The webhook-signature header of Standard Webhooks: "v1," and the base64 HMAC-SHA256 of "<id>.<unix seconds>.<body>".
 func (s *Signer) Sign(
 	endpointID uuid.UUID,
 	version int,
+	messageID uuid.UUID,
 	signedAt time.Time,
 	body []byte,
 ) (string, error) {
-	secret, err := s.EndpointSecret(endpointID, version)
+	key, err := s.endpointKey(endpointID, version)
 	if err != nil {
 		return "", err
 	}
-	if signedAt.IsZero() {
+	if messageID == uuid.Nil || signedAt.IsZero() {
 		return "", ErrInvalidEndpoint
 	}
-	timestamp := strconv.FormatInt(signedAt.UTC().Unix(), 10)
-	window := strconv.FormatInt(int64(FreshnessWindow/time.Second), 10)
-	return fmt.Sprintf("t=%s,w=%s,v1=%s", timestamp, window,
-		hex.EncodeToString(signatureMAC(secret, timestamp, window, body))), nil
-}
-
-func signatureMAC(secret, timestamp, window string, body []byte) []byte {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(timestamp))
-	mac.Write([]byte("."))
-	mac.Write([]byte(window))
-	mac.Write([]byte("."))
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(messageID.String() + "." + strconv.FormatInt(signedAt.Unix(), 10) + "."))
 	mac.Write(body)
-	return mac.Sum(nil)
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)), nil
 }

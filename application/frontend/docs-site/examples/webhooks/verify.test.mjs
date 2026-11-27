@@ -8,66 +8,58 @@ import { verifyFiatlessSignature as verify } from './verify.mjs'
 const vector = JSON.parse(readFileSync(
   new URL('../../../../backend/api/webhook-signature-vector.json', import.meta.url),
 ))
-const { secret, header, now } = vector
+const { secret, headers, now } = vector
 const body = Buffer.from(vector.body)
-const t = Number(/(?:^|,)t=(\d+)/.exec(header)[1])
-const w = Number(/(?:^|,)w=(\d+)/.exec(header)[1])
+const t = Number(headers['webhook-timestamp'])
+const key = Buffer.from(secret.slice('whsec_'.length), 'base64')
 
 const fails = (message, ...args) => assert.throws(() => verify(...args), { message })
+const sign = (id, timestamp) => `v1,${createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64')}`
 
 test('accepts the vector and returns its event', () => {
-  assert.equal(verify(secret, header, body, now).id, JSON.parse(vector.body).id)
+  assert.equal(verify(secret, headers, body, now).id, JSON.parse(vector.body).id)
 })
 
 test('rejects a changed body, before looking at its time', () => {
   const changed = Buffer.concat([body, Buffer.from(' ')])
-  fails('signature mismatch', secret, header, changed, now)
-  fails('signature mismatch', secret, header, changed, t + w + 1)
+  fails('signature mismatch', secret, headers, changed, now)
+  fails('signature mismatch', secret, headers, changed, t + 301)
 })
 
-test('rejects a stale time', () => {
-  fails('signature expired', secret, header, body, t + w + 1)
+test('rejects a stale time, and both edges of the window pass', () => {
+  fails('signature expired', secret, headers, body, t + 301)
+  fails('signature expired', secret, headers, body, t - 301)
+  assert.ok(verify(secret, headers, body, t + 300))
+  assert.ok(verify(secret, headers, body, t - 300))
 })
 
-test('rejects a widened window', () => {
-  const widened = header.replace(`w=${w}`, `w=${w * 1000}`)
-  assert.notEqual(widened, header)
-  fails('signature mismatch', secret, widened, body, t + w + 1)
+test('rejects a moved timestamp or another id', () => {
+  fails('signature mismatch', secret, { ...headers, 'webhook-timestamp': String(t + 1) }, body, now)
+  fails('signature mismatch', secret, { ...headers, 'webhook-id': '00000000-0000-4000-8000-000000000000' }, body, now)
 })
 
-test('rejects a hex-decoded secret', () => {
-  const decoded = Buffer.from(secret.slice('whsec_'.length), 'hex')
-  assert.equal(decoded.length, 32)
-  fails('signature mismatch', decoded, header, body, now)
+test('accepts a list where one v1 entry matches, and no other version', () => {
+  const signature = headers['webhook-signature']
+  assert.ok(verify(secret, { ...headers, 'webhook-signature': `v1,c2lnbmVkIHdpdGggdGhlIG9sZCBzZWNyZXQ= ${signature}` }, body, now))
+  fails('signature mismatch', secret, { ...headers, 'webhook-signature': signature.replace(/^v1,/, 'v2,') }, body, now)
 })
 
-test('accepts both edges of the window and nothing past them', () => {
-  assert.ok(verify(secret, header, body, t + w))
-  assert.ok(verify(secret, header, body, t - w))
-  fails('signature expired', secret, header, body, t - w - 1)
+test('rejects the whole secret string as the key, the scheme before Standard Webhooks', () => {
+  const old = createHmac('sha256', secret).update(`${t}.300.`).update(body).digest('hex')
+  fails('signature mismatch', secret, { ...headers, 'webhook-signature': `v1,${old}` }, body, now)
 })
 
 test('reads the clock in seconds when now is omitted', () => {
-  const fresh = Math.floor(Date.now() / 1000)
-  const mac = createHmac('sha256', secret).update(`${fresh}.${w}.`).update(body).digest('hex')
-  assert.ok(verify(secret, `t=${fresh},w=${w},v1=${mac}`, body))
-  fails('signature expired', secret, header, body)
+  const fresh = String(Math.floor(Date.now() / 1000))
+  const id = headers['webhook-id']
+  assert.ok(verify(secret, { ...headers, 'webhook-timestamp': fresh, 'webhook-signature': sign(id, fresh) }, body))
+  fails('signature expired', secret, headers, body)
 })
 
-test('ignores unknown header keys', () => {
-  assert.ok(verify(secret, `${header},v0=00,x`, body, now))
-})
-
-test('splits each part at its first =', () => {
-  const trailing = header.replace(/v1=([0-9a-f]+)/, 'v1=$1=00')
-  assert.notEqual(trailing, header)
-  fails('malformed signature', secret, trailing, body, now)
-})
-
-test('rejects a header missing t, w or v1', () => {
-  for (const key of ['t', 'w', 'v1']) {
-    const stripped = header.split(',').filter((part) => !part.startsWith(`${key}=`)).join(',')
-    assert.notEqual(stripped, header)
+test('rejects a request missing a header', () => {
+  for (const name of ['webhook-id', 'webhook-timestamp', 'webhook-signature']) {
+    const stripped = { ...headers }
+    delete stripped[name]
     fails('malformed signature', secret, stripped, body, now)
   }
   fails('malformed signature', secret, undefined, body, now)

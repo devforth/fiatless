@@ -6,7 +6,20 @@
   "webhook_concurrency": 4,
   "webhook_replay_days": 30,
   "webhook_response_header_kib": 64,
-  "signature_window_s": 300,
+  "webhook_endpoint_limit": 50,
+  "webhook_event_types": [
+    "wallet.deposit_credited",
+    "transaction.detected",
+    "transaction.confirmed",
+    "transaction.reverted",
+    "payout.queued",
+    "payout.broadcast",
+    "payout.confirming",
+    "payout.confirmed",
+    "payout.failed",
+    "payout.reorg_detected",
+    "payout.reorg_resolved"
+  ],
   "idempotency_ttl_h": 24,
   "wallet_transitions": [
     [

@@ -163,7 +163,8 @@ const LABELS: Record<string, string> = {
   "webhook_endpoint.register": "Registered a webhook",
   "webhook_endpoint.disable": "Disabled a webhook",
   "webhook_endpoint.rotate_secret": "Rotated a webhook secret",
-  "webhook_endpoint.set_transaction_detected": "Changed a webhook",
+  "webhook_endpoint.update": "Changed a webhook",
+  "webhook_endpoint.test": "Sent a webhook test event",
 };
 // Families whose last word varies (an outcome, a capability, a decision).
 const LABEL_PREFIXES: [string, string][] = [

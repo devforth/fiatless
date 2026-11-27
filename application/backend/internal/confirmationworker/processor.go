@@ -1193,7 +1193,8 @@ func appendDetectedOutbox(
 ) error {
 	// No endpoint takes it: skip its statement, which costs the lane more than the check itself.
 	var wanted bool
-	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM webhook_endpoints WHERE status = 'active' AND transaction_detected)`).
+	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM webhook_endpoints
+		WHERE status = 'active' AND (events IS NULL OR 'transaction.detected' = ANY (events)))`).
 		Scan(&wanted).Error; err != nil {
 		return fmt.Errorf("ask whether an endpoint takes transaction.detected: %w", err)
 	}

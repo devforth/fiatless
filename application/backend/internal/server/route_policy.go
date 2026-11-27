@@ -37,10 +37,13 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/payouts/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodPost, "/api/v1/webhook-endpoints", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodGet, "/api/v1/webhook-endpoints", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
+	{http.MethodPost, "/api/v1/webhook-endpoints/{id}", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/disable", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/rotate-secret", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
-	// Delivery evidence exposes endpoint identity: the manage scope, not a read scope.
+	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/test", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
+	// Delivery evidence exposes endpoint identity and event bodies: the manage scope, not a read scope.
 	{http.MethodGet, "/api/v1/webhook-deliveries", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
+	{http.MethodGet, "/api/v1/webhook-deliveries/{id}", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	// Counts reveal business volume: authenticated, with its own read-only scope.
 	{http.MethodGet, "/api/v1/metrics", []apiauth.Scope{apiauth.ScopeAdminMetrics}},

@@ -17,6 +17,7 @@ import (
 
 	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/webhooks"
 	"fiatless/internal/webhooks/destination"
 
 	"github.com/google/uuid"
@@ -24,44 +25,75 @@ import (
 	"gorm.io/gorm"
 )
 
-// Not idempotency-keyed: a stored response would put the signing secret at rest; the url is unique.
+// Not idempotency-keyed: a stored response would put the signing secret at rest; an active endpoint's url is unique.
 
 // Error wording only: the quota trigger owns the count under a lock; counting here would race.
-const maxWebhookEndpoints = 20
+const maxWebhookEndpoints = 50
 
 const pgProgramLimitExceeded = "54000"
 
-// Bounded vocabulary, never free text: the code is stored and shown back.
-var webhookReasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
+// A 409 the API names by its own code, worded for people.
+type ConflictError struct{ Code, Message string }
 
-// Never carries the signing secret; callers derive it from the deployment key and Version.
+func (e *ConflictError) Error() string { return e.Code + ": " + e.Message }
+func (e *ConflictError) Unwrap() error { return ErrExternalAPIConflict }
+
+var errWebhookEndpointDisabled = &ConflictError{Code: "webhook_endpoint_disabled",
+	Message: "the endpoint is disabled; register its URL again for a new endpoint"}
+
+// The event types an endpoint receives, read from to_json(events): nil for every type, one a later release adds too.
+type WebhookEventTypes []string
+
+func (e *WebhookEventTypes) Scan(value any) error {
+	*e = nil
+	switch typed := value.(type) {
+	case nil:
+		return nil
+	case string:
+		return json.Unmarshal([]byte(typed), (*[]string)(e))
+	case []byte:
+		return json.Unmarshal(typed, (*[]string)(e))
+	}
+	return fmt.Errorf("read webhook endpoint events: unexpected %T", value)
+}
+
+// gorm reads the column only through Scan; this names its type for gorm's schema.
+func (WebhookEventTypes) GormDataType() string { return "text[]" }
+
+// Never carries the signing secret; callers derive it from the deployment key and SecretVersion.
 type WebhookEndpointRecord struct {
-	ID                 uuid.UUID `gorm:"column:id"`
-	URL                string    `gorm:"column:url"`
-	Description        *string   `gorm:"column:description"`
-	SecretVersion      int       `gorm:"column:secret_version"`
-	Status             string    `gorm:"column:status"`
-	DisabledReasonCode *string   `gorm:"column:disabled_reason_code"`
-	// Whether the endpoint receives transaction.detected.
-	TransactionDetected bool      `gorm:"column:transaction_detected"`
-	CreatedAt           time.Time `gorm:"column:created_at"`
-	UpdatedAt           time.Time `gorm:"column:updated_at"`
+	ID            uuid.UUID         `gorm:"column:id"`
+	URL           string            `gorm:"column:url"`
+	Description   *string           `gorm:"column:description"`
+	SecretVersion int               `gorm:"column:secret_version"`
+	Status        string            `gorm:"column:status"`
+	Events        WebhookEventTypes `gorm:"column:events"`
+	CreatedAt     time.Time         `gorm:"column:created_at"`
+	UpdatedAt     time.Time         `gorm:"column:updated_at"`
+}
+
+// What a call sets, each nil when it leaves the value as it is: Events points at nil for every type, a description
+// "" clears it.
+type WebhookEndpointSettings struct {
+	Description *string
+	Events      *[]string
 }
 
 type RegisterWebhookEndpointParams struct {
 	URL          string
-	Description  string
 	RegisteredBy string
-	// Nil keeps a registered endpoint's choice, and gives a new one transaction.detected.
-	TransactionDetected *bool
+	// A new endpoint reads what is left out as no description and every event type.
+	WebhookEndpointSettings
 }
 
 type WebhookEndpointListQuery struct {
 	Cursor *PageCursor
 	Limit  int
+	Status string
 }
 
-// Re-registering a URL returns the stored row; only its creation and a rotation hand out a secret.
+// An active endpoint's URL again sets what the call sends and returns it; only a creation and a rotation hand out a
+// secret. A disabled endpoint's URL registers a new endpoint.
 func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	ctx context.Context,
 	params RegisterWebhookEndpointParams,
@@ -74,14 +106,13 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	if err != nil {
 		return WebhookEndpointRecord{}, false, err
 	}
-	endpointURL, storedSpelling, err := normalizeWebhookURL(params.URL, private.Admits)
+	endpointURL, err := normalizeWebhookURL(params.URL, private.Admits)
+	if err != nil {
+		return WebhookEndpointRecord{}, false, &FieldError{Field: "url", Message: err.Error(), Err: ErrExternalAPIInvalid}
+	}
+	change, err := checkWebhookEndpointSettings(params.WebhookEndpointSettings)
 	if err != nil {
 		return WebhookEndpointRecord{}, false, err
-	}
-	description := strings.TrimSpace(params.Description)
-	if utf8.RuneCountInString(description) > 255 {
-		return WebhookEndpointRecord{}, false, fmt.Errorf(
-			"%w: description must be at most 255 characters", ErrExternalAPIInvalid)
 	}
 	registeredBy := strings.TrimSpace(params.RegisteredBy)
 	if registeredBy == "" || len(registeredBy) > 128 {
@@ -94,24 +125,13 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		created bool
 	)
 	register := func(tx *gorm.DB) error {
-		existing, err := loadWebhookEndpointByURL(tx, endpointURL, storedSpelling)
+		existing, err := loadWebhookEndpointByURL(tx, endpointURL)
 		if err != nil {
 			return err
 		}
 		if existing != nil {
 			record = *existing
-			if params.TransactionDetected == nil || *params.TransactionDetected == existing.TransactionDetected {
-				return nil
-			}
-			// The same URL again sets the choice it sends.
-			if err := tx.Exec(`
-				UPDATE webhook_endpoints SET transaction_detected = ?, updated_at = clock_timestamp() WHERE id = ?
-			`, *params.TransactionDetected, existing.ID).Error; err != nil {
-				return fmt.Errorf("set the webhook endpoint's transaction.detected choice: %w", err)
-			}
-			if err := auditWebhookEndpoint(tx, registeredBy, "webhook_endpoint.set_transaction_detected", existing.ID,
-				map[string]any{"transaction_detected": existing.TransactionDetected},
-				map[string]any{"transaction_detected": *params.TransactionDetected}); err != nil {
+			if changed, err := change.apply(tx, registeredBy, *existing); err != nil || !changed {
 				return err
 			}
 			stored, err := loadWebhookEndpoint(tx, existing.ID)
@@ -122,27 +142,30 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 			return nil
 		}
 
-		var descriptionValue *string
-		if description != "" {
-			descriptionValue = &description
+		var description *string
+		if change.description != nil && *change.description != "" {
+			description = change.description
 		}
-		detected := params.TransactionDetected == nil || *params.TransactionDetected
+		var events WebhookEventTypes
+		if change.events != nil {
+			events = *change.events
+		}
 		endpointID := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO webhook_endpoints (
-				id, url, description, secret_version, status,
-				transaction_detected, created_by, created_at, updated_at
-			) VALUES (?, ?, ?, 1, 'active', ?, ?, now(), now())
-		`, endpointID, endpointURL, descriptionValue, detected, registeredBy).Error; err != nil {
+				id, url, description, secret_version, status, events, created_by, created_at, updated_at
+			) VALUES (?, ?, ?, 1, 'active', ?::text[], ?, now(), now())
+		`, endpointID, endpointURL, description, eventsValue(events), registeredBy).Error; err != nil {
 			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == pgProgramLimitExceeded {
-				return fmt.Errorf("%w: a project may register at most %d active webhook endpoints: %s",
-					ErrExternalAPIConflict, maxWebhookEndpoints, pgErr.Message)
+			if errors.As(err, &pgErr) && pgErr.Code == pgProgramLimitExceeded &&
+				pgErr.ConstraintName == "webhook_endpoint_quota" {
+				return &ConflictError{Code: "webhook_endpoint_limit_reached", Message: fmt.Sprintf(
+					"at most %d webhook endpoints can be active; disable one first", maxWebhookEndpoints)}
 			}
 			return fmt.Errorf("register webhook endpoint: %w", err)
 		}
 		if err := auditWebhookEndpoint(tx, registeredBy, "webhook_endpoint.register", endpointID, nil,
-			map[string]any{"status": "active", "secret_version": 1, "transaction_detected": detected}); err != nil {
+			map[string]any{"status": "active", "secret_version": 1, "events": events}); err != nil {
 			return err
 		}
 		stored, err := loadWebhookEndpoint(tx, endpointID)
@@ -154,13 +177,129 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	}
 	err = s.db.WithContext(ctx).Transaction(register)
 	// Another spelling of this URL committed first: once more, its row answers.
-	if isConstraint(err, "uq_webhook_endpoints_url") {
+	if isConstraint(err, "uq_webhook_endpoints_active_url") {
 		err = s.db.WithContext(ctx).Transaction(register)
 	}
 	if err != nil {
 		return WebhookEndpointRecord{}, false, err
 	}
 	return record, created, nil
+}
+
+// Sets what the call sends on an active endpoint; a disabled one answers 409.
+func (s *SQLExternalAPIStore) UpdateWebhookEndpoint(
+	ctx context.Context,
+	endpointID uuid.UUID,
+	settings WebhookEndpointSettings,
+	keyID string,
+) (WebhookEndpointRecord, error) {
+	change, err := checkWebhookEndpointSettings(settings)
+	if err != nil {
+		return WebhookEndpointRecord{}, err
+	}
+	return s.updateWebhookEndpoint(ctx, endpointID, keyID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
+		if current.Status != string(models.WebhookEndpointStatusActive) {
+			return errWebhookEndpointDisabled
+		}
+		_, err := change.apply(tx, keyID, current)
+		return err
+	})
+}
+
+// A call's settings, checked; nil fields are left as they are.
+type webhookEndpointChange struct {
+	description *string
+	events      *WebhookEventTypes
+}
+
+func checkWebhookEndpointSettings(settings WebhookEndpointSettings) (webhookEndpointChange, error) {
+	var change webhookEndpointChange
+	if settings.Description != nil {
+		description := strings.TrimSpace(*settings.Description)
+		if utf8.RuneCountInString(description) > 255 {
+			return change, &FieldError{Field: "description", Message: "description must be at most 255 characters",
+				Err: ErrExternalAPIInvalid}
+		}
+		change.description = &description
+	}
+	if settings.Events != nil {
+		events, err := chosenWebhookEvents(*settings.Events)
+		if err != nil {
+			return change, err
+		}
+		change.events = &events
+	}
+	return change, nil
+}
+
+// The chosen types in the catalog's order, each once; nil, for every type, stays nil, and an empty list is refused.
+func chosenWebhookEvents(types []string) (WebhookEventTypes, error) {
+	if types == nil {
+		return nil, nil
+	}
+	if len(types) == 0 {
+		return nil, &FieldError{Field: "events", Err: ErrExternalAPIInvalid,
+			Message: "events must name at least one event type; send null for every type"}
+	}
+	for index, name := range types {
+		if !slices.Contains(webhooks.EventTypes, name) {
+			field := fmt.Sprintf("events[%d]", index)
+			return nil, &FieldError{Field: field, Err: ErrExternalAPIInvalid,
+				Message: field + " is not an event type an endpoint can choose"}
+		}
+	}
+	chosen := WebhookEventTypes{}
+	for _, name := range webhooks.EventTypes {
+		if slices.Contains(types, name) {
+			chosen = append(chosen, name)
+		}
+	}
+	return chosen, nil
+}
+
+// Writes what differs from current, with its audit row; false when nothing did.
+func (c webhookEndpointChange) apply(tx *gorm.DB, keyID string, current WebhookEndpointRecord) (bool, error) {
+	before, after := map[string]any{}, map[string]any{}
+	description, events := current.Description, current.Events
+	if c.description != nil && *c.description != stringOrEmpty(current.Description) {
+		description = nil
+		if *c.description != "" {
+			description = c.description
+		}
+		before["description"], after["description"] = current.Description, description
+	}
+	if c.events != nil && !sameWebhookEvents(*c.events, current.Events) {
+		events = *c.events
+		before["events"], after["events"] = current.Events, events
+	}
+	if len(after) == 0 {
+		return false, nil
+	}
+	if err := tx.Exec(`
+		UPDATE webhook_endpoints SET description = ?, events = ?::text[], updated_at = clock_timestamp() WHERE id = ?
+	`, description, eventsValue(events), current.ID).Error; err != nil {
+		return false, fmt.Errorf("change the webhook endpoint: %w", err)
+	}
+	return true, auditWebhookEndpoint(tx, keyID, "webhook_endpoint.update", current.ID, before, after)
+}
+
+// NULL for every type.
+func eventsValue(events WebhookEventTypes) any {
+	if events == nil {
+		return nil
+	}
+	return sqlfrag.TextArray(events)
+}
+
+func sameWebhookEvents(a, b WebhookEventTypes) bool {
+	return (a == nil) == (b == nil) && slices.Equal(a, b)
+}
+
+func stringOrEmpty(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func (s *SQLExternalAPIStore) ListWebhookEndpoints(
@@ -178,6 +317,9 @@ func (s *SQLExternalAPIStore) ListWebhookEndpoints(
 		Select(webhookEndpointColumns).
 		Order("created_at DESC, id DESC").
 		Limit(query.Limit)
+	if query.Status != "" {
+		statement = statement.Where("status = ?", query.Status)
+	}
 	if query.Cursor != nil {
 		statement = statement.Where(
 			"(created_at, id) < (?, ?)", query.Cursor.CreatedAt, query.Cursor.ID)
@@ -193,32 +335,21 @@ func (s *SQLExternalAPIStore) ListWebhookEndpoints(
 func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 	ctx context.Context,
 	endpointID uuid.UUID,
-	reasonCode string,
 	keyID string,
 ) (WebhookEndpointRecord, error) {
-	reasonCode = strings.TrimSpace(reasonCode)
-	if reasonCode == "" {
-		reasonCode = "disabled_by_operator"
-	}
-	if !webhookReasonCodePattern.MatchString(reasonCode) {
-		return WebhookEndpointRecord{}, fmt.Errorf(
-			"%w: reason code must be lowercase snake_case", ErrExternalAPIInvalid)
-	}
 	return s.updateWebhookEndpoint(ctx, endpointID, keyID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
 		if current.Status == string(models.WebhookEndpointStatusDisabled) {
 			return nil
 		}
 		if err := tx.Exec(`
 			UPDATE webhook_endpoints
-			   SET status = 'disabled', disabled_reason_code = ?,
-			       updated_at = clock_timestamp()
+			   SET status = 'disabled', updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'active'
-		`, reasonCode, endpointID).Error; err != nil {
+		`, endpointID).Error; err != nil {
 			return err
 		}
 		return auditWebhookEndpoint(tx, keyID, "webhook_endpoint.disable", endpointID,
-			map[string]any{"status": current.Status},
-			map[string]any{"status": "disabled", "disabled_reason_code": reasonCode})
+			map[string]any{"status": current.Status}, map[string]any{"status": "disabled"})
 	})
 }
 
@@ -229,8 +360,7 @@ func (s *SQLExternalAPIStore) RotateWebhookEndpointSecret(
 ) (WebhookEndpointRecord, error) {
 	return s.updateWebhookEndpoint(ctx, endpointID, keyID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
 		if current.Status != string(models.WebhookEndpointStatusActive) {
-			return fmt.Errorf("%w: only an active endpoint can rotate its secret",
-				ErrExternalAPIConflict)
+			return errWebhookEndpointDisabled
 		}
 		if err := tx.Exec(`
 			UPDATE webhook_endpoints
@@ -350,7 +480,7 @@ func RecordOperatorAudit(tx *gorm.DB, operator, action, targetType, targetID str
 }
 
 const webhookEndpointColumns = `id, url, description, secret_version,
-	status, disabled_reason_code, transaction_detected, created_at, updated_at`
+	status, to_json(events)::text AS events, created_at, updated_at`
 
 func loadWebhookEndpoint(tx *gorm.DB, endpointID uuid.UUID) (*WebhookEndpointRecord, error) {
 	var records []WebhookEndpointRecord
@@ -366,12 +496,12 @@ func loadWebhookEndpoint(tx *gorm.DB, endpointID uuid.UUID) (*WebhookEndpointRec
 	return &records[0], nil
 }
 
-// The canonical spelling first, then one an earlier release stored. Locked so a concurrent registration of the URL waits
-// and reads this one's change; NO KEY UPDATE, as delivery's foreign keys take FOR KEY SHARE.
-func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL, storedSpelling string) (*WebhookEndpointRecord, error) {
+// The active endpoint at the URL. Locked so a concurrent registration of the URL waits and reads this one's change;
+// NO KEY UPDATE, as delivery's foreign keys take FOR KEY SHARE.
+func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL string) (*WebhookEndpointRecord, error) {
 	var records []WebhookEndpointRecord
-	if err := tx.Raw(`SELECT `+webhookEndpointColumns+` FROM webhook_endpoints WHERE url IN (?, ?)
-		ORDER BY url <> ? LIMIT 1 FOR NO KEY UPDATE`, endpointURL, storedSpelling, endpointURL).
+	if err := tx.Raw(`SELECT `+webhookEndpointColumns+` FROM webhook_endpoints WHERE url = ? AND status = 'active'
+		FOR NO KEY UPDATE`, endpointURL).
 		Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("load webhook endpoint by url: %w", err)
 	}
@@ -384,45 +514,42 @@ func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL, storedSpelling string) (
 // RFC 1123: a host name's last label is never all digits; WHATWG reads such a host, 0x forms too, as an IPv4 address.
 var numericHostLabel = regexp.MustCompile(`^(?:[0-9]+|0x[0-9a-f]*)$`)
 
-// Spellings RFC 3986 calls equal register one endpoint, so canonical is what is stored and looked up. storedSpelling
-// is what earlier releases stored for raw, so an endpoint registered then is found again.
-func normalizeWebhookURL(raw string, admits func(netip.Addr) bool) (canonical, storedSpelling string, err error) {
+// Spellings RFC 3986 calls equal register one endpoint, so canonical is what is stored and looked up. Its errors are
+// sentences about the url field.
+func normalizeWebhookURL(raw string, admits func(netip.Addr) bool) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 2048 {
-		return "", "", fmt.Errorf("%w: url is required and must be at most 2048 characters",
-			ErrExternalAPIInvalid)
+		return "", errors.New("url is required and must be at most 2048 characters")
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: url is not parseable", ErrExternalAPIInvalid)
+		return "", errors.New("url is not parseable")
 	}
 	// Plain http is the integrator's choice: the signature still proves the body, which crosses in clear text.
 	defaultPort, known := map[string]int{"https": 443, "http": 80}[parsed.Scheme]
 	if !known {
-		return "", "", fmt.Errorf("%w: url must use http or https", ErrExternalAPIInvalid)
+		return "", errors.New("url must use http or https")
 	}
 	if parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
-		return "", "", fmt.Errorf("%w: url must have a host and carry no credentials or fragment",
-			ErrExternalAPIInvalid)
+		return "", errors.New("url must have a host and carry no credentials or fragment")
 	}
 	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
 	if address, err := netip.ParseAddr(host); err == nil {
 		// The dialer refuses what the private-address setting does not admit; refused here, it takes no endpoint slot.
 		if address.Zone() != "" || !admits(address) {
-			return "", "", fmt.Errorf("%w: url must name a public address, or a private one the operator allows",
-				ErrExternalAPIInvalid)
+			return "", errors.New("url must name a public address, or a private one the operator allows")
 		}
 		if host = address.String(); address.Is6() {
 			host = "[" + host + "]"
 		}
 	} else if labels := strings.Split(host, "."); slices.Contains(labels, "") ||
 		numericHostLabel.MatchString(labels[len(labels)-1]) {
-		return "", "", fmt.Errorf("%w: url host is not a valid name or address", ErrExternalAPIInvalid)
+		return "", errors.New("url host is not a valid name or address")
 	}
 	if port := parsed.Port(); port != "" {
 		number, err := strconv.Atoi(port)
 		if err != nil || number < 1 || number > 65535 {
-			return "", "", fmt.Errorf("%w: url port must be 1 to 65535", ErrExternalAPIInvalid)
+			return "", errors.New("url port must be 1 to 65535")
 		}
 		if number != defaultPort {
 			host += ":" + strconv.Itoa(number)
@@ -431,7 +558,7 @@ func normalizeWebhookURL(raw string, admits func(netip.Addr) bool) (canonical, s
 	path, pathErr := canonicalEscapes(parsed.EscapedPath())
 	query, queryErr := canonicalEscapes(parsed.RawQuery)
 	if pathErr != nil || queryErr != nil {
-		return "", "", fmt.Errorf("%w: url holds a malformed percent escape", ErrExternalAPIInvalid)
+		return "", errors.New("url holds a malformed percent escape")
 	}
 	if path == "" {
 		path = "/"
@@ -440,20 +567,19 @@ func normalizeWebhookURL(raw string, admits func(netip.Addr) bool) (canonical, s
 	if slices.ContainsFunc(strings.Split(path, "/"), func(segment string) bool {
 		return segment == "." || segment == ".."
 	}) {
-		return "", "", fmt.Errorf("%w: url path must hold no . or .. segment", ErrExternalAPIInvalid)
+		return "", errors.New("url path must hold no . or .. segment")
 	}
-	canonical = parsed.Scheme + "://" + host + path
+	canonical := parsed.Scheme + "://" + host + path
 	if query != "" {
 		canonical += "?" + query
 	}
 	if len(canonical) > 2048 {
-		return "", "", fmt.Errorf("%w: url is required and must be at most 2048 characters",
-			ErrExternalAPIInvalid)
+		return "", errors.New("url is required and must be at most 2048 characters")
 	}
 	if strings.ContainsFunc(canonical, unicode.IsSpace) {
-		return "", "", fmt.Errorf("%w: url host holds a space", ErrExternalAPIInvalid)
+		return "", errors.New("url host holds a space")
 	}
-	return canonical, parsed.String(), nil
+	return canonical, nil
 }
 
 // RFC 3986 6.2.2: an escaped unreserved character is that character, escapes are upper case, and a byte no URL may

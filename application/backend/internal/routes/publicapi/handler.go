@@ -51,9 +51,12 @@ type Store interface {
 	GetWithdrawal(context.Context, uuid.UUID) (*repositories.WithdrawalRecord, error)
 	RegisterWebhookEndpoint(context.Context, repositories.RegisterWebhookEndpointParams) (repositories.WebhookEndpointRecord, bool, error)
 	ListWebhookEndpoints(context.Context, repositories.WebhookEndpointListQuery) ([]repositories.WebhookEndpointRecord, error)
-	DisableWebhookEndpoint(context.Context, uuid.UUID, string, string) (repositories.WebhookEndpointRecord, error)
+	UpdateWebhookEndpoint(context.Context, uuid.UUID, repositories.WebhookEndpointSettings, string) (repositories.WebhookEndpointRecord, error)
+	DisableWebhookEndpoint(context.Context, uuid.UUID, string) (repositories.WebhookEndpointRecord, error)
 	RotateWebhookEndpointSecret(context.Context, uuid.UUID, string) (repositories.WebhookEndpointRecord, error)
+	SendWebhookTestEvent(context.Context, uuid.UUID, string) (repositories.WebhookDeliveryRecord, error)
 	ListWebhookDeliveries(context.Context, repositories.WebhookDeliveryListQuery) ([]repositories.WebhookDeliveryRecord, error)
+	GetWebhookDelivery(context.Context, uuid.UUID) (repositories.WebhookDeliveryDetail, error)
 	ReplayWebhookDelivery(context.Context, uuid.UUID, string) (repositories.WebhookDeliveryRecord, bool, error)
 }
 
@@ -98,9 +101,12 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/payouts/{id}", adaptError(h.GetWithdrawal))
 	router.Handle("POST /api/v1/webhook-endpoints", adaptError(h.RegisterWebhookEndpoint))
 	router.Handle("GET /api/v1/webhook-endpoints", adaptError(h.ListWebhookEndpoints))
+	router.Handle("POST /api/v1/webhook-endpoints/{id}", adaptError(h.UpdateWebhookEndpoint))
 	router.Handle("POST /api/v1/webhook-endpoints/{id}/disable", adaptError(h.DisableWebhookEndpoint))
 	router.Handle("POST /api/v1/webhook-endpoints/{id}/rotate-secret", adaptError(h.RotateWebhookEndpointSecret))
+	router.Handle("POST /api/v1/webhook-endpoints/{id}/test", adaptError(h.SendWebhookTestEvent))
 	router.Handle("GET /api/v1/webhook-deliveries", adaptError(h.ListWebhookDeliveries))
+	router.Handle("GET /api/v1/webhook-deliveries/{id}", adaptError(h.GetWebhookDelivery))
 	router.Handle("POST /api/v1/webhook-deliveries/{id}/replay", adaptError(h.ReplayWebhookDelivery))
 }
 

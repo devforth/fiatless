@@ -18,7 +18,7 @@ Nothing is credited before `confirmed`. Each network's `confirmations.required` 
 
 A payment that already meets its policy at the install's first check sends no `transaction.detected`, and `transaction.confirmed` is its first event. That is every payment on Solana and XRPL under their default policy of one confirmation, since their scanners read only final data, and a payment found long after its block on any network. If the operator raises the policy on Solana or XRPL, each payment there, already final on chain, sends `transaction.detected` until it reaches that policy.
 
-`transaction.detected` is sent for a payment of any amount, dust included: anyone can send one of your customer addresses a tiny amount, and each such payment is announced like any other. Your install filters nothing; ignore small amounts on your side if you want to. An endpoint registered with `transaction_detected: false` receives no `transaction.detected` at all.
+`transaction.detected` is sent for a payment of any amount, dust included: anyone can send one of your customer addresses a tiny amount, and each such payment is announced like any other. Your install filters nothing; ignore small amounts on your side if you want to. An endpoint whose `events` leave it out receives no `transaction.detected` at all.
 
 ## Handle an event
 

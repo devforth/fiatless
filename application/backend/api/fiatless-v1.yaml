@@ -33,7 +33,7 @@ tags:
   - name: Payouts
     description: Payouts from your treasury.
   - name: Webhooks
-    description: Signed events sent to your HTTPS endpoints.
+    description: Events signed as Standard Webhooks defines, sent to your endpoints.
 
 paths:
   /networks:
@@ -674,20 +674,28 @@ paths:
         `rotateWebhookEndpointSecret` return a secret: the install derives it
         and never stores it. Store it before you handle the response.
 
-        The same URL again answers `200` with the same endpoint and no secret,
-        whichever key sends it, and sets `transaction_detected` when the body
-        sends it. Another spelling of it is the same URL too: another case of
-        the host, a trailing dot on it, `:443` (`:80` over `http`), an escaped
-        letter or an empty `?`; `url` returns the one spelling the install
-        stores. To replace a lost secret, call `rotateWebhookEndpointSecret`.
-        The call takes no `Idempotency-Key`, because a stored response would
-        keep the secret. The install records which key registered an endpoint
-        and which changed it.
+        `events` lists the event types the endpoint receives; left out or
+        `null`, it receives every type, one a later release adds included. A
+        list never grows by itself: a type added later reaches only endpoints
+        that receive every type.
+
+        The URL of an active endpoint again answers `200` with that endpoint
+        and no secret, whichever key sends it, and sets the `description` and
+        `events` the body sends; what it leaves out keeps its value. Another
+        spelling of it is the same URL too: another case of the host, a
+        trailing dot on it, `:443` (`:80` over `http`), an escaped letter or
+        an empty `?`; `url` returns the one spelling the install stores. The
+        URL of a disabled endpoint registers a new endpoint, with its own `id`
+        and `secret`. To replace a lost secret, call
+        `rotateWebhookEndpointSecret`. The call takes no `Idempotency-Key`,
+        because a stored response would keep the secret. The install records
+        which key registered an endpoint and which changed it.
 
         The URL must be `http` or `https`, with no credentials and no fragment.
         Over `http` the event bodies cross the network in clear text; the
-        signature still proves them. At most 20 endpoints can be active; one
-        more answers `409`, even when two calls race.
+        signature still proves them. At most 50 endpoints can be active; one
+        more answers `409` with `webhook_endpoint_limit_reached`, even when two
+        calls race.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -708,7 +716,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/WebhookEndpointWithSecret'
         '200':
-          description: The URL was already registered; the same endpoint, without its secret.
+          description: The URL's active endpoint, with what the body set; no secret.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -733,13 +741,19 @@ paths:
       tags: [Webhooks]
       summary: List webhook endpoints
       description: |
-        Never returns a secret. A disabled endpoint stays listed with its
-        `disabled_reason_code`.
+        Never returns a secret. A disabled endpoint stays listed: endpoints
+        are never deleted.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          required: false
+          description: Only active or only disabled endpoints.
+          schema:
+            $ref: '#/components/schemas/WebhookEndpointStatus'
       responses:
         '200':
           description: One page of endpoints, newest first.
@@ -759,26 +773,67 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /webhook-endpoints/{id}:
+    post:
+      operationId: updateWebhookEndpoint
+      tags: [Webhooks]
+      summary: Update webhook endpoint
+      description: |
+        Sets the `description` and `events` the body sends; what it leaves out
+        keeps its value, and `description` `""` clears it. A body that sends
+        neither answers `400`. The endpoint's URL and secret stay as they are.
+        A disabled endpoint answers `409` with `webhook_endpoint_disabled`.
+        The install records which key made each change.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWebhookEndpointRequest'
+      responses:
+        '200':
+          description: The endpoint as it is now.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /webhook-endpoints/{id}/disable:
     post:
       operationId: disableWebhookEndpoint
       tags: [Webhooks]
       summary: Disable webhook endpoint
       description: |
-        Stops delivery to one endpoint. Endpoints are never deleted, so the
-        record of what was sent to them survives. Disabling again succeeds and
-        keeps the first reason code. A disabled endpoint stays disabled: to
-        receive events again, register another URL.
+        Stops delivery to one endpoint. It takes no body. Endpoints are never
+        deleted, so the record of what was sent to them survives, and
+        disabling again succeeds. A disabled endpoint stays disabled: to
+        receive events at its URL again, register the URL, which makes a new
+        endpoint.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DisableWebhookEndpointRequest'
       responses:
         '200':
           description: The endpoint is disabled.
@@ -797,8 +852,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -812,7 +865,7 @@ paths:
         next event arrives; only a delivery already on its way still carries
         the old signature. Only this endpoint changes. This is also how to
         replace a lost secret: no call returns an endpoint's current one. A
-        disabled endpoint answers `409`.
+        disabled endpoint answers `409` with `webhook_endpoint_disabled`.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -840,6 +893,45 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /webhook-endpoints/{id}/test:
+    post:
+      operationId: sendWebhookTestEvent
+      tags: [Webhooks]
+      summary: Send test event
+      description: |
+        Sends one `endpoint.test` event to this endpoint, whatever its
+        `events`, signed and retried like every event, so you can check your
+        signature code and your answer before a payment arrives. It answers
+        with the new delivery, which `listWebhookDeliveries` and
+        `getWebhookDelivery` show too. A disabled endpoint answers `409` with
+        `webhook_endpoint_disabled`.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '201':
+          description: The test event's delivery, pending.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDelivery'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /webhook-deliveries:
     get:
       operationId: listWebhookDeliveries
@@ -850,7 +942,7 @@ paths:
         sent apart from one your endpoint refused until the attempts ran out.
 
         `status=failed` is the dead-letter list: those deliveries used every
-        attempt and are never retried on their own. Replay one with
+        attempt, 12, and are never retried on their own. Replay one with
         `replayWebhookDelivery`.
 
         A delivery is removed 30 days after it ends, so the list holds what is
@@ -871,6 +963,22 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: event_id
+          in: query
+          required: false
+          description: |
+            One event's deliveries, by the `id` in its body and its
+            `webhook-id` header; an unknown one answers `400` with
+            `error.field`.
+          schema:
+            type: string
+            format: uuid
+        - name: event_type
+          in: query
+          required: false
+          description: One event type's deliveries; a type no endpoint receives answers `400` with `error.field`.
+          schema:
+            $ref: '#/components/schemas/WebhookDeliveryEventType'
         - name: status
           in: query
           required: false
@@ -895,31 +1003,77 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /webhook-deliveries/{id}/replay:
-    post:
-      operationId: replayWebhookDelivery
+  /webhook-deliveries/{id}:
+    get:
+      operationId: getWebhookDelivery
       tags: [Webhooks]
-      summary: Replay webhook delivery
+      summary: Get webhook delivery
       description: |
-        Sends the same event to the same endpoint again, as a new delivery at
-        the next `replay_generation`. The failed delivery is left as it was.
-
-        Calling it twice is safe: the second call answers `200` with the
-        delivery the first one created, and sends nothing more.
-
-        Only a `failed` delivery can be replayed. A pending, delivered or
-        superseded one answers `409`, as does one whose replay was already
-        delivered. A disabled endpoint answers `409` too: register a new one
-        instead. A delivery that ended more than 30 days ago is removed, and
-        replaying it answers `404`.
+        One delivery with its event's body exactly as each attempt sends it.
+        Each attempt signs that body anew, so no signature is shown. A
+        delivery that ended more than 30 days ago is removed and answers
+        `404`.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'
       responses:
         '200':
-          description: >-
-            The replay, whether this call created it or an earlier one did.
+          description: The delivery and the event it sends.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveryWithEvent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /webhook-deliveries/{id}/replay:
+    post:
+      operationId: replayWebhookDelivery
+      tags: [Webhooks]
+      summary: Replay webhook delivery
+      description: |
+        Sends the same event to the same endpoint again, as a new delivery
+        whose `replayed_from_delivery_id` names this one. The failed delivery
+        is left as it was.
+
+        Calling it twice is safe: the first call answers `201` with the
+        replay, the second `200` with the same delivery, and sends nothing
+        more.
+
+        Only a `failed` delivery can be replayed: a pending, delivering,
+        delivered or superseded one answers `409` with
+        `webhook_delivery_not_failed`. A disabled endpoint answers `409` with
+        `webhook_endpoint_disabled`: register its URL again instead. A
+        delivery that ended more than 30 days ago is removed, and replaying it
+        answers `404`.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '201':
+          description: The replay this call made.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDelivery'
+        '200':
+          description: The replay an earlier call made, as it is now.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1118,7 +1272,9 @@ components:
         The key was used for another request, or the resource's state refuses
         the call, as for a payout `external_id` already used with another
         body. The codes are `idempotency_key_conflict` and
-        `resource_conflict`.
+        `resource_conflict`, and on the webhook calls
+        `webhook_endpoint_limit_reached`, `webhook_endpoint_disabled` and
+        `webhook_delivery_not_failed`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -2317,6 +2473,9 @@ components:
         - permission_denied
         - rates_unavailable
         - service_unavailable
+        - webhook_endpoint_limit_reached
+        - webhook_endpoint_disabled
+        - webhook_delivery_not_failed
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
         authentication_required: The key is missing or unknown; send a key the operator issued.
@@ -2332,6 +2491,9 @@ components:
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
+        webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
+        webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
+        webhook_delivery_not_failed: Only a `failed` delivery can be replayed; wait for it to end, or replay the one that failed.
 
     ErrorBody:
       type: object
@@ -2355,6 +2517,42 @@ components:
       type: string
       enum: [active, disabled]
 
+    WebhookEventType:
+      type: string
+      description: An event type an endpoint can choose. The event catalog documents each.
+      enum:
+        - wallet.deposit_credited
+        - transaction.detected
+        - transaction.confirmed
+        - transaction.reverted
+        - payout.queued
+        - payout.broadcast
+        - payout.confirming
+        - payout.confirmed
+        - payout.failed
+        - payout.reorg_detected
+        - payout.reorg_resolved
+
+    WebhookDeliveryEventType:
+      description: An event type an endpoint can choose, or `endpoint.test`, which `sendWebhookTestEvent` sends.
+      anyOf:
+        - $ref: '#/components/schemas/WebhookEventType'
+        - type: string
+          const: endpoint.test
+
+    WebhookEvents:
+      description: >-
+        The event types the endpoint receives, each once; `null` for every
+        type, one a later release adds included. An empty list answers `400`:
+        disable the endpoint instead.
+      oneOf:
+        - type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/WebhookEventType'
+        - type: 'null'
+
     WebhookEndpoint:
       type: object
       additionalProperties: false
@@ -2363,9 +2561,7 @@ components:
         - url
         - description
         - status
-        - secret_version
-        - disabled_reason_code
-        - transaction_detected
+        - events
         - created_at
         - updated_at
       properties:
@@ -2383,26 +2579,15 @@ components:
             - type: 'null'
         status:
           $ref: '#/components/schemas/WebhookEndpointStatus'
-        secret_version:
-          type: integer
-          minimum: 1
-          description: Goes up by one on each rotation.
-        disabled_reason_code:
-          oneOf:
-            - type: string
-              pattern: '^[a-z][a-z0-9_]{0,99}$'
-            - type: 'null'
-        transaction_detected:
-          type: boolean
-          description: >-
-            Whether the endpoint receives `transaction.detected`. Every other
-            event reaches it either way.
+        events:
+          $ref: '#/components/schemas/WebhookEvents'
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+          description: Moves on each change, a rotation and a disable included.
 
     # WebhookEndpoint plus secret, one closed object: an allOf of a closed schema admits no secret.
     WebhookEndpointWithSecret:
@@ -2413,9 +2598,7 @@ components:
         - url
         - description
         - status
-        - secret_version
-        - disabled_reason_code
-        - transaction_detected
+        - events
         - created_at
         - updated_at
         - secret
@@ -2434,31 +2617,22 @@ components:
             - type: 'null'
         status:
           $ref: '#/components/schemas/WebhookEndpointStatus'
-        secret_version:
-          type: integer
-          minimum: 1
-          description: Goes up by one on each rotation.
-        disabled_reason_code:
-          oneOf:
-            - type: string
-              pattern: '^[a-z][a-z0-9_]{0,99}$'
-            - type: 'null'
-        transaction_detected:
-          type: boolean
-          description: >-
-            Whether the endpoint receives `transaction.detected`. Every other
-            event reaches it either way.
+        events:
+          $ref: '#/components/schemas/WebhookEvents'
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+          description: Moves on each change, a rotation and a disable included.
         secret:
           type: string
-          pattern: '^whsec_[0-9a-f]{64}$'
+          pattern: '^whsec_[A-Za-z0-9+/]{43}=$'
           description: |
-            Signs every event sent to this endpoint. Only the registration that
+            Signs every event sent to this endpoint, as Standard Webhooks
+            defines: `whsec_` and the base64 of the 32 key bytes, so the
+            official libraries take it as it is. Only the registration that
             creates the endpoint and a rotation return it: the install derives
             it and never stores it.
 
@@ -2483,7 +2657,43 @@ components:
         dead-letter list: those deliveries are never retried on their own.
         `superseded` is a `transaction.detected` that was never sent, because
         a later `transaction.confirmed` or `transaction.reverted` of its
-        payment came first and carries its state; it is not replayed.
+        payment came first to the same endpoint and carries its state; it is
+        not replayed.
+
+    WebhookDeliveryErrorCode:
+      type: string
+      enum:
+        - endpoint_unreachable
+        - endpoint_rejected
+        - endpoint_gone
+        - delivery_lease_expired
+        - envelope_encode_failed
+        - signature_unavailable
+      x-enum-descriptions:
+        endpoint_unreachable: No answer came back, such as a refused connection, a timeout or a certificate your server must renew; check the endpoint can be reached.
+        endpoint_rejected: Your endpoint answered with a status other than `2xx` or `410`; fix your handler.
+        endpoint_gone: Your endpoint answered `410`, which ends the delivery at once; replay it once the handler is back.
+        delivery_lease_expired: The install's own sender stopped before the attempt was recorded; it is retried, and the operator can look at the install.
+        envelope_encode_failed: The install could not build the event's body; tell the operator.
+        signature_unavailable: The install could not sign the event; tell the operator.
+
+    WebhookDeliveryEvent:
+      type: object
+      additionalProperties: false
+      required: [id, type, occurred_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: >-
+            The event's `id`, also sent as the `webhook-id` header. An event
+            has one delivery per endpoint, and one per replay.
+        type:
+          $ref: '#/components/schemas/WebhookDeliveryEventType'
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the event happened, not when it was delivered.
 
     WebhookDelivery:
       type: object
@@ -2491,20 +2701,15 @@ components:
       required:
         - id
         - endpoint_id
-        - event_id
-        - event_type
+        - event
         - status
         - attempt_count
-        - max_attempts
         - last_status_code
         - last_error_code
         - last_attempt_at
         - next_attempt_at
-        - delivered_at
-        - terminal_at
-        - replay_generation
+        - completed_at
         - replayed_from_delivery_id
-        - occurred_at
         - created_at
         - updated_at
       properties:
@@ -2514,23 +2719,14 @@ components:
         endpoint_id:
           type: string
           format: uuid
-        event_id:
-          type: string
-          format: uuid
-          description: >-
-            The event sent. An event has one delivery per endpoint and
-            `replay_generation`.
-        event_type:
-          type: string
+        event:
+          $ref: '#/components/schemas/WebhookDeliveryEvent'
         status:
           $ref: '#/components/schemas/WebhookDeliveryStatus'
         attempt_count:
           type: integer
           minimum: 0
-        max_attempts:
-          type: integer
-          minimum: 1
-          description: Reaching it moves the delivery to `failed`.
+          description: Attempts made; the 12th that fails moves the delivery to `failed`.
         last_status_code:
           oneOf:
             - type: integer
@@ -2540,10 +2736,9 @@ components:
           description: Your endpoint's last HTTP status. Its body is never stored.
         last_error_code:
           oneOf:
-            - type: string
-              pattern: '^[a-z][a-z0-9_]{0,99}$'
+            - $ref: '#/components/schemas/WebhookDeliveryErrorCode'
             - type: 'null'
-          description: A short code for the last failure, never text from a response body.
+          description: Why the last attempt failed, never text from a response body; null once delivered.
         last_attempt_at:
           oneOf:
             - type: string
@@ -2555,32 +2750,116 @@ components:
               format: date-time
             - type: 'null'
           description: Set only while `pending`; each retry waits twice as long as the last.
-        delivered_at:
+        completed_at:
           oneOf:
             - type: string
               format: date-time
             - type: 'null'
-        terminal_at:
-          oneOf:
-            - type: string
-              format: date-time
-            - type: 'null'
-        replay_generation:
-          type: integer
-          minimum: 0
-          description: >-
-            `0` for the first delivery; `N` for the Nth replay of the same event
-            to the same endpoint.
+          description: When the delivery ended, as `status` says; null until then.
         replayed_from_delivery_id:
           oneOf:
             - type: string
               format: uuid
             - type: 'null'
-          description: The delivery this replay came from, which is never changed.
-        occurred_at:
+          description: The delivery this replay came from, which is never changed; null on a first delivery.
+        created_at:
           type: string
           format: date-time
-          description: When the event happened, not when it was delivered.
+        updated_at:
+          type: string
+          format: date-time
+
+    # WebhookDelivery with the whole event body, one closed object like WebhookEndpointWithSecret.
+    WebhookDeliveryWithEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - endpoint_id
+        - event
+        - status
+        - attempt_count
+        - last_status_code
+        - last_error_code
+        - last_attempt_at
+        - next_attempt_at
+        - completed_at
+        - replayed_from_delivery_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        endpoint_id:
+          type: string
+          format: uuid
+        event:
+          type: object
+          additionalProperties: false
+          required: [id, type, aggregate_type, aggregate_id, schema_version, occurred_at, data]
+          description: The body each attempt sends, as the event catalog documents it.
+          properties:
+            id:
+              type: string
+              format: uuid
+            type:
+              $ref: '#/components/schemas/WebhookDeliveryEventType'
+            aggregate_type:
+              type: string
+              enum: [deposit_wallet, chain_transaction, withdrawal, webhook_endpoint]
+            aggregate_id:
+              type: string
+              format: uuid
+            schema_version:
+              type: integer
+              const: 1
+            occurred_at:
+              type: string
+              format: date-time
+            data:
+              type: object
+        status:
+          $ref: '#/components/schemas/WebhookDeliveryStatus'
+        attempt_count:
+          type: integer
+          minimum: 0
+          description: Attempts made; the 12th that fails moves the delivery to `failed`.
+        last_status_code:
+          oneOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: 'null'
+          description: Your endpoint's last HTTP status. Its body is never stored.
+        last_error_code:
+          oneOf:
+            - $ref: '#/components/schemas/WebhookDeliveryErrorCode'
+            - type: 'null'
+          description: Why the last attempt failed, never text from a response body; null once delivered.
+        last_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        next_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+          description: Set only while `pending`; each retry waits twice as long as the last.
+        completed_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+          description: When the delivery ended, as `status` says; null until then.
+        replayed_from_delivery_id:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+          description: The delivery this replay came from, which is never changed; null on a first delivery.
         created_at:
           type: string
           format: date-time
@@ -2618,29 +2897,25 @@ components:
             operator allows: each delivery checks the address it connects to.
             A private address literal the operator does not allow, a port
             outside 1 to 65535, a `.` or `..` path segment or a malformed
-            escape answers `400`.
+            escape answers `400` naming `url` and why.
         description:
           type: string
           maxLength: 255
-        transaction_detected:
-          type: boolean
-          description: |
-            Whether the endpoint receives `transaction.detected`, which
-            announces a payment of any amount, dust included, before it
-            confirms and never credits it. A new endpoint receives it unless
-            you send `false`. Sent again with the same URL, it sets the
-            choice; left out, it keeps it.
+          description: Sent again with an active endpoint's URL, it sets the description; `""` clears it.
+        events:
+          $ref: '#/components/schemas/WebhookEvents'
 
-    DisableWebhookEndpointRequest:
+    UpdateWebhookEndpointRequest:
       type: object
       additionalProperties: false
+      minProperties: 1
       properties:
-        reason_code:
+        description:
           type: string
-          pattern: '^[a-z][a-z0-9_]{0,99}$'
-          description: |
-            A short code, stored and shown back as `disabled_reason_code`.
-            Defaults to `disabled_by_operator`.
+          maxLength: 255
+          description: The new description; `""` clears it.
+        events:
+          $ref: '#/components/schemas/WebhookEvents'
 
     ErrorEnvelope:
       type: object

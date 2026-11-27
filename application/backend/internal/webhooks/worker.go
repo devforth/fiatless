@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,8 +31,8 @@ const (
 
 	fanOutBatchSize = 100
 
-	// Deliveries in flight at once to one endpoint from one replica. The schema's quota of 20 active endpoints
-	// bounds a replica at 80, and one slow endpoint holds only its own.
+	// Deliveries in flight at once to one endpoint from one replica. The schema's quota of 50 active endpoints
+	// bounds a replica at 200, and one slow endpoint holds only its own.
 	EndpointConcurrency = 4
 
 	// Statements the lane runs at once whatever the endpoint count: the pool is the whole api's.
@@ -211,14 +212,12 @@ func (w *Worker) send(ctx context.Context, claim Claim) func() error {
 	}
 
 	signedAt := time.Now().UTC()
-	signature, err := w.signer.Sign(
-		claim.EndpointID, claim.SecretVersion, signedAt, body,
-	)
+	signature, err := w.signer.Sign(claim.EndpointID, claim.SecretVersion, claim.EventID, signedAt, body)
 	if err != nil {
 		return func() error { return w.store.MarkAttemptFailed(ctx, claim, 0, "signature_unavailable") }
 	}
 
-	statusCode, deliverErr := w.deliver(ctx, claim, body, signature)
+	statusCode, deliverErr := w.deliver(ctx, claim, body, signedAt, signature)
 	switch {
 	case deliverErr != nil:
 		applog.L().Warn("a webhook delivery did not reach its endpoint, so this attempt reads endpoint_unreachable; "+
@@ -259,6 +258,7 @@ func (w *Worker) deliver(
 	ctx context.Context,
 	claim Claim,
 	body []byte,
+	signedAt time.Time,
 	signature string,
 ) (int, error) {
 	requestContext, cancel := context.WithTimeout(ctx, w.timeout)
@@ -271,8 +271,10 @@ func (w *Worker) deliver(
 		return 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set(SignatureHeader, signature)
-	request.Header.Set("X-Fiatless-Event-Id", claim.EventID.String())
+	// Standard Webhooks: the event id is the message id a receiver deduplicates on.
+	request.Header.Set("webhook-id", claim.EventID.String())
+	request.Header.Set("webhook-timestamp", strconv.FormatInt(signedAt.Unix(), 10))
+	request.Header.Set("webhook-signature", signature)
 	request.Header.Set("X-Fiatless-Event-Type", claim.EventType)
 	request.Header.Set("X-Fiatless-Delivery-Id", claim.DeliveryID.String())
 	request.Header.Set("X-Fiatless-Attempt", fmt.Sprint(claim.AttemptCount))

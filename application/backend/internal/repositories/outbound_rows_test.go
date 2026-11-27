@@ -206,15 +206,14 @@ type OutboundWithdrawalLease struct {
 func (OutboundWithdrawalLease) TableName() string { return "withdrawals" }
 
 type WebhookEndpoint struct {
-	ID                 uuid.UUID                    `gorm:"type:uuid;primaryKey"`
-	URL                string                       `gorm:"column:url;not null"`
-	Description        *string                      ``
-	SecretVersion      int                          `gorm:"not null;default:1"`
-	Status             models.WebhookEndpointStatus `gorm:"type:varchar(16);not null;default:active"`
-	DisabledReasonCode *string                      ``
-	CreatedBy          string                       `gorm:"not null"`
-	CreatedAt          time.Time                    ``
-	UpdatedAt          time.Time                    ``
+	ID            uuid.UUID                    `gorm:"type:uuid;primaryKey"`
+	URL           string                       `gorm:"column:url;not null"`
+	Description   *string                      ``
+	SecretVersion int                          `gorm:"not null;default:1"`
+	Status        models.WebhookEndpointStatus `gorm:"type:varchar(16);not null;default:active"`
+	CreatedBy     string                       `gorm:"not null"`
+	CreatedAt     time.Time                    ``
+	UpdatedAt     time.Time                    ``
 }
 
 func (WebhookEndpoint) TableName() string { return "webhook_endpoints" }

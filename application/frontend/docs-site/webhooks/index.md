@@ -1,10 +1,12 @@
 # Receive events
 
-Register a URL with `registerWebhookEndpoint`, and the install POSTs a signed JSON event to it for each change. If your server is down, each event is retried for about {{ facts.webhook_last_attempt_after }}, then kept {{ facts.webhook_replay_days }} days for replay.
+Register a URL with `registerWebhookEndpoint`, and the install POSTs a signed JSON event to it for each change of a type it chose. If your server is down, each event is retried for about {{ facts.webhook_last_attempt_after }}, then kept {{ facts.webhook_replay_days }} days for replay.
 
 ## What arrives
 
-Each active endpoint gets every event published after it was registered. That includes `transaction.detected`, sent for a payment of any amount, dust included, unless the endpoint was registered with `transaction_detected: false`. Answer `2xx` to an event type you do not handle: a later release can add one.
+Each active endpoint gets the events published after it was registered, of the types in its `events`. Left out or `null`, `events` is every type, one a later release adds included; answer `2xx` to an event type you do not handle. A list stays as you set it: a type added later reaches only endpoints that take every type. Change the list with `updateWebhookEndpoint`, or by registering the URL again; an empty one is refused, so disable the endpoint instead. Every type includes `transaction.detected`, sent for a payment of any amount, dust included; leave it out of `events` to receive none. Up to {{ facts.webhook_endpoint_limit }} endpoints can be active at once.
+
+`sendWebhookTestEvent` sends one `endpoint.test` event to an endpoint, whatever its `events`, so you can check your signature code and your answer before a payment arrives.
 
 The URL may be https or plain http. Over http each event crosses the network in clear text: anyone on the path reads your customers' payments, though the [signature](/webhooks/signatures) still shows whether a body was changed. The URL must resolve to a public address, unless the install's operator allows the private one it names; each delivery checks the address it connects to.
 
@@ -12,16 +14,17 @@ The URL may be https or plain http. Over http each event crosses the network in 
 |---|---|
 | `id` | The event's ID. Deduplicate on it. |
 | `type` | The event type, such as `payout.confirmed` |
-| `aggregate_type` | `deposit_wallet`, `chain_transaction` or `withdrawal` |
-| `aggregate_id` | The ID of that customer address, payment or payout |
+| `aggregate_type` | `deposit_wallet`, `chain_transaction`, `withdrawal`, or `webhook_endpoint` for `endpoint.test` |
+| `aggregate_id` | The ID of that customer address, payment, payout or webhook endpoint |
 | `schema_version` | The version of `data` |
 | `occurred_at` | When the change happened, not when it was sent. [Order events](#order-events) by it. |
-| `data` | The event's own fields: see [wallet](/webhooks/events/wallet), [payment](/webhooks/events/transaction) and [payout](/webhooks/events/payout) events |
+| `data` | The event's own fields: see [wallet](/webhooks/events/wallet), [payment](/webhooks/events/transaction), [payout](/webhooks/events/payout) and [test](/webhooks/events/endpoint) events |
 
 | Header | Value |
 |---|---|
-| `X-Fiatless-Signature` | The signature to [verify](/webhooks/signatures) before you trust the body |
-| `X-Fiatless-Event-Id` | Same as `id` |
+| `webhook-id` | Same as `id`, as [Standard Webhooks](/webhooks/signatures) names it |
+| `webhook-timestamp` | Unix time of this attempt, in seconds |
+| `webhook-signature` | The signature to [verify](/webhooks/signatures) before you trust the body |
 | `X-Fiatless-Event-Type` | Same as `type` |
 | `X-Fiatless-Delivery-Id` | This delivery; a replay gets a new one |
 | `X-Fiatless-Attempt` | The attempt number within this delivery |
@@ -38,7 +41,7 @@ Store the event, then answer `2xx` within {{ facts.webhook_timeout_s }} s. Do sl
 | `410` | This delivery stops at once and is dead-lettered. Later events still arrive. |
 | Anything else, a redirect or headers over {{ facts.webhook_response_header_kib }} KiB included, or no answer in time | Retried |
 
-Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state. A `transaction.detected` not yet sent when a later `transaction.confirmed` or `transaction.reverted` of its payment exists is never sent, and its delivery ends `superseded`.
+Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state. A `transaction.detected` not yet sent to an endpoint when a later `transaction.confirmed` or `transaction.reverted` of its payment exists for that endpoint is never sent there, and its delivery ends `superseded`; an endpoint that does not take the outcome gets the detection.
 
 After the install's operator restores its database to an earlier point, the events since that point come again. Those not yet delivered then come under their old `id`. A payout's whole lifecycle, `payout.queued` to `payout.confirmed`, comes under new ids for the same payout `id`, so act once per payout and status, not once per event `id`. A payment made after that point comes again under a new `transaction_id`, with the same `tx_hash`: before you credit it, look its `tx_hash` up on its network, and move a credit you set under the old `transaction_id` to the new one rather than add a second. The operator tells you when such a restore happened.
 
@@ -60,4 +63,4 @@ Order the events of one customer address, payment or payout by `occurred_at`, ne
 
 The first retry comes {{ facts.webhook_first_retry_s }} s after a failed attempt, and each wait doubles. After {{ facts.webhook_max_attempts }} attempts the delivery is dead-lettered; the last attempt comes about {{ facts.webhook_last_attempt_after }} after the first.
 
-`listWebhookDeliveries` with `status=failed` lists dead letters. `replayWebhookDelivery` sends one again, with the same event `id` and a new `X-Fiatless-Delivery-Id`. A delivery is removed {{ facts.webhook_replay_days }} days after it ends, so replay a dead letter before then; one whose replay is still kept stays as long as that replay.
+`listWebhookDeliveries` with `status=failed` lists dead letters, and with `event_id` one event's deliveries. `getWebhookDelivery` shows one delivery with the body each attempt sends. `replayWebhookDelivery` sends a failed one again, with the same event `id` and a new `X-Fiatless-Delivery-Id`. A delivery is removed {{ facts.webhook_replay_days }} days after it ends, so replay a dead letter before then; one whose replay is still kept stays as long as that replay.

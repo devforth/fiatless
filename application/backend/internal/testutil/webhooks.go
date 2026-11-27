@@ -63,8 +63,8 @@ func (d OpenAPIDocument) WebhookSchema(eventType string) map[string]any {
 	return schema
 }
 
-// Runs after every DB test: each delivered event a writer left must be exactly what the catalog documents.
-// Skipped: aggregates no merchant receives, deduplication keys starting "test:", payloads marked "fixture": true.
+// Runs after every DB test: each delivered event a writer left, the test event too, must be exactly what the catalog
+// documents. Skipped: aggregates no merchant receives, deduplication keys starting "test:", payloads marked "fixture": true.
 func CheckWebhookEvents(tb testing.TB, db *gorm.DB) {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -107,7 +107,8 @@ func CheckWebhookEvents(tb testing.TB, db *gorm.DB) {
 		return
 	}
 	for _, row := range rows {
-		if !webhooks.Delivered(row.AggregateType) || strings.HasPrefix(row.DeduplicationKey, "test:") {
+		sent := webhooks.Delivered(row.AggregateType) || row.EventType == webhooks.TestEvent
+		if !sent || strings.HasPrefix(row.DeduplicationKey, "test:") {
 			continue
 		}
 		var data map[string]any

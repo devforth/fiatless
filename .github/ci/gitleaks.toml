@@ -28,7 +28,7 @@ regexes = [
 description = "Test fixtures, and the published webhook signature test vector"
 targetRules = ["generic-api-key"]
 regexes = [
-    '''^whsec_5db90cb49696125d60fd885faa26d4213bcb98c3d59c17733f0c435e05314cdf$''',
+    '''^whsec_XbkMtJaWEl1g/YhfqibUITvLmMPVnBdzPwxDXgUxTN8=$''',
     '''^ZZ25PASTEDKEY0123456789abcdefXYZ$''',
     '''^hunter2-private-key-bytes$''',
     '''^d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw$''',

@@ -21,7 +21,7 @@ import (
 
 type recordedWebhook struct {
 	body      []byte
-	signature string
+	headers   http.Header
 	eventType string
 	attempt   string
 }
@@ -44,7 +44,7 @@ func (f *webhookFixture) record(request *http.Request) {
 	defer f.mu.Unlock()
 	f.received = append(f.received, recordedWebhook{
 		body:      body,
-		signature: request.Header.Get(webhooks.SignatureHeader),
+		headers:   request.Header.Clone(),
 		eventType: request.Header.Get("X-Fiatless-Event-Type"),
 		attempt:   request.Header.Get("X-Fiatless-Attempt"),
 	})
@@ -150,13 +150,16 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	}
 	arrived := time.Now().UTC()
 	if err := testutil.VerifyWebhookSignature(
-		secret, received[0].signature, arrived, received[0].body,
+		secret, received[0].headers, arrived, received[0].body,
 	); err != nil {
 		t.Fatalf("integrator verification rejected our signature: %v", err)
 	}
+	if got := received[0].headers.Get("webhook-id"); got != eventID.String() {
+		t.Fatalf("webhook-id = %q, want the event id %s", got, eventID)
+	}
 	if err := testutil.VerifyWebhookSignature(
-		secret, received[0].signature,
-		arrived.Add(webhooks.FreshnessWindow+time.Minute), received[0].body,
+		secret, received[0].headers,
+		arrived.Add(testutil.WebhookSignatureTolerance+time.Minute), received[0].body,
 	); !errors.Is(err, testutil.ErrWebhookSignatureExpired) {
 		t.Fatalf("replayed delivery error = %v, want testutil.ErrWebhookSignatureExpired", err)
 	}
@@ -243,8 +246,7 @@ func TestWebhookDeliveryPublishesEventsWithNoEndpoints(t *testing.T) {
 	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
 	if err := fixture.db.Exec(`
 		UPDATE webhook_endpoints
-		   SET status = 'disabled', disabled_reason_code = 'test_disabled',
-		       updated_at = clock_timestamp()
+		   SET status = 'disabled', updated_at = clock_timestamp()
 		 WHERE id = ?
 	`, fixture.endpoint.ID).Error; err != nil {
 		t.Fatal(err)
@@ -267,5 +269,39 @@ func TestWebhookDeliveryPublishesEventsWithNoEndpoints(t *testing.T) {
 		SELECT count(*) FROM webhook_deliveries WHERE outbox_event_id = ?
 	`, eventID); got != 0 {
 		t.Fatal("a disabled endpoint received a durable delivery row")
+	}
+}
+
+// A test event reaches the one endpoint it names, whatever that endpoint chose, and no other: no fan-out reads it.
+func TestATestEventReachesOnlyItsEndpoint(t *testing.T) {
+	t.Parallel()
+	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
+	testutil.MustExec(t, fixture.db, `UPDATE webhook_endpoints SET events = '{payout.failed}', updated_at = clock_timestamp()
+		WHERE id = ?`, fixture.endpoint.ID)
+	testutil.MustExec(t, fixture.db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?,
+		'webhook-test')`, fixture.server.URL+"/other")
+	delivery, err := newExternalStore(t, fixture.db).SendWebhookTestEvent(t.Context(), fixture.endpoint.ID, "test-key")
+	if err != nil {
+		t.Fatalf("send the test event: %v", err)
+	}
+	if published := webhookScalar(t, fixture.db, `SELECT count(*) FROM outbox_events WHERE id = ? AND published_at IS NOT NULL`,
+		delivery.EventID); published != 1 {
+		t.Fatal("the test event was written unpublished, where a fan-out reads it")
+	}
+	for range 2 {
+		if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+			t.Fatalf("run the lane: %v", err)
+		}
+	}
+	if received := fixture.deliveries(); len(received) != 1 || received[0].eventType != "endpoint.test" {
+		t.Fatalf("the endpoints got %d requests (%+v), want the test event once", len(received), received)
+	}
+	if deliveries := webhookScalar(t, fixture.db, `SELECT count(*) FROM webhook_deliveries WHERE outbox_event_id = ?`,
+		delivery.EventID); deliveries != 1 {
+		t.Fatalf("the test event has %d deliveries, want its endpoint's alone", deliveries)
+	}
+	if delivered := webhookScalar(t, fixture.db, `SELECT count(*) FROM webhook_deliveries WHERE id = ? AND status = 'delivered'`,
+		delivery.ID); delivered != 1 {
+		t.Fatal("the test event's delivery did not end delivered")
 	}
 }

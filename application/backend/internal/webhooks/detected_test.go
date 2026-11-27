@@ -23,17 +23,6 @@ import (
 	"fiatless/internal/webhooks"
 )
 
-// The older build's lease recovery, verbatim: it put every expired lease back to pending, the last attempt's too.
-const olderBuildLeaseRecovery = `
-	UPDATE webhook_deliveries
-	   SET status = 'pending', next_attempt_at = clock_timestamp(),
-	       lease_owner = NULL, lease_acquired_at = NULL,
-	       lease_expires_at = NULL,
-	       last_error_code = 'delivery_lease_expired',
-	       updated_at = clock_timestamp()
-	 WHERE status = 'delivering'
-	   AND lease_expires_at <= clock_timestamp()`
-
 // Answers in arrival order; refused types get a 500.
 type recordingMerchant struct {
 	*httptest.Server
@@ -373,13 +362,16 @@ func TestOnlyADetectionCanEndSuperseded(t *testing.T) {
 	}
 }
 
-// An endpoint registered without transaction.detected gets every other event, and its payment's outcome.
-func TestAnEndpointThatLeavesOutDetectionsGetsNone(t *testing.T) {
+// Each endpoint gets the types it chose, every type when it chose none; a choice changed later applies from the next
+// fan-out on.
+func TestAnEndpointGetsOnlyTheEventTypesItChose(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	m := newRecordingMerchant(t)
 	testutil.MustExec(t, db, `
-		INSERT INTO webhook_endpoints (id, url, created_by, transaction_detected)
-		VALUES (gen_random_uuid(), ?, 'test', true), (gen_random_uuid(), ?, 'test', false)`, m.URL+"/all", m.URL+"/quiet")
+		INSERT INTO webhook_endpoints (id, url, created_by, events)
+		VALUES (gen_random_uuid(), ?, 'test', NULL), (gen_random_uuid(), ?, 'test', '{transaction.confirmed}'),
+		       (gen_random_uuid(), ?, 'test', '{transaction.detected,payout.failed}')`,
+		m.URL+"/all", m.URL+"/confirmed", m.URL+"/early")
 	worker, _ := newLane(t, db, &merchant{Server: m.Server})
 	payment := uuid.New()
 	emitPaymentEvent(t, db, payment, webhooks.DetectedEvent)
@@ -387,53 +379,48 @@ func TestAnEndpointThatLeavesOutDetectionsGetsNone(t *testing.T) {
 	emitPaymentEvent(t, db, payment, "transaction.confirmed")
 	runLane(t, worker)
 	if got, want := slices.Sorted(slices.Values(m.received())), []string{"/all transaction.confirmed",
-		"/all transaction.detected", "/quiet transaction.confirmed"}; !reflect.DeepEqual(got, want) {
+		"/all transaction.detected", "/confirmed transaction.confirmed", "/early transaction.detected"}; !reflect.DeepEqual(
+		got, want) {
 		t.Fatalf("the merchant got %v, want %v", got, want)
+	}
+
+	testutil.MustExec(t, db, `UPDATE webhook_endpoints SET events = NULL, updated_at = clock_timestamp()
+		WHERE url = ?`, m.URL+"/confirmed")
+	emitPaymentEvent(t, db, uuid.New(), "transaction.reverted")
+	runLane(t, worker)
+	if got := m.received()[4:]; !reflect.DeepEqual(slices.Sorted(slices.Values(got)), []string{
+		"/all transaction.reverted", "/confirmed transaction.reverted"}) {
+		t.Fatalf("after /confirmed chose every type the merchant got %v, want the reversal at /all and /confirmed", got)
 	}
 }
 
-// What an older build, running beside this one, strands at its last attempt is dead-lettered, and replay sends it.
-func TestTheLaneDeadLettersWhatAnOlderBuildStrandsBesideIt(t *testing.T) {
+// A detection an outcome overtook ends superseded only where that outcome goes: an endpoint that chose the detection
+// alone still gets it.
+func TestADetectionIsSupersededOnlyByAnOutcomeItsEndpointReceives(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	m := newRecordingMerchant(t)
-	registerEndpoints(t, db, &merchant{Server: m.Server}, "/a")
-	emitEvents(t, db, 1)
-	testutil.MustExec(t, db, `UPDATE outbox_events SET published_at = clock_timestamp()`)
 	testutil.MustExec(t, db, `
-		INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count, max_attempts,
-		                                next_attempt_at, replay_generation, created_at, updated_at)
-		SELECT gen_random_uuid(), event.id, endpoint.id, 'pending', 0, 1, clock_timestamp(), 0, clock_timestamp(),
-		       clock_timestamp()
-		  FROM outbox_events AS event CROSS JOIN webhook_endpoints AS endpoint`)
-	// The older build's claim on its last attempt, then its replica stopped and the lease ran out.
-	testutil.MustExec(t, db, `
-		UPDATE webhook_deliveries
-		   SET status = 'delivering', attempt_count = 1, lease_fencing_token = 1, lease_owner = 'older-build',
-		       lease_acquired_at = clock_timestamp() - interval '2 minutes',
-		       lease_expires_at = clock_timestamp() - interval '1 minute', last_attempt_at = clock_timestamp(),
-		       next_attempt_at = NULL, updated_at = clock_timestamp()`)
-	testutil.MustExec(t, db, olderBuildLeaseRecovery)
-	if stranded := scalar(t, db, `SELECT count(*) FROM webhook_deliveries
-		WHERE status = 'pending' AND attempt_count >= max_attempts`); stranded != 1 {
-		t.Fatalf("the older build stranded %d deliveries, want the fixture's 1", stranded)
-	}
-
+		INSERT INTO webhook_endpoints (id, url, created_by, events)
+		VALUES (gen_random_uuid(), ?, 'test', NULL), (gen_random_uuid(), ?, 'test', '{transaction.detected}')`,
+		m.URL+"/all", m.URL+"/early")
 	worker, _ := newLane(t, db, &merchant{Server: m.Server})
+	payment := uuid.New()
+	emitPaymentEvent(t, db, payment, webhooks.DetectedEvent)
+	emitPaymentEvent(t, db, payment, "transaction.confirmed")
 	runLane(t, worker)
-	var failed uuid.UUID
-	if err := db.Raw(`SELECT id FROM webhook_deliveries WHERE status = 'failed' AND terminal_at IS NOT NULL
-		AND next_attempt_at IS NULL AND last_error_code = 'delivery_lease_expired'`).Row().Scan(&failed); err != nil {
-		t.Fatalf("the stranded delivery was not dead-lettered: %v", err)
+	if got, want := slices.Sorted(slices.Values(m.received())), []string{"/all transaction.confirmed",
+		"/early transaction.detected"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the merchant got %v, want %v", got, want)
 	}
-	store, err := repositories.NewSQLExternalAPIStore(db, nil, nil, nil)
-	if err != nil {
+	var ended []string
+	if err := db.Raw(`
+		SELECT substring(endpoint.url from '[^/]+$') || ' ' || delivery.status FROM webhook_deliveries AS delivery
+		  JOIN webhook_endpoints AS endpoint ON endpoint.id = delivery.webhook_endpoint_id
+		  JOIN outbox_events AS event ON event.id = delivery.outbox_event_id
+		 WHERE event.event_type = ? ORDER BY 1`, webhooks.DetectedEvent).Scan(&ended).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.ReplayWebhookDelivery(t.Context(), failed, "operator"); err != nil {
-		t.Fatalf("replay the dead-lettered delivery: %v", err)
-	}
-	runLane(t, worker)
-	if got := m.received(); len(got) != 1 {
-		t.Fatalf("the merchant got %v after the replay, want the stranded event once", got)
+	if want := []string{"all superseded", "early delivered"}; !reflect.DeepEqual(ended, want) {
+		t.Fatalf("the detection's deliveries ended %v, want %v", ended, want)
 	}
 }

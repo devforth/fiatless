@@ -67,10 +67,15 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 		"200": webhookEndpointResponse{}, "201": webhookEndpointWithSecretResponse{},
 	}},
 	"listWebhookEndpoints":        {responses: map[string]any{"200": pageEnvelope[webhookEndpointResponse]{}}},
-	"disableWebhookEndpoint":      {request: disableWebhookEndpointRequest{}, responses: map[string]any{"200": webhookEndpointResponse{}}},
+	"updateWebhookEndpoint":       {request: webhookEndpointSettingsRequest{}, responses: map[string]any{"200": webhookEndpointResponse{}}},
+	"disableWebhookEndpoint":      {responses: map[string]any{"200": webhookEndpointResponse{}}},
 	"rotateWebhookEndpointSecret": {responses: map[string]any{"200": webhookEndpointWithSecretResponse{}}},
+	"sendWebhookTestEvent":        {responses: map[string]any{"201": webhookDeliveryResponse{}}},
 	"listWebhookDeliveries":       {responses: map[string]any{"200": pageEnvelope[webhookDeliveryResponse]{}}},
-	"replayWebhookDelivery":       {responses: map[string]any{"200": webhookDeliveryResponse{}}},
+	"getWebhookDelivery":          {responses: map[string]any{"200": webhookDeliveryDetailResponse{}}},
+	"replayWebhookDelivery": {responses: map[string]any{
+		"200": webhookDeliveryResponse{}, "201": webhookDeliveryResponse{},
+	}},
 }
 
 // The 409 the doors outside this package send from their refuse: the envelope, its reason as the code, no field.

@@ -1,26 +1,31 @@
 package schemaupgrade
 
 import (
+	"encoding/json"
+	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
+	"fiatless/internal/webhooks"
 )
 
-const strandedDeliverySlug = "_a_detected_payment_gives_way_to_its_outcome_and_a_stranded_delivery_dead_letters."
+const (
+	strandedDeliverySlug = "_a_detected_payment_gives_way_to_its_outcome_and_a_stranded_delivery_dead_letters."
+	webhookEventsSlug    = "_each_webhook_endpoint_chooses_its_events."
+)
 
 // Found by slug, so a renumbering at merge cannot orphan the test.
-func strandedDeliveryMigration(t *testing.T, direction string) (string, int) {
+func migrationFileBySlug(t *testing.T, slug, direction string) (string, int) {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*"+strandedDeliverySlug+direction+".sql"))
+	matches, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*"+slug+direction+".sql"))
 	if err != nil || len(matches) != 1 {
-		t.Fatalf("the stranded-delivery %s migration: %v %v", direction, matches, err)
+		t.Fatalf("the %s %s migration: %v %v", slug, direction, matches, err)
 	}
 	name := filepath.Base(matches[0])
 	version, err := strconv.Atoi(name[:strings.Index(name, "_")])
@@ -30,27 +35,30 @@ func strandedDeliveryMigration(t *testing.T, direction string) (string, int) {
 	return name, version
 }
 
+// The last definition an up before the version gave, by find.
+func priorDefinition(t *testing.T, version int, find func(string) string) string {
+	t.Helper()
+	earlier := upMigrationsBefore(t, version)
+	for index := len(earlier) - 1; index >= 0; index-- {
+		if found := find(migrationText(t, earlier[index])); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
 // prove-reversible cannot see this: its up-one re-applies the version before the dump.
 func TestTheStrandedDeliveryRollbackRestoresEachPriorDefinition(t *testing.T) {
-	up, version := strandedDeliveryMigration(t, "up")
-	down, _ := strandedDeliveryMigration(t, "down")
+	up, version := migrationFileBySlug(t, strandedDeliverySlug, "up")
+	down, _ := migrationFileBySlug(t, strandedDeliverySlug, "down")
 	upText, downText := migrationText(t, up), migrationText(t, down)
-	earlier := upMigrationsBefore(t, version)
-	prior := func(find func(string) string) string {
-		for index := len(earlier) - 1; index >= 0; index-- {
-			if found := find(migrationText(t, earlier[index])); found != "" {
-				return found
-			}
-		}
-		return ""
-	}
-	before := prior(func(text string) string { return functionDefinition(t, text, "protect_webhook_delivery") })
+	before := priorDefinition(t, version, func(text string) string { return functionDefinition(t, text, "protect_webhook_delivery") })
 	if before == "" || functionDefinition(t, upText, "protect_webhook_delivery") == before ||
 		functionDefinition(t, downText, "protect_webhook_delivery") != before {
 		t.Errorf("the rollback does not restore public.protect_webhook_delivery as it was before version %d", version)
 	}
 	for _, name := range []string{"webhook_deliveries_status_check", "ck_webhook_deliveries_result"} {
-		before := prior(func(text string) string { return checkDefinition(t, text, name) })
+		before := priorDefinition(t, version, func(text string) string { return checkDefinition(t, text, name) })
 		if before == "" || checkDefinition(t, upText, name) == before || checkDefinition(t, downText, name) != before {
 			t.Errorf("the rollback does not restore %s as it was before version %d", name, version)
 		}
@@ -63,64 +71,73 @@ func TestTheStrandedDeliveryRollbackRestoresEachPriorDefinition(t *testing.T) {
 	}
 }
 
-// A delivery an older build put back to pending at its last attempt is dead-lettered by the upgrade, and replay sends it.
-func TestUpgradingDeadLettersWhatAnOlderBuildStranded(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	down, _ := strandedDeliveryMigration(t, "down")
-	up, _ := strandedDeliveryMigration(t, "up")
-	mustExec(t, db, migrationText(t, down))
-
-	endpoint, event := uuid.New(), uuid.New()
-	mustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (?, 'https://merchant.example.com/a', 'test')`,
-		endpoint)
-	// One instant: a VALUES row computes its columns in the table's order, and published_at comes before created_at.
-	mustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at, published_at)
-		VALUES (?, 'test:stranded', 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now(),
-		        now())`, event, event.String())
-	mustExec(t, db, `
-		INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count, max_attempts,
-		                                next_attempt_at, replay_generation, created_at, updated_at)
-		VALUES (gen_random_uuid(), ?, ?, 'pending', 0, 1, clock_timestamp(), 0, clock_timestamp(), clock_timestamp())`,
-		event, endpoint)
-	// Its last attempt's claim, a replica that stopped, and that build's lease recovery, verbatim.
-	mustExec(t, db, `
-		UPDATE webhook_deliveries
-		   SET status = 'delivering', attempt_count = 1, lease_fencing_token = 1, lease_owner = 'older-build',
-		       lease_acquired_at = clock_timestamp() - interval '2 minutes',
-		       lease_expires_at = clock_timestamp() - interval '1 minute', last_attempt_at = clock_timestamp(),
-		       next_attempt_at = NULL, updated_at = clock_timestamp()`)
-	mustExec(t, db, `
-		UPDATE webhook_deliveries
-		   SET status = 'pending', next_attempt_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL,
-		       lease_expires_at = NULL,
-		       last_error_code = 'delivery_lease_expired',
-		       updated_at = clock_timestamp()
-		 WHERE status = 'delivering'
-		   AND lease_expires_at <= clock_timestamp()`)
-
-	mustExec(t, db, migrationText(t, up))
-	var stranded struct {
-		ID     uuid.UUID
-		Status string
-		Code   string
-		Ended  bool
-	}
-	if err := db.Raw(`SELECT id, status, last_error_code AS code, terminal_at IS NOT NULL AND next_attempt_at IS NULL AS ended
-		FROM webhook_deliveries`).Scan(&stranded).Error; err != nil || stranded.Status != "failed" ||
-		stranded.Code != "delivery_lease_expired" || !stranded.Ended {
-		t.Fatalf("after the upgrade the stranded delivery is %+v (err %v), want dead-lettered", stranded, err)
-	}
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		store, err := repositories.NewSQLExternalAPIStore(runtime, nil, nil, nil)
-		if err != nil {
-			t.Fatal(err)
+// The events rollback puts back the quota of 20, the stranded-delivery arm and the reason code's CHECK verbatim.
+func TestTheWebhookEventsRollbackRestoresEachPriorDefinition(t *testing.T) {
+	up, version := migrationFileBySlug(t, webhookEventsSlug, "up")
+	down, _ := migrationFileBySlug(t, webhookEventsSlug, "down")
+	upText, downText := migrationText(t, up), migrationText(t, down)
+	for _, name := range []string{"protect_webhook_delivery", "enforce_webhook_endpoint_quota"} {
+		before := priorDefinition(t, version, func(text string) string { return functionDefinition(t, text, name) })
+		if before == "" || functionDefinition(t, upText, name) == before || functionDefinition(t, downText, name) != before {
+			t.Errorf("the rollback does not restore public.%s as it was before version %d", name, version)
 		}
-		replay, created, err := store.ReplayWebhookDelivery(t.Context(), stranded.ID, "operator")
-		if err != nil || !created || replay.Status != "pending" {
-			t.Fatalf("replay the dead-lettered delivery: %+v created %t, err %v", replay, created, err)
-		}
+	}
+	before := priorDefinition(t, version, func(text string) string {
+		return checkDefinition(t, text, "ck_webhook_endpoints_disabled")
 	})
+	if before == "" || checkDefinition(t, downText, "ck_webhook_endpoints_disabled") != before {
+		t.Errorf("the rollback does not restore ck_webhook_endpoints_disabled as it was before version %d", version)
+	}
+	for _, restored := range []string{
+		"CREATE INDEX idx_webhook_deliveries_exhausted ON public.webhook_deliveries (id)",
+		"ADD CONSTRAINT uq_webhook_endpoints_url UNIQUE (url);",
+		"ADD COLUMN transaction_detected boolean DEFAULT true NOT NULL",
+		"ADD COLUMN disabled_reason_code character varying(100)",
+	} {
+		if !strings.Contains(downText, restored) {
+			t.Errorf("the rollback does not put back %q", restored)
+		}
+	}
+}
+
+// An endpoint that left out transaction.detected keeps every other type as its list; one that took it takes every type,
+// so a type added later reaches it.
+func TestTheEventsUpgradeKeepsWhatEachEndpointReceived(t *testing.T) {
+	up, version := migrationFileBySlug(t, webhookEventsSlug, "up")
+	upBody := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(migrationText(t, up)), "BEGIN;"))
+	upBody = strings.TrimSpace(strings.TrimSuffix(upBody, "COMMIT;"))
+	db := testutil.NewPostgresDB(t)
+	rolledBack := errors.New("rolled back")
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, uint64(version))).Error; err != nil {
+			return err
+		}
+		// The column is gone at the head, so the opt-out is an UPDATE: the INSERT audit reads the head's columns.
+		mustExec(t, tx, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES
+			(gen_random_uuid(), 'https://merchant.example.com/all', 'test'),
+			(gen_random_uuid(), 'https://merchant.example.com/quiet', 'test')`)
+		mustExec(t, tx, `UPDATE webhook_endpoints SET transaction_detected = false
+			WHERE url = 'https://merchant.example.com/quiet'`)
+		if err := tx.Exec(upBody).Error; err != nil {
+			return err
+		}
+		var got []string
+		if err := tx.Raw(`SELECT coalesce(to_json(events)::text, 'every type') FROM webhook_endpoints ORDER BY url`).
+			Scan(&got).Error; err != nil {
+			return err
+		}
+		others, err := json.Marshal(slices.DeleteFunc(slices.Clone(webhooks.EventTypes), func(eventType string) bool {
+			return eventType == webhooks.DetectedEvent
+		}))
+		if err != nil {
+			return err
+		}
+		if want := []string{"every type", string(others)}; !slices.Equal(got, want) {
+			t.Errorf("after the upgrade the endpoints receive %q, want %q", got, want)
+		}
+		return rolledBack
+	})
+	if !errors.Is(err, rolledBack) {
+		t.Fatalf("roll back below version %d and upgrade again: %v", version, err)
+	}
 }
