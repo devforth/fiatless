@@ -10,6 +10,10 @@ vulnerability** (GitHub's private vulnerability reporting). Do not open a
 public issue, pull request or discussion for it, and do not test against an
 install you do not run.
 
+If you cannot use GitHub's form, write to:
+
+> TODO(owner): add the security contact address before the repository goes public.
+
 Include what you can of:
 
 - the version or commit, and the network (mainnet, testnet) it applies to;
@@ -19,17 +23,24 @@ Include what you can of:
 - what it costs: money lost, created or paid twice, a secret read, a network
   halted.
 
-We acknowledge the report, confirm or refute it, keep you informed while we
-fix it, and agree a disclosure date with you. We credit you in the advisory
-unless you ask us not to.
+## What happens next
+
+- We aim to acknowledge a report within 3 working days, and to confirm or
+  refute it within 10.
+- We keep you informed while we fix it and agree a disclosure date with you,
+  by default no later than 90 days after the report.
+- We publish a GitHub security advisory with the fix and credit you in it
+  unless you ask us not to.
 
 ## Supported versions
 
-Security fixes go to the latest release only. Run the latest release.
+Fiatless is in public beta and has no releases yet. Security fixes go to the
+`main` branch only; once releases exist, to the latest release only.
 
 ## What counts
 
-Anything that lets someone:
+In scope is this repository: the API and its CLI, the console, the database
+schema, the deploy files and CI. Anything in it that lets someone:
 
 - steal, redirect or freeze funds, or make Fiatless sign or send a transaction
   it should not: a payout paid twice, a nonce or sequence used twice, a
