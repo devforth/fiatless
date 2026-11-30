@@ -3,7 +3,7 @@
 200 fiatless/internal/ops
 183 fiatless/internal/evmsweep
 179 fiatless/internal/treasurycustody
-171 fiatless/internal/confirmationworker
+176 fiatless/internal/confirmationworker
 132 fiatless/internal/evmoutbound
 114 fiatless/internal/server
 112 fiatless/internal/solanaoutbound
@@ -51,12 +51,14 @@
 5 fiatless/internal/dbclock
 5 fiatless/internal/chainsync/xrpl
 5 fiatless/internal/chainsync/evm
+5 fiatless/internal/sweeps
 4 fiatless/internal/quarantine
 4 fiatless/internal/migrate
 4 fiatless/internal/historybackfill/solana
 4 fiatless/internal/chainsync/evm/runtimeassets
 4 fiatless/internal/chainsync/evm/provisioning
 4 fiatless/internal/chainsync/bitcoin
+4 fiatless/internal/outbound
 3 fiatless/pkg/services/esplora
 3 fiatless/internal/wallets/walletmgr
 3 fiatless/internal/constants
@@ -100,13 +102,11 @@
 1 fiatless/internal/tokenmeta/evm
 1 fiatless/internal/tokenmeta
 1 fiatless/internal/terminalsafe
-1 fiatless/internal/sweeps
 1 fiatless/internal/sqlfrag
 1 fiatless/internal/routes/transactions
 1 fiatless/internal/routes/sweeps
 1 fiatless/internal/routes
 1 fiatless/internal/reqctx
-1 fiatless/internal/outbound
 1 fiatless/internal/models
 1 fiatless/internal/ledger
 1 fiatless/internal/historybackfill/evm
