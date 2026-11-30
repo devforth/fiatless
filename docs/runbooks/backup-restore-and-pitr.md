@@ -6,8 +6,8 @@ This runbook says what that choice must provide, which options fit, and what a
 restore of Fiatless needs beyond the database coming back.
 
 Choosing and running the backup service, holding its keys and measuring a
-restore are human-owned mainnet release gates in
-`docs/V1-DEFINITION-OF-DONE.md`. Nothing in this repository asserts that any of
+restore are human-owned mainnet release gates
+([mainnet-launch-checklist.md](mainnet-launch-checklist.md)). Nothing in this repository asserts that any of
 them exist. `application/deploy/production/compose.yml` runs no database on
 purpose.
 

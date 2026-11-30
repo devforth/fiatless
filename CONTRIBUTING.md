@@ -1,7 +1,7 @@
 # Contributing
 
-Backend tests run in three tiers, each from `application/backend`;
-`docs/V1-DEFINITION-OF-DONE.md` section 6 is the release gate.
+Backend tests run in three tiers, each from `application/backend`; every job in
+`.github/workflows/ci.yml` is the release gate.
 
 - `go test -short ./...` needs neither Docker nor PostgreSQL: every test that
   needs a database skips, the rest run.
@@ -97,5 +97,5 @@ requirement can never both hold across a reindex.
 
 Run it, if you like, as a sanity check on a diff's blast radius. Do not skip a text
 search (`rg`) or a real `gitnexus_impact` check on its say-so, and do not treat
-committing without having run it as a violation. `docs/V1-DEFINITION-OF-DONE.md`
-section 6 is the authoritative, non-vacuous release gate.
+committing without having run it as a violation. CI (`.github/workflows/ci.yml`)
+is the release gate.

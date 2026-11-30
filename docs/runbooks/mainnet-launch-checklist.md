@@ -11,8 +11,20 @@ On a fresh database, sections 1 to 7 in order bring the three networks up.
 Each item says what to set, what checks it, and what happens if it is missed.
 The last section lists what only the owner can decide.
 
-Nothing here replaces the human-owned release gates in
-`docs/V1-DEFINITION-OF-DONE.md`.
+Nothing here replaces the human-owned release gates, each recorded with its
+date, environment, operator, reviewer and result:
+
+- funded deposit, confirmation, payout, sweep and reorg cycles for every
+  network and asset;
+- soak, provider failover, restart and load tests;
+- seed custody: backup, rotation, recovery, access control and a compromise
+  runbook;
+- protected CI, reviewed release artifacts, and retained SBOMs, image digests,
+  signatures and provenance;
+- encrypted backups with PITR and a measured restore drill against the stated
+  RPO and RTO;
+- an independent security review, its findings closed or accepted;
+- a capped mainnet canary, a rehearsed rollback and two-person approval.
 
 ## 1. Nodes
 

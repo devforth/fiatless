@@ -116,8 +116,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 				"getSignaturesForAddress enumerated the whole range -- its own doc comment " +
 				"concedes the residual risk is a wallet marked 'completed' whose oldest " +
 				"deposits were never indexed, and 'completed' is the status every sweep " +
-				"query requires; mainnet Solana history always demands a provable floor, " +
-				"see G1 in docs/V1-DEFINITION-OF-DONE.md")
+				"query requires; mainnet Solana history always demands a provable floor")
 	}
 	passUnreadable, err := solana.ParsePassUnreadable(config.PassUnreadable)
 	if err != nil {

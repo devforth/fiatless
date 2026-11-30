@@ -8,8 +8,8 @@ It does not describe a deployed system. No cloud, registry, identity provider,
 secret manager or ingress controller has been selected for Fiatless,
 so nothing here names one. Every one of those, plus image signature and
 provenance verification, the mainnet canary, the rollback rehearsal and
-two-person approval, is a **human-owned mainnet release gate** in
-`docs/V1-DEFINITION-OF-DONE.md`. Following this runbook produces a running
+two-person approval, is a **human-owned mainnet release gate** (listed in
+[mainnet-launch-checklist.md](mainnet-launch-checklist.md)). Following this runbook produces a running
 mainnet-mode deployment; it does not produce an approved one. What the pilot
 needs beyond it (nodes and their flags, the token listings, keys, backups and
 the owner's open decisions) is in

@@ -917,7 +917,7 @@ func TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet(t *testing.T) {
 	for _, required := range []string{
 		"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true is refused on mainnet",
 		"verifyLedgerFloor",
-		"V1-DEFINITION-OF-DONE.md",
+		"a provable floor",
 	} {
 		if !strings.Contains(err.Error(), required) {
 			t.Fatalf("the mainnet refusal does not mention %q: %v", required, err)
