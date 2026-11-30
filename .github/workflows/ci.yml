@@ -346,6 +346,12 @@ jobs:
           cache: npm
           cache-dependency-path: application/frontend/admin-app/package-lock.json
 
+      # From the lock alone, before anything installs. High and critical advisories in what ships fail the job.
+      - name: Audit the console's dependencies
+        run: |
+          set -o pipefail
+          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Install locked dependencies
         run: npm ci
 
@@ -398,6 +404,11 @@ jobs:
           node-version-file: application/frontend/docs-site/.nvmrc
           cache: npm
           cache-dependency-path: application/frontend/docs-site/package-lock.json
+
+      - name: Audit the docs site's dependencies
+        run: |
+          set -o pipefail
+          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install locked dependencies
         run: npm ci
@@ -536,19 +547,6 @@ jobs:
           GOVULNCHECK_VERSION: ${{ vars.GOVULNCHECK_VERSION || 'v1.9.0' }}
         run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
 
-      # High and critical advisories in what ships fail the job; the report goes to the summary either way.
-      - name: Audit the console's dependencies
-        working-directory: application/frontend/admin-app
-        run: |
-          set -o pipefail
-          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Audit the docs site's dependencies
-        working-directory: application/frontend/docs-site
-        run: |
-          set -o pipefail
-          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-
   release-contract:
     name: Production and migration contracts
     runs-on: ubuntu-latest
@@ -603,7 +601,7 @@ jobs:
 
   provenance:
     name: Artifact provenance and signing (operator hook)
-    needs: [images, release-contract, supply-chain]
+    needs: [admin, docs, images, release-contract, supply-chain]
     # Disabled until an operator selects a registry and an identity provider
     # and sets RELEASE_SIGNING_ENABLED. While this job is skipped, CI signs
     # nothing and attests nothing, and no run of this workflow may be cited as
