@@ -18,6 +18,11 @@ const scaleWallets = 10_000
 func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, count int) {
 	t.Helper()
 	seed := f.network.String()
+	// Unanalyzed until the cleanup's ANALYZE: autovacuum's next visit would rescue a plan only statistics rescue.
+	for _, table := range []string{"wallets", "deposit_wallets", "deposit_wallet_requested_assets", "chain_transactions",
+		"chain_events", "chain_effects"} {
+		testutil.MustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
 	testutil.MustExec(t, f.db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		SELECT md5(? || ':wallet:' || n)::uuid, '0x' || lpad(to_hex(n + 1000000), 40, '0'), ?, n + 1000, 'm/' || n,
