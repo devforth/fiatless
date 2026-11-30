@@ -151,6 +151,14 @@ SELECT count(*)
                     WHERE failed.evm_sweep_item_id = item.id
                       AND failed.attention_reason_code = 'protocol_execution_failed')
                OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
+   AND NOT EXISTS (
+       SELECT 1 FROM withdrawals AS sweep
+        WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
+          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
+   AND NOT EXISTS (
+       SELECT 1 FROM sweep_verdicts AS verdict
+        WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
+          AND verdict.verdict IN ('zero_balance', 'below_threshold') AND verdict.decided_at > chain_tx.confirmed_at)
    AND NOT EXISTS (SELECT 1 FROM unswept_deposit_credits AS kept WHERE kept.chain_effect_id = credit.id)`},
 }
 

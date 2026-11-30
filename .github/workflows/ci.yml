@@ -209,7 +209,7 @@ jobs:
           cache-dependency-path: application/backend/go.sum
 
       - name: Race-test outbound, sweeping, and confirmation packages
-        run: go test -race -count=1 -p=1 -timeout 30m ./internal/evmoutbound ./internal/evmsweep ./internal/confirmationworker
+        run: go test -race -count=1 -p=1 -timeout 30m ./internal/evmoutbound ./internal/evmsweep ./internal/sweeps ./internal/confirmationworker
 
       - name: Race-test canonical EVM runtime
         run: go test -race -count=1 -p=1 ./internal/chainsync/evm/runtime

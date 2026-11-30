@@ -26,6 +26,12 @@ const (
 	VerdictTransfer       Verdict = "transfer"
 	VerdictZeroBalance    Verdict = "zero_balance"
 	VerdictBelowThreshold Verdict = "below_threshold"
+	// The token refuses the source's transfer: a frozen deposit or a paused token.
+	VerdictTokenRefused Verdict = "token_refused"
+	// XRPL: the treasury cannot receive it (RequireDest, DepositAuth, or unfunded below the reserve).
+	VerdictTreasuryRefuses Verdict = "treasury_refuses"
+	// Tron: the token leg's fee limit is over TRON_OUTBOUND_FEE_LIMIT_SUN at today's energy price.
+	VerdictFeeAboveCap Verdict = "fee_above_cap"
 )
 
 type LegKind string

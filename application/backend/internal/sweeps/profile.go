@@ -1,5 +1,6 @@
-// Package sweeps holds what a sweep is worth before any row exists: the policies, each family's pricing and the node
-// readers it prices from. SQL must never lower() a base58 address or cast runtime.reference to int (22P02 on Tron).
+// Package sweeps holds what a sweep is worth and who writes it: the policies, each family's pricing and the node readers
+// it prices from, and the planner that queues the sweep and gas top-up rows. SQL must never lower() a base58 address
+// or cast runtime.reference to int (22P02 on Tron).
 package sweeps
 
 import (

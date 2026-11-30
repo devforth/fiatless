@@ -52,6 +52,9 @@ func TestAKeptTotalsPassPastTheSeriesBoundIsNeverComplete(t *testing.T) {
 
 // Each kept total written past its trigger is counted against its own network and kept table alone; with nothing
 // written past them, every series of every network reads 0.
+// unswept_deposit_credits names no network: its credits are the network's assets'.
+const networkAssets = `SELECT id FROM chain_assets WHERE blockchain_id = @network`
+
 func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) {
 	for _, drift := range []struct{ kept, write, repair string }{
 		{"project_asset_account_balances",
@@ -77,8 +80,11 @@ func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) 
 			`UPDATE wallet_movements SET amount = amount + 1 WHERE blockchain_id = @network`,
 			`UPDATE wallet_movements SET amount = amount - 1 WHERE blockchain_id = @network`},
 		{"unswept_deposit_credits",
-			`DELETE FROM unswept_deposit_credits WHERE blockchain_id = @network`,
-			`INSERT INTO unswept_deposit_credits SELECT * FROM kept_credits WHERE blockchain_id = @network`},
+			`DELETE FROM unswept_deposit_credits WHERE chain_asset_id IN (` + networkAssets + `)`,
+			`INSERT INTO unswept_deposit_credits (chain_effect_id, chain_asset_id, deposit_wallet_id, confirmed_at,
+			     credited_at)
+			 SELECT chain_effect_id, chain_asset_id, deposit_wallet_id, confirmed_at, credited_at FROM kept_credits
+			  WHERE chain_asset_id IN (` + networkAssets + `)`},
 	} {
 		t.Run(drift.kept, func(t *testing.T) {
 			db, n, landed := keptTotalsNetwork(t)
@@ -87,7 +93,7 @@ func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) 
 			names := map[string]any{"network": n.blockchainID, "asset": n.assetID, "landed": landed, "other": other}
 			// A copy to put back what the unswept case deletes.
 			testutil.MustExec(t, db, `CREATE TABLE kept_credits AS
-				SELECT * FROM unswept_deposit_credits WHERE blockchain_id = @network`, names)
+				SELECT * FROM unswept_deposit_credits WHERE chain_asset_id IN (`+networkAssets+`)`, names)
 			collector := newMetricsCollector(openRuntimeDatabase(t, db), nil, nil)
 			read := func() string {
 				collector.checkKeptTotals(t.Context())
@@ -101,9 +107,14 @@ func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) 
 				}
 			}
 			var rows int64
-			if err := db.Raw(`SELECT count(*) FROM `+drift.kept+` WHERE `+map[bool]string{
-				true:  `project_asset_account_id IN (SELECT id FROM project_asset_accounts WHERE blockchain_id = @network)`,
-				false: `blockchain_id = @network`}[drift.kept == "project_asset_account_balances"], names).
+			ofNetwork := map[string]string{
+				"project_asset_account_balances": `project_asset_account_id IN (
+				    SELECT id FROM project_asset_accounts WHERE blockchain_id = @network)`,
+				"unswept_deposit_credits": `chain_asset_id IN (` + networkAssets + `)`}[drift.kept]
+			if ofNetwork == "" {
+				ofNetwork = `blockchain_id = @network`
+			}
+			if err := db.Raw(`SELECT count(*) FROM `+drift.kept+` WHERE `+ofNetwork, names).
 				Scan(&rows).Error; err != nil || (rows == 0 && !strings.Contains(drift.write, "INSERT INTO "+drift.kept)) {
 				t.Fatalf("premise: the network holds %d rows of %s to write past (%v)", rows, drift.kept, err)
 			}

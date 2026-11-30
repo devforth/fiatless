@@ -2419,7 +2419,10 @@ an alert that clears after a week with no new deposit is not resolved.
 The deposits no sweep has handled are kept in `unswept_deposit_credits` by the
 statements that write the credits, their transactions, the sweeps and the
 policies, so the gauge reads each asset's oldest by index, not the week's
-deposits. Bitcoin's coins, below, are still read from the week's history. The
+deposits. A deposit is handled by a sweep of its wallet and asset that
+confirmed and was created after it confirmed, or by the planner's later
+answer that the wallet was empty or below its minimum.
+Bitcoin's coins, below, are still read from the week's history. The
 scrape does not wait for that read: each replica reads beside the scrape, at
 most every 30 seconds and for at most 2 minutes, and a scrape serves the newest
 read with its ages carried forward. Only a replica's first scrape waits for its
@@ -2457,6 +2460,15 @@ WITH owed AS (
                         WHERE failed.evm_sweep_item_id = item.id
                           AND failed.attention_reason_code = 'protocol_execution_failed')
                    OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
+       AND NOT EXISTS (
+           SELECT 1 FROM public.withdrawals AS sweep
+            WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
+              AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
+       AND NOT EXISTS (
+           SELECT 1 FROM public.sweep_verdicts AS verdict
+            WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
+              AND verdict.verdict IN ('zero_balance', 'below_threshold')
+              AND verdict.decided_at > chain_tx.confirmed_at)
 ), kept AS (
     SELECT chain_effect_id AS id FROM public.unswept_deposit_credits
      WHERE credited_at > now() - interval '7 days'
@@ -2473,7 +2485,8 @@ until it commits:
 ```sql
 BEGIN;
 LOCK TABLE public.chain_transactions, public.chain_events, public.chain_effects, public.deposit_wallets,
-           public.chain_sweep_policies, public.evm_sweep_items, public.evm_sweep_leg_executions
+           public.chain_sweep_policies, public.evm_sweep_items, public.evm_sweep_leg_executions,
+           public.withdrawals, public.sweep_verdicts
     IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE public.unswept_deposit_credits DISABLE TRIGGER unswept_deposit_credits_follow_credits;
 SELECT public.refresh_unswept_deposit_credits(ARRAY(

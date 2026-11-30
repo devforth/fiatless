@@ -25,7 +25,8 @@ var totalsTriggers = []string{
 	"deposit_wallets_owe_relinked_deposit_credits", "evm_sweep_items_settle_deposit_credits",
 	"evm_sweep_items_settle_changed_deposit_credits", "evm_sweep_leg_executions_settle_deposit_credits",
 	"evm_sweep_leg_executions_settle_changed_deposit_credits", "chain_sweep_policies_owe_deposit_credits",
-	"chain_sweep_policies_owe_moved_deposit_credits",
+	"chain_sweep_policies_owe_moved_deposit_credits", "withdrawals_settle_deposit_credits",
+	"sweep_verdicts_settle_deposit_credits",
 	// Migration 143's kept movements and landings.
 	"chain_effects_count_wallet_movements", "chain_effects_recount_deleted_wallet_movements",
 	"chain_effects_recount_moved_wallet_movement", "chain_events_recount_wallet_movements",
@@ -43,7 +44,8 @@ var totalsTriggers = []string{
 var custodyTotalsTables = []string{
 	"chain_address_balances", "treasury_posted_balances", "unswept_deposit_credits", "chain_effects", "chain_events",
 	"chain_transactions", "project_asset_postings", "deposit_gap_incidents", "wallet_meta", "chain_runtime_identities",
-	"deposit_wallets", "chain_sweep_policies", "evm_sweep_items", "evm_sweep_leg_executions",
+	"deposit_wallets", "chain_sweep_policies", "evm_sweep_items", "evm_sweep_leg_executions", "withdrawals",
+	"sweep_verdicts",
 }
 
 // Migration 143's runbook checks, each with the tables (or table.column) it reads: one a test renamed or never migrated
@@ -117,13 +119,21 @@ SELECT credit.id
   JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
   JOIN chain_transactions AS chain_tx ON chain_tx.id = event.chain_transaction_id
   CROSS JOIN LATERAL (
-      SELECT max(item.created_at) AS at
-        FROM evm_sweep_items AS item
-       WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-         AND (item.status = 'settled' AND NOT EXISTS (
-                  SELECT 1 FROM evm_sweep_leg_executions AS failed
-                   WHERE failed.evm_sweep_item_id = item.id AND failed.attention_reason_code = 'protocol_execution_failed')
-              OR item.skip_reason_code IN ('zero_balance', 'below_threshold'))) AS verdict
+      SELECT GREATEST(
+             (SELECT max(item.created_at)
+                FROM evm_sweep_items AS item
+               WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
+                 AND (item.status = 'settled' AND NOT EXISTS (
+                          SELECT 1 FROM evm_sweep_leg_executions AS failed
+                           WHERE failed.evm_sweep_item_id = item.id
+                             AND failed.attention_reason_code = 'protocol_execution_failed')
+                      OR item.skip_reason_code IN ('zero_balance', 'below_threshold'))),
+             (SELECT max(sweep.created_at) FROM withdrawals AS sweep
+               WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
+                 AND sweep.kind = 'sweep' AND sweep.status = 'confirmed'),
+             (SELECT max(answer.decided_at) FROM sweep_verdicts AS answer
+               WHERE answer.deposit_wallet_id = deposit.id AND answer.chain_asset_id = credit.chain_asset_id
+                 AND answer.verdict IN ('zero_balance', 'below_threshold'))) AS at) AS verdict
  WHERE credit.created_at > now() - interval '7 days'
    AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
    AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')

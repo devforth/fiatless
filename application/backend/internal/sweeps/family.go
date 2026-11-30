@@ -1,0 +1,296 @@
+package sweeps
+
+import (
+	"context"
+	"errors"
+	"math/big"
+	"strings"
+	"sync"
+	"time"
+
+	"fiatless/internal/evmoutbound"
+	"fiatless/internal/tronoutbound"
+	"fiatless/pkg/httpclient"
+
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+)
+
+// One wallet's asset as the planner hands it to its family: the holding, with the ledger's confirmed balance at the
+// block in place of a ceiling, which the family sets from what its node shows.
+type Candidate struct {
+	Holding
+	Confirmed *big.Int
+	Native    bool
+}
+
+// A family prices a candidate off the database: it reads its node and answers a plan or an answered verdict, a
+// *NodeError the pass waits out uncharged, or an error of the wallet's own.
+type Family interface {
+	Price(ctx context.Context, candidate Candidate) (Plan, error)
+}
+
+// A family whose tokens can refuse the treasury (EVM, Tron): whether the token refuses the treasury's own transfer, as
+// under a freeze of the treasury or a pause, since tokens swept into a frozen treasury never pay out.
+type TreasuryProber interface {
+	RefusesTheTreasury(ctx context.Context, token Holding) (bool, error)
+}
+
+// The node did not answer, answered as another network, or shows less than the ledger: never the wallet's fault.
+type NodeError struct{ Cause error }
+
+// Log-safe: a provider URL is cut to its host, as its path may carry a key.
+func (e *NodeError) Error() string {
+	return "the sweep planning node did not answer: " + httpclient.Redact(e.Cause).Error()
+}
+
+func (e *NodeError) Unwrap() error { return e.Cause }
+
+var ErrBehindLedger = errors.New("the node shows less than the ledger confirmed")
+
+func nodeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &NodeError{Cause: err}
+}
+
+// Nothing persists a quote's start any more: the claim prices again.
+func wallClock() (time.Time, error) { return time.Now(), nil }
+
+// The node's identity asked once per pass, not once per wallet.
+func identifyOncePerPass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, identifiedKey{}, new(sync.Map))
+}
+
+// A verdict read from a node that shows less than the ledger is the node's, not the wallet's: none is written.
+func answered(plan Plan, err error, node, confirmed *big.Int) (Plan, error) {
+	if err == nil && plan.Verdict != VerdictTransfer && node.Cmp(confirmed) < 0 {
+		return Plan{}, &NodeError{Cause: ErrBehindLedger}
+	}
+	return plan, err
+}
+
+// What EVM planning reads: the pricing calls and the source's balances, all at the canonical confirmed block.
+type EVMNode interface {
+	ERC20PlanningRPC
+	ERC20BalanceRPC
+}
+
+type EVMFamily struct {
+	Node    EVMNode
+	Network EVMNetwork
+}
+
+func (f EVMFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
+	h := c.Holding
+	if c.Native {
+		balance, err := ReadEVMNative(ctx, f.Network.BlockchainID, f.Network.ChainID, f.Node, h.Source, h.BlockHash)
+		if err != nil {
+			return Plan{}, nodeError(err)
+		}
+		h.Ceiling = Lower(c.Confirmed, balance)
+		plan, err := PriceEVMNative(ctx, f.Node, f.Network, h, wallClock)
+		return answered(plan, evmUnanswered(err), balance, c.Confirmed)
+	}
+	token, native, err := ReadERC20(ctx, f.Network.BlockchainID, f.Network.ChainID, f.Node, h.Source, h.Token,
+		h.BlockHash)
+	if err != nil {
+		return Plan{}, nodeError(err)
+	}
+	// The node's, by address: a top-up's credit at a token-only address names no wallet (CC-08).
+	h.Ceiling, h.NativeCeiling = Lower(c.Confirmed, token), native
+	plan, err := PriceERC20(ctx, f.Node, f.Network, h, wallClock)
+	if evmoutbound.IsTokenRefusal(err) {
+		return Plan{Verdict: VerdictTokenRefused}, nil
+	}
+	return answered(plan, evmUnanswered(err), token, c.Confirmed)
+}
+
+// A call that failed or a node that answered as another network waits; a code-holding source does not.
+func evmUnanswered(err error) error {
+	var native *NativePlanningRPCError
+	var token *ERC20PlanningRPCError
+	if errors.As(err, &native) || errors.As(err, &token) || errors.Is(err, ErrNativePlanNode) ||
+		errors.Is(err, ErrERC20PlanNode) {
+		return nodeError(err)
+	}
+	return err
+}
+
+func (f EVMFamily) RefusesTheTreasury(ctx context.Context, token Holding) (bool, error) {
+	treasury, contract := common.HexToAddress(token.Treasury), common.HexToAddress(token.Token)
+	block := common.HexToHash(strings.ToLower(token.BlockHash))
+	refused, err := RefusesTheTreasury(func(amount *big.Int) ([]byte, error) {
+		return ERC20TransferData(treasury, amount)
+	}, func(data []byte) (bool, error) {
+		_, err := f.Node.CallAtCanonicalHash(ctx, ethereum.CallMsg{From: treasury, To: &contract, Data: data}, block)
+		if evmoutbound.IsTokenRefusal(err) {
+			return true, nil
+		}
+		return false, err
+	})
+	return refused, nodeError(err)
+}
+
+// What Tron planning reads, all at the node's head: Tron serves no historical state.
+type TronNode interface {
+	TronPricingRPC
+	AccountBalanceAtHead(context.Context, string) (*big.Int, error)
+	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
+}
+
+type TronFamily struct {
+	Node    TronNode
+	Network ReferenceNetwork
+	// TRON_OUTBOUND_FEE_LIMIT_SUN, which caps a token leg's fee limit; zero leaves it uncapped.
+	FeeLimitSun int64
+}
+
+func (f TronFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
+	h := c.Holding
+	// The ledger's balance is what moves: the head only has to cover it.
+	h.Ceiling = c.Confirmed
+	trx := func(ctx context.Context) (*big.Int, error) { return f.Node.AccountBalanceAtHead(ctx, h.Source) }
+	if c.Native {
+		if _, err := ReadHead(ctx, f.Network, f.Node, trx, c.Confirmed, ErrTronPlanningNode, ErrBehindLedger); err != nil {
+			return Plan{}, nodeError(err)
+		}
+		plan, err := PriceTronNative(ctx, f.Node, f.Network, h, wallClock)
+		return plan, nodeError(err)
+	}
+	token := func(ctx context.Context) (*big.Int, error) { return f.Node.TRC20BalanceAtHead(ctx, h.Token, h.Source) }
+	_, native, err := ReadHeadToken(ctx, f.Network, f.Node, token, nil, trx, c.Confirmed, ErrTronTRC20PlanNode,
+		ErrBehindLedger)
+	if err != nil {
+		return Plan{}, nodeError(err)
+	}
+	h.NativeCeiling = native
+	plan, err := PriceTronTRC20(ctx, f.Node, f.Network, f.FeeLimitSun, h, wallClock)
+	switch {
+	case errors.Is(err, ErrTronTokenLegOverTheFeeLimit):
+		return Plan{Verdict: VerdictFeeAboveCap}, nil
+	case errors.Is(err, tronoutbound.ErrTransferRefused):
+		return Plan{Verdict: VerdictTokenRefused}, nil
+	}
+	return plan, nodeError(err)
+}
+
+func (f TronFamily) RefusesTheTreasury(ctx context.Context, token Holding) (bool, error) {
+	refused, err := RefusesTheTreasury(func(amount *big.Int) ([]byte, error) {
+		return tronoutbound.TRC20TransferData(token.Treasury, amount)
+	}, func(data []byte) (bool, error) {
+		_, err := f.Node.EstimateEnergyAtHead(ctx, token.Treasury, token.Token, data)
+		if errors.Is(err, tronoutbound.ErrTransferRefused) {
+			return true, nil
+		}
+		return false, err
+	})
+	return refused, nodeError(err)
+}
+
+// What Solana planning reads, all at the node's head.
+type SolanaNode interface {
+	SolanaPricingRPC
+	LamportBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
+	SPLBalanceAtHead(ctx context.Context, owner, mint string) (*big.Int, error)
+	// Every token account owner holds of mint, as ingestion credits it.
+	SPLBalanceHeld(ctx context.Context, owner, mint string) (*big.Int, error)
+}
+
+type SolanaFamily struct {
+	Node                 SolanaNode
+	Network              ReferenceNetwork
+	LamportsPerSignature int64
+}
+
+func (f SolanaFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
+	h := c.Holding
+	lamports := func(ctx context.Context) (*big.Int, error) { return f.Node.LamportBalanceAtHead(ctx, h.Source) }
+	if c.Native {
+		if _, err := ReadHead(ctx, f.Network, f.Node, lamports, c.Confirmed, ErrSolanaPlanningNode,
+			ErrBehindLedger); err != nil {
+			return Plan{}, nodeError(err)
+		}
+		h.Ceiling = c.Confirmed
+		plan, err := PriceSolanaNative(ctx, f.Node, f.Network, f.LamportsPerSignature, h, wallClock)
+		return plan, nodeError(err)
+	}
+	account := func(ctx context.Context) (*big.Int, error) { return f.Node.SPLBalanceAtHead(ctx, h.Source, h.Token) }
+	held := func(ctx context.Context) (*big.Int, error) { return f.Node.SPLBalanceHeld(ctx, h.Source, h.Token) }
+	head, _, err := ReadHeadToken(ctx, f.Network, f.Node, account, held, lamports, c.Confirmed, ErrSolanaSPLPlanNode,
+		ErrBehindLedger)
+	if err != nil {
+		return Plan{}, nodeError(err)
+	}
+	// Only the associated account moves; tokens held in others stay (SOL-15).
+	h.Ceiling = Lower(c.Confirmed, head)
+	plan, err := PriceSolanaSPL(ctx, f.Node, f.Network, f.LamportsPerSignature, h, wallClock)
+	if errors.Is(err, ErrSolanaSPLAmountRange) {
+		return Plan{}, err
+	}
+	return plan, nodeError(err)
+}
+
+// An XRPL account at the validated ledger, as its node reads it: the balance gross, the reserve's parts observed.
+type XRPLAccount struct {
+	BalanceDrops, OwnerCount, ReserveBaseDrops, ReserveIncrementDrops int64
+	Flags                                                             uint32
+}
+
+type XRPLNode interface {
+	ReferenceNode
+	XRPLAccountAtValidatedLedger(ctx context.Context, address string) (XRPLAccount, error)
+}
+
+type XRPLFamily struct {
+	Node     XRPLNode
+	Network  ReferenceNetwork
+	FeeDrops int64
+}
+
+func (f XRPLFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
+	h := c.Holding
+	if err := identifyReference(ctx, f.Network.BlockchainID, f.Network.Reference, f.Node,
+		ErrXRPLPlanningNode); err != nil {
+		return Plan{}, nodeError(err)
+	}
+	account, err := f.Node.XRPLAccountAtValidatedLedger(ctx, h.Source)
+	if unfunded, behind := XRPLUnfunded(err, c.Confirmed); unfunded {
+		if behind != nil {
+			return Plan{}, nodeError(behind)
+		}
+		return Plan{Verdict: VerdictZeroBalance, Amount: new(big.Int), MaxFee: new(big.Int)}, nil
+	}
+	if err != nil {
+		return Plan{}, nodeError(err)
+	}
+	// In big integers: a node's wrapped product would read as a small reserve.
+	reserve := new(big.Int).Mul(big.NewInt(account.OwnerCount), big.NewInt(account.ReserveIncrementDrops))
+	reserve.Add(reserve, big.NewInt(account.ReserveBaseDrops))
+	balance := big.NewInt(account.BalanceDrops)
+	if account.OwnerCount < 0 || account.ReserveIncrementDrops < 0 || !reserve.IsInt64() {
+		return Plan{}, nodeError(ErrXRPLPlanningNode)
+	}
+	if !HeadCovers(balance, c.Confirmed) {
+		return Plan{}, nodeError(ErrBehindLedger)
+	}
+	h.Retain, err = XRPLRetainDrops(h.Retain, reserve.Int64())
+	if err != nil {
+		return Plan{}, nodeError(err)
+	}
+	h.Ceiling = c.Confirmed
+	plan, err := PriceXRPLNative(ctx, f.Node, f.Network, f.FeeDrops, h, wallClock)
+	if err != nil || plan.Verdict != VerdictTransfer {
+		return plan, nodeError(err)
+	}
+	treasury, readErr := f.Node.XRPLAccountAtValidatedLedger(ctx, h.Treasury)
+	refusal, err := XRPLTreasuryRefusal(treasury.Flags, readErr, plan.Amount.Int64(), account.ReserveBaseDrops)
+	if err != nil {
+		return Plan{}, nodeError(err)
+	}
+	if refusal != "" {
+		return Plan{Verdict: VerdictTreasuryRefuses}, nil
+	}
+	return plan, nil
+}

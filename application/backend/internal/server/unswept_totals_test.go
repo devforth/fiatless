@@ -211,8 +211,8 @@ func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 			 WHERE chain_effect_id = (SELECT chain_effect_id FROM unswept_deposit_credits ORDER BY 1 LIMIT 1)`)
 		testutil.MustExec(t, tx, `
 			INSERT INTO unswept_deposit_credits (
-				chain_effect_id, blockchain_id, chain_asset_id, deposit_wallet_id, confirmed_at, credited_at)
-			SELECT gen_random_uuid(), blockchain_id, chain_asset_id, deposit_wallet_id, now(), now()
+				chain_effect_id, chain_asset_id, deposit_wallet_id, confirmed_at, credited_at)
+			SELECT gen_random_uuid(), chain_asset_id, deposit_wallet_id, now(), now()
 			  FROM unswept_deposit_credits ORDER BY chain_effect_id LIMIT 1`)
 	})
 	if rows := unsweptDisagreements(t, db); len(rows) != 2 {
