@@ -21,6 +21,9 @@ const ProtocolExecutionFailed = "protocol_execution_failed"
 // A zero fee (ordinary on Tron) releases the fee hold: the ledger refuses a zero posting.
 const FeeNotCharged = "fee_not_charged"
 
+// An internal move's holds are released, never consumed: its legs and fee post from chain effects.
+const PostedFromChainEffects = "posted_from_chain_effects"
+
 // A Solana payout whose CreateIdempotent found the token account already open paid no rent: its hold is released.
 const RentNotCharged = "rent_not_charged"
 
@@ -111,6 +114,7 @@ func SettleOrRecordRefusal(
 type settlementCandidate struct {
 	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
 	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
+	Kind          string    `gorm:"column:kind"`
 	TransactionID uuid.UUID `gorm:"column:transaction_id"`
 	TxHash        string    `gorm:"column:tx_hash"`
 	FeeText       string    `gorm:"column:fee"`
@@ -140,7 +144,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 		var candidate settlementCandidate
 		result := tx.Raw(`
 			SELECT withdrawal.id AS withdrawal_id,
-			       withdrawal.blockchain_id, transaction.id AS transaction_id,
+			       withdrawal.blockchain_id, withdrawal.kind, transaction.id AS transaction_id,
 			       transaction.tx_hash, transaction.fee::text AS fee,
 			       public.withdrawal_transaction_outcome(withdrawal.id, transaction.id) AS succeeded,
 			       transaction.succeeded AS receipt_succeeded,
@@ -164,6 +168,9 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			       SELECT 1 FROM withdrawal_reservations AS hold
 			        WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active'
 			   )
+			   -- An internal move already linked waits apart for its fee's posting, so it heads no queue meanwhile.
+			   AND NOT (withdrawal.kind <> 'payout' AND withdrawal.chain_transaction_id IS NOT DISTINCT FROM transaction.id
+			            AND transaction.fee > 0 AND NOT `+FeePosted+`)
 			 ORDER BY `+RefusedLast+`, intent.signing_generation DESC
 			 LIMIT 1
 			   FOR UPDATE OF withdrawal SKIP LOCKED
@@ -194,9 +201,18 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			if linked.RowsAffected != 1 {
 				return ErrStateConflict
 			}
-			if err := LinkWithdrawalProjectRole(tx, s.lane.Name,
+			// Before any wait: the role is what lets the scanner post an internal move's legs and fee.
+			if err := LinkWithdrawalProjectRole(tx, s.lane.Name, candidate.WithdrawalID,
 				candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 				return err
+			}
+			if candidate.Kind != string(models.WithdrawalKindPayout) {
+				released, err := ReleaseInternalMoveHolds(
+					tx, candidate.WithdrawalID, candidate.TransactionID, candidate.FeeText, owner, now)
+				if err != nil || !released {
+					return err
+				}
+				return s.finishWithdrawal(tx, candidate, failureMessage, now)
 			}
 			if err := s.settleHolds(tx, candidate, owner, now); err != nil {
 				return err
@@ -308,19 +324,88 @@ func RaiseTransferShortfall(tx *gorm.DB, withdrawalID, transactionID uuid.UUID) 
 	return nil
 }
 
-// Idempotent: (chain_transaction_id, role) is the primary key.
+// The role follows the row's kind: a payout's transaction is a withdrawal, an internal move's a sweep. Idempotent:
+// (chain_transaction_id, role) is the primary key.
 func LinkWithdrawalProjectRole(
-	tx *gorm.DB, lane string, transactionID, blockchainID uuid.UUID, now time.Time,
+	tx *gorm.DB, lane string, withdrawalID, transactionID, blockchainID uuid.UUID, now time.Time,
 ) error {
-	role := models.ProjectChainTransactionRole{
-		ChainTransactionID: transactionID, BlockchainID: blockchainID,
-		Role: models.ProjectTransactionSourceWithdrawal, CreatedAt: now,
-	}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-		Omit(clause.Associations).Create(&role).Error; err != nil {
+	if err := tx.Exec(`
+		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		SELECT ?, withdrawal.blockchain_id, CASE WHEN withdrawal.kind = 'payout' THEN ? ELSE ? END, ?
+		  FROM withdrawals AS withdrawal
+		 WHERE withdrawal.id = ? AND withdrawal.blockchain_id = ?
+		ON CONFLICT DO NOTHING`, transactionID, models.ProjectTransactionSourceWithdrawal,
+		models.ProjectTransactionSourceSweep, now, withdrawalID, blockchainID).Error; err != nil {
 		return fmt.Errorf("link the %s withdrawal project role: %w", lane, err)
 	}
 	return nil
+}
+
+// The scanner posted the fee of alias transaction, the debit an internal move's settlement waits for. Read by key
+// alone (OFFSET 0), whatever the statistics say.
+const FeePosted = `EXISTS (
+	SELECT 1
+	  FROM (SELECT fee_event.id FROM chain_events AS fee_event
+	         WHERE fee_event.chain_transaction_id = transaction.id AND fee_event.blockchain_id = transaction.blockchain_id
+	           AND fee_event.status = 'canonical' OFFSET 0) AS fee_event
+	 CROSS JOIN LATERAL (SELECT fee_effect.id FROM chain_effects AS fee_effect
+	         WHERE fee_effect.event_id = fee_event.id AND fee_effect.kind = 'fee' OFFSET 0) AS fee_effect
+	 WHERE EXISTS (SELECT 1 FROM project_asset_postings AS fee_posting WHERE fee_posting.chain_effect_id = fee_effect.id))`
+
+// An internal move (a sweep or a gas top-up) posts nothing: its legs and fee post from chain effects. False while a
+// charged fee waits for its posting; then a fee past its hold is named and every hold released.
+func ReleaseInternalMoveHolds(
+	tx *gorm.DB, withdrawalID, transactionID uuid.UUID, fee, owner string, now time.Time,
+) (bool, error) {
+	charged, err := ledger.ParseExactAmount(fee)
+	if err != nil || charged.Coefficient().Sign() < 0 {
+		return false, fmt.Errorf("invalid internal move fee %q", fee)
+	}
+	var posted bool
+	if err := tx.Raw(`SELECT `+FeePosted+` FROM chain_transactions AS transaction WHERE transaction.id = ?`,
+		transactionID).Row().Scan(&posted); err != nil {
+		return false, fmt.Errorf("read the internal move's fee posting: %w", err)
+	}
+	if !charged.IsZero() && !posted {
+		return false, nil
+	}
+	var holds []struct {
+		AssetID uuid.UUID `gorm:"column:chain_asset_id"`
+		Purpose string    `gorm:"column:purpose"`
+		Amount  string    `gorm:"column:amount"`
+	}
+	if err := tx.Raw(`
+		SELECT chain_asset_id, purpose, amount::text AS amount
+		  FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'active'
+		 ORDER BY purpose
+		   FOR UPDATE`, withdrawalID).Scan(&holds).Error; err != nil {
+		return false, fmt.Errorf("lock the internal move's holds: %w", err)
+	}
+	if len(holds) == 0 {
+		return false, ErrStateConflict
+	}
+	for _, hold := range holds {
+		if hold.Purpose == "network_fee" && !charged.IsZero() {
+			if err := RaiseFeeHoldOverrun(tx, transactionID, hold.AssetID, hold.Amount, charged.String()); err != nil {
+				return false, err
+			}
+		}
+	}
+	released := tx.Exec(`
+		UPDATE withdrawal_reservations
+		   SET status = 'released',
+		       release_reason_code = CASE WHEN purpose = 'network_fee' AND ? THEN ? ELSE ? END,
+		       released_by = ?, terminal_at = ?, updated_at = ?
+		 WHERE withdrawal_id = ? AND status = 'active'`,
+		charged.IsZero(), FeeNotCharged, PostedFromChainEffects, owner, now, now, withdrawalID)
+	if released.Error != nil {
+		return false, fmt.Errorf("release the internal move's holds: %w", released.Error)
+	}
+	if released.RowsAffected != int64(len(holds)) {
+		return false, ErrStateConflict
+	}
+	return true, nil
 }
 
 // A failed inclusion is terminal: it consumed the sequence, window or fee, so a retry would be a new payment.

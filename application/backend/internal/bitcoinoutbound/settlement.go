@@ -69,7 +69,7 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 	if err != nil {
 		return err
 	}
-	if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin",
+	if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin", candidate.WithdrawalID,
 		candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
 		return err
 	}

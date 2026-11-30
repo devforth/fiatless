@@ -21,6 +21,7 @@ const unloadableClaimCode = "withdrawal_not_admitted_for_signing"
 // FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
 // assetPredicate is spliced in as SQL: package-level constants only, never input.
 // A revision only adds assets, so a payout pinned to an earlier one stays payable while its asset is enabled.
+// A sweep signs only while its asset's policy stands, locked like the asset's state.
 func ExecutionSource(assetPredicate string) string {
 	return `
 		  FROM withdrawals AS withdrawal
@@ -32,7 +33,7 @@ func ExecutionSource(assetPredicate string) string {
 		  JOIN chain_asset_states AS asset_state
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.state = 'active'
-		   AND asset_state.withdraw_enabled
+		   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled ELSE asset_state.withdraw_enabled END
 		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
@@ -46,8 +47,38 @@ func ExecutionSource(assetPredicate string) string {
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
+		   -- The asset's state before its policy, the order the policy doors lock them in.
+		   AND (withdrawal.kind <> 'sweep' OR EXISTS (
+		       SELECT 1 FROM chain_asset_states AS swept_state
+		         JOIN chain_sweep_policies AS policy
+		           ON policy.chain_asset_id = swept_state.chain_asset_id
+		          AND policy.blockchain_id = swept_state.blockchain_id
+		        WHERE swept_state.chain_asset_id = withdrawal.chain_asset_id
+		          AND swept_state.blockchain_id = withdrawal.blockchain_id
+		          FOR SHARE))
 		 FOR SHARE OF withdrawal, asset, asset_state, native_asset, signer
 	`
+}
+
+// The kinds an instance claims by the key it holds (alias withdrawal): a deposit key signs sweeps, the treasury's
+// everything else. A sweep of a token the treasury cannot send waits: what it moved in would be stranded there.
+func ClaimedKinds(withdrawal string, sweeps bool) string {
+	if !sweeps {
+		return ` AND ` + withdrawal + `.kind IN ('payout', 'gas_top_up')`
+	}
+	return ` AND ` + withdrawal + `.kind = 'sweep'
+		   AND NOT EXISTS (
+		       SELECT 1 FROM treasury_transfer_refusals AS refusal
+		         JOIN chain_assets AS refused ON refused.id = refusal.chain_asset_id
+		        WHERE refusal.blockchain_id = ` + withdrawal + `.blockchain_id
+		          AND refusal.chain_asset_id = ` + withdrawal + `.chain_asset_id
+		          AND refused.standard <> 'native')`
+}
+
+// A payout or a gas top-up leaves the treasury, so an incident's outflow can already have paid it
+// (sqlfrag.NoRepeatHold); a sweep leaves a deposit address.
+func NoRepeatHold(withdrawal string) string {
+	return `(` + withdrawal + `.kind = 'sweep' OR ` + sqlfrag.NoRepeatHold(withdrawal) + `)`
 }
 
 func ExecutionArgs(lease Lease) []any {
@@ -76,7 +107,7 @@ const claimScannerReady = `EXISTS (
 // A due payout the claim's scanner, recovery or repeat gate holds back is back-pressure, not an idle lane: named at
 // INFO. One pass: the scanner gate is asked once per network and revision, and the repeat hold reads its incidents
 // once (sqlfrag.NoRepeatHold).
-func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
+func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, sweeps bool) {
 	ctx, cancel := RecordContext(ctx)
 	defer cancel()
 	var held []struct {
@@ -91,8 +122,8 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
 		       bool_or(candidate.repeats) AS repeats,
 		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery, NOT `+sqlfrag.NoPayoutSendHold+` AS sends
 		  FROM (SELECT candidate.blockchain_id, candidate.allowlist_revision,
-		               bool_or(NOT `+sqlfrag.NoRepeatHold("candidate")+`) AS repeats
-		          FROM `+claimDue+`
+		               bool_or(NOT `+NoRepeatHold("candidate")+`) AS repeats
+		          FROM `+claimDue+ClaimedKinds("candidate", sweeps)+`
 		         GROUP BY candidate.blockchain_id, candidate.allowlist_revision) AS candidate
 		 GROUP BY candidate.blockchain_id
 		 ORDER BY candidate.blockchain_id`, s.lane.Namespace, networkIDs).Scan(&held).Error; err != nil {
@@ -125,6 +156,8 @@ const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction alr
 
 type ClaimOptions struct {
 	Before func(tx *gorm.DB) error
+	// The sweep instance's claim, sweeps alone; otherwise the treasury's, payouts and gas top-ups (ClaimedKinds).
+	Sweeps bool
 	// Raw SQL ANDed into the candidate subquery; never input.
 	CandidateFilter string
 	// Commit, not roll back: a rollback undoes the attempt count and re-claims the poison row every cycle.
@@ -183,9 +216,9 @@ func (s *Store) Claim(
 			   -- the trigger would have admitted.
 			   AND `+claimScannerReady+`
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
-			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+sqlfrag.NoRepeatHold("candidate")+`
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+NoRepeatHold("candidate")+`
 			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
-			   AND NOT `+AccountFrozen+options.CandidateFilter+`
+			   AND NOT `+AccountFrozen+ClaimedKinds("candidate", options.Sweeps)+options.CandidateFilter+`
 			 ORDER BY candidate.created_at, candidate.id
 			 FOR UPDATE SKIP LOCKED
 			 LIMIT 1
@@ -214,7 +247,7 @@ func (s *Store) Claim(
 			       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE target.id = ?
 			   -- Read again: a hold committed since the candidate's read holds it.
-			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+sqlfrag.NoRepeatHold("target")+`
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+NoRepeatHold("target")+`
 			RETURNING target.id, target.blockchain_id,
 			          target.chain_asset_id, target.lease_fencing_token,
 			          target.attempt_count, target.lease_expires_at
@@ -244,7 +277,7 @@ func (s *Store) Claim(
 		return quarantine.Clear(tx, quarantine.Payout, nil, lease.WithdrawalID)
 	})
 	if errors.Is(err, ErrNoWork) && head.ID == uuid.Nil {
-		s.nameHeldPayouts(ctx, networkIDs)
+		s.nameHeldPayouts(ctx, networkIDs, options.Sweeps)
 	}
 	// A claim that rolled back spent nothing and leaves the same payout first in line, so it is counted apart; one a
 	// hold took before its write is no refusal.

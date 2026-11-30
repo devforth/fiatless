@@ -92,7 +92,7 @@ func settleCanonicalWithdrawal(
 	if err != nil {
 		return result, err
 	}
-	if err := outbound.LinkWithdrawalProjectRole(tx, "canonical EVM",
+	if err := outbound.LinkWithdrawalProjectRole(tx, "canonical EVM", candidate.WithdrawalID,
 		candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 		return result, err
 	}

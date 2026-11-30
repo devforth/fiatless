@@ -38,6 +38,7 @@ func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 		    ON native.blockchain_id = withdrawal.blockchain_id AND native.coin_id = chain.native_coin_id
 		   AND native.standard = 'native'
 		 WHERE withdrawal.id = ? AND withdrawal.status = 'signing' AND withdrawal.lease_fencing_token = ?
+		   AND withdrawal.kind = 'payout'
 		   AND landed.state = 'confirmed' AND landed.fee IS NOT NULL`,
 		transactionID, lease.WithdrawalID, lease.FencingToken).Scan(&landed)
 	if found.Error != nil {
@@ -101,7 +102,8 @@ func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 		return ErrStateConflict
 	}
 	// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
-	if err := LinkWithdrawalProjectRole(tx, s.lane.Name, transactionID, lease.BlockchainID, now); err != nil {
+	if err := LinkWithdrawalProjectRole(tx, s.lane.Name, lease.WithdrawalID, transactionID, lease.BlockchainID,
+		now); err != nil {
 		return err
 	}
 	linked := tx.Exec(`

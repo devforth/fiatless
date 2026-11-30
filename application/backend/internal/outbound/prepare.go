@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fiatless/internal/ledger"
+	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -25,13 +26,14 @@ type Hold struct {
 
 type Signed struct {
 	// Exact signed bytes; a rebroadcast sends them unchanged.
-	Wire      []byte
-	TxHash    string
-	Identity  any
+	Wire     []byte
+	TxHash   string
+	Identity any
+	// None for a sweep, whose amount leaves a deposit address, not the ledger; every other kind holds it.
 	Principal Hold
 	Fee       Hold
 	Extra     []Hold
-	// The key that signed, as KeyReference names it.
+	// The key that signed, as KeyReference names it: a sweep's deposit key, else the treasury's.
 	KeyReference string
 	// Sidecar's guard is the chain's single-send rule; it runs after the signed intent, before the attempt.
 	Sidecar func(tx *gorm.DB, prepared Prepared) error
@@ -106,20 +108,26 @@ func (s *Store) Prepare(
 		if signed.TxHash == "" || len(signed.Wire) == 0 {
 			return fmt.Errorf("%w: signer returned no transaction or hash", ErrSigningFailed)
 		}
+		if err := s.checkSignedKind(tx, lease, signed); err != nil {
+			return err
+		}
 		prepared = Prepared{
 			WithdrawalID: lease.WithdrawalID, WithdrawalFencingToken: lease.FencingToken,
 			SignedTransactionIntentID: uuid.New(),
 			BroadcastAttemptID:        uuid.New(), BroadcastAttemptToken: uuid.New(),
-			PrincipalReservationID: uuid.New(), FeeReservationID: uuid.New(),
-			TxHash: signed.TxHash, wire: signed.Wire,
+			FeeReservationID: uuid.New(),
+			TxHash:           signed.TxHash, wire: signed.Wire,
 		}
 		if options.ReleasePriorHoldsReason != "" {
 			if err := s.releasePriorLedgerHolds(tx, lease, options.ReleasePriorHoldsReason); err != nil {
 				return err
 			}
 		}
-		if err := s.insertLedgerHold(tx, lease, prepared.PrincipalReservationID, signed.Principal); err != nil {
-			return err
+		if signed.Principal.Purpose != "" {
+			prepared.PrincipalReservationID = uuid.New()
+			if err := s.insertLedgerHold(tx, lease, prepared.PrincipalReservationID, signed.Principal); err != nil {
+				return err
+			}
 		}
 		if err := s.insertLedgerHold(tx, lease, prepared.FeeReservationID, signed.Fee); err != nil {
 			return err
@@ -226,6 +234,33 @@ func (s *Store) insertLedgerHold(tx *gorm.DB, lease Lease, id uuid.UUID, hold Ho
 	return nil
 }
 
+// A lane bug, never the chain's: the row's kind names the key that signs it and whether it holds its principal.
+var ErrSignedForAnotherKind = fmt.Errorf("%w: the signed transaction does not fit its withdrawal's kind", ErrSigningFailed)
+
+// A sweep is signed by its deposit wallet's key and holds only its fee; every other kind by the treasury's key, with
+// its principal held.
+func (s *Store) checkSignedKind(tx *gorm.DB, lease Lease, signed Signed) error {
+	var row struct {
+		Kind   string     `gorm:"column:kind"`
+		Source *uuid.UUID `gorm:"column:source_wallet_id"`
+	}
+	if err := tx.Raw(`SELECT kind, source_wallet_id FROM withdrawals WHERE id = ?`,
+		lease.WithdrawalID).Scan(&row).Error; err != nil {
+		return fmt.Errorf("read the %s withdrawal's kind: %w", s.lane.Name, err)
+	}
+	key, principal := TreasuryKeyReference(lease.BlockchainID), true
+	if row.Kind == string(models.WithdrawalKindSweep) && row.Source != nil {
+		key, principal = DepositKey{WalletID: *row.Source}.Reference(), false
+	}
+	if signed.KeyReference != key {
+		return fmt.Errorf("%w: a %s signed by another key", ErrSignedForAnotherKind, row.Kind)
+	}
+	if (signed.Principal.Purpose != "") != principal {
+		return fmt.Errorf("%w: only a sweep holds no principal, and this is a %s", ErrSignedForAnotherKind, row.Kind)
+	}
+	return nil
+}
+
 func (s *Store) insertSignedIntent(
 	tx *gorm.DB, lease Lease, prepared Prepared, signed Signed, signedAt time.Time,
 ) error {
@@ -295,7 +330,8 @@ const AccountFrozen = `EXISTS (
 	   AND (frozen.chain_asset_id = candidate.chain_asset_id OR frozen_asset.standard = 'native'))`
 
 // The reservation's own sums, net of every hold but the payout's own, never stricter than it: the principal's
-// account covers it, and the native account feeAtomic after it (the same account for a native payout).
+// account covers it, and the native account feeAtomic after it (the same account for a native payout). A sweep holds
+// no principal, so the native account covers its fee alone.
 func LedgerCovers(feeAtomic *big.Int) string {
 	fee := "0"
 	if feeAtomic != nil {
@@ -305,9 +341,10 @@ func LedgerCovers(feeAtomic *big.Int) string {
 	SELECT 1
 	  FROM chain_assets AS covered_native
 	 WHERE covered_native.blockchain_id = candidate.blockchain_id AND covered_native.standard = 'native'
-	   AND %[1]s >= candidate.amount
-	              + CASE WHEN covered_native.id = candidate.chain_asset_id THEN %[3]s ELSE 0 END
-	   AND CASE WHEN covered_native.id = candidate.chain_asset_id THEN TRUE ELSE %[2]s >= %[3]s END)`,
+	   AND CASE WHEN candidate.kind = 'sweep' THEN %[2]s >= %[3]s
+	            ELSE %[1]s >= candidate.amount
+	                           + CASE WHEN covered_native.id = candidate.chain_asset_id THEN %[3]s ELSE 0 END
+	                 AND CASE WHEN covered_native.id = candidate.chain_asset_id THEN TRUE ELSE %[2]s >= %[3]s END END)`,
 		ledgerAvailable("candidate.chain_asset_id"), ledgerAvailable("covered_native.id"),
 		fee+"::numeric / power(10::numeric, covered_native.decimals)")
 }

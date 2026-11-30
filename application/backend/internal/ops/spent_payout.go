@@ -318,7 +318,7 @@ func confirmOnSpender(tx *gorm.DB, withdrawalID uuid.UUID, payout spentPayout, s
 			return fmt.Errorf("the payout changed while it was settled: %d withdrawal", moved.RowsAffected)
 		}
 	}
-	if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin", spender, payout.BlockchainID, now); err != nil {
+	if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin", withdrawalID, spender, payout.BlockchainID, now); err != nil {
 		return err
 	}
 	confirmed := tx.Exec(`
