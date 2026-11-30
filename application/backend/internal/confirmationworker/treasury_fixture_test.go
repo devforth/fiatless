@@ -178,7 +178,9 @@ type treasuryTransaction struct {
 	pending  bool
 	stalled  bool
 	history  bool
-	effects  []treasuryEffect
+	// Its receipt says it failed.
+	failed  bool
+	effects []treasuryEffect
 }
 
 func (f *treasuryFixture) record(t *testing.T, spec treasuryTransaction) (uuid.UUID, string) {
@@ -200,9 +202,9 @@ func (f *treasuryFixture) record(t *testing.T, spec treasuryTransaction) (uuid.U
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmation_calculated_at, scanner_stale, processed_position, scanner_lag,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, ?, 'count', ?, 0, ?, 0, now(),
+		) VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, ?, ?, 'count', ?, 0, ?, 0, now(),
 			false, ?, 0, now(), now())`,
-		txID, f.blockchainID, hash, blockID, spec.position, f.blockHash(spec.position),
+		txID, f.blockchainID, hash, blockID, spec.position, f.blockHash(spec.position), !spec.failed,
 		f.policyID, f.policyVersion, f.required, f.required, processed)
 	status, finality, source := "canonical", "confirmed", "node"
 	if spec.pending || spec.stalled {

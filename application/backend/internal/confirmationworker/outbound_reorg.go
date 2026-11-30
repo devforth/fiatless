@@ -27,6 +27,7 @@ type outboundCanonicalReorgCandidate struct {
 	WithdrawalID              uuid.UUID               `gorm:"column:withdrawal_id"`
 	BlockchainID              uuid.UUID               `gorm:"column:blockchain_id"`
 	ChainAssetID              uuid.UUID               `gorm:"column:chain_asset_id"`
+	Kind                      models.WithdrawalKind   `gorm:"column:kind"`
 	WithdrawalStatus          models.WithdrawalStatus `gorm:"column:withdrawal_status"`
 	ChainTransactionID        uuid.UUID               `gorm:"column:chain_transaction_id"`
 	TxHash                    string                  `gorm:"column:tx_hash"`
@@ -61,8 +62,12 @@ func (p *Processor) projectOutboundCanonicalReorg(
 	if err != nil || !found {
 		return err
 	}
-	if err := ensureOutboundReorgVisibility(tx, candidate, now); err != nil {
-		return err
+	// An internal move posted only chain effects, which the rewind reverses: its case holds nothing and tells no one.
+	internal := candidate.Kind != models.WithdrawalKindPayout
+	if !internal {
+		if err := ensureOutboundReorgVisibility(tx, candidate, now); err != nil {
+			return err
+		}
 	}
 
 	var existing models.OutboundCanonicalReorgCase
@@ -111,6 +116,9 @@ func (p *Processor) projectOutboundCanonicalReorg(
 	if err := tx.Omit(omitted...).Create(&reorgCase).Error; err != nil {
 		return fmt.Errorf("insert outbound canonical reorg case: %w", err)
 	}
+	if internal {
+		return nil
+	}
 
 	reservations, err := loadOutboundCanonicalReorgReservations(tx, candidate)
 	if err != nil {
@@ -137,6 +145,7 @@ func loadOutboundCanonicalReorgCandidate(
 		SELECT withdrawal.id AS withdrawal_id,
 		       withdrawal.blockchain_id,
 		       withdrawal.chain_asset_id,
+		       withdrawal.kind,
 		       withdrawal.status AS withdrawal_status,
 		       transaction.id AS chain_transaction_id,
 		       transaction.tx_hash,
@@ -544,6 +553,11 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if transaction.TxHash != reorgCase.TxHash || transaction.Succeeded == nil {
 		return errors.New("confirmed outbound canonical reorg evidence conflicts with immutable case")
 	}
+	var kind string
+	if err := tx.Raw(`SELECT kind FROM withdrawals WHERE id = ?`, reorgCase.WithdrawalID).Row().Scan(&kind); err != nil {
+		return fmt.Errorf("read the re-included withdrawal's kind: %w", err)
+	}
+	internal := kind != string(models.WithdrawalKindPayout)
 	// The schema's outcome: a success that moved nothing failed, as its settlement did.
 	var outcome *bool
 	if err := tx.Raw(`SELECT public.withdrawal_transaction_outcome(?, ?)`,
@@ -583,14 +597,17 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 		return err
 	}
 	if changed {
-		if err := p.settleChangedOutcome(tx, reorgCase, succeeded, auditID, now); err != nil {
+		if err := p.settleChangedOutcome(tx, reorgCase, succeeded, internal, auditID, now); err != nil {
 			return err
 		}
 	}
-	if err := p.rederiveOutboundNetworkFee(tx, reorgCase, transaction, auditID, now); err != nil {
-		return err
+	// An internal move's fee and rent are chain effects, which its confirmation posts again.
+	if !internal {
+		if err := p.rederiveOutboundNetworkFee(tx, reorgCase, transaction, auditID, now); err != nil {
+			return err
+		}
 	}
-	if !changed {
+	if !changed && !internal {
 		if err := p.rederiveOutboundRent(tx, reorgCase, transaction, auditID, now); err != nil {
 			return err
 		}
@@ -610,8 +627,8 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if err := outbound.ThawReorgCaseAccounts(tx, reorgCase.ID, now); err != nil {
 		return err
 	}
-	if changed {
-		// payout.failed or payout.confirmed says so, as any settlement does.
+	if changed || internal {
+		// payout.failed or payout.confirmed says so, as any settlement does; an internal move is no merchant's.
 		return nil
 	}
 

@@ -302,7 +302,8 @@ func TestARoleAddedAfterTheLateWorkWasReadQueuesTheAnnouncement(t *testing.T) {
 	}
 }
 
-// A transaction's roles are its only visibility rows: each role queues its transaction, and no mirror table is left.
+// A transaction's roles are its only visibility rows: each role queues its transaction, a sweep role takes an internal
+// move's landing off its list, and no mirror table is left.
 func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -317,7 +318,8 @@ func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
 		Scan(&mirror).Error; err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"project_chain_transaction_roles_immutable", "project_chain_transaction_roles_queue_late_work"}
+	want := []string{"project_chain_transaction_roles_immutable", "project_chain_transaction_roles_queue_late_work",
+		"project_chain_transaction_roles_settle_landings"}
 	if !slices.Equal(triggers, want) || mirror {
 		t.Fatalf("the roles' triggers are %v and the mirror table exists: %t; want %v and no mirror", triggers, mirror, want)
 	}

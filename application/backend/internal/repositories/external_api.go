@@ -1030,6 +1030,27 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			UNION ALL
 			SELECT event.chain_transaction_id, effect.chain_asset_id, effect.amount, NULL::uuid, NULL
 			  FROM listed
+			  -- An internal move's legs no wallet names, as the ledger posts them; the first arm has the rest.
+			 CROSS JOIN LATERAL (` + sqlfrag.InternalMoveLeg("listed.id") + `) AS leg
+			 CROSS JOIN LATERAL (
+			       SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+			         FROM chain_events event
+			        WHERE event.chain_transaction_id = listed.id
+			       OFFSET 0) AS event
+			 CROSS JOIN LATERAL (
+			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind,
+			              effect.address
+			         FROM chain_effects effect
+			        WHERE effect.event_id = event.id
+			       OFFSET 0) AS effect
+			 WHERE effect.blockchain_id = event.blockchain_id
+			   AND event.status <> 'orphaned'
+			   AND effect.kind <> 'fee'
+			   AND effect.wallet_id IS NULL
+			   AND btrim(effect.address) IN (leg.source, leg.destination)
+			UNION ALL
+			SELECT event.chain_transaction_id, effect.chain_asset_id, effect.amount, NULL::uuid, NULL
+			  FROM listed
 			  -- The transaction is asked first, by key, and its events hang on the answer: only an outside move into the
 			  -- treasury reads its effects (fresh statistics read every listed airdrop's events first).
 			 CROSS JOIN LATERAL (
@@ -1061,7 +1082,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			  JOIN chain_transactions chain_tx
 			    ON chain_tx.id = withdrawal.chain_transaction_id
 			   AND chain_tx.blockchain_id = withdrawal.blockchain_id
-			 WHERE withdrawal.status <> 'failed'
+			 WHERE withdrawal.kind = 'payout'
+			   AND withdrawal.status <> 'failed'
 			   AND chain_tx.state <> 'reverted'
 			   -- By the schema's outcome, one that failed or moved nothing paid no principal, as transaction.confirmed says.
 			   AND COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, chain_tx.id), chain_tx.succeeded)

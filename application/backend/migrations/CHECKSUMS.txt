@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 178 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 179 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 179.
+# NEXT repair starts at version 180.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -253,6 +253,8 @@ f4a023253e89340ea0b125a9a3272c85174996b6219069f10ae196487ca22e42  176_the_legacy
 19ba216e6f0f091f735e39896705853b70d4dd5b0dce57b4c2f45af44b2dda45  177_sweeps_are_withdrawals.up.sql
 ed2d1d9ef13f245c74c2393a2f255a4f190ba26e2694cbd0e11259ab9ac11204  178_an_internal_move_is_seen_through_its_sweep_role.down.sql
 482639e4c96b7e14c289ef0c26be3f5b16096d64c147a5a83d4efd867cb1e67f  178_an_internal_move_is_seen_through_its_sweep_role.up.sql
+f0d9343139a7b0258e6a347a6d8b91ab6614d3947c6cc57386e2bfe01cca7bb3  179_an_internal_move_posts_from_its_effects_and_waits_for_its_role.down.sql
+d42b871c29ead76f101e197209369695a33b8f2e2a8df61b2820f86a2c481690  179_an_internal_move_posts_from_its_effects_and_waits_for_its_role.up.sql
 a4fe9bb9e9ad0e6d7b22db042ded1d4004c93c5c14b9b5ad8f1bb45d5c34b1ba  17_main_wallets_record_their_history_sync.down.sql
 1e8de19a191fa7923260b61baccaa53adb6f87b59839cc2b4d6df2ac5acb8d23  17_main_wallets_record_their_history_sync.up.sql
 d9504cfa6ccd992dbfa21643f9db88a5ba30f7d1b8e2c2232f674e6e3adfade8  18_tron_hashes_take_their_native_spelling.down.sql

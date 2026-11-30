@@ -757,8 +757,9 @@ treasury page's deposits read it). The statements that post and that write
 effects and events keep both. The payouts and consolidations that can still
 leave a reading unsettled are kept in `unsettled_payout_landings` (a payout's
 transaction that landed while the payout has no settlement posting) and
-`unlinked_sweep_landings` (a consolidation's that landed with no link); the
-statements that write transactions, intents, postings and links keep them. A
+`unlinked_sweep_landings` (a consolidation's that landed with no link, or a
+sweep's or gas top-up's with no `sweep` role yet); the statements that write
+transactions, intents, postings, links and roles keep them. A
 run reads only those and what moved above the reading's block. A run that runs
 out is waiting for the database:
 
@@ -827,6 +828,7 @@ SELECT blockchain_id, chain_asset_id, kept.posted AS kept, summed.posted AS post
 WITH history AS (
     SELECT intent.id, intent.withdrawal_id, landed.blockchain_id, landed.id AS chain_transaction_id
       FROM public.signed_transaction_intents AS intent
+      JOIN public.withdrawals AS payout ON payout.id = intent.withdrawal_id AND payout.kind = 'payout'
       JOIN public.chain_transactions AS landed
         ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
      WHERE NOT EXISTS (
@@ -857,6 +859,14 @@ WITH history AS (
         ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
      WHERE NOT EXISTS (SELECT 1 FROM public.bitcoin_sweep_transaction_links AS link
                         WHERE link.chain_transaction_id = landed.id)
+    UNION
+    SELECT landed.id, landed.blockchain_id
+      FROM public.signed_transaction_intents AS intent
+      JOIN public.withdrawals AS moved ON moved.id = intent.withdrawal_id AND moved.kind <> 'payout'
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+     WHERE NOT EXISTS (SELECT 1 FROM public.project_chain_transaction_roles AS visible
+                        WHERE visible.chain_transaction_id = landed.id AND visible.role = 'sweep')
 )
 SELECT history.id AS history_transaction, kept.chain_transaction_id AS kept_transaction
   FROM history FULL JOIN public.unlinked_sweep_landings AS kept ON kept.chain_transaction_id = history.id
@@ -944,7 +954,8 @@ LOCK TABLE public.evm_sweep_sessions, public.evm_sweep_signed_transaction_intent
            public.evm_sweep_transaction_links, public.bitcoin_sweep_intents,
            public.bitcoin_sweep_transaction_links, public.chain_transactions, public.chain_events,
            public.chain_effects, public.project_asset_postings, public.signed_transaction_intents,
-           public.wallet_meta, public.chain_runtime_identities, public.wallets
+           public.project_chain_transaction_roles, public.wallet_meta, public.chain_runtime_identities,
+           public.wallets
     IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE public.unsettled_payout_landings DISABLE TRIGGER unsettled_payout_landings_follow_landings;
 ALTER TABLE public.unlinked_sweep_landings DISABLE TRIGGER unlinked_sweep_landings_follow_landings;

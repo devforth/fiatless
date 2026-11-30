@@ -18,9 +18,11 @@ import (
 const changedOutcomeFailure = "the transaction failed where a reorganisation included it again"
 
 // Runs after the case's re-debits: a failure takes the principal and rent back, a success charges them again from the
-// roots an earlier failure took back or the holds its failure released. The fee is re-derived after.
+// roots an earlier failure took back or the holds its failure released. The fee is re-derived after. An internal move
+// takes the outcome alone: its legs and fee are chain effects, and its holds ended at settlement.
 func (p *Processor) settleChangedOutcome(
-	tx *gorm.DB, reorgCase models.OutboundCanonicalReorgCase, succeeded bool, auditID uuid.UUID, now time.Time,
+	tx *gorm.DB, reorgCase models.OutboundCanonicalReorgCase, succeeded, internal bool, auditID uuid.UUID,
+	now time.Time,
 ) error {
 	status := models.WithdrawalStatusConfirmed
 	updates := map[string]any{
@@ -39,6 +41,9 @@ func (p *Processor) settleChangedOutcome(
 	}
 	if result.RowsAffected != 1 {
 		return errors.New("the re-included payout changed concurrently")
+	}
+	if internal {
+		return nil
 	}
 	if succeeded {
 		if err := outbound.RaiseTransferShortfall(tx, reorgCase.WithdrawalID, reorgCase.ChainTransactionID); err != nil {

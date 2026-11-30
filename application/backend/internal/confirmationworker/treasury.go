@@ -232,7 +232,8 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 }
 
 // A failed payout's own bytes confirmed after all, on any network: the treasury paid what the ledger gave back to the
-// project. The branch above skips our signed hashes, so without this nothing would name it.
+// project. The branch above skips our signed hashes, so without this nothing would name it. An internal move's landing
+// posts from its effects instead, so it names nothing.
 func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 	var landed []struct {
 		WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
@@ -245,7 +246,7 @@ func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 		      FROM chain_transactions AS landed
 		     CROSS JOIN LATERAL (`+intentsByHash("landed")+`) AS intent
 		      JOIN withdrawals AS withdrawal
-		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.status = 'failed'
+		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.status = 'failed' AND withdrawal.kind = 'payout'
 		       AND withdrawal.chain_transaction_id IS DISTINCT FROM landed.id
 		     WHERE landed.id = ? AND landed.state = 'confirmed' AND intent.blockchain_id = landed.blockchain_id
 		), named AS (

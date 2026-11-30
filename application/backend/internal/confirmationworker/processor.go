@@ -710,7 +710,8 @@ func ownedTransactionAmounts(
 		Amount       string    `gorm:"column:amount"`
 	}
 	// The payout arm is getTransaction's: by the schema's outcome, one that failed or moved nothing paid no principal.
-	// The treasury arm is too, and asks the transaction first, by key. Every placeholder names the transaction.
+	// An internal move's legs are owned effects instead. The treasury arm is getTransaction's too, and asks the
+	// transaction first, by key. Every placeholder names the transaction.
 	query := fmt.Sprintf(`
 		SELECT movement.chain_asset_id, SUM(movement.amount)::text AS amount
 		  FROM (
@@ -724,6 +725,7 @@ func ownedTransactionAmounts(
 		           ON chain_tx.id = withdrawal.chain_transaction_id
 		          AND chain_tx.blockchain_id = withdrawal.blockchain_id
 		        WHERE withdrawal.chain_transaction_id = ?
+		          AND withdrawal.kind = 'payout'
 		          AND withdrawal.status <> 'failed'
 		          AND chain_tx.state <> 'reverted'
 		          AND COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, chain_tx.id), chain_tx.succeeded)
@@ -803,6 +805,11 @@ func ownedEffectsQuery(events string) string {
 		              FROM chain_effects effect
 		             WHERE effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
 		            OFFSET 0) AS effect
+		), leg AS MATERIALIZED (
+		    -- Once per transaction, never per effect.
+		    SELECT moved.chain_transaction_id, leg.source, leg.destination
+		      FROM (SELECT DISTINCT event.chain_transaction_id FROM event) AS moved
+		     CROSS JOIN LATERAL (%[2]s) AS leg
 		)
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
@@ -873,7 +880,19 @@ func ownedEffectsQuery(events string) string {
 		  -- Bitcoin addresses are bech32 or base58check, both case
 		  -- significant, and neither survives folding.
 		  AND btrim(effect.address) = bitcoin_link.address
-	`, events)
+		UNION ALL
+		-- An internal move (a sweep or a gas top-up) posts its legs and fees from effects: what no wallet names at its
+		-- sender or receiver, the treasury's side and a deposit address that does not request the asset (CC-08).
+		SELECT effect.id AS effect_id,
+		       effect.blockchain_id, effect.chain_asset_id,
+		       effect.amount::text AS amount,
+		       effect.kind, effect.effective_at,
+		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
+		FROM effect
+		JOIN leg ON leg.chain_transaction_id = effect.chain_transaction_id
+		WHERE effect.wallet_id IS NULL
+		  AND btrim(effect.address) IN (leg.source, leg.destination)
+	`, events, sqlfrag.InternalMoveLeg("moved.chain_transaction_id"))
 }
 
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {

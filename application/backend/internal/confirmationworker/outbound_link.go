@@ -9,7 +9,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// A scanner that reaches a sweep leg or EVM payout already deep confirms it before its lane links it: link it here.
+// A scanner that reaches a sweep leg, an internal move or an EVM payout already deep confirms it before its lane links
+// it: link it here.
 func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy string, now time.Time) error {
 	id, network, hash := transaction.ID, transaction.BlockchainID, transaction.TxHash
 	for _, link := range []struct {
@@ -80,6 +81,7 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 			      FROM signed_transaction_intents AS intent
 			     WHERE intent.blockchain_id = ? AND intent.tx_hash = ? AND intent.protocol = 'evm'
 			       AND withdrawal.id = intent.withdrawal_id AND withdrawal.blockchain_id = intent.blockchain_id
+			       AND withdrawal.kind = 'payout'
 			       AND withdrawal.status = 'broadcast' AND withdrawal.tx_hash = intent.tx_hash
 			    RETURNING withdrawal.id
 			)
@@ -87,6 +89,25 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 			SELECT ?, ?, 'withdrawal', ? FROM linked
 			ON CONFLICT DO NOTHING`,
 			[]any{id, now, network, hash, id, network, now}},
+		// A sweep or gas top-up, on every protocol and in any status (a crash can leave a landed one signing): its legs
+		// post from effects (InternalMoveLeg), which need this visibility row, and a broadcast one confirms.
+		{"internal move", `
+			WITH moved AS (
+			    SELECT withdrawal.id, intent.tx_hash
+			      FROM signed_transaction_intents AS intent
+			      JOIN withdrawals AS withdrawal
+			        ON withdrawal.id = intent.withdrawal_id AND withdrawal.blockchain_id = intent.blockchain_id
+			     WHERE intent.blockchain_id = ? AND intent.tx_hash = ? AND withdrawal.kind <> 'payout'
+			), linked AS (
+			    UPDATE withdrawals AS withdrawal
+			       SET status = 'confirming', chain_transaction_id = ?, updated_at = ?
+			      FROM moved
+			     WHERE withdrawal.id = moved.id AND withdrawal.status = 'broadcast' AND withdrawal.tx_hash = moved.tx_hash
+			)
+			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			SELECT ?, ?, 'sweep', ? FROM moved
+			ON CONFLICT DO NOTHING`,
+			[]any{network, hash, id, now, id, network, now}},
 	} {
 		if err := tx.Exec(link.sql, link.args...).Error; err != nil {
 			return fmt.Errorf("link the confirmed transaction's %s: %w", link.name, err)

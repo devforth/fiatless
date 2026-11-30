@@ -1,0 +1,567 @@
+package confirmationworker
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"fiatless/internal/depositrecon"
+	"fiatless/internal/ops"
+	"fiatless/internal/outbound"
+	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
+	"fiatless/internal/treasurycustody"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
+// Bound and recorded in EIP-55, as the treasury binding and a deposit wallet are; effects hold them lowercase.
+var evmChecksummedTreasury = treasuryNetwork{
+	namespace: "eip155", reference: "11155111", decimals: 18,
+	treasury: "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", ours: "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359",
+	foreign: "0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB",
+}
+
+// A network whose treasury is bound and whose other address is an active deposit wallet: the sweeps and gas top-ups
+// below are written as their lanes write them, and their transactions as the scanner records them.
+type moveFixture struct {
+	*treasuryFixture
+	protocol  string
+	depositID uuid.UUID
+	hashes    int
+}
+
+func seedMoveNetwork(t *testing.T, network treasuryNetwork, protocol string) *moveFixture {
+	t.Helper()
+	f := seedTreasuryNetwork(t, network)
+	mustExec(t, f.db, `
+		INSERT INTO chain_signer_bindings (
+			blockchain_id, signer_profile, derivation_scheme, coin_type, main_address, main_derivation_path,
+			activated_at, created_by, change_reason
+		) VALUES (?, 'local', 'bip44', 0, ?, 'm/0', now(), 'internal-move-test', 'fixture')`,
+		f.blockchainID, network.treasury)
+	f.depositAddress(t)
+	m := &moveFixture{treasuryFixture: f, protocol: protocol}
+	if err := f.db.Raw(`SELECT id FROM deposit_wallets WHERE wallet_id = ?`, f.oursWalletID).
+		Row().Scan(&m.depositID); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, f.db, `
+		UPDATE chain_asset_states SET withdraw_enabled = true, sweep_enabled = true WHERE chain_asset_id = ?`, f.assetID)
+	return m
+}
+
+// An address as effects store it.
+func (m *moveFixture) at(address string) string {
+	if m.network.namespace == "eip155" {
+		return strings.ToLower(address)
+	}
+	return address
+}
+
+// Each family's hash spelling: Tron's bare, Solana's a signature.
+func (m *moveFixture) nextHash() string {
+	m.hashes++
+	digits := fmt.Sprintf("%064x", 0x5eed00+m.hashes)
+	switch m.protocol {
+	case "tron":
+		return digits
+	case "solana":
+		return "0x" + digits + digits
+	}
+	return "0x" + digits
+}
+
+// A token of the network the deposit address requests, active and sweepable.
+func (m *moveFixture) token(t *testing.T) uuid.UUID {
+	t.Helper()
+	standard, contract := "tron_trc20", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	if m.protocol == "evm" {
+		standard, contract = "evm_erc20", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238"
+	}
+	id := uuid.New()
+	mustExec(t, m.db, `
+		INSERT INTO chain_assets (
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
+		) VALUES (?, ?, ?, ?, ?, 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1)`,
+		id, m.blockchainID, m.coinID, "token:"+contract, standard, contract)
+	mustExec(t, m.db, `
+		INSERT INTO chain_asset_states (
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, sweep_enabled, allowlist_revision,
+			verified_position, verification
+		) VALUES (?, ?, 'active', true, true, true, 1, 0, '{"source": "test"}')`, id, m.blockchainID)
+	return id
+}
+
+// A queued sweep of the deposit address's asset to the treasury, waiting on after when it names a gas top-up.
+func (m *moveFixture) sweep(t *testing.T, tx *gorm.DB, asset uuid.UUID, amount string, after *uuid.UUID) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	mustExec(t, tx, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address, fee_policy,
+			status, next_attempt_at, requested_by
+		) VALUES (?, ?, ?, 1, 'sweep', ?, ?, 1000000, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', now(),
+			'internal-move-test')`,
+		id, m.blockchainID, asset, m.depositID, m.network.ours, after, amount, amount, m.network.treasury)
+	return id
+}
+
+// A gas top-up of the treasury's native asset to the deposit address, and the token sweep that waits on it.
+func (m *moveFixture) topUp(t *testing.T, token uuid.UUID, gas, tokens string) (topUp, sweep uuid.UUID) {
+	t.Helper()
+	topUp = uuid.New()
+	if err := m.db.Transaction(func(tx *gorm.DB) error {
+		mustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, amount, raw_amount, destination_type,
+				destination_address, fee_policy, status, next_attempt_at, requested_by
+			) VALUES (?, ?, ?, 1, 'gas_top_up', ?::numeric, ?, 'address', ?, 'normal', 'queued', now(),
+				'internal-move-test')`,
+			topUp, m.blockchainID, m.assetID, gas, gas, m.network.ours)
+		sweep = m.sweep(t, tx, token, tokens, &topUp)
+		return nil
+	}); err != nil {
+		t.Fatalf("plan the gas top-up and its sweep: %v", err)
+	}
+	return topUp, sweep
+}
+
+// Its lane claims and signs it, recording the hash before any send; from is the signing address.
+func (m *moveFixture) sign(t *testing.T, withdrawalID uuid.UUID, from string) (hash string, fence int64) {
+	t.Helper()
+	hash = m.nextHash()
+	if err := m.db.Raw(`
+		UPDATE withdrawals
+		   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'lane',
+		       lease_acquired_at = clock_timestamp(), lease_expires_at = clock_timestamp() + interval '1 minute',
+		       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+		       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ?
+		RETURNING lease_fencing_token`, withdrawalID).Row().Scan(&fence); err != nil {
+		t.Fatalf("claim the move: %v", err)
+	}
+	var allocation *uuid.UUID
+	identity := "{}"
+	if m.protocol == "evm" {
+		address, id := strings.ToLower(from), uuid.New()
+		mustExec(t, m.db, `
+			INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce, observed_pending_nonce, observed_at)
+			VALUES (?, ?, ?, 0, 0, now())`, uuid.New(), m.blockchainID, address)
+		mustExec(t, m.db, `
+			INSERT INTO evm_nonce_allocations (
+				id, nonce_state_id, blockchain_id, address, withdrawal_id, nonce, allocation_fencing_token,
+				withdrawal_fencing_token, allocated_by)
+			SELECT ?, state.id, state.blockchain_id, state.address, ?, 0, 1, ?, 'lane'
+			  FROM evm_account_nonce_states AS state WHERE state.blockchain_id = ? AND state.address = ?`,
+			id, withdrawalID, fence, m.blockchainID, address)
+		allocation, identity = &id, fmt.Sprintf(`{"nonce": "0", "from_address": %q}`, address)
+	}
+	mustExec(t, m.db, `
+		INSERT INTO signed_transaction_intents (
+			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
+			protocol_identity, evm_nonce_allocation_id, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
+			signer_key_reference, signed_by, signed_at
+		) SELECT ?, withdrawal.id, withdrawal.blockchain_id, withdrawal.chain_asset_id, 1, ?, ?, ?::jsonb, ?, ?,
+		         convert_to(?, 'UTF8'), sha256(convert_to(?, 'UTF8')), 'fixture', 'lane', clock_timestamp()
+		    FROM withdrawals AS withdrawal WHERE withdrawal.id = ?`,
+		uuid.New(), fence, m.protocol, identity, allocation, hash, hash, hash, withdrawalID)
+	return hash, fence
+}
+
+// Raw amounts in atomic units, as decoders write them: a payout's or a move's transfer is read by them.
+func (m *moveFixture) atomic(t *testing.T, transactionID uuid.UUID) {
+	t.Helper()
+	mustExec(t, m.db, `
+		UPDATE chain_effects AS effect
+		   SET raw_amount = trim_scale(effect.amount * power(10::numeric, asset.decimals))::text
+		  FROM chain_events AS event, chain_assets AS asset
+		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ? AND asset.id = effect.chain_asset_id`,
+		transactionID)
+}
+
+func (m *moveFixture) broadcast(t *testing.T, withdrawalID uuid.UUID, hash string) {
+	t.Helper()
+	mustExec(t, m.db, `
+		UPDATE withdrawals
+		   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'signing'`, hash, withdrawalID)
+}
+
+// The scanner records the transaction, still to confirm; an effect that names a wallet makes it visible at ingest.
+func (m *moveFixture) land(t *testing.T, position int64, hash string, effects ...treasuryEffect) uuid.UUID {
+	t.Helper()
+	return m.landing(t, treasuryTransaction{position: position, hash: hash, effects: effects})
+}
+
+func (m *moveFixture) landing(t *testing.T, spec treasuryTransaction) uuid.UUID {
+	t.Helper()
+	spec.pending = true
+	transactionID, _ := m.record(t, spec)
+	m.atomic(t, transactionID)
+	m.visibleAtIngest(t, transactionID, spec.effects)
+	return transactionID
+}
+
+func (m *moveFixture) visibleAtIngest(t *testing.T, transactionID uuid.UUID, effects []treasuryEffect) {
+	t.Helper()
+	if slices.ContainsFunc(effects, func(effect treasuryEffect) bool { return effect.wallet != nil }) {
+		mustExec(t, m.db, `
+			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+			VALUES (?, ?, 'deposit')`, transactionID, m.blockchainID)
+	}
+}
+
+// The confirmation lane's run, as its own role, to the end of the late work.
+func (m *moveFixture) confirm(t *testing.T) {
+	t.Helper()
+	result, err := drainAsRuntime(t, m.db, m.blockchainID, m.stream)
+	if err != nil || result.Disposition != DrainCaughtUp {
+		t.Fatalf("drain = %+v, %v; want caught up", result, err)
+	}
+}
+
+func (m *moveFixture) roles(t *testing.T, transactionID uuid.UUID) []string {
+	t.Helper()
+	var roles []string
+	if err := m.db.Raw(`SELECT role FROM project_chain_transaction_roles WHERE chain_transaction_id = ? ORDER BY role`,
+		transactionID).Scan(&roles).Error; err != nil {
+		t.Fatal(err)
+	}
+	return roles
+}
+
+func (m *moveFixture) status(t *testing.T, withdrawalID uuid.UUID) (status string, linked *uuid.UUID) {
+	t.Helper()
+	if err := m.db.Raw(`SELECT status, chain_transaction_id FROM withdrawals WHERE id = ?`, withdrawalID).
+		Row().Scan(&status, &linked); err != nil {
+		t.Fatal(err)
+	}
+	return status, linked
+}
+
+func (m *moveFixture) count(t *testing.T, query string, args ...any) int64 {
+	t.Helper()
+	var count int64
+	if err := m.db.Raw(query, args...).Row().Scan(&count); err != nil {
+		t.Fatalf("count %.60q: %v", query, err)
+	}
+	return count
+}
+
+func (m *moveFixture) postings(t *testing.T) int64 {
+	return m.count(t, `SELECT count(*) FROM project_asset_postings WHERE blockchain_id = ?`, m.blockchainID)
+}
+
+func requireAmount(t *testing.T, what string, got decimal.Decimal, want string) {
+	t.Helper()
+	if !got.Equal(decimal.RequireFromString(want)) {
+		t.Fatalf("%s = %s, want %s", what, got, want)
+	}
+}
+
+// What a merchant reads of the transaction: the amounts transaction.confirmed states and getTransaction's.
+func (m *moveFixture) requireMerchantAmounts(t *testing.T, transactionID uuid.UUID, want map[uuid.UUID]string) {
+	t.Helper()
+	stated, err := ownedTransactionAmounts(m.db, transactionID, "event.chain_transaction_id = ?"+settledEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stated) != len(want) {
+		t.Fatalf("transaction.confirmed amounts = %v, want %v", stated, want)
+	}
+	for _, amount := range stated {
+		if want[uuid.MustParse(amount["asset_id"])] != amount["amount"] {
+			t.Fatalf("transaction.confirmed amounts = %v, want %v", stated, want)
+		}
+	}
+	store, err := repositories.NewSQLExternalAPIStore(m.db, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.GetTransaction(t.Context(), transactionID)
+	if err != nil {
+		t.Fatalf("getTransaction: %v", err)
+	}
+	got := map[uuid.UUID]string{}
+	for _, amount := range record.Amounts {
+		got[amount.ChainAssetID] = amount.Amount.String()
+	}
+	if len(got) != len(want) {
+		t.Fatalf("getTransaction amounts = %v, want %v", got, want)
+	}
+	for asset, amount := range want {
+		if !decimal.RequireFromString(got[asset]).Equal(decimal.RequireFromString(amount)) {
+			t.Fatalf("getTransaction amounts = %v, want %v", got, want)
+		}
+	}
+}
+
+// Test 1: the deposit's debit and the treasury's credit each post once from effects and cancel, so a native sweep moves
+// the ledger by its fee alone, with no settlement posting, on every account family and in each one's address spelling.
+func TestANativeSweepMovesTheLedgerByItsFeeAlone(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		network  treasuryNetwork
+		protocol string
+	}{
+		{tronTreasury, "tron"}, {xrplTreasury, "xrpl"}, {solanaTreasury, "solana"}, {evmChecksummedTreasury, "evm"},
+	} {
+		t.Run(test.protocol, func(t *testing.T) {
+			t.Parallel()
+			m := seedMoveNetwork(t, test.network, test.protocol)
+			ours, treasury := m.at(m.network.ours), m.at(m.network.treasury)
+			m.land(t, 30, m.nextHash(), treasuryEffect{address: m.at(m.network.foreign), amount: "-10"},
+				treasuryEffect{address: ours, amount: "10", wallet: &m.oursWalletID})
+			m.confirm(t)
+			requireAmount(t, "the deposit's credit", m.balance(t, m.assetID), "10")
+
+			sweep := m.sweep(t, m.db, m.assetID, "9.99", nil)
+			hash, _ := m.sign(t, sweep, m.network.ours)
+			m.broadcast(t, sweep, hash)
+			landed := m.land(t, 40, hash,
+				treasuryEffect{address: ours, amount: "-9.99", wallet: &m.oursWalletID},
+				treasuryEffect{address: ours, amount: "-0.01", fee: true, wallet: &m.oursWalletID},
+				treasuryEffect{address: treasury, amount: "9.99"})
+			m.confirm(t)
+
+			requireAmount(t, "the native balance after the sweep", m.balance(t, m.assetID), "9.99")
+			if got, want := m.posted(t, landed), []string{
+				ours + " debit 9.99", ours + " debit 0.01", treasury + " credit 9.99",
+			}; !slices.Equal(got, want) {
+				t.Fatalf("the sweep's postings = %q, want each leg and the fee once: %q", got, want)
+			}
+			if settled := m.count(t, `SELECT count(*) FROM project_asset_postings WHERE source_type = 'withdrawal_settlement'`); settled != 0 {
+				t.Fatalf("%d settlement postings, want none: an internal move posts from its effects", settled)
+			}
+			if status, linked := m.status(t, sweep); status != "confirming" || linked == nil || *linked != landed {
+				t.Fatalf("the sweep is %s linked to %v, want confirming on its transaction %s", status, linked, landed)
+			}
+			if roles := m.roles(t, landed); !slices.Equal(roles, []string{"deposit", "sweep"}) {
+				t.Fatalf("the sweep's transaction has roles %v, want deposit and sweep, never withdrawal", roles)
+			}
+			m.requireMerchantAmounts(t, landed, map[uuid.UUID]string{m.assetID: "0"})
+
+			before := m.postings(t)
+			m.requireIdle(t)
+			m.confirm(t)
+			if after := m.postings(t); after != before {
+				t.Fatalf("the late work posted %d more, want none", after-before)
+			}
+
+			// S2: nothing leaves an internal move's landing waiting for a settlement posting, so a Count settles.
+			m.readTreasury(t, m.assetID, 60, "109.99")
+			count, err := m.countTreasury(t, m.assetID, 60, "100")
+			if err != nil {
+				t.Fatalf("a Count after the sweep: %v", err)
+			}
+			if adjusted := m.adjustments(t, m.assetID); count.Gap != "100" ||
+				!slices.Equal(adjusted, []string{"credit 100 at 60"}) {
+				t.Fatalf("the Count credited a gap of %s (%q), want the treasury's 100 of outside funding alone",
+					count.Gap, adjusted)
+			}
+		})
+	}
+}
+
+// Test 2 (CC-08): a gas top-up to a deposit address that requests only a token, then the token's sweep. Neither has a
+// native effect any wallet names: both legs of the top-up and the sweep's fee post from effects alone, the token moves
+// nothing on the ledger, and native falls by the two fees.
+func TestAGasTopUpAndItsTokenSweepMoveTheLedgerByTheirFees(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		network  treasuryNetwork
+		protocol string
+	}{{tronTreasury, "tron"}, {evmChecksummedTreasury, "evm"}} {
+		t.Run(test.protocol, func(t *testing.T) {
+			t.Parallel()
+			m := seedMoveNetwork(t, test.network, test.protocol)
+			ours, treasury, token := m.at(m.network.ours), m.at(m.network.treasury), m.token(t)
+			// The treasury's own funding from outside: no gate is open, so the ledger counts none of it.
+			m.record(t, treasuryTransaction{position: 20, effects: []treasuryEffect{
+				{address: m.at(m.network.foreign), amount: "-10"}, {address: treasury, amount: "10"},
+			}})
+			m.land(t, 30, m.nextHash(), treasuryEffect{address: m.at(m.network.foreign), amount: "-5", asset: token},
+				treasuryEffect{address: ours, amount: "5", asset: token, wallet: &m.oursWalletID})
+			m.confirm(t)
+
+			topUp, sweep := m.topUp(t, token, "1.1", "5")
+			hash, _ := m.sign(t, topUp, m.network.treasury)
+			m.broadcast(t, topUp, hash)
+			gas := m.land(t, 40, hash,
+				treasuryEffect{address: treasury, amount: "-1.1"},
+				treasuryEffect{address: treasury, amount: "-0.27", fee: true},
+				treasuryEffect{address: ours, amount: "1.1"})
+			if roles := m.roles(t, gas); len(roles) != 0 {
+				t.Fatalf("premise: the top-up's transaction has roles %v at ingest, want none", roles)
+			}
+			m.confirm(t)
+			if got, want := m.posted(t, gas), []string{
+				treasury + " debit 1.1", treasury + " debit 0.27", ours + " credit 1.1",
+			}; !slices.Equal(got, want) {
+				t.Fatalf("the top-up's postings = %q, want %q", got, want)
+			}
+			if roles := m.roles(t, gas); !slices.Equal(roles, []string{"sweep"}) {
+				t.Fatalf("the top-up's transaction has roles %v, want sweep alone", roles)
+			}
+
+			hash, _ = m.sign(t, sweep, m.network.ours)
+			m.broadcast(t, sweep, hash)
+			swept := m.land(t, 50, hash,
+				treasuryEffect{address: ours, amount: "-5", asset: token, wallet: &m.oursWalletID},
+				treasuryEffect{address: treasury, amount: "5", asset: token},
+				treasuryEffect{address: ours, amount: "-0.5", fee: true})
+			m.confirm(t)
+			if got, want := m.posted(t, swept), []string{
+				ours + " debit 5", treasury + " credit 5", ours + " debit 0.5",
+			}; !slices.Equal(got, want) {
+				t.Fatalf("the token sweep's postings = %q, want %q", got, want)
+			}
+			requireAmount(t, "the token balance", m.balance(t, token), "5")
+			requireAmount(t, "the native balance", m.balance(t, m.assetID), "-0.77")
+			m.requireMerchantAmounts(t, gas, map[uuid.UUID]string{m.assetID: "0"})
+			m.requireMerchantAmounts(t, swept, map[uuid.UUID]string{token: "0"})
+			for _, move := range []uuid.UUID{topUp, sweep} {
+				if status, _ := m.status(t, move); status != "confirming" {
+					t.Fatalf("move %s is %s, want confirming", move, status)
+				}
+			}
+
+			// S2: the treasury's funding is the gap a Count credits, and nothing of the two moves holds it.
+			m.readTreasury(t, m.assetID, 60, "8.63")
+			if _, err := m.countTreasury(t, m.assetID, 60, "10"); err != nil {
+				t.Fatalf("a Count after the top-up and its sweep: %v", err)
+			}
+		})
+	}
+}
+
+// Test 3 (DES-26): the scanner confirms a gas top-up whose lane crashed before it recorded the send. Its intent
+// predates the broadcast, so both legs and the fee post, and the move stays its lane's to adopt.
+func TestATopUpConfirmedWhileItsLaneStillSignsPostsBothLegs(t *testing.T) {
+	t.Parallel()
+	m := seedMoveNetwork(t, tronTreasury, "tron")
+	ours, treasury, token := m.network.ours, m.network.treasury, m.token(t)
+	topUp, _ := m.topUp(t, token, "1.1", "5")
+	hash, _ := m.sign(t, topUp, treasury)
+	landed := m.land(t, 40, hash,
+		treasuryEffect{address: treasury, amount: "-1.1"},
+		treasuryEffect{address: treasury, amount: "-0.27", fee: true},
+		treasuryEffect{address: ours, amount: "1.1"})
+	m.confirm(t)
+
+	if got, want := m.posted(t, landed), []string{
+		treasury + " debit 1.1", treasury + " debit 0.27", ours + " credit 1.1",
+	}; !slices.Equal(got, want) {
+		t.Fatalf("the top-up's postings = %q, want %q", got, want)
+	}
+	if status, linked := m.status(t, topUp); status != "signing" || linked != nil {
+		t.Fatalf("the top-up is %s linked to %v, want it left signing for its lane", status, linked)
+	}
+	requireAmount(t, "the native balance", m.balance(t, m.assetID), "-0.27")
+}
+
+// S1: a top-up's transaction confirmed before any 'sweep' role named it (its intent written after, as a restore's
+// recovery can): no other list or check holds its treasury leg, so a Count then would book the leg's absence as a gap
+// and the leg once more when it posts. The Count waits on the landing until the role, then counts the real gap.
+func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
+	t.Parallel()
+	m := seedMoveNetwork(t, tronTreasury, "tron")
+	ours, treasury, token := m.network.ours, m.network.treasury, m.token(t)
+	m.record(t, treasuryTransaction{position: 20, effects: []treasuryEffect{
+		{address: m.network.foreign, amount: "-100"}, {address: treasury, amount: "100"},
+	}})
+	topUp, _ := m.topUp(t, token, "1.1", "5")
+	hash, _ := m.sign(t, topUp, treasury)
+	m.broadcast(t, topUp, hash)
+	landed, _ := m.record(t, treasuryTransaction{position: 40, hash: hash, effects: []treasuryEffect{
+		{address: treasury, amount: "-1.1"}, {address: treasury, amount: "-0.27", fee: true},
+		{address: ours, amount: "1.1"},
+	}})
+	m.atomic(t, landed)
+	m.requireIdle(t)
+	m.readTreasury(t, m.assetID, 60, "98.63")
+
+	_, err := m.countTreasury(t, m.assetID, 60, "100")
+	requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonSweepUnlinked)
+	if posted := m.posted(t, landed); len(posted) != 0 {
+		t.Fatalf("premise: the top-up's legs posted %q before any role named them", posted)
+	}
+
+	// Its lane links the role as it settles.
+	mustExec(t, m.db, `
+		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role) VALUES (?, ?, 'sweep')`,
+		landed, m.blockchainID)
+	var counted bool
+	if err := m.db.Raw(`
+		SELECT `+depositrecon.LedgerCounts+` FROM (
+		    SELECT effect.id, effect.wallet_id, effect.address, event.chain_transaction_id, effect.blockchain_id
+		      FROM chain_effects AS effect JOIN chain_events AS event ON event.id = effect.event_id
+		     WHERE event.chain_transaction_id = ? AND effect.address = ?) AS movement`, landed, ours).
+		Row().Scan(&counted); err != nil || !counted {
+		t.Fatalf("the deposit reconciliation counts the top-up's credit at the deposit address: %t (%v), want true "+
+			"once the role makes it the ledger's", counted, err)
+	}
+	m.confirm(t)
+	if got, want := m.posted(t, landed), []string{
+		treasury + " debit 1.1", treasury + " debit 0.27", ours + " credit 1.1",
+	}; !slices.Equal(got, want) {
+		t.Fatalf("the top-up's postings = %q, want %q", got, want)
+	}
+	count, err := m.countTreasury(t, m.assetID, 60, "100")
+	if err != nil {
+		t.Fatalf("a Count once the role named the top-up: %v", err)
+	}
+	if adjusted := m.adjustments(t, m.assetID); count.Gap != "100" ||
+		!slices.Equal(adjusted, []string{"credit 100 at 60"}) {
+		t.Fatalf("the Count credited a gap of %s (%q), want the treasury's 100 of outside funding alone",
+			count.Gap, adjusted)
+	}
+}
+
+// A failed internal move whose own bytes landed after all posts its legs from effects and names no incident: the
+// failed_payout_landed incident is a payout's, whose settlement gave its holds back.
+func TestAFailedInternalMoveThatLandsNamesNoIncident(t *testing.T) {
+	t.Parallel()
+	m := seedMoveNetwork(t, tronTreasury, "tron")
+	ours, treasury, token := m.network.ours, m.network.treasury, m.token(t)
+	topUp, _ := m.topUp(t, token, "1.1", "5")
+	hash, fence := m.sign(t, topUp, treasury)
+	if err := m.db.Transaction(func(tx *gorm.DB) error {
+		return outbound.FailExhausted(tx, topUp, fence, "lane")
+	}); err != nil {
+		t.Fatalf("fail the top-up: %v", err)
+	}
+	landed := m.land(t, 40, hash,
+		treasuryEffect{address: treasury, amount: "-1.1"},
+		treasuryEffect{address: treasury, amount: "-0.27", fee: true},
+		treasuryEffect{address: ours, amount: "1.1"})
+	m.confirm(t)
+
+	if incidents := m.incidents(t); len(incidents) != 0 {
+		t.Fatalf("incidents = %+v, want none for an internal move", incidents)
+	}
+	if got, want := m.posted(t, landed), []string{
+		treasury + " debit 1.1", treasury + " debit 0.27", ours + " credit 1.1",
+	}; !slices.Equal(got, want) {
+		t.Fatalf("the landed top-up's postings = %q, want %q", got, want)
+	}
+}
+
+// The console reads the gap outflow view, whose uncounted spend now spells an internal move's addresses by the
+// function effects are spelled by.
+func TestTheConsoleReadsTheGapOutflowView(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+		var rows int64
+		if err := console.Raw(`SELECT count(*) FROM public.deposit_gap_outflows`).Row().Scan(&rows); err != nil {
+			t.Fatalf("the console reads the outflow view: %v", err)
+		}
+	})
+}

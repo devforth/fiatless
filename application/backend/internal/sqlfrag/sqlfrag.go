@@ -93,6 +93,27 @@ const NoLaneOfOursMade = `NOT EXISTS (
 		             AND NOT EXISTS (
 		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)`
 
+// The internal move (a sweep or a gas top-up) whose signed intent names the transaction id expression: its sender (a
+// top-up's is the treasury) and receiver, as effects spell them; no row for any other transaction. The intent is written
+// before the send, so a first confirmation reads it. Each step by key, fenced.
+func InternalMoveLeg(transaction string) string {
+	return `SELECT public.effect_address_spelling(runtime.namespace, COALESCE(moved.source_address, signer.main_address))
+	       AS source, public.effect_address_spelling(runtime.namespace, moved.destination_address) AS destination
+	  FROM (SELECT landed.blockchain_id, landed.tx_hash FROM chain_transactions AS landed
+	         WHERE landed.id = ` + transaction + ` OFFSET 0) AS landed
+	 CROSS JOIN LATERAL (SELECT intent.withdrawal_id, intent.blockchain_id FROM signed_transaction_intents AS intent
+	        WHERE intent.tx_hash = landed.tx_hash OFFSET 0) AS intent
+	 CROSS JOIN LATERAL (SELECT moved.blockchain_id, moved.kind, moved.source_address, moved.destination_address
+	          FROM withdrawals AS moved WHERE moved.id = intent.withdrawal_id OFFSET 0) AS moved
+	 CROSS JOIN LATERAL (SELECT signer.main_address FROM chain_signer_bindings AS signer
+	        WHERE signer.blockchain_id = landed.blockchain_id OFFSET 0) AS signer
+	  LEFT JOIN LATERAL (SELECT runtime.namespace FROM chain_runtime_identities AS runtime
+	        WHERE runtime.blockchain_id = landed.blockchain_id OFFSET 0) AS runtime ON true
+	 WHERE intent.blockchain_id = landed.blockchain_id AND moved.blockchain_id = landed.blockchain_id
+	   AND moved.kind <> 'payout'
+	 LIMIT 1`
+}
+
 // Alias transaction moved coins out of an active customer address of ours into the treasury, and no lane of ours made it
 // (a reused seed's earlier sweep, a move made outside the install): the ledger posts its treasury leg beside the
 // customer's (the treasury branch), so the amounts carry that leg too, as a sweep's do. Asked once per transaction from

@@ -168,9 +168,10 @@ func unsettled(
 		return ReasonPayoutLandedAfterFailure, nil
 	}
 
-	// A consolidation that landed is posted only once its lane links it; a lane that gave up on it never will (a Bitcoin
-	// run that gave up still links its version once the ingester records the spend). Only landings with no link are
-	// read (migration 143 keeps them); a leg is stuck only while its own landing waits for its link.
+	// A consolidation that landed is posted only once its lane links it, and a sweep or gas top-up once its 'sweep' role
+	// names it; a lane that gave up on it never will (a Bitcoin run that gave up still links its version once the
+	// ingester records the spend). Only landings with no link are read (migrations 143 and 179 keep them); a leg is
+	// stuck only while its own landing waits for its link.
 	var sweeps struct {
 		Stuck    bool `gorm:"column:stuck"`
 		Unlinked bool `gorm:"column:unlinked"`

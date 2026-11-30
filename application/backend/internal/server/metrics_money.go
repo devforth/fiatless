@@ -51,6 +51,7 @@ SELECT count(*)
 WITH history AS (
     SELECT intent.id, intent.withdrawal_id, landed.id AS chain_transaction_id
       FROM signed_transaction_intents AS intent
+      JOIN withdrawals AS payout ON payout.id = intent.withdrawal_id AND payout.kind = 'payout'
       JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
      WHERE intent.blockchain_id = @network AND NOT EXISTS (
            SELECT 1 FROM project_asset_postings AS settled
@@ -75,6 +76,14 @@ WITH history AS (
       JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
      WHERE intent.blockchain_id = @network AND NOT EXISTS (
            SELECT 1 FROM bitcoin_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
+    UNION
+    SELECT landed.id
+      FROM signed_transaction_intents AS intent
+      JOIN withdrawals AS moved ON moved.id = intent.withdrawal_id AND moved.kind <> 'payout'
+      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+     WHERE intent.blockchain_id = @network AND NOT EXISTS (
+           SELECT 1 FROM project_chain_transaction_roles AS visible
+            WHERE visible.chain_transaction_id = landed.id AND visible.role = 'sweep')
 )
 SELECT count(*)
   FROM history

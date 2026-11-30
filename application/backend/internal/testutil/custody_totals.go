@@ -36,6 +36,7 @@ var totalsTriggers = []string{
 	"signed_transaction_intents_queue_landings", "evm_sweep_signed_transaction_intents_queue_landings",
 	"bitcoin_sweep_intents_queue_landings", "project_asset_postings_settle_landings",
 	"evm_sweep_transaction_links_settle_landings", "bitcoin_sweep_transaction_links_settle_landings",
+	"project_chain_transaction_roles_settle_landings",
 }
 
 // Every table the checks below read, the kept totals first.
@@ -45,16 +46,18 @@ var custodyTotalsTables = []string{
 	"deposit_wallets", "chain_sweep_policies", "evm_sweep_items", "evm_sweep_leg_executions",
 }
 
-// Migration 143's runbook checks, each with the tables it reads: one a test renamed or never migrated skips only it.
+// Migration 143's runbook checks, each with the tables (or table.column) it reads: one a test renamed or never migrated
+// skips only it.
 var keptRowChecks = []struct {
 	marker string
 	tables []string
 }{
 	{"-- Payout landings the kept list", []string{"unsettled_payout_landings", "signed_transaction_intents",
-		"chain_transactions", "project_asset_postings"}},
+		"withdrawals.kind", "chain_transactions", "project_asset_postings"}},
 	{"-- Consolidation landings the kept list", []string{"unlinked_sweep_landings",
 		"evm_sweep_signed_transaction_intents", "evm_sweep_transaction_links", "bitcoin_sweep_intents",
-		"bitcoin_sweep_transaction_links", "chain_transactions"}},
+		"bitcoin_sweep_transaction_links", "signed_transaction_intents", "withdrawals.kind",
+		"project_chain_transaction_roles", "chain_transactions"}},
 	{"-- Movements whose kept row", []string{"wallet_movements", "wallets", "wallet_meta", "chain_runtime_identities",
 		"chain_effects", "chain_events", "chain_transactions"}},
 }
@@ -62,7 +65,11 @@ var keptRowChecks = []struct {
 func tablesPresent(ctx context.Context, db *gorm.DB, tables []string) (bool, error) {
 	var present bool
 	err := db.WithContext(ctx).Raw(`
-		SELECT bool_and(to_regclass('public.' || name) IS NOT NULL) FROM unnest(?::text[]) AS name`,
+		SELECT bool_and(CASE WHEN strpos(name, '.') = 0 THEN to_regclass('public.' || name) IS NOT NULL
+		                     ELSE EXISTS (SELECT 1 FROM pg_attribute
+		                                   WHERE attrelid = to_regclass('public.' || split_part(name, '.', 1))
+		                                     AND attname = split_part(name, '.', 2) AND NOT attisdropped) END)
+		  FROM unnest(?::text[]) AS name`,
 		"{"+strings.Join(tables, ",")+"}").Scan(&present).Error
 	return present, err
 }
