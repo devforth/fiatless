@@ -52,7 +52,7 @@ test("a correct password clears its address, so the owner's own typos never pile
   for (let failure = 1; failure <= 4; failure += 1) fail("owner@example.com", "198.51.100.7");
   assert.equal(pass("owner@example.com", "198.51.100.7"), 0);
   for (let failure = 1; failure <= 4; failure += 1) {
-    assert.equal(fail("owner@example.com", "198.51.100.7").held, null, `failure ${failure} after a sign-in was held`);
+    assert.deepEqual(fail("owner@example.com", "198.51.100.7"), { wait: 0, held: null }, `failure ${failure} after a sign-in was held`);
   }
 });
 

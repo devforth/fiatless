@@ -97,7 +97,7 @@ export class LoginLimit {
     const pair = pairOf(account, address);
     const wait = Math.max(
       this.byAddress.wait(pair, now),
-      this.isFamiliar(pair, address, now) ? 0 : this.byAccount.wait(account, now),
+      this.isFamiliar(pair, now) ? 0 : this.byAccount.wait(account, now),
     );
     if (wait > 0) return wait;
     this.byAddress.add(pair, now);
@@ -135,9 +135,9 @@ export class LoginLimit {
     };
   }
 
-  private isFamiliar(pair: string, address: string | null, now: number): boolean {
+  private isFamiliar(pair: string, now: number): boolean {
     const at = this.familiar.get(pair);
-    return address !== null && at !== undefined && now - at < FAMILIAR_FOR;
+    return at !== undefined && now - at < FAMILIAR_FOR;
   }
 }
 
