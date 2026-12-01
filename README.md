@@ -26,10 +26,10 @@ Fiatless is not yet recommended for mainnet money. End-to-end acceptance runs
 Nile, Ethereum Sepolia and BSC testnet in October 2026, and on Bitcoin signet
 and XRPL testnet (8 of 9 checks) in November 2026, each on the code of its
 day. Solana devnet has not passed one: in November 2026 its scanner could not
-keep up with devnet. Since those runs, sweeps are being rebuilt on the payout
-pipeline, and payout approval limits, one squashed database baseline (a beta
-database is recreated, not upgraded), a single install image and the operator
-guide are still to come before v1. No independent security review has been
+keep up with devnet. Since those runs, sweeps have been rebuilt on the payout
+pipeline and wait for a new testnet run, and payout approval limits, one
+squashed database baseline (a beta database is recreated, not upgraded), a
+single install image and the operator guide are still to come before v1. No independent security review has been
 done yet.
 
 Fiatless believes the nodes you connect, so run your own or use providers you

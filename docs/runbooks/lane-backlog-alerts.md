@@ -2663,7 +2663,7 @@ A customer address's key, at the derivation path its wallet recorded, derives
 another address than the recorded one, so nothing can sign for that address's
 money. The sweep lane signs nothing: the sweep ends unsigned and uncharged as
 `deposit_key_mismatch`, and the wallet's asset is set aside at once under
-`sweep_item` (owner, 11-26), not after five failures. Other wallets keep
+`sweep_item`, not after five failures. Other wallets keep
 sweeping. The network's page says which asset is not swept, and
 `fiatless_deposit_keys_set_aside{network_id}` counts the wallet assets set
 aside this way; **LaneItemSetAside** does not count them. The money stays at
