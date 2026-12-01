@@ -48,6 +48,7 @@
     "adminforth@4.27.1": false
   },
   "overrides": {
-    "@faker-js/faker": "10.6.0"
+    "@faker-js/faker": "10.6.0",
+    "cross-spawn": "7.1.0"
   }
 }
