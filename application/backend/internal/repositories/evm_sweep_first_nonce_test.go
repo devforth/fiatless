@@ -96,7 +96,7 @@ func TestTheNetworksFirstTopUpWaitsOnACountAboveTheChain(t *testing.T) {
 	payout := f.queuePayout(t, "0.01")
 	logs := captureSweepLaneLog(t)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		f.sweeps = f.runtimeLane(t, runtime, gap, 10*time.Second, 64)
+		f.sweeps = f.runtimeLane(t, runtime, gap, drainLoadedLease, 64)
 		store, err := evmoutbound.NewStore(runtime)
 		if err != nil {
 			t.Fatal(err)
@@ -110,7 +110,7 @@ func TestTheNetworksFirstTopUpWaitsOnACountAboveTheChain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.run(4*time.Second, f.payoutLanes(payouts), func() bool { return false })
+		f.run(time.Minute, f.payoutLanes(payouts), func() bool { return strings.Contains(logs.String(), outsideNonceHold) })
 		signed, drifts := f.topUpNonce(t)
 		if nonces := f.treasuryNonces(); signed != "-" || len(nonces) != 0 || gap.queuedCount() != 0 ||
 			len(drifts) != 1 || drifts[0] != "1 over 0" {
@@ -127,7 +127,7 @@ func TestTheNetworksFirstTopUpWaitsOnACountAboveTheChain(t *testing.T) {
 
 		gap.setOver(0)
 		f.scanner.start()
-		tally := f.run(90*time.Second, f.payoutLanes(payouts), func() bool {
+		tally := f.run(drainLoadedLease+90*time.Second, f.payoutLanes(payouts), func() bool {
 			return f.sweepsSettled(t) && f.payoutConfirmed(t, payout.ID)
 		})
 		f.scanner.halt()
@@ -177,6 +177,11 @@ func TestTheNetworksFirstTopUpAdoptsAnOutsideHistoryAsALaterOneDoes(t *testing.T
 		})
 	}
 }
+
+// An eighth of it is the lane's reservation budget: 3 s, over twice the slowest reserve measured under load.
+const drainLoadedLease = 24 * time.Second
+
+const firstLegHold = "an EVM deposit address's first sweep waits"
 
 // The deposit wallet's key signed count transactions mined at position, as an earlier install of the same seed did.
 func (f *drainFixture) minedFromWallet(t *testing.T, walletID uuid.UUID, position int64, count uint64) {
@@ -233,10 +238,10 @@ func TestADepositAddressFirstLegTakesItsNonceFromItsConfirmedBlock(t *testing.T)
 			}
 			logs := captureSweepLaneLog(t)
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				// A short lease: a held claim is claimed again once its lease runs out.
-				f.sweeps = f.runtimeLane(t, runtime, gap, 6*time.Second, 64)
+				// A held claim is claimed again once its lease runs out.
+				f.sweeps = f.runtimeLane(t, runtime, gap, drainLoadedLease, 64)
 				if tc.over > 0 {
-					tally := f.run(4*time.Second, nil, func() bool { return false })
+					tally := f.run(time.Minute, nil, func() bool { return strings.Contains(logs.String(), firstLegHold) })
 					drifts := f.scalar(t, `SELECT count(*) FROM evm_treasury_nonce_drifts WHERE blockchain_id = ?`,
 						f.asset.BlockchainID)
 					if signed := legs(); len(signed) != 0 || gap.queuedCount() != 0 || drifts != 0 {
@@ -244,14 +249,14 @@ func TestADepositAddressFirstLegTakesItsNonceFromItsConfirmedBlock(t *testing.T)
 							"with none\n%s", signed, gap.queuedCount(), drifts, tally)
 					}
 					want := fmt.Sprintf("address=%s pending_nonce=1 account_nonce=0", strings.ToLower(address.Hex()))
-					if logged := logs.String(); !strings.Contains(logged, "an EVM deposit address's first sweep waits") ||
+					if logged := logs.String(); !strings.Contains(logged, firstLegHold) ||
 						!strings.Contains(logged, want) || !strings.Contains(logged, "DepositsNotSwept") {
 						t.Fatalf("logged %s; want the hold named with %s", logged, want)
 					}
 					gap.setOver(0)
 				}
 				f.scanner.start()
-				tally := f.run(60*time.Second, nil, nativeSettled)
+				tally := f.run(drainLoadedLease+time.Minute, nil, nativeSettled)
 				f.scanner.halt()
 				if signed := legs(); !nativeSettled() || len(signed) != 1 || signed[0] != fmt.Sprint(tc.want) ||
 					len(f.world.Refused()) != 0 || gap.queuedCount() != 0 {
