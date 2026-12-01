@@ -279,19 +279,19 @@ func TestSourceClassifiesAnInternalExpiredUnfreezeWithdrawal(t *testing.T) {
 }
 
 func TestSourceStillRefusesAnExpiredUnfreezeWithdrawalBetweenTwoAccounts(t *testing.T) {
-	info := successInfo(0x78, 0)
-	info.InternalTransactions = []*core.InternalTransaction{
-		notedLeg("withdrawExpireUnfreezeWhileUnfreezing", 0xcc, 0x11, trx(11_985_624)),
-	}
-	crossing := &fakeTronRPC{
-		blocks: map[int64]*api.BlockExtention{53: testBlock(53, 53, 52, contractCall(t, 0x78, 0x11, 0xcc, 0, true))},
-		infos:  map[int64][]*core.TransactionInfo{53: {info}},
-	}
-	_, err := newTestSource(t, crossing).Block(context.Background(), 53)
-	if err == nil {
-		t.Fatal("a value-carrying leg between two accounts was accepted under a staking note")
-	}
-	if !strings.Contains(err.Error(), "withdrawExpireUnfreezeWhileUnfreezing") {
-		t.Fatalf("refusal names the wrong thing: %v", err)
+	for _, note := range []string{"withdrawExpireUnfreezeWhileUnfreezing", "withdrawExpireUnfreezeWhileCanceling"} {
+		info := successInfo(0x78, 0)
+		info.InternalTransactions = []*core.InternalTransaction{notedLeg(note, 0xcc, 0x11, trx(11_985_624))}
+		crossing := &fakeTronRPC{
+			blocks: map[int64]*api.BlockExtention{53: testBlock(53, 53, 52, contractCall(t, 0x78, 0x11, 0xcc, 0, true))},
+			infos:  map[int64][]*core.TransactionInfo{53: {info}},
+		}
+		_, err := newTestSource(t, crossing).Block(context.Background(), 53)
+		if err == nil {
+			t.Fatalf("a value-carrying leg between two accounts was accepted under %s", note)
+		}
+		if !strings.Contains(err.Error(), note) {
+			t.Fatalf("refusal names the wrong thing: %v", err)
+		}
 	}
 }

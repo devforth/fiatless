@@ -531,27 +531,33 @@ func stakeAmountsOf(
 // expired unfreeze); the same note between two accounts still refuses the block.
 var selfStakingNotes = map[string]bool{
 	"withdrawExpireUnfreezeWhileUnfreezing": true,
+	"withdrawExpireUnfreezeWhileCanceling":  true,
 }
 
-// Only call, create and suicide move spendable TRX; stake and delegation notes never do.
+// Every note java-tron's Program.java writes. Only call, create and suicide move spendable TRX.
 // known=false is an unseen note: the caller refuses the block rather than guess a balance.
 func internalNoteMovesSpendableTRX(note string) (moves bool, known bool) {
 	switch note {
 	case "call", "create", "suicide":
 		return true, true
-	case "withdrawExpireUnfreeze", "cancelAllUnfreezeV2", "voteWitness", "withdrawReward":
+	// WhileSuiciding itemises expired unfreezes the suicide leg's value already pays the inheritor.
+	case "withdrawExpireUnfreeze", "cancelAllUnfreezeV2", "voteWitness", "withdrawReward",
+		"withdrawExpireUnfreezeWhileSuiciding":
 		return false, true
 	}
 	for _, prefix := range []string{
 		"freezeFor", "unfreezeFor", "freezeBalanceV2For", "unfreezeBalanceV2For",
 		"delegateResourceOf", "unDelegateResourceOf",
 	} {
-		if strings.HasPrefix(note, prefix) {
+		if resource, ok := strings.CutPrefix(note, prefix); ok && stakingResources[resource] {
 			return false, true
 		}
 	}
 	return false, false
 }
+
+// Program.convertResourceToString's answers.
+var stakingResources = map[string]bool{"Bandwidth": true, "Energy": true, "TronPower": true, "UnknownType": true}
 
 // TRX is tokenId "" on the wire (Tron.proto); other ids are TRC-10 tokens the ledger does not model.
 func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error) {
