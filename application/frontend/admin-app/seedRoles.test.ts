@@ -73,7 +73,7 @@ async function saveThroughTheEditHook(fake: ReturnType<typeof fakeConsole>, conf
       adminUser: { pk: "owner", dbUser: { id: "owner", email: "owner@example.com", role: "security_admin" }, permissions: [WILDCARD] },
       adminforth: fake.adminforth,
     });
-    assert.equal(outcome?.ok, true, outcome?.error);
+    assert.equal(outcome?.ok, true, outcome?.error ?? "no error text");
   }
   fake.roles.set(name, { ...fake.roles.get(name)!, ...updates });
 }

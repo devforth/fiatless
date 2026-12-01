@@ -265,7 +265,7 @@ test("a turn reads Home exactly as the page shows it, with no address, and the r
   reset();
   const owner = await asker([WILDCARD]);
   const read = await handle(owner);
-  assert.equal(read.status, 200, read.message);
+  assert.equal(read.status, 200, read.message ?? "no error text");
   assert.deepEqual(read.output, {
     assets: [
       {
@@ -344,7 +344,7 @@ test("a refusal off the backend's two codes, or a since that is no time, leaves 
   backend = async () => Response.json({ networks: [{ ...NETWORKS[0], assets: cases.map(refused) }] });
   const owner = await asker([WILDCARD]);
   const read = await handle(owner);
-  assert.equal(read.status, 200, read.message);
+  assert.equal(read.status, 200, read.message ?? "no error text");
   assert.deepEqual(
     (read.output.assets as Row[]).filter((asset) => asset.symbol === "USDT").map((asset) => [asset.transfer_refusal, asset.transfer_refused_since]),
     [[null, null], [null, null], ["node_refuses_the_transfer", null], ["node_refuses_the_transfer", REFUSED_AT], [null, null]],
@@ -374,7 +374,7 @@ test("a not-settled reason Home does not know leaves only as the fixed text, wit
   backend = async () => Response.json({ networks: [{ ...NETWORKS[0], assets: unknown.map(unsettled) }] });
   const owner = await asker([WILDCARD]);
   const read = await handle(owner);
-  assert.equal(read.status, 200, read.message);
+  assert.equal(read.status, 200, read.message ?? "no error text");
   const unsettledRows = (read.output.assets as Row[]).filter((asset) => asset.gap_state === "not_settled");
   assert.equal(unsettledRows.length, unknown.length);
   for (const asset of unsettledRows) {
@@ -414,7 +414,7 @@ test("a gap state or a failure code off the known lists leaves as null, an addre
 
   const owner = await asker([WILDCARD]);
   const read = await handle(owner);
-  assert.equal(read.status, 200, read.message);
+  assert.equal(read.status, 200, read.message ?? "no error text");
   assert.deepEqual(read.output.assets.map((asset: Row) => asset.gap_state), [...offList.map(() => null), ...known]);
   assert.deepEqual(read.output.attention.map((item: Row) => item.failure_code), [...offList.map(() => null), ...PAYOUT_FAILURE_CODES]);
   const seen = await ask(owner);
@@ -465,7 +465,7 @@ test("an address as a token's symbol or as a network's name never reaches the mo
 
   const owner = await asker([WILDCARD]);
   const read = await handle(owner);
-  assert.equal(read.status, 200, read.message);
+  assert.equal(read.status, 200, read.message ?? "no error text");
   const pairs = (list: Row[]) => list.map((item) => [item.symbol, item.network]);
   assert.deepEqual(pairs(read.output.assets).sort(), [[null, "Tron NILE"], [null, "Tron NILE"], [null, null], ["USDT", "Tron NILE"]].sort());
   assert.deepEqual(pairs(read.output.attention), [[null, "Tron NILE"], ["USDT", null]]);

@@ -10,7 +10,7 @@
     "preview": "vitepress preview"
   },
   "engines": {
-    "node": ">=24.20.0 <25",
+    "node": ">=26.13.1 <27",
     "npm": ">=11.19.0 <12"
   },
   "packageManager": "npm@11.19.0",

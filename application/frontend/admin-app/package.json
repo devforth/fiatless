@@ -18,7 +18,7 @@
     "_env:dev": "dotenvx run -f .env -f .env.local --"
   },
   "engines": {
-    "node": ">=24.20.0 <25",
+    "node": ">=26.13.1 <27",
     "npm": ">=11.19.0 <12"
   },
   "packageManager": "npm@11.19.0",
@@ -38,7 +38,7 @@
   "devDependencies": {
     "@redocly/cli": "2.83.0",
     "@types/express": "5.0.6",
-    "@types/node": "24.19.4",
+    "@types/node": "26.6.6",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "yaml": "2.9.1"

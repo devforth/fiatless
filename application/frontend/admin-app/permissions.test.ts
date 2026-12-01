@@ -874,7 +874,7 @@ test("the identity doors are wired to the lockout and amplification guards", asy
       adminUser: wildcardSession,
       adminforth,
     });
-    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.ok, true, outcome.error ?? "no error text");
     assert.equal(audited.length, 1, "the deletion wrote no audit evidence");
     assert.equal(audited[0].action, "admin_console.admin_users.delete");
   }
@@ -942,7 +942,7 @@ test("an identity door refuses to hand out more than the actor holds", async () 
       adminUser: helpdesk,
       adminforth,
     });
-    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.ok, true, outcome.error ?? "no error text");
     assert.equal(audited.length, 1);
   }
 });
@@ -984,7 +984,7 @@ test("deleting a seeded role is capped by the grants the next start gives it bac
     adminUser: access,
     adminforth,
   });
-  assert.equal(custom.ok, true, custom.error);
+  assert.equal(custom.ok, true, custom.error ?? "no error text");
   const stronger = await runHooks(hooksOf(config, "admin_roles", "delete", "beforeSave"), {
     record: { name: "payer", label: "Payer", permissions: ["custom:withdrawals.create"] },
     adminUser: access,
@@ -1028,7 +1028,7 @@ test("a delegated role editor cannot change a role that holds more than it does,
 
   // Positive halves: a role within the editor's grants, and a full-access holder on the stronger roles.
   const within = await edit(reader, { permissions: [] });
-  assert.equal(within.outcome.ok, true, within.outcome.error);
+  assert.equal(within.outcome.ok, true, within.outcome.error ?? "no error text");
   assert.equal(within.audited.length, 1);
   const owner = { dbUser: { id: "boss", role: "security_admin" }, permissions: [WILDCARD] };
   for (const oldRecord of [payer, securityAdmin]) {
@@ -1091,7 +1091,7 @@ test("the ceiling reads a role by its name, past any page of roles, and refuses 
 
   // Positive half: a role past the page that holds nothing beyond the creator.
   const peer = await create("peer");
-  assert.equal(peer.outcome.ok, true, peer.outcome.error);
+  assert.equal(peer.outcome.ok, true, peer.outcome.error ?? "no error text");
 });
 
 test("an account's role is checked as the database will read it: a value that is not a role's name is refused", async () => {

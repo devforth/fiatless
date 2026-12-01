@@ -34,7 +34,7 @@ func TestTheRolesKeepOnlyTheirAdministrationGuard(t *testing.T) {
 }
 
 // Runs a console script against db as fiatless_admin and returns the JSON it printed after marker. Needs
-// FIATLESS_CONSOLE_NODE_BIN (a Node 24 bin directory) and the console's node_modules.
+// FIATLESS_CONSOLE_NODE_BIN (a Node 26 bin directory) and the console's node_modules.
 func runConsoleScript(t *testing.T, db *gorm.DB, script, marker string, env ...string) string {
 	t.Helper()
 	fields := map[string]string{}

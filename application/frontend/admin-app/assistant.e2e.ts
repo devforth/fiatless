@@ -482,7 +482,7 @@ test("the console carries a CSP that keeps images and fetches on its own origin"
   const csp = (await fetch(`${app}/admin/`)).headers.get("content-security-policy");
   if (!csp) return t.skip("no CSP header on this tree: it arrives with the security-headers lane");
   for (const directive of ["img-src", "connect-src"]) {
-    const sources = csp.split(";").map((part) => part.trim().split(/\s+/)).find(([name]) => name === directive)?.slice(1) ?? [];
+    const sources: string[] = csp.split(";").map((part) => part.trim().split(/\s+/)).find(([name]) => name === directive)?.slice(1) ?? [];
     assert.ok(sources.length > 0, `${directive} is missing`);
     // connect-src also names the console's own live socket (securityHeaders.ts), never another host.
     const own = new URL(app).host;

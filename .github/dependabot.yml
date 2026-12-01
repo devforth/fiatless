@@ -26,6 +26,10 @@ updates:
       admin-minor-and-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # Its major follows the Node runtime (.nvmrc, the Dockerfile), which moves by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /application/frontend/docs-site

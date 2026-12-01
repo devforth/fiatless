@@ -198,7 +198,7 @@ func connectAsTheApi(t *testing.T, database DatabaseConfig) error {
 	return nil
 }
 
-// The console's own connector (node-postgres) under tsx; FIATLESS_CONSOLE_NODE_BIN names a Node 24 bin directory.
+// The console's own connector (node-postgres) under tsx; FIATLESS_CONSOLE_NODE_BIN names a Node 26 bin directory.
 func TestTheConsoleTrustsADatabaseCAOnlyWhenItIsNamed(t *testing.T) {
 	nodeBin := os.Getenv("FIATLESS_CONSOLE_NODE_BIN")
 	if nodeBin == "" {
