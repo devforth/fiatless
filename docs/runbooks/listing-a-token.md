@@ -303,7 +303,7 @@ Every refusal answers the API's error envelope: a stable `error.code` and a sent
 An enabled asset is swept once it has a sweep policy and its network's **Auto
 sweep** is on, both on the network's page in the console (Blockchains → the
 network): the minimum a deposit wallet must hold, and the amount left behind.
-The built-in pilot assets get a default policy, sized against their sweep's
+The built-in assets get a default policy, sized against their sweep's
 worst fee; other assets get none until one is set. On Solana the native
 amount left behind is 0 or at least 0.00089088 SOL, the rent-exempt minimum:
 the cluster refuses a sweep that leaves a wallet holding less. The native asset's

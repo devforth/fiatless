@@ -2476,7 +2476,7 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    its history does (**WalletHistoryNeverCompletes**), and one whose address was
    used before Fiatless is never swept by itself (**UsedBeforeFiatless**).
 2. Nothing plans the network: its **Auto sweep** is off on the network page, the
-   asset has no sweep policy (the built-in pilot assets get a default one;
+   asset has no sweep policy (the built-in assets get a default one;
    `fiatless set-sweep-policy` sets another, and the next pass reads it with no
    restart), or no planner runs: its `-sweep-planner` task is missing from
    `task_health` because the family's `*_SWEEP_ENABLED` is off, or `/readyz`
