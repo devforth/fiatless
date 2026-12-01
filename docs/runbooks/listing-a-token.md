@@ -33,8 +33,8 @@ deleted, only superseded. A wrong address means a superseding revision and a
 permanent record of the mistake.
 
 A wrong `-decimals` would scale every amount of the token, so the CLI asks the
-token and refuses any other number (step 1). The pilot's tokens, as their
-contracts answered `name()`, `symbol()` and `decimals()` on 2026-10-13:
+token and refuses any other number (step 1). The launch checklist's tokens, as
+their contracts answered `name()`, `symbol()` and `decimals()` on 2026-10-13:
 
 | Network | Token | Contract | Decimals |
 |---|---|---|---|

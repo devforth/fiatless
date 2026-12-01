@@ -132,7 +132,7 @@ launch database and let the start or the command bind it; never edit the row.
 - `internal/ops/treasury_rebind.go` and the database function
   `rebind_chain_signer_binding` — the re-bind door and what it refuses.
 - [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 4 — the
-  check of each pilot treasury before it is funded.
+  check of each treasury before it is funded.
 - [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
   — EVM writes its binding through the network admission path; the same rule
   applies.

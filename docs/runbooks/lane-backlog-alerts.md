@@ -2006,7 +2006,7 @@ confirming payout that must not be paid ends only once another transaction
 takes its nonce: it is flagged `nonce_consumed_elsewhere` and the consumed-nonce
 door above fails it. A settled payout whose nonce another transaction took has
 no exit in this release (the door below refuses it): record it in the incident
-and escalate it to the owner.
+and escalate it to whoever owns the deployment's funds.
 
 ```sql
 SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, intent.tx_hash, withdrawal.broadcast_at
@@ -2290,9 +2290,9 @@ SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id
 ```
 
 The merchant received `payout.failed` and may have sent the payout again.
-There is no in-app debit for this: escalate it to the owner, settle the amount
-with the merchant, then acknowledge the incident from the console with what was
-done.
+There is no in-app debit for this: escalate it to whoever owns the deployment's
+funds, settle the amount with the merchant, then acknowledge the incident from
+the console with what was done.
 
 ### TreasuryIncidentsUnacknowledged
 
@@ -2640,7 +2640,7 @@ Causes, cheapest first:
    network's page say why beside it: "USDT refuses the treasury's own transfer
    since …: its sweeps wait and its payouts fail. Settle it with the issuer; …".
    Its payouts fail as `token_refuses_the_treasury` (**WithdrawalsNotLeavingTheQueue**,
-   item 7). Per pilot token:
+   item 7). Per token the launch checklist lists:
 
    | Token | What refuses the treasury | Its answer |
    |---|---|---|

@@ -453,7 +453,7 @@ changed approval changes nothing, so a different depth is a rotation (below).
 Only a valid approval that differs from the head's count is merely warned: the
 start logs one `WARN` naming the network, the setting and both counts, and
 refuses nothing; after a rotation to another count, restate the approval at
-it. The pilot's values are in
+it. The values for the networks the launch checklist covers are in
 [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
 
 A head written in any other mode (`safe_tag`, `finalized_tag`, `commitment`,
@@ -1429,8 +1429,8 @@ During the controlled window:
    allowlist-revision objects for zero
    implicit binding rows;
 5. check each EVM network's signer binding once its first start writes it, or
-   bind it first with `fiatless bind-treasury` (section 2A; for the pilot's
-   Ethereum and BSC as [mainnet-launch-checklist.md](mainnet-launch-checklist.md)
+   bind it first with `fiatless bind-treasury` (section 2A; for Ethereum and
+   BSC as [mainnet-launch-checklist.md](mainnet-launch-checklist.md)
    section 4 runs it); for a dynamic network insert its runtime identity and
    policy/head (sections 2 and 4), using reviewed transactions; a built-in
    network's identity, native asset, allowlist revision and policy come from

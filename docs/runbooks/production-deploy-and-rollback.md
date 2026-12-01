@@ -10,9 +10,9 @@ so nothing here names one. Every one of those, plus image signature and
 provenance verification, the mainnet canary, the rollback rehearsal and
 two-person approval, is a **human-owned mainnet release gate** (listed in
 [mainnet-launch-checklist.md](mainnet-launch-checklist.md)). Following this runbook produces a running
-mainnet-mode deployment; it does not produce an approved one. What the pilot
-needs beyond it (nodes and their flags, the token listings, keys, backups and
-the owner's open decisions) is in
+mainnet-mode deployment; it does not produce an approved one. What a mainnet
+deployment needs beyond it (nodes and their flags, the token listings, keys,
+backups and what this release leaves to you) is in
 [mainnet-launch-checklist.md](mainnet-launch-checklist.md).
 
 ## Files
