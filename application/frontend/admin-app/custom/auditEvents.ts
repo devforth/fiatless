@@ -31,8 +31,8 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   },
 };
 const PEOPLE = ["admin_user", "operator", "user"];
-// The console's own automatic writers (seedRoles.ts, twoFactor.ts): their rows carry a people actor type.
-export const CONSOLE_ACTORS = ["console-startup", "console-code-limit"];
+// The console's own automatic writers (seedRoles.ts, twoFactor.ts, loginLimit.ts): their rows carry a people actor type.
+export const CONSOLE_ACTORS = ["console-startup", "console-code-limit", "console-login-limit"];
 
 // Rolling windows, except Today, which starts at the viewer's midnight.
 const DAYS_BACK: Record<string, number> = { "7": 7, "30": 30 };
@@ -140,6 +140,7 @@ const LABELS: Record<string, string> = {
   "admin_console.admin_users.delete": "Deleted a user",
   "admin_console.admin_users.twofa_reset": "Reset 2FA",
   "admin_console.admin_users.twofa_locked": "Locked sign-in",
+  "admin_console.admin_users.login_throttled": "Held back sign-ins",
   "admin_console.admin_users.twofa_enrolled": "Set up 2FA",
   "admin_console.admin_users.revoke_session": "Ended a session",
   "admin_console.admin_users.revoke_other_sessions": "Ended sessions",
@@ -184,6 +185,7 @@ export function actionLabel(action: unknown): string {
 // Only an exception carries an icon and a colour.
 const TONES: Record<string, "warn" | "bad" | "good"> = {
   "admin_console.admin_users.twofa_locked": "warn",
+  "admin_console.admin_users.login_throttled": "warn",
   "sweep.canonical_reorg_timed_out": "warn",
   "sweep.reorg_operator_attention": "warn",
   "withdrawal.canonical_reorg_detected": "bad",
@@ -222,6 +224,7 @@ export function auditSentence(row: AuditRow): string {
   if (action === "admin_console.admin_roles.seed") return "The console seeded a role’s starting permissions.";
   // And only its code limit this one.
   if (action === "admin_console.admin_users.twofa_locked") return "The console locked an account’s sign-in after too many refused codes.";
+  if (action === "admin_console.admin_users.login_throttled") return "The console held back sign-ins after too many wrong passwords.";
   const actor = isPerson(row) ? "An operator" : row.actor_type === "worker" ? "A worker" : "Automation";
   const label = actionLabel(action);
   return `${actor} ${label[0].toLowerCase()}${label.slice(1)}.`;

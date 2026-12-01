@@ -143,7 +143,8 @@ export default {
       },
       masked: true,
 
-      minLength: 8,
+      // New and changed passwords only: a shorter one already stored still signs in.
+      minLength: 12,
       validation: [
         { ...AdminForth.Utils.PASSWORD_VALIDATORS.UP_LOW_NUM, message: "Use an uppercase letter, a lowercase letter and a digit." },
       ],

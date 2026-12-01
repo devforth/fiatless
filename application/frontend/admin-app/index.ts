@@ -64,6 +64,7 @@ import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.
 import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
 import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
 import { withTwoFactor } from "./twoFactor.js";
+import { LoginLimit, loginLimitHooks } from "./loginLimit.js";
 import { bundleConsole, pinSpaPackages } from "./spaBundle.js";
 
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
@@ -300,6 +301,7 @@ export const admin = new AdminForth({
     websocketTopicAuth: liveTopicAuth(adminRoles, consoleSessions, (pk) => admin.getUserByPk(pk)),
     websocketSubscribed: (topic, adminUser) => liveRelay?.resync(topic, adminUser),
     clientIpHeader: clientIpHeaderOf(process.env),
+    ...loginLimitHooks(new LoginLimit()),
   },
   customization: {
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.

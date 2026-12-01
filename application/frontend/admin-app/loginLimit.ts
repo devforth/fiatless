@@ -1,0 +1,189 @@
+// Password guesses at the console: a strict limit per account and client address, and a growing wait per account.
+
+import type {
+  AfterLoginFailedFunction, BeforeLoginAttemptFunction, BeforeLoginConfirmationFunction, HttpExtra, IAdminForth,
+} from "adminforth";
+import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
+
+// The audit row's actor when a limit holds sign-ins back, as twoFactor.ts's code limit names itself.
+export const LOGIN_LIMIT_ACTOR = "console-login-limit";
+// The target of a row about a name no account has: the typed name may be a password typed into the email box.
+export const NO_SUCH_ACCOUNT = "unknown";
+
+const MINUTE = 60_000;
+
+interface Rule {
+  readonly free: number;
+  readonly firstWait: number;
+  readonly maxWait: number;
+  readonly forget: number;
+}
+
+// Five failures from one address at one account, then 15 minutes; a correct password clears it.
+export const ADDRESS_LIMIT: Rule = { free: 5, firstWait: 15 * MINUTE, maxWait: 15 * MINUTE, forget: 15 * MINUTE };
+// Ten failures from anywhere, then each try from an unfamiliar address waits 1 s, doubling to 15 minutes; forgotten after a quiet day.
+export const ACCOUNT_LIMIT: Rule = { free: 10, firstWait: 1_000, maxWait: 15 * MINUTE, forget: 24 * 60 * MINUTE };
+// An address that gave the account's password skips the account's wait, so guesses from elsewhere never lock the owner out.
+export const FAMILIAR_FOR = 30 * 24 * 60 * MINUTE;
+
+// shortcut: in memory and oldest-first capped, so a restart or a flood of names forgets counts; use the database if that matters.
+const MAX_KEYS = 100_000;
+
+// A Map keeps insertion order, so the oldest entries go first.
+function remember<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  for (const oldest of map.keys()) {
+    if (map.size <= MAX_KEYS) break;
+    map.delete(oldest);
+  }
+}
+
+class Failures {
+  private readonly counts = new Map<string, { failures: number; last: number }>();
+
+  constructor(private readonly rule: Rule) {}
+
+  failures(key: string, now: number): number {
+    const count = this.counts.get(key);
+    return count && now - count.last < this.rule.forget ? count.failures : 0;
+  }
+
+  /** How long `key` waits before its next try. */
+  wait(key: string, now: number): number {
+    const failures = this.failures(key, now);
+    if (failures < this.rule.free) return 0;
+    const delay = Math.min(this.rule.firstWait * 2 ** (failures - this.rule.free), this.rule.maxWait);
+    return Math.max(0, this.counts.get(key)!.last + delay - now);
+  }
+
+  add(key: string, now: number): void {
+    remember(this.counts, key, { failures: this.failures(key, now) + 1, last: now });
+  }
+
+  takeBack(key: string): void {
+    const count = this.counts.get(key);
+    if (count) count.failures = Math.max(0, count.failures - 1);
+  }
+
+  clear(key: string): void {
+    this.counts.delete(key);
+  }
+}
+
+export interface Held {
+  readonly address: string | null;
+  readonly addressFailures: number;
+  readonly accountFailures: number;
+  readonly waitMs: number;
+}
+
+const pairOf = (account: string, address: string | null) => `${account}\n${address ?? ""}`;
+
+export class LoginLimit {
+  private readonly byAddress = new Failures(ADDRESS_LIMIT);
+  private readonly byAccount = new Failures(ACCOUNT_LIMIT);
+  private readonly familiar = new Map<string, number>();
+  private readonly counted = new WeakMap<object, { account: string; address: string | null }>();
+
+  constructor(private readonly now: () => number = () => Date.now()) {}
+
+  /**
+   * The wait before `account` may be tried from `address`; 0 once this try is counted as failed until its password
+   * proves right. Counted before the check, so parallel guesses cannot pass the limit.
+   */
+  attempt(account: string, address: string | null, request: object): number {
+    const now = this.now();
+    const pair = pairOf(account, address);
+    const wait = Math.max(
+      this.byAddress.wait(pair, now),
+      this.isFamiliar(pair, address, now) ? 0 : this.byAccount.wait(account, now),
+    );
+    if (wait > 0) return wait;
+    this.byAddress.add(pair, now);
+    this.byAccount.add(account, now);
+    this.counted.set(request, { account, address });
+    return 0;
+  }
+
+  /** The password was right: its address is cleared and familiar, and the account gets its try back. */
+  succeeded(request: object): void {
+    const counted = this.counted.get(request);
+    if (!counted) return;
+    this.counted.delete(request);
+    const pair = pairOf(counted.account, counted.address);
+    this.byAddress.clear(pair);
+    this.byAccount.takeBack(counted.account);
+    // No address cannot tell the owner from anyone else.
+    if (counted.address) remember(this.familiar, pair, this.now());
+  }
+
+  /** The try failed: what it left when a limit now holds the account or its address back, else null. */
+  failed(request: object): Held | null {
+    const counted = this.counted.get(request);
+    if (!counted) return null;
+    this.counted.delete(request);
+    const now = this.now();
+    const pair = pairOf(counted.account, counted.address);
+    const waitMs = Math.max(this.byAddress.wait(pair, now), this.byAccount.wait(counted.account, now));
+    if (waitMs === 0) return null;
+    return {
+      address: counted.address,
+      addressFailures: this.byAddress.failures(pair, now),
+      accountFailures: this.byAccount.failures(counted.account, now),
+      waitMs,
+    };
+  }
+
+  private isFamiliar(pair: string, address: string | null, now: number): boolean {
+    const at = this.familiar.get(pair);
+    return address !== null && at !== undefined && now - at < FAMILIAR_FOR;
+  }
+}
+
+export function tooManyFailures(waitMs: number): string {
+  const wait = waitMs < MINUTE ? `${Math.ceil(waitMs / 1000)} s` : `${Math.ceil(waitMs / MINUTE)} min`;
+  return `Too many failed sign-ins. Try again in ${wait}.`;
+}
+
+const addressOf = (adminforth: IAdminForth, extra: HttpExtra): string | null =>
+  adminforth.auth.getClientIp(extra?.headers ?? {}) || null;
+
+// AdminForth's /login is the console's only password check; the plugin's code step has its own limit (twoFactor.ts).
+export function loginLimitHooks(limit: LoginLimit) {
+  const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra }) => {
+    const wait = limit.attempt(String(username), addressOf(adminforth, extra), extra);
+    return wait === 0 ? { ok: true } : { ok: false, error: tooManyFailures(wait) };
+  };
+
+  // Once per counted failure while held, so at most one row per allowed guess; the lock stands if the row fails.
+  const afterLoginFailed: AfterLoginFailedFunction = async ({ pk, adminforth, extra }) => {
+    const held = limit.failed(extra);
+    if (!held) return;
+    const recorded = await guardWithAudit(adminforth.resource("audit_events") as unknown as ConsoleAuditSink, {
+      adminUser: { pk: LOGIN_LIMIT_ACTOR },
+      action: "admin_users.login_throttled",
+      targetType: "admin_user",
+      targetId: pk ? String(pk) : NO_SUCH_ACCOUNT,
+      metadata: {
+        ip: held.address,
+        address_failures: held.addressFailures,
+        account_failures: held.accountFailures,
+        wait_seconds: Math.ceil(held.waitMs / 1000),
+      },
+    });
+    if (!recorded.ok) console.error(`a sign-in limit on ${pk ?? NO_SUCH_ACCOUNT} was not audited`);
+  };
+
+  // First in the list: the two-factor plugin appends its own, which ends the list with a redirect.
+  const beforeLoginConfirmation: BeforeLoginConfirmationFunction = async (input) => {
+    if (input?.extra) limit.succeeded(input.extra);
+    return { body: {} };
+  };
+
+  return {
+    beforeLoginAttempt: [beforeLoginAttempt],
+    afterLoginFailed: [afterLoginFailed],
+    beforeLoginConfirmation: [beforeLoginConfirmation],
+  };
+}

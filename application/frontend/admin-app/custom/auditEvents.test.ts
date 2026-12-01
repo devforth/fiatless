@@ -44,9 +44,11 @@ function matches(filter: { field?: string; operator: string; value?: unknown; su
 test("the console's own automatic rows are filed under Automation, and one row from every writer lands in exactly one group", async () => {
   const { CODE_LIMIT_ACTOR } = await import("../twoFactor.js");
   const { CONSOLE_STARTUP_ACTOR } = await import("../seedRoles.js");
+  const { LOGIN_LIMIT_ACTOR } = await import("../loginLimit.js");
   const rows = [
     { actor_type: "admin_user", actor_id: "owner@example.com", person: true },
     { actor_type: "admin_user", actor_id: CODE_LIMIT_ACTOR, person: false },
+    { actor_type: "admin_user", actor_id: LOGIN_LIMIT_ACTOR, person: false },
     { actor_type: "admin_user", actor_id: CONSOLE_STARTUP_ACTOR, person: false },
     { actor_type: "operator", actor_id: "cli-operator", person: true },
     { actor_type: "worker", actor_id: "confirmation-worker", person: false },
@@ -75,6 +77,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "admin_console.confirmation_policy.configure", "admin_console.lane_items.return", "admin_console.rate_sources.configure",
     "admin_console.admin_users.create", "admin_console.admin_users.edit", "admin_console.admin_users.delete",
     "admin_console.admin_users.twofa_reset", "admin_console.admin_users.twofa_locked", "admin_console.admin_users.twofa_enrolled",
+    "admin_console.admin_users.login_throttled",
     "admin_console.admin_users.revoke_session", "admin_console.admin_users.revoke_other_sessions", "admin_console.admin_roles.create",
     "admin_console.admin_roles.edit", "admin_console.admin_roles.delete", "admin_console.admin_roles.seed",
     "admin_console.treasury_incidents.acknowledge", "admin_console.treasury.count", "admin_console.treasury.receive",
@@ -111,6 +114,7 @@ test("an event reads as a short past-tense action, never its raw code", () => {
   assert.equal(actionLabel("admin_console.admin_users.create"), "Invited a user");
   assert.equal(actionLabel("admin_console.admin_users.revoke_session"), "Ended a session");
   assert.equal(actionLabel("admin_console.admin_users.twofa_locked"), "Locked sign-in");
+  assert.equal(actionLabel("admin_console.admin_users.login_throttled"), "Held back sign-ins");
   assert.equal(actionLabel("admin_console.admin_users.twofa_reset"), "Reset 2FA");
   assert.equal(actionLabel("withdrawal.canonical_reorg_detected"), "Opened a reorg case");
   assert.equal(actionLabel("deposit_gap.superseded"), "Superseded a gap credit");
@@ -119,6 +123,7 @@ test("an event reads as a short past-tense action, never its raw code", () => {
   assert.equal(actionLabel("blockchain.sweep_interval"), "Set the auto sweep interval");
   assert.equal(actionLabel("future.action"), "Recorded an event");
   assert.equal(actionTone("admin_console.admin_users.twofa_locked"), "warn");
+  assert.equal(actionTone("admin_console.admin_users.login_throttled"), "warn");
   assert.equal(actionTone("withdrawal.canonical_reorg_detected"), "bad");
   assert.equal(actionTone("withdrawal.canonical_reorg_resolved"), "good");
   assert.equal(actionTone("admin_console.withdrawals.create"), "");
@@ -130,6 +135,7 @@ test("audit sentences follow the labels and never print the raw action code", ()
   assert.equal(auditSentence({ actor_type: "admin_user", action: "treasury.count" }), "An operator counted treasury money.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.admin_roles.seed" }), "The console seeded a role’s starting permissions.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.admin_users.twofa_locked" }), "The console locked an account’s sign-in after too many refused codes.");
+  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.admin_users.login_throttled" }), "The console held back sign-ins after too many wrong passwords.");
   assert.equal(auditSentence({ actor_type: "worker", action: "future.action" }), "A worker recorded an event.");
   assert.equal(auditSentence({ actor_type: "system" }), "Automation recorded an event.");
 

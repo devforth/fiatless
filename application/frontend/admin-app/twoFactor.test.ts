@@ -21,6 +21,7 @@ import {
   withoutServerOnlyUpdates,
 } from "./twoFactor.js";
 import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
+import { LOGIN_LIMIT_ACTOR, NO_SUCH_ACCOUNT } from "./loginLimit.js";
 import { initLiveUpdates } from "./api/live.js";
 import { TOPIC_DEBOUNCE_MS } from "./custom/liveTopics.js";
 
@@ -520,6 +521,94 @@ test("the refused code that takes an account's last try writes one audit row, th
   }
   assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(other.secret!) }, jar: pending.jar })).body.allowedLogin, true);
   assert.equal(locks(other.id).length, 0, "a sign-in on the last try was audited as a lock");
+});
+
+const from = (address: string) => ({ "x-forwarded-for": address });
+const signIn = (username: string, password: string, address: string) =>
+  call("/login", { body: { username, password, rememberMe: false }, headers: from(address) });
+const holdsOf = (target: string) => rowsOf("audit_events")
+  .filter((event) => event.action === "admin_console.admin_users.login_throttled" && event.target_id === target);
+
+test("passwords: an address that fails five times at an account waits, and the right one from another address passes", async () => {
+  const user = await account("operator");
+  for (let failure = 1; failure <= 5; failure += 1) {
+    const refused = await signIn(user.email, "Wrong-Guess-0001", "8.8.4.7");
+    assert.equal(refused.status, 401);
+    assert.equal(refused.body.error, "Invalid username or password", `failure ${failure}`);
+  }
+  const held = await signIn(user.email, PASSWORD, "8.8.4.7");
+  assert.equal(held.status, 401);
+  assert.equal(held.body.error, "Too many failed sign-ins. Try again in 15 min.");
+  assert.equal(held.cookies.size, 0, "a held try started a second step");
+  assert.equal((await secondStep(user, from("9.9.9.9"))).redirectTo, "/confirm2fa");
+});
+
+test("passwords: ten failures from anywhere hold unfamiliar addresses, never the owner's usual one, and each hold is audited without the password", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const user = await account("operator");
+  await secondStep(user, from("8.8.4.8"));
+  for (let failure = 1; failure <= 9; failure += 1) {
+    assert.equal((await signIn(user.email, "Guessed-Password-0451", `1.0.0.${failure}`)).status, 401);
+  }
+  assert.equal(holdsOf(user.id).length, 0, "failures below both limits were audited as a hold");
+  assert.equal((await signIn(user.email, "Guessed-Password-0451", "1.0.0.10")).status, 401);
+  assert.equal(holdsOf(user.id).length, 1, "the tenth failure held the account unaudited");
+  const [hold] = holdsOf(user.id);
+  assert.equal(hold.actor_type, "admin_user");
+  assert.equal(hold.actor_id, LOGIN_LIMIT_ACTOR);
+  assert.equal(hold.target_type, "admin_user");
+  assert.deepEqual(hold.metadata, { ip: "1.0.0.10", address_failures: 1, account_failures: 10, wait_seconds: 1, actor_role: null });
+
+  const elsewhere = await signIn(user.email, PASSWORD, "9.9.9.50");
+  assert.equal(elsewhere.body.error, "Too many failed sign-ins. Try again in 1 s.");
+  assert.equal(holdsOf(user.id).length, 1, "a held try was audited");
+  assert.equal((await secondStep(user, from("8.8.4.8"))).redirectTo, "/confirm2fa", "the owner's usual address was held");
+  t.mock.timers.tick(1_000);
+  assert.equal((await secondStep(user, from("9.9.9.50"))).redirectTo, "/confirm2fa", "the wait outlasted itself");
+  assert.doesNotMatch(JSON.stringify(rowsOf("audit_events")), /Guessed-Password-0451/);
+});
+
+test("passwords: a name no account has is limited the same way, and its hold never records the typed name", async () => {
+  const typed = `Typed-Password-${randomUUID().slice(0, 8)}`;
+  for (let failure = 1; failure <= 5; failure += 1) {
+    assert.equal((await signIn(typed, "Wrong-Guess-0002", "8.8.4.9")).body.error, "Invalid username or password");
+  }
+  assert.equal((await signIn(typed, "Wrong-Guess-0002", "8.8.4.9")).body.error, "Too many failed sign-ins. Try again in 15 min.");
+  const holds = holdsOf(NO_SUCH_ACCOUNT).filter((event) => (event.metadata as Row).ip === "8.8.4.9");
+  assert.equal(holds.length, 1);
+  assert.doesNotMatch(JSON.stringify(rowsOf("audit_events")), new RegExp(typed, "i"));
+});
+
+test("passwords: a new or changed one needs 12 characters; a shorter one already stored still signs in", async () => {
+  const boss = await account("security_admin");
+  const jar = await sessionOf(boss);
+  const create = (email: string, password: string) => call("/create_record", {
+    jar, body: { resourceId: "admin_users", requiredColumnsToSkip: [], record: { email, role: "observer", password } },
+  });
+  const short = await create("short@example.com", "Abcdefghi12");
+  assert.match(short.body.error ?? "", /"password" must not be shorter than 12 characters/);
+  assert.ok(!rowsOf("admin_users").some((candidate) => candidate.email === "short@example.com"));
+  const created = await create("twelve@example.com", "Abcdefghij12");
+  assert.equal(created.body.ok, true, JSON.stringify(created.body));
+  // The uppercase, lowercase and digit rule still holds at any length.
+  assert.match((await create("lower@example.com", "abcdefghij12")).body.error ?? "", /uppercase letter, a lowercase letter and a digit/);
+
+  const member = await account("operator");
+  const change = (password: string) =>
+    call("/update_record", { jar, body: { resourceId: "admin_users", recordId: member.id, record: { password } } });
+  const before = row(member.id).password_hash;
+  assert.match((await change("Abcdefghi12")).body.error ?? "", /"password" must not be shorter than 12 characters/);
+  assert.equal(row(member.id).password_hash, before, "an 11-character password was stored");
+  assert.equal((await change("Abcdefghij12")).body.ok, true);
+  assert.notEqual(row(member.id).password_hash, before);
+  assert.equal((await signIn(member.email, "Abcdefghij12", "8.8.4.10")).status, 200);
+
+  const id = randomUUID();
+  rowsOf("admin_users").push({
+    id, email: `legacy-${id.slice(0, 8)}@example.com`, role: "operator", created_at: new Date().toISOString(),
+    password_hash: await AdminForth.Utils.generatePasswordHash("Legacy-Pw1"), [TWO_FACTOR_SECRET]: newSecret(),
+  });
+  assert.equal((await signIn(`legacy-${id.slice(0, 8)}@example.com`, "Legacy-Pw1", "8.8.4.11")).body.redirectTo, "/confirm2fa");
 });
 
 test("a correct code whose value is below 100000 signs in: codes are checked by RFC 6238, which zero-pads", async (t) => {

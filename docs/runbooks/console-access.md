@@ -114,6 +114,34 @@ SQL
 It prints what the reset above prints. The second factor stays as it was. If
 that is lost too, run the reset above as well.
 
+## Too many failed sign-ins
+
+The sign-in form answers `Too many failed sign-ins. Try again in 15 min.` (or
+a shorter wait) when one of two limits holds a password try back:
+
+- **One address at one account.** After 5 wrong passwords from one address,
+  that address waits 15 minutes before it may try that account again. A
+  correct password clears its count.
+- **One account from anywhere.** After 10 wrong passwords from any
+  addresses, each try from an address the account has not signed in from in
+  the last 30 days waits 1 second, then 2, 4 and so on, up to 15 minutes. A
+  day with no wrong password clears the count. An address the account signed
+  in from skips this wait, so guesses from elsewhere never keep the owner out
+  of their usual address.
+
+A name no account has is limited the same way, so the answer never shows
+whether an account exists. Each hold writes a **Held back sign-ins** row to
+the audit log. Its actor is the console. The row names the account, the
+address, the counts and the wait. A name no account has shows as `unknown`.
+The row never holds a password or a typed name.
+
+The counts live in the console's memory, so a restart clears them and every
+address is unfamiliar until its next correct password. Behind a TLS
+terminator, set `ADMINFORTH_CLIENT_IP_HEADER` (see
+[production.env.reference](../../application/deploy/production/production.env.reference)).
+Without it, AdminForth reads private addresses as no address, and all such
+clients share one count.
+
 ## Signing an account out
 
 A new password set under Users ends every session the account had. If you
