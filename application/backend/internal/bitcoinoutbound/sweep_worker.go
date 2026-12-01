@@ -31,9 +31,7 @@ const (
 	sweepCoinLeaseDuration = 600 * time.Second
 	sweepRetryDelay        = 60 * time.Second
 	sweepPollInterval      = 30 * time.Second
-	// Slow on purpose: sweeping more often than deposits arrive wastes fees.
-	sweepOpenInterval     = 15 * time.Minute
-	sweepBroadcastTimeout = 45 * time.Second
+	sweepBroadcastTimeout  = 45 * time.Second
 )
 
 func (settings SweepSettings) SweepWorkerConfig(networkID uuid.UUID) WorkerConfig {
@@ -49,11 +47,11 @@ func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []task
 	if w == nil || !settings.Enabled {
 		return nil
 	}
-	open := sweepOpenInterval
+	// The open asks every poll, paced by the network's auto sweep interval (SweepIntervalHeld), as the planner is.
 	poll := cmp.Or(settings.PollInterval, sweepPollInterval)
 	return []tasks.Task{
 		{
-			Name: "canonical-bitcoin-sweep-open", Timeout: time.Minute, CycleDelay: &open,
+			Name: "canonical-bitcoin-sweep-open", Timeout: time.Minute, CycleDelay: &poll,
 			Do: func(ctx context.Context) error { return w.OpenSweep(ctx, network, settings) },
 		},
 		{
@@ -102,15 +100,16 @@ func (w *Worker) OpenSweep(
 	if held, err := w.store.SweepIntervalHeld(ctx, network.BlockchainID); err != nil || held {
 		return err
 	}
-	return w.OpenSweepNow(ctx, network)
+	return w.OpenSweepNow(ctx, network, settings)
 }
 
-// A person's Sweep now: one run per network in flight (uq_bitcoin_sweep_runs_in_flight), the scheduled open's or this.
-func (w *Worker) OpenSweepNow(ctx context.Context, network SweepNetwork) error {
+// A person's Sweep now: one run per network in flight (uq_bitcoin_sweep_runs_in_flight), the scheduled open's or this,
+// and only over coins that reach the minimum.
+func (w *Worker) OpenSweepNow(ctx context.Context, network SweepNetwork, settings SweepSettings) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	_, err := w.store.OpenSweep(ctx, network, w.config.Owner)
+	_, err := w.store.OpenSweep(ctx, network, w.config.Owner, settings.MinimumSweepSat)
 	if errors.Is(err, ErrNoSweepWork) ||
 		errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) {
 		return nil
@@ -155,6 +154,17 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	}
 	if err != nil {
 		return err
+	}
+	if run.ReservationID == nil {
+		retired, err := w.store.RetireSweepBelowMinimum(ctx, *run, settings.MinimumSweepSat)
+		if err != nil {
+			return errors.Join(err, w.releaseSweep(ctx, *run, "coins_unread", SweepWaited))
+		}
+		if retired {
+			applog.L().Info("a Bitcoin consolidation whose coins no longer reach BITCOIN_SWEEP_MINIMUM_SAT was "+
+				"retired as below_sweep_minimum; the next one opens once deposits reach it", "run", run.ID)
+			return nil
+		}
 	}
 	policy := SweepPolicy{
 		MinimumSweepSat:   settings.MinimumSweepSat,

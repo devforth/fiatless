@@ -39,7 +39,8 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	}
 	payout, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("clock-payout-"+key),
 		repositories.CreateWithdrawalParams{
-			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
 			DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
 			FeePolicy: "normal", RequestedBy: "bootstrap-key",
 		})

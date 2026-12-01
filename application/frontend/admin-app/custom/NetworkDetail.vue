@@ -8,7 +8,7 @@
       <div class="console-page-actions">
         <span v-if="sweepNow" class="network-last s-muted whitespace-nowrap text-sm">{{ sweepLine }}</span>
         <!-- A Dialog's trigger is w-full: the span keeps it to the button. -->
-        <span v-if="sweepNow" class="inline-flex"><SweepNow :record="{ id, name: title }" :admin-user="user" :symbols="symbols" @opened="refresh('sweep')" /></span>
+        <span v-if="sweepNow" class="inline-flex"><SweepNow :record="{ id, name: title }" :admin-user="user" @opened="refresh('sweep')" /></span>
         <AutoSweep :network-id="id" :admin-user="user" :state="sweep" @changed="refresh('sweep')" />
         <a v-if="canReceive" :href="`${CONSOLE_BASE_URL}/receive?network=${encodeURIComponent(id)}`" class="s-btn">
           <svg class="network-receive-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
@@ -21,7 +21,7 @@
       <p v-if="error" role="alert" class="s-bad m-0">{{ error }}</p>
       <template v-if="network">
         <LiveUpdates :topics="['sync']" @change="refresh('status')" />
-        <LiveUpdates :topics="['sweeps']" @change="refresh('sweep')" />
+        <LiveUpdates :topics="['sweeps']" @change="refresh('sweep'); refresh('keys')" />
         <LiveUpdates :topics="['balances']" @change="refresh('custody'); refresh('incidents'); refresh('attention')" />
         <LiveUpdates :topics="['payouts', 'cases']" @change="refresh('attention'); refresh('cases')" />
         <p v-for="(message, part) in warnings" :key="part" role="alert" class="s-bad m-0">{{ message }}</p>
@@ -81,10 +81,10 @@
               <div v-if="sweep"><dt>Sweeping</dt><dd>{{ sweepingText(sweep) }}</dd></div>
               <div v-if="sweep"><dt>Last sweep</dt><dd>{{ sweep.last_sweep_at ? agoText(sweep.last_sweep_at, now) : 'Never' }}</dd></div>
               <div v-if="waiting"><dt>Waiting</dt><dd>{{ waiting }}</dd></div>
-              <div v-if="casesRead"><dt>Open cases</dt><dd>{{ payoutCases + sweepCases }}</dd></div>
+              <div v-if="casesRead"><dt>Open cases</dt><dd>{{ openCases }}</dd></div>
             </dl>
 
-            <SweepPanel v-if="can(user, 'blockchains:show')" :network-id="id" :symbols="symbols" />
+            <SweepPanel v-if="can(user, 'blockchains:show')" :network-id="id" />
 
             <div class="network-links">
               <a v-if="can(user, 'wallet_transactions:list')" :href="transactionsHref({ blockchain_id: id })" class="s-link">
@@ -168,7 +168,7 @@ import { consoleCatalog } from "./catalogData";
 import { chainPosition, explorerAddressUrl, fundingNote, historyText, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
 import { answerOf, loadSweepAssets, type SweepState } from "./sweeps";
 import { agoText, homeBalanceRows, treasurySeries, type AssetInfo, type Holding } from "./homeBalances";
-import { assetFigures, attentionLines, confirmationsText, holding, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText, sweepWaiting } from "./networkPage";
+import { KEY_MISMATCH, assetFigures, attentionLines, confirmationsText, holding, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText, sweepWaiting } from "./networkPage";
 import { flowChart, flowDays, flowPoints, type FlowRow } from "./flowBars";
 import { stepChart } from "./stepChart";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "./treasuryReceive";
@@ -215,8 +215,8 @@ const incidents = ref<Incident[]>([]);
 const shortfalls = ref<Shortfall[]>([]);
 const queued = ref<{ id: string; chain_asset_id: string }[]>([]);
 const canTopUp = ref(false);
-const payoutCases = ref(0);
-const sweepCases = ref(0);
+const openCases = ref(0);
+const keyMismatches = ref<{ chain_asset_id: string | null }[]>([]);
 const casesRead = ref(false);
 const holdingsError = ref("");
 const flowError = ref("");
@@ -238,7 +238,6 @@ const mark = computed(() => networkMark(status.value ? networkStatus(checkpoint.
   shortfalls.value.length > 0));
 const scanner = computed(() => (status.value ? scannerText(checkpoint.value, now.value) : "—"));
 const mayChangeRule = computed(() => rule.value !== null && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
-const symbols = computed(() => Object.fromEntries((sweep.value?.assets ?? []).map((asset) => [asset.id, asset.symbol])));
 
 // Dollars come from the same rows Home builds; one asset's network keeps its own units.
 const rows = computed(() => (custody.value ? homeBalanceRows([custody.value], [], null, rates.value, now.value, catalog.value) : []));
@@ -272,7 +271,8 @@ const flow = computed(() => {
 const lines = computed(() => attentionLines({
   adminUser: user.value, checkpoint: checkpoint.value, history: history.value, shortfalls: shortfalls.value, queued: queued.value,
   canTopUp: canTopUp.value, coinOf: (assetId) => catalog.value.find((entry) => entry.id === assetId)?.coin_id,
-  custody: custody.value, payoutCases: payoutCases.value, sweepCases: sweepCases.value,
+  custody: custody.value, openCases: openCases.value, keyMismatches: keyMismatches.value,
+  symbolOf: (assetId) => custody.value?.assets.find((asset) => asset.asset_id === assetId)?.symbol ?? "",
   hrefs: {
     payout: (payout) => (can(user.value, "withdrawals:show") ? `${CONSOLE_BASE_URL}/resource/withdrawals/show/${encodeURIComponent(payout)}` : ""),
     payouts: `${CONSOLE_BASE_URL}/resource/withdrawals`,
@@ -358,13 +358,14 @@ const parts: Record<string, () => unknown> = {
     queued.value = (Array.isArray(answer.withdrawals) ? answer.withdrawals : []).filter((row: Row) => row.blockchain_id === id.value && row.status === "queued");
     canTopUp.value = answer.can_top_up === true;
   }),
-  cases: () => Promise.all([
-    caseCount("outbound_reconciliation_cases"),
-    caseCount("outbound_canonical_reorg_cases"),
-    can(user.value, "outbound_reconciliation_cases:list")
-      ? json("/admin/api/sweeps/cases").then((answer) => (Array.isArray(answer.cases) ? answer.cases.filter((item: Row) => item.network_id === id.value).length : 0))
-      : 0,
-  ]).then(([reconciliation, reorg, sweeps]) => { payoutCases.value = reconciliation + reorg; sweepCases.value = sweeps; casesRead.value = true; }),
+  // A payout's case and a sweep's alike: both are cases of a withdrawal. A reorg case waits for the chain, not a person.
+  cases: () => caseCount("outbound_reconciliation_cases").then((count) => { openCases.value = count; casesRead.value = true; }),
+  // Owner 11-26: a customer address whose key derives another address is set aside, its network page says so.
+  // shortcut: reads the install's 100 newest set-aside items, as Home does; filter by network in the read if more pile up.
+  keys: () => canBalances.value && json("/admin/api/set-aside-items").then((answer) => {
+    keyMismatches.value = (Array.isArray(answer.items) ? answer.items : [])
+      .filter((item: Row) => item.blockchain_id === id.value && item.lane === "sweep_item" && item.failure_code === KEY_MISMATCH);
+  }),
 };
 
 const WORDS: Record<string, string> = {
@@ -372,7 +373,7 @@ const WORDS: Record<string, string> = {
   fees: "Could not read the fee limits.",
   treasury: "Could not read the treasury.", custody: "Could not read balances.", prices: "Could not read prices.",
   binding: "Could not read the treasury binding.",
-  incidents: "Could not read treasury incidents.", attention: "Could not read payouts.", cases: "Could not read cases.",
+  incidents: "Could not read treasury incidents.", keys: "Could not read set-aside items.", attention: "Could not read payouts.", cases: "Could not read cases.",
 };
 
 async function refresh(part: string) {

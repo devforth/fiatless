@@ -123,8 +123,7 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 		t.Fatalf("the door answered %v on a proof above its depth, want %s", err, ops.ConsumedNonceNotProven)
 	}
 	testutil.RequireRefusal(t, fixture.db.Exec(`
-		UPDATE evm_nonce_allocations SET status = 'replaced', terminal_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
+		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 		 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",
 		"an EVM nonce allocation is replaced only on proof that another transaction took its nonce",
 		"replace a payout's allocation on a proof above its depth")
@@ -145,8 +144,7 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 		t.Fatalf("the door answered %v on a count-only proof, want %s", err, ops.ConsumedNonceNotProven)
 	}
 	testutil.RequireRefusal(t, fixture.db.Exec(`
-		UPDATE evm_nonce_allocations SET status = 'replaced', terminal_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
+		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 		 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",
 		"an EVM nonce allocation is replaced only on proof that another transaction took its nonce",
 		"replace a payout's allocation on a count-only proof")
@@ -218,8 +216,7 @@ func TestAProofARewindLeftAboveTheDepthNoLongerFailsAPayout(t *testing.T) {
 				t.Fatalf("the door answered %+v, %v; want %s", failed, err, ops.ConsumedNonceNotProven)
 			}
 			testutil.RequireRefusal(t, fixture.db.Exec(`
-				UPDATE evm_nonce_allocations SET status = 'replaced', terminal_at = clock_timestamp(),
-				       updated_at = clock_timestamp()
+				UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 				 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",
 				"an EVM nonce allocation is replaced only on proof that another transaction took its nonce",
 				"replace a payout's allocation on a proof a rewind left above its depth")

@@ -25,10 +25,10 @@ func TestTheDatabaseRefusesATokenAccountDestination(t *testing.T) {
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
-			created_at, updated_at
+			created_at, updated_at, external_id
 		) VALUES (gen_random_uuid(), ?, ?, 2, 2.5, '2.5',
 			'token_account', ?, 'normal', 'queued', 10, now(), 'solana-test',
-			now(), now())`,
+			now(), now(), gen_random_uuid()::text)`,
 		f.blockchainID, f.assetID, destinationPubkey).Error
 	assertPostgresRefusal(t, err, "23514", "withdrawals_destination_type_check")
 

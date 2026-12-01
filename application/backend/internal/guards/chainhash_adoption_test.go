@@ -13,33 +13,15 @@ import (
 )
 
 // Which families store pkg/chainhash's spelling. Converting one means changing pkg/chainhash, this
-// table and the family's CHECK, then purging and rescanning rows whose keys embed the old spelling.
+// table and the family's CHECK, then purging and rescanning rows whose keys embed the old spelling. Tron, Solana and
+// XRPL send through signed_transaction_intents, which checks no spelling of theirs since the old sweep engine's intent
+// tables left (migration 184).
 var chainhashAdoption = []struct {
 	protocol          chainhash.Protocol
 	table, constraint string
 	stored            string
 	why               string
 }{
-	{
-		protocol:   chainhash.Tron,
-		table:      "tron_sweep_transaction_intents",
-		constraint: "tron_sweep_transaction_intents_transaction_hash_check",
-		stored:     `^[0-9a-f]{64}$`,
-	},
-	{
-		protocol:   chainhash.Solana,
-		table:      "solana_sweep_transaction_intents",
-		constraint: "solana_sweep_transaction_intents_transaction_hash_check",
-		stored:     `^0x[0-9a-f]{128}$`,
-		why: "internal/solanaoutbound/sweep_builder.go emits \"0x\" + hex(signature); " +
-			"chainhash declares base58, which is what a Solana RPC returns",
-	},
-	{
-		protocol:   chainhash.XRPL,
-		table:      "xrpl_sweep_transaction_intents",
-		constraint: "xrpl_sweep_transaction_intents_transaction_hash_check",
-		stored:     `^[0-9A-F]{64}$`,
-	},
 	{
 		protocol:   chainhash.Bitcoin,
 		table:      "bitcoin_transaction_intents",
@@ -90,12 +72,12 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 
 	sort.Strings(converted)
 	sort.Strings(pending)
-	if got, want := strings.Join(converted, ","), "tron,xrpl"; got != want {
+	if got, want := strings.Join(converted, ","), ""; got != want {
 		t.Errorf("converted families = %q, want %q -- if a family just converted, "+
 			"move it and update this expectation; if one regressed, that is a bug",
 			got, want)
 	}
-	if got, want := strings.Join(pending, ","), "bitcoin,solana"; got != want {
+	if got, want := strings.Join(pending, ","), "bitcoin"; got != want {
 		t.Errorf("unconverted families = %q, want %q", got, want)
 	}
 
@@ -103,10 +85,18 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 	if !ok {
 		t.Fatal("pkg/chainhash no longer declares an EVM pattern")
 	}
-	evmArm := constraintRegexes(t, db, "evm_sweep_signed_transaction_intents_tx_hash_check")
+	var guard string
+	if err := db.Raw(`SELECT prosrc FROM pg_proc WHERE proname = 'validate_signed_transaction_intent'`).
+		Scan(&guard).Error; err != nil || guard == "" {
+		t.Fatalf("read validate_signed_transaction_intent: %q, %v", guard, err)
+	}
+	var evmArm []string
+	for _, match := range regexp.MustCompile(`'(\^[^']*\$)'`).FindAllStringSubmatch(guard, -1) {
+		evmArm = append(evmArm, match[1])
+	}
 	if !contains(evmArm, declared) {
-		t.Errorf("the shared intent CHECK enforces %v, which does not include chainhash's "+
-			"EVM pattern %q -- the EVM sweep's only format guard drifted", evmArm, declared)
+		t.Errorf("the shared intent guard enforces %v, which does not include chainhash's "+
+			"EVM pattern %q -- the EVM payout's and sweep's only format guard drifted", evmArm, declared)
 	}
 }
 

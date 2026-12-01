@@ -2,11 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit, sweepSwitchAudit } from "./sweeps.js";
+import { SWEEP_FIELDS, initSweepsApi, sweepPolicyAudit, sweepSessionAudit, sweepSwitchAudit } from "./sweeps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
-import { caseTabsFor } from "../custom/cases.js";
-import { sweepCaseLine } from "../custom/sweeps.js";
+import { CASE_TABS } from "../custom/caseKinds.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -49,7 +48,7 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   const fetchStub = async (url: string, init?: { method?: string; body?: string }) => {
     order.push("proxy");
     fetched.push({ url, method: init?.method, body: init?.body });
-    return new Response(JSON.stringify({ network_id: NETWORK, sessions: [] }), {
+    return new Response(JSON.stringify({ network_id: NETWORK, sessions: [], sweeps: [] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -100,14 +99,13 @@ async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>, mode = "t
   }
 }
 
-test("the sweep routes are exactly seven, all under the console prefix", () => {
+test("the sweep routes are exactly six, all under the console prefix", () => {
   const { routes } = harness();
   assert.deepEqual(
     [...routes.keys()].sort(),
     [
+      `GET ${CONSOLE_API_BASE}/sweeps`,
       `GET ${CONSOLE_API_BASE}/sweeps/assets`,
-      `GET ${CONSOLE_API_BASE}/sweeps/cases`,
-      `GET ${CONSOLE_API_BASE}/sweeps/sessions`,
       `POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`,
       `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId`,
       `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId/interval`,
@@ -263,7 +261,7 @@ test("a sweep policy's reason must pass the backend's reason rule before anythin
 test("on mainnet every sweep route reads and writes sweeping, a write's audit row first", async () => {
   const h = harness();
   for (const [route, req, write] of [
-    [`GET ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, query: { network_id: NETWORK } }, false],
+    [`GET ${CONSOLE_API_BASE}/sweeps`, { adminUser: operator, query: { network_id: NETWORK } }, false],
     [`GET ${CONSOLE_API_BASE}/sweeps/assets`, { adminUser: operator, query: { network_id: NETWORK } }, false],
     [`POST ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, body: { network_id: NETWORK } }, true],
     [`POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`, {
@@ -277,16 +275,9 @@ test("on mainnet every sweep route reads and writes sweeping, a write's audit ro
     h.order.length = 0;
     const { captured, res } = response();
     await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res), "mainnet");
-    assert.equal(captured.status, 200, route);
+    assert.equal(captured.status ?? 200, 200, route);
     assert.deepEqual(h.order, write ? ["audit", "proxy"] : ["proxy"], route);
   }
-  const listed = async () => new Response(JSON.stringify({ cases: [], total: 0 }), {
-    status: 200, headers: { "content-type": "application/json" },
-  });
-  const cases = response();
-  await withProxy(listed as never, () => h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps/cases`)!(
-    { adminUser: session("operator", ["outbound_reconciliation_cases:list"]), query: {} }, cases.res), "mainnet");
-  assert.deepEqual(cases.captured.body, { cases: [], total: 0 });
 });
 
 const SWITCH = `POST ${CONSOLE_API_BASE}/sweeps/networks/:networkId`;
@@ -381,20 +372,20 @@ test("the auto sweep interval is audited with its minutes and reason, then forwa
 
 test("the reads forward the network id and need only blockchains:show", async () => {
   const h = harness();
-  for (const path of ["sessions", "assets"]) {
+  for (const path of ["", "/assets"]) {
     const { captured, res } = response();
     await withProxy(h.fetchStub as never, () =>
-      h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps/${path}`)!(
+      h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps${path}`)!(
         { adminUser: observer, query: { network_id: NETWORK } },
         res,
       ),
     );
-    assert.equal(captured.status, 200, path);
-    assert.ok(h.fetched.at(-1)!.url.endsWith(`/api/v1/sweeps/${path}?network_id=${NETWORK}`), h.fetched.at(-1)!.url);
+    assert.equal(captured.status ?? 200, 200, path);
+    assert.ok(h.fetched.at(-1)!.url.endsWith(`/api/v1/sweeps${path}?network_id=${NETWORK}`), h.fetched.at(-1)!.url);
 
     const refused = response();
     await withProxy(h.fetchStub as never, () =>
-      h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps/${path}`)!(
+      h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps${path}`)!(
         { adminUser: observer, query: { network_id: "1 OR 1=1" } },
         refused.res,
       ),
@@ -409,6 +400,7 @@ test("the audit builders name the target and never the service key", () => {
   assert.equal(session.targetId, NETWORK);
   assert.deepEqual(session.metadata.submitted_fields, ["network_id", "extra"]);
   assert.equal(sweepSessionAudit(operator as never, {}).targetId, "unspecified");
+  assert.deepEqual(session.after, { requested: "sweep_now" });
   const row = buildConsoleAuditRow(session as never);
   assert.equal(row.action, "admin_console.sweeps.run");
 
@@ -423,72 +415,44 @@ test("the audit builders name the target and never the service key", () => {
   assert.deepEqual(turned.metadata.submitted_fields, ["enabled", "reason"]);
 });
 
-const CASE_READER = session("observer", ["outbound_reconciliation_cases:list"]);
-const LEG = "4c2b1a09-8f7e-4d6c-9b5a-3e2d1c0b9a88";
-const sweepCase = (reason: string, lastCode: string | null) => ({
-  id: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", network_id: NETWORK, chain_name: "Ethereum", network: "sepolia",
-  leg_id: LEG, leg_kind: "native_transfer", symbol: "ETH", reason, last_code: lastCode,
-  attention_requested_at: "2026-09-26T08:00:00Z", age_seconds: 5400,
-});
-
-async function readCases(adminUser: unknown, answer: unknown, status = 200) {
+// Whoever may open a network reads its sweeps: no field key covers them, so no customer address or hash leaves.
+test("a sweep leaves the console with its listed fields and whether it was sent, never an address or a hash", async () => {
   const h = harness();
-  const { captured, res } = response();
-  const stub = async (url: string, init?: { method?: string }) => {
-    h.fetched.push({ url, method: init?.method });
-    return new Response(JSON.stringify(answer), { status, headers: { "content-type": "application/json" } });
+  const listed = {
+    id: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", network_id: NETWORK, kind: "sweep", chain_asset_id: ASSET, asset_key: "native",
+    symbol: "TRX", amount: "35", fee: "1.1", status: "failed", failure_code: "sweep_stale", waiting_code: null,
+    after_withdrawal_id: null, created_at: "2026-12-01T08:00:00Z", completed_at: "2026-12-01T08:01:00Z",
   };
-  await withProxy(stub as never, () => h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps/cases`)!({ adminUser, query: {} }, res));
-  return { ...captured, fetched: h.fetched, audited: h.rows };
-}
-
-test("sweep cases are for whoever reads payout cases, and nobody else", async () => {
-  for (const permissions of [[BLOCKCHAINS_SHOW, SWEEPS_RUN, "outbound_reconciliation_cases:show"], []]) {
-    const refused = await readCases(session("operator", permissions), { cases: [], total: 0 });
-    assert.equal(refused.status, 403);
-    assert.deepEqual(refused.body, { error: "Your role does not hold outbound_reconciliation_cases:list" });
-    assert.deepEqual(refused.fetched, []);
-  }
-  const read = await readCases(CASE_READER, { cases: [], total: 0 });
-  assert.equal(read.status, undefined, "answered with the default 200");
-  assert.deepEqual(read.body, { cases: [], total: 0 });
-  assert.equal(read.fetched.length, 1);
-  assert.equal(new URL(read.fetched[0].url).pathname + new URL(read.fetched[0].url).search, "/api/v1/sweeps/cases");
-  assert.equal(read.fetched[0].method, "GET");
-  assert.deepEqual(read.audited, [], "a read wrote an audit row");
-});
-
-test("a sweep case leaves the console with its listed fields only, never an address or a hash", async () => {
-  const planted = {
-    ...sweepCase("nonce_consumed_elsewhere", "nonce_consumed_elsewhere"),
-    source_address: "0x52908400098527886e0f7030069857d2e4169ee7",
-    destination_address: "0xtreasury00000000000000000000000000000000",
-    tx_hash: "0xfeedfeedfeed",
+  const planted = { ...listed, source_address: "TAcmeCustomerNiLe00000000000000042", destination_address: "TTreasuryAddr", tx_hash: "feedfeed" };
+  const answer = (body: unknown, status = 200) => async (url: string) => {
+    h.fetched.push({ url });
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   };
-  // The backend sends the oldest hundred; total says how many wait in all.
-  const read = await readCases(CASE_READER, { cases: [planted], total: 130, treasury: "0xtreasury" });
-  assert.deepEqual(read.body, { cases: [sweepCase("nonce_consumed_elsewhere", "nonce_consumed_elsewhere")], total: 130 });
-  assert.doesNotMatch(JSON.stringify(read.body), /0x5290|0xtreasury|0xfeed/);
-});
-
-test("a backend that cannot list the cases is a state, not rows", async () => {
+  const read = async (stub: unknown) => {
+    const { captured, res } = response();
+    await withProxy(stub as never, () => h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps`)!({ adminUser: observer, query: { network_id: NETWORK } }, res));
+    return captured;
+  };
+  const sent = await read(answer({ network_id: NETWORK, sweeps: [planted, { ...listed, id: "x", tx_hash: null }] }));
+  assert.deepEqual(sent.body, { network_id: NETWORK, sweeps: [{ ...listed, sent: true }, { ...listed, id: "x", sent: false }] });
+  assert.doesNotMatch(JSON.stringify(sent.body), /TAcme|TTreasury|feedfeed/);
+  assert.deepEqual(Object.keys((sent.body as { sweeps: object[] }).sweeps[0]).sort(), [...SWEEP_FIELDS, "sent"].sort());
+  assert.ok(h.fetched.at(-1)!.url.endsWith(`/api/v1/sweeps?network_id=${NETWORK}`), h.fetched.at(-1)!.url);
   // A refusal that happens to carry a list is still a refusal.
-  for (const [answer, status] of [[{ error: "private detail" }, 500], [{ detail: "no list" }, 200], [null, 404], [{ cases: [], total: 0 }, 503]] as const) {
-    const read = await readCases(CASE_READER, answer, status);
-    assert.equal(read.status, status === 200 ? 502 : status);
-    assert.deepEqual(read.body, { error: "Sweep cases are unavailable" });
+  for (const [body, status] of [[{ error: "private detail" }, 500], [{ detail: "no list" }, 200], [{ sweeps: [] }, 503]] as const) {
+    const refused = await read(answer(body, status));
+    assert.equal(refused.status, status === 200 ? 502 : status);
+    assert.deepEqual(refused.body, { error: "Sweeps are unavailable" });
   }
+  assert.equal(h.rows.length, 0, "a read wrote an audit row");
 });
 
-test("the Cases page reads sweep cases in both modes, and only for a case reader", () => {
-  const sweepsTab = (...permissions: string[]) => caseTabsFor({ permissions }).some((tab) => tab.id === "sweeps");
-  assert.equal(sweepsTab("outbound_reconciliation_cases:list"), true);
-  assert.equal(sweepsTab("outbound_canonical_reorg_cases:list", "deposit_gaps:list", "custom:balances.read"), false);
-  // Both modes mount the sweep routes: the tab follows the key alone, and its read never asks the mode.
-  const page = readFileSync(new URL("../custom/Cases.vue", import.meta.url), "utf8");
-  const read = page.slice(page.indexOf("async sweeps(which)"), page.indexOf("async function readNetworks"));
-  assert.match(read, /json\("\/admin\/api\/sweeps\/cases"\)/);
-  assert.doesNotMatch(read, /mode/i);
+// A sweep's case is a withdrawal's: it waits in Payouts with its tag, and no route or tab lists sweep cases apart.
+test("no sweep case route or Sweeps tab is left", () => {
+  assert.deepEqual(CASE_TABS.map((tab) => tab.id), ["payouts", "treasury", "gaps", "arrivals"]);
+  for (const file of ["../custom/Cases.vue", "../custom/NetworkDetail.vue", "./sweeps.ts"]) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /sweeps\/cases/, file);
+  }
 });
 
 test("both modes read sweeping, with no mode note; the Networks list reads no sweep route", () => {
@@ -512,7 +476,7 @@ test("the network page reads sweeping in both modes and puts Sweep now and Auto 
   assert.match(page, /<span v-if="sweepNow" class="network-last[^"]*">\{\{ sweepLine \}\}<\/span>/);
   assert.match(page, /<span v-if="sweepNow" class="inline-flex"><SweepNow /, "Sweep now shows where no session can open");
   assert.match(page, /<AutoSweep :network-id="id" :admin-user="user" :state="sweep" @changed="refresh\('sweep'\)" \/>/);
-  assert.match(page, /<LiveUpdates :topics="\['sweeps'\]" @change="refresh\('sweep'\)" \/>/, "the switch misses the sweeps topic");
+  assert.match(page, /<LiveUpdates :topics="\['sweeps'\]" @change="refresh\('sweep'\); refresh\('keys'\)" \/>/, "the switch misses the sweeps topic");
   // Both sit in the top bar with the page's other buttons.
   const bar = page.slice(page.indexOf(":to=\"`#${TOP_ACTIONS_ID}`\""), page.indexOf("</Teleport>", page.indexOf("TOP_ACTIONS_ID")));
   assert.match(bar, /<SweepNow /);
@@ -530,22 +494,4 @@ test("the Auto sweep switch renders only for custom:sweeps.run and posts its ver
   assert.match(view, />Not running in this deployment</);
   assert.match(view, /setSweepSwitch\(props\.networkId, !props\.state\.auto_sweep, reason\.value\)/);
   assert.match(view, /disabled: pending\.value \|\| !reason\.value\.trim\(\)/, "the switch posts without a reason");
-});
-
-test("each reason reads as words, with the last code beside it when it says more", () => {
-  const line = (reason: string, last: string | null) => sweepCaseLine(sweepCase(reason, last));
-  assert.deepEqual(line("max_fee_below_base_fee", "max_fee_below_base_fee"), {
-    leg: "Transfer · ETH", reason: "No block takes it at its signed fee", lastCode: "", waited: "1 h",
-  });
-  assert.equal(line("nonce_consumed_elsewhere", "nonce_consumed_elsewhere").reason, "Another transaction took its nonce");
-  assert.deepEqual(line("reconciliation_attempts_exhausted", "reconciliation_lookup_failed"), {
-    leg: "Transfer · ETH", reason: "Reconciliation ran out of attempts", lastCode: "Last: reconciliation lookup failed", waited: "1 h",
-  });
-  // A code nobody worded yet still shows, as words; an Object key is no wording.
-  assert.equal(line("reappearance_timed_out", null).reason, "reappearance timed out");
-  assert.equal(line("constructor", null).reason, "constructor");
-  assert.equal(sweepCaseLine({ ...sweepCase("x", null), leg_kind: "__proto__" }).leg, "  proto   · ETH");
-  assert.equal(sweepCaseLine({ ...sweepCase("x", null), leg_kind: "gas_top_up", symbol: "USDT" }).leg, "Gas top-up · USDT");
-  assert.equal(sweepCaseLine({ ...sweepCase("x", null), age_seconds: 59 }).waited, "0 min");
-  assert.equal(sweepCaseLine({ ...sweepCase("x", null), age_seconds: 3 * 86400 }).waited, "3 d");
 });

@@ -2,7 +2,6 @@ package repositories_test
 
 import (
 	"context"
-	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,25 +9,19 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/evmsweep"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 )
 
+// Bitcoin's consolidation tables: the other families' sweeps are withdrawals.
 var databaseRoleSweepTables = []string{
-	"evm_sweep_sessions",
-	"evm_sweep_items",
-	"evm_sweep_balance_observations",
-	"evm_sweep_native_plans",
-	"evm_sweep_erc20_balance_observations",
-	"evm_sweep_erc20_plans",
-	"evm_sweep_erc20_plan_legs",
+	"bitcoin_sweep_runs",
+	"bitcoin_sweep_intents",
+	"bitcoin_sweep_broadcast_attempts",
+	"bitcoin_sweep_transaction_links",
 }
 
 var databaseRoleAdminBaselineReads = []string{
@@ -85,11 +78,10 @@ var databaseRoleAdminReads = append(
 	"outbound_fee_limit_holds",
 	// Migration 160: each network's auto sweep switch, which the network pages show.
 	"chain_sweep_switches",
-	// Migration 161, the Cases page: undecided arrivals per payment, counted for its badge, and sweep cases for the badge.
+	// Migration 161, the Cases page: undecided arrivals per payment, counted for its badge.
 	"unrequested_arrivals",
 	"unrequested_arrival_incidents",
 	"unrequested_arrival_payments",
-	"evm_sweep_reconciliation_cases",
 	// Migration 161: an asset's coin symbol, a view, so no read needs chain_assets or the legacy tokens; what an address asked for.
 	"chain_asset_symbols",
 	"deposit_wallet_requested_assets",
@@ -574,204 +566,6 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 	if got := enrol(replayed, "SECRETONE", 100, "hash-one"); got != 0 || state(replayed) != "-/100/0" {
 		t.Fatalf("a spent code enrolled: %d rows, state %s", got, state(replayed))
 	}
-}
-
-func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsTheRuntimeRole(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	asset := seedOutboundAssetFixture(t, db)
-	wallet := newSweepDepositWallet(t, db, asset)
-	ensureSweepFixtureEnabled(t, db, asset)
-	var checkpoint models.ChainSyncCheckpoint
-	if err := db.Where("blockchain_id = ? AND stream = ?", asset.BlockchainID, "live:evm:canonical:v1").
-		Take(&checkpoint).Error; err != nil {
-		t.Fatal(err)
-	}
-	var block models.ChainBlock
-	if checkpoint.LastBlockID == nil || db.First(&block, "id = ?", checkpoint.LastBlockID).Error != nil {
-		t.Fatal("load role-boundary canonical block")
-	}
-	policyID := seedNativeObservationPolicy(t, db, asset.BlockchainID)
-	confirmedRaw := seedNativeObservationEffect(t, db, asset, wallet, block, policyID, "1")
-
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		store, err := evmsweep.NewStore(runtime, sweepPolicySet(t, asset))
-		if err != nil {
-			t.Fatal(err)
-		}
-		session, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-			BlockchainID: asset.BlockchainID,
-			ChainAssetID: asset.NativeAssetID, RequestToken: uuid.New(),
-			CreatedBy: "database-role-boundary-test",
-		})
-		if err != nil {
-			t.Fatalf("runtime queue native session: %v", err)
-		}
-		lease, err := store.ClaimPlanningForNetworks(
-			context.Background(), "database-role-runtime", time.Minute,
-			[]uuid.UUID{asset.BlockchainID},
-		)
-		if err != nil {
-			t.Fatalf("runtime claim native session: %v", err)
-		}
-		page, err := store.AdvancePlanningPage(context.Background(), *lease, 10)
-		if err != nil || !page.Completed || page.Enrolled != 1 || page.Skipped != 0 {
-			t.Fatalf("runtime page native session = %+v err=%v", page, err)
-		}
-		var item models.EVMSweepItem
-		if err := runtime.Where("session_id = ?", session.ID).Take(&item).Error; err != nil {
-			t.Fatalf("runtime load native item: %v", err)
-		}
-		fixture := nativeObservationFixture{
-			db: runtime, asset: asset, store: store, item: item, wallet: wallet,
-			checkpoint: checkpoint, block: block, policyID: policyID, confirmedRaw: confirmedRaw,
-		}
-		balanceNode := &fakeNativeBalanceNode{
-			chainID: big.NewInt(8453), balance: big.NewInt(2_000_000_000_000_000_000),
-			wantHash: common.HexToHash(*block.BlockHash),
-		}
-		observation, replayed, err := store.ObserveNativeBalance(
-			context.Background(), item.ID,
-			nativeObservationNetwork(t, fixture, "role-boundary-balance", balanceNode),
-		)
-		if err != nil || replayed {
-			t.Fatalf("runtime native observation = %+v replayed=%t err=%v", observation, replayed, err)
-		}
-		replayedObservation, replayed, err := store.ObserveNativeBalance(
-			context.Background(), item.ID,
-			nativeObservationNetwork(t, fixture, "role-boundary-replay", balanceNode),
-		)
-		if err != nil || !replayed || replayedObservation.ID != observation.ID {
-			t.Fatalf("runtime native observation replay = %+v replayed=%t err=%v",
-				replayedObservation, replayed, err)
-		}
-
-		planningNode := &fakeNativePlanningNode{
-			chainID:     big.NewInt(8453),
-			header:      &types.Header{Number: big.NewInt(block.Position)},
-			gasEstimate: 21_000,
-			gasPrice:    big.NewInt(2),
-		}
-		plan, replayed, err := store.PlanNativeLeg(
-			context.Background(), item.ID, observation.ID,
-			nativePlanningNetwork(t, fixture, "role-boundary-fee", planningNode),
-		)
-		if err != nil || replayed || plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
-			t.Fatalf("runtime native plan = %+v replayed=%t err=%v", plan, replayed, err)
-		}
-		replayedPlan, replayed, err := store.PlanNativeLeg(
-			context.Background(), item.ID, observation.ID,
-			nativePlanningNetwork(t, fixture, "role-boundary-fee-replay",
-				&fakeNativePlanningNode{chainID: big.NewInt(8453)}),
-		)
-		if err != nil || !replayed || replayedPlan.ID != plan.ID {
-			t.Fatalf("runtime native plan replay = %+v replayed=%t err=%v", replayedPlan, replayed, err)
-		}
-	})
-}
-
-func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsTheRuntimeRole(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	asset := seedOutboundAssetFixture(t, db)
-	wallet := newSweepDepositWallet(t, db, asset)
-	ensureSweepFixtureEnabled(t, db, asset)
-	var checkpoint models.ChainSyncCheckpoint
-	if err := db.Where("blockchain_id = ? AND stream = ?", asset.BlockchainID, "live:evm:canonical:v1").
-		Take(&checkpoint).Error; err != nil {
-		t.Fatal(err)
-	}
-	var block models.ChainBlock
-	if checkpoint.LastBlockID == nil || db.First(&block, "id = ?", checkpoint.LastBlockID).Error != nil {
-		t.Fatal("load ERC-20 role-boundary canonical block")
-	}
-	policyID := seedNativeObservationPolicy(t, db, asset.BlockchainID)
-	fixture := erc20ObservationFixture{
-		db: db, asset: asset, wallet: wallet,
-		checkpoint: checkpoint, block: block, policyID: policyID,
-	}
-	fixture.confirmedTokenRaw = seedERC20ObservationEffect(
-		t, fixture, asset.TokenAssetID, 6, "1500.25", models.ChainEffectKindBalanceDelta,
-	)
-	fixture.confirmedNativeRaw = seedERC20ObservationEffect(
-		t, fixture, asset.NativeAssetID, 18, "0.0000000000002", models.ChainEffectKindBalanceDelta,
-	)
-
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		store, err := evmsweep.NewStore(runtime, sweepPolicySet(t, asset))
-		if err != nil {
-			t.Fatal(err)
-		}
-		session, err := store.QueueSession(t.Context(), evmsweep.QueueSessionRequest{
-			BlockchainID: asset.BlockchainID,
-			ChainAssetID: asset.TokenAssetID, RequestToken: uuid.New(),
-			CreatedBy: "database-role-erc20-boundary-test",
-		})
-		if err != nil {
-			t.Fatalf("runtime queue ERC-20 session: %v", err)
-		}
-		lease, err := store.ClaimPlanningForNetworks(
-			t.Context(), "database-role-erc20-runtime", time.Minute,
-			[]uuid.UUID{asset.BlockchainID},
-		)
-		if err != nil {
-			t.Fatalf("runtime claim ERC-20 session: %v", err)
-		}
-		page, err := store.AdvancePlanningPage(t.Context(), *lease, 10)
-		if err != nil || !page.Completed || page.Enrolled != 1 || page.Skipped != 0 {
-			t.Fatalf("runtime page ERC-20 session = %+v err=%v", page, err)
-		}
-		var item models.EVMSweepItem
-		if err := runtime.Where("session_id = ?", session.ID).Take(&item).Error; err != nil {
-			t.Fatalf("runtime load ERC-20 item: %v", err)
-		}
-		fixture.db, fixture.store, fixture.item = runtime, store, item
-		balanceNode := &fakeERC20BalanceNode{
-			chainID: big.NewInt(8453), tokenBalance: big.NewInt(1_200_000_000),
-			nativeBalance: big.NewInt(180_000),
-		}
-		observation, replayed, err := store.ObserveERC20Balances(
-			t.Context(), item.ID,
-			erc20ObservationNetwork(t, fixture, "role-boundary-erc20-balance", balanceNode),
-		)
-		if err != nil || replayed {
-			t.Fatalf("runtime ERC-20 observation = %+v replayed=%t err=%v",
-				observation, replayed, err)
-		}
-		replayedObservation, replayed, err := store.ObserveERC20Balances(
-			t.Context(), item.ID,
-			erc20ObservationNetwork(t, fixture, "role-boundary-erc20-replay", balanceNode),
-		)
-		if err != nil || !replayed || replayedObservation.ID != observation.ID {
-			t.Fatalf("runtime ERC-20 observation replay = %+v replayed=%t err=%v",
-				replayedObservation, replayed, err)
-		}
-
-		policy := erc20PlanningPolicy()
-		planningNode := &fakeERC20PlanningNode{
-			chainID: big.NewInt(8453), headerPosition: observation.BlockPosition,
-			gasEstimates: []uint64{65_000}, gasPrice: big.NewInt(2),
-		}
-		plan, legs, replayed, err := store.PlanERC20Legs(
-			t.Context(), item.ID, observation.ID,
-			erc20PlanningNetwork(t, fixture, "role-boundary-erc20-fee", planningNode, policy),
-		)
-		if err != nil || replayed || plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer ||
-			len(legs) != 1 {
-			t.Fatalf("runtime ERC-20 plan = %+v legs=%d replayed=%t err=%v",
-				plan, len(legs), replayed, err)
-		}
-		replayedPlan, replayedLegs, replayed, err := store.PlanERC20Legs(
-			t.Context(), item.ID, observation.ID,
-			erc20PlanningNetwork(t, fixture, "role-boundary-erc20-fee-replay",
-				&fakeERC20PlanningNode{chainID: big.NewInt(8453)}, policy),
-		)
-		if err != nil || !replayed || replayedPlan.ID != plan.ID ||
-			len(replayedLegs) != 1 || replayedLegs[0].ID != legs[0].ID {
-			t.Fatalf("runtime ERC-20 plan replay = %+v legs=%d replayed=%t err=%v",
-				replayedPlan, len(replayedLegs), replayed, err)
-		}
-	})
 }
 
 func databaseRoleUpdateColumns(t *testing.T, db *gorm.DB, role, table string) []string {

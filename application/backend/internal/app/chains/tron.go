@@ -25,10 +25,11 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/depositrecon"
 	depositreaders "fiatless/internal/depositrecon/readers"
-	"fiatless/internal/evmsweep"
 	historytron "fiatless/internal/historybackfill/tron"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/repositories"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	trontokenmeta "fiatless/internal/tokenmeta/tron"
@@ -71,7 +72,7 @@ type tronConfig struct {
 
 	Outbound tronoutbound.TaskConfig
 
-	Sweep evmsweep.TronSweepTaskConfig
+	Sweep tronSweepConfig
 }
 
 type tronChain struct {
@@ -85,7 +86,8 @@ type tronChain struct {
 	// Raw client: the outbound lane needs the broadcast call the ingestion view hides.
 	grpcClient       *tron_grpc.TronClient
 	withdrawalWorker *tronoutbound.Worker
-	sweepWorker      *evmsweep.TronSweepWorker
+	sweepWorker      *tronoutbound.SweepWorker
+	sweepPlanner     *sweeps.Planner
 	custody          *treasuryreaders.Tron
 	// The custody reader's solidity node, which the deposit reconciliation reads through too.
 	solidity *treasuryreaders.TronSolidity
@@ -260,9 +262,9 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron withdrawal worker: %w", err)
 	}
-	sweeper, err := c.buildSweepWorker(bundle)
+	sweeper, planner, err := c.buildSweepLane(bundle)
 	if err != nil {
-		return fmt.Errorf("compose canonical Tron sweep worker: %w", err)
+		return fmt.Errorf("compose canonical Tron sweep lane: %w", err)
 	}
 	solidity, err := treasuryreaders.DialTronSolidity(c.solidityNodeAddress(), c.cfg.RPS, c.nodeTLS(),
 		c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient())
@@ -275,85 +277,69 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}
 	c.bundle = bundle
 	c.withdrawalWorker = worker
-	c.sweepWorker = sweeper
+	c.sweepWorker, c.sweepPlanner = sweeper, planner
 	c.custody, c.solidity = custody, solidity
 	return nil
 }
 
 // No mainnet refusal: unswept balances are a cost decision, not stuck customer money.
-func (c *tronChain) buildSweepWorker(
-	bundle *tronruntime.Bundle,
-) (*evmsweep.TronSweepWorker, error) {
+func (c *tronChain) buildSweepLane(bundle *tronruntime.Bundle) (*tronoutbound.SweepWorker, *sweeps.Planner, error) {
 	networkID := bundle.NetworkID()
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
 	if !c.cfg.Sweep.Enabled || c.halt != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if c.grpcClient == nil {
-		return nil, errors.New("Tron sweeping requires an initialized node client")
-	}
-	if _, err := resolveTronSweepPolicies(c.cfg.Sweep); err != nil {
-		return nil, fmt.Errorf("resolve Tron sweep configuration: %w", err)
+		return nil, nil, errors.New("Tron sweeping requires an initialized node client")
 	}
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Tron"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The bundle parameter, not c.bundle: Provision assigns that only after this returns. On when unset, the lane is
 	// left out and named on /readyz rather than taking the chain's deposits down with it.
 	if err := tronSweepHistoryGate(bundle.HasHistory()); err != nil {
 		c.sweepSkipped = err.Error()
 		applog.L().Error("Tron sweep lane skipped", "reason", c.sweepSkipped)
-		return nil, nil
+		return nil, nil, nil
 	}
 	policies, err := tronSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
-		[]evmsweep.PolicyNetwork{tronSweepPolicyChain.network(networkID, 0, reference)})
+		[]sweeps.PolicyNetwork{tronSweepPolicyChain.network(networkID, 0, reference)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
-	config := c.cfg.Sweep
-
-	node, err := evmsweep.NewTronSweepNode(c.grpcClient)
+	store, err := tronoutbound.NewStore(c.deps.DB)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	observation, err := evmsweep.NewTronObservationNetwork(
-		networkID, reference, tronSweepProviderID, node,
-	)
+	read, err := tronoutbound.NewReadNode(c.grpcClient)
 	if err != nil {
-		return nil, err
-	}
-	planning, err := evmsweep.NewTronPlanningNetwork(
-		networkID, reference, tronSweepProviderID, node,
-		evmsweep.TronFeePolicyDigest(),
-	)
-	if err != nil {
-		return nil, err
-	}
-	planning = planning.WithFeeLimit(c.cfg.Outbound.FeeLimitSun)
-
-	store, err := evmsweep.NewStore(c.deps.DB, policies)
-	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	keys, err := tronoutbound.NewDepositKeys(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	resolver, err := evmsweep.NewTronSourceSignerResolver(networkID, keys)
+	config := c.cfg.Outbound.SweepWorkerConfig(networkID)
+	// Owner, 11-26: a sweep signs for a payout's lifetime and is proven absent alike, Tronscan included.
+	if config.Absence, err = tronoutbound.NewTronscanWitness(c.tronscanClient(), reference); err != nil {
+		return nil, nil, err
+	}
+	worker, err := tronoutbound.NewSweepWorker(
+		store, tronOutboundNode{tronoutbound.NewNodeRPC(c.grpcClient), read}, keys, config)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	executions, err := evmsweep.NewTronExecutionStore(c.deps.DB, policies, resolver)
+	planner, err := sweeps.NewPlanner(c.deps.DB, policies, tronoutbound.SweepOwner+"-planner",
+		map[uuid.UUID]sweeps.Family{networkID: sweeps.TronFamily{
+			Node: read, Network: sweeps.ReferenceNetwork{BlockchainID: networkID, Reference: reference},
+			FeeLimitSun: c.cfg.Outbound.FeeLimitSun,
+		}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// Separate broadcaster: TronSweepNode cannot broadcast, so no observation or fee path can move money.
-	return evmsweep.NewTronSweepWorker(
-		store, executions, observation, planning,
-		tronoutbound.NewNodeRPC(c.grpcClient), config.WorkerConfig(),
-	)
+	return worker, planner, nil
 }
 
 func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Worker, error) {
@@ -415,9 +401,7 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
 	}
-	if c.sweepWorker != nil {
-		expected = append(expected, c.sweepWorker.TaskNames(c.cfg.Sweep)...)
-	}
+	expected = append(expected, outbound.TaskNames(c.sweepTasks())...)
 	return validateCanonicalTaskCoverage("Tron", provided, expected)
 }
 
@@ -514,10 +498,14 @@ func (c *tronChain) Tasks() []tasks.Task {
 	if history := c.bundle.HistoryTask(); history != nil {
 		out = append(out, *history)
 	}
-	if c.sweepWorker != nil {
-		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
+	return append(out, c.sweepTasks()...)
+}
+
+func (c *tronChain) sweepTasks() []tasks.Task {
+	if c.sweepWorker == nil {
+		return nil
 	}
-	return out
+	return append(c.sweepWorker.Tasks(c.cfg.Outbound), sweepPlannerTask("tron", c.sweepPlanner, c.cfg.Sweep.PollInterval))
 }
 
 // From the manager the outbound lane signs with: chain_signer_bindings is immutable, so a mismatch is permanent.
@@ -622,10 +610,10 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 func (c *tronChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
 
 func (c *tronChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
-	if c.sweepWorker == nil || c.bundle == nil {
+	if c.bundle == nil {
 		return nil
 	}
-	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
+	return plannerOpeners(c.sweepPlanner, c.bundle.NetworkID())
 }
 
 func (c *tronChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {

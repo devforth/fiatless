@@ -14,7 +14,7 @@ import (
 )
 
 // The policy a network sweeps an asset with until a person sets one; false: it waits for a person's minimum.
-// A parameter, like SweepPolicyValidator: each family's own table lives in evmsweep.
+// A parameter, like SweepPolicyValidator: each family's own table lives in sweeps.
 type SweepDefaults func(namespace, reference string, standard models.AssetStandard, coin string) (
 	minimum, retain string, ok bool)
 

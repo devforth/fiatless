@@ -97,11 +97,10 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/coins", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/coins", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/sweeps/sessions", status: 401, want: public401},
-		{method: "GET", path: "/api/v1/sweeps/sessions", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/sweeps", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/sweeps/assets", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/sweeps/assets/" + id, status: 401, want: public401},
 		{method: "POST", path: "/api/v1/sweeps/networks/" + id, status: 401, want: public401},
-		{method: "GET", path: "/api/v1/sweeps/cases", status: 401, want: public401},
 	}
 	if len(unauthenticated) != len(apiRoutePolicies) {
 		t.Fatalf("table has %d unauthenticated rows, policy table has %d routes", len(unauthenticated), len(apiRoutePolicies))
@@ -116,7 +115,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/static/missing.txt", status: 404, echoesID: true},
 		{method: "GET", path: "/api/v1/does-not-exist", status: 404},
 		{method: "GET", path: "/api/v1/coins/", status: 404},
-		{method: "GET", path: "/api/v1/sweeps", status: 404},
+		{method: "GET", path: "/api/v1/sweeps/cases", status: 404},
 		{method: "GET", path: "/api/v1/blockchains", status: 405},
 		{method: "HEAD", path: "/api/v1/networks", status: 405},
 		{method: "HEAD", path: "/api/v1/coins", status: 405},
@@ -180,7 +179,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/rates/sources", secret: allScopes, body: `{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"reviewed"}`, status: 415,
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/rates/sources", secret: readOnly, status: 403, want: public403, echoesID: true},
-		{method: "GET", path: "/api/v1/sweeps/cases", secret: readOnly, status: 403, want: public403, echoesID: true},
+		{method: "GET", path: "/api/v1/sweeps", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/sweeps/networks/" + id, secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/sweeps/networks/not-a-uuid", secret: allScopes, body: `{"enabled":false,"reason":"x"}`,
 			status: 400, want: invalid("invalid network id"), echoesID: true},

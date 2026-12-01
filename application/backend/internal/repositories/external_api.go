@@ -973,38 +973,6 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			       NULL::uuid,
 			       NULL
 			  FROM listed
-			  JOIN evm_sweep_transaction_links link ON link.chain_transaction_id = listed.id
-			 CROSS JOIN LATERAL (
-			       SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
-			         FROM chain_events event
-			        WHERE event.chain_transaction_id = listed.id
-			       OFFSET 0) AS event
-			 CROSS JOIN LATERAL (
-			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind,
-			              effect.address
-			         FROM chain_effects effect
-			        WHERE effect.event_id = event.id
-			       OFFSET 0) AS effect
-			 WHERE link.blockchain_id = event.blockchain_id
-			   AND effect.blockchain_id = event.blockchain_id
-			   AND event.status <> 'orphaned'
-			   AND effect.kind <> 'fee'
-			   -- The swept wallet's own leg is already the first arm's; taking
-			   -- it here too would post its debit twice.
-			   AND effect.wallet_id IS NULL
-			   -- No lower(): the link columns are CHECK-pinned lowercase hex and
-			   -- EVM ingests case-insensitively, so folding buys nothing here
-			   -- and would silently drop the credit on a case-significant chain.
-			   AND btrim(effect.address) IN (
-			       link.source_address, link.destination_address
-			   )
-			UNION ALL
-			SELECT event.chain_transaction_id,
-			       effect.chain_asset_id,
-			       effect.amount,
-			       NULL::uuid,
-			       NULL
-			  FROM listed
 			  -- A consolidation links one row per address it controls; only the
 			  -- treasury row is the credit. The source rows are deposit wallets
 			  -- and are the first arm's already.
@@ -1481,10 +1449,10 @@ func (s *SQLExternalAPIStore) depositAddressSource(tx *gorm.DB, networkID uuid.U
 	return source, nil
 }
 
-// claim.Key may be empty when params.ExternalID is set: the reference alone replays a retry.
+// claim.Key may be empty: the payout's external_id, which the schema requires, replays a retry.
 func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
-	if claim.Key == "" && params.ExternalID == nil {
-		return StoredCommandResponse{}, fmt.Errorf("%w: a payout needs an external_id or an idempotency key", ErrExternalAPIInvalid)
+	if params.ExternalID == nil {
+		return StoredCommandResponse{}, fmt.Errorf("%w: a payout needs an external_id", ErrExternalAPIInvalid)
 	}
 	if claim.Key != "" {
 		if err := validateIdempotencyClaim(claim); err != nil {
@@ -1519,8 +1487,8 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 		}
 		params.DestinationMemo = &memo
 	}
-	if params.ExternalID != nil && (*params.ExternalID == "" || strings.TrimSpace(*params.ExternalID) != *params.ExternalID ||
-		utf8.RuneCountInString(*params.ExternalID) > 255) {
+	if *params.ExternalID == "" || strings.TrimSpace(*params.ExternalID) != *params.ExternalID ||
+		utf8.RuneCountInString(*params.ExternalID) > 255 {
 		return StoredCommandResponse{}, fmt.Errorf("%w: invalid external_id", ErrExternalAPIInvalid)
 	}
 

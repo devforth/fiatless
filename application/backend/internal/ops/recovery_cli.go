@@ -407,11 +407,10 @@ func printDepositSpends(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 		           ON lower(deposit.address) = lower(effect.address) AND deposit.blockchain_id = effect.blockchain_id
 		        WHERE event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
 		          AND event.status = 'canonical' AND effect.amount < 0)
-		   AND NOT EXISTS (SELECT 1 FROM evm_sweep_signed_transaction_intents AS intent
+		   AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
 		                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
 		   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS intent
 		                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
-		   AND NOT EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = transaction.id)
 		   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_transaction_links AS link
 		                    WHERE link.chain_transaction_id = transaction.id)
 		 ORDER BY blockchain.name, transaction.inclusion_position, transaction.tx_hash`, hold.ID).

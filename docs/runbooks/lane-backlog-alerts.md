@@ -136,20 +136,20 @@ metric named on this page is one this build actually exports.
 | Treasury binding | `fiatless_treasury_binding_halted` | 1 per network whose seed derives another treasury than the bound one; human work (TreasuryBindingHalted, in signer-binding-provisioning.md). |
 | Wallet history | `sum by (status) (fiatless_wallet_history_sync)` | Anything outside `completed` never consolidates. |
 | History jobs | `sum by (status) (fiatless_history_backfill_jobs)` | Per-wallet download backlog. |
-| Withdrawals | `sum by (status) (fiatless_withdrawals)` | Outbound funnel; watch `queued`. |
-| Payouts not on chain | `max by (network_id) (fiatless_withdrawal_unlanded_seconds)` | Absent while every broadcast payout is in a block. |
-| Consolidation (EVM) | `sum by (status) (fiatless_evm_sweep_sessions)` and `sum by (status) (fiatless_evm_sweep_items)` | Treasury funding, planning then per-wallet work. |
-| Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Same, for the chain where it blocks payouts first. |
+| Withdrawals | `sum by (kind, status) (fiatless_withdrawals)` | Payouts, sweeps and gas top-ups by status; watch queued payouts. |
+| Not on chain | `max by (network_id, kind) (fiatless_withdrawal_unlanded_seconds)` | Absent while every broadcast payout, sweep and gas top-up is in a block. |
+| Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Treasury funding on Bitcoin, where a stalled run blocks payouts first. |
 | Deposits not swept | `max by (network_id, asset_id) (fiatless_deposit_unswept_seconds)` | Age of the oldest deposit no sweep has handled; it should fall back with every sweep cycle. |
-| Sweeps waiting for funds | `max by (network_id) (fiatless_sweeps_waiting_for_native_funds)` | Queued sweeps whose fee hold the project's native balance cannot cover; 0 while it can. |
-| Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` and `sum by (status) (fiatless_evm_sweep_reorg_cases)` | Orphaned money transactions. |
-| Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; on EVM only the exact signed transaction landing, or for a sweep leg its nonce proven taken, closes one without a human. |
+| Sweeps waiting for funds | `max by (network_id) (fiatless_sweeps_waiting_for_native_funds)` | Queued sweeps whose fee ceiling the project's native balance cannot hold; 0 while it can. |
+| Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` | Orphaned payouts, sweeps and gas top-ups. |
+| Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` | Parked payout, sweep and gas top-up cases; on EVM only the exact signed transaction landing closes one without a human. |
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
 | Unrequested arrivals | `sum by (network_id) (fiatless_unrequested_arrivals_open)` | Customer addresses holding an asset they did not request; each waits for an operator. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` and `max(fiatless_webhook_oldest_due_delivery_seconds)` | Receiver-side failures, and how far the delivery lane is behind; a few seconds is healthy. `failed` and `superseded` count every delivery that ever ended so; `pending` and `delivering` are what waits now. Delivered deliveries are not counted. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
 | Set-aside items | `sum by (lane) (fiatless_lane_items_quarantined)` | Items a lane stopped retrying after the same failure five times; any non-zero value is human work. |
+| Deposit keys | `sum by (network_id) (fiatless_deposit_keys_set_aside)` | Customer addresses whose key derives another address, set aside at once; any non-zero value is human work. |
 
 ---
 
@@ -166,8 +166,8 @@ serving a partial one. A missing series would otherwise read as a zero backlog.
 2. `GET /readyz` — if `database` is failing, this is a database incident.
 3. Check the process logs for `collect <metric>: ...`. A `permission denied for
    table` here means the runtime role is missing a `SELECT` grant, which takes
-   down the entire scrape; a pre-v1 migration fixed one such case
-   (`evm_sweep_reconciliation_cases`). `collect unswept deposits: no read has
+   down the entire scrape; a pre-v1 migration fixed one such case.
+   `collect unswept deposits: no read has
    finished in 10m0s` means the deposit read beside the scrape keeps failing:
    the earlier `the unswept deposits read failed` lines name why (see
    **DepositsNotSwept**).
@@ -289,16 +289,15 @@ While a stream is behind, deposits on its network are credited late. Payouts
 and sweeps go on while it is fewer blocks behind than the network's count of
 confirmations, counted from the head it last read from its node, and they act
 only on blocks it has scanned. At the count, or a block behind on a network
-whose policy confirms by tag, both wait, spending no payout attempt and no
-sweep session or item attempt, and they resume by themselves once the stream is
-back inside it; a sweep leg claimed before then can spend that claim
-(**LaneFailingEveryCycle**). On BSC a stream a few blocks behind is ordinary:
+whose policy confirms by tag, both wait, spending no attempt, and they resume
+by themselves once the stream is back inside it; the sweep planner plans
+nothing there meanwhile. On BSC a stream a few blocks behind is ordinary:
 its scanner polls every 3 s, so a drain opens about 7 blocks behind, under the
 12-block count.
 
-An EVM payout or sweep reservation that meets the stream past its gate waits
-for it up to 5 s inside its own tick, and the planning lane tries again at its
-next tick. Each wait is logged at `INFO`, naming the gate, for example
+An EVM payout or sweep whose reservation meets the stream past its gate waits
+for it up to 5 s inside its own tick, and its lane tries again at its next
+tick. Each wait is logged at `INFO`, naming the gate, for example
 `gate=scanner_lag required=12 scanner_lag=15`; the other gates are
 `scanner_stale`, `halted`, `scanner_error` and `unprovisioned`, with the
 checkpoint's `last_error` where it has one, and `unread` when the checkpoint
@@ -313,10 +312,9 @@ as `a payout waits for the scanner` with its `lane` and `network_id`. A Solana
 payout also waits, uncharged, as `a payout waits for the scanner's next block to
 sign under` while the stream's last good step is more than 15 s old (after a
 restart, or while it reads a slow block): its newest blockhash may be one the
-cluster no longer takes. A sweep
-reservation it holds back, on any family, as `sweep reservation waits for the
-scanner`, and a Tron, Solana or XRPL sweep leg as `sweep execution waits for
-the scanner`, each with its `network_ids`.
+cluster no longer takes. A sweep or gas top-up it holds back logs the
+payout's line, and the sweep planner logs `sweep planning waits for the
+scanner; the next pass plans` with its `network_id`.
 
 ```sql
 SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blocks,
@@ -494,9 +492,11 @@ is in that state.
 4. A task a release stopped scheduling does not page: the scrape reports only
    the tasks the answering process schedules, as `/readyz` does. Its
    `task_health` row stays behind unread, and its series disappears once no
-   replica of the old release runs. `canonical-evm-sweep-reorg-escalation` is
-   such a task: a reorged sweep leg's case stays open until it ends
-   (**SweepReorgCasesOpen**).
+   replica of the old release runs. The old EVM, Tron, Solana and XRPL sweep
+   engine's tasks (`canonical-<chain>-sweep-planning`, `-sweep-reserve`,
+   `-sweep-broadcast` and the rest, `canonical-evm-sweep-reorg-escalation`
+   among them) are such tasks since the cutover
+   ([sweep-cutover.md](sweep-cutover.md)).
 
 ### LaneFailingEveryCycle
 
@@ -593,48 +593,21 @@ account, but on the ±100-block lag bound TRC-20 tokens use
 did not move within 100 blocks of its reads, which assumes the node answers
 within 100 blocks of its solidified head.
 
-A `-sweep-broadcast` lane on any family, or a `-sweep-planning` or
-`-sweep-reserve` lane on Tron, Solana or XRPL, whose `last_error` is `EVM sweep
-canonical checkpoint is temporarily unavailable` found its network's scanner as
-many blocks behind its node as the
-confirmation count, or fenced for a reorg, stale, halted or failing
-(**ScannerBehindHead**), or rewound inside the count below a block a wallet was
-read at, or confirmed a transfer of a wallet while it was being read or
-planned. It heals by itself at the first cycle after the stream is back inside
-the count, or past that block again, or on the scanner's next block, and spends
-no session or item attempt meanwhile: a page held back returns its session to
-the queue with its claim refunded, and a wallet is not tried. A leg already
-claimed waits under its own two-minute lease for up to half of it. Past that
-the claim is spent, one of the leg's 20, and the leg is claimed again once that
-lease expires, up to a minute after the stream is back. An EVM leg that such a
-rewind catches after it is signed and before it is sent is refused unsent; the
-reconciliation lane sends those bytes once the scanner is past the leg's
-evidence again, and spends none of the case's attempts meanwhile. While an EVM
-leg waits, its replica sends no other EVM network's leg. A gas top-up whose
-claim misses twice ends its plan as `plan_expired_unsigned`, and a leg out of
-claims ends it as `preparation_attempts_exhausted`; either way the next session
-plans the wallet again (**ConsolidationSessionsNotDraining**). On Tron, Solana
-and XRPL a `-sweep-expiry` cycle fails the same way when the scanner stops
-being healthy between the lane finding that a sent leg's window has closed and
-its ending that leg: the leg stays as it is, and a later cycle ends it once the
-scanner is back. Only a halt needs a human (**ScannerHalted**). An item
-already skipped as `reservation_attempts_exhausted` with `failure_code =
-planning_authority_unavailable` needs nothing either: the next session enrols
-its wallet again. The EVM `-sweep-planning` and `-sweep-reserve` lanes do not
-fail on it: they name the gate at `INFO` and try again inside the tick or at
-the next one (**ScannerBehindHead**).
+A `-sweep-withdrawal-` lane is the sweep instance of its family's payout
+lane: what this section says of the `-withdrawal-` lanes holds for it, for
+sweeps and gas top-ups. A `-sweep-planner` lane names its cause in
+`task_health.last_error`, almost always the node; a pass its 5-minute deadline
+cuts resumes at the next tick.
 
-A `-withdrawal-settlement` or `-sweep-settlement` lane whose `last_error`
-starts `settlement refused` has a payout or sweep leg whose settlement was
-refused. The refusal is recorded and that item goes behind every other
+A `-withdrawal-settlement` lane, a `-sweep-withdrawal-settlement` one
+included, whose `last_error` starts `settlement refused` has a payout, sweep or
+gas top-up whose settlement was refused. The refusal is recorded and that item goes behind every other
 candidate, so the rest of the network's payouts and sweeps keep settling. The
 refused item keeps its holds and is retried whenever nothing else is ready, and
-each retry fails the cycle, which is what keeps this alert up. A sweep leg
-refused at its fee keeps its transaction link, so the treasury's credit still
-posts. A refusal is not back-pressure: the chain's evidence and the held
+each retry fails the cycle, which is what keeps this alert up. A refusal is not back-pressure: the chain's evidence and the held
 amounts disagree (a sender that is not ours, or a fee past its hold that no
 wallet of ours paid), which is a defect to fix, not to wait out. A fee past its
-hold is not refused on its own, on any chain: the payout or leg settles at the
+hold is not refused on its own, on any chain: the withdrawal settles at the
 fee the chain charged, beside a `fee_hold_overrun` treasury incident at the
 wallet that paid. A Solana token payout that may open the destination's token
 account holds the whole rent-exempt minimum, since the recipient can empty a
@@ -681,11 +654,8 @@ set-aside case, so its lane settles it on the next cycle with no **Retry**.
 Find the items:
 
 ```sql
-SELECT id, blockchain_id, status, last_error_at FROM withdrawals
+SELECT id, blockchain_id, kind, status, last_error_at FROM withdrawals
  WHERE last_error = 'settlement_refused' AND status IN ('broadcast', 'confirming');
-SELECT id, blockchain_id, kind, metadata ->> 'settlement_refused_at' AS refused_at
-  FROM evm_sweep_leg_executions
- WHERE status = 'broadcast' AND metadata ? 'settlement_refused_at';
 ```
 
 A `bitcoin-utxo-ingest-<network>` lane whose `last_error` starts `bitcoin UTXO
@@ -847,13 +817,6 @@ SELECT history.id AS history_intent, kept.signed_transaction_intent_id AS kept_i
 -- Consolidation landings the kept list holds otherwise than their history
 WITH history AS (
     SELECT landed.id, landed.blockchain_id
-      FROM public.evm_sweep_signed_transaction_intents AS intent
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-     WHERE NOT EXISTS (SELECT 1 FROM public.evm_sweep_transaction_links AS link
-                        WHERE link.chain_transaction_id = landed.id)
-    UNION
-    SELECT landed.id, landed.blockchain_id
       FROM public.bitcoin_sweep_intents AS intent
       JOIN public.chain_transactions AS landed
         ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
@@ -950,9 +913,8 @@ and wallet write until it commits, about as long as migration 143 took:
 
 ```sql
 BEGIN;
-LOCK TABLE public.evm_sweep_sessions, public.evm_sweep_signed_transaction_intents,
-           public.evm_sweep_transaction_links, public.bitcoin_sweep_intents,
-           public.bitcoin_sweep_transaction_links, public.chain_transactions, public.chain_events,
+LOCK TABLE public.bitcoin_sweep_intents, public.bitcoin_sweep_transaction_links, public.chain_transactions,
+           public.chain_events,
            public.chain_effects, public.project_asset_postings, public.signed_transaction_intents,
            public.project_chain_transaction_roles, public.wallet_meta, public.chain_runtime_identities,
            public.wallets
@@ -965,11 +927,6 @@ DELETE FROM public.unlinked_sweep_landings;
 SELECT public.refresh_landings(ARRAY(
     SELECT landed.id
       FROM public.signed_transaction_intents AS intent
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-    UNION
-    SELECT landed.id
-      FROM public.evm_sweep_signed_transaction_intents AS intent
       JOIN public.chain_transactions AS landed
         ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
     UNION
@@ -1020,7 +977,7 @@ that keeps finishing others pages elsewhere (**PayoutNotOnChain**,
 | --- | --- | --- | --- |
 | `payouts` | payouts queued, signing, broadcast or confirming | one confirmed, failed or cancelled | **WithdrawalsNotLeavingTheQueue**, **PayoutNotOnChain** |
 | `confirmations` | transactions in a block, detected or confirming | one confirmed | **ScannerBehindHead**, **ScannerHalted**, the network's confirmation lane in `task_health` |
-| `sweeps` | sweep items queued or reserved | one settled | **ConsolidationSessionsNotDraining**, the sweep reconciliation and reorg alerts |
+| `sweeps` | sweeps and gas top-ups queued, signing, broadcast or confirming | one confirmed or failed | **DepositsNotSwept**, **SweepNotOnChain**, the payout case alerts |
 | `history` | history jobs pending or retry | one completed | **WalletHistoryNeverCompletes** (a job waiting in `retry` names why in its own `last_error`; a wait fails no task), **HistoryBackfillJobsDead**, a node fault in `task_health.last_error` |
 
 The lane resumes by itself once its cause is fixed, and the alert clears at its
@@ -1205,7 +1162,11 @@ again, within a history task cycle.
 
 ### WithdrawalsNotLeavingTheQueue
 
-Withdrawals are accepted but not claimed. Customer-visible.
+Payouts are accepted but not claimed. Customer-visible. The alert counts payouts
+alone: a sweep or gas top-up may wait queued for its gas, its funds or its quiet
+period (**DepositsNotSwept**), and **LaneMakingNoProgress** pages for a sweeps
+lane that finishes nothing. On EVM a gas top-up the node does not take holds the
+treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
 
 1. Is the outbound lane heart-beating? If not, this is a lane alert, not a
    withdrawal one. Are payout sends held? `fiatless recovery-status` names an
@@ -1213,15 +1174,14 @@ Withdrawals are accepted but not claimed. Customer-visible.
    backup taken under it brings it back), and each lane logs `a payout waits
    for an operator's hold on payout sends`. `release-payout-sends` ends it
    ([Holding payout sends](backup-restore-and-pitr.md#holding-payout-sends-for-a-planned-backup)).
-2. Is the treasury funded? Withdrawals spend the treasury only, so a stalled
-   consolidation lane starves them — see
-   **ConsolidationSessionsNotDraining**. A Solana payout that waits with
+2. Is the treasury funded? Payouts spend the treasury only, so sweeps that
+   stall starve them — see **DepositsNotSwept**. A Solana payout that waits with
    `last_error` `treasury_rent_exempt_minimum_insufficient` needs the
    treasury's SOL to cover the payout and its fee and still keep its
    rent-exempt minimum (0.00089088 SOL) and one consolidation's fee (two
    signatures), since the treasury pays the fee of every sweep. It waits
    unclaimed, spending no attempt. A treasury below that, or one that never
-   held SOL, holds the network's sweeps too (**DepositsNotSwept**, item 12):
+   held SOL, holds the network's sweeps too (**DepositsNotSwept**, item 7):
    send the treasury SOL and press **Count** for it on the console's Home page.
    On Bitcoin a coin a coinbase paid (a miner or pool paying the treasury)
    funds nothing, and is not in "Ready to pay out", until it is 100 blocks
@@ -1233,7 +1193,7 @@ Withdrawals are accepted but not claimed. Customer-visible.
    payouts spend the treasury's associated token account only, but anyone can
    open another token account the treasury owns and pay into it, and the
    scanner credits that to the treasury. Move it into the associated account
-   as **DepositsNotSwept** item 13 does, with the treasury's keypair as
+   as **DepositsNotSwept** item 9 does, with the treasury's keypair as
    `--owner`; nothing is credited or debited.
 3. Are they exhausted rather than queued? A withdrawal that spent every attempt
    is closed by the chain-neutral exhaustion lane; if that lane is down,
@@ -1311,12 +1271,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    out at the next claim once the scanner is back inside the count. On XRPL a
    payout also waits as `canonical_checkpoint_unavailable` while its node's
    validated ledger is more than 20 ledgers past the last ledger the scanner
-   read, and a sweep leg waits the same way: a signed payment stays valid until
+   read, and a sweep waits the same way: a signed payment stays valid until
    the end of its ledger window, so a window starts no further from the scanner
    than that. The log says, at WARN, "an XRPL payout waits, uncharged, for the
-   scanner to read up to its node's validated ledger" (a sweep leg: "an XRPL
-   sweep leg waits for the scanner to read up to its node's validated ledger")
-   with both ledgers. It goes out once the scanner catches up. If the scanner
+   scanner to read up to its node's validated ledger" (for a sweep too) with
+   both ledgers. It goes out once the scanner catches up. If the scanner
    is at the network's head (compare `observed_position` with a public
    explorer), the node answers with a ledger the network does not have: point
    `XRPL_NODE_URL` at a node you trust and recreate the `api`. On Tron and
@@ -1397,12 +1356,12 @@ Withdrawals are accepted but not claimed. Customer-visible.
    `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
    issuer, then send a new payout: the first one that simulates cleanly clears
    the row (on EVM only a refusal recorded before that payout was claimed; a
-   newer one stands for the next). The sweep lane asks the token the
+   newer one stands for the next). The sweep planner asks the token the
    treasury's own transfer as well,
    before it plans any sweep of it, so the same freeze or pause holds that
    token's sweeps, uncharged and named, instead of moving deposits into a
    frozen treasury (USDT refuses only its sender) or spending their attempts
-   (**DepositsNotSwept**, item 8). A TRC-20 simulation passes only
+   (**DepositsNotSwept**, item 6). A TRC-20 simulation passes only
    when the transfer returns true or
    logs the token's Transfer of its amount from the treasury to the destination:
    Tron USDT's transfer returns false when it succeeds, and logs that Transfer.
@@ -1555,7 +1514,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
 
 A Tron TRC-20 payout waits unsigned because the fee limit its transfer needs at
 today's energy price is above what this deployment may sign.
-`fiatless_withdrawals_over_the_fee_limit{network_id}` counts them. Before it
+`fiatless_withdrawals_over_the_fee_limit{network_id, kind}` counts them; the
+alert reads `kind="payout"`, and a token sweep over the limit waits the same
+way, refunded, until the price falls (**DepositsNotSwept**, item 4). Before it
 signs, the lane prices the payout: the dearer of its own simulation and the same
 transfer into a fresh address (a recipient that empties its balance first is
 written as a new holder), every opcode at the highest dynamic energy factor it
@@ -1641,13 +1602,14 @@ the payouts go out and lose the name.
 
 A payout was broadcast more than an hour ago, it is still `broadcast` or
 `confirming`, and no transaction it signed is in a block (a reverted one does
-not count). `fiatless_withdrawal_unlanded_seconds{network_id}` is the oldest
-such payout's age since its broadcast. Nothing else pages for an EVM payout
+not count). `fiatless_withdrawal_unlanded_seconds{network_id, kind}` is the
+oldest such one's age since its broadcast, by kind: this alert reads payouts,
+and **SweepNotOnChain** sweeps and gas top-ups. Nothing else pages for an EVM payout
 whose bytes the node keeps refusing: its lane does not fail, and no case opens
 until its nonce is taken.
 
 ```sql
-SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, withdrawal.tx_hash,
+SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.kind, withdrawal.status, withdrawal.tx_hash,
        withdrawal.broadcast_at, withdrawal.last_error
   FROM withdrawals AS withdrawal
  WHERE withdrawal.status IN ('broadcast', 'confirming')
@@ -1698,9 +1660,11 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, withdrawal.tx
   burns its fee from the treasury; on a network whose treasury the ledger
   counts, that fee posts as an outside outflow beside an `outside_outflow`
   treasury incident on the fill's hash, which you acknowledge as the fill's
-  fee. The door refuses a nonce any payout or sweep
+  fee. The door refuses a nonce any payout or gas top-up
   of ours was ever signed at (its bytes may still land: that payout has its own
-  exit), one not below the payout's own, and a second fill of the same nonce;
+  exit), one not below the payout's own, a second fill of the same nonce, and a
+  gap at a deposit address below a sweep (`nonce_gap_not_at_the_treasury`: send
+  that address's own transaction at the nonce);
   the task refuses one that is no longer the empty nonce when it reads the
   chain (`nonce_already_taken`, `lower_nonce_empty`: request the lower one
   first). Read what happened with:
@@ -1742,6 +1706,11 @@ the payout settles as usual, whatever its case says. Otherwise the funds stay
 uncertain until the bytes land or the nonce is taken. A node that answers those
 sends with a refusal does not fail the task; see **OutboundReorgCasesOpen** for
 the log line and what to do.
+
+A sweep's or gas top-up's case is a payout case too, here and below: the same
+table, steps and doors, listed under Payouts on the console with its kind and
+told to no merchant. An EVM sweep's nonce is its deposit address's, not the
+treasury's.
 
 On EVM, `attention_reason_code` says why it was parked:
 
@@ -1933,9 +1902,11 @@ nonce lane no longer than that.
 A payout's transaction the scanner had seen was orphaned by a chain
 reorganisation. The case freezes the payout's accounts, the network's native
 account among them, and while that account is frozen no payout on the network
-is sent. A settled payout's debits are reversed until the case ends. A sweep
-leg's reorg case may hold the same freeze (**SweepReorgCasesOpen**); the
-account thaws only once both cases end.
+is sent. A settled payout's debits are reversed until the case ends. A
+sweep's or gas top-up's case freezes nothing and tells no merchant: the move
+posted only what the chain moved, and the reorg reverses that. It ends by itself
+when the transaction confirms again, with either outcome; one that never comes
+back is ended with the door below, as a payout's is.
 
 A case ends without you when its exact transaction confirms again, which also
 restores a settled payout's debits. A re-inclusion with the same outcome counts,
@@ -1994,7 +1965,7 @@ accounts. If another transaction took the nonce an unsettled payout is flagged
 payout is never flagged: its open case already names it.
 
 A node can answer those sends with a refusal, for example `insufficient funds`
-when the same reorg also took the sweep that funded the treasury. The
+when the same reorg also took a sweep that funded the treasury. The
 reconciliation task then logs "the node refused an evicted EVM withdrawal's
 bytes" with the payout, the node's code and its reason, every cycle. It does not
 fail for it and goes on to the next payout; only a node it cannot reach fails
@@ -2059,10 +2030,10 @@ anything is re-broadcast. Signing one withdrawal twice is a double payout.
 
 ```sql
 SELECT id, withdrawal_id, blockchain_id, tx_hash, former_withdrawal_status,
-       detected_at
+       created_at AS detected_at
   FROM outbound_canonical_reorg_cases
  WHERE status <> 'resolved'
- ORDER BY detected_at;
+ ORDER BY created_at;
 ```
 
 ### TreasuryNonceDrift
@@ -2141,7 +2112,7 @@ transactions the treasury sent that the scanner recorded by that block: each of
 those took a nonce. The lane logs "a lower EVM nonce
 answer at a newer confirmed block retired the answers kept above it" with
 `blockchain_id`, `address`, `account_nonce`, `block_position`, `retired`, the
-`cause` and the `next_step`. A sweep's top-up read retires such an answer the
+`cause` and the `next_step`. A gas top-up's claim retires such an answer the
 same way, with no payout waiting. Nothing reads a retired answer again: not
 the payout or top-up holds, preparation's lock check, the consumed-nonce door,
 the schema's release of an allocation or a gap fill. Nothing is deleted: the
@@ -2197,52 +2168,9 @@ signed for it; once the proof that another transaction took its nonce has sunk
 below the depth, fail it through the consumed-nonce door (see
 **OutboundReconciliationNeedsAnOperator**).
 
-A sweep's gas top-up is signed from the treasury at that same next nonce (0
-while the treasury has none yet, as for a payout), so top-ups wait too. The
-sweep lane reads the nonce at the confirmed block once for each leg it
-prepares: the treasury's for a top-up, a deposit address's for its other legs
-(see **DepositsNotSwept**, item 10). A pending count above the next
-nonce holds the top-up unsigned whether or not a payout waits, and records the
-drift as above, the series at that count and `next_nonce` at the next nonce,
-refreshed by each held claim; the lane logs "an EVM treasury pending nonce the
-gateway did not allocate holds its sweep gas top-ups back" with
-`blockchain_id`, `pending_nonce`, `next_nonce`, `account_nonce` (its answer at
-the confirmed block, or `unread`), `block_position`, the `cause` and the
-`next_step`. The first held claim whose answer there reaches the count keeps
-it in `evm_nonce_consumption_proofs`, and the lane adopts the nonce as a payout
-does: on that answer once its block has sunk below the followed reorg depth
-while still canonical, and only while the confirmed block reads the count. It
-then signs the top-up above it and deletes the drift row. The lane never reads
-below the depth itself, so that takes `EVM_MAX_REORG_DEPTH` + 1 blocks less
-the confirmation count from the first held claim, plus up to a claim's
-2-minute lease, even for an old outside transaction: about 15 minutes on
-Ethereum at the default depth and the approved count of 64. A queued payout
-adopts it the same way from its own reads, whichever comes first. If
-`next_step` says to queue a payout, this lane cannot adopt the nonce itself
-and a payout on that network has to. With a count at or below the next nonce,
-an answer there above the nonce the top-up would sign at holds it unsigned and
-records the drift as above, the series at that answer and `next_nonce` at that
-nonce, and keeps the answer in `evm_nonce_consumption_proofs`: while it stays
-canonical, and until a lower answer at a newer confirmed block retires it
-(above), it holds later top-ups and payouts at that nonce the same way, the
-read at the confirmed block unread included. The lane logs "a stale EVM treasury
-pending nonce, one the chain has already taken, holds its sweep gas top-ups
-back" with `blockchain_id`, both nonces, `next_nonce` and the `block_position`
-of the answer. Either hold spends the claim,
-and a second miss ends the plan as `plan_expired_unsigned`, so the next session
-plans the wallet again; nothing is signed, sent or charged meanwhile. The read
-at the confirmed block counts as unread if it fails or answers below the nonces
-the gateway's own transactions in blocks up to that one had already taken, or
-answers 0 while the gateway's next nonce is above 0 (some nodes answer 0 for a
-block they do not hold instead of refusing; the payout lane's read there counts
-such an answer as unread too). Unread, a count above
-the next nonce waits as above, and with a count at or below it the top-up is
-signed as before unless a kept answer shows that nonce taken, logged once per
-network and outage as "the EVM treasury
-nonce at the confirmed block went unread, so sweep gas top-ups sign without
-that check until it reads again" with `blockchain_id` and the `error`, and
-"the EVM treasury nonce at the confirmed block reads again, so sweep gas
-top-ups are checked against it" once it does.
+A gas top-up is a withdrawal the treasury sends at that same next nonce,
+claimed by the payout lane: a drift holds it as it holds a payout, it signs once
+the drift is adopted or clears, and a due payout goes before a queued top-up.
 
 ```sql
 SELECT blockchain_id, address, pending_nonce, next_nonce, observed_at
@@ -2309,8 +2237,8 @@ rent past its hold, after the cluster's rent rose between signing and landing
 or a node under-reported it (`rent_hold_overrun`: compare the node's
 `getMinimumBalanceForRentExemption` for 165 bytes with another node's, and
 replace a node that answers less), or a token that delivered less than the treasury paid
-(`transfer_shortfall`). Those payouts and sweep legs already settled at what
-the chain shows.
+(`transfer_shortfall`). Those payouts, sweeps and gas top-ups already settled at
+what the chain shows.
 
 ```sql
 SELECT incident.kind, network.name, network.network, landed.tx_hash, incident.amount, incident.detected_at
@@ -2333,24 +2261,22 @@ once none of its kinds is open.
 One lane item failed the same way five times in a row, so its lane set it aside
 and went on with the items behind it. The lanes that do this, and what fails:
 
-* `payout`: a claim the database refuses or that cannot load the payout, or a
-  settlement the ledger keeps refusing;
-* `sweep_planning` and `sweep_item`: a deposit wallet that breaks every planning
-  page, whose sweep hold keeps being refused, or whose reserved leg cannot be
-  claimed for signing (per asset), including one that heads the preparation
-  queue and finds no leg it can claim (`preparation_claim_refused` with no
-  SQLSTATE), which would otherwise hold every wallet behind it;
-* `reconciliation`: an EVM payout case whose claim or landed adoption keeps
-  rolling back;
-* `sweep_reconciliation`: an EVM sweep case whose claim conflicts with its own
-  evidence;
+* `payout`: a payout, sweep or gas top-up whose claim the database refuses or
+  that cannot load, or whose settlement the ledger keeps refusing;
+* `reconciliation`: an EVM payout or sweep case whose claim or landed adoption
+  keeps rolling back;
 * `history`: a history job whose claim, completion or yield keeps
   rolling back.
+
+A deposit wallet's asset set aside as `deposit_key_mismatch` under `sweep_item`
+is set aside at once and pages as **DepositKeyDerivesAnotherAddress**, not here.
+Rows the old sweep engine set aside before the cutover under `sweep_planning`
+or `sweep_item` name work nothing takes back: press **Retry** to clear them.
 
 Back-pressure never counts: a node that does not answer, a rate limit, a lost
 lease, a claim another worker took first, a busy address lane, the scanner
 behind the head, a policy change, a deadlock, a timeout, or a project short of
-native for a sweep's fee hold (**SweepsWaitingForNativeFunds**). Scanner blocks
+native for a sweep's fee (**SweepsWaitingForNativeFunds**). Scanner blocks
 are never set aside; a block that cannot be ingested halts its network instead
 (**ScannerHalted**). A payout's recovery (adopting a landed send, proving a
 send absent, requeueing a stranded signing) is not set aside either: it fails
@@ -2358,22 +2284,20 @@ the lane's every cycle (**LaneFailingEveryCycle**).
 
 Nothing moved. No payout was failed or released, no wallet was swept and nothing
 was credited: the item waits where it stopped (a payout keeps its status and its
-holds), and a restart does not bring it back. A sweep wallet is left out of
-planning until it is returned. One set aside with a reserved leg keeps its fee
-hold, so its session stays open and that asset's next session waits for it.
+holds), and a restart does not bring it back. A sweep wallet set aside is
+left out of planning until it is returned.
 
 ```sql
 SELECT id, lane, item_id, chain_asset_id, blockchain_id, failure_code,
        consecutive_failures, first_failed_at, quarantined_at
   FROM lane_item_quarantine
- WHERE status = 'operator_attention'
+ WHERE quarantined_at IS NOT NULL
  ORDER BY quarantined_at;
 ```
 
 `item_id` is the withdrawal (`payout`), the reconciliation case
-(`reconciliation`: `outbound_reconciliation_cases`; `sweep_reconciliation`:
-`evm_sweep_reconciliation_cases`), the deposit wallet with its asset
-(`sweep_planning`, `sweep_item`) or the history job (`history`).
+(`reconciliation`: `outbound_reconciliation_cases`), the deposit wallet with its
+asset (`sweep_item`) or the history job (`history`).
 `failure_code` names the step, and for a database refusal its SQLSTATE and
 constraint, never error text; the lane's `task_health.last_error` and its log
 carry the rest. A `counting` row is a run still in progress, and a success
@@ -2381,15 +2305,9 @@ ends it.
 
 Fix the cause first: for example `custody_identity_inconsistent` (the wallet row
 no longer matches its deposit address) or `withdrawal_not_admitted_for_signing`
-(the payout's asset is not enabled for withdrawals). A `sweep_item` set aside as
-`token_refuses_the_transfer` holds a deposit the token will not move from that
-one address, while the treasury may still send it: the issuer froze the address
-(USDT's `isBlackListed`, Tron USDT's `getBlackListStatus`, USDC's
-`isBlacklisted` on a block explorer). The project's balance still counts that
-deposit, and payouts cannot spend it, so settle it with the issuer and the
-merchant. A pause of the token or a freeze of the treasury sets no wallet
-aside: the token's sweeps wait, uncharged, and "Ready to pay out" reads 0 for
-it (**DepositsNotSwept**, item 8). Then press **Retry** beside
+(the payout's asset is not enabled for withdrawals). A token that refuses one
+address's transfer, or the treasury's, sets no wallet aside: the planner answers
+it as a verdict (**DepositsNotSwept**, items 5 and 6). Then press **Retry** beside
 the item under Needs attention on the console's Home page. The door needs
 `lane_items.return`, records you in the audit trail first, and deletes the
 case; the lane takes the item on its next claim, and five more failures the
@@ -2406,10 +2324,11 @@ cycle, `resolve-case`, the consumed-nonce door, and `fail-payout`.
 ### DepositsNotSwept
 
 A confirmed deposit of an asset with a sweep policy has waited six hours, and
-no sweep enrolled since it confirmed has settled the wallet or found it below
-its policy. A sweep the chain included and failed settles without moving
-anything, so it does not count. `fiatless_deposit_unswept_seconds{network_id, asset_id}` is the age
-of the oldest such deposit since its transaction confirmed. The money is in
+no sweep of its wallet and asset created since it confirmed has confirmed, nor
+has the planner since found the wallet empty or below its minimum. A sweep the
+chain included and failed moved nothing, so it does not count.
+`fiatless_deposit_unswept_seconds{network_id, asset_id}` is the age of the
+oldest such deposit since its transaction confirmed. The money is in
 custody, but payouts spend the treasury only, so deposits that never reach it
 starve them later.
 
@@ -2452,15 +2371,6 @@ WITH owed AS (
        AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
        AND chain_tx.blockchain_id = event.blockchain_id AND chain_tx.state = 'confirmed'
        AND NOT EXISTS (
-           SELECT 1 FROM public.evm_sweep_items AS item
-            WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-              AND item.created_at > chain_tx.confirmed_at
-              AND (item.status = 'settled' AND NOT EXISTS (
-                       SELECT 1 FROM public.evm_sweep_leg_executions AS failed
-                        WHERE failed.evm_sweep_item_id = item.id
-                          AND failed.attention_reason_code = 'protocol_execution_failed')
-                   OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
-       AND NOT EXISTS (
            SELECT 1 FROM public.withdrawals AS sweep
             WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
               AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
@@ -2485,8 +2395,7 @@ until it commits:
 ```sql
 BEGIN;
 LOCK TABLE public.chain_transactions, public.chain_events, public.chain_effects, public.deposit_wallets,
-           public.chain_sweep_policies, public.evm_sweep_items, public.evm_sweep_leg_executions,
-           public.withdrawals, public.sweep_verdicts
+           public.chain_sweep_policies, public.withdrawals, public.sweep_verdicts
     IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE public.unswept_deposit_credits DISABLE TRIGGER unswept_deposit_credits_follow_credits;
 SELECT public.refresh_unswept_deposit_credits(ARRAY(
@@ -2534,113 +2443,99 @@ that each take 200 coins mean the backlog outgrows the lane; none recently
 means `BITCOIN_SWEEP_ENABLED` is off or the lane fails (`task_health` for
 `canonical-bitcoin-sweep-*`).
 
+On EVM, Tron, Solana and XRPL, this names each deposit not swept with its
+wallet's newest sweep of the asset and the planner's verdict:
+
 ```sql
+-- The newest sweep and planner verdict behind each deposit not swept
 SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_status,
-       credit.chain_asset_id, chain_tx.tx_hash, chain_tx.confirmed_at,
-       (SELECT item.status || coalesce(' ' || item.skip_reason_code, '')
-          FROM evm_sweep_items AS item
-         WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-         ORDER BY item.created_at DESC LIMIT 1) AS newest_sweep_item
-  FROM chain_effects AS credit
-  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
-  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
-  JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
-  JOIN chain_transactions AS chain_tx
-    ON chain_tx.id = event.chain_transaction_id AND chain_tx.blockchain_id = event.blockchain_id
- WHERE credit.created_at > now() - interval '7 days'
-   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
-   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-   AND chain_tx.state = 'confirmed'
-   AND NOT EXISTS (
-       SELECT 1 FROM evm_sweep_items AS item
-        WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-          AND item.created_at > chain_tx.confirmed_at
-          AND (item.status = 'settled' AND NOT EXISTS (
-                   SELECT 1 FROM evm_sweep_leg_executions AS failed
-                    WHERE failed.evm_sweep_item_id = item.id
-                      AND failed.attention_reason_code = 'protocol_execution_failed')
-               OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
- ORDER BY chain_tx.confirmed_at;
+       credit.chain_asset_id, credit.confirmed_at,
+       (SELECT sweep.status || coalesce(' ' || coalesce(sweep.failure_code, sweep.last_error), '')
+          FROM withdrawals AS sweep
+         WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
+           AND sweep.kind = 'sweep'
+         ORDER BY sweep.created_at DESC LIMIT 1) AS newest_sweep,
+       (SELECT verdict.verdict || ' at ' || verdict.decided_at
+          FROM sweep_verdicts AS verdict
+         WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id)
+           AS newest_verdict
+  FROM unswept_deposit_credits AS credit
+  JOIN deposit_wallets AS deposit ON deposit.id = credit.deposit_wallet_id
+ WHERE deposit.blockchain_id = '<network id>'
+ ORDER BY credit.confirmed_at
+ LIMIT 50;
 ```
 
-Causes, cheapest first:
+A sweep is a `withdrawals` row of kind `sweep` from the deposit address to the
+treasury, carried by its network's payout lane (the `-sweep-withdrawal-` tasks
+in `task_health`); one that needs gas comes behind a `gas_top_up` row from the
+treasury. The planner (`canonical-<family>-sweep-planner`) writes them, or a
+verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
 
-1. `history_sync_status` is not `completed`: no sweep enrols the wallet
-   (**WalletHistoryNeverCompletes**).
-2. The policy was set after the last restart: a policy applies at the next
-   restart.
-3. No sweep lane runs for the network: its `-sweep-` tasks are missing from
-   `task_health`, or `/readyz` says `EVM payouts and sweeping are off`.
-4. The newest sweep item is `queued` or `reserved` and does not settle: see
-   **LaneMakingNoProgress** for `sweeps` and the sweep reconciliation and reorg
-   alerts. A token leg behind its gas top-up waits out a fee above its ceiling,
-   unsigned and failing no cycle, logged at `INFO` as "a sweep's token leg waits
-   unsigned"; each try spends one of its 20 claims, and a leg out of them ends
-   as `preparation_attempts_exhausted` and the next session plans the wallet
-   again. A sweep is planned, reserved and prepared only while its network's scanner
-   is fewer blocks behind its node than the confirmation count and not fenced,
-   stale, halted or failing, and settled only while it is not stale, so a
-   scanner past that (**ScannerBehindHead**, **ScannerHalted**) holds that
-   network's sweeps and no other network's, spending no session or item
-   attempt; what a leg already claimed spends is under **LaneFailingEveryCycle**.
-5. The newest item is skipped as `address_lane_busy`: an item from an earlier
-   session still holds the address. Skipped as `plan_expired_unsigned`: its
-   plan could not be signed on fresh evidence, a fee past its ceiling included,
-   and the next session plans the wallet again (see
-   **ConsolidationSessionsNotDraining**).
-6. The newest item is `queued` and its network pages
-   **SweepsWaitingForNativeFunds**: the project cannot hold the sweep's fee.
-7. The newest item is `reserved` and its leg is parked (`operator_attention`)
-   as `expiry_proof_refused` or `expiry_exit_refused`, on Tron, Solana or XRPL.
-   The `-sweep-expiry` lane is this leg's exit: once the leg's window has
-   closed and the healthy scanner has read every block that could hold its
-   bytes, it ends the leg as `expired_unsent`, skips its item, releases its fee
-   hold and resolves its open reconciliation case, and the next session plans
-   the wallet again. It parks a leg only when the database refuses that ending
-   while a fresh read still chooses the leg: `expiry_proof_refused` when the
-   refusal is the proof that the bytes can no longer land, `expiry_exit_refused`
-   for any other. A scanner that stopped being healthy in between, or bytes
-   that landed in between, park nothing (see **LaneFailingEveryCycle**). A
-   parked leg needs nothing from you: the lane tries it again every cycle and
-   ends it as soon as the database agrees, one parked before this release
-   included. That covers a leg the `-sweep-settlement` lane linked while its
-   transaction sat in a block a rewind then took back: once that transaction
-   is reverted the link claims nothing, so the leg expires like any other, and
-   one an earlier release parked as `expiry_proof_refused` for this leaves at
-   the first cycle after the upgrade. A leg that stays parked while its
-   network's scanner is healthy keeps failing that lane with `EVM sweep
-   execution conflicts with persisted evidence`: the database refuses what the
-   lane reads as an ending, which is a defect to report; the lane ends the leg
-   at its first cycle after the fix is deployed. Find them with:
-
-   ```sql
-   SELECT id, blockchain_id, evm_sweep_item_id, attention_reason_code, attention_requested_at
-     FROM evm_sweep_leg_executions
-    WHERE status = 'operator_attention'
-      AND attention_reason_code IN ('expiry_proof_refused', 'expiry_exit_refused')
-    ORDER BY attention_requested_at;
-   ```
-8. The newest item is a token's, `queued` and never tried (`attempt_count` 0,
-   no `failure_code`), and the token has a row in `treasury_transfer_refusals`:
-   the token refuses the treasury's own transfer, so all its sweeps wait. Before
-   any of a token's wallets is planned, each reserve pass asks the token for the
-   treasury's transfer of nothing to itself and, only if the token refuses that,
-   of 1 unit, since some tokens (Ethereum's BNB ERC-20) refuse any transfer of
-   nothing: an `eth_call` at the block the plan reads (the confirmation
-   reference) on EVM, `TriggerConstantContract` at the head on Tron. On EVM a
-   wallet's plan asks again at its own block when the reference has moved since
-   the pass's probe, and every reservation reads the row again, so a freeze the
-   plan's block shows, or a refusal a payout records meanwhile, holds the wallet
-   uncharged rather than planning it. While the
-   token refuses both, none of its wallets is planned, topped up, held for,
-   charged or set aside; the network's native sweeps and its other tokens go
-   on. The log says so once, at WARN: "the token refuses the treasury's own
-   transfer: its sweeps wait, …" with the network, asset, contract and
-   treasury. "Ready to pay out" reads 0 for the token, and Home and the
-   network's page say why beside it: "USDT refuses the treasury's own transfer
-   since …: its sweeps wait and its payouts fail. Settle it with the issuer; …".
-   Its payouts fail as `token_refuses_the_treasury` (**WithdrawalsNotLeavingTheQueue**,
-   item 7). Per token the launch checklist lists:
+1. `history_sync_status` is not `completed`: the planner enrols no wallet before
+   its history does (**WalletHistoryNeverCompletes**), and one whose address was
+   used before Fiatless is never swept by itself (**UsedBeforeFiatless**).
+2. Nothing plans the network: its **Auto sweep** is off on the network page, the
+   asset has no sweep policy (the built-in pilot assets get a default one;
+   `fiatless set-sweep-policy` sets another, and the next pass reads it with no
+   restart), or no planner runs: its `-sweep-planner` task is missing from
+   `task_health` because the family's `*_SWEEP_ENABLED` is off, or `/readyz`
+   names the network after `sweeping nothing on these networks`. A network with
+   an Auto sweep interval is planned at most that often.
+3. The planner looked and queued nothing. **Sweep now** on the network page
+   (`POST /api/v1/sweeps/sessions`) runs a pass past the switch and the
+   interval, never past the fresh-address rule, and answers what it queued and,
+   per wallet asset, why the rest queued nothing: `below_minimum`,
+   `used_before_fiatless`, `not_checked_yet` (history not completed),
+   `in_flight` (a sweep of the address is live), `set_aside`
+   (**DepositKeyDerivesAnotherAddress**, or a row under **LaneItemSetAside**),
+   `token_refused` (the token refuses that address's own transfer),
+   `treasury_refuses` (item 6, or on XRPL item 4's treasury flags),
+   `fee_above_cap` (on Tron, a token sweep's fee limit past
+   `TRON_OUTBOUND_FEE_LIMIT_SUN`), `fee_payer_short` (item 7), or `waiting`: the
+   node, the scanner (logged as `sweep planning waits for the scanner; the next
+   pass plans`), the project's native funds (it queues nothing it cannot hold
+   the fees of, see **SweepsWaitingForNativeFunds**) or a failed sweep's quiet
+   period. A wallet found empty or below its minimum is read again once its
+   balance can have moved, or after as long as it had been still (an hour at
+   least, a week at most); any other verdict, and a failed sweep, holds its
+   wallet one quiet period, an hour.
+4. The newest sweep is `queued` and waits, spending no attempt; `last_error`
+   names why, as the console's network page does. A token sweep waits for its
+   gas top-up to confirm: the top-up is the treasury's withdrawal to the
+   address (on EVM a due payout goes before it), at most 8 are live per
+   network, and one whose address already holds the gas ends unsent as
+   `gas_already_there`. `network_fee_above_limit`: a token sweep waits a fee
+   spike out. On EVM `deposit_nonce_unproven` (item 8). On Solana
+   `treasury_rent_exempt_minimum_insufficient` (item 7),
+   `treasury_token_account_unusable` (the treasury's token account for the mint
+   is frozen or not the treasury's) or `node_not_ready`. On XRPL
+   `insufficient_balance` (the project's XRP cannot hold the fee),
+   `fee_below_node_floor`, `treasury_requires_destination_tag` (clear
+   RequireDest on the treasury: an AccountSet with `ClearFlag` 1),
+   `treasury_requires_deposit_authorization` (DepositAuth: `ClearFlag` 9) or
+   `treasury_account_unfunded` (send the treasury at least the base reserve, 1
+   XRP on mainnet, from outside; a sweep of that much or more creates it).
+5. The newest sweep `failed`, and the planner plans its wallet again after the
+   quiet period. `failure_code`: `sweep_stale` (the address no longer holds the
+   amount and fee the planner fixed, or the fee rose past its ceiling; nothing
+   was signed or charged), `token_refused` or `token_refuses_the_transfer` (the
+   token refuses that address's own transfer, such as the issuer's blacklist:
+   settle it with the issuer and the merchant), `token_refuses_the_treasury`
+   (item 6), `source_refuses_the_sweep` (a Solana node would refuse it),
+   `deposit_key_mismatch` (**DepositKeyDerivesAnotherAddress**), or
+   `attempts_exhausted` (on XRPL after `deposit_account_not_found`: the node
+   shows no deposit account). One the chain included and failed charged its fee
+   and moved nothing.
+6. A token refuses the treasury's own transfer: a pause, or the issuer's
+   freeze of the treasury. Before it plans a token's wallets, the planner asks
+   the token for the treasury's transfer of nothing to itself and, if it
+   refuses that, of 1 unit, since some tokens refuse any transfer of nothing.
+   While it refuses both, none of the token's wallets is planned, charged or set
+   aside, the log says "a token's sweeps wait: it refuses the treasury's own
+   transfer" at WARN, its payouts fail as `token_refuses_the_treasury`
+   (**WithdrawalsNotLeavingTheQueue**, item 7), and "Ready to pay out" reads 0
+   for it. Per token the launch checklist lists:
 
    | Token | What refuses the treasury | Its answer |
    |---|---|---|
@@ -2649,39 +2544,13 @@ Causes, cheapest first:
    | Tron USDT | Tether's blacklist (`getBlackListStatus`) or `pause()` | `REVERT opcode executed` |
    | BSC USDT, BSC USDC | neither control today; BSC USDC is upgradeable, so one can arrive | none |
 
-   Check those controls for the treasury's address on a block explorer and settle
-   it with the issuer. Nothing else is needed: the first pass whose probe passes
-   deletes the row it read (one a payout recorded while that probe was in flight
-   stands), logs "its sweeps resume" at INFO and plans each waiting
-   wallet, which is swept once. On EVM the hold starts and lifts once the
-   issuer's change is as deep as the plan's block; on Tron at once. A pass's
-   probe the node does not answer, or that times out, records nothing, and a
-   fresh Tron treasury no transaction has created yet passes. A token whose
-   probe goes unanswered (on EVM at the pass or at the plan's block, on Tron at
-   the pass) waits instead of being planned: none of its wallets is planned or
-   charged and no row is written, since only that answer tells a frozen
-   treasury from a working one, while the lane's other assets sweep on. The
-   log says once, at WARN, "the token's treasury probe at its sweep's block
-   went unanswered: its sweeps wait, uncharged, until the node answers there"
-   (on Tron "at the head") with the network, asset, contract, treasury, block
-   and `next_step`, and "answers again" at INFO when a pass's probe does. It
-   clears by itself once the node answers; if it lasts, fix or replace the
-   node provider. A treasury that holds none
-   of a token refusing any transfer of nothing is held too: send it 1 unit of
-   the token. On EVM the hold lifts only once that unit is as deep as the
-   plan's block and that block is newer than the refusal row; on Tron, at the
-   next pass. A sweep reserved before the
-   hold began still signs and sends its legs. The deposits stay on the project's
-   ledger meanwhile; if the issuer will not lift it, remove the token's sweep
-   policy (`fiatless remove-sweep-policy`) and settle the deposits with the
-   issuer and the merchants. A payout's own probe, at the head, writes the same
-   row, and each refusal a payout records moves `refused_at` forward (never
-   back), so on EVM a re-freeze the payout lane records while the row stands
-   holds until the plan's block is newer than it: a sweep probe at a block made
-   between an unfreeze and the re-freeze, where the token accepted the
-   transfer, does not lift it. The "since" beside "Ready to pay out" is that
-   `refused_at`, the newest refusal recorded and not the first, so while
-   payouts of the token keep failing it shows the time of the latest one.
+   Settle it with the issuer. The first pass whose probe passes deletes the row
+   it read and logs "the token accepts the treasury's own transfer again: its
+   sweeps resume" at INFO. A probe the node does not answer holds the token's
+   sweeps the same way, uncharged, logged as "a token's sweeps wait: the node did
+   not answer the treasury's probe". If the issuer will not lift it, remove the
+   token's sweep policy (`fiatless remove-sweep-policy`) and settle the deposits
+   with the issuer and the merchants.
 
    ```sql
    SELECT refusal.blockchain_id, asset.asset_key, refusal.refused_at
@@ -2689,186 +2558,71 @@ Causes, cheapest first:
      JOIN chain_assets AS asset ON asset.id = refusal.chain_asset_id
     WHERE asset.standard IN ('evm_erc20', 'tron_trc20');
    ```
-9. The newest item is a token's on Ethereum or BSC, `reserved` with its gas
-   top-up unsigned or skipped as `plan_expired_unsigned`, and
-   **TreasuryNonceDrift** fires for the network: the treasury's pending nonce
-   is above the next one the gateway allocates, after a treasury transaction
-   signed outside the gateway (a manual transfer from a restored wallet, say)
-   or on a wrong count from the node. The log says "an EVM treasury pending
-   nonce the gateway did not allocate holds its sweep gas top-ups back" with
-   the network, both nonces and the `next_step`. No top-up is signed, sent or
-   charged meanwhile, and the network's native sweeps and token sweeps that
-   need no top-up go on. It needs no payout: the lane adopts the nonce itself
-   once its read at the confirmed block has sunk below `EVM_MAX_REORG_DEPTH`,
-   about 15 minutes on Ethereum after the first held top-up, and the sweeps
-   resume. If it does not, or `next_step` says to queue a payout, follow
-   **TreasuryNonceDrift**: a transaction you did not send is an incident.
-10. The newest item is `reserved` on Ethereum or BSC, the wallet has never been
-   swept, and the log says "an EVM deposit address's first sweep waits until its
-   pending nonce is the one its confirmed block shows" with the network, the
-   `address`, `pending_nonce`, `account_nonce` (the node's answer at the block
-   the confirmation policy calls confirmed, or `unread`), the `block_position`,
-   the `cause` and the `next_step`. A deposit address's first leg signs at the
-   node's pending count only where that answer is the same; a count above it
-   would sign above a nonce nothing fills and strand the address. A pending
-   transaction from the address that the gateway did not sign clears by itself
-   once it is that deep, which is an incident all the same: the deposit key
-   signed it. A node answering a wrong count, or none at that block, does not
-   clear: fix or replace the provider. Nothing is signed, sent or charged
-   meanwhile and no drift row is written; the leg is claimed again each lease
-   until its attempts run out, and the next session plans the wallet again.
-   A wallet swept before waits the same way when its pending count is above
-   the next nonce the gateway allocates to it: the log says "an EVM deposit
-   address's pending nonce is above the gateway's next one, so its sweep
-   waits" with the `address`, `pending_nonce`, `next_nonce`, `account_nonce`,
-   `cause` and `next_step`. It clears by itself once the count is proven: the
-   leg keeps its read at the confirmed block, and once that block has sunk
-   below `EVM_MAX_REORG_DEPTH` while the node's count there still equals the
-   pending one and the scanner holds as many sends from the address, the
-   sweep adopts the count, records an `evm_sweep.deposit_nonce_adopted` audit
-   event and signs above it; after a restore that is a sweep the replaced
-   database sent after its point. Look the address up on a block explorer: a
-   transaction you did not send is an incident, since the deposit key signed
-   it; otherwise fix or replace the provider. A held leg, here, in item 9 and
-   under **TreasuryNonceDrift**, is an outcome of its claim, not a failure: the
-   `-sweep-broadcast` task records the cycle as succeeded however many legs
-   wait, so `/readyz` stays ready while they do.
-11. On XRPL, the newest item is skipped as `treasury_account_unfunded`,
-   `treasury_requires_destination_tag` or
-   `treasury_requires_deposit_authorization`. Before it holds any fee, each
-   reservation reads the treasury on the validated ledger, because a
-   consolidation the treasury cannot receive is included as a failure with its
-   fee burned: the treasury account does not exist yet and the amount is below
-   the base reserve, the least that creates an account
-   (`tecNO_DST_INSUF_XRP`); the treasury sets RequireDest, and a consolidation
-   carries no tag (`tecDST_TAG_NEEDED`); or it sets DepositAuth, which refuses
-   a deposit address it did not preauthorize (`tecNO_PERMISSION`), and the lane
-   holds every one rather than ask which it did. Such an item is
-   skipped instead, holding nothing and spending no attempt, and its wallet is
-   left out until a new deposit moves it, or for an hour. The log says once, at WARN, "the XRPL treasury cannot receive
-   consolidations: each waits, uncharged and named …" with the network,
-   `treasury`, `cause` and `next_step`, and "the XRPL treasury receives
-   consolidations again" at INFO. For `treasury_account_unfunded`, send the
-   treasury at least the base reserve (1 XRP on mainnet) from outside; a
-   consolidation of at least that much is sent and creates it. Otherwise clear
-   the flag on the treasury: an AccountSet with `ClearFlag` 1 for RequireDest,
-   9 for DepositAuth. The held wallets are swept within the hour. A newest
-   item `settled` whose leg is parked (`operator_attention`) as
-   `protocol_execution_failed` was included and failed by the chain, its fee
-   burned, on any network: its wallet is left out the same way, so the lane
-   tries it at most once an hour until a new deposit arrives. Look the leg's
-   transaction up on a block explorer for the chain's result code and settle
-   its cause.
-12. On Solana, the newest item is `queued` and never tried, and the log says
-   once, at WARN, "the Solana treasury cannot pay a consolidation's fee above
-   its rent-exempt minimum: the asset's sweeps wait, unsigned and uncharged"
-   with the network, asset, treasury, `lamports`, `rent_exempt_minimum`,
-   `held_for_sweeps_and_payouts`, `fee`, `shortfall`, `cause` and `next_step`.
-   The treasury signs every consolidation as its fee payer, and the cluster
-   refuses a fee payer the fee would leave below its rent-exempt minimum
-   (0.00089088 SOL), so a treasury that never held SOL, or one payouts, fees or
-   a transfer drained to that floor, could sweep nothing. The SOL that payouts
-   in flight hold counts as spent, as other sweeps' fees do. The first sweep of
-   a token also pays the treasury's token account rent (0.00203928 SOL, less
-   what its address already holds if someone sent it SOL). To spare the
-   treasury that rent, open the account from any wallet you control, which pays
-   it and needs nothing from the treasury:
-   `spl-token create-account <mint> --owner <treasury address> --fee-payer <your keypair>`.
-   Nothing is planned, held, signed or charged meanwhile, and the reserve task
-   records its cycle as succeeded. Send the treasury at least the `shortfall` in SOL and press
-   **Count** for it on the console's Home page so the project's ledger can hold
-   the fees; the sweeps resume by themselves and the log says "its sweeps
-   resume" at INFO. Payouts leave the floor and one consolidation's fee, twice
-   Solana's 5000-lamport base fee. Token sweeps bring no SOL back, though, and a SOL sweep smaller
-   than its fee brings back less than it costs, so their fees lower the
-   treasury until a SOL sweep or SOL you send refills it. An asset whose
-   sweeps wait sits out each pass of the reserve task, which goes on to the
-   network's other sweeps, and is asked again on the next pass.
-13. On Solana, the log says once, at WARN, "a Solana deposit wallet holds part
-   of its balance outside its associated token account: its sweeps move what
-   that account holds, and the rest stays credited at the wallet until it is
-   moved there" with the `network_id`, `wallet`, `mint`, `outside_atomic`,
-   `cause` and `next_step`. Anyone can open another token account the wallet
-   owns and pay a token into it, for about 0.002 SOL of rent, and the scanner
-   credits the wallet for every token account it owns, while a sweep moves its
-   associated account only. Each sweep moves what that account holds once the
-   wallet's accounts together hold what the ledger counts there; the rest stays
-   at the wallet, counted by the ledger and held on chain, so the deposit
-   reconciliation agrees and nothing pages. Payouts
-   cannot spend it until it reaches the treasury. To bring it in, move it into
-   the wallet's associated account with the wallet's key (the mnemonic at its
-   `derivation_path`), paying the fee from a keypair of your own so the wallet
-   spends no SOL:
+7. On Solana the treasury pays every sweep's fee. While it cannot pay one more
+   above its rent-exempt minimum (0.00089088 SOL) beside what payouts and sweeps
+   in flight hold, the planner answers `fee_payer_short` and logs "an asset's
+   sweeps wait: the treasury, every sweep's fee payer, cannot pay one more above
+   its rent-exempt minimum" at WARN, and a queued sweep waits as
+   `treasury_rent_exempt_minimum_insufficient`. Send the treasury SOL and press
+   **Count** for it on the console's Home page; the next pass plans. The first
+   sweep of a token also pays the treasury's token account rent (0.00203928
+   SOL). To spare the treasury that rent, open the account from a wallet of your
+   own: `spl-token create-account <mint> --owner <treasury address> --fee-payer <your keypair>`.
+8. On EVM a deposit address's sweep waits as `deposit_nonce_unproven` while the
+   address's pending nonce is not the one its confirmed block shows, and the log
+   says "an EVM deposit address's sweep waits until its pending nonce is the one
+   its confirmed block shows" with the `address`, `pending_nonce`, `next_nonce`,
+   `cause` and `next_step`. A transaction from the address that the gateway did
+   not sign clears it once it is that deep, and is an incident all the same:
+   the deposit key signed it. A node answering a wrong count does not clear: fix
+   or replace the provider. A gap below a sweep in a deposit address's nonces is
+   filled by hand: `fill-nonce-gap` refuses it (`nonce_gap_not_at_the_treasury`),
+   so send the address's own transaction at that nonce.
+9. On Solana a deposit wallet can hold part of a token outside its associated
+   token account: anyone can open another token account the wallet owns and
+   pay into it, and the scanner credits the wallet for it. A sweep moves the
+   associated account only; the rest stays credited at the wallet and in
+   custody. To bring it in, move it into the associated account with the
+   wallet's key (the mnemonic at its `derivation_path`), paying the fee from a
+   keypair of your own so the wallet spends no SOL:
    `spl-token transfer --from <account> --owner <wallet keypair> --fee-payer <your keypair> <mint> <amount> <wallet address>`,
    where `spl-token accounts <mint> --owner <wallet address> -v` lists the
-   accounts with their addresses (the others marked `Aux`); add
-   `--fund-recipient` if the wallet has no associated account yet, so your
-   keypair pays its rent. The wallet's balance does not change, so nothing is credited or
-   debited; the scanner records the move at the wallet, so the next session's
-   sweep takes it with the rest, and the
-   log says "all in its associated token account again" at INFO. Left where it
-   is, it stays credited at the wallet and in custody.
+   accounts (the others marked `Aux`). The wallet's balance does not change, so
+   nothing is credited or debited, and the next sweep takes it.
+10. Deposits arrive faster than the sweeps take them: the network's
+    `-sweep-withdrawal-` and `-sweep-planner` tasks succeed in `task_health` and
+    the backlog below grows. Each address holds one live sweep at a time, and a
+    pass reads the node once or more for every wallet it plans, so the node's
+    rate sets the pace: a provider plan with a higher rate, and `*_RPS` raised to
+    it (per replica: each replica's client has its own limiter), lets each pass
+    take more. Payouts spend the treasury only, so while the backlog drains, fund
+    the treasury from outside and press **Count** for it on the console's Home
+    page (door `treasury.count`) if payouts wait as
+    `treasury_funds_insufficient`.
 
-14. On EVM, Tron, Solana and XRPL, the newest items are `queued` or
-   `reserved`, the network's `-sweep-` tasks succeed in `task_health`, and
-   their number grows: deposits arrive faster than the lane takes them. Each
-   stage's pace, per network:
-   - a session opens for each swept asset at the lane's next tick (every
-     30 s) once its last one completed, or once that one has drained for an
-     hour, and plans about 100,000 wallets in a minute and a half. Such a
-     following session plans only the wallets the earlier one does not hold
-     (new deposits, and wallets whose money moved since their skip), and
-     reservation takes its wallets first;
-   - reservation reads each wallet at the node and broadcast signs and sends
-     each leg, item after item, for a quarter of every tick of theirs (a third
-     of the poll interval), so each replica takes at most that share of the
-     node's rate: about 100 items a tick against a node that answers at once,
-     otherwise a quarter of the tick over each item's node round trips (2.5 s
-     at the default poll). Reservation asks the network's identity once a
-     burst, so an empty wallet costs one round trip and about 25 ms of database
-     time: about 33 a tick at a 50 ms round trip;
-   - settlement is database-only and settles every leg it can at each poll
-     tick. A token sweep's second leg waits for its gas top-up to settle.
+    ```sql
+    SELECT kind, status, count(*), min(created_at)
+      FROM withdrawals
+     WHERE blockchain_id = '<network id>' AND kind <> 'payout'
+       AND status IN ('queued', 'signing', 'broadcast', 'confirming')
+     GROUP BY 1, 2;
+    ```
 
-   A wallet a sweep found empty or below its policy is not read again until
-   its balance can have moved, or for as long as it had been still when
-   skipped (see **ConsolidationSessionsNotDraining**), so an idle address
-   costs at most one node read a week, not one an hour. Count the backlog:
-
-   ```sql
-   SELECT item.chain_asset_id, item.status, count(*), min(item.created_at)
-     FROM evm_sweep_items AS item
-    WHERE item.blockchain_id = '<network id>' AND item.status IN ('queued', 'reserved')
-    GROUP BY 1, 2;
-   ```
-
-   The lane's pace follows the node: a provider plan with a higher rate, and
-   `*_RPS` raised to it, lets each tick's quarter take more; a nearer node
-   takes more items a tick. `*_RPS` is per replica: each replica's client has
-   its own limiter at that rate, so set it to the plan's rate divided by the
-   replicas, and buy a plan the scanner's replica can still keep pace on. On
-   EVM and Tron a replica's scanner and lanes share one client, and a scanner
-   request waits behind at most one sweep request; on Solana and XRPL each lane
-   and the scanner hold a client of their own at `*_RPS`, so one replica can
-   send several times it. Payouts spend the treasury only, so while the backlog drains,
-   fund the treasury from outside and press **Count** for it on the console's
-   Home page (door `treasury.count`) if payouts wait as
-   `treasury_funds_insufficient`.
-
-Nothing is swept or credited by the alert. It clears once a sweep settles the
-wallet, and the chain does not fail it, or finds it below its policy.
+Nothing is swept or credited by the alert. It clears once a sweep of the wallet
+confirms, or the planner finds the wallet empty or below its minimum.
 
 ### SweepsWaitingForNativeFunds
 
-Every sweep holds its fees, gas top-up included, from the project's native
-balance on its network (TRX, ETH, BNB): what that account's ledger posted, less
-every active hold. Fees spend it and only native deposits and the treasury's
-Count refill it, so a project paid in tokens runs short in ordinary operation.
-When a sweep's planned hold no longer fits, its item waits in `queued`:
-`fiatless_sweeps_waiting_for_native_funds{network_id}` counts those items. A
-waiting sweep spends no attempt and is never set aside; the lane plans it once,
-then leaves it until the balance covers that plan's hold, and plans it again.
-The network's payouts hold their fees from the same balance.
+Every sweep's fee, and its gas top-up's amount and fee, come out of the
+project's native balance on its network (TRX, ETH, BNB, SOL, XRP): what that
+account's ledger posted, less every active hold. Fees spend it and only native
+deposits and the treasury's Count refill it, so a project paid in tokens runs
+short in ordinary operation. The planner queues a sweep only while that balance
+holds its fees (Sweep now answers `waiting` otherwise), so most of a shortage
+shows as **DepositsNotSwept**. A sweep queued before the balance fell waits
+unclaimed, spending no attempt, while the balance cannot hold its fee ceiling
+(`max_fee_atomic`): `fiatless_sweeps_waiting_for_native_funds{network_id}`
+counts those. The network's payouts hold their fees from the same balance.
 
 ```sql
 SELECT account.blockchain_id, asset.asset_key,
@@ -2883,121 +2637,62 @@ SELECT account.blockchain_id, asset.asset_key,
 
 The exit: send the network's native coin to its treasury address, then press
 **Count** for it under Treasury on the console's Home page (door
-`treasury.count`), which credits what arrived to the project's ledger. Fund at
-least the largest waiting hold; the next reserve tick takes the waiting sweeps,
-one two-leg plan at a time since each holds the treasury, and the gauge reads 0.
-Nothing needs Retry.
+`treasury.count`), which credits what arrived to the project's ledger. The
+sweep lanes claim the waiting sweeps at their next tick, the planner queues the
+rest at its next pass, and the gauge reads 0. Nothing needs Retry.
 
-Before this alert existed, a shortage set its wallets aside under `sweep_item`
-as `reservation_failed`. Migration 97 returned every row under that code to its
-lane once, each with an `audit_events` row by `migration-97`
-(`lane_items.return`); one that fails five more times the same way is set aside
-again, for its own reason.
+### SweepNotOnChain
 
-### ConsolidationSessionsNotDraining
+A sweep or gas top-up was broadcast more than an hour ago, it is still
+`broadcast` or `confirming`, and no transaction it signed is in a block.
+`fiatless_withdrawal_unlanded_seconds{network_id, kind}` is the oldest such
+one's age since its broadcast; the query under **PayoutNotOnChain** lists them
+with their kind. Each lane handles a sweep's or gas top-up's send as it
+handles a payout's, so **PayoutNotOnChain**'s steps for its family apply, with
+the deposit address in place of the treasury for a sweep, which holds only its
+own address. On EVM a gas top-up takes the treasury's next nonce, so
+until it lands the network's payouts queue behind it
+(**WithdrawalsNotLeavingTheQueue**): a node that keeps refusing its bytes logs
+"the node refused an evicted EVM withdrawal's bytes" with its code and reason.
+A sweep's or top-up's reconciliation and reorg cases are payout cases
+(**OutboundReconciliationNeedsAnOperator**, **OutboundReorgCasesOpen**).
 
-Consolidation moves deposits into the treasury, and withdrawals spend the
-treasury only. A stalled consolidation lane is a payout outage on a delay, even
-while every withdrawal metric still looks fine.
+### DepositKeyDerivesAnotherAddress
+
+A customer address's key, at the derivation path its wallet recorded, derives
+another address than the recorded one, so nothing can sign for that address's
+money. The sweep lane signs nothing: the sweep ends unsigned and uncharged as
+`deposit_key_mismatch`, and the wallet's asset is set aside at once under
+`sweep_item` (owner, 11-26), not after five failures. Other wallets keep
+sweeping. The network's page says which asset is not swept, and
+`fiatless_deposit_keys_set_aside{network_id}` counts the wallet assets set
+aside this way; **LaneItemSetAside** does not count them. The money stays at
+the address, in custody and on the ledger, so payouts cannot spend it until it
+is swept.
 
 ```sql
-SELECT status, count(*), min(created_at) FROM evm_sweep_sessions GROUP BY 1;
+SELECT quarantine.blockchain_id, deposit.address, wallet.derivation_path, quarantine.chain_asset_id,
+       quarantine.quarantined_at
+  FROM lane_item_quarantine AS quarantine
+  JOIN deposit_wallets AS deposit ON deposit.id = quarantine.item_id
+  JOIN wallets AS wallet ON wallet.id = deposit.wallet_id
+ WHERE quarantine.quarantined_at IS NOT NULL AND quarantine.failure_code = 'deposit_key_mismatch'
+ ORDER BY quarantine.quarantined_at;
 ```
 
-Common causes, cheapest first: wallet history not `completed` (see above), a
-treasury binding the seed does not derive, which halts the network's sweeps
-([signer-binding-provisioning.md](signer-binding-provisioning.md)), the lane
-disabled by configuration, or
-the source-address mutex held by an item from an earlier session.
-
-A token sweep is planned only when the address's transfer to the treasury
-simulates cleanly. On Tron the transfer must return true or log the token's
-Transfer of the amount to the treasury (Tron USDT returns false when it
-succeeds, and logs it). On EVM it must return true, or nothing at all from a
-contract (Ethereum USDT returns nothing); a call cannot show a log there, so a
-false is refused. Before any of a token's wallets is planned, the pass asks the
-token for the treasury's transfer of nothing to itself; a token that refuses it,
-and then 1 unit too, holds all its wallets, uncharged (**DepositsNotSwept**,
-item 8). A transfer the token reverts for one address while the treasury may
-send, as for an address its issuer blacklisted (Ethereum USDT reverts with no
-reason, USDC with
-`Blacklistable: account is blacklisted`, Tron USDT with
-`REVERT opcode executed`), or asserts on a balance the address does not hold
-(`invalid opcode: INVALID`, `EVM error: InvalidFEOpcode`), spends one of the
-item's attempts per try as `token_refuses_the_transfer`, and five in a row set
-the wallet aside under that name (**LaneItemSetAside**). Any other refusal
-spends them as `reservation_failed`. An item out of attempts is skipped
-(`reservation_attempts_exhausted`) and the next session enrols the wallet
-again, unless it was set aside.
-
-A session enrols its wallets one page per planning lease, so a session for an
-asset with many wallets stays `planning` for one lease per page. A claim that
-plans a page gives the session its claim budget back, so no number of wallets
-fails a session. `failed` with `planning_attempts_exhausted` means its claims
-kept planning nothing until the budget ran out; the `-sweep-planning` lane's
-`task_health.last_error` says why. The lane opens the next session by itself.
-A wallet that fails every page the same way, such as
-`custody_identity_inconsistent`, is set aside after five such claims and the
-session plans the rest; see **LaneItemSetAside**.
-
-A wallet skipped as `zero_balance` or `below_threshold` is enrolled again only
-once its confirmed balance of that asset can have moved: a new transfer at the
-address, the confirmation of one, a reorg that takes back a confirmed one or
-confirms it again, a credited deposit gap (**DepositGapsOpen**) or an accepted
-arrival (**UnrequestedArrivalsOpen**); or once the asset's sweep policy
-changed and the lane restarted. A deposit seen while it was still confirming
-leaves its wallet skipped on the confirmed balance; the first session after the
-deposit confirms plans the wallet. With none of these, the skip holds the
-wallet from when it was made for as long as the wallet had been still then
-(since its last transfer, or since it requested the asset): an hour at least,
-a week at most. A wallet paid a minute before its skip is planned again an hour
-after it, which is also how a node's wrong zero on fresh money heals; one idle
-for a month is read again a week after its skip. A skip on a node reading below
-the wallet's confirmed balance holds only the hour, so a node's wrong zero on
-old money heals the same way (**LedgerAboveChain** names a reading that stays low). A token payment that a history
-read added to a transaction already confirmed (on Tron, a TRC-20 transfer in a
-transaction the TRX read stored first), which the confirmation worker confirms
-later, shows none of these: its wallet waits out its hold, an hour, since the
-payment is fresh.
-**Sweep now** (`POST /api/v1/sweeps/sessions`) runs the same tick under the
-same rule: it plans a wallet whose deposit has confirmed, and leaves a held
-one to its hold.
-
-A token sweep from an address holding too little of the native asset for its
-fee runs in two legs: the treasury sends the shortfall (the gas top-up), then
-the address sends the token. That includes an address opened for the token
-alone (`asset_ids` without the native asset), the usual USDT invoice: the
-top-up's credit names no wallet there, and the sweep counts it by its sweep
-link, as the ledger does. Native the address already holds from earlier
-top-ups pays the next fee first, so the treasury sends only what is missing.
-A fee that took more than the top-up brought counts the address at zero, and
-the next sweep tops up in full. The leftover is not swept back: native sweeps
-enrol only addresses that requested the native asset.
-
-On EVM and Tron every leg signs on a fresh look at its wallet: the lane reads
-the wallet again when it claims the leg, so a leg that waited its turn behind
-the treasury, or whose claim missed on a node that did not answer, signs on its
-next claim. A look counts while it is under two minutes old by the clock and by
-chain time behind the scanner's reference block (where the scanner stored no
-block time, by the policy's block gap: 12 blocks on EVM, 20 on Tron). On any
-network, a leg that signed nothing and cannot sign on fresh evidence ends its
-plan at once: the wallet holds less than the plan moves, a reorg took the
-look's block, the head's base fee passed the leg's fee ceiling, on Tron today's
-energy and bandwidth prices put the token transfer past its fee ceiling (a
-vote raised them since the plan), or, on Solana
-and XRPL, which do not look again, the look or the fee quote aged out. So does
-a gas top-up whose claim misses twice, so a two-leg plan never holds the
-treasury's lane for more than one lease after a miss. The leg is parked and its
-item skipped as `plan_expired_unsigned` and its fee hold released, nothing is
-charged to the wallet, and the next session plans it again. A token leg behind
-its top-up never ends this way, and no plan does once any of its legs signed
-bytes: the schema refuses it. Such a leg on Tron, priced past its ceiling,
-signs nothing and waits for the price to fall, each claim spending one of its
-attempts; when they run out, the exhausted-preparation exit releases its hold.
+The seed this api runs is not the one that issued the address, or the path was
+edited. Restore the seed (and passphrase) that issued it, recreate the `api`
+(`docker compose --env-file /path/to/operator.env -f compose.yml up -d
+--force-recreate api`), then press **Retry** beside the item under Needs
+attention on the console's Home page (door `lane_items.return`): the next pass
+plans the wallet again, and a key that still derives another address sets it
+aside again. A seed that also derives another treasury halts the whole network
+(**TreasuryBindingHalted**, in
+[signer-binding-provisioning.md](signer-binding-provisioning.md)).
 
 ### BitcoinConsolidationStalled
 
-As above, for Bitcoin. Runs stuck in `queued` or `signing` never reach a
+Bitcoin's consolidation runs. Runs stuck in `queued` or `signing` never reach a
 broadcast; **BitcoinConsolidationNotConfirming** fires for a run still in
 flight, broadcast or not, after 12 hours. This is a withdrawal blocker rather
 than an optimisation: payouts spend the treasury, so no consolidation means no
@@ -3040,6 +2735,12 @@ The lane ends a stuck run by itself, so read why it has not yet:
   then a treasury Count waits on `sweep_unlinked`.
 - A run out of attempts that holds no coins is retired as `attempts_exhausted`
   when the next run opens.
+- A run opens only once the deposit coins it would take reach
+  `BITCOIN_SWEEP_MINIMUM_SAT` before its fee. One an earlier release opened over
+  less is retired as `below_sweep_minimum` at its next claim, spending no
+  attempt, and the next run opens once deposits reach the minimum. Coins that
+  reach it before the fee but not after it wait, unpaid, for the fee to fall or
+  for more deposits.
 - One run takes at most 200 coins, largest first, and leaves out any coin
   worth no more than its own input fee at the run's rate, so dust never blocks
   a sweep; the rest wait for the next run. Only deposit wallets whose history
@@ -3048,9 +2749,11 @@ The lane ends a stuck run by itself, so read why it has not yet:
   of every run until it is 100 blocks deep at the scanner's tip, about 17
   hours: the node refuses to spend it sooner. The first run after that takes
   it; nothing needs doing.
-- One run is in flight per network, and the next opens up to 15 minutes after
-  it settles at `BITCOIN_CANONICAL_CONFIRMATIONS`. At 6 confirmations that is
-  about 200 coins every 70 to 120 minutes, some 2,400 to 4,100 deposits a day.
+- One run is in flight per network. The next opens at the lane's next 30-second
+  poll after it settles at `BITCOIN_CANONICAL_CONFIRMATIONS`, or once the
+  network's Auto sweep interval has passed since the last run opened, when the
+  network page sets one. At 6 confirmations that is about 200 coins every 60 to
+  110 minutes, some 2,600 to 4,800 deposits a day.
   Busier deposit traffic piles up on deposit addresses while payouts drain the
   treasury; the count of `available` coins off the treasury address in
   `bitcoin_utxos` shows the backlog, and **DepositsNotSwept** pages once a
@@ -3064,183 +2767,6 @@ SELECT run.id, run.status, run.attempt_count, run.max_attempts, run.failure_code
   LEFT JOIN bitcoin_sweep_broadcast_attempts AS attempt ON attempt.sweep_intent_id = intent.id
  WHERE run.status IN ('queued', 'signing', 'broadcast')
  ORDER BY intent.created_at, attempt.started_at;
-```
-
-### SweepReconciliationNeedsAnOperator
-
-The sweep lane's equivalent of the outbound case, with the same exit: a leg
-whose exact signed transaction lands is adopted and settles as usual, and
-`attention_reason_code` says why the rest were parked. On EVM the two flags
-sit beside a broadcast leg as their own case, generation 2 for
-`max_fee_below_base_fee` and 3 for `nonce_consumed_elsewhere`. A fee flag
-moves nothing: the leg's fee hold and its address's nonce lane stay held until
-the exact bytes land, and if the node lost them they go out again once the
-base fee is back within its cap. As for payouts, neither a fee spike nor a node
-that does not answer (a failed lookup, or a pending-nonce read that fails just
-before the resend) spends an attempt, and no sweep case is claimed at all while
-the scanner is unhealthy. A leg whose case escalated on any code but invalid
-evidence is sent again byte for byte while a healthy node does not hold it and
-its nonce is unconsumed; its landing then closes the case. A node that refuses
-those bytes does not fail the lane: it logs "the node refused an EVM sweep leg's
-bytes" with the leg, the node's code and its reason, every cycle, as it does for
-a broadcast leg the node lost. Remove the reason (for insufficient funds, send
-the source what the leg spends) and the next send lands them.
-
-A leg whose nonce was taken is released without you. Once the reconciliation
-task reads the source account's nonce past the leg's at the block the chain's
-confirmation policy calls confirmed, with the leg's own hash not on chain, it
-records that answer in `evm_nonce_consumption_proofs` and, in the same
-transaction, parks the leg as `nonce_consumed_elsewhere`, marks its nonce
-allocation `replaced`, resolves every open case beside it under that code and
-skips its item, and its fee hold goes back to the project. The address is free
-for the next session. The release waits for a running reconciliation of the
-leg and for every other leg of its plan to settle. The alert clears then, but
-the incident stands: our key signed something the gateway did not send.
-
-Nothing else closes a parked sweep case, and there is no operator door for one.
-Off mainnet, the console's Reconciliation page lists these cases read-only,
-oldest first, to holders of `outbound_reconciliation_cases:list`: how long each
-has waited, its leg and asset, its network and its reason. For their ids and
-generations, read them with:
-
-```sql
-SELECT id, blockchain_id, evm_sweep_leg_execution_id, generation,
-       attention_reason_code, last_safe_error_code, attention_requested_at
-  FROM evm_sweep_reconciliation_cases
- WHERE status = 'operator_attention'
- ORDER BY attention_requested_at;
-```
-
-### SweepReconciliationNotResolving
-
-The sweep lane's equivalent of **OutboundReconciliationNotResolving**. No case
-is claimed while the scanner is unhealthy, so a stalled scanner alone keeps
-them open too.
-
-On Tron, Solana and XRPL nothing sends a leg's bytes again, so its case stays
-`pending` until one of two lanes closes it: `-sweep-reconciliation` when the
-exact bytes land, or `-sweep-expiry` when it ends the leg as `expired_unsent`,
-which resolves the case in the same transaction with `resolution_code =
-'expired_unsent'`; the database refuses to end a leg and leave its case open.
-The upgrade to this release resolved the cases earlier releases left open
-beside expired legs the same way (`resolution_actor_id = 'migration-103'`), so
-an expired leg no longer keeps this alert up; the metric itself is unchanged.
-A case still open there belongs to a leg whose window has not closed yet, or
-that the expiry lane parked (**DepositsNotSwept**, item 7).
-
-```sql
-SELECT id, blockchain_id, evm_sweep_leg_execution_id, last_safe_error_code, last_error_at, attempt_count
-  FROM evm_sweep_reconciliation_cases
- WHERE status IN ('pending', 'retry', 'running')
- ORDER BY created_at;
-```
-
-`reconciliation_lookup_failed` (a chain-id, transaction, nonce or head read the
-node did not answer) and `reconciliation_pre_send_failed` (the nonce read just
-before the resend): fix or replace the provider. For a leg that was never sent,
-`reconciliation_pre_send_failed` can also mean a rewind inside the count left
-its evidence above the scanner's reference; that clears by itself once the
-scanner passes the block again.
-`reconciliation_max_fee_below_base_fee`: the bytes go out once the base fee
-falls.
-
-### SweepReorgCasesOpen
-
-A settled sweep leg's transaction was orphaned by a chain reorganisation. The
-case freezes the swept asset's account and the network's native account, and
-while the native account is frozen no payout on the network is sent. A
-payout's reorg case and a sweep leg's case can hold that freeze together; it
-lifts only once both end.
-
-A leg settles only while its network's scanner is not fenced for a rewind and
-its transaction is still confirmed in the block the settlement read it at. A
-leg the scanner takes back before it settles opens no case: it stays
-`broadcast` on its hold, and the lane sends its bytes again on EVM or lets
-them expire elsewhere, as for any leg not yet on chain.
-
-A case ends without you when the leg's exact transaction confirms again, at
-any height and fee: the ledger charges the fee that block charged, and the case
-records it as `reinclusion_fee_amount` (with `reinclusion_fee_posting_id`, the
-debit that charged it) beside the leg's fee settlement, which keeps the first
-block's fee. An OP-stack L1 fee can take a re-inclusion past the leg's share of
-its hold: it still ends the case, beside a `fee_hold_overrun` treasury incident
-naming the excess. If the first inclusion had already overrun, its incident
-stands and names the transaction's overrun; incidents never change. A
-re-inclusion that failed ends it too: the leg parks as
-`protocol_execution_failed`, as a failed first inclusion does, what it did not
-move stays in the deposit wallet for a later session, and the ledger charges
-only the fee it burned. On EVM the sweep lane sends the leg's exact signed
-bytes again while a healthy node does not hold them, the source's nonce is
-still unconsumed at the scanner's latest block and the base fee is within the
-cap. A case stays open however long this takes, and this alert keeps firing.
-
-A native leg whose funding deposit the reorg replaced cannot pay for itself:
-the node refuses its bytes. The sweep lane logs "the node refused an EVM sweep
-leg's bytes" with the leg, the node's code and its reason every cycle, goes on
-to the next leg and does not fail for it, so this alert is the page. Send the source the leg's value plus its gas
-limit times its max fee per gas from the treasury. The lane's next send lands
-the exact bytes, which take the nonce and end the case. That send is a
-treasury-key transaction outside the lanes: it takes the treasury's next
-nonce, which may be the one a reorged gas top-up on that network is waiting
-to land at. That top-up then can never land, and the lane ends its case as
-below.
-
-A gas top-up a reorg took back is sent again like any EVM leg while its nonce
-is free. Once another treasury transaction has taken that nonce (the account's
-count at the block the confirmation policy calls confirmed is past it, and its
-hash is not on chain), the sweep lane, in one transaction, records the proof
-in `evm_nonce_consumption_proofs`, parks the top-up as
-`nonce_consumed_elsewhere`, resolves its case under that code with an audit
-row from the worker and thaws the accounts only that case froze. The treasury
-is free for payouts and the next plan from then on. If the plan's token leg
-never signed, the same transaction parks it beside the top-up, skips the item
-and gives the fee hold back, and a later session plans the wallet again. A
-token leg that did sign keeps the plan, since its bytes still land once the
-wallet has gas, and **DepositsNotSwept** pages while it waits. Send the
-wallet that leg's gas limit times its max fee per gas from the treasury: the
-lane lands its bytes and the plan settles. If that leg's own nonce is taken
-instead, the lane ends the plan as it ends any leg whose nonce was taken. A
-parked top-up whose proof a later reorg took back (the transaction that took
-its nonce left the chain) holds the treasury again and nothing sends its
-bytes, until that transaction lands again or you take the nonce with any
-treasury transaction at that nonce, not with the top-up's own bytes, which
-would land beside a plan nothing ends.
-
-Off EVM (Tron, Solana, XRPL) nothing sends a reorged leg again. Once its
-transaction has expired with its hash not on chain, its bytes can never land.
-
-What nothing else ends, a leg whose nonce another transaction took
-(`eth_getTransactionCount` at the latest block is past the leg's nonce, and its
-hash is not on chain), an expired leg off EVM, or a case parked on evidence
-that disagrees (`reappeared_outcome_unknown`, `reappeared_sender_mismatch`, or
-`reappearance_timed_out` from before this release), you end with the audited
-door. The door refuses a reorged EVM gas top-up whose plan is still open
-("ends in the sweep lane, not at the door"): the lane sends its bytes while the
-nonce is free and ends its case once the nonce is taken.
-
-```
-fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"
-```
-
-It thaws the accounts only that case froze and parks a leg still waiting on the
-case as `closed_by_operator`; a parked leg keeps its reason. If the bytes land
-later, the ledger still posts them once. Do not use the door while an EVM
-leg's nonce is free: the source's next sweep would be signed past it and wait
-behind it. If that happened, send the leg's intent's `signed_transaction_bytes`
-yourself; they take the nonce and the next sweep follows. The lane does not
-send a leg parked before this release either, so if its nonce is free, send
-its bytes yourself before you use the door.
-
-```sql
-SELECT reorg_case.id, reorg_case.evm_sweep_leg_execution_id, reorg_case.blockchain_id,
-       reorg_case.tx_hash, reorg_case.status, reorg_case.attention_reason_code,
-       reorg_case.detected_at, intent.protocol,
-       encode(intent.signed_transaction_bytes, 'hex') AS signed_transaction_bytes
-  FROM evm_sweep_canonical_reorg_cases AS reorg_case
-  JOIN evm_sweep_signed_transaction_intents AS intent
-    ON intent.id = reorg_case.signed_transaction_intent_id
- WHERE reorg_case.status <> 'resolved'
- ORDER BY reorg_case.detected_at;
 ```
 
 ### DepositGapsOpen
@@ -3318,9 +2844,9 @@ Crediting money of an asset the wallet did not request (the native coin at a
 token-only address) also requests the asset for the address, as accepting an
 arrival does: later payments of it there are the customer's like any requested
 asset's, and a token sweep's fee paid from the credited coin is counted against
-it. The next consolidation that plans the wallet moves the whole balance, credited
-part included, on EVM, Tron, Solana and XRPL; a wallet whose last sweep was
-skipped for a zero or small balance is planned again by the next session. Bitcoin's
+it. The next sweep of the wallet moves the whole balance, credited part
+included, on EVM, Tron, Solana and XRPL, once the planner reads the wallet again
+(**DepositsNotSwept**, item 3). Bitcoin's
 consolidation spends only coins its UTXO set recorded, and a coin no decoder
 recorded is not in it: a credited Bitcoin gap stays at the deposit address, where
 the chain and the ledger agree. To move it, spend it to the treasury with the
@@ -3341,7 +2867,7 @@ recorded too (the delta equals that credit; its `credit_tx_hash` names the
 transaction), money that left the address in a transaction no decoder
 recorded, a reorg the ledger kept, or a node answering state from the past.
 The comparison also weighs what the ledger itself counts there (effects naming
-the wallet, already posted or a linked sweep leg's, and credited gaps): when
+the wallet, already posted or a sweep's, and credited gaps): when
 that is above the chain while every recorded effect agrees with it, a spend at
 the address names no wallet the ledger debits, such as one a key outside
 Fiatless signed from our own leftover, or one written beside an accept before
@@ -3587,10 +3113,10 @@ requested asset. The install's own transfers there since it allocated the
 address (gas top-ups, a token leg's fee, a leftover swept back, a payout to it)
 are left as they were: the accept neither credits them nor adds them to the
 customer's `/transactions?wallet_id=` or `?source=deposit`.
-From the next session the address's sweeps take it like any requested asset,
-once its history is `completed`, an asset the address had already requested
-included: the accept moves its balance (see
-**ConsolidationSessionsNotDraining**). Accepting credits every confirmed
+From the planner's next pass the address's sweeps take it like any requested
+asset, once its history is `completed`, an asset the address had already
+requested included: the accept moves its balance (see **DepositsNotSwept**,
+item 3). Accepting credits every confirmed
 payment of that asset there, including what was dismissed before, so its
 amount can be more than the one you passed. A payment still confirming when
 you accept names no wallet and opens a new incident when it confirms: accept

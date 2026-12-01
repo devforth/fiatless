@@ -104,10 +104,16 @@ export type AttentionInput = {
   canTopUp: boolean;
   coinOf: (assetId: string) => string | undefined;
   custody: TreasuryNetwork | null;
-  payoutCases: number;
-  sweepCases: number;
+  /** A payout's or a sweep's cases that wait for a person. */
+  openCases: number;
+  /** Set-aside items of customer addresses whose key derives another address (KEY_MISMATCH), one per address and asset. */
+  keyMismatches: { chain_asset_id: string | null }[];
+  symbolOf: (assetId: string) => string;
   hrefs: { payout: (id: string) => string; payouts: string; cases: (tab: string) => string };
 };
+
+// The sweep lanes' code for a customer address whose key derives another address (owner, 11-26).
+export const KEY_MISMATCH = "deposit_key_mismatch";
 
 const many = (count: number, one: string, more: string) => (count === 1 ? one : `${count} ${more}`);
 
@@ -150,11 +156,16 @@ export function attentionLines(input: AttentionInput): NetworkLine[] {
       lines.push({ key: `refused:${asset.asset_id}`, what: `${asset.symbol} payouts refused`, short: "", detail: "", href: "", tone: "warn" });
     }
   }
-  if (input.payoutCases > 0) {
-    lines.push({ key: "payout-cases", what: many(input.payoutCases, "Payout case", "payout cases"), short: "", detail: "", href: input.hrefs.cases("payouts"), tone: "warn" });
+  // One plain line per asset: its sweep waits for the seed that derives these addresses.
+  const mismatched = Map.groupBy(input.keyMismatches, (item) => item.chain_asset_id ?? "");
+  for (const [assetId, items] of mismatched) {
+    lines.push({
+      key: `key:${assetId}`, what: `${input.symbolOf(assetId) || "An asset"} not swept`, short: "",
+      detail: many(items.length, "A customer key derives another address", "customer keys derive other addresses"), href: "", tone: "bad",
+    });
   }
-  if (input.sweepCases > 0) {
-    lines.push({ key: "sweep-cases", what: many(input.sweepCases, "Sweep case", "sweep cases"), short: "", detail: "", href: input.hrefs.cases("sweeps"), tone: "warn" });
+  if (input.openCases > 0) {
+    lines.push({ key: "cases", what: many(input.openCases, "Open case", "open cases"), short: "", detail: "", href: input.hrefs.cases("payouts"), tone: "warn" });
   }
   return lines;
 }

@@ -1,6 +1,7 @@
 package chains
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -99,5 +100,21 @@ func TestATronscanOfAnotherNetworkLeavesTheSweepLaneComposed(t *testing.T) {
 	}
 	if strings.Contains(gaps, "path-secret") || strings.Contains(gaps, "127.0.0.1") {
 		t.Fatalf("the gap quotes the setting's value: %q", gaps)
+	}
+	// The cutover's composition: the payout lane's sweep instance and the planner, every loop clean with nothing to
+	// sweep, and Sweep now a pass of that planner.
+	ran := 0
+	for _, task := range chain.Tasks() {
+		if strings.Contains(task.Name, "-sweep-") {
+			ran++
+			if err := task.Do(context.Background()); err != nil {
+				t.Errorf("%s failed with nothing to sweep: %v", task.Name, err)
+			}
+		}
+	}
+	opener, ok := chain.SweepSessionOpeners()[chain.bundle.NetworkID()].(plannerSweepOpener)
+	if ran != 4 || !ok || opener.Planner != chain.sweepPlanner {
+		t.Fatalf("ran %d sweep loops and Sweep now is %T, want the instance's three, the planner and its pass", ran,
+			chain.SweepSessionOpeners()[chain.bundle.NetworkID()])
 	}
 }

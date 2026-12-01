@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/models"
 	"fiatless/internal/outbound"
 	"fiatless/internal/treasurycustody"
 	"fmt"
@@ -143,6 +144,16 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	if err != nil {
 		return err
 	}
+	if execution.Kind == models.WithdrawalKindGasTopUp {
+		there, err := w.gasAlreadyThere(ctx, *execution)
+		if err != nil {
+			return errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+		}
+		if there {
+			return w.store.FailUnsignedClaim(ctx, execution.Lease, outbound.GasAlreadyThereCode,
+				"the deposit already holds its sweep's fee, so this gas top-up was not sent")
+		}
+	}
 	feeLimit, passed, err := w.tokenFeeLimit(ctx, *execution)
 	if !passed {
 		return err
@@ -183,6 +194,20 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 
 	_, err = w.store.Broadcast(ctx, prepared, sendThrough(w.node))
 	return err
+}
+
+// The deposit a gas top-up pays already holds its waiting sweep's fee cap at the head (Tron serves no other state): a
+// twin that landed before a restore, or TRX sent there by someone else. A top-up no sweep waits on is sent as planned.
+func (w *Worker) gasAlreadyThere(ctx context.Context, execution Execution) (bool, error) {
+	cap, waiting, err := outbound.WaitingSweepCap(ctx, w.store.db, execution.Lease.WithdrawalID)
+	if err != nil || !waiting {
+		return false, err
+	}
+	trx, err := w.node.AccountBalanceAtHead(ctx, execution.DestinationAddress)
+	if err == nil && trx == nil {
+		err = errors.New("the Tron node returned no balance of a gas top-up's deposit")
+	}
+	return err == nil && trx.Cmp(cap) >= 0, err
 }
 
 // The scanner's newest block to sign under (ScannedReference); false defers the claim, with no error when the scanner

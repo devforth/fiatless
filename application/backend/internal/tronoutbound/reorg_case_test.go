@@ -93,7 +93,8 @@ func (f adoptionFixture) reorgCase(t *testing.T) string {
 		    || ' frozen=' || (SELECT count(*) FROM project_asset_accounts AS account
 		                       WHERE account.blockchain_id = c.blockchain_id AND account.status = 'frozen')
 		  FROM outbound_canonical_reorg_cases AS c
-		  LEFT JOIN audit_events AS audit ON audit.id = c.superseded_audit_event_id
+		  LEFT JOIN audit_events AS audit ON audit.action = 'withdrawal.canonical_reorg_superseded'
+		       AND audit.target_id = c.withdrawal_id::text AND audit.metadata ->> 'case_id' = c.id::text
 		 WHERE c.withdrawal_id = ?
 		 ORDER BY c.generation DESC LIMIT 1`, f.withdrawalID)
 }
@@ -326,37 +327,29 @@ func TestTheReorgCaseDoorLeavesWhatOnlyAReappearanceEnds(t *testing.T) {
 	}
 }
 
-// Written by hand, a supersession must still name its code and audit row, and leave no freeze behind.
+// Written by hand, a supersession must still name its code, and leave no freeze behind.
 func TestASupersededReorgCaseNamesWhyAndThawsWhatItFroze(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
 	prepared := f.signAccepted(t, time.Hour)
 	f.reorgOut(t, prepared.TxHash)
-	auditID := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-		VALUES (?, 'admin_user', 'owner@example.test', 'withdrawal.canonical_reorg_superseded', 'withdrawal', ?,
-		        '{}'::jsonb, clock_timestamp())`, auditID, f.withdrawalID.String())
-	resolveAs := func(reappeared bool, code, audit any) error {
+	resolveAs := func(reappeared bool, code any) error {
 		return f.db.Transaction(func(tx *gorm.DB) error {
 			return tx.Exec(`
 				UPDATE outbound_canonical_reorg_cases
 				   SET status = 'resolved', resolved_at = clock_timestamp(), updated_at = clock_timestamp(),
-				       reappeared_at = CASE WHEN ? THEN clock_timestamp() END,
-				       superseded_reason_code = ?, superseded_audit_event_id = ?
-				 WHERE withdrawal_id = ?`, reappeared, code, audit, f.withdrawalID).Error
+				       reappeared_at = CASE WHEN ? THEN clock_timestamp() END, superseded_reason_code = ?
+				 WHERE withdrawal_id = ?`, reappeared, code, f.withdrawalID).Error
 		})
 	}
-	resolve := func(code, audit any) error { return resolveAs(false, code, audit) }
-	testutil.RequireRefusal(t, resolve(nil, nil), "23514", "invalid outbound canonical reorg status transition open -> resolved",
+	resolve := func(code any) error { return resolveAs(false, code) }
+	testutil.RequireRefusal(t, resolve(nil), "23514", "invalid outbound canonical reorg status transition open -> resolved",
 		"resolve a case that neither reappeared nor was superseded")
-	testutil.RequireRefusal(t, resolve("Not a code", auditID), "23514", "ck_outbound_canonical_reorg_case_lifecycle",
+	testutil.RequireRefusal(t, resolve("Not a code"), "23514", "ck_outbound_canonical_reorg_case_lifecycle",
 		"supersede under a malformed code")
-	testutil.RequireRefusal(t, resolve("closed_by_operator", nil), "23514", "ck_outbound_canonical_reorg_case_lifecycle",
-		"supersede with no audit row")
-	testutil.RequireRefusal(t, resolveAs(true, "closed_by_operator", auditID), "23514",
+	testutil.RequireRefusal(t, resolveAs(true, "closed_by_operator"), "23514",
 		"ck_outbound_canonical_reorg_case_lifecycle", "supersede a case that reappeared")
-	testutil.RequireRefusal(t, resolve("closed_by_operator", auditID), "55000",
+	testutil.RequireRefusal(t, resolve("closed_by_operator"), "55000",
 		"a resolved canonical reorg case must thaw the accounts only it froze", "supersede and keep the freeze")
 	if got := f.reorgCase(t); got != "open frozen=1" {
 		t.Fatalf("a refused supersession left the case %q", got)

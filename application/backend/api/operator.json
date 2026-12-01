@@ -51,11 +51,11 @@
           },
           {
             "name": "supersede-reorg-case",
-            "description": "End an outbound reorg case whose transaction is not coming back, and lift the account freeze it holds. The payout keeps what it holds. The database refuses a settled payout's case, a transaction back on chain, and an EVM case whose nonce is not proven taken, except a settled payout's transaction back with the other outcome: that payout keeps what it settled. A settled Tron payout whose transaction can land no more (its window closed and the scanner read past it) ends failed (failed_by_operator): the reversal of its settlement stands and the merchant gets payout.failed. A sweep leg's reorg case ends too; its leg parks for you.",
+            "description": "End an outbound reorg case whose transaction is not coming back, and lift the account freeze it holds. The payout keeps what it holds. The database refuses a settled payout's case, a transaction back on chain, and an EVM case whose nonce is not proven taken, except a settled payout's transaction back with the other outcome: that payout keeps what it settled. A settled Tron payout whose transaction can land no more (its window closed and the scanner read past it) ends failed (failed_by_operator): the reversal of its settlement stands and the merchant gets payout.failed. A sweep's or a gas top-up's case ends the same way, and no merchant hears of it.",
             "flags": [
               {
                 "flag": "-case <uuid>",
-                "meaning": "the outbound_canonical_reorg_cases or evm_sweep_canonical_reorg_cases row"
+                "meaning": "the outbound_canonical_reorg_cases row"
               },
               {
                 "flag": "-operator <name>",
@@ -171,7 +171,7 @@
           },
           {
             "name": "fill-nonce-gap",
-            "description": "Fill an empty treasury nonce below an EVM payout that waits on its own with a zero-value transfer to the treasury. The payout lane signs it once it reads the nonce still empty at the scanner's latest block, and sends it until the nonce is taken. Refused for a nonce the gateway ever signed, or one not below the payout's.",
+            "description": "Fill an empty treasury nonce below an EVM payout that waits on its own with a zero-value transfer to the treasury. The payout lane signs it once it reads the nonce still empty at the scanner's latest block, and sends it until the nonce is taken. Refused for a nonce the gateway ever signed, or one not below the payout's. A gap at a deposit address below a sweep is refused too: send that address's transaction at the nonce yourself.",
             "flags": [
               {
                 "flag": "-withdrawal <uuid>",
@@ -714,7 +714,7 @@
           },
           {
             "name": "recovery-accept",
-            "description": "Close the recovery once every scanner has read the blocks of the first 5 minutes after it opened (and on Solana 183 blocks, on XRPL 21 ledgers, on Tron, for its sweeps, 30 minutes, made after them), every unknown transfer is decided, every network has a floor, and the EVM payout lane has checked the treasury nonce of each EVM network with a payout not yet sent, and sees no treasury transaction pending that has not landed, and each EVM treasury's stated nonce is below one this database signed or a confirmed block shows taken.",
+            "description": "Close the recovery once every scanner has read the blocks of the first 5 minutes after it opened (and on Solana 183 blocks, on XRPL 21 ledgers, made after them), every unknown transfer is decided, every network has a floor, and the EVM payout lane has checked the treasury nonce of each EVM network with a payout not yet sent, and sees no treasury transaction pending that has not landed, and each EVM treasury's stated nonce is below one this database signed or a confirmed block shows taken.",
             "flags": [
               {
                 "flag": "-old-evm-nonce <network id>=<n>",
@@ -737,7 +737,7 @@
         "commands": [
           {
             "name": "hold-payout-sends",
-            "description": "No lane claims a payout until release-payout-sends, while payout requests still queue (a payout lane switched off closes the request door too). A payout already claimed finishes its send. Sweeps keep their own switches.",
+            "description": "No lane claims a payout until release-payout-sends, while payout requests still queue (a payout lane switched off closes the request door too). A payout already claimed finishes its send. Sweeps and gas top-ups wait too; Bitcoin's consolidation, which spends deposit coins alone, does not.",
             "flags": [
               {
                 "flag": "-operator <name>",

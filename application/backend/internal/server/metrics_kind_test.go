@@ -57,6 +57,37 @@ func (n *moneyNetwork) sweep(
 	return id
 }
 
+// A gas top-up of the native asset from the treasury to wallet, created createdAgo: queued, or failed ago.
+func (n *moneyNetwork) gasTopUp(t *testing.T, wallet moneyWallet, status string, createdAgo, ago time.Duration) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, amount, raw_amount, destination_type,
+				destination_address, fee_policy, status, max_attempts, next_attempt_at, requested_by, created_at,
+				updated_at)
+			SELECT ?, ?, state.chain_asset_id, state.allowlist_revision, 'gas_top_up', 1, '1', 'address', ?, 'normal',
+			       'queued', 10, stamp.at, 'money not moving test', stamp.at, stamp.at
+			  FROM stamp, chain_asset_states AS state
+			 WHERE state.chain_asset_id = ?`, createdAgo.Seconds(), id, n.blockchainID, wallet.address, n.assetID)
+		switch status {
+		case "queued":
+		case "failed":
+			testutil.MustExec(t, tx, `
+				UPDATE withdrawals
+				   SET status = 'failed', next_attempt_at = NULL, failure_code = 'money_test',
+				       failure_message = 'money not moving test', failure_retryable = false,
+				       completed_at = now() - make_interval(secs => ?), updated_at = now()
+				 WHERE id = ?`, ago.Seconds(), id)
+		default:
+			t.Fatalf("unsupported gas top-up status %q", status)
+		}
+	})
+	return id
+}
+
 // A failed sweep from each of history's size deposit wallets, finished a minute ago: newer than every payout it
 // leaves, so a payout's read that walks the finished rows reads past them all.
 func (n *moneyNetwork) finishedSweeps(t *testing.T, size int) {

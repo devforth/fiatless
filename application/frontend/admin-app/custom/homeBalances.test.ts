@@ -227,7 +227,7 @@ test("Latest is newest first, six at most, money in signed + and out −, with t
     { kind: "payment", item: item("p1", "2026-09-22T11:59:00Z") },
     { kind: "payout", item: item("w1", "2026-09-22T10:00:00Z", { chain_name: "Bitcoin", network: "SIGNET", symbol: "BTC", amount: "0.0085", state: "queued", waiting_for_funds: true }) },
     { kind: "payout", item: item("w2", "2026-09-22T09:00:00Z", { state: "confirmed" }) },
-    { kind: "sweep", item: item("s1", "2026-09-22T08:00:00Z", { amount: null, symbol: null, state: "completed", title: "Ethereum Sepolia" }) },
+    { kind: "sweep", item: item("s1", "2026-09-22T08:00:00Z", { amount: "12.5", state: "confirmed", sent: true, title: "Ethereum Sepolia" }) },
     ...["a", "b", "c"].map((id) => ({ kind: "payment" as const, item: item(id, "2026-09-21T00:00:00Z", { state: "reverted" }) })),
   ], NOW);
   assert.equal(rows.length, 6);
@@ -235,7 +235,7 @@ test("Latest is newest first, six at most, money in signed + and out −, with t
     ["Payment", "Tron Nile", "Confirming", "ok", "+120 USDT", "1 min ago"],
     ["Payout", "Bitcoin Signet", "Waiting for funds", "warn", "−0.0085 BTC", "2 h ago"],
     ["Payout", "Tron Nile", "Confirmed", "good", "−120 USDT", "3 h ago"],
-    ["Sweep", "Ethereum Sepolia", "Confirmed", "good", "", "4 h ago"],
+    ["Sweep", "Ethereum Sepolia", "Done", "good", "12.5 USDT", "4 h ago"],
   ]);
   assert.equal(rows[4].word, "Reverted");
   // No page key: plain rows.
@@ -249,12 +249,12 @@ test("the treasury's own movement in is a Top-up and one out is Treasury; each r
   const rows = latestRows([
     { kind: "treasury", item: item("t1", "100", "2026-09-22T11:59:00Z") },
     { kind: "treasury", item: item("t2", "-0.05", "2026-09-22T11:58:00Z") },
-    { kind: "sweep", item: { ...item("s1", "0", "2026-09-22T11:57:00Z"), amount: null, state: "completed" } },
+    { kind: "sweep", item: { ...item("s1", "0", "2026-09-22T11:57:00Z"), amount: null, state: "queued", waiting_code: "gas_top_up" } },
   ], NOW, (kind, entry) => (kind === "sweep" ? "" : `/resource/${kind}/${entry.id}`));
   assert.deepEqual(rows.map((row) => [row.type, row.amount, row.word, row.href]), [
     ["Top-up", "+100 TRX", "Confirmed", "/resource/treasury/t1"],
     ["Treasury", "−0.05 TRX", "Confirmed", "/resource/treasury/t2"],
-    ["Sweep", "", "Confirmed", ""],
+    ["Sweep", "", "Waiting for gas", ""],
   ]);
   // Home: a row with a page is one link stretched over it, with a chevron; the box decides whether All takes the treasury.
   const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
@@ -356,4 +356,15 @@ test("waiting time reads in minutes, hours or days", () => {
   assert.equal(waited("2026-09-22T09:00:00Z", NOW), "3 h");
   assert.equal(waited("2026-09-19T12:00:00Z", NOW), "3 d");
   assert.equal(waited(null, NOW), "");
+});
+
+// SWEEP-PANEL-WORDS: Latest's Sweeps tab reads a sweep's words as its network page does (sweepMark), never a pass state.
+test("a sweep in Latest reads as on its network page: Sweeping, Done, Failed or Cancelled", () => {
+  const sweep = (state: string, extra: Partial<LatestItem> = {}) => latestRows([{ kind: "sweep", item: {
+    id: "s", network_id: NET, chain_name: "Tron", network: "NILE", symbol: "TRX", amount: "5", state, at: "2026-09-22T11:00:00Z", ...extra,
+  } }], NOW)[0];
+  assert.deepEqual(["signing", "confirming"].map((state) => sweep(state).word), ["Sweeping", "Sweeping"]);
+  assert.deepEqual([sweep("failed", { failure_code: "sweep_stale" }).word, sweep("failed", { failure_code: "sweep_stale" }).icon], ["Cancelled", "failed"]);
+  assert.deepEqual([sweep("failed", { sent: true, failure_code: "protocol_execution_failed" }).word], ["Failed"]);
+  assert.equal(sweep("confirmed").amount, "5 TRX", "a sweep's amount carries no sign: it stays in custody");
 });

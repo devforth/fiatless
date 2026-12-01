@@ -471,18 +471,18 @@ this asset are off".
 
 ## 6. Sweep policies
 
-An asset is swept into its treasury only once it has a sweep policy. Until a
-sweep lane (Tron's, or Ethereum and BSC's) has its first, each start logs a
-`WARN` that nothing will be consolidated, naming the command below. Set each
-native coin's first, since it pays the token transfers' fees, then each
-token's, with the minimum a deposit address must hold before it is swept, and
-recreate the `api`, because the sweep lanes read policies when they start:
+An asset is swept into its treasury once it has a sweep policy and its
+network's **Auto sweep** is on (the network's page in the console). TRX, ETH,
+BNB, USDT and USDC start with a default policy sized against their sweep's
+worst fee; read each on the network's page and set your own where it does not
+suit you, the native coin's first, since it pays the token transfers' fees,
+with the minimum a deposit address must hold before it is swept. The planner
+reads a policy at its next pass, with no restart:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml exec api \
   /app/fiatless set-sweep-policy -asset <chain_asset_id> -minimum <minimum> -retain 0 \
   -operator <you> -reason "<why this asset is swept>"
-docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
 ```
 
 `-minimum` and `-retain` are decimals in whole units of the asset, not in its
@@ -500,7 +500,7 @@ is swept once its history is certified: on Ethereum and BSC by `node_state`
 from the network's own node, on Tron by its history lane. The rules are in
 [listing-a-token.md](listing-a-token.md#sweeping). To stop sweeping an asset,
 `remove-sweep-policy -asset <chain_asset_id> -operator <you> -reason "<why>"`
-stops it from the lane's next tick; a native coin's is refused while a token
+stops it from the planner's next pass; a native coin's is refused while a token
 of its network is swept.
 
 ## 7. Acceptance

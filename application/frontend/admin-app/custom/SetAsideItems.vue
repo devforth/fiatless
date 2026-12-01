@@ -1,7 +1,7 @@
 <template>
   <!-- Lines only: the parent owns the <ul> and the read, so Home can list these beside its payouts. -->
   <AttentionLine v-for="item in items" :key="item.id" :what="`${LANES[item.lane] ?? item.lane} set aside`"
-    :detail="[`${item.consecutive_failures} × ${item.failure_code.replace(/_/g, ' ')}`, context(item)].filter(Boolean).join(' · ')"
+    :detail="[`${item.consecutive_failures} × ${failureWords(item.failure_code)}`, context(item)].filter(Boolean).join(' · ')"
     :href="itemHref(item) ?? ''">
     <FailPayout v-if="mayFail(item)" :withdrawal-id="item.item_id" @failed="emit('changed')" @changed="emit('changed')" />
     <button v-if="mayReturn" type="button" class="s-btn" :disabled="busy !== null" @click="retry(item)">{{ busy === item.id ? "Returning…" : "Return" }}</button>
@@ -34,11 +34,19 @@ type SetAside = {
 const LANES: Record<string, string> = {
   payout: "Payout",
   reconciliation: "Payout reconciliation case",
-  sweep_reconciliation: "Sweep reconciliation case",
-  sweep_planning: "Deposit wallet (sweep planning)",
-  sweep_item: "Deposit wallet (sweep)",
+  sweep_planning: "Sweep planning of a customer address",
+  sweep_item: "Sweep of a customer address",
   history: "Wallet history download",
 };
+
+// The sweep lanes' and the planner's codes in plain words; any other reads as its words.
+const FAILURES: Record<string, string> = {
+  deposit_key_mismatch: "its key derives another address",
+  balance_projection_invalid: "its balance cannot be read",
+  source_or_treasury_holds_code: "a contract holds the address",
+  token_transfer_return_unsupported: "the token's transfer is not standard",
+};
+const failureWords = (code: string) => (Object.hasOwn(FAILURES, code) ? FAILURES[code] : code.replace(/_/g, " "));
 
 // The resource each lane's item_id names; a history job and a sweep reconciliation case have no page.
 const RESOURCES: Record<string, string> = {

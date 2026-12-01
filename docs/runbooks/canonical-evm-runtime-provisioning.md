@@ -1539,24 +1539,15 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
   `fiatless fill-nonce-gap` (see **PayoutNotOnChain** there).
 
 A flag is an attention case beside the leg: an `outbound_reconciliation_cases`
-row for a payout, shown on the console Reconciliation page, or an
-`evm_sweep_reconciliation_cases` row of generation 2 (fee) or 3 (nonce) for a
-sweep leg. A flag moves no money: the holds and the address's nonce lane stay
-held, settlement never waits on it, and it closes itself when the exact bytes
-land. `fiatless resolve-case` closes a payout's case after review but releases
+row, shown on the console Reconciliation page, for a payout, a sweep or a gas
+top-up alike (a sweep's case is a payout case, with the same steps and doors).
+A flag moves no money: the holds and the address's nonce lane stay held,
+settlement never waits on it, and it closes itself when the exact bytes land.
+`fiatless resolve-case` closes a payout's case after review but releases
 nothing: the lane keeps resending the payout's bytes while its nonce is
 unconsumed and settles it when they land. A nonce proven consumed means the
 leg's own bytes can never land, and that proof is what releases it:
 
-- **A sweep leg is released by the task itself**, in the transaction that
-  records its proof: the leg parks as `nonce_consumed_elsewhere`, its nonce
-  allocation becomes `replaced`, every open case beside it resolves under that
-  code, its item is skipped and its fee hold goes back to the project. The
-  address is free again, and the next session plans it from its recorded
-  balances. The release waits while a reconciliation of the leg is running,
-  while a send of its bytes is in flight, and until every other leg of its plan
-  has settled. There is no operator door for a sweep case; off mainnet, the
-  console's Reconciliation page lists the ones waiting for a person, read-only.
 - **A payout is failed only by a person**, through the audited door
   `POST /api/v1/admin/payouts/{id}/fail-consumed-nonce` (`admin:chains`,
   mounted on mainnet too), which the console's Reconciliation page calls beside

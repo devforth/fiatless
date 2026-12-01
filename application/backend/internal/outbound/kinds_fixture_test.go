@@ -167,13 +167,13 @@ func (f *kindsFixture) insert(t *testing.T, db *gorm.DB, row kindsRow) uuid.UUID
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, attempt_count, requested_by, created_at, updated_at
+			fee_policy, status, attempt_count, requested_by, created_at, updated_at, external_id
 		) SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, ?, ?, ?,
 		         ?::numeric, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', ?, 'kinds-test',
-		         clock_timestamp(), clock_timestamp()
+		         clock_timestamp(), clock_timestamp(), CASE WHEN ? = 'payout' THEN gen_random_uuid()::text END
 		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
 		id, string(row.kind), nullable(row.source), text(row.sourceAddress), text(row.maxFee), nullable(row.after),
-		row.amount, row.amount, row.destination, row.attempts, row.asset)
+		row.amount, row.amount, row.destination, row.attempts, string(row.kind), row.asset)
 	return id
 }
 

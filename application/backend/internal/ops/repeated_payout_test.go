@@ -148,8 +148,8 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 		testutil.MustExec(t, f.db, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-				destination_address, fee_policy, status, requested_by
-			) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?, 'normal', 'queued', 'recovery-test')`,
+				destination_address, fee_policy, status, requested_by, external_id
+			) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?, 'normal', 'queued', 'recovery-test', gen_random_uuid()::text)`,
 			id, f.network, f.native, amount, amount, destination)
 		return id
 	}
@@ -341,9 +341,9 @@ func TestAPayoutToAnIssuerWaitsOnAnOutflowOfItsCurrency(t *testing.T) {
 		testutil.MustExec(t, db, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-				destination_address, fee_policy, status, requested_by
+				destination_address, fee_policy, status, requested_by, external_id
 			) VALUES (?, ?, ?, (SELECT max(revision) FROM asset_allowlist_revisions WHERE blockchain_id = ?),
-			          5, '5', 'address', ?, 'normal', 'queued', 'repeat-test')`,
+			          5, '5', 'address', ?, 'normal', 'queued', 'repeat-test', gen_random_uuid()::text)`,
 			id, network, admitted.ChainAssetID, network, destination)
 		return id
 	}

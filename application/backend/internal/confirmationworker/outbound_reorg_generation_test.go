@@ -117,6 +117,13 @@ type orphanShape struct {
 // One transaction like the scanner's rewind, so a projection failure fails the whole rewind.
 func projectCanonicalOrphan(t *testing.T, db *gorm.DB, transactionID uuid.UUID, workerID string) {
 	t.Helper()
+	if err := orphanCanonically(t, db, transactionID, workerID); err != nil {
+		t.Fatalf("project the outbound reorg: %v", err)
+	}
+}
+
+func orphanCanonically(t *testing.T, db *gorm.DB, transactionID uuid.UUID, workerID string) error {
+	t.Helper()
 	processor, err := NewProcessor(db, workerID)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +132,7 @@ func projectCanonicalOrphan(t *testing.T, db *gorm.DB, transactionID uuid.UUID, 
 	if err := db.Raw(`SELECT clock_timestamp()`).Row().Scan(&now); err != nil {
 		t.Fatalf("read the database clock: %v", err)
 	}
-	if err := db.Transaction(func(tx *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
 		result := tx.Exec(`
 			UPDATE chain_transactions
 			   SET state = 'reverted', inclusion_block_id = NULL,
@@ -152,9 +159,7 @@ func projectCanonicalOrphan(t *testing.T, db *gorm.DB, transactionID uuid.UUID, 
 			   SET status = 'orphaned', finality = 'provisional', updated_at = ?
 			 WHERE chain_transaction_id = ?
 		`, now, transactionID).Error
-	}); err != nil {
-		t.Fatalf("project the outbound reorg: %v", err)
-	}
+	})
 }
 
 func assertCanonicalOrphan(
@@ -633,9 +638,9 @@ func seedSolanaNetwork(t *testing.T, spl bool) *solanaReorgFixture {
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
-			created_at, updated_at
+			created_at, updated_at, external_id
 		) VALUES (?, ?, ?, ?, 2.5, '2.5', 'address', ?,
-			'normal', 'queued', 10, now(), 'solana-reorg-test', now(), now())`,
+			'normal', 'queued', 10, now(), 'solana-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		fixture.withdrawalID, blockchainID, fixture.assetID,
 		revision, solanaDestinationPubkey)
 
@@ -942,9 +947,9 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
-			requested_by, created_at, updated_at
+			requested_by, created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 12.5, '12.5', 'address', ?,
-			42, 'normal', 'queued', 10, now(), 'xrpl-reorg-test', now(), now())`,
+			42, 'normal', 'queued', 10, now(), 'xrpl-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, xrplDestinationAddress)
 
 	store, err := xrploutbound.NewStore(db)
@@ -1132,9 +1137,9 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?,
-			'normal', 'queued', now(), 'tron-reorg-test', now(), now())`,
+			'normal', 'queued', now(), 'tron-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, destination.String())
 
 	blockID := uuid.New()

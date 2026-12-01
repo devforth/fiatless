@@ -7,10 +7,10 @@ import (
 
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/repositories"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -124,7 +124,7 @@ func provisionedXRPLChainWithNativePolicy(
 	if _, err := ops.SetSweepPolicy(context.Background(), db, ops.SetSweepPolicyRequest{
 		ChainAssetID: native.ID, MinimumSweepAmount: "0.000001", RetainAmount: "0.5",
 		Operator: "xrpl-test", Reason: "fixture",
-	}, evmsweep.ValidateEnteredPolicy); err != nil {
+	}, sweeps.ValidateEnteredPolicy); err != nil {
 		t.Fatalf("enter the XRP sweep policy: %v", err)
 	}
 	return provisionedXRPLChain(t, db, nodeURL, overrides)

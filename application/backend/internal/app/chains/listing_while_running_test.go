@@ -54,7 +54,8 @@ func listWhileRunning(t *testing.T, db *gorm.DB, token listedToken) uuid.UUID {
 func createListedPayout(store *repositories.SQLExternalAPIStore, assetID uuid.UUID, destination, label string) error {
 	_, err := store.CreateQueuedWithdrawal(context.Background(), admissionClaim(label),
 		repositories.CreateWithdrawalParams{
-			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: destination, DestinationType: string(models.WithdrawalDestinationAddress),
 			FeePolicy: string(models.WithdrawalFeePolicyNormal), RequestedBy: "listing-while-running",
 		})

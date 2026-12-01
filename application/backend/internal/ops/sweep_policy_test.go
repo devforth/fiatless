@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 )
 
@@ -66,7 +66,7 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 	_, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "1", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "token before native",
-	}, evmsweep.ValidateEnteredPolicy)
+	}, sweeps.ValidateEnteredPolicy)
 	if !errors.Is(err, ErrTokenSweepNeedsNative) {
 		t.Fatalf("a token policy with no native policy returned %v, "+
 			"want ErrTokenSweepNeedsNative", err)
@@ -79,15 +79,15 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		ChainAssetID:       nativeAssetID(t, db, blockchainID),
 		MinimumSweepAmount: "10", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "consolidate TRX",
-	}, evmsweep.ValidateEnteredPolicy); err != nil {
+	}, sweeps.ValidateEnteredPolicy); err != nil {
 		t.Fatalf("set the native policy: %v", err)
 	}
 
-	// Stored canonical: the loader hands evmsweep what is stored, and evmsweep refuses "1.0".
+	// Stored canonical: the loader hands the planner what is stored, and its policy set refuses "1.0".
 	written, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "1.0", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "consolidate USDT above 1",
-	}, evmsweep.ValidateEnteredPolicy)
+	}, sweeps.ValidateEnteredPolicy)
 	if err != nil {
 		t.Fatalf("set the policy: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 	if _, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "2.50", RetainAmount: "0.5",
 		Operator: "treasury@example.com", Reason: "raise the threshold",
-	}, evmsweep.ValidateEnteredPolicy); err != nil {
+	}, sweeps.ValidateEnteredPolicy); err != nil {
 		t.Fatalf("replace the policy: %v", err)
 	}
 	if got := sweepState(t, db, assetID); got != "true 2.5 0.5" {
@@ -112,7 +112,7 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 	_, err = SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "0.0000001", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "should not be admitted",
-	}, evmsweep.ValidateEnteredPolicy)
+	}, sweeps.ValidateEnteredPolicy)
 	if !errors.Is(err, ErrInvalidSweepPolicy) || !strings.Contains(err.Error(), "precision") {
 		t.Fatalf("an over-precise threshold returned %v, want the precision refusal", err)
 	}
@@ -152,7 +152,7 @@ func TestSetSweepPolicyRefusesAnAssetNobodyHasActivated(t *testing.T) {
 	_, err = SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: admitted.ChainAssetID, MinimumSweepAmount: "1", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "too early",
-	}, evmsweep.ValidateEnteredPolicy)
+	}, sweeps.ValidateEnteredPolicy)
 	if !errors.Is(err, ErrAssetNotActive) {
 		t.Fatalf("a pending asset returned %v, want ErrAssetNotActive", err)
 	}
@@ -160,7 +160,7 @@ func TestSetSweepPolicyRefusesAnAssetNobodyHasActivated(t *testing.T) {
 	_, err = SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: admitted.ChainAssetID, MinimumSweepAmount: "1", RetainAmount: "0",
 		Operator: "  ", Reason: "no name given",
-	}, evmsweep.ValidateEnteredPolicy)
+	}, sweeps.ValidateEnteredPolicy)
 	if err == nil || !strings.Contains(err.Error(), "operator and a reason") {
 		t.Fatalf("an anonymous policy returned %v, want a refusal", err)
 	}
@@ -171,7 +171,7 @@ func setPolicy(t *testing.T, db *gorm.DB, assetID uuid.UUID, minimum string) {
 	if _, err := SetSweepPolicy(context.Background(), db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: minimum, RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "consolidate",
-	}, evmsweep.ValidateEnteredPolicy); err != nil {
+	}, sweeps.ValidateEnteredPolicy); err != nil {
 		t.Fatalf("set policy: %v", err)
 	}
 }
@@ -257,7 +257,7 @@ func TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved(t *testing.T) {
 		_, err := SetSweepPolicy(context.Background(), db, SetSweepPolicyRequest{
 			ChainAssetID: tokenID, MinimumSweepAmount: "1", RetainAmount: "0",
 			Operator: "treasury@example.com", Reason: "racing the removal",
-		}, evmsweep.ValidateEnteredPolicy)
+		}, sweeps.ValidateEnteredPolicy)
 		result <- err
 	}()
 
@@ -326,7 +326,7 @@ func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		terminal := func(args ...string) error {
 			out.Reset()
-			return Run(context.Background(), runtime, Dependencies{SweepPolicyRules: evmsweep.ValidateEnteredPolicy}, &out,
+			return Run(context.Background(), runtime, Dependencies{SweepPolicyRules: sweeps.ValidateEnteredPolicy}, &out,
 				append(args, "-operator", "treasury@example.com", "-reason", "pilot consolidation"))
 		}
 		if err := terminal("set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1"); !errors.Is(
@@ -400,7 +400,7 @@ func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 	}
 	before := audits()
 	terminal := func(args ...string) error {
-		return Run(context.Background(), db, Dependencies{SweepPolicyRules: evmsweep.ValidateEnteredPolicy},
+		return Run(context.Background(), db, Dependencies{SweepPolicyRules: sweeps.ValidateEnteredPolicy},
 			&strings.Builder{}, args)
 	}
 	// Characters, not bytes: 201 Cyrillic letters are too long, 200 are not. Invalid UTF-8 is named.

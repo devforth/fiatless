@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AfterDataSourceResponseFunction, BeforeDataSourceRequestFunction } from "adminforth";
-import withdrawals from "./withdrawals.js";
+import reorgs from "./outbound_canonical_reorg_cases.js";
+import reconciliation from "./outbound_reconciliation_cases.js";
+import withdrawals, { MOVE_KIND_SQL, annotateMoveKinds } from "./withdrawals.js";
 
 test("the list and a payout's page read payouts alone, whatever the request filters on", async () => {
   const fence = { field: "kind", operator: "eq", value: "payout" };
@@ -165,4 +167,38 @@ test("an unreadable reorg case fails the read instead of showing the raw status"
   }
   assert.equal(errors.length, 1);
   assert.equal(rows[0]._display_status, undefined);
+});
+
+// Cases' "Sweep" tag: a case resource names its withdrawal's kind when it is an internal move, and fails closed.
+test("a case of a sweep or a gas top-up carries its kind; a payout's carries none, and an unread kind refuses the page", async () => {
+  const cases: Row[] = [
+    { id: "c1", withdrawal_id: { pk: "w-sweep", label: "w-sweep" } }, { id: "c2", withdrawal_id: "w-top-up" },
+    { id: "c3", withdrawal_id: "w-payout" }, { id: "c4", withdrawal_id: null },
+  ];
+  let asked: unknown[] = [];
+  const kinds = consoleWith(async (sql: string, ...params: unknown[]) => {
+    assert.equal(sql, MOVE_KIND_SQL);
+    asked = params;
+    return { rows: [{ withdrawal_id: "w-sweep", kind: "sweep" }, { withdrawal_id: "w-top-up", kind: "gas_top_up" }] };
+  });
+  assert.deepEqual(await annotateMoveKinds({ response: cases, adminforth: kinds } as never), { ok: true });
+  assert.deepEqual(cases.map((row) => row._move_kind), ["sweep", "gas_top_up", null, null]);
+  assert.deepEqual(asked, [[["w-sweep", "w-top-up", "w-payout"]]], "each withdrawal once, none for a case without one");
+  assert.match(MOVE_KIND_SQL, /AND w\.kind <> 'payout'/);
+  for (const resource of [reconciliation, reorgs]) {
+    for (const phase of ["list", "show"] as const) assert.equal(resource.hooks?.[phase]?.afterDatasourceResponse, annotateMoveKinds);
+  }
+
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const broken = consoleWith(async () => { throw new Error("permission denied for table withdrawals"); });
+    const answer = await annotateMoveKinds({ response: [{ id: "c1", withdrawal_id: "w-sweep" }], adminforth: broken } as never);
+    assert.deepEqual(answer, { ok: false, error: "Case kinds are unavailable" });
+  } finally {
+    console.error = original;
+  }
+  const silent = consoleWith(async () => { throw new Error("must not be asked"); });
+  assert.deepEqual(await annotateMoveKinds({ response: [{ id: "c1", withdrawal_id: null }], adminforth: silent } as never), { ok: true },
+    "a page of cases with no withdrawal asks nothing");
 });

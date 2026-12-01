@@ -101,7 +101,7 @@ test("the list reads only items waiting for an operator, newest first", async ()
   assert.deepEqual(reply.body, { items: [row] });
   assert.equal(h.queries[0].sql, SET_ASIDE_SQL);
   assert.match(SET_ASIDE_SQL, /FROM public\.lane_item_quarantine AS q/);
-  assert.match(SET_ASIDE_SQL, /WHERE q\.status = 'operator_attention'/);
+  assert.match(SET_ASIDE_SQL, /WHERE q\.quarantined_at IS NOT NULL/);
   assert.match(SET_ASIDE_SQL, /ORDER BY q\.quarantined_at DESC, q\.id\s+LIMIT 100/);
 });
 
@@ -122,7 +122,7 @@ test("returning records the person and the item first, then deletes that one wai
 
   assert.deepEqual(h.queries.map((query) => query.params), [[CASE], [CASE]]);
   // Only a waiting case is deleted: a run still counting belongs to its lane.
-  assert.match(RETURN_SQL, /^DELETE FROM public\.lane_item_quarantine WHERE id = \$1 AND status = 'operator_attention'/);
+  assert.match(RETURN_SQL, /^DELETE FROM public\.lane_item_quarantine WHERE id = \$1 AND quarantined_at IS NOT NULL/);
 });
 
 test("a case no longer waiting is neither audited nor deleted, and a raced one is reported", async () => {

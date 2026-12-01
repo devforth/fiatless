@@ -23,12 +23,13 @@ import (
 
 // What app/chains' bitcoinSweepOpener does: the console's Sweep now, past the switch.
 type sweepNow struct {
-	worker  *Worker
-	network SweepNetwork
+	worker   *Worker
+	network  SweepNetwork
+	settings SweepSettings
 }
 
 func (o sweepNow) QueueSessionsNow(ctx context.Context, _ uuid.UUID) error {
-	return o.worker.OpenSweepNow(ctx, o.network)
+	return o.worker.OpenSweepNow(ctx, o.network, o.settings)
 }
 
 // The network page's answers for a lane with no policy rows or sessions of its own, read as the backend's role.
@@ -44,7 +45,7 @@ func TestTheNetworkPageReadsBitcoinsMinimumItsRunsAndItsLastSweep(t *testing.T) 
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		router := routes.NewRouter()
 		sweeps.NewHandler(runtime, map[uuid.UUID]sweeps.SessionOpener{
-			fixture.blockchainID: sweepNow{worker: worker, network: fixture.sweepNetwork()},
+			fixture.blockchainID: sweepNow{worker: worker, network: fixture.sweepNetwork(), settings: settings},
 		}, map[uuid.UUID]string{fixture.blockchainID: "0.001"}).Register(router)
 		digest := sha256.Sum256([]byte("console-secret"))
 		verifier, err := apiauth.NewVerifier(`[{"id":"console","sha256":"` + hex.EncodeToString(digest[:]) +
@@ -82,9 +83,11 @@ func TestTheNetworkPageReadsBitcoinsMinimumItsRunsAndItsLastSweep(t *testing.T) 
 			t.Fatalf("turn off: %v", off)
 		}
 		opened := call(http.MethodPost, "/api/v1/sweeps/sessions", `{"network_id":"`+id+`"}`)
-		runs := opened["sessions"].([]any)
-		if len(runs) != 1 || runs[0].(map[string]any)["state"] != "queued" {
-			t.Fatalf("Sweep now with auto sweep off answered %v, want the run it opened", opened)
+		run := fixture.scalar(t, `SELECT id::text FROM bitcoin_sweep_runs WHERE blockchain_id = ? AND status = 'queued'`,
+			fixture.blockchainID)
+		if queued, _ := opened["queued"].([]any); len(queued) != 1 || queued[0] != run ||
+			len(opened["reasons"].([]any)) != 0 {
+			t.Fatalf("Sweep now with auto sweep off answered %v, want the run it opened, %s", opened, run)
 		}
 
 		if err := worker.SweepNext(ctx, settings); err != nil {
@@ -122,13 +125,30 @@ func TestTheNetworkPageReadsBitcoinsMinimumItsRunsAndItsLastSweep(t *testing.T) 
 		if err != nil || !last.Equal(settledAt) || state["auto_sweep"] != false {
 			t.Fatalf("after the sweep the page reads %v, want its confirmed run's %v and auto sweep off", state, settledAt)
 		}
-		listed := call(http.MethodGet, "/api/v1/sweeps/sessions?network_id="+id, "")["sessions"].([]any)
+		listed := call(http.MethodGet, "/api/v1/sweeps?network_id="+id, "")["sweeps"].([]any)
 		if len(listed) != 1 {
 			t.Fatalf("the page lists %v, want the one run", listed)
 		}
-		if run := listed[0].(map[string]any); run["state"] != "confirmed" || run["items_settled"] != float64(1) ||
-			run["completed_at"] == nil {
-			t.Fatalf("the run reads %v, want it settled", run)
+		// 400,000 + 600,000 sat in: the treasury's share and the fee, in BTC; no person's or worker's name.
+		var signed struct {
+			Treasury string `gorm:"column:treasury"`
+			Fee      string `gorm:"column:fee"`
+		}
+		if err := fixture.db.Raw(`
+			SELECT trim_scale(treasury_sat / 100000000.0)::text AS treasury, trim_scale(fee_sat / 100000000.0)::text AS fee
+			  FROM bitcoin_sweep_intents WHERE txid = ? AND treasury_sat + fee_sat = 1000000`, txid).
+			Scan(&signed).Error; err != nil || signed.Treasury == "" {
+			t.Fatalf("read the signed consolidation: %+v (%v)", signed, err)
+		}
+		listedRun := listed[0].(map[string]any)
+		if listedRun["id"] != run || listedRun["kind"] != "consolidation" || listedRun["status"] != "confirmed" ||
+			listedRun["completed_at"] == nil || listedRun["tx_hash"] != txid || listedRun["amount"] != signed.Treasury ||
+			listedRun["fee"] != signed.Fee || listedRun["source_address"] != nil ||
+			listedRun["destination_address"] != fixture.treasury || listedRun["symbol"] != "BTC" {
+			t.Fatalf("the run reads %v, want it confirmed with its signed amounts %+v", listedRun, signed)
+		}
+		if _, named := listedRun["created_by"]; named {
+			t.Fatalf("the run names its opener: %v", listedRun)
 		}
 		// The lane keeps its own minimum, so turning it on names nothing to set.
 		on := call(http.MethodPost, "/api/v1/sweeps/networks/"+id, `{"enabled":true,"reason":"fees are back"}`)
@@ -178,7 +198,7 @@ func TestAScheduledOpenWaitsWhileAutoSweepIsOffAndSweepNowDoesNot(t *testing.T) 
 	if got := fixture.runsInFlight(t); got != "0" || !worker.AutoSweepOff() {
 		t.Fatalf("while off the scheduled open left %s runs (off=%t)", got, worker.AutoSweepOff())
 	}
-	if err := worker.OpenSweepNow(ctx, fixture.sweepNetwork()); err != nil {
+	if err := worker.OpenSweepNow(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {
 		t.Fatalf("Sweep now while off: %v", err)
 	}
 	if got := fixture.runsInFlight(t); got != "1" {
@@ -189,6 +209,16 @@ func TestAScheduledOpenWaitsWhileAutoSweepIsOffAndSweepNowDoesNot(t *testing.T) 
 	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil ||
 		worker.AutoSweepOff() || fixture.runsInFlight(t) != "1" {
 		t.Fatalf("back on: err=%v off=%t runs=%s, want the one run", err, worker.AutoSweepOff(), fixture.runsInFlight(t))
+	}
+}
+
+// The open asks at the lane's poll and the network's interval paces it: a fixed 15-minute tick would hold a shorter one.
+func TestTheScheduledOpenPollsAndTheNetworksIntervalPacesIt(t *testing.T) {
+	t.Parallel()
+	for _, task := range (&Worker{}).SweepTasks(SweepNetwork{}, SweepSettings{Enabled: true}) {
+		if task.Name == "canonical-bitcoin-sweep-open" && *task.CycleDelay != sweepPollInterval {
+			t.Fatalf("the open ticks every %s, want the lane's %s poll", *task.CycleDelay, sweepPollInterval)
+		}
 	}
 }
 
@@ -230,7 +260,7 @@ func TestAScheduledOpenWaitsOutTheIntervalAndSweepNowDoesNot(t *testing.T) {
 	mustExec(t, fixture.db, `DELETE FROM bitcoin_sweep_runs WHERE blockchain_id = ? AND created_by <> 'interval-test'`,
 		fixture.blockchainID)
 	pace(60)
-	if err := worker.OpenSweepNow(ctx, fixture.sweepNetwork()); err != nil || fixture.runsInFlight(t) != "1" {
+	if err := worker.OpenSweepNow(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil || fixture.runsInFlight(t) != "1" {
 		t.Fatalf("Sweep now under the interval: err=%v runs=%s, want one run", err, fixture.runsInFlight(t))
 	}
 }
@@ -254,7 +284,7 @@ func TestSweepNowRacingTheScheduledOpenLeavesOneRunThatSpendsEachCoinOnce(t *tes
 		uuid.New(), fixture.blockchainID, fixture.assetID, fixture.treasury)
 
 	result := make(chan error, 1)
-	go func() { result <- worker.OpenSweepNow(ctx, fixture.sweepNetwork()) }()
+	go func() { result <- worker.OpenSweepNow(ctx, fixture.sweepNetwork(), fixture.sweepSettings()) }()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var waiting int64

@@ -1,17 +1,23 @@
-// Package sweeps is the operator control of the sweep lanes, in both modes; "open now" runs the lane's own tick.
+// Package sweeps is the operator control of sweeping, in both modes: policies, a network's Auto sweep, Sweep now and
+// the list of a network's sweeps.
 package sweeps
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
+	"fiatless/internal/ledger"
 	"fiatless/internal/ops"
+	"fiatless/internal/outbound"
 	"fiatless/internal/routes"
 	sweeprules "fiatless/internal/sweeps"
 	"fiatless/pkg/utils"
@@ -20,13 +26,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// Past the network's auto sweep switch: a person asked.
+// Sweep now on a lane that opens its own work, Bitcoin's consolidation run: past the network's auto sweep switch.
 type SessionOpener interface {
 	QueueSessionsNow(context.Context, uuid.UUID) error
 }
 
-// A network absent from openers has no lane; a session opened for it would never be planned. minimums: a lane's
-// native minimum kept in its own setting instead of a policy row.
+// Sweep now on a network the planner plans: what the pass queued, and why the rest queued nothing.
+type Runner interface {
+	RunNow(context.Context, uuid.UUID) (sweeprules.Outcome, error)
+}
+
+var _ Runner = (*sweeprules.Planner)(nil)
+
+// A network absent from openers has no lane here; an opener that is also a Runner answers through RunNow. minimums: a
+// lane's native minimum kept in its own setting instead of a policy row.
 type Handler struct {
 	db       *gorm.DB
 	openers  map[uuid.UUID]SessionOpener
@@ -38,90 +51,51 @@ func NewHandler(db *gorm.DB, openers map[uuid.UUID]SessionOpener, minimums map[u
 }
 
 func (h *Handler) Register(router *routes.Router) {
-	router.Handle("POST /api/v1/sweeps/sessions", apperr.Wrap(h.OpenSession))
-	router.Handle("GET /api/v1/sweeps/sessions", apperr.Wrap(h.ListSessions))
+	router.Handle("POST /api/v1/sweeps/sessions", apperr.Wrap(h.SweepNow))
+	router.Handle("GET /api/v1/sweeps", apperr.Wrap(h.ListSweeps))
 	router.Handle("GET /api/v1/sweeps/assets", apperr.Wrap(h.ListAssets))
 	router.Handle("POST /api/v1/sweeps/assets/{chain_asset_id}", apperr.Wrap(h.SetAssetPolicy))
 	router.Handle("POST /api/v1/sweeps/networks/{network_id}", apperr.Wrap(h.SetNetworkSwitch))
-	router.Handle("GET /api/v1/sweeps/cases", apperr.Wrap(h.ListCases))
 }
 
-// An EVM sweep case waiting for a person. No address or hash: the console shows this to every case reader.
-type AttentionCase struct {
-	ID          uuid.UUID `gorm:"column:id" json:"id"`
-	NetworkID   uuid.UUID `gorm:"column:blockchain_id" json:"network_id"`
-	ChainName   string    `gorm:"column:chain_name" json:"chain_name"`
-	Network     *string   `gorm:"column:network" json:"network"`
-	LegID       uuid.UUID `gorm:"column:leg_id" json:"leg_id"`
-	LegKind     string    `gorm:"column:leg_kind" json:"leg_kind"`
-	Symbol      string    `gorm:"column:symbol" json:"symbol"`
-	Reason      string    `gorm:"column:reason" json:"reason"`
-	LastCode    *string   `gorm:"column:last_code" json:"last_code"`
-	RequestedAt time.Time `gorm:"column:attention_requested_at" json:"attention_requested_at"`
-	AgeSeconds  int64     `gorm:"column:age_seconds" json:"age_seconds"`
-	Total       int64     `gorm:"column:total" json:"-"`
+// What Sweep now queued, and why the rest queued nothing, most first. A lane that opens its own work answers the run
+// it has open.
+type SweepNowResponse struct {
+	NetworkID uuid.UUID     `json:"network_id"`
+	Queued    []uuid.UUID   `json:"queued"`
+	Reasons   []SweepReason `json:"reasons"`
 }
 
-type CasesResponse struct {
-	Cases []AttentionCase `json:"cases"`
-	Total int64           `json:"total"`
+// A reason (sweeps.Reason*) and how many wallet assets it names.
+type SweepReason struct {
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
 }
 
-// Oldest first; the age is the database's clock.
-func (h *Handler) ListCases(w http.ResponseWriter, r *http.Request) error {
-	if h == nil || h.db == nil {
-		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
-	}
-	cases := make([]AttentionCase, 0)
-	result := h.db.WithContext(r.Context()).Raw(`
-		SELECT reconciliation.id, reconciliation.blockchain_id, chain.name AS chain_name, chain.network,
-		       leg.id AS leg_id, leg.kind AS leg_kind, coin.symbol,
-		       reconciliation.attention_reason_code AS reason,
-		       reconciliation.last_safe_error_code AS last_code,
-		       reconciliation.attention_requested_at,
-		       floor(extract(epoch FROM clock_timestamp() - reconciliation.attention_requested_at))::bigint
-		           AS age_seconds,
-		       count(*) OVER () AS total
-		  FROM evm_sweep_reconciliation_cases AS reconciliation
-		  JOIN evm_sweep_leg_executions AS leg ON leg.id = reconciliation.evm_sweep_leg_execution_id
-		  JOIN blockchains AS chain ON chain.id = reconciliation.blockchain_id
-		  JOIN chain_assets AS asset ON asset.id = leg.chain_asset_id
-		  JOIN coins AS coin ON coin.id = asset.coin_id
-		 WHERE reconciliation.status = 'operator_attention'
-		 ORDER BY reconciliation.attention_requested_at, reconciliation.id
-		 LIMIT 100
-	`).Scan(&cases)
-	if result.Error != nil {
-		return apperr.E(apperr.Internal, "could not list the sweep cases", result.Error)
-	}
-	var total int64
-	if len(cases) > 0 {
-		total = cases[0].Total
-	}
-	return utils.RespondWithJSON(w, http.StatusOK, CasesResponse{Cases: cases, Total: total})
+// A sweep, a gas top-up or a Bitcoin consolidation (kind), in its asset's units; the fee in the network's coin.
+type Sweep struct {
+	ID                 uuid.UUID  `gorm:"column:id" json:"id"`
+	NetworkID          uuid.UUID  `gorm:"column:blockchain_id" json:"network_id"`
+	Kind               string     `gorm:"column:kind" json:"kind"`
+	ChainAssetID       uuid.UUID  `gorm:"column:chain_asset_id" json:"chain_asset_id"`
+	AssetKey           string     `gorm:"column:asset_key" json:"asset_key"`
+	Symbol             string     `gorm:"column:symbol" json:"symbol"`
+	SourceAddress      *string    `gorm:"column:source_address" json:"source_address"`
+	DestinationAddress string     `gorm:"column:destination_address" json:"destination_address"`
+	Amount             *string    `gorm:"column:amount" json:"amount"`
+	Fee                *string    `gorm:"column:fee" json:"fee"`
+	Status             string     `gorm:"column:status" json:"status"`
+	TxHash             *string    `gorm:"column:tx_hash" json:"tx_hash"`
+	FailureCode        *string    `gorm:"column:failure_code" json:"failure_code"`
+	WaitingCode        *string    `gorm:"column:waiting_code" json:"waiting_code"`
+	AfterWithdrawalID  *uuid.UUID `gorm:"column:after_withdrawal_id" json:"after_withdrawal_id"`
+	CreatedAt          time.Time  `gorm:"column:created_at" json:"created_at"`
+	CompletedAt        *time.Time `gorm:"column:completed_at" json:"completed_at"`
 }
 
-type Session struct {
-	ID            uuid.UUID  `gorm:"column:id" json:"id"`
-	NetworkID     uuid.UUID  `gorm:"column:blockchain_id" json:"network_id"`
-	ChainAssetID  uuid.UUID  `gorm:"column:chain_asset_id" json:"chain_asset_id"`
-	AssetKey      string     `gorm:"column:asset_key" json:"asset_key"`
-	Standard      string     `gorm:"column:standard" json:"standard"`
-	State         string     `gorm:"column:status" json:"state"`
-	FailureCode   *string    `gorm:"column:failure_code" json:"failure_code"`
-	CreatedBy     string     `gorm:"column:created_by" json:"created_by"`
-	OpenedAt      time.Time  `gorm:"column:created_at" json:"opened_at"`
-	CompletedAt   *time.Time `gorm:"column:completed_at" json:"completed_at"`
-	ItemsTotal    int64      `gorm:"column:items_total" json:"items_total"`
-	ItemsQueued   int64      `gorm:"column:items_queued" json:"items_queued"`
-	ItemsReserved int64      `gorm:"column:items_reserved" json:"items_reserved"`
-	ItemsSettled  int64      `gorm:"column:items_settled" json:"items_settled"`
-	ItemsSkipped  int64      `gorm:"column:items_skipped" json:"items_skipped"`
-}
-
-type SessionsResponse struct {
+type SweepsResponse struct {
 	NetworkID uuid.UUID `json:"network_id"`
-	Sessions  []Session `json:"sessions"`
+	Sweeps    []Sweep   `json:"sweeps"`
 }
 
 type Asset struct {
@@ -152,7 +126,7 @@ type AssetsResponse struct {
 	Assets          []Asset    `json:"assets"`
 }
 
-type OpenSessionRequest struct {
+type SweepNowRequest struct {
 	NetworkID uuid.UUID `json:"network_id"`
 }
 
@@ -173,15 +147,14 @@ type AssetPolicyResponse struct {
 
 const (
 	reasonLaneDisabled      = "lane_disabled"
-	reasonNoSweepableAssets = "no_sweepable_assets"
-	reasonNoDepositWallets  = "no_deposit_wallets"
-	reasonHistoryIncomplete = "history_incomplete"
-	reasonPolicyNotReady    = "policy_not_ready"
 	reasonAssetNotActive    = "asset_not_active"
 	reasonNativePolicyFirst = "native_policy_required"
 	reasonTokenPolicies     = "token_policies_remain"
 	reasonNoSweepPolicy     = "no_sweep_policy"
 )
+
+// How many of a network's newest sweeps the list answers.
+const listedSweeps = 50
 
 // One change a call: the switch, or the interval (0 clears it).
 type SetNetworkSwitchRequest struct {
@@ -198,8 +171,9 @@ type NetworkSwitchResponse struct {
 	AuditEventID    uuid.UUID   `json:"audit_event_id"`
 }
 
-func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
-	var payload *OpenSessionRequest
+// A pass past the network's switch and interval, never past the fresh-address rule: the rows it queued, or why not.
+func (h *Handler) SweepNow(w http.ResponseWriter, r *http.Request) error {
+	var payload *SweepNowRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
@@ -209,32 +183,44 @@ func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
 	if err := h.requireNetwork(r.Context(), payload.NetworkID); err != nil {
 		return err
 	}
+	const noLane = "no sweep lane runs for this network in this process; nothing here would sweep it"
 	opener, ok := h.openers[payload.NetworkID]
 	if !ok {
-		return refuse(w, r, reasonLaneDisabled,
-			"no consolidation lane for this network is enabled in this process; "+
-				"a session opened here would never be planned")
+		return refuse(w, r, reasonLaneDisabled, noLane)
+	}
+	answer := SweepNowResponse{NetworkID: payload.NetworkID, Queued: []uuid.UUID{}, Reasons: []SweepReason{}}
+	if runner, ok := opener.(Runner); ok {
+		outcome, err := runner.RunNow(r.Context(), payload.NetworkID)
+		switch {
+		case errors.Is(err, sweeprules.ErrUnplannedNetwork):
+			return refuse(w, r, reasonLaneDisabled, noLane)
+		case err != nil:
+			return apperr.E(apperr.Internal, "could not run the network's sweep pass", err)
+		}
+		answer.Queued = append(answer.Queued, outcome.Queued...)
+		for reason, count := range outcome.Reasons {
+			answer.Reasons = append(answer.Reasons, SweepReason{Reason: reason, Count: count})
+		}
+		slices.SortFunc(answer.Reasons, func(a, b SweepReason) int {
+			return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Reason, b.Reason))
+		})
+		return utils.RespondWithJSON(w, http.StatusOK, answer)
 	}
 	if err := opener.QueueSessionsNow(r.Context(), payload.NetworkID); err != nil {
-		return apperr.E(apperr.Internal, "could not run the sweep session tick", err)
+		return apperr.E(apperr.Internal, "could not open the network's sweep", err)
 	}
-	open, err := h.sessions(r.Context(), payload.NetworkID, true)
-	if err != nil {
-		return err
+	if err := h.db.WithContext(r.Context()).Raw(`
+		SELECT id FROM bitcoin_sweep_runs
+		 WHERE blockchain_id = ? AND status IN ('queued', 'signing', 'broadcast')`, payload.NetworkID).
+		Scan(&answer.Queued).Error; err != nil {
+		return apperr.E(apperr.Internal, "could not read the network's open sweep", err)
 	}
-	if len(open) > 0 {
-		return utils.RespondWithJSON(w, http.StatusOK, SessionsResponse{
-			NetworkID: payload.NetworkID, Sessions: open,
-		})
-	}
-	reason, message, err := h.diagnose(r.Context(), payload.NetworkID)
-	if err != nil {
-		return err
-	}
-	return refuse(w, r, reason, message)
+	return utils.RespondWithJSON(w, http.StatusOK, answer)
 }
 
-func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) error {
+// The network's newest sweeps, gas top-ups and Bitcoin consolidation runs, newest first; a pass that queued nothing
+// left no row.
+func (h *Handler) ListSweeps(w http.ResponseWriter, r *http.Request) error {
 	networkID, err := networkQuery(r)
 	if err != nil {
 		return err
@@ -242,13 +228,84 @@ func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) error {
 	if err := h.requireNetwork(r.Context(), networkID); err != nil {
 		return err
 	}
-	sessions, err := h.sessions(r.Context(), networkID, false)
+	sweeps := make([]Sweep, 0)
+	// A queued sweep waits on its gas top-up while its lane's claim does (outbound.ToppedUp), else on its last
+	// recorded wait, a code. The page's rows only, each landed transaction and top-up read by its key.
+	if err := h.db.WithContext(r.Context()).Raw(`
+		SELECT move.id, move.blockchain_id, move.kind, move.chain_asset_id, asset.asset_key,
+		       COALESCE(coin.symbol, '') AS symbol, move.source_address, move.destination_address,
+		       move.amount::text AS amount,
+		       (SELECT landed.fee::text FROM chain_transactions AS landed WHERE landed.id = move.chain_transaction_id)
+		           AS fee,
+		       move.status, move.tx_hash, move.failure_code,
+		       CASE WHEN move.status = 'queued' THEN
+		            CASE WHEN NOT `+outbound.ToppedUp("move")+` THEN 'gas_top_up' ELSE move.last_error END
+		       END AS waiting_code,
+		       move.after_withdrawal_id, move.created_at, move.completed_at
+		  FROM (SELECT * FROM withdrawals
+		         WHERE blockchain_id = ? AND kind <> 'payout'
+		         ORDER BY created_at DESC, id DESC
+		         LIMIT ?) AS move
+		  JOIN chain_assets AS asset ON asset.id = move.chain_asset_id
+		  LEFT JOIN coins AS coin ON coin.id = asset.coin_id
+		 ORDER BY move.created_at DESC, move.id DESC`, networkID, listedSweeps).Scan(&sweeps).Error; err != nil {
+		return apperr.E(apperr.Internal, "could not list the network's sweeps", err)
+	}
+	runs, err := h.consolidations(r.Context(), networkID)
 	if err != nil {
 		return err
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, SessionsResponse{
-		NetworkID: networkID, Sessions: sessions,
+	sweeps = append(sweeps, runs...)
+	slices.SortFunc(sweeps, func(a, b Sweep) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(b.ID.String(), a.ID.String()))
 	})
+	return utils.RespondWithJSON(w, http.StatusOK, SweepsResponse{
+		NetworkID: networkID, Sweeps: sweeps[:min(len(sweeps), listedSweeps)],
+	})
+}
+
+// Bitcoin's runs, each with its newest signed version's amount, fee and transaction once it has one.
+// shortcut: no listing index, as at most one run opens per open interval; add one if runs ever open faster.
+func (h *Handler) consolidations(ctx context.Context, networkID uuid.UUID) ([]Sweep, error) {
+	var runs []struct {
+		Sweep
+		TreasurySat *int64 `gorm:"column:treasury_sat"`
+		FeeSat      *int64 `gorm:"column:fee_sat"`
+	}
+	if err := h.db.WithContext(ctx).Raw(`
+		SELECT run.id, run.blockchain_id, 'consolidation' AS kind, run.chain_asset_id, asset.asset_key,
+		       COALESCE(coin.symbol, '') AS symbol, run.treasury_address AS destination_address,
+		       signed.treasury_sat, signed.fee_sat, run.status, signed.txid AS tx_hash, run.failure_code,
+		       run.created_at, CASE WHEN run.status IN ('confirmed', 'failed') THEN run.updated_at END AS completed_at
+		  FROM bitcoin_sweep_runs AS run
+		  JOIN chain_assets AS asset ON asset.id = run.chain_asset_id
+		  LEFT JOIN coins AS coin ON coin.id = asset.coin_id
+		  LEFT JOIN LATERAL (
+		        SELECT intent.treasury_sat, intent.fee_sat, intent.txid FROM bitcoin_sweep_intents AS intent
+		         WHERE intent.run_id = run.id ORDER BY intent.created_at DESC LIMIT 1) AS signed ON TRUE
+		 WHERE run.blockchain_id = ?
+		 ORDER BY run.created_at DESC, run.id DESC
+		 LIMIT ?`, networkID, listedSweeps).Scan(&runs).Error; err != nil {
+		return nil, apperr.E(apperr.Internal, "could not list the network's consolidations", err)
+	}
+	sweeps := make([]Sweep, 0, len(runs))
+	for _, run := range runs {
+		run.Amount, run.Fee = satoshis(run.TreasurySat), satoshis(run.FeeSat)
+		sweeps = append(sweeps, run.Sweep)
+	}
+	return sweeps, nil
+}
+
+func satoshis(sat *int64) *string {
+	if sat == nil {
+		return nil
+	}
+	amount, err := ledger.ExactAmountFromAtomic(big.NewInt(*sat), 8)
+	if err != nil {
+		return nil
+	}
+	text := amount.String()
+	return &text
 }
 
 func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
@@ -291,7 +348,7 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	// The newest settled item, by idx_evm_sweep_items_settled, or confirmed run: a network runs one at a time.
+	// The newest confirmed sweep, by idx_withdrawals_last_sweep, or confirmed run: a network runs one at a time.
 	var state struct {
 		AutoSweep       bool       `gorm:"column:auto_sweep"`
 		IntervalMinutes *int64     `gorm:"column:interval_minutes"`
@@ -302,9 +359,9 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 		           SELECT 1 FROM chain_sweep_switches WHERE blockchain_id = ? AND NOT enabled) AS auto_sweep,
 		       (SELECT interval_minutes FROM chain_sweep_switches WHERE blockchain_id = ?) AS interval_minutes,
 		       GREATEST(
-		           (SELECT item.updated_at FROM evm_sweep_items AS item
-		             WHERE item.blockchain_id = ? AND item.status = 'settled'
-		             ORDER BY item.updated_at DESC LIMIT 1),
+		           (SELECT sweep.completed_at FROM withdrawals AS sweep
+		             WHERE sweep.blockchain_id = ? AND sweep.kind = 'sweep' AND sweep.status = 'confirmed'
+		             ORDER BY sweep.completed_at DESC LIMIT 1),
 		           (SELECT run.updated_at FROM bitcoin_sweep_runs AS run
 		             WHERE run.blockchain_id = ? AND run.status = 'confirmed'
 		             ORDER BY run.updated_at DESC LIMIT 1)) AS last_sweep_at
@@ -488,96 +545,4 @@ func (h *Handler) requireNetwork(ctx context.Context, networkID uuid.UUID) error
 		return apperr.E(apperr.NotFound, "network not found", nil)
 	}
 	return nil
-}
-
-// openOnly: every session the lane still plans or drains; a following one drains beside an earlier one of its asset.
-// A consolidation run is one session of one item, the transaction gathering the network's deposit coins.
-func (h *Handler) sessions(ctx context.Context, networkID uuid.UUID, openOnly bool) ([]Session, error) {
-	sessions := make([]Session, 0)
-	result := h.db.WithContext(ctx).Raw(`
-		SELECT * FROM ((
-		SELECT session.id, session.blockchain_id, session.chain_asset_id,
-		       asset.asset_key, asset.standard, session.status, session.failure_code,
-		       session.created_by, session.created_at, session.completed_at,
-		       count(item.id) AS items_total,
-		       count(item.id) FILTER (WHERE item.status = 'queued') AS items_queued,
-		       count(item.id) FILTER (WHERE item.status = 'reserved') AS items_reserved,
-		       count(item.id) FILTER (WHERE item.status = 'settled') AS items_settled,
-		       count(item.id) FILTER (WHERE item.status = 'skipped') AS items_skipped
-		  FROM evm_sweep_sessions AS session
-		  JOIN chain_assets AS asset ON asset.id = session.chain_asset_id
-		  LEFT JOIN evm_sweep_items AS item ON item.session_id = session.id
-		 WHERE session.blockchain_id = ?
-		   AND (NOT ? OR (
-		       session.status IN ('queued','planning','planned')
-		       AND session.completed_at IS NULL
-		   ))
-		 GROUP BY session.id, asset.asset_key, asset.standard
-		 ORDER BY session.created_at DESC, session.id DESC
-		 LIMIT 50
-		) UNION ALL (
-		SELECT run.id, run.blockchain_id, run.chain_asset_id, asset.asset_key, asset.standard, run.status,
-		       run.failure_code, run.created_by, run.created_at,
-		       CASE WHEN run.status IN ('confirmed', 'failed') THEN run.updated_at END,
-		       1, (run.status = 'queued')::int, (run.status IN ('signing', 'broadcast'))::int,
-		       (run.status = 'confirmed')::int, (run.status = 'failed')::int
-		  FROM bitcoin_sweep_runs AS run
-		  JOIN chain_assets AS asset ON asset.id = run.chain_asset_id
-		 WHERE run.blockchain_id = ?
-		   AND (NOT ? OR run.status IN ('queued', 'signing', 'broadcast'))
-		 ORDER BY run.created_at DESC, run.id DESC
-		 LIMIT 50
-		)) AS listed
-		 ORDER BY listed.created_at DESC, listed.id DESC
-		 LIMIT 50
-	`, networkID, openOnly, networkID, openOnly).Scan(&sessions)
-	if result.Error != nil {
-		return nil, apperr.E(apperr.Internal, "could not list sweep sessions", result.Error)
-	}
-	return sessions, nil
-}
-
-// Mirrors evmsweep.sweepSessionCandidates' order: gate, active wallet, history sync, then QueueSession's refusal.
-func (h *Handler) diagnose(ctx context.Context, networkID uuid.UUID) (string, string, error) {
-	var found struct {
-		SweepableAssets bool `gorm:"column:sweepable_assets"`
-		ActiveWallets   bool `gorm:"column:active_wallets"`
-		SyncedWallets   bool `gorm:"column:synced_wallets"`
-	}
-	result := h.db.WithContext(ctx).Raw(`
-		SELECT EXISTS (
-		           SELECT 1 FROM chain_asset_states AS state
-		            WHERE state.blockchain_id = ?
-		              AND state.state = 'active' AND state.sweep_enabled
-		       ) AS sweepable_assets,
-		       EXISTS (
-		           SELECT 1 FROM deposit_wallets AS deposit
-		            WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
-		       ) AS active_wallets,
-		       EXISTS (
-		           SELECT 1 FROM deposit_wallets AS deposit
-		            WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
-		              AND deposit.history_sync_status = 'completed'
-		       ) AS synced_wallets
-	`, networkID, networkID, networkID).Scan(&found)
-	if result.Error != nil {
-		return "", "", apperr.E(apperr.Internal, "could not diagnose the network", result.Error)
-	}
-	switch {
-	case !found.SweepableAssets:
-		return reasonNoSweepableAssets,
-			"no active asset on this network has a sweep policy; set one first", nil
-	case !found.ActiveWallets:
-		return reasonNoDepositWallets,
-			"no active deposit wallet exists on this network; nothing to sweep", nil
-	case !found.SyncedWallets:
-		return reasonHistoryIncomplete,
-			"no active deposit wallet on this network has completed history sync; " +
-				"a balance is only trusted once its history is complete", nil
-	default:
-		return reasonPolicyNotReady, fmt.Sprintf(
-			"the lane opened nothing for network %s: no deposit address holds coins to gather yet, its "+
-				"checkpoint is stale or halted, its signer or runtime identity is not activated, or the lane's "+
-				"policy does not name the asset; check chain_sync_checkpoints", networkID), nil
-	}
 }

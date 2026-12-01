@@ -35,7 +35,8 @@ func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 			}
 			sweepOnce("queued/0/-/0/0/")
 
-			treasuryNode := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+			treasuryNode := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+				deposits: map[common.Address]*big.Int{common.HexToAddress(source.address): new(big.Int)}}
 			asRuntime(t, f.preparationFixture, map[uuid.UUID]NodeRPC{f.blockchainID: treasuryNode},
 				func(worker *Worker) { cycle(t, worker, 1) })
 			if state := sweepState(t, f.db, topUpID); state != "broadcast/1/-/1/2/-" || len(treasuryNode.sent) != 1 {
@@ -87,3 +88,46 @@ func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 }
 
 func ptr[T any](value T) *T { return &value }
+
+// A restored database, or a customer's own native, can leave the deposit already holding what its top-up would bring:
+// the top-up's claim reads the deposit at the confirmed block, ends unsent as gas_already_there once the deposit holds
+// its sweep's fee cap, and the token sweep waiting on it goes out. Below the cap the top-up is sent.
+func TestAGasTopUpWhoseDepositHoldsTheGasEndsUnsentAndItsSweepGoesOn(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		held    *big.Int
+		topUp   string
+		sweepTo string
+	}{
+		{"the deposit holds the sweep's fee cap", feeCap(), "failed/1/gas_already_there/0/0/gas_already_there",
+			"broadcast/1/-/1/1/-"},
+		{"the deposit holds one wei less", new(big.Int).Sub(feeCap(), big.NewInt(1)), "broadcast/1/-/1/2/-",
+			"queued/0/-/0/0/-"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			f := seedSweepFixture(t)
+			source := f.source(t, 12)
+			topUpID, sweepID := f.toppedUpSweep(t, source, "0.001", "100", roomyFee)
+			treasuryNode := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+				deposits: map[common.Address]*big.Int{common.HexToAddress(source.address): test.held}}
+			asRuntime(t, f.preparationFixture, map[uuid.UUID]NodeRPC{f.blockchainID: treasuryNode},
+				func(worker *Worker) { cycle(t, worker, 1) })
+			if state := sweepState(t, f.db, topUpID); state != test.topUp {
+				t.Fatalf("the top-up is %s with %d sent, want %s", state, len(treasuryNode.sent), test.topUp)
+			}
+			depositNode := sweepNode(ether("1"), big.NewInt(1_000_000_000))
+			f.asSweeper(t, depositNode, func(worker *Worker) { cycle(t, worker, 1) })
+			if state := sweepState(t, f.db, sweepID); state != test.sweepTo {
+				t.Fatalf("the token sweep is %s, want %s", state, test.sweepTo)
+			}
+		})
+	}
+}
+
+// roomyFee, the fee cap the fixture sweeps sign under.
+func feeCap() *big.Int {
+	cap, _ := new(big.Int).SetString(roomyFee, 10)
+	return cap
+}

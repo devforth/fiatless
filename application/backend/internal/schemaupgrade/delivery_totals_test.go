@@ -63,6 +63,7 @@ func TestUpgradingCountsTheDeliveriesThatAlreadyEnded(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	down, _ := deliveryTotalsMigration(t, "down")
 	up, _ := deliveryTotalsMigration(t, "up")
+	beforeOldSweepSchemaDrop(t, db)
 	mustExec(t, db, migrationText(t, down))
 
 	mustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(),

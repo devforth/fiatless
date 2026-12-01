@@ -2,6 +2,7 @@ package bitcoinoutbound
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -59,9 +60,10 @@ type SweepPolicy struct {
 	ProviderID        string
 }
 
-// ErrNoSweepWork when a run is already in flight (one per network).
+// ErrNoSweepWork when a run is already in flight (one per network); ErrNothingToConsolidate unless the coins its claim
+// would take reach minimumSat.
 func (s *Store) OpenSweep(
-	ctx context.Context, network SweepNetwork, owner string,
+	ctx context.Context, network SweepNetwork, owner string, minimumSat int64,
 ) (uuid.UUID, error) {
 	if s == nil || s.db == nil || ctx == nil {
 		return uuid.Nil, ErrInvalidStore
@@ -87,9 +89,9 @@ func (s *Store) OpenSweep(
 		`, network.BlockchainID).Error; err != nil {
 			return fmt.Errorf("retire an exhausted Bitcoin consolidation: %w", err)
 		}
-		err := requireSweepableCoins(tx, network)
-		if err != nil {
-			return err
+		if reaches, err := bitcoinutxo.ConsolidationReaches(
+			tx, network.BlockchainID, network.TreasuryAddress, minimumSat); err != nil || !reaches {
+			return cmp.Or(err, bitcoinutxo.ErrNothingToConsolidate)
 		}
 		result := tx.Exec(`
 			INSERT INTO bitcoin_sweep_runs (
@@ -146,29 +148,35 @@ func (s *Store) SweepIntervalHeld(ctx context.Context, networkID uuid.UUID) (boo
 	return held, nil
 }
 
-func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
-	var found []int
-	if err := tx.Raw(`
-		SELECT 1
-		  FROM bitcoin_utxos AS coin
-		  JOIN wallets AS wallet
-		    ON wallet.address = coin.address
-		  JOIN deposit_wallets AS deposit
-		    ON deposit.wallet_id = wallet.id
-		   AND deposit.blockchain_id = coin.blockchain_id
-		   AND deposit.status = 'active'
-		   AND deposit.history_sync_status = 'completed'
-		 WHERE coin.blockchain_id = ?
-		   AND coin.status = 'available' AND `+bitcoinutxo.MatureCoin+`
-		   AND coin.address <> ?
-		 LIMIT 1
-	`, network.BlockchainID, network.TreasuryAddress).Scan(&found).Error; err != nil {
-		return fmt.Errorf("look for Bitcoin coins to consolidate: %w", err)
+// A claimed run whose coins can no longer reach the minimum, dust alone or none, ends as below_sweep_minimum with its
+// attempt refunded: no fee rate would send it, and the next open waits for coins that reach it.
+func (s *Store) RetireSweepBelowMinimum(ctx context.Context, run SweepRun, minimumSat int64) (bool, error) {
+	if s == nil || s.db == nil || ctx == nil || run.ID == uuid.Nil {
+		return false, ErrInvalidStore
 	}
-	if len(found) == 0 {
-		return bitcoinutxo.ErrNothingToConsolidate
-	}
-	return nil
+	retired := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		reaches, err := bitcoinutxo.ConsolidationReaches(tx, run.BlockchainID, run.TreasuryAddress, minimumSat)
+		if err != nil || reaches {
+			return err
+		}
+		result := tx.Exec(`
+			UPDATE bitcoin_sweep_runs
+			   SET status = 'failed', failure_code = 'below_sweep_minimum', next_attempt_at = NULL,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       attempt_count = GREATEST(attempt_count - 1, 0), updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ? AND reservation_id IS NULL`,
+			run.ID, run.FencingToken)
+		if result.Error != nil {
+			return fmt.Errorf("retire the Bitcoin consolidation below its minimum: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrSweepConflict
+		}
+		retired = true
+		return nil
+	})
+	return retired, err
 }
 
 type SweepNetwork struct {

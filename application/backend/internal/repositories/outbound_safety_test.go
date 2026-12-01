@@ -247,6 +247,7 @@ func createOutboundWithdrawal(
 	now := time.Now().UTC()
 	exact := testutil.MustParseExactAmount(amount)
 	withdrawal := models.Withdrawal{
+		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
 		AllowlistRevision: 1, Amount: exact, RawAmount: exact.String(),
@@ -397,7 +398,6 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 		{"project_asset_postings", "amount"},
 		{"withdrawal_reservations", "amount"},
 		{"evm_account_nonce_states", "next_nonce"},
-		{"evm_account_nonce_states", "observed_pending_nonce"},
 		{"evm_nonce_allocations", "nonce"},
 	} {
 		var precision, scale sql.NullInt64
@@ -487,13 +487,10 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		claimOutboundWithdrawal(t, db, withdrawals[1].ID, owner),
 	}
 
-	now := time.Now().UTC()
 	nonceState := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
-		Address:              "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		NextNonce:            testutil.MustParseExactAmount("7"),
-		ObservedPendingNonce: testutil.MustParseExactAmount("7"),
-		ObservedAt:           now, Metadata: datatypes.JSON([]byte(`{"source":"eth_getTransactionCount"}`)),
+		Address:   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		NextNonce: testutil.MustParseExactAmount("7"),
 	}
 	if err := db.Omit(clause.Associations).Create(&nonceState).Error; err != nil {
 		t.Fatalf("create EVM nonce state: %v", err)
@@ -513,8 +510,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 				WithdrawalID: withdrawals[i].ID, Generation: 1,
 				Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 				WithdrawalFencingToken: fences[i], AllocatedBy: owner,
-				Status:   EVMNonceAllocationStatusAllocated,
-				Metadata: datatypes.JSON([]byte(`{"test":true}`)),
+				Status: EVMNonceAllocationStatusAllocated,
 			}
 			err := db.Omit(clause.Associations).Create(&allocation).Error
 			if err == nil {

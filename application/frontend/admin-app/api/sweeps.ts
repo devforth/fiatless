@@ -13,12 +13,13 @@ const INTERVAL_FIELDS = { interval_minutes: (value: unknown) => typeof value ===
 // Mirrors ops.MaximumSweepIntervalMinutes: a week.
 export const MAXIMUM_SWEEP_INTERVAL_MINUTES = 10080;
 
-const SWEEP_CASE_FIELDS = [
-  "id", "network_id", "chain_name", "network", "leg_id", "leg_kind", "symbol", "reason", "last_code",
-  "attention_requested_at", "age_seconds",
+// What the console passes on of GET /api/v1/sweeps (routes/sweeps Sweep), with `sent` for its hash.
+export const SWEEP_FIELDS = [
+  "id", "network_id", "kind", "chain_asset_id", "asset_key", "symbol", "amount", "fee", "status", "failure_code",
+  "waiting_code", "after_withdrawal_id", "created_at", "completed_at",
 ] as const;
 
-// No reason field: opening a session only runs the lane's own tick sooner.
+// No reason field: Sweep now only runs a planning pass sooner, under every gate the pass keeps.
 export function sweepSessionAudit(
   adminUser: IAdminUserExpressRequest["adminUser"],
   body: Record<string, unknown>,
@@ -28,7 +29,7 @@ export function sweepSessionAudit(
     action: "sweeps.run",
     targetType: "blockchain",
     targetId: typeof body.network_id === "string" && body.network_id !== "" ? body.network_id : "unspecified",
-    after: { requested: "open_session" },
+    after: { requested: "sweep_now" },
     metadata: { submitted_fields: Object.keys(body) },
   };
 }
@@ -88,8 +89,10 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
 
+  // Whoever may open a network reads its sweeps, so no field key covers them: only the listed fields leave, never a
+  // customer address or a transaction hash (which names one), and a hash only as whether anything was sent.
   app.get(
-    `${CONSOLE_API_BASE}/sweeps/sessions`,
+    `${CONSOLE_API_BASE}/sweeps`,
     admin.express.authorize(
       requireAction("blockchains:show", async (req, res) => {
         const networkId = request(req).query.network_id;
@@ -98,7 +101,21 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, `/api/v1/sweeps/sessions?network_id=${networkId}`, "GET");
+        const upstream = await callFiatless(`/api/v1/sweeps?network_id=${networkId}`, "GET");
+        if (!upstream.ok) {
+          res.status(upstream.status).json({ error: upstream.error });
+          return;
+        }
+        const body = (await upstream.response.json().catch(() => null)) as { sweeps?: unknown } | null;
+        if (!upstream.response.ok || !Array.isArray(body?.sweeps)) {
+          res.status(upstream.response.ok ? 502 : upstream.response.status).json({ error: "Sweeps are unavailable" });
+          return;
+        }
+        const sweeps = body.sweeps.map((item: Record<string, unknown>) => ({
+          ...Object.fromEntries(SWEEP_FIELDS.map((field) => [field, item?.[field] ?? null])),
+          sent: typeof item?.tx_hash === "string" && item.tx_hash !== "",
+        }));
+        res.json({ network_id: networkId, sweeps });
       }),
     ),
   );
@@ -114,29 +131,6 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
         }
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, `/api/v1/sweeps/assets?network_id=${networkId}`, "GET");
-      }),
-    ),
-  );
-
-  // Read-only, for whoever reads payout cases, so no field key covers it: only the listed fields leave.
-  app.get(
-    `${CONSOLE_API_BASE}/sweeps/cases`,
-    admin.express.authorize(
-      requireAction("outbound_reconciliation_cases:list", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        const upstream = await callFiatless("/api/v1/sweeps/cases", "GET");
-        if (!upstream.ok) {
-          res.status(upstream.status).json({ error: upstream.error });
-          return;
-        }
-        const body = (await upstream.response.json().catch(() => null)) as { cases?: unknown; total?: unknown } | null;
-        if (!upstream.response.ok || !Array.isArray(body?.cases)) {
-          res.status(upstream.response.ok ? 502 : upstream.response.status).json({ error: "Sweep cases are unavailable" });
-          return;
-        }
-        const cases = body.cases.map((item: Record<string, unknown>) =>
-          Object.fromEntries(SWEEP_CASE_FIELDS.map((field) => [field, item?.[field] ?? null])));
-        res.json({ cases, total: typeof body.total === "number" ? body.total : cases.length });
       }),
     ),
   );

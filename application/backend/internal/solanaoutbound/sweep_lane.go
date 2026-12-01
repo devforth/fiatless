@@ -34,7 +34,7 @@ const sweepSignatures = 2
 const (
 	sweepStaleCode         = "sweep_stale"
 	sourceRefusesCode      = "source_refuses_the_sweep"
-	depositKeyMismatchCode = "deposit_key_mismatch"
+	depositKeyMismatchCode = outbound.DepositKeyMismatchCode
 )
 
 // Why a sweep waits unclaimed or deferred: the treasury cannot pay its fee or rent, or cannot receive its mint.
@@ -46,12 +46,9 @@ const (
 
 // What the sends in flight hold of the treasury's lamports, as the payout gate counts them; network is SQL.
 func HeldLamports(network string) string {
-	return `(1000000000 * (
-		           COALESCE((SELECT sum(hold.amount) FROM evm_sweep_fee_reservations AS hold
-		                      WHERE hold.blockchain_id = ` + network + ` AND hold.status = 'active'), 0)
-		           + COALESCE((SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
+	return `(1000000000 * COALESCE((SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
 		                         JOIN chain_assets AS sol ON sol.id = hold.chain_asset_id AND sol.standard = 'native'
-		                        WHERE hold.blockchain_id = ` + network + ` AND hold.status = 'active'), 0)))`
+		                        WHERE hold.blockchain_id = ` + network + ` AND hold.status = 'active'), 0))`
 }
 
 // A payout or sweep took the fee payer's room between its gate and the native account lock.
@@ -63,7 +60,7 @@ func RequireFeePayerRoom(tx *gorm.DB, blockchainID uuid.UUID, room *big.Int) err
 		return nil
 	}
 	var taken bool
-	if err := tx.Raw(`SELECT `+HeldLamports("?")+` > ?::numeric`, blockchainID, blockchainID, room.String()).
+	if err := tx.Raw(`SELECT `+HeldLamports("?")+` > ?::numeric`, blockchainID, room.String()).
 		Row().Scan(&taken); err != nil {
 		return fmt.Errorf("read what the Solana fee payer holds: %w", err)
 	}

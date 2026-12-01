@@ -9,8 +9,8 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/constants"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 )
 
@@ -83,6 +83,8 @@ func TestAnUnreadablePolicyListNamesTheNetworkWithoutTheDatabaseText(t *testing.
 	}
 }
 
+const tronSweepTestReference = "0x2b6653dc"
+
 // Both doors, every mode has them, and no restart: the lane reads its policies at the next tick.
 func TestTheNoPolicyWarningNamesBothDoorsAndNoRestart(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
@@ -103,11 +105,8 @@ func TestTheNoPolicyWarningNamesBothDoorsAndNoRestart(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	if enabled, err := resolveTronSweepPolicies(enabledTronSweepConfig()); err != nil || !enabled {
-		t.Fatalf("an enabled lane: enabled=%t err=%v", enabled, err)
-	}
 	if _, err := tronSweepPolicyChain.livePolicies(context.Background(), db,
-		[]evmsweep.PolicyNetwork{tronSweepPolicyChain.network(blockchainID, 0, tronSweepTestReference)}); err != nil {
+		[]sweeps.PolicyNetwork{tronSweepPolicyChain.network(blockchainID, 0, tronSweepTestReference)}); err != nil {
 		t.Fatalf("an enabled lane with no policy: %v", err)
 	}
 	for _, want := range []string{"nothing is consolidated", "network page", "fiatless set-sweep-policy", "next tick"} {

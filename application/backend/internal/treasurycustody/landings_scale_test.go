@@ -38,10 +38,10 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-				destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
+				destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by, external_id)
 			SELECT md5('landings-scale-w' || i)::uuid, ?, ?, 1, 1, '1', 'address',
 			       'TTotalsPayoutDestination0000000001', 'normal', 'broadcast', NULL, 'c' || lpad(to_hex(i), 63, '0'), now(),
-			       'landings-scale'
+			       'landings-scale', gen_random_uuid()::text
 			  FROM generate_series(1, ?) AS i`, n.network, n.native, settledPayouts)
 	})
 	testutil.WithTriggersDisabled(t, db, "signed_transaction_intents", func(tx *gorm.DB) {
@@ -150,10 +150,10 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
 					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-					destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
+					destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by, external_id)
 				SELECT md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, '1', 'address',
 				       'TTotalsPayoutDestination0000000001', 'normal', 'broadcast', NULL, 'd' || lpad(to_hex(i), 63, '0'),
-				       now(), 'landings-probe'
+				       now(), 'landings-probe', gen_random_uuid()::text
 				  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
 		})
 	}
@@ -271,10 +271,10 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
 					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-					destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
+					destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by, external_id)
 				SELECT md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, '1', 'address',
 				       'TTotalsPayoutDestination0000000001', 'normal', 'broadcast', NULL, 'd' || lpad(to_hex(i), 63, '0'),
-				       now(), 'landings-probe'
+				       now(), 'landings-probe', gen_random_uuid()::text
 				  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
 		})
 	}

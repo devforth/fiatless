@@ -132,25 +132,6 @@ func TestTheConsoleNamesWhatMovedTheMoneyWhereTheLedgerCountsMore(t *testing.T) 
 	})
 	for name, spend := range map[string]func(*testing.T, *gapFixture){
 		"a spend the ledger debited": func(t *testing.T, f *gapFixture) { f.spendAt(t, 4, "-2", true, f.native) },
-		"a sweep's spend": func(t *testing.T, f *gapFixture) {
-			hash := f.spendAt(t, 4, "-2", false, f.native)
-			// The writers' guards need a whole sweep; this asks only whether a visible linked leg is the ledger's.
-			testutil.MustExec(t, f.db, `ALTER TABLE evm_sweep_transaction_links
-				DROP CONSTRAINT fk_evm_sweep_transaction_links_execution,
-				DROP CONSTRAINT fk_evm_sweep_transaction_links_intent,
-				DISABLE TRIGGER evm_sweep_transaction_links_insert_guard`)
-			testutil.MustExec(t, f.db, `
-				INSERT INTO evm_sweep_transaction_links (id, evm_sweep_leg_execution_id, signed_transaction_intent_id,
-					chain_transaction_id, blockchain_id, tx_hash, source_address, destination_address, linked_by, linked_at,
-					created_at)
-				SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), id, blockchain_id, tx_hash,
-				       lower('0x2D23690a2960674D90E421DC123ed6FF022d5102'),
-				       lower('0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA'), 'gap outflow test', now(), now()
-				  FROM chain_transactions WHERE tx_hash = ?`, hash)
-			testutil.MustExec(t, f.db, `
-				INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
-				SELECT id, blockchain_id, 'sweep', now() FROM chain_transactions WHERE tx_hash = ?`, hash)
-		},
 		"another asset's spend": func(t *testing.T, f *gapFixture) {
 			coin, token := uuid.New(), uuid.New()
 			testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol)

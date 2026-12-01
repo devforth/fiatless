@@ -17,12 +17,11 @@ import (
 
 // Lanes, as ck_lane_item_quarantine_lane admits them.
 const (
-	Payout              = "payout"
-	Reconciliation      = "reconciliation"
-	SweepReconciliation = "sweep_reconciliation"
-	SweepPlanning       = "sweep_planning"
-	SweepItem           = "sweep_item"
-	History             = "history"
+	Payout         = "payout"
+	Reconciliation = "reconciliation"
+	SweepPlanning  = "sweep_planning"
+	SweepItem      = "sweep_item"
+	History        = "history"
 )
 
 // Failures in a row, the same way, after which an item waits for an operator.
@@ -52,19 +51,16 @@ func Fail(db *gorm.DB, item Item, code string) error {
 		}
 		if err := tx.Raw(`
 			INSERT INTO lane_item_quarantine AS run (
-				lane, item_id, chain_asset_id, blockchain_id, failure_code,
-				consecutive_failures, status, first_failed_at, last_failed_at
+				lane, item_id, chain_asset_id, blockchain_id, failure_code, consecutive_failures, first_failed_at
 			)
-			SELECT ?, ?, ?, ?, ?, 1, 'counting', db_time.now, db_time.now
-			  FROM (SELECT clock_timestamp() AS now) AS db_time
+			VALUES (?, ?, ?, ?, ?, 1, clock_timestamp())
 			ON CONFLICT ON CONSTRAINT uq_lane_item_quarantine_item DO UPDATE
 			   SET consecutive_failures = CASE WHEN run.failure_code = EXCLUDED.failure_code
 			                                   THEN run.consecutive_failures + 1 ELSE 1 END,
 			       first_failed_at = CASE WHEN run.failure_code = EXCLUDED.failure_code
 			                              THEN run.first_failed_at ELSE EXCLUDED.first_failed_at END,
-			       failure_code = EXCLUDED.failure_code,
-			       last_failed_at = EXCLUDED.last_failed_at
-			 WHERE run.status = 'counting'
+			       failure_code = EXCLUDED.failure_code
+			 WHERE run.quarantined_at IS NULL
 			RETURNING run.id, run.consecutive_failures
 		`, item.Lane, item.ID, item.ChainAssetID, item.BlockchainID, code).Scan(&run).Error; err != nil {
 			return fmt.Errorf("record a %s item failure: %w", item.Lane, err)
@@ -73,9 +69,7 @@ func Fail(db *gorm.DB, item Item, code string) error {
 			return nil
 		}
 		if err := tx.Exec(`
-			UPDATE lane_item_quarantine
-			   SET status = 'operator_attention', quarantined_at = last_failed_at
-			 WHERE id = ? AND status = 'counting'
+			UPDATE lane_item_quarantine SET quarantined_at = clock_timestamp() WHERE id = ? AND quarantined_at IS NULL
 		`, run.ID).Error; err != nil {
 			return fmt.Errorf("set the %s item aside for an operator: %w", item.Lane, err)
 		}
@@ -93,18 +87,17 @@ func SetAside(db *gorm.DB, item Item, code string) error {
 	if err := db.Exec(`
 		INSERT INTO lane_item_quarantine AS run (
 			lane, item_id, chain_asset_id, blockchain_id, failure_code,
-			consecutive_failures, status, first_failed_at, last_failed_at, quarantined_at
+			consecutive_failures, first_failed_at, quarantined_at
 		)
-		SELECT ?, ?, ?, ?, ?, 1, 'operator_attention', db_time.now, db_time.now, db_time.now
+		SELECT ?, ?, ?, ?, ?, 1, db_time.now, db_time.now
 		  FROM (SELECT clock_timestamp() AS now) AS db_time
 		ON CONFLICT ON CONSTRAINT uq_lane_item_quarantine_item DO UPDATE
 		   SET consecutive_failures = CASE WHEN run.failure_code = EXCLUDED.failure_code
 		                                   THEN run.consecutive_failures + 1 ELSE 1 END,
 		       first_failed_at = CASE WHEN run.failure_code = EXCLUDED.failure_code
 		                              THEN run.first_failed_at ELSE EXCLUDED.first_failed_at END,
-		       failure_code = EXCLUDED.failure_code, status = 'operator_attention',
-		       last_failed_at = EXCLUDED.last_failed_at, quarantined_at = EXCLUDED.quarantined_at
-		 WHERE run.status = 'counting'
+		       failure_code = EXCLUDED.failure_code, quarantined_at = EXCLUDED.quarantined_at
+		 WHERE run.quarantined_at IS NULL
 	`, item.Lane, item.ID, item.ChainAssetID, item.BlockchainID, code).Error; err != nil {
 		return fmt.Errorf("set the %s item aside for an operator: %w", item.Lane, err)
 	}
@@ -119,7 +112,7 @@ func Clear(db *gorm.DB, lane string, chainAssetID *uuid.UUID, ids ...uuid.UUID) 
 	if err := db.Exec(`
 		DELETE FROM lane_item_quarantine
 		 WHERE lane = ? AND item_id IN ? AND chain_asset_id IS NOT DISTINCT FROM ?
-		   AND status = 'counting'
+		   AND quarantined_at IS NULL
 	`, lane, ids, chainAssetID).Error; err != nil {
 		return fmt.Errorf("clear the %s item failures: %w", lane, err)
 	}
@@ -148,7 +141,7 @@ func Filter(item, asset string, lanes ...string) string {
 		SELECT 1 FROM lane_item_quarantine AS quarantined
 		 WHERE quarantined.lane IN (` + strings.Join(literals, ", ") + `)
 		   AND quarantined.item_id = ` + item + `
-		   AND quarantined.status = 'operator_attention'`
+		   AND quarantined.quarantined_at IS NOT NULL`
 	if asset != "" {
 		clause += `
 		   AND quarantined.chain_asset_id = ` + asset

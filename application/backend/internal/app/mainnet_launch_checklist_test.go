@@ -26,11 +26,11 @@ import (
 	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/repositories"
 	"fiatless/internal/server"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 	"fiatless/internal/tokenmeta"
 	evm_wallet "fiatless/internal/wallets/evm"
@@ -129,7 +129,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	}
 
 	// Section 5: each line runs as the api does. Tron's reader stands in for a TRC-20 call the fake node lacks.
-	readers := ops.Dependencies{SweepPolicyRules: evmsweep.ValidateEnteredPolicy,
+	readers := ops.Dependencies{SweepPolicyRules: sweeps.ValidateEnteredPolicy,
 		TokenReaders: func(ctx context.Context, network uuid.UUID) (tokenmeta.Describer, func(), error) {
 			if network == tronID {
 				return testutil.TokenContract{Decimals: 6}.Readers(ctx, network)

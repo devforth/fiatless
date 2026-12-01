@@ -62,37 +62,24 @@ func CheckOwnNonces(db *gorm.DB, blockchainID uuid.UUID, address string, positio
 		SELECT COALESCE(max(own.nonce) + 1, 0)::text, COALESCE(max(state.next_nonce), 0)::text
 		  FROM evm_account_nonce_states AS state
 		  LEFT JOIN LATERAL (
-		       (SELECT allocation.nonce
-		          FROM evm_nonce_allocations AS allocation
-		         WHERE allocation.nonce_state_id = state.id
-		           AND EXISTS (
-		               SELECT 1
-		                 FROM signed_transaction_intents AS intent
-		                 JOIN chain_transactions AS landed
-		                   ON landed.blockchain_id = allocation.blockchain_id AND landed.tx_hash = intent.tx_hash
-		                 JOIN chain_blocks AS block
-		                   ON block.id = landed.inclusion_block_id AND block.blockchain_id = landed.blockchain_id
-		                  AND block.status = 'canonical' AND block.position <= ?
-		                -- Through withdrawal_id, which is indexed; evm_nonce_allocation_id is not.
-		                WHERE intent.withdrawal_id = allocation.withdrawal_id
-		                  AND intent.evm_nonce_allocation_id = allocation.id)
-		         ORDER BY allocation.nonce DESC
-		         LIMIT 1)
-		       UNION ALL
-		       (SELECT allocation.nonce
-		          FROM evm_sweep_nonce_allocations AS allocation
-		          JOIN evm_sweep_signed_transaction_intents AS intent
-		            ON intent.evm_sweep_nonce_allocation_id = allocation.id
-		          JOIN chain_transactions AS landed
-		            ON landed.blockchain_id = allocation.blockchain_id AND landed.tx_hash = intent.tx_hash
-		          JOIN chain_blocks AS block
-		            ON block.id = landed.inclusion_block_id AND block.blockchain_id = landed.blockchain_id
-		           AND block.status = 'canonical' AND block.position <= ?
-		         WHERE allocation.nonce_state_id = state.id
-		         ORDER BY allocation.nonce DESC
-		         LIMIT 1)) AS own ON TRUE
+		       SELECT allocation.nonce
+		         FROM evm_nonce_allocations AS allocation
+		        WHERE allocation.nonce_state_id = state.id
+		          AND EXISTS (
+		              SELECT 1
+		                FROM signed_transaction_intents AS intent
+		                JOIN chain_transactions AS landed
+		                  ON landed.blockchain_id = allocation.blockchain_id AND landed.tx_hash = intent.tx_hash
+		                JOIN chain_blocks AS block
+		                  ON block.id = landed.inclusion_block_id AND block.blockchain_id = landed.blockchain_id
+		                 AND block.status = 'canonical' AND block.position <= ?
+		               -- Through withdrawal_id, which is indexed; evm_nonce_allocation_id is not.
+		               WHERE intent.withdrawal_id = allocation.withdrawal_id
+		                 AND intent.evm_nonce_allocation_id = allocation.id)
+		        ORDER BY allocation.nonce DESC
+		        LIMIT 1) AS own ON TRUE
 		 WHERE state.blockchain_id = ? AND state.address = ?`,
-		position, position, blockchainID, strings.ToLower(address)).Row().Scan(&own, &next); err != nil {
+		position, blockchainID, strings.ToLower(address)).Row().Scan(&own, &next); err != nil {
 		return fmt.Errorf("read the gateway's own EVM nonces: %w", err)
 	}
 	taken, err := strconv.ParseUint(own, 10, 64)

@@ -44,6 +44,28 @@ export const HELD_SQL = `
                     AND (SELECT holder.status FROM public.withdrawals AS holder WHERE holder.id = held.withdrawal_id)
                         IN ('queued', 'signing'))`;
 
+// A case of a sweep or a gas top-up says so (Cases' tag): only the kind leaves, under the case's own gate.
+export const MOVE_KIND_SQL = `
+  SELECT w.id::text AS withdrawal_id, w.kind
+    FROM public.withdrawals AS w
+   WHERE w.id = ANY($1::uuid[]) AND w.kind <> 'payout'`;
+
+export const annotateMoveKinds: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
+  const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
+  const ids = [...new Set(rows.map((row) => foreignKeyOf(row, "withdrawal_id")).filter((id): id is string => !!id))];
+  if (ids.length === 0) return { ok: true };
+  try {
+    const moves = await adminforth.resource("withdrawals").dataConnector.client.query(MOVE_KIND_SQL, [ids]);
+    const kinds = new Map<string, string>(moves.rows.map((move: { withdrawal_id: string; kind: string }) => [move.withdrawal_id, move.kind]));
+    for (const row of rows) row._move_kind = kinds.get(foreignKeyOf(row, "withdrawal_id") ?? "") ?? null;
+  } catch (error: unknown) {
+    // Fails closed: without the read a sweep's case would read as a payout's.
+    console.error(`case kind read failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { ok: false, error: "Case kinds are unavailable" };
+  }
+  return { ok: true };
+};
+
 // Every asset's coin symbol (migration 161's view): the balance view names only assets some wallet holds, so a payout
 // of any other asset lost its unit. The console role has no grant on chain_assets.
 export const SYMBOL_SQL = `

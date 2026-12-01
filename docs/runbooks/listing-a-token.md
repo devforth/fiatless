@@ -248,10 +248,9 @@ Bitcoin has no tokens.
    accepts a payout pinned to the adopted revision or an earlier one while its
    asset stays active and withdraw-enabled.
 
-   Sweeps do the same. A sweep session queued, planned or holding its fee
-   before the admission keeps its revision and finishes, gas top-up and token
-   leg alike, while its asset and the native asset stay active and
-   sweep-enabled. No other sweep on the network waits behind it.
+   Sweeps do the same: a sweep or gas top-up queued before the admission is a
+   withdrawal pinned to its revision, and finishes while its asset and the
+   native asset stay active and sweep-enabled.
 
    The bounded history lane follows too, on every chain: EVM loads each
    job's assets by that job's own revision, and Tron, Solana and XRPL
@@ -301,18 +300,20 @@ Every refusal answers the API's error envelope: a stable `error.code` and a sent
 
 ## Sweeping
 
-An enabled asset is not swept until it has a sweep policy, set on the network's
-page in the console (Blockchains → the network → Sweeping): the minimum a
-deposit wallet must hold, and the amount left behind. On Solana the native
+An enabled asset is swept once it has a sweep policy and its network's **Auto
+sweep** is on, both on the network's page in the console (Blockchains → the
+network): the minimum a deposit wallet must hold, and the amount left behind.
+The built-in pilot assets get a default policy, sized against their sweep's
+worst fee; other assets get none until one is set. On Solana the native
 amount left behind is 0 or at least 0.00089088 SOL, the rent-exempt minimum:
 the cluster refuses a sweep that leaves a wallet holding less. The native asset's
 policy comes first, because it pays the token transfer's fee, and it cannot be
 removed while a token policy on the network remains. Quarantine removes an
 asset's policy.
 
-Mainnet mounts no sweep route, so set and remove policies there from the CLI,
-in the `api` container as for `admit-asset` (a command reads the
-server's environment and does not run without `WEBHOOK_SIGNING_KEY`).
+The CLI sets and removes policies too, in the `api` container as for
+`admit-asset` (a command reads the server's environment and does not run
+without `WEBHOOK_SIGNING_KEY`).
 It runs the console door's checks, a reason of 1 to 200 printable characters
 included, and records the same `audit_events` row, naming you as `cli:<you>`
 and your reason:
@@ -323,18 +324,13 @@ fiatless set-sweep-policy -asset <chain-asset-uuid> -minimum <amount> -retain 0 
 fiatless remove-sweep-policy -asset <chain-asset-uuid> -operator <you> -reason "<why it stops>"
 ```
 
-A new or changed policy takes effect when the backend restarts; removing one
-stops sweeping at the lane's next tick. A sweep that already holds its fee when
-a changed policy takes effect finishes with the amounts it was planned with;
-wallets the old policy had not reserved yet are planned again under the new
-one. A changed policy reads every wallet of the asset again: an empty wallet
-costs one node round trip and about 25 ms of database time, within a quarter of
-each 10 s reserve tick on each replica, so 100,000 wallets take about 8 hours on
-one replica at a 50 ms round trip. A wallet that is paid meanwhile is planned
-within the hour in a following session and reserved ahead of that backlog (see
-`lane-backlog-alerts.md`, **DepositsNotSwept**, item 14). The network's lane must be on
-(`EVM_SWEEP_ENABLED`, `TRON_SWEEP_ENABLED`, `SOLANA_SWEEP_ENABLED`,
-`XRPL_SWEEP_ENABLED`). Bitcoin sweeps by its own configuration and takes no
+A policy set, changed or removed applies at the planner's next pass, with no
+restart. A sweep already queued keeps the amounts it was planned with; the next
+pass plans the asset's other wallets under the new policy, reading each from the
+node, so a change over many wallets takes as many passes as the node's rate
+needs (see `lane-backlog-alerts.md`, **DepositsNotSwept**, item 10). The
+family's sweep lane must be on (`EVM_SWEEP_ENABLED`, `TRON_SWEEP_ENABLED`,
+`SOLANA_SWEEP_ENABLED`, `XRPL_SWEEP_ENABLED`). Bitcoin sweeps by its own configuration and takes no
 policy.
 
 ## Turning a token off

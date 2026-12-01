@@ -152,7 +152,7 @@ func TestAuthorizeAPIEnforcesScopeIsolation(t *testing.T) {
 		{name: "reader cannot withdraw", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/payouts", requestPath: "/api/v1/payouts"},
 		{name: "wallet writer cannot withdraw", granted: apiauth.ScopeWalletsWrite, method: http.MethodPost, pathPattern: "/api/v1/payouts", requestPath: "/api/v1/payouts"},
 		{name: "sweeper cannot configure chain", granted: apiauth.ScopeAdminSweep, method: http.MethodPost, pathPattern: "/api/v1/blockchains", requestPath: "/api/v1/blockchains"},
-		{name: "chain admin cannot access sweep administration", granted: apiauth.ScopeAdminChains, method: http.MethodGet, pathPattern: "/api/v1/sweeps/sessions", requestPath: "/api/v1/sweeps/sessions"},
+		{name: "chain admin cannot access sweep administration", granted: apiauth.ScopeAdminChains, method: http.MethodGet, pathPattern: "/api/v1/sweeps", requestPath: "/api/v1/sweeps"},
 	}
 
 	for _, tt := range tests {

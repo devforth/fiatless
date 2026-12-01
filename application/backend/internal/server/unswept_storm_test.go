@@ -141,7 +141,7 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	kept := 0
 	walkPlan(nodes[0]["Plan"].(map[string]any), "", func(node map[string]any, _ string) {
 		switch node["Relation Name"] {
-		case "chain_effects", "chain_events", "chain_transactions", "evm_sweep_items", "evm_sweep_leg_executions":
+		case "chain_effects", "chain_events", "chain_transactions":
 			t.Fatalf("the unswept deposits read %s, the history:\n%s", node["Relation Name"], plan)
 		case "unswept_deposit_credits":
 			kept++

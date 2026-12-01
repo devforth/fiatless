@@ -34,7 +34,6 @@ type canonicalReorgCaseRow struct {
 	FormerInclusionBlockID   *uuid.UUID `gorm:"column:former_inclusion_block_id"`
 	FormerInclusionPosition  *int64     `gorm:"column:former_inclusion_position"`
 	FormerInclusionBlockHash *string    `gorm:"column:former_inclusion_block_hash"`
-	ReasonCode               string     `gorm:"column:reason_code"`
 	AuditEventID             uuid.UUID  `gorm:"column:audit_event_id"`
 }
 
@@ -439,14 +438,15 @@ func loadCanonicalReorgCaseGeneration(
 	t.Helper()
 	var row canonicalReorgCaseRow
 	if err := fixture.broadcast.db.Raw(`
-		SELECT id, withdrawal_id, blockchain_id, chain_asset_id,
-		       chain_transaction_id, signed_transaction_intent_id,
-		       evm_nonce_allocation_id, generation, status, tx_hash,
-		       former_withdrawal_status, former_transaction_state,
-		       former_inclusion_block_id, former_inclusion_position,
-		       former_inclusion_block_hash, reason_code, audit_event_id
-		  FROM outbound_canonical_reorg_cases
-		 WHERE withdrawal_id = ? AND generation = ?
+		SELECT c.id, c.withdrawal_id, c.blockchain_id, c.chain_asset_id,
+		       c.chain_transaction_id, c.signed_transaction_intent_id,
+		       intent.evm_nonce_allocation_id, c.generation, c.status, c.tx_hash,
+		       c.former_withdrawal_status, c.former_transaction_state,
+		       c.former_inclusion_block_id, c.former_inclusion_position,
+		       c.former_inclusion_block_hash, c.audit_event_id
+		  FROM outbound_canonical_reorg_cases AS c
+		  JOIN signed_transaction_intents AS intent ON intent.id = c.signed_transaction_intent_id
+		 WHERE c.withdrawal_id = ? AND c.generation = ?
 	`, fixture.broadcast.prepared.WithdrawalID, generation).Scan(&row).Error; err != nil {
 		t.Fatalf("load outbound canonical reorg generation %d: %v", generation, err)
 	}
@@ -468,7 +468,7 @@ func assertResolvedCanonicalReorg(
 		t.Fatal(err)
 	}
 	if resolved.Status != models.OutboundCanonicalReorgStatusResolved || resolved.ReappearedAt == nil ||
-		resolved.ResolvedAt == nil || resolved.OperatorAttentionAt != nil {
+		resolved.ResolvedAt == nil {
 		t.Fatalf("resolved outbound canonical reorg case = %#v", resolved)
 	}
 	assertCanonicalReorgReservationState(
@@ -737,15 +737,16 @@ func assertCanonicalReorgCase(
 	t.Helper()
 	var rows []canonicalReorgCaseRow
 	if err := fixture.broadcast.db.Raw(`
-		SELECT id, withdrawal_id, blockchain_id, chain_asset_id,
-		       chain_transaction_id, signed_transaction_intent_id,
-		       evm_nonce_allocation_id, generation, status, tx_hash,
-		       former_withdrawal_status, former_transaction_state,
-		       former_inclusion_block_id, former_inclusion_position,
-		       former_inclusion_block_hash, reason_code, audit_event_id
-		  FROM outbound_canonical_reorg_cases
-		 WHERE withdrawal_id = ?
-		 ORDER BY generation
+		SELECT c.id, c.withdrawal_id, c.blockchain_id, c.chain_asset_id,
+		       c.chain_transaction_id, c.signed_transaction_intent_id,
+		       intent.evm_nonce_allocation_id, c.generation, c.status, c.tx_hash,
+		       c.former_withdrawal_status, c.former_transaction_state,
+		       c.former_inclusion_block_id, c.former_inclusion_position,
+		       c.former_inclusion_block_hash, c.audit_event_id
+		  FROM outbound_canonical_reorg_cases AS c
+		  JOIN signed_transaction_intents AS intent ON intent.id = c.signed_transaction_intent_id
+		 WHERE c.withdrawal_id = ?
+		 ORDER BY c.generation
 	`, fixture.broadcast.prepared.WithdrawalID).Scan(&rows).Error; err != nil {
 		t.Fatalf("load outbound canonical reorg cases: %v", err)
 	}
@@ -765,7 +766,7 @@ func assertCanonicalReorgCase(
 		row.FormerInclusionPosition == nil || *row.FormerInclusionPosition != fixture.block.Position ||
 		row.FormerInclusionBlockHash == nil || fixture.block.BlockHash == nil ||
 		*row.FormerInclusionBlockHash != strings.ToLower(*fixture.block.BlockHash) ||
-		row.ReasonCode != "canonical_chain_reorg" || row.AuditEventID == uuid.Nil {
+		row.AuditEventID == uuid.Nil {
 		t.Fatalf("outbound canonical reorg case = %#v", row)
 	}
 	if got := canonicalReorgCount(t, fixture.broadcast.db, "audit_events", "id = ?", row.AuditEventID); got != 1 {

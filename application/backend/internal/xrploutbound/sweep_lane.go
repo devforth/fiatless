@@ -21,7 +21,7 @@ const SweepOwner = "fiatless-xrpl-sweep"
 // How a sweep ends unsigned and uncharged; the planner plans its wallet again after its quiet period.
 const (
 	SweepStaleCode         = "sweep_stale"
-	DepositKeyMismatchCode = "deposit_key_mismatch"
+	DepositKeyMismatchCode = outbound.DepositKeyMismatchCode
 )
 
 // The node shows no deposit account: an answer (XRPL-07), so each claim spends its attempt and the sweep ends.
@@ -204,6 +204,7 @@ func (w *SweepWorker) sign(ctx context.Context, execution Execution, reserve Net
 		// The derivation refuses only as a mismatch: this is a stop or its deadline.
 		return errors.Join(err, w.deferClaim(ctx, lease, outbound.SigningInterruptedCode))
 	}
+	// No dry run: it would catch only what the treasury and reserve reads above catch; a race past them burns one fee.
 	prepared, err := w.store.PrepareSignedTransaction(ctx, lease, signer, SigningRequest{
 		Account: source, LedgerWindow: w.config.LedgerWindow, FeeDrops: w.config.FeeDrops,
 		ProviderID: w.config.ProviderID,

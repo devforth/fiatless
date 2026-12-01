@@ -16,10 +16,12 @@ export const LIVE_TOPICS = [
 
 export type LiveTopic = (typeof LIVE_TOPICS)[number];
 
-// The tables whose console triggers notify, and the topics each one moves.
+// The tables whose console triggers notify, and the topics each one moves. internal_moves: a withdrawal that is a sweep
+// or a gas top-up (migration 183), which payout pages never hear.
 export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   chain_transactions: ["transactions", "balances"],
   withdrawals: ["payouts", "balances"],
+  internal_moves: ["sweeps"],
   withdrawal_reservations: ["balances"],
   project_asset_postings: ["balances"],
   treasury_incidents: ["balances"],
@@ -37,7 +39,6 @@ export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   unrequested_arrival_payments: ["cases"],
   deposit_gap_incidents: ["cases"],
   audit_events: ["audit"],
-  evm_sweep_sessions: ["sweeps"],
   bitcoin_sweep_runs: ["sweeps"],
   chain_sweep_policies: ["sweeps"],
   chain_sweep_switches: ["sweeps"],

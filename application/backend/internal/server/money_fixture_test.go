@@ -226,10 +226,10 @@ func (n *moneyNetwork) payout(t *testing.T, status string, createdAgo, broadcast
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
-			requested_by, created_at, updated_at
+			requested_by, created_at, updated_at, external_id
 		)
 		SELECT ?, ?, state.chain_asset_id, state.allowlist_revision, 1, '1', 'address', ?, 'normal',
-		       'queued', 10, stamp.at, 'money not moving test', stamp.at, stamp.at
+		       'queued', 10, stamp.at, 'money not moving test', stamp.at, stamp.at, gen_random_uuid()::text
 		  FROM stamp, chain_asset_states AS state
 		 WHERE state.chain_asset_id = ?`,
 		createdAgo.Seconds(), id, n.blockchainID, moneyTreasury, n.assetID)
@@ -334,66 +334,51 @@ func (n *moneyNetwork) unobservedCheckpoint(t *testing.T) moneyCheckpoint {
 }
 
 // A sweep item of the native asset in its own session, created and last touched at the given ages.
-func (n *moneyNetwork) sweepItem(
-	t *testing.T, wallet moneyWallet, status, skipReason string, createdAgo, updatedAgo time.Duration,
+// A sweep of wallet's asset created createdAgo that its lane ended, as a lane ends one: queued, then confirmed on a
+// transaction of its own, or failed by the chain that included it.
+func (n *moneyNetwork) endedSweep(
+	t *testing.T, wallet moneyWallet, assetID uuid.UUID, status string, createdAgo time.Duration,
 ) uuid.UUID {
 	t.Helper()
-	return n.sweepItemOf(t, wallet, n.assetID, status, skipReason, createdAgo, updatedAgo)
-}
-
-func (n *moneyNetwork) sweepItemOf(
-	t *testing.T, wallet moneyWallet, assetID uuid.UUID, status, skipReason string, createdAgo, updatedAgo time.Duration,
-) uuid.UUID {
-	t.Helper()
-	sessionID, itemID := uuid.New(), uuid.New()
-	// Planned and completed: only one open session per asset may exist.
-	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_sessions", func(tx *gorm.DB) {
+	if status != "confirmed" && status != "failed" {
+		t.Fatalf("unsupported ended sweep status %q", status)
+	}
+	id, hash := uuid.New(), n.hash()
+	landed := n.transaction(t, hash, "confirmed", status == "confirmed", createdAgo)
+	testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
-			INSERT INTO evm_sweep_sessions (
-				id, blockchain_id, chain_asset_id, request_token, allowlist_revision, sweep_policy_digest,
-				treasury_address, planning_cutoff_at, status, completed_at, created_by, created_at, updated_at
-			)
-			SELECT ?, ?, ?, ?, ?, 'sha256:money-test', ?, stamp.at, 'planned', stamp.at, 'money-test',
-			       stamp.at, stamp.at
-			  FROM stamp`,
-			createdAgo.Seconds(), sessionID, n.blockchainID, assetID, uuid.New(), n.revision, moneyTreasury)
-	})
-	var reason any
-	if skipReason != "" {
-		reason = skipReason
-	}
-	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_items", func(tx *gorm.DB) {
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_attempts, next_attempt_at, requested_by, created_at, updated_at)
+			SELECT ?, ?, state.chain_asset_id, state.allowlist_revision, 'sweep', ?, ?, 21000, 1, '1', 'address', ?,
+			       'normal', 'queued', 20, stamp.at, 'money test', stamp.at, stamp.at
+			  FROM stamp, chain_asset_states AS state
+			 WHERE state.chain_asset_id = ?`,
+			createdAgo.Seconds(), id, n.blockchainID, wallet.depositID, wallet.address, moneyTreasury, assetID)
+		// The status change the unswept list follows.
 		testutil.MustExec(t, tx, `
-			INSERT INTO evm_sweep_items (
-				id, session_id, blockchain_id, chain_asset_id, deposit_wallet_id, source_address,
-				derivation_path, status, skip_reason_code, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, 'm/44h/0h/0h/0/1', ?, ?,
-			          now() - make_interval(secs => ?), now() - make_interval(secs => ?))`,
-			itemID, sessionID, n.blockchainID, assetID, wallet.depositID, wallet.address, status, reason,
-			createdAgo.Seconds(), updatedAgo.Seconds())
+			UPDATE withdrawals
+			   SET status = ?, next_attempt_at = NULL, tx_hash = ?, broadcast_at = created_at, chain_transaction_id = ?,
+			       completed_at = created_at,
+			       failure_code = CASE WHEN ? = 'failed' THEN 'protocol_execution_failed' END,
+			       failure_message = CASE WHEN ? = 'failed' THEN 'money test' END,
+			       failure_retryable = CASE WHEN ? = 'failed' THEN false END
+			 WHERE id = ?`, status, hash, landed, status, status, status, id)
 	})
-	return itemID
+	return id
 }
 
-// The leg a settlement parks when the chain includes the sweep and fails it. Its plan and hold would take a whole
-// sweep to seed and the gauge reads neither, so this test's own database drops the two keys to them.
-func (n *moneyNetwork) failedSweepLeg(t *testing.T, itemID uuid.UUID) {
+// The planner's newest answer for wallet's asset, decided decidedAgo.
+func (n *moneyNetwork) verdict(t *testing.T, wallet moneyWallet, assetID uuid.UUID, verdict string, decidedAgo time.Duration) {
 	t.Helper()
-	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_leg_executions", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			ALTER TABLE evm_sweep_leg_executions DROP CONSTRAINT fk_evm_sweep_leg_executions_fee,
-			      DROP CONSTRAINT fk_evm_sweep_leg_executions_native_plan`)
-		testutil.MustExec(t, tx, `
-			INSERT INTO evm_sweep_leg_executions (
-				id, evm_sweep_item_id, session_id, blockchain_id, chain_asset_id, fee_reservation_id, native_plan_id,
-				plan_generation, leg_ordinal, kind, source_address, destination_address, status, attempt_count,
-				attention_reason_code, attention_requested_at, created_by
-			)
-			SELECT ?, item.id, item.session_id, item.blockchain_id, item.chain_asset_id, ?, ?, 1, 0, 'native_transfer',
-			       item.source_address, ?, 'operator_attention', 1, 'protocol_execution_failed', now(), 'money-test'
-			  FROM evm_sweep_items AS item WHERE item.id = ?`, uuid.New(), uuid.New(), uuid.New(), moneyTreasury, itemID)
-	})
+	testutil.MustExec(t, n.db, `
+		INSERT INTO sweep_verdicts (deposit_wallet_id, chain_asset_id, verdict, decided_at)
+		VALUES (?, ?, ?, now() - make_interval(secs => ?))
+		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
+		   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at`,
+		wallet.depositID, assetID, verdict, decidedAgo.Seconds())
 }
 
 // A wallet history job created createdAgo; a completed or dead one ended finishedAgo before now.
@@ -475,11 +460,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 				destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
-				failure_code, failure_message, failure_retryable, requested_by, completed_at, created_at, updated_at
+				failure_code, failure_message, failure_retryable, requested_by, completed_at, created_at, updated_at, external_id
 			)
 			SELECT md5(? || ':payout:' || i)::uuid, ?, state.chain_asset_id, state.allowlist_revision,
 			       1, '1', 'address', ?, 'normal', 'failed', 10, NULL, 'money_test', 'money history', false,
-			       'money history', now() - interval '30 days', now() - interval '31 days', now() - interval '30 days'
+			       'money history', now() - interval '30 days', now() - interval '31 days', now() - interval '30 days', gen_random_uuid()::text
 			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
 			 WHERE state.chain_asset_id = ?`, seed, n.blockchainID, moneyTreasury, size, n.assetID)
 	})
@@ -496,25 +481,20 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 			       now()
 			  FROM generate_series(1, ?) AS i`, seed, seed, n.blockchainID, n.assetID, seed, size)
 	})
-	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_sessions", func(tx *gorm.DB) {
+	testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
-			INSERT INTO evm_sweep_sessions (
-				id, blockchain_id, chain_asset_id, request_token, allowlist_revision, sweep_policy_digest,
-				treasury_address, planning_cutoff_at, status, completed_at, created_by, created_at, updated_at
-			) VALUES (md5(? || ':session')::uuid, ?, ?, md5(? || ':request')::uuid, ?, 'sha256:money-test', ?,
-			          now() - interval '30 days', 'planned', now() - interval '30 days', 'money-test',
-			          now() - interval '30 days', now() - interval '30 days')`,
-			seed, n.blockchainID, n.assetID, seed, n.revision, moneyTreasury)
-	})
-	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_items", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			INSERT INTO evm_sweep_items (
-				id, session_id, blockchain_id, chain_asset_id, deposit_wallet_id, source_address,
-				derivation_path, status, created_at, updated_at
-			)
-			SELECT md5(? || ':item:' || i)::uuid, md5(? || ':session')::uuid, ?, ?, md5(? || ':deposit:' || i)::uuid,
-			       `+address+`, 'm/44h/0h/0h/0/1', 'settled', now() - interval '30 days', now() - interval '30 days'
-			  FROM generate_series(1, ?) AS i`, seed, seed, n.blockchainID, n.assetID, seed, size)
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_attempts, next_attempt_at, tx_hash, broadcast_at, chain_transaction_id, completed_at, requested_by,
+				created_at, updated_at)
+			SELECT md5(? || ':swept:' || i)::uuid, ?, state.chain_asset_id, state.allowlist_revision, 'sweep',
+			       md5(? || ':deposit:' || i)::uuid, `+address+`, 21000, 20, '20', 'address', ?, 'normal', 'confirmed',
+			       20, NULL, '0x' || lpad(to_hex(1000000 + i), 64, '0'), now() - interval '30 days',
+			       md5(? || ':tx:' || i)::uuid, now() - interval '30 days', 'money history',
+			       now() - interval '30 days', now() - interval '30 days'
+			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
+			 WHERE state.chain_asset_id = ?`, seed, n.blockchainID, seed, moneyTreasury, seed, size, n.assetID)
 	})
 	testutil.WithTriggersDisabled(t, n.db, "history_backfill_jobs", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -527,36 +507,6 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 			       now() - interval '31 days', ?, 'completed', NULL, now() - interval '30 days',
 			       now() - interval '31 days', now() - interval '30 days', md5(? || ':deposit:' || i)::uuid
 			  FROM generate_series(1, ?) AS i`, seed, seed, n.blockchainID, n.revision, seed, size)
-	})
-}
-
-// count sweep items that are no verdict, one session each, as a wallet the planner keeps re-enrolling leaves.
-func (n *moneyNetwork) laneBusySkips(t *testing.T, wallet moneyWallet, count int, ago time.Duration) {
-	t.Helper()
-	seed := wallet.depositID.String()
-	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_sessions", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
-			INSERT INTO evm_sweep_sessions (
-				id, blockchain_id, chain_asset_id, request_token, allowlist_revision, sweep_policy_digest,
-				treasury_address, planning_cutoff_at, status, completed_at, created_by, created_at, updated_at
-			)
-			SELECT md5(? || ':busy-session:' || i)::uuid, ?, ?, md5(? || ':busy-request:' || i)::uuid, ?,
-			       'sha256:money-test', ?, stamp.at, 'planned', stamp.at, 'money-test', stamp.at, stamp.at
-			  FROM generate_series(1, ?) AS i, stamp`,
-			ago.Seconds(), seed, n.blockchainID, n.assetID, seed, n.revision, moneyTreasury, count)
-	})
-	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_items", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
-			INSERT INTO evm_sweep_items (
-				id, session_id, blockchain_id, chain_asset_id, deposit_wallet_id, source_address,
-				derivation_path, status, skip_reason_code, created_at, updated_at
-			)
-			SELECT md5(? || ':busy-item:' || i)::uuid, md5(? || ':busy-session:' || i)::uuid, ?, ?, ?, ?,
-			       'm/44h/0h/0h/0/1', 'skipped', 'address_lane_busy', stamp.at, stamp.at
-			  FROM generate_series(1, ?) AS i, stamp`,
-			ago.Seconds(), seed, seed, n.blockchainID, n.assetID, wallet.depositID, wallet.address, count)
 	})
 }
 

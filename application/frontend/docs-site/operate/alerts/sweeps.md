@@ -10,14 +10,10 @@ Alerts about sweeps: what each one means, and what to do.
 
 ## SweepsWaitingForNativeFunds {#sweepswaitingfornativefunds}
 
-## ConsolidationSessionsNotDraining {#consolidationsessionsnotdraining}
+## SweepNotOnChain {#sweepnotonchain}
+
+## DepositKeyDerivesAnotherAddress {#depositkeyderivesanotheraddress}
 
 ## BitcoinConsolidationStalled {#bitcoinconsolidationstalled}
 
 ## BitcoinConsolidationNotConfirming {#bitcoinconsolidationnotconfirming}
-
-## SweepReconciliationNeedsAnOperator {#sweepreconciliationneedsanoperator}
-
-## SweepReconciliationNotResolving {#sweepreconciliationnotresolving}
-
-## SweepReorgCasesOpen {#sweepreorgcasesopen}

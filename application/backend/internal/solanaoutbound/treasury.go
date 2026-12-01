@@ -43,12 +43,6 @@ func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 	                     WHERE hold.blockchain_id = candidate.blockchain_id
 	                       AND hold.status = 'active'
 	                       AND hold.withdrawal_id <> candidate.id), 0)
-	              -- the treasury pays the fee of every consolidation, and the first SPL sweep of a mint its token account
-	              - 1000000000 * COALESCE((
-	                    SELECT sum(sweep.amount)
-	                      FROM evm_sweep_fee_reservations AS sweep
-	                     WHERE sweep.blockchain_id = candidate.blockchain_id
-	                       AND sweep.status = 'active'), 0)
 	              < 0
 	         THEN 'treasury_rent_exempt_minimum_insufficient'
 	         WHEN %s THEN 'node_not_ready'

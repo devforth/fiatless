@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Each sending address is its own lane: two deposit addresses sign while a treasury payout signs, a gas top-up waits
@@ -49,6 +50,110 @@ func TestSweepsSignInParallelAcrossDepositAddressesAndTopUpsWaitOnTheTreasury(t 
 	}
 	if state := sweepState(t, f.db, topUpID); state != "queued/0/-/0/0/-" {
 		t.Fatalf("the top-up is %s, want queued behind the payout", state)
+	}
+}
+
+// While one replica's claim of a deposit address is in flight, uncommitted, another replica claims the next address's
+// sweep and the treasury's payout without waiting on it; once it ends, its sweep is claimed.
+func TestASweepClaimInFlightHoldsBackNoOtherAddress(t *testing.T) {
+	t.Parallel()
+	f := seedSweepFixture(t)
+	first, second := f.source(t, 27), f.source(t, 28)
+	firstID := f.sweep(t, f.db, first, f.nativeAssetID, "1", roomyFee, nil)
+	secondID := f.sweep(t, f.db, second, f.nativeAssetID, "1", roomyFee, nil)
+	payoutID := createPreparationWithdrawal(t, f.preparationFixture, f.nativeAssetID, "1")
+	// What a claim holds until it commits: its row, and its address's lane.
+	inFlight := f.db.Begin()
+	defer inFlight.Rollback()
+	testutil.MustExec(t, inFlight, `SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE`, firstID)
+	testutil.MustExec(t, inFlight, `SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`,
+		"evm-outbound-lane:"+f.blockchainID.String()+":"+first.lower())
+	networks := []uuid.UUID{f.blockchainID}
+	claim := func(sweeps bool) func() (*Execution, error) {
+		return func() (*Execution, error) {
+			return f.store.claim(context.Background(), "evm-in-flight-test", time.Minute, networks, sweeps, "")
+		}
+	}
+	if got := claimNeverWaiting(t, f.db, claim(true)); got.Lease.WithdrawalID != secondID {
+		t.Fatalf("beside the claim in flight the sweep instance took %s, want the next address's %s",
+			got.Lease.WithdrawalID, secondID)
+	}
+	if got := claimNeverWaiting(t, f.db, claim(false)); got.Lease.WithdrawalID != payoutID {
+		t.Fatalf("beside the claim in flight the treasury took %s, want its payout %s", got.Lease.WithdrawalID,
+			payoutID)
+	}
+	if err := inFlight.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := claim(true)(); err != nil || got.Lease.WithdrawalID != firstID {
+		t.Fatalf("once the claim in flight ended the sweep instance took %+v, %v; want %s", got, err, firstID)
+	}
+}
+
+// One hold for every money movement: an open recovery and an operator's hold on sends keep the sweep instance from
+// claiming a sweep, spending no attempt; released, it claims it.
+func TestHeldSendsAndAnOpenRecoveryHoldEVMSweeps(t *testing.T) {
+	t.Parallel()
+	f := seedSweepFixture(t)
+	sweepID := f.sweep(t, f.db, f.source(t, 29), f.nativeAssetID, "1", roomyFee, nil)
+	claim := func() (*Execution, error) {
+		return f.store.claim(t.Context(), "evm-hold-test", time.Minute, []uuid.UUID{f.blockchainID}, true, "")
+	}
+	held := func(hold string) {
+		t.Helper()
+		if got, err := claim(); !errors.Is(err, ErrNoWithdrawal) {
+			t.Fatalf("under the %s hold the sweep instance claimed %+v, %v; want no work", hold, got, err)
+		}
+		if state := sweepState(t, f.db, sweepID); state != "queued/0/-/0/0/-" {
+			t.Fatalf("under the %s hold the sweep is %s, want queued with no attempt spent", hold, state)
+		}
+	}
+	accept := testutil.OpenRecoveryHold(t, f.db)
+	held("recovery")
+	accept()
+	audit := uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		VALUES (?, 'admin_user', 'cli:evm-hold-test', 'payout_sends.held', 'payout_send_holds', 'singleton', '{}',
+		        now())`, audit)
+	testutil.MustExec(t, f.db, `INSERT INTO payout_send_holds (held_by, hold_reason, audit_event_id)
+		VALUES ('cli:evm-hold-test', 'a test hold', ?)`, audit)
+	held("sends")
+	testutil.MustExec(t, f.db, `DELETE FROM payout_send_holds`)
+	if got, err := claim(); err != nil || got.Lease.WithdrawalID != sweepID {
+		t.Fatalf("with no hold the sweep instance claimed %+v, %v; want %s", got, err, sweepID)
+	}
+}
+
+// Runs claim while polling for a session of the test's database that waits on a lock: the claim answers without one.
+func claimNeverWaiting(t *testing.T, db *gorm.DB, claim func() (*Execution, error)) *Execution {
+	t.Helper()
+	type answer struct {
+		execution *Execution
+		err       error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		execution, err := claim()
+		done <- answer{execution, err}
+	}()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		select {
+		case got := <-done:
+			if got.err != nil {
+				t.Fatalf("the claim: %v", got.err)
+			}
+			return got.execution
+		default:
+		}
+		var waiting int64
+		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 || time.Now().After(deadline) {
+			t.Fatalf("the claim waited on the claim in flight (%d sessions waiting on a lock)", waiting)
+		}
 	}
 }
 
@@ -149,8 +254,8 @@ func TestTheAllocatorRefusesANonceAtAnotherAddressThanItsState(t *testing.T) {
 	err = f.db.Exec(`
 		INSERT INTO evm_nonce_allocations (
 			id, nonce_state_id, blockchain_id, address, withdrawal_id, generation, nonce, allocation_fencing_token,
-			withdrawal_fencing_token, allocated_by, status, metadata)
-		SELECT gen_random_uuid(), state.id, state.blockchain_id, ?, ?, ?, 0, 1, ?, ?, 'allocated', '{}'::jsonb
+			withdrawal_fencing_token, allocated_by, status)
+		SELECT gen_random_uuid(), state.id, state.blockchain_id, ?, ?, ?, 0, 1, ?, ?, 'allocated'
 		  FROM evm_account_nonce_states AS state WHERE state.blockchain_id = ? AND state.address = ?`,
 		source.lower(), execution.Lease.WithdrawalID, execution.Lease.AttemptCount, execution.Lease.FencingToken,
 		execution.Lease.Owner, f.blockchainID, f.signerAddress).Error

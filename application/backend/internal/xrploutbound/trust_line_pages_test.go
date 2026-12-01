@@ -202,9 +202,9 @@ func (f *issuedFixture) xrpPayout(t *testing.T) uuid.UUID {
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 			destination_type, destination_address, destination_tag, fee_policy, status, max_attempts,
-			next_attempt_at, requested_by, created_at, updated_at
+			next_attempt_at, requested_by, created_at, updated_at, external_id
 		) VALUES (?, ?, ?, ?, 12.5, '12.5', 'address', ?, 42, 'normal', 'queued', 10,
-			now(), 'xrpl-test', now(), now())`,
+			now(), 'xrpl-test', now(), now(), gen_random_uuid()::text)`,
 		payout, f.blockchainID, f.assetID, f.revision, destinationAddress)
 	return payout
 }

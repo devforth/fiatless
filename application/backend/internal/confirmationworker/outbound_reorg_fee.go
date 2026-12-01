@@ -7,6 +7,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -208,4 +209,27 @@ func (p *Processor) rederiveOutboundRent(
 		}
 	}
 	return nil
+}
+
+// A first inclusion that overran already named this transaction's overrun, and an incident never changes.
+func raiseReincludedOverrun(tx *gorm.DB, kind string, transactionID, assetID uuid.UUID, held, charged string) error {
+	raise, unnamed := outbound.RaiseFeeHoldOverrun, outbound.ErrFeeOverrunUnnamed
+	if kind == "rent_hold_overrun" {
+		raise, unnamed = outbound.RaiseRentHoldOverrun, outbound.ErrRentOverrunUnnamed
+	}
+	err := raise(tx, transactionID, assetID, held, charged)
+	if !errors.Is(err, unnamed) {
+		return err
+	}
+	var named bool
+	if lookup := tx.Raw(`
+		SELECT EXISTS (SELECT 1 FROM treasury_incidents
+		                WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = ?)`,
+		transactionID, assetID, kind).Row().Scan(&named); lookup != nil {
+		return fmt.Errorf("check the earlier %s: %w", kind, lookup)
+	}
+	if named {
+		return nil
+	}
+	return err
 }

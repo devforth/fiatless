@@ -133,6 +133,7 @@ func createPreparationWithdrawal(
 	readyAt := databaseTime(t, fixture.db).Add(-time.Minute)
 	exact := testutil.MustParseExactAmount(amount)
 	row := models.Withdrawal{
+		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
 		AllowlistRevision: 1, Amount: exact, RawAmount: exact.String(),
@@ -200,13 +201,12 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	feeAccountID := fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute)
 	signer := testWallet(t, strings.Repeat("1", 64))
-	position := int64(12345)
 	seedNonceCursor(t, fixture, 7)
 
 	before := databaseTime(t, fixture.db)
 	prepared, err := fixture.store.PrepareSignedAttempt(t.Context(), execution.Lease, signer, SignedAttemptEstimate{
-		ObservedPendingNonce: 7, ObservedBlockPosition: &position,
-		GasLimit: 65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
+		ObservedPendingNonce: 7,
+		GasLimit:             65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
 		MaxFeePerGas: big.NewInt(3_000_000_000), ProviderID: preparationProviderID,
 	})
 	if err != nil {
@@ -275,9 +275,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	if err := fixture.db.First(&state, "id = ?", prepared.NonceStateID).Error; err != nil {
 		t.Fatalf("load nonce state: %v", err)
 	}
-	if state.Address != fixture.signerAddress || state.NextNonce.String() != "8" ||
-		state.ObservedPendingNonce.String() != "7" || state.Version != 2 ||
-		state.ObservedBlockPosition == nil || *state.ObservedBlockPosition != position {
+	if state.Address != fixture.signerAddress || state.NextNonce.String() != "8" || state.Version != 2 {
 		t.Fatalf("nonce state = %+v", state)
 	}
 	var allocation EVMNonceAllocation
@@ -347,22 +345,18 @@ func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.5")
 	accountID := fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
-	now := databaseTime(t, fixture.db)
-	oldPosition := int64(200)
+	// The node's pending count below the cursor: the cursor wins, never a nonce the gateway signed already.
 	state := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Address: fixture.signerAddress,
-		NextNonce: testutil.MustParseExactAmount("9"), ObservedPendingNonce: testutil.MustParseExactAmount("9"),
-		ObservedAt: now.Add(-time.Minute), ObservedBlockPosition: &oldPosition,
-		Metadata: datatypes.JSON([]byte(`{"source":"older"}`)),
+		NextNonce: testutil.MustParseExactAmount("9"),
 	}
 	createModel(t, fixture.db, &state)
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute)
-	newPosition := int64(150)
 	prepared, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), execution.Lease, testWallet(t, strings.Repeat("1", 64)),
 		SignedAttemptEstimate{
-			ObservedPendingNonce: 7, ObservedBlockPosition: &newPosition,
-			GasLimit: 21_000, LegacyGasPrice: big.NewInt(1_000_000_000),
+			ObservedPendingNonce: 7,
+			GasLimit:             21_000, LegacyGasPrice: big.NewInt(1_000_000_000),
 			ProviderID: preparationProviderID,
 		},
 	)
@@ -377,9 +371,7 @@ func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce
 	if err := fixture.db.First(&reloaded, "id = ?", state.ID).Error; err != nil {
 		t.Fatalf("reload conservative nonce state: %v", err)
 	}
-	if prepared.NonceStateID != state.ID || reloaded.NextNonce.String() != "10" ||
-		reloaded.ObservedPendingNonce.String() != "9" || reloaded.Version != 2 ||
-		reloaded.ObservedBlockPosition == nil || *reloaded.ObservedBlockPosition != oldPosition {
+	if prepared.NonceStateID != state.ID || reloaded.NextNonce.String() != "10" || reloaded.Version != 2 {
 		t.Fatalf("conservative nonce state = %+v", reloaded)
 	}
 	var reservations []WithdrawalReservation

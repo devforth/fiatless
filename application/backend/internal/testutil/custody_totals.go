@@ -22,9 +22,7 @@ var totalsTriggers = []string{
 	"chain_effects_owe_deposit_credits", "chain_effects_owe_changed_deposit_credits",
 	"chain_effects_forget_deposit_credits", "chain_events_owe_deposit_credits",
 	"chain_transactions_owe_deposit_credits", "deposit_wallets_owe_deposit_credits",
-	"deposit_wallets_owe_relinked_deposit_credits", "evm_sweep_items_settle_deposit_credits",
-	"evm_sweep_items_settle_changed_deposit_credits", "evm_sweep_leg_executions_settle_deposit_credits",
-	"evm_sweep_leg_executions_settle_changed_deposit_credits", "chain_sweep_policies_owe_deposit_credits",
+	"deposit_wallets_owe_relinked_deposit_credits", "chain_sweep_policies_owe_deposit_credits",
 	"chain_sweep_policies_owe_moved_deposit_credits", "withdrawals_settle_deposit_credits",
 	"sweep_verdicts_settle_deposit_credits",
 	// Migration 143's kept movements and landings.
@@ -34,9 +32,8 @@ var totalsTriggers = []string{
 	"wallet_meta_recount_wallet_movements",
 	"chain_runtime_identities_recount_wallet_movements", "chain_runtime_identities_recount_moved_wallet_movements",
 	"chain_transactions_queue_landings", "chain_transactions_requeue_landings", "chain_transactions_forget_landings",
-	"signed_transaction_intents_queue_landings", "evm_sweep_signed_transaction_intents_queue_landings",
-	"bitcoin_sweep_intents_queue_landings", "project_asset_postings_settle_landings",
-	"evm_sweep_transaction_links_settle_landings", "bitcoin_sweep_transaction_links_settle_landings",
+	"signed_transaction_intents_queue_landings", "bitcoin_sweep_intents_queue_landings",
+	"project_asset_postings_settle_landings", "bitcoin_sweep_transaction_links_settle_landings",
 	"project_chain_transaction_roles_settle_landings",
 }
 
@@ -44,8 +41,7 @@ var totalsTriggers = []string{
 var custodyTotalsTables = []string{
 	"chain_address_balances", "treasury_posted_balances", "unswept_deposit_credits", "chain_effects", "chain_events",
 	"chain_transactions", "project_asset_postings", "deposit_gap_incidents", "wallet_meta", "chain_runtime_identities",
-	"deposit_wallets", "chain_sweep_policies", "evm_sweep_items", "evm_sweep_leg_executions", "withdrawals",
-	"sweep_verdicts",
+	"deposit_wallets", "chain_sweep_policies", "withdrawals", "sweep_verdicts",
 }
 
 // Migration 143's runbook checks, each with the tables (or table.column) it reads: one a test renamed or never migrated
@@ -56,8 +52,7 @@ var keptRowChecks = []struct {
 }{
 	{"-- Payout landings the kept list", []string{"unsettled_payout_landings", "signed_transaction_intents",
 		"withdrawals.kind", "chain_transactions", "project_asset_postings"}},
-	{"-- Consolidation landings the kept list", []string{"unlinked_sweep_landings",
-		"evm_sweep_signed_transaction_intents", "evm_sweep_transaction_links", "bitcoin_sweep_intents",
+	{"-- Consolidation landings the kept list", []string{"unlinked_sweep_landings", "bitcoin_sweep_intents",
 		"bitcoin_sweep_transaction_links", "signed_transaction_intents", "withdrawals.kind",
 		"project_chain_transaction_roles", "chain_transactions"}},
 	{"-- Movements whose kept row", []string{"wallet_movements", "wallets", "wallet_meta", "chain_runtime_identities",
@@ -120,14 +115,6 @@ SELECT credit.id
   JOIN chain_transactions AS chain_tx ON chain_tx.id = event.chain_transaction_id
   CROSS JOIN LATERAL (
       SELECT GREATEST(
-             (SELECT max(item.created_at)
-                FROM evm_sweep_items AS item
-               WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-                 AND (item.status = 'settled' AND NOT EXISTS (
-                          SELECT 1 FROM evm_sweep_leg_executions AS failed
-                           WHERE failed.evm_sweep_item_id = item.id
-                             AND failed.attention_reason_code = 'protocol_execution_failed')
-                      OR item.skip_reason_code IN ('zero_balance', 'below_threshold'))),
              (SELECT max(sweep.created_at) FROM withdrawals AS sweep
                WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
                  AND sweep.kind = 'sweep' AND sweep.status = 'confirmed'),

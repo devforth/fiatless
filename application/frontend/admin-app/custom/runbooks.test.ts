@@ -20,13 +20,14 @@ test("each cause the outflow read names has a section, the double count with the
   for (const kind of kinds) assert.equal(RUNBOOK_SECTIONS[kind], "LedgerAboveChain", kind);
 });
 
-test("the sections the plan names, and the two reorg ones, are all linked", () => {
+test("the sections the plan names, and the reorg one, are all linked", () => {
   const linked = new Set(Object.values(RUNBOOK_SECTIONS));
   for (const heading of [
     "LedgerAboveChain", "TreasuryIncidentsUnacknowledged", "DepositGapsOpen", "UnrequestedArrivalsOpen",
-    "OutboundReconciliationNeedsAnOperator", "SweepReconciliationNeedsAnOperator", "OutboundReorgCasesOpen",
-    "SweepReorgCasesOpen", "FailedPayoutLanded",
+    "OutboundReconciliationNeedsAnOperator", "OutboundReorgCasesOpen", "FailedPayoutLanded",
   ]) {
     assert.ok(linked.has(heading as never), heading);
   }
+  // A sweep's case is a withdrawal's and links the payout sections; the old engine's sections are no case's.
+  for (const heading of ["SweepReconciliationNeedsAnOperator", "SweepReorgCasesOpen"]) assert.ok(!linked.has(heading as never), heading);
 });

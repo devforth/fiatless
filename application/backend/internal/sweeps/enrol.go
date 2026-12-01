@@ -59,7 +59,8 @@ const walletEffects = `(SELECT effect.amount, effect.kind, effect.address, effec
 
 // The wallet's verdict while it holds (DES-161), else NULL. Only news since the verdict releases it: an effect, a
 // confirmation or reorg of one, a credited gap, an accepted arrival, the request or a changed policy. A balance verdict
-// holds as long as the wallet had been still, from one quiet period to a week of them; any other one quiet period.
+// holds as long as the wallet had been still, from one quiet period to a week of them; any other one quiet period, but
+// fee_payer_short, the treasury's, which every pass asks again.
 var verdictHold = `(
 	       SELECT verdict.verdict
 	         FROM sweep_verdicts AS verdict
@@ -74,7 +75,7 @@ var verdictHold = `(
 	                       WHERE arrival.deposit_wallet_id = deposit.id AND arrival.chain_asset_id = verdict.chain_asset_id
 	                         AND arrival.status = 'accepted')) AS at) AS last_move
 	        WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = requested.chain_asset_id
-	          AND last_move.at <= verdict.decided_at
+	          AND verdict.verdict <> 'fee_payer_short' AND last_move.at <= verdict.decided_at
 	          AND NOT EXISTS (SELECT 1 FROM ` + fmt.Sprintf(walletEffects, "deposit.wallet_id", "verdict.chain_asset_id") + `
 	                           WHERE chain_tx.confirmed_at > verdict.decided_at OR chain_tx.reverted_at > verdict.decided_at
 	                             AND chain_tx.confirmed_at IS NOT NULL)

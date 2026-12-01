@@ -37,10 +37,10 @@ func seedSpendGateFixture(t *testing.T) spendGateFixture {
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, requested_by, created_at, updated_at
+			fee_policy, status, requested_by, created_at, updated_at, external_id
 		) VALUES (
 			?, ?, ?, 1, 1, '1', 'address', 'destination-address',
-			'normal', 'queued', 'spend-gate-test', now(), now()
+			'normal', 'queued', 'spend-gate-test', now(), now(), gen_random_uuid()::text
 		)
 	`, withdrawalID, fixture.BlockchainID,
 		fixture.NativeAssetID).Error; err != nil {
@@ -298,10 +298,10 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, requested_by, created_at, updated_at
+			fee_policy, status, requested_by, created_at, updated_at, external_id
 		) VALUES (
 			?, ?, ?, 1, 1, '1', 'address', 'destination-address',
-			'normal', 'queued', 'spend-gate-test', now(), now()
+			'normal', 'queued', 'spend-gate-test', now(), now(), gen_random_uuid()::text
 		)
 	`, withdrawalID, blockchainID, assetID).Error; err != nil {
 		t.Fatalf("seed withdrawal: %v", err)

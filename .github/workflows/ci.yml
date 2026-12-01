@@ -187,7 +187,9 @@ jobs:
           cache-dependency-path: application/backend/go.sum
 
       - name: Race-test outbound, sweeping, and confirmation packages
-        run: go test -race -count=1 -p=1 -timeout 30m ./internal/evmoutbound ./internal/evmsweep ./internal/sweeps ./internal/confirmationworker
+        run: >-
+          go test -race -count=1 -p=1 -timeout 30m ./internal/evmoutbound ./internal/sweeps ./internal/confirmationworker
+          ./internal/outbound
 
       - name: Race-test canonical EVM runtime
         run: go test -race -count=1 -p=1 ./internal/chainsync/evm/runtime
@@ -198,7 +200,7 @@ jobs:
       - name: Race-test repository serialization boundaries
         run: >-
           go test -race -count=1 -p=1
-          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles|TestAnAdmissionNeverMakesTheScannerWait|TestAnAdmissionQueuesBehindAWalletActivation|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverLosesADeadlockToAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestBSCSweepsAndAPayoutSettleWhileTheScannerDrains|TestAShallowRewindClaimsNoLegUntilTheScannerPassesItsOldReference|TestAClaimedLegWaitsOutAShallowRewindUnderItsOwnLease|TestALegSignedBeforeARewindIsNotSentWhileItsEvidenceSitsAboveTheReference|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement|TestTwoCreatesOfOneReferenceQueueOnePayout|TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout)$'
+          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestAnAdmissionNeverMakesTheScannerWait|TestAnAdmissionQueuesBehindAWalletActivation|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverLosesADeadlockToAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement|TestTwoCreatesOfOneReferenceQueueOnePayout|TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout)$'
           ./internal/repositories
 
       # The one custody test that races a reading against a re-bind; the package's scale tests stay in the suite.

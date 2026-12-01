@@ -115,18 +115,17 @@ var operatorOperationBodies = map[string]openAPIBodies{
 		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": paymentArrivalsConflict{},
 	}},
 
-	"openSweepSessions": {request: sweeps.OpenSessionRequest{}, responses: map[string]any{
-		"200": sweeps.SessionsResponse{}, "409": doorRefusal{},
+	"sweepNow": {request: sweeps.SweepNowRequest{}, responses: map[string]any{
+		"200": sweeps.SweepNowResponse{}, "409": doorRefusal{},
 	}},
-	"listSweepSessions": {responses: map[string]any{"200": sweeps.SessionsResponse{}}},
-	"listSweepAssets":   {responses: map[string]any{"200": sweeps.AssetsResponse{}}},
+	"listSweeps":      {responses: map[string]any{"200": sweeps.SweepsResponse{}}},
+	"listSweepAssets": {responses: map[string]any{"200": sweeps.AssetsResponse{}}},
 	"setSweepPolicy": {request: sweeps.SetAssetPolicyRequest{}, responses: map[string]any{
 		"200": sweeps.AssetPolicyResponse{}, "409": doorRefusal{},
 	}},
 	"setAutoSweep": {request: sweeps.SetNetworkSwitchRequest{}, responses: map[string]any{
 		"200": sweeps.NetworkSwitchResponse{},
 	}},
-	"listSweepCases": {responses: map[string]any{"200": sweeps.CasesResponse{}}},
 	"listKnownEVMChains": {nilSlices: true, responses: map[string]any{
 		"200": blockchains.GetAvailableEVMChainsResponse{},
 	}},

@@ -209,7 +209,8 @@ func TestADepositKeyThatDerivesAnotherAddressEndsTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	var counted string
-	if err := f.db.Raw(`SELECT failure_code || '/' || consecutive_failures || '/' || status FROM lane_item_quarantine
+	if err := f.db.Raw(`SELECT failure_code || '/' || consecutive_failures || '/' ||
+		CASE WHEN quarantined_at IS NULL THEN 'counting' ELSE 'operator_attention' END FROM lane_item_quarantine
 		WHERE lane = 'sweep_item' AND item_id = ? AND chain_asset_id = ?`, source.walletID, f.nativeAssetID).
 		Scan(&counted).Error; err != nil || counted != "deposit_key_mismatch/1/operator_attention" {
 		t.Fatalf("the wallet's asset is %q (%v), want set aside at once for deposit_key_mismatch", counted, err)

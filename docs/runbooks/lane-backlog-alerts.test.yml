@@ -167,7 +167,7 @@ tests:
   # A per-network alert names its network by the code the scrape writes beside the id, summed or not.
   - interval: 1m
     input_series:
-      - series: 'fiatless_withdrawals_over_the_fee_limit{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_withdrawals_over_the_fee_limit{kind="payout", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
         values: '2x40'
       - series: 'fiatless_unrequested_arrivals_open{network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
         values: '1x40'
@@ -177,7 +177,7 @@ tests:
       - eval_time: 15m
         alertname: PayoutsOverTheFeeLimit
         exp_alerts:
-          - exp_labels: {network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
+          - exp_labels: {kind: payout, network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
               summary: "Payouts on network tron wait unsigned: their network fee today is above what this deployment may sign."
               runbook: docs/runbooks/lane-backlog-alerts.md#payoutsoverthefeelimit
@@ -244,3 +244,63 @@ tests:
               runbook: docs/runbooks/signer-binding-provisioning.md#a-start-on-another-seed-halts-the-network
       - eval_time: 16m
         alertname: TreasuryBindingHalted
+
+  # The payout alerts read payouts alone: a sweep or gas top-up waiting queued, over its fee cap or unlanded pages
+  # none of them, and one unlanded for an hour tickets as its own kind.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_withdrawals{status="queued", kind="sweep", job="fiatless", instance="api-1"}'
+        values: '3x90'
+      - series: 'fiatless_withdrawals{status="queued", kind="gas_top_up", job="fiatless", instance="api-1"}'
+        values: '1x90'
+      - series: 'fiatless_withdrawals{status="queued", kind="payout", job="fiatless", instance="api-1"}'
+        values: '0x40 1x50'
+      - series: 'fiatless_withdrawals_over_the_fee_limit{kind="sweep", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '2x90'
+      - series: 'fiatless_withdrawal_unlanded_seconds{kind="sweep", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '3000+60x90'
+      - series: 'fiatless_withdrawal_unlanded_seconds{kind="gas_top_up", network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
+        values: '3000+60x90'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: WithdrawalsNotLeavingTheQueue
+      - eval_time: 40m
+        alertname: PayoutsOverTheFeeLimit
+      - eval_time: 40m
+        alertname: PayoutNotOnChain
+      - eval_time: 72m
+        alertname: WithdrawalsNotLeavingTheQueue
+        exp_alerts:
+          - exp_labels: {status: queued, kind: payout, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "Payouts have sat queued for 30 minutes; the payout lane is not claiming them."
+              runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
+      - eval_time: 14m
+        alertname: SweepNotOnChain
+      - eval_time: 17m
+        alertname: SweepNotOnChain
+        exp_alerts:
+          - exp_labels: {kind: sweep, network: tron, network_id: n1, job: fiatless, instance: api-1, severity: ticket}
+            exp_annotations:
+              summary: "A sweep broadcast more than an hour ago is in no block on network tron."
+              runbook: docs/runbooks/lane-backlog-alerts.md#sweepnotonchain
+          - exp_labels: {kind: gas_top_up, network: bsc, network_id: n2, job: fiatless, instance: api-1, severity: ticket}
+            exp_annotations:
+              summary: "A gas_top_up broadcast more than an hour ago is in no block on network bsc."
+              runbook: docs/runbooks/lane-backlog-alerts.md#sweepnotonchain
+
+  # A customer address whose key derives another address pages at once, naming its network.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_deposit_keys_set_aside{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '_x5 1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DepositKeyDerivesAnotherAddress
+      - eval_time: 8m
+        alertname: DepositKeyDerivesAnotherAddress
+        exp_alerts:
+          - exp_labels: {network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "A customer address on network tron has a key that derives another address; nothing sweeps it."
+              runbook: docs/runbooks/lane-backlog-alerts.md#depositkeyderivesanotheraddress

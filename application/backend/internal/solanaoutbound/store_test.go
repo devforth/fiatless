@@ -298,9 +298,9 @@ func (f *fixture) seedWithdrawalOf(
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
-			created_at, updated_at
+			created_at, updated_at, external_id
 		) VALUES (?, ?, ?, ?, ?::numeric, ?, ?, ?,
-			'normal', 'queued', 10, now(), 'solana-test', now(), now())`,
+			'normal', 'queued', 10, now(), 'solana-test', now(), now(), gen_random_uuid()::text)`,
 		id, f.blockchainID, assetID, revision,
 		amount, amount, destinationType, destination)
 	return id

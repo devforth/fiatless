@@ -15,7 +15,7 @@ import (
 
 var ErrInvalidSweep = errors.New("invalid Solana consolidation")
 
-// ck_evm_sweep_erc20_plan_legs_kind_shape admits 10 or 68 bytes; another SPL instruction fails every INSERT.
+// TransferChecked's data: its tag, a u64 amount and the decimals; any other length is another instruction.
 const SPLTransferInstructionDataLength = 10
 
 // Planner and builder must both use this encoder: the digest cross-check depends on it.

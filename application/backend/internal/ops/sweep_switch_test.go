@@ -10,12 +10,12 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 )
 
-// Values the evmsweep table owns; here only whether the network writes them.
+// Values the sweep defaults table owns; here only whether the network writes them.
 func testSweepDefaults(_, _ string, standard models.AssetStandard, _ string) (string, string, bool) {
 	if standard == models.AssetStandardNative {
 		return "10", "0", true
@@ -33,7 +33,7 @@ func noTokenDefault(namespace, reference string, standard models.AssetStandard, 
 func reconcile(t *testing.T, db *gorm.DB, networkID uuid.UUID) int {
 	t.Helper()
 	written, err := ReconcileSweepDefaults(context.Background(), db, []uuid.UUID{networkID},
-		testSweepDefaults, evmsweep.ValidateEnteredPolicy)
+		testSweepDefaults, sweeps.ValidateEnteredPolicy)
 	if err != nil {
 		t.Fatalf("reconcile the defaults: %v", err)
 	}
@@ -56,7 +56,7 @@ func autoSweepAudits(t *testing.T, db *gorm.DB, assetID uuid.UUID) int64 {
 func switchTo(db *gorm.DB, networkID uuid.UUID, enabled bool, reason string) (SweepSwitch, error) {
 	return SetSweepSwitch(context.Background(), db, SetSweepSwitchRequest{
 		NetworkID: networkID, Enabled: enabled, Operator: "operator:console", Reason: reason,
-	}, testSweepDefaults, evmsweep.ValidateEnteredPolicy)
+	}, testSweepDefaults, sweeps.ValidateEnteredPolicy)
 }
 
 func TestTheNetworkWritesItsDefaultsOnceNativeFirstAndLeavesAPersonsPolicy(t *testing.T) {
@@ -156,7 +156,7 @@ func TestTwoReplicasWritingADefaultLeaveOneRowAndOneAuditRow(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		_, err := ReconcileSweepDefaults(context.Background(), db, []uuid.UUID{blockchainID},
-			noTokenDefault, evmsweep.ValidateEnteredPolicy)
+			noTokenDefault, sweeps.ValidateEnteredPolicy)
 		result <- err
 	}()
 	deadline := time.Now().Add(10 * time.Second)
@@ -222,7 +222,7 @@ func TestTheSweepSwitchKeepsEveryPolicyAndTurningItOnWritesTheDefaults(t *testin
 
 	on, err := SetSweepSwitch(ctx, db, SetSweepSwitchRequest{
 		NetworkID: blockchainID, Enabled: true, Operator: "operator:console", Reason: "fees are back",
-	}, noTokenDefault, evmsweep.ValidateEnteredPolicy)
+	}, noTokenDefault, sweeps.ValidateEnteredPolicy)
 	if err != nil || !on.Enabled || len(on.NeedsMinimum) != 1 || on.NeedsMinimum[0] != tokenID {
 		t.Fatalf("turn on with no token default: %+v %v, want the token named as needing a minimum", on, err)
 	}
@@ -265,7 +265,7 @@ func TestTheSweepSwitchRefusesWhatItCannotRecord(t *testing.T) {
 	}
 	if _, err := SetSweepSwitch(context.Background(), db, SetSweepSwitchRequest{
 		NetworkID: blockchainID, Operator: " ", Reason: "anonymous",
-	}, testSweepDefaults, evmsweep.ValidateEnteredPolicy); !errors.Is(err, ErrInvalidSweepPolicy) {
+	}, testSweepDefaults, sweeps.ValidateEnteredPolicy); !errors.Is(err, ErrInvalidSweepPolicy) {
 		t.Fatalf("an anonymous switch returned %v", err)
 	}
 	var rows, audits int64

@@ -675,8 +675,7 @@ func TestTheDoorNeedsThePersonsOwnAttestation(t *testing.T) {
 func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
 	t.Parallel()
 	const replace = `
-		UPDATE evm_nonce_allocations SET status = 'replaced', terminal_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
+		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 		 WHERE withdrawal_id = ?`
 	const release = `
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)

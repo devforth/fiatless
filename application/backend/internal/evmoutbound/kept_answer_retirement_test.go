@@ -156,20 +156,18 @@ func TestARetiredAnswerIsEvidenceOfNothing(t *testing.T) {
 		kept, keptErr := KeptAnswerPast(fixture.db, fixture.blockchainID, fixture.signerAddress, 7)
 		recorded, _, recordedErr := RecordedNonceProof(fixture.db, fixture.blockchainID, fixture.signerAddress, 9,
 			testReorgDepth, math.MaxInt64)
-		var payoutTaken, legTaken bool
-		takenErr := fixture.db.Raw(`SELECT evm_payout_nonce_consumed_elsewhere(?, ?, 7, ?),
-			evm_nonce_consumed_elsewhere(?, ?, 6, ?)`, fixture.blockchainID, fixture.signerAddress,
-			reconciled.prepared.TxHash, fixture.blockchainID, fixture.signerAddress, reconciled.prepared.TxHash).
-			Row().Scan(&payoutTaken, &legTaken)
+		var payoutTaken bool
+		takenErr := fixture.db.Raw(`SELECT evm_payout_nonce_consumed_elsewhere(?, ?, 7, ?)`, fixture.blockchainID,
+			fixture.signerAddress, reconciled.prepared.TxHash).Row().Scan(&payoutTaken)
 		candidates, candidatesErr := fixture.store.consumedPayoutCandidates(t.Context(), networks, testReorgDepth)
 		fills, fillsErr := fixture.store.openNonceGapFills(t.Context(), networks, testReorgDepth)
 		if err := errors.Join(keptErr, recordedErr, takenErr, candidatesErr, fillsErr); err != nil || len(fills) != 1 {
 			t.Fatalf("read the kept answers (%d fills): %v", len(fills), err)
 		}
-		return fmt.Sprintf("kept %s, recorded %s, taken %t/%t, candidates %d, fill proven %t",
-			answerAt(kept), answerAt(recorded), payoutTaken, legTaken, len(candidates), fills[0].Proven)
+		return fmt.Sprintf("kept %s, recorded %s, taken %t, candidates %d, fill proven %t",
+			answerAt(kept), answerAt(recorded), payoutTaken, len(candidates), fills[0].Proven)
 	}
-	if got, want := view(), "kept 9@2, recorded 9@2, taken true/true, candidates 0, fill proven true"; got != want {
+	if got, want := view(), "kept 9@2, recorded 9@2, taken true, candidates 0, fill proven true"; got != want {
 		t.Fatalf("before any retirement: %s, want %s", got, want)
 	}
 
@@ -180,7 +178,7 @@ func TestARetiredAnswerIsEvidenceOfNothing(t *testing.T) {
 	}, preparationProviderID, "retirement-test"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := view(), "kept none, recorded none, taken false/false, candidates 1, fill proven false"; got != want {
+	if got, want := view(), "kept none, recorded none, taken false, candidates 1, fill proven false"; got != want {
 		t.Fatalf("after the retirement: %s, want %s", got, want)
 	}
 

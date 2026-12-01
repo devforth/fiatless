@@ -89,7 +89,8 @@ func createWithdrawal(
 	_, err := store.CreateQueuedWithdrawal(
 		context.Background(), storeClaim("withdrawal-"+label),
 		repositories.CreateWithdrawalParams{
-			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			// A valid signet address, so a wrong one cannot pass for a capability refusal.
 			DestinationAddress: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
 			DestinationType:    string(models.WithdrawalDestinationAddress),

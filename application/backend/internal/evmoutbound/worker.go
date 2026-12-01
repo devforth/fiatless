@@ -2,6 +2,7 @@ package evmoutbound
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -221,6 +222,19 @@ func (w *Worker) processFundable(
 	if !ok {
 		return w.store.FailPreBroadcast(ctx, execution.Lease, "network_not_wired", "no outbound RPC worker is wired for this network")
 	}
+	if execution.Kind == models.WithdrawalKindGasTopUp {
+		there, err := w.gasAlreadyThere(ctx, network, execution)
+		if err != nil || there {
+			cleanupContext, cancel := w.persistenceContext(ctx)
+			defer cancel()
+			if err != nil {
+				return errors.Join(err, w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay,
+					"rpc_estimate_failed"))
+			}
+			return w.store.FailPreBroadcast(cleanupContext, execution.Lease, outbound.GasAlreadyThereCode,
+				"the deposit already holds its sweep's fee, so this gas top-up was not sent")
+		}
+	}
 	if err := w.store.checkLedger(ctx, execution.Lease); err != nil {
 		cleanupContext, cancel := w.persistenceContext(ctx)
 		defer cancel()
@@ -256,6 +270,33 @@ func (w *Worker) processFundable(
 		}
 	}
 	return w.signAndSend(ctx, deadline, network, execution, network.Signer, estimate)
+}
+
+// The deposit a gas top-up pays already holds its waiting sweep's fee cap at the confirmed block: a twin that landed
+// before a restore, or native sent there by someone else. A top-up no sweep waits on is sent as planned.
+func (w *Worker) gasAlreadyThere(ctx context.Context, network Network, execution *Execution) (bool, error) {
+	cap, waiting, err := outbound.WaitingSweepCap(ctx, w.store.db, execution.Lease.WithdrawalID)
+	if err != nil || !waiting {
+		return false, err
+	}
+	var hashes []string
+	if err := w.store.db.WithContext(ctx).Raw(`
+		SELECT block_hash FROM chain_blocks
+		 WHERE blockchain_id = ? AND status = 'canonical' AND position = evm_confirmed_position(blockchain_id)`,
+		execution.BlockchainID).Scan(&hashes).Error; err != nil {
+		return false, fmt.Errorf("read the confirmed block a gas top-up's deposit is read at: %w", err)
+	}
+	if len(hashes) != 1 {
+		return false, errors.New("no confirmed block to read a gas top-up's deposit at")
+	}
+	observationContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
+	defer cancel()
+	native, err := network.Node.BalanceAtCanonicalHash(observationContext,
+		common.HexToAddress(execution.DestinationAddress), common.HexToHash(hashes[0]))
+	if err != nil || native == nil {
+		return false, cmp.Or(err, errors.New("the node returned no balance of a gas top-up's deposit"))
+	}
+	return native.Cmp(cap) >= 0, nil
 }
 
 // Holds, nonce and signature in one transaction, then the send under the canonical gate; never signs twice.
@@ -574,17 +615,15 @@ func (w *Worker) estimate(
 		Cmp(network.Policy.MaximumTotalFeeAtomic) > 0 {
 		return SignedAttemptEstimate{}, errors.New("EVM total fee with its L1 data fee exceeds configured ceiling")
 	}
-	position := feeEstimate.ObservedBlockPosition
 	estimate := SignedAttemptEstimate{
-		ObservedPendingNonce:  nonce.pending,
-		SpentThrough:          nonce.spent,
-		ObservedBlockPosition: &position,
-		GasLimit:              feeEstimate.GasLimit,
-		ProviderID:            network.Provider,
-		LegacyGasPrice:        feeEstimate.LegacyGasPrice,
-		MaxPriorityFeePerGas:  feeEstimate.MaxPriorityFeePerGas,
-		MaxFeePerGas:          feeEstimate.MaxFeePerGas,
-		RollupFeeAtomic:       rollupFee,
+		ObservedPendingNonce: nonce.pending,
+		SpentThrough:         nonce.spent,
+		GasLimit:             feeEstimate.GasLimit,
+		ProviderID:           network.Provider,
+		LegacyGasPrice:       feeEstimate.LegacyGasPrice,
+		MaxPriorityFeePerGas: feeEstimate.MaxPriorityFeePerGas,
+		MaxFeePerGas:         feeEstimate.MaxFeePerGas,
+		RollupFeeAtomic:      rollupFee,
 	}
 	return estimate, nil
 }

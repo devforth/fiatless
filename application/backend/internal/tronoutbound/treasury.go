@@ -40,10 +40,7 @@ func treasuryHeldBack(reading TreasuryReading, maximumFeeSun *big.Int) string {
 	 WHERE asset.id = candidate.chain_asset_id
 	   AND %[2]s
 	   AND NOT COALESCE(
-	       gas.atomic - %[4]s - COALESCE((
-	           SELECT sum(sweep.amount) FROM evm_sweep_fee_reservations AS sweep
-	            WHERE sweep.blockchain_id = candidate.blockchain_id AND sweep.status = 'active'), 0)
-	           * power(10::numeric, native.decimals)
+	       gas.atomic - %[4]s
 	       >= CASE WHEN asset.id = native.id
 	               THEN %[3]s + candidate.amount * power(10::numeric, asset.decimals)
 	               ELSE %[3]s END

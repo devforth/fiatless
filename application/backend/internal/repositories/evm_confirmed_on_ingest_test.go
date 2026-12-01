@@ -28,11 +28,10 @@ import (
 )
 
 // A scanner can reach a transaction already as deep as its network's policy, and the confirmation worker then
-// confirms it on its next tick, before the lanes' 30-second link task: BSC's scanner trails its node, Ethereum's is
-// back from downtime. Each sweep leg's transaction.confirmed still says the install's funds moved nothing, the
-// payout's says what it paid, once, each says what getTransaction does after the link task, and a customer's payment
-// in the same blocks is credited as before.
-func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(t *testing.T) {
+// confirms it on its next tick, before the lane's 30-second link task: BSC's scanner trails its node, Ethereum's is
+// back from downtime. The payout's transaction.confirmed says what it paid, once, and what getTransaction does after
+// the link task, and a customer's payment in the same blocks is credited as before.
+func TestAPayoutConfirmedOnTheTickItIsIngestedCarriesItsLinkedAmount(t *testing.T) {
 	t.Parallel()
 	for _, network := range []struct {
 		name string
@@ -49,59 +48,22 @@ func TestLegsAndAPayoutConfirmedOnTheTickTheyAreIngestedCarryTheirLinkedAmounts(
 			payout := f.queuePayout(t, "0.05")
 			source := &drainSource{world: f.world, blocks: map[int64][]chainevm.Observation{}}
 			scanner := f.canonicalScannerOver(t, source)
-			depth := network.depth
-			f.planAll(t)
-			for range 4 {
-				if err := f.sweeps.ReserveNext(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// The native leg and the token wallet's gas top-up. The token leg waits for the top-up to settle, and
-			// the payout for the treasury's address, which the top-up holds.
-			for range 2 {
-				if err := f.sweeps.ProcessNext(ctx); err != nil {
-					t.Fatalf("send a leg: %v", err)
-				}
-			}
-			legs := f.sentHashes()
-			if len(legs) != 2 {
-				t.Fatalf("premise: %d sends, want the native leg and the gas top-up:\n%s", len(legs), f.sweepReport(t))
-			}
-			f.confirmOnIngest(t, scanner, depth)
-			for _, hash := range legs {
-				f.assertConfirmedOnce(t, hash, f.asset.NativeAssetID, "0")
-			}
-
-			// The link task, a backstop now: it settles what confirmed, which frees the token leg and the payout.
-			f.settleAll(t, payouts)
-			if err := f.sweeps.ProcessNext(ctx); err != nil {
-				t.Fatalf("send the token leg: %v", err)
-			}
 			if err := payouts.ProcessNext(ctx); err != nil {
 				t.Fatalf("send the payout: %v", err)
 			}
 			payment := f.payCustomer(t, *f.nativeWallet.Address, big.NewInt(70_000_000_000_000_000))
 			sent := f.sentHashes()
-			if len(sent) != 5 {
-				t.Fatalf("premise: %d sends after the top-up settled, want the token leg, the payout and a payment:\n%s\n%s",
-					len(sent), f.sweepReport(t), f.payoutReport(t, payout.ID))
+			if len(sent) != 2 {
+				t.Fatalf("premise: %d sends, want the payout and a payment:\n%s", len(sent), f.payoutReport(t, payout.ID))
 			}
-			f.confirmOnIngest(t, scanner, depth)
-			payoutHash := f.payoutHash(t, payout.ID)
-			for _, hash := range sent[2:] {
-				switch hash {
-				case payoutHash:
-					f.assertConfirmedOnce(t, hash, f.asset.NativeAssetID, "-0.05")
-				case payment:
-					f.assertConfirmedOnce(t, hash, f.asset.NativeAssetID, "0.07")
-				default:
-					f.assertConfirmedOnce(t, hash, f.asset.TokenAssetID, "0")
-				}
-			}
+			f.confirmOnIngest(t, scanner, network.depth)
+			f.assertConfirmedOnce(t, f.payoutHash(t, payout.ID), f.asset.NativeAssetID, "-0.05")
+			f.assertConfirmedOnce(t, payment, f.asset.NativeAssetID, "0.07")
+			// The link task, a backstop now: it settles what confirmed.
 			f.settleAll(t, payouts)
 
-			if !f.sweepsSettled(t) || !f.payoutConfirmed(t, payout.ID) {
-				t.Fatalf("the backstop did not settle everything:\n%s\n%s", f.sweepReport(t), f.payoutReport(t, payout.ID))
+			if !f.payoutConfirmed(t, payout.ID) {
+				t.Fatalf("the backstop did not settle the payout:\n%s", f.payoutReport(t, payout.ID))
 			}
 			for _, hash := range sent {
 				id := f.transactionID(t, hash)
@@ -186,7 +148,8 @@ func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
 			creditOutboundAccount(t, f.db, account, testutil.MustParseExactAmount("5"))
 			now, one := time.Now().UTC(), testutil.MustParseExactAmount("1")
 			payout := models.Withdrawal{
-				ID: uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: f.asset.TokenAssetID,
+				ExternalID: testutil.NewExternalID(),
+				ID:         uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: f.asset.TokenAssetID,
 				AllowlistRevision: drainRevision, Amount: one, RawAmount: one.String(),
 				DestinationType:    models.WithdrawalDestinationAddress,
 				DestinationAddress: common.HexToAddress("0x52908400098527886e0f7030069857d2e4169ee7").Hex(),
@@ -234,83 +197,52 @@ func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
 	}
 }
 
-// A send whose answer was lost confirms before its lane adopts it: a leg's confirmation repeats once linked, a
-// payout's is sent then, and each last one says what getTransaction does.
+// A payout whose send answer was lost confirms before its lane adopts it: its confirmation is sent then, and says what
+// getTransaction does.
 func TestASendWhoseAnswerWasLostIsAnnouncedAsItsLaneAdoptsIt(t *testing.T) {
 	t.Parallel()
-	for _, target := range []string{"sweep leg", "payout"} {
-		t.Run(target, func(t *testing.T) {
-			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
-			ctx := context.Background()
-			payouts := f.payoutWorker(t)
-			payout := f.queuePayout(t, "0.05")
-			scanner := f.canonicalScanner(t)
-			f.world.lostAnswers = 1
-			if target == "sweep leg" {
-				f.planAll(t)
-				for range 4 {
-					if err := f.sweeps.ReserveNext(ctx); err != nil {
-						t.Fatal(err)
-					}
-				}
-				t.Logf("the send: %v", f.sweeps.ProcessNext(ctx))
-			} else if err := payouts.ProcessNext(ctx); err != nil {
-				t.Fatalf("send the payout: %v", err)
+	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+	ctx := context.Background()
+	payouts := f.payoutWorker(t)
+	payout := f.queuePayout(t, "0.05")
+	scanner := f.canonicalScanner(t)
+	f.world.lostAnswers = 1
+	if err := payouts.ProcessNext(ctx); err != nil {
+		t.Fatalf("send the payout: %v", err)
+	}
+	sent := f.sentHashes()
+	if len(sent) != 1 {
+		t.Fatalf("premise: %d sends, want one", len(sent))
+	}
+	status := func() string {
+		return sweepScalarText(t, f.db, `SELECT status FROM withdrawals WHERE id = ?`, payout.ID)
+	}
+	if got := status(); got != "signing" {
+		t.Fatalf("premise: the payout is %s after its send, want it awaiting reconciliation", got)
+	}
+	f.confirmOnIngest(t, scanner, drainRequired)
+	id := f.transactionID(t, sent[0])
+	first := f.confirmedEvents(t, id)
+	for range 4 {
+		for _, step := range []func(context.Context) error{payouts.ReconcileNext, payouts.SettleNext} {
+			if err := step(ctx); err != nil {
+				t.Fatalf("the lane's backstops: %v", err)
 			}
-			sent := f.sentHashes()
-			if len(sent) != 1 {
-				t.Fatalf("premise: %d sends, want one", len(sent))
-			}
-			status := func() string {
-				if target == "payout" {
-					return sweepScalarText(t, f.db, `SELECT status FROM withdrawals WHERE id = ?`, payout.ID)
-				}
-				return sweepScalarText(t, f.db, `
-					SELECT execution.status FROM evm_sweep_signed_transaction_intents AS intent
-					  JOIN evm_sweep_leg_executions AS execution ON execution.id = intent.evm_sweep_leg_execution_id
-					 WHERE intent.tx_hash = ?`, sent[0])
-			}
-			if got := status(); got != map[string]string{"sweep leg": "reconciliation_required", "payout": "signing"}[target] {
-				t.Fatalf("premise: the %s is %s after its send, want it awaiting reconciliation", target, got)
-			}
-			f.confirmOnIngest(t, scanner, drainRequired)
-			id := f.transactionID(t, sent[0])
-			first := f.confirmedEvents(t, id)
-			for range 4 {
-				for _, step := range []func(context.Context) error{
-					f.sweeps.ReconcileNext, payouts.ReconcileNext, f.sweeps.SettleNext, payouts.SettleNext,
-				} {
-					if err := step(ctx); err != nil {
-						t.Fatalf("the lanes' backstops: %v", err)
-					}
-				}
-				f.confirmAll(t)
-			}
-			if got := status(); got != map[string]string{"sweep leg": "settled", "payout": "confirmed"}[target] {
-				t.Fatalf("premise: the lane left the %s %s:\n%s\n%s", target, got, f.sweepReport(t),
-					f.payoutReport(t, payout.ID))
-			}
-			reported := reportedAmounts(t, f, id)
-			events := f.confirmedEvents(t, id)
-			if target == "sweep leg" {
-				if len(first) != 1 || reflect.DeepEqual(first[0].Amounts, reported) {
-					t.Fatalf("premise: at confirmation the leg sent %+v, want one with its deposit side alone, not %v",
-						first, reported)
-				}
-				if len(events) != 2 || events[1].Generation != events[0].Generation ||
-					!reflect.DeepEqual(events[1].Amounts, reported) {
-					t.Fatalf("transaction.confirmed %+v, want the first and one repeat of its generation carrying %v",
-						events, reported)
-				}
-			} else if len(first) != 0 || len(events) != 1 || !reflect.DeepEqual(events[0].Amounts, reported) {
-				t.Fatalf("transaction.confirmed %+v at confirmation, then %+v; want none, then one carrying %v",
-					first, events, reported)
-			}
-			if ends := testutil.MerchantEndStates(t, f.db, "chain_transaction", id.String()); !reflect.DeepEqual(
-				ends, []string{"transaction.confirmed/confirmed"}) {
-				t.Fatalf("a merchant ends at %v", ends)
-			}
-		})
+		}
+		f.confirmAll(t)
+	}
+	if got := status(); got != "confirmed" {
+		t.Fatalf("premise: the lane left the payout %s:\n%s", got, f.payoutReport(t, payout.ID))
+	}
+	reported := reportedAmounts(t, f, id)
+	events := f.confirmedEvents(t, id)
+	if len(first) != 0 || len(events) != 1 || !reflect.DeepEqual(events[0].Amounts, reported) {
+		t.Fatalf("transaction.confirmed %+v at confirmation, then %+v; want none, then one carrying %v",
+			first, events, reported)
+	}
+	if ends := testutil.MerchantEndStates(t, f.db, "chain_transaction", id.String()); !reflect.DeepEqual(
+		ends, []string{"transaction.confirmed/confirmed"}) {
+		t.Fatalf("a merchant ends at %v", ends)
 	}
 }
 
@@ -683,7 +615,8 @@ func (f *drainFixture) queuePayoutTo(t *testing.T, asset uuid.UUID, amount, dest
 	}
 	now, exact := time.Now().UTC(), testutil.MustParseExactAmount(amount)
 	payout := models.Withdrawal{
-		ID: uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: asset,
+		ExternalID: testutil.NewExternalID(),
+		ID:         uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: asset,
 		AllowlistRevision: drainRevision, Amount: exact, RawAmount: exact.String(),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: common.HexToAddress(destination).Hex(),
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -737,9 +670,6 @@ func (f *drainFixture) confirmAll(t *testing.T) {
 func (f *drainFixture) settleAll(t *testing.T, payouts interface{ SettleNext(context.Context) error }) {
 	t.Helper()
 	for range 4 {
-		if err := f.sweeps.SettleNext(context.Background()); err != nil {
-			t.Fatalf("settle a leg: %v", err)
-		}
 		if err := payouts.SettleNext(context.Background()); err != nil {
 			t.Fatalf("settle the payout: %v", err)
 		}

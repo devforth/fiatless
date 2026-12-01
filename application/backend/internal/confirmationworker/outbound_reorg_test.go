@@ -70,10 +70,11 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 		NonceAllocationID      *uuid.UUID `gorm:"column:evm_nonce_allocation_id"`
 	}
 	if err := fixture.db.Raw(`
-		SELECT id, status, tx_hash, former_withdrawal_status,
-		       former_transaction_state, generation, evm_nonce_allocation_id
-		  FROM outbound_canonical_reorg_cases
-		 WHERE withdrawal_id = ?
+		SELECT c.id, c.status, c.tx_hash, c.former_withdrawal_status,
+		       c.former_transaction_state, c.generation, intent.evm_nonce_allocation_id
+		  FROM outbound_canonical_reorg_cases AS c
+		  JOIN signed_transaction_intents AS intent ON intent.id = c.signed_transaction_intent_id
+		 WHERE c.withdrawal_id = ?
 	`, fixture.withdrawalID).Scan(&caseRow).Error; err != nil {
 		t.Fatalf("read the reorg case: %v", err)
 	}
@@ -181,6 +182,34 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 	}
 	if events != 1 {
 		t.Fatalf("reorg_detected events carrying their amount = %d, want exactly one", events)
+	}
+}
+
+// A reorg case shares only another reorg case's freeze: one another owner put on the payout's account is refused,
+// never adopted, so the case's end cannot thaw it.
+func TestOutboundReorgRefusesAnAccountAnotherOwnerFroze(t *testing.T) {
+	t.Parallel()
+	fixture := seedSettledTronWithdrawal(t)
+	mustExec(t, fixture.db, `
+		UPDATE project_asset_accounts
+		   SET status = 'frozen', status_reason_code = 'operator_frozen', lock_version = lock_version + 1,
+		       updated_at = now()
+		 WHERE id = ?`, fixture.accountID)
+
+	err := orphanCanonically(t, fixture.db, fixture.transactionID, "tron-reorg-projector")
+	if err == nil || !strings.Contains(err.Error(), "frozen by another safety owner") {
+		t.Fatalf("the reorg over an account the operator froze = %v, want it refused as another owner's", err)
+	}
+	var state string
+	if err := fixture.db.Raw(`
+		SELECT account.status || '/' || account.status_reason_code || '/' ||
+		       (SELECT count(*) FROM outbound_canonical_reorg_cases WHERE withdrawal_id = ?)
+		  FROM project_asset_accounts AS account WHERE account.id = ?`,
+		fixture.withdrawalID, fixture.accountID).Row().Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "frozen/operator_frozen/0" {
+		t.Fatalf("account/case after the refusal = %s, want the operator's freeze and no case", state)
 	}
 }
 

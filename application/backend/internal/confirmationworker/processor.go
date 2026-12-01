@@ -634,10 +634,7 @@ func (p *Processor) advanceTx(
 	if err := linkOwnOutbound(tx, transaction, p.workerID, now); err != nil {
 		return err
 	}
-	if err := p.materializeConfirmedEffects(ctx, tx, transaction, now); err != nil {
-		return err
-	}
-	return p.resolveSweepCanonicalReorg(ctx, tx, transaction, now)
+	return p.materializeConfirmedEffects(ctx, tx, transaction, now)
 }
 
 func confirmationUpdates(
@@ -827,38 +824,12 @@ func ownedEffectsQuery(events string) string {
 		  AND deposit.blockchain_id = effect.blockchain_id
 		  AND deposit.status = 'active'
 		UNION ALL
-		SELECT effect.id AS effect_id,
-		       effect.blockchain_id, effect.chain_asset_id,
-		       effect.amount::text AS amount,
-		       effect.kind, effect.effective_at,
-		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
-		FROM effect
-		CROSS JOIN LATERAL (
-		       SELECT link.source_address, link.destination_address FROM evm_sweep_transaction_links link
-		        WHERE link.chain_transaction_id = effect.chain_transaction_id
-		          AND link.blockchain_id = effect.blockchain_id
-		       OFFSET 0) AS link
-		WHERE effect.wallet_id IS NULL
-		  -- No lower(): case folding is the ingest layer's decision, not
-		  -- this predicate's. An EVM network ingests with
-		  -- AddressCaseInsensitive so these are already lowercase, and the
-		  -- link columns are CHECK-pinned lowercase hex — so dropping it
-		  -- changes nothing for EVM. A chain ingesting with AddressExact
-		  -- (Tron base58check, which is case-sensitive and starts 'T')
-		  -- could never match a folded address, and the treasury credit
-		  -- would be silently dropped, leaving the project ledger short by
-		  -- the sweep's own principal.
-		  AND btrim(effect.address) IN (
-		      link.source_address, link.destination_address
-		  )
-		UNION ALL
-		-- The same counterparty problem, on the chain where it takes a
-		-- different shape. A Bitcoin consolidation spends MANY deposit
-		-- addresses into ONE treasury address, so its link set is one row per
-		-- address rather than a single source/destination pair, and the
-		-- treasury is the row that matters: without it the deposit legs post
-		-- their debits and nothing posts the credit, so a sweep silently
-		-- removes its entire principal from the project's ledger.
+		-- A sweep's treasury leg has no wallet. A Bitcoin consolidation spends
+		-- MANY deposit addresses into ONE treasury address, so its link set is
+		-- one row per address, and the treasury is the row that matters:
+		-- without it the deposit legs post their debits and nothing posts the
+		-- credit, so a sweep silently removes its entire principal from the
+		-- project's ledger.
 		--
 		-- Restricted to the treasury row on purpose. The source addresses are
 		-- deposit wallets and are already claimed by the first branch; letting
@@ -876,7 +847,7 @@ func ownedEffectsQuery(events string) string {
 		          AND bitcoin_link.is_treasury
 		       OFFSET 0) AS bitcoin_link
 		WHERE effect.wallet_id IS NULL
-		  -- No lower(), for the reason given above and more sharply here:
+		  -- No lower(): case folding is the ingest layer's decision, and
 		  -- Bitcoin addresses are bech32 or base58check, both case
 		  -- significant, and neither survives folding.
 		  AND btrim(effect.address) = bitcoin_link.address
@@ -1083,9 +1054,6 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 		return fmt.Errorf("project the reorg without JIT: %w", err)
 	}
 	if err := p.projectOutboundCanonicalReorg(ctx, tx, transactionID, now); err != nil {
-		return err
-	}
-	if err := p.projectSweepCanonicalReorg(ctx, tx, transactionID, now); err != nil {
 		return err
 	}
 	type originalPosting struct {

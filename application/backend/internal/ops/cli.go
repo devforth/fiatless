@@ -44,10 +44,9 @@ Operator actions (each records an audit_events row):
                Tron payout whose transaction can land no more (its window closed
                and the scanner read past it) ends failed (failed_by_operator):
                the reversal of its settlement stands and the merchant gets
-               payout.failed.
-               A sweep leg's reorg case ends too; its leg parks for you.
-               -case <uuid>         the outbound_canonical_reorg_cases or
-                                    evm_sweep_canonical_reorg_cases row
+               payout.failed. A sweep's or a gas top-up's case ends the same
+               way, and no merchant hears of it.
+               -case <uuid>         the outbound_canonical_reorg_cases row
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
@@ -121,7 +120,9 @@ Operator actions (each records an audit_events row):
                lane signs it once it reads the nonce still empty at the
                scanner's latest block, and sends it until the nonce is taken.
                Refused for a nonce the gateway ever signed, or one not below
-               the payout's.
+               the payout's. A gap at a deposit address below a sweep is
+               refused too: send that address's transaction at the nonce
+               yourself.
                -withdrawal <uuid>   the payout waiting above the nonce
                -nonce <n>           the empty treasury nonce
                -operator <name>     who is accountable
@@ -421,8 +422,8 @@ the deposit addresses handed out after its point; the chain does not.
   recovery-accept
                Close the recovery once every scanner has read the blocks of
                the first 5 minutes after it opened (and on Solana 183 blocks,
-               on XRPL 21 ledgers, on Tron, for its sweeps, 30 minutes, made
-               after them), every unknown transfer is decided, every network
+               on XRPL 21 ledgers, made after them), every unknown transfer is
+               decided, every network
                has a floor, and the EVM payout lane has
                checked the treasury nonce of each EVM network with a payout
                not yet sent, and sees no treasury transaction pending that has
@@ -442,7 +443,8 @@ Holding payout sends for a planned backup or a drill.
                No lane claims a payout until release-payout-sends, while
                payout requests still queue (a payout lane switched off closes
                the request door too). A payout already claimed finishes its
-               send. Sweeps keep their own switches.
+               send. Sweeps and gas top-ups wait too; Bitcoin's consolidation,
+               which spends deposit coins alone, does not.
                -operator <name>     who is accountable
                -reason <text>       which backup or drill
 
@@ -724,7 +726,7 @@ owned by the outbound lane, which settles them from canonical evidence.
 func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("supersede-reorg-case", flag.ContinueOnError)
 	set.SetOutput(output)
-	caseID := set.String("case", "", "outbound_canonical_reorg_cases or evm_sweep_canonical_reorg_cases id")
+	caseID := set.String("case", "", "outbound_canonical_reorg_cases id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
 	if err := parseFlags(set, args); err != nil {
@@ -743,18 +745,6 @@ func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, a
 	})
 	if err != nil {
 		return err
-	}
-	if result.ExecutionID != uuid.Nil {
-		fmt.Fprintf(output, `superseded sweep reorg case %s (chain %s)
-  sweep leg:   %s
-  transaction: %s
-  audit event: %s
-
-The accounts only this case froze are active again. A leg still waiting on the
-case is parked as closed_by_operator; a parked one keeps its reason. If its
-bytes land later the ledger still posts them once, from the chain.
-`, result.CaseID, result.BlockchainID, result.ExecutionID, result.TxHash, result.AuditEventID)
-		return nil
 	}
 	if result.LandsNoMore {
 		fmt.Fprintf(output, `superseded reorg case %s (chain %s)

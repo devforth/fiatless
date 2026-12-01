@@ -119,7 +119,7 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 			SELECT withdrawal.blockchain_id, withdrawal.status, withdrawal.created_at,
 			       (EXISTS (SELECT 1 FROM lane_item_quarantine AS waiting
 			                 WHERE waiting.lane = ? AND waiting.item_id = withdrawal.id
-			                   AND waiting.status = 'operator_attention')
+			                   AND waiting.quarantined_at IS NOT NULL)
 			        -- an outflow already paid it: no lane claims it again
 			        OR NOT `+sqlfrag.NoRepeatHold("withdrawal")+`) AS set_aside,
 			       withdrawal.created_at <= clock_timestamp() - make_interval(secs => ?) AS overdue,

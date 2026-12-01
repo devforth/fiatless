@@ -476,7 +476,7 @@ func TestADepositKeyThatDerivesAnotherAddressSetsItsAssetAside(t *testing.T) {
 		t.Fatalf("the sweep holds %s, sent %d and ran %d dry runs", got, s.node.sent, len(s.node.dryRuns))
 	}
 	if got := s.scalar(t, `
-		SELECT lane || '/' || item_id || '/' || chain_asset_id || '/' || status || '/' || failure_code
+		SELECT lane || '/' || item_id || '/' || chain_asset_id || '/' || CASE WHEN quarantined_at IS NULL THEN 'counting' ELSE 'operator_attention' END || '/' || failure_code
 		  FROM lane_item_quarantine`); got != fmt.Sprintf("sweep_item/%s/%s/operator_attention/%s",
 		s.wallet, s.token.assetID, depositKeyMismatchCode) {
 		t.Fatalf("set aside: %s, want the wallet's token for an operator", got)
@@ -492,6 +492,21 @@ func TestASolanaSweepPastItsPlannedFeeCeilingEndsStale(t *testing.T) {
 	s.run(t, 1)
 	if got := s.state(t, id); got != "failed/1/"+sweepStaleCode+"/0/1" {
 		t.Fatalf("the sweep is %s, want failed stale", got)
+	}
+	if got := s.holds(t, id); got != "-" || s.node.sent != 0 {
+		t.Fatalf("the sweep holds %s and sent %d", got, s.node.sent)
+	}
+}
+
+// A sweep whose policy an operator removed can never sign as planned: it ends at its claim, unsigned and uncharged,
+// instead of parking for every attempt.
+func TestASolanaSweepWhosePolicyIsGoneEndsAtItsClaim(t *testing.T) {
+	s := newSweepFixture(t)
+	id := s.sweep(t, s.token.assetID, "25", sweepFee)
+	mustExec(t, s.db, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, s.token.assetID)
+	s.run(t, 1)
+	if got := s.state(t, id); got != "failed/1/"+outbound.SweepNotAdmittedCode+"/0/1" {
+		t.Fatalf("the sweep is %s, want ended at its claim", got)
 	}
 	if got := s.holds(t, id); got != "-" || s.node.sent != 0 {
 		t.Fatalf("the sweep holds %s and sent %d", got, s.node.sent)

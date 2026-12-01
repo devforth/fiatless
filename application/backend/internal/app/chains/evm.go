@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -30,9 +31,10 @@ import (
 	"fiatless/internal/depositrecon"
 	depositreaders "fiatless/internal/depositrecon/readers"
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/repositories"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	evmtokenmeta "fiatless/internal/tokenmeta/evm"
@@ -92,8 +94,10 @@ type evmChain struct {
 	canonicalRPC     map[int64]*eth_client.EthereumClient
 	bundle           *evmruntime.Bundle
 	withdrawalWorker *evmoutbound.Worker
-	sweepWorker      *evmsweep.SweepWorker
-	// The bundle's reorg depth, set before buildSweepWorker: a top-up adopts a treasury nonce only below it.
+	// The payout lane's sweep instance, under deposit keys alone, and the planner that queues its rows.
+	sweepWorker  *evmoutbound.Worker
+	sweepPlanner *sweeps.Planner
+	// The bundle's reorg depth, set before buildSweepLane: nonce evidence counts only below it.
 	sweepReorgDepth uint64
 	// The networks with a fee policy: one without pays nothing. Those without, by chain id, with why.
 	pricedNetworkIDs map[uuid.UUID]struct{}
@@ -282,24 +286,17 @@ func (c *evmChain) Tasks() []tasks.Task {
 		}
 	}
 	if c.withdrawalWorker != nil {
-		out = append(out, c.withdrawalTasks()...)
+		out = append(out, evmWithdrawalTasks("", c.withdrawalWorker, c.cfg.Outbound.PollInterval)...)
 	}
-	if c.sweepWorker != nil {
-		out = append(out, c.sweepWorker.Tasks(c.sweepTaskConfig())...)
-	}
-	return out
+	return append(out, c.sweepTasks()...)
 }
 
 func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
 	if c.bundle == nil || !c.bundle.Ready() {
 		return errors.New("canonical EVM runtime is not provisioned")
 	}
-	var sweepTasks []string
-	if c.sweepWorker != nil {
-		sweepTasks = c.sweepWorker.TaskNames(c.sweepTaskConfig())
-	}
 	return validateCanonicalEVMTasks(
-		c.bundle.NetworkIDs(), c.withdrawalWorker != nil, sweepTasks, provided)
+		c.bundle.NetworkIDs(), c.withdrawalWorker != nil, outbound.TaskNames(c.sweepTasks()), provided)
 }
 
 func validateCanonicalEVMTasks(
@@ -371,9 +368,9 @@ func (c *evmChain) Provision(ctx context.Context) error {
 		return err
 	}
 	c.unpriced = unpriced
-	sweepWorker, sweepNetworkIDs, err := resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
+	sweepWorker, sweepPlanner, sweepNetworkIDs, err := c.buildSweepLane(ctx, policies)
 	if err != nil {
-		return err
+		return fmt.Errorf("compose canonical EVM sweep lane: %w", err)
 	}
 	var withdrawalWorker *evmoutbound.Worker
 	if c.cfg.Outbound.Enabled {
@@ -391,7 +388,7 @@ func (c *evmChain) Provision(ctx context.Context) error {
 			c.pricedNetworkIDs[manager.GetBlockchainID()] = struct{}{}
 		}
 	}
-	c.sweepWorker = sweepWorker
+	c.sweepWorker, c.sweepPlanner = sweepWorker, sweepPlanner
 	c.sweepNetworkIDs = sweepNetworkIDs
 
 	applog.L().Info("canonical EVM runtime provisioned", "networks", len(networks))
@@ -426,61 +423,29 @@ func (c *evmChain) provisionBundle(
 	}
 }
 
-// Routes by network: another network's resolver could succeed with a key from the wrong mnemonic.
-type evmSweepSignerRouter struct {
-	resolvers map[uuid.UUID]evmsweep.SourceSignerResolver
-}
-
-func (evmSweepSignerRouter) String() string { return "evmSweepSignerRouter{redacted}" }
-
-func (evmSweepSignerRouter) GoString() string { return "evmSweepSignerRouter{redacted}" }
-
-func (evmSweepSignerRouter) MarshalJSON() ([]byte, error) {
-	return []byte(`{"type":"evmSweepSignerRouter","redacted":true}`), nil
-}
-
-func (router evmSweepSignerRouter) ResolveSourceSigner(
-	ctx context.Context,
-	identity evmsweep.SourceSignerIdentity,
-) (evmsweep.ResolvedSourceSigner, error) {
-	resolver, ok := router.resolvers[identity.BlockchainID]
-	if !ok {
-		return evmsweep.ResolvedSourceSigner{}, evmsweep.ErrSourceSignerMismatch
-	}
-	return resolver.ResolveSourceSigner(ctx, identity)
-}
-
-func (c *evmChain) buildSweepWorker(
+// The payout lane's sweep instance over the networks it can price and key, and the planner that queues its rows.
+func (c *evmChain) buildSweepLane(
 	ctx context.Context,
 	feePolicies map[int64]evmoutbound.NetworkPolicy,
-) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
+) (*evmoutbound.Worker, *sweeps.Planner, map[uuid.UUID]struct{}, error) {
 	if !c.cfg.Sweep.Enabled {
-		return nil, nil, nil
-	}
-
-	if _, err := c.cfg.Sweep.resolve(); err != nil {
-		return nil, nil, fmt.Errorf("resolve EVM sweep policies: %w", err)
+		return nil, nil, nil, nil
 	}
 	managers := c.registry.GetEVMManagers()
 	if len(managers) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
-	policyNetworks := make([]evmsweep.PolicyNetwork, 0, len(managers))
+	policyNetworks := make([]sweeps.PolicyNetwork, 0, len(managers))
 	for chainID, manager := range managers {
 		policyNetworks = append(policyNetworks, evmSweepPolicyChain.network(manager.GetBlockchainID(), chainID, ""))
 	}
 	policies, err := evmSweepPolicyChain.livePolicies(ctx, c.deps.DB, policyNetworks)
 	if err != nil {
-		return nil, nil, err
-	}
-	store, err := evmsweep.NewStore(c.deps.DB, policies)
-	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	resolvers := make(map[uuid.UUID]evmsweep.SourceSignerResolver, len(managers))
-	networks := make([]evmsweep.SweepWorkerNetwork, 0, len(managers))
-	composed := make(map[uuid.UUID]struct{}, len(managers))
+	networks := make(map[uuid.UUID]evmoutbound.Network, len(managers))
+	families := make(map[uuid.UUID]sweeps.Family, len(managers))
 	// One misconfigured network must not stop the others' lane, so it is skipped and logged at ERROR.
 	skipped := make(map[int64]error, len(managers))
 	c.sweepSkipped = skipped
@@ -524,28 +489,15 @@ func (c *evmChain) buildSweepWorker(
 			}
 			keys = built
 		}
-		resolver, err := evmsweep.NewSourceSignerResolver(keys, chainID)
-		if err != nil {
-			skip(chainID, fmt.Errorf("compose sweep signer: %w", err))
-			continue
+		opStack := c.opStackNetworks[blockchainID]
+		networks[blockchainID] = evmoutbound.Network{
+			Provider: c.canonicalProviderName(chainID), Node: node, DepositKeys: keys, Policy: feePolicy,
+			OPStack: opStack,
 		}
-		resolvers[blockchainID] = resolver
-
-		provider := c.canonicalProviderName(chainID)
-		views, err := evmSweepPlanningViews(
-			blockchainID, chainID, provider, node, feePolicy, c.opStackNetworks[blockchainID])
-		if err != nil {
-			skip(chainID, fmt.Errorf("compose sweep views: %w", err))
-			continue
-		}
-		network, err := evmsweep.NewSweepWorkerNetwork(
-			blockchainID, chainID, provider, node, views)
-		if err != nil {
-			skip(chainID, fmt.Errorf("compose sweep network: %w", err))
-			continue
-		}
-		networks = append(networks, network)
-		composed[blockchainID] = struct{}{}
+		families[blockchainID] = sweeps.EVMFamily{Node: node, Network: sweeps.EVMNetwork{
+			BlockchainID: blockchainID, ChainID: chainID, Policy: feePolicy,
+			FeePolicy: models.WithdrawalFeePolicyNormal, OPStack: opStack,
+		}}
 		if c.sweepAssetKeys == nil {
 			c.sweepAssetKeys = make(map[uuid.UUID]func() []string, 4)
 		}
@@ -554,35 +506,30 @@ func (c *evmChain) buildSweepWorker(
 
 	// No lane rather than one that sweeps nothing and reports success; deposits and payouts run, each skip is named.
 	if len(networks) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
-
-	executions, err := evmsweep.NewExecutionStore(
-		c.deps.DB, policies, evmSweepSignerRouter{resolvers: resolvers})
+	store, err := evmoutbound.NewStore(c.deps.DB)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	config := c.sweepTaskConfig().WorkerConfig()
-	config.ReorgDepth = c.sweepReorgDepth
-	worker, err := evmsweep.NewSweepWorker(executions, store, config, networks)
+	owner := cmp.Or(c.cfg.CanonicalRuntime.Owner, "fiatless-evm") + "-sweep"
+	worker, err := evmoutbound.NewWorkerWithConfig(store, evmoutbound.WorkerConfig{
+		Owner: owner, LeaseDuration: evmOutboundLeaseDuration,
+		ObservationTimeout: evmOutboundObservationTimeout, BroadcastTimeout: evmOutboundBroadcastTimeout,
+		RetryDelay: evmOutboundRetryDelay, ReorgDepth: c.sweepReorgDepth, Sweeps: true,
+	}, networks)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return worker, composed, nil
-}
-
-// The only place the lane's schedule is derived, so Tasks and the worker bounds cannot disagree.
-func (c *evmChain) sweepTaskConfig() evmsweep.SweepTaskConfig {
-	owner := c.cfg.CanonicalRuntime.Owner
-	if owner == "" {
-		owner = "fiatless-evm-sweep"
+	planner, err := sweeps.NewPlanner(c.deps.DB, policies, owner+"-planner", families)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	return evmsweep.SweepTaskConfig{
-		Owner:            owner,
-		LeaseDuration:    evmSweepLeaseDuration,
-		PlanningPageSize: evmSweepPageSize,
-		PollInterval:     cmp.Or(c.cfg.Sweep.PollInterval, evmSweepPollInterval),
+	composed := make(map[uuid.UUID]struct{}, len(networks))
+	for id := range networks {
+		composed[id] = struct{}{}
 	}
+	return worker, planner, composed, nil
 }
 
 func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
@@ -593,56 +540,6 @@ func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
 		return c.cfg.BSCMnemonic, c.cfg.BSCPassphrase, utils.EthereumCoinType
 	}
 	return "", "", utils.EthereumCoinType
-}
-
-func evmSweepPlanningViews(
-	blockchainID uuid.UUID,
-	chainID int64,
-	provider string,
-	node *eth_client.EthereumClient,
-	feePolicy evmoutbound.NetworkPolicy,
-	opStack bool,
-) (evmsweep.SweepPlanningViews, error) {
-	nativeObservation, err := evmsweep.NewNativeObservationNetwork(
-		blockchainID, chainID, provider, node)
-	if err != nil {
-		return evmsweep.SweepPlanningViews{}, err
-	}
-	erc20Observation, err := evmsweep.NewERC20ObservationNetwork(
-		blockchainID, chainID, provider, node)
-	if err != nil {
-		return evmsweep.SweepPlanningViews{}, err
-	}
-	nativePlanning, err := evmsweep.NewNativePlanningNetwork(
-		blockchainID, chainID, provider, node, feePolicy,
-		models.WithdrawalFeePolicyNormal)
-	if err != nil {
-		return evmsweep.SweepPlanningViews{}, err
-	}
-	erc20Planning, err := evmsweep.NewERC20PlanningNetwork(
-		blockchainID, chainID, provider, node, feePolicy,
-		models.WithdrawalFeePolicyNormal)
-	if err != nil {
-		return evmsweep.SweepPlanningViews{}, err
-	}
-	if opStack {
-		nativePlanning, erc20Planning = nativePlanning.OnOPStack(), erc20Planning.OnOPStack()
-	}
-	return evmsweep.SweepPlanningViews{
-		NativeObservation: nativeObservation,
-		ERC20Observation:  erc20Observation,
-		NativePlanning:    nativePlanning,
-		ERC20Planning:     erc20Planning,
-	}, nil
-}
-
-func resolveEVMSweepWorker(
-	worker *evmsweep.SweepWorker, networkIDs map[uuid.UUID]struct{}, err error,
-) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
-	if err != nil {
-		return nil, nil, fmt.Errorf("compose canonical EVM sweep worker: %w", err)
-	}
-	return worker, networkIDs, nil
 }
 
 func (c *evmChain) buildWithdrawalWorker(
@@ -693,17 +590,27 @@ func (c *evmChain) buildWithdrawalWorker(
 	}, networks)
 }
 
-func (c *evmChain) withdrawalTasks() []tasks.Task {
-	slow, fast := tasks.Pace(cmp.Or(c.cfg.Outbound.PollInterval, evmOutboundPollInterval))
+// An instance's loops; the sweep instance's carry "sweep-" in their names, so both instances run side by side.
+func evmWithdrawalTasks(kind string, worker *evmoutbound.Worker, poll time.Duration) []tasks.Task {
+	slow, fast := tasks.Pace(cmp.Or(poll, evmOutboundPollInterval))
 	broadcast, reconciliation := fast, fast
 	settlement, recovery := slow, slow
 	broadcastTimeout := evmOutboundLeaseDuration + evmOutboundBroadcastTimeout + 10*time.Second
+	prefix := "canonical-evm-" + kind + "withdrawal-"
 	return []tasks.Task{
-		{Name: "canonical-evm-withdrawal-broadcast", Timeout: broadcastTimeout, CycleDelay: &broadcast, Do: c.withdrawalWorker.ProcessNext},
-		{Name: "canonical-evm-withdrawal-settlement", Timeout: time.Minute, CycleDelay: &settlement, Do: c.withdrawalWorker.SettleNext},
-		{Name: "canonical-evm-withdrawal-recovery", Timeout: time.Minute, CycleDelay: &recovery, Do: c.withdrawalWorker.RecoverExpired},
-		{Name: "canonical-evm-withdrawal-reconciliation", Timeout: broadcastTimeout, CycleDelay: &reconciliation, Do: c.withdrawalWorker.ReconcileNext},
+		{Name: prefix + "broadcast", Timeout: broadcastTimeout, CycleDelay: &broadcast, Do: worker.ProcessNext},
+		{Name: prefix + "settlement", Timeout: time.Minute, CycleDelay: &settlement, Do: worker.SettleNext},
+		{Name: prefix + "recovery", Timeout: time.Minute, CycleDelay: &recovery, Do: worker.RecoverExpired},
+		{Name: prefix + "reconciliation", Timeout: broadcastTimeout, CycleDelay: &reconciliation, Do: worker.ReconcileNext},
 	}
+}
+
+func (c *evmChain) sweepTasks() []tasks.Task {
+	if c.sweepWorker == nil {
+		return nil
+	}
+	return append(evmWithdrawalTasks("sweep-", c.sweepWorker, c.cfg.Sweep.PollInterval),
+		sweepPlannerTask("evm", c.sweepPlanner, c.cfg.Sweep.PollInterval))
 }
 
 func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
@@ -1173,16 +1080,8 @@ var (
 	_ tokenReaderOpener             = (*evmChain)(nil)
 )
 
-// One worker drives every EVM network, so "sweep now" on one of them ticks them all.
 func (c *evmChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
-	if c.sweepWorker == nil {
-		return nil
-	}
-	openers := make(map[uuid.UUID]SweepSessionOpener, len(c.sweepNetworkIDs))
-	for networkID := range c.sweepNetworkIDs {
-		openers[networkID] = c.sweepWorker
-	}
-	return openers
+	return plannerOpeners(c.sweepPlanner, slices.Collect(maps.Keys(c.sweepNetworkIDs))...)
 }
 
 func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {

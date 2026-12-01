@@ -25,9 +25,9 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
-		          clock_timestamp(), 'console-scale-seed', clock_timestamp(), clock_timestamp())`, seed, f.blockchainID, f.assetID)
+		          clock_timestamp(), 'console-scale-seed', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text)`, seed, f.blockchainID, f.assetID)
 	// Statistics from before the payouts, kept there: autovacuum is off for the table the list reads.
 	mustExec(t, f.db, `ANALYZE withdrawals`)
 	mustExec(t, f.db, `ALTER TABLE withdrawals SET (autovacuum_enabled = false)`)
@@ -98,7 +98,12 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	for _, sort := range []string{"external_id", "blockchain_id", "destination_address", "status", "amount", "created_at"} {
 		for _, direction := range []string{"asc", "desc"} {
 			order := `"` + sort + `" ` + direction + `, "id" ` + direction
-			shapes = append(shapes, shape{"sorted by " + sort + " " + direction, page("", order), nil, 10, 0})
+			// By Reference: payouts alone, by idx_withdrawals_payout_reference; descending put every move's NULL first.
+			var reads int64
+			if sort == "external_id" {
+				reads = 100
+			}
+			shapes = append(shapes, shape{"sorted by " + sort + " " + direction, page("", order), nil, 10, reads})
 		}
 	}
 

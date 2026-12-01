@@ -181,9 +181,9 @@ func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testin
 			mustExec(t, f.db, `
 				INSERT INTO withdrawals (
 					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-					destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+					destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 				) SELECT ?, blockchain_id, chain_asset_id, 1, 1, '1', 'address', destination_address,
-				         'normal', 'queued', now(), 'lands-no-more', now(), now()
+				         'normal', 'queued', now(), 'lands-no-more', now(), now(), gen_random_uuid()::text
 				    FROM withdrawals WHERE id = ?`, second, f.withdrawalID)
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 				store, err := tronoutbound.NewStore(runtime)

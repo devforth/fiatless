@@ -13,9 +13,10 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
+	"fiatless/internal/outbound"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
@@ -40,7 +41,7 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 		t.Fatalf("seed canonical EVM config: %v", err)
 	}
 
-	// A restricted client that never dials. buildSweepWorker only binds it.
+	// A restricted client that never dials. buildSweepLane only binds it.
 	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 10, true)
 	if err != nil {
 		t.Fatalf("build node client: %v", err)
@@ -63,8 +64,10 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 			Mode:  mode,
 			Sweep: validEVMSweepConfig(),
 		},
-		deps:     Deps{DB: db},
-		registry: chainRegistry,
+		// Provision sets it from the bundle before it composes the lanes.
+		sweepReorgDepth: 64,
+		deps:            Deps{DB: db},
+		registry:        chainRegistry,
 		// The shape addDynamic leaves: no secret, only the resolver composed while it was in scope.
 		dynamicRuntime: map[int64]dynamicEVMRuntime{
 			evmSweepCompositionChainID: {
@@ -100,7 +103,7 @@ func enterEVMNativeSweepPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 	if _, err := ops.SetSweepPolicy(context.Background(), db, ops.SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "0.01", RetainAmount: "0",
 		Operator: "composition-test-operator", Reason: "sweep lane acceptance",
-	}, evmsweep.ValidateEnteredPolicy); err != nil {
+	}, sweeps.ValidateEnteredPolicy); err != nil {
 		t.Fatalf("enter the native sweep policy: %v", err)
 	}
 	return assetID
@@ -128,7 +131,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	}
 	enterEVMNativeSweepPolicy(t, db, blockchainID)
 
-	worker, _, err := chain.buildSweepWorker(
+	worker, planner, _, err := chain.buildSweepLane(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("a fresh testnet deployment could not compose the sweep lane: %v", err)
@@ -144,9 +147,9 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 		t.Fatalf("the composed lane plans %v, want exactly the entered native policy", keys)
 	}
 
-	chain.sweepWorker = worker
-	emitted := worker.Tasks(chain.sweepTaskConfig())
-	sweepNames := worker.TaskNames(chain.sweepTaskConfig())
+	chain.sweepWorker, chain.sweepPlanner = worker, planner
+	emitted := chain.sweepTasks()
+	sweepNames := outbound.TaskNames(emitted)
 	if len(emitted) != len(sweepNames) {
 		t.Fatalf("sweep tasks = %d, want %d", len(emitted), len(sweepNames))
 	}
@@ -174,7 +177,7 @@ func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 1 {
 		t.Fatalf("the operator command admitted %d sweepable assets, want 1", admitted)
 	}
-	worker, _, err := chain.buildSweepWorker(
+	worker, _, _, err := chain.buildSweepLane(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("mainnet refused a lane over an operator-admitted asset: %v", err)
@@ -304,7 +307,7 @@ func TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames(t *testing.T) {
 			"unpoliced token); the fixture no longer reproduces the case", admitted)
 	}
 
-	worker, sweeping, err := chain.buildSweepWorker(
+	worker, _, sweeping, err := chain.buildSweepLane(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil || worker != nil || len(sweeping) != 0 {
 		t.Fatalf("a sweep-enabled asset with no policy composed a lane (%v, %v), so the API "+
@@ -366,7 +369,7 @@ func TestAnUnpolicedAssetLeavesOnlyItsNetworkOutOfTheSweepLane(t *testing.T) {
 
 	feePolicies := evmSweepCompositionFeePolicies()
 	feePolicies[otherChainID] = feePolicies[evmSweepCompositionChainID]
-	worker, sweeping, err := chain.buildSweepWorker(t.Context(), feePolicies)
+	worker, _, sweeping, err := chain.buildSweepLane(t.Context(), feePolicies)
 	if err != nil {
 		t.Fatalf("one network's unpoliced asset refused every network's lane: %v", err)
 	}
@@ -395,7 +398,7 @@ func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	t.Parallel()
 	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
 
-	worker, _, err := chain.buildSweepWorker(context.Background(), nil)
+	worker, _, _, err := chain.buildSweepLane(context.Background(), nil)
 	if err != nil || worker != nil {
 		t.Fatalf("a sweep lane with no fee policy = %v, %v; want none, and no refusal", worker != nil, err)
 	}
@@ -409,7 +412,7 @@ func TestEVMSweepDisabledComposesNothing(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
 	chain.cfg.Sweep = evmSweepConfig{PollInterval: 30 * time.Second}
 
-	worker, _, err := chain.buildSweepWorker(
+	worker, _, _, err := chain.buildSweepLane(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("disabled sweeping must compose cleanly, got %v", err)
@@ -441,7 +444,7 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 		t.Fatalf("register the unready manager: %v", err)
 	}
 
-	worker, sweeping, err := chain.buildSweepWorker(t.Context(), evmSweepCompositionFeePolicies())
+	worker, _, sweeping, err := chain.buildSweepLane(t.Context(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("one unready network suppressed the whole sweep lane: %v", err)
 	}
@@ -465,7 +468,7 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 
 	delete(chain.canonicalRPC, evmSweepCompositionChainID)
 	delete(chain.canonicalRPC, evmSweepCompositionChainID)
-	worker, sweeping, err = chain.buildSweepWorker(t.Context(), evmSweepCompositionFeePolicies())
+	worker, _, sweeping, err = chain.buildSweepLane(t.Context(), evmSweepCompositionFeePolicies())
 	if err != nil || worker != nil || len(sweeping) != 0 {
 		t.Fatalf("no network composing its lane = worker %v, networks %v, %v; want no sweep lane and no refusal",
 			worker != nil, sweeping, err)

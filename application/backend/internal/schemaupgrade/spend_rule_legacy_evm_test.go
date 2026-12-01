@@ -78,9 +78,9 @@ func TestTheSpendRuleRefusesANetworkNothingScans(t *testing.T) {
 	}
 }
 
-// An account nonce is kept for an account-model family, named by the network's runtime identity: never by a chain
-// code, and never for a network without one.
-func TestAnAccountNonceStateNeedsAnAccountFamilyIdentity(t *testing.T) {
+// An account nonce is kept for an EVM network, named by the network's runtime identity: never by a chain code, and
+// never for a network without one.
+func TestAnAccountNonceStateNeedsAnEVMIdentity(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := func(code, namespace string) uuid.UUID {
 		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
@@ -98,21 +98,23 @@ func TestAnAccountNonceStateNeedsAnAccountFamilyIdentity(t *testing.T) {
 		return blockchainID
 	}
 	nonce := func(blockchainID uuid.UUID) error {
-		return db.Exec(`INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce,
-			observed_pending_nonce, observed_at) VALUES (?, ?, '0x52908400098527886e0f7030069857d2e4169ee7', 0, 0, now())`,
+		return db.Exec(`INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce)
+			VALUES (?, ?, '0x52908400098527886e0f7030069857d2e4169ee7', 0)`,
 			uuid.New(), blockchainID).Error
 	}
 	suffix := func() string { return uuid.NewString()[:8] }
+	// The account-chain nonce ceremony left with the old sweep engine: only an EVM network keeps a nonce cursor.
 	for _, refused := range []struct{ what, code, namespace string }{
 		{"an EVM chain code without an identity", "evm-" + strconv.Itoa(1_000_000+int(uuid.New().ID()%1_000_000)), ""},
 		{"a Bitcoin identity", "nonce-" + suffix(), "bip122"},
+		{"a Tron identity", "nonce-" + suffix(), "tron"},
+		{"a Solana identity", "nonce-" + suffix(), "solana"},
+		{"an XRPL identity", "nonce-" + suffix(), "xrpl"},
 	} {
 		testutil.RequireRefusal(t, nonce(network(refused.code, refused.namespace)), "23514",
-			"account nonce state requires a supported EVM, Tron, Solana or XRPL network", refused.what)
+			"account nonce state requires an EVM network", refused.what)
 	}
-	for _, namespace := range []string{"eip155", "tron", "solana", "xrpl"} {
-		if err := nonce(network("nonce-"+suffix(), namespace)); err != nil {
-			t.Errorf("a %s identity under a chain code that names no family: %v", namespace, err)
-		}
+	if err := nonce(network("nonce-"+suffix(), "eip155")); err != nil {
+		t.Errorf("an EVM identity under a chain code that names no family: %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,12 +88,17 @@ type sweepFixture struct {
 
 func newSweepFixture(t *testing.T) *sweepFixture {
 	t.Helper()
+	return sweepFixtureOn(t, newFixture(t))
+}
+
+func sweepFixtureOn(t *testing.T, base *fixture) *sweepFixture {
+	t.Helper()
 	generator := keywallet.NewBIP44KeyGenerator(depositKeysTestMnemonic, "")
 	keys, err := NewDepositKeys(generator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &sweepFixture{fixture: newFixture(t), generator: generator, keys: keys, meta: uuid.New()}
+	s := &sweepFixture{fixture: base, generator: generator, keys: keys, meta: uuid.New()}
 	s.node = &sweepNode{
 		accounts: map[string]AccountState{
 			treasuryAddress: {Sequence: 40, ValidatedLedger: 1000, BalanceDrops: 50_000_000},
@@ -442,9 +448,9 @@ func TestASweepWaitsUnclaimedWhileTheLedgerCannotHoldItsFee(t *testing.T) {
 				INSERT INTO withdrawals (
 					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 					destination_address, fee_policy, status, max_attempts, next_attempt_at, requested_by, created_at,
-					updated_at
+					updated_at, external_id
 				) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?, 'normal', 'queued', 10, now(), 'xrpl-test', now(),
-					now())`, uuid.New(), s.blockchainID, s.assetID, amount, amount, destinationAddress)
+					now(), gen_random_uuid()::text)`, uuid.New(), s.blockchainID, s.assetID, amount, amount, destinationAddress)
 			payout := s.claim(t)
 			if _, err := s.store.PrepareSignedTransaction(
 				context.Background(), payout.Lease, s.signer, s.request(7, 1000)); err != nil {
@@ -459,8 +465,9 @@ func TestASweepWaitsUnclaimedWhileTheLedgerCannotHoldItsFee(t *testing.T) {
 	}
 }
 
-// A sweep moves XRP alone, to the bound treasury, under a drop ceiling: one that does not load spends its attempts
-// unsigned until it ends, and the planner plans its wallet again.
+// A sweep moves XRP alone, to the bound treasury, under a drop ceiling, while its policy stands: one that does not
+// load ends at once unsigned, rather than parking for every attempt in front of the sweeps behind it, and the planner
+// plans its wallet again.
 func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -510,18 +517,41 @@ func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 		{"a fee ceiling past any drop count", func(t *testing.T, s *sweepFixture) uuid.UUID {
 			return s.sweepOf(t, s.deposit, s.assetID, sweepAmount, "9223372036854775808")
 		}},
+		{"its policy removed", func(t *testing.T, s *sweepFixture) uuid.UUID {
+			id := s.sweep(t, sweepAmount, sweepFeeDrops)
+			mustExec(t, s.db, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, s.assetID)
+			return id
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s := newSweepFixture(t)
 			id := c.sweep(t, s)
-			if err := s.cycle(t); !errors.Is(err, ErrNotAdmitted) {
-				t.Fatalf("a cycle over the sweep = %v, want ErrNotAdmitted", err)
+			if err := s.cycle(t); err != nil {
+				t.Fatalf("a cycle over the sweep = %v, want it ended quietly", err)
 			}
-			if got := s.state(t, id); got != "queued/1/withdrawal_not_admitted_for_signing/0" || len(s.node.sent) != 0 {
-				t.Fatalf("the sweep is %s having sent %d, want set back unsigned", got, len(s.node.sent))
+			if got := s.state(t, id); got != "failed/1/"+outbound.SweepNotAdmittedCode+"/0" || len(s.node.sent) != 0 ||
+				s.holds(t, id) != "-" {
+				t.Fatalf("the sweep is %s holding %s having sent %d, want ended unsigned and uncharged", got,
+					s.holds(t, id), len(s.node.sent))
 			}
 		})
+	}
+}
+
+// The sweep behind one that no longer loads is signed on the next cycle: nothing parks in front of it.
+func TestASweepThatNoLongerLoadsNeverStandsInFrontOfTheNext(t *testing.T) {
+	t.Parallel()
+	s := newSweepFixture(t)
+	unloadable := s.sweepOf(t, s.deposit, s.assetID, sweepAmount, "9223372036854775808")
+	next := s.sweepOf(t, s.depositAt(t, 8), s.assetID, sweepAmount, fmt.Sprint(sweepFeeDrops))
+	s.run(t)
+	s.run(t)
+	if got := s.state(t, unloadable); got != "failed/1/"+outbound.SweepNotAdmittedCode+"/0" {
+		t.Fatalf("the unloadable sweep is %s, want ended unsigned", got)
+	}
+	if got := s.state(t, next); got != "broadcast/1/-/1" {
+		t.Fatalf("the sweep behind it is %s, want sent on the second cycle", got)
 	}
 }
 
@@ -536,7 +566,7 @@ func TestADepositKeyThatDerivesAnotherAddressSetsItsAssetAside(t *testing.T) {
 		t.Fatalf("the sweep is %s having sent %d, want failed unsigned", got, len(s.node.sent))
 	}
 	if got := s.scalar(t, `
-		SELECT lane || '/' || status || '/' || failure_code FROM lane_item_quarantine
+		SELECT lane || '/' || CASE WHEN quarantined_at IS NULL THEN 'counting' ELSE 'operator_attention' END || '/' || failure_code FROM lane_item_quarantine
 		 WHERE item_id = ? AND chain_asset_id = ?`, s.deposit.WalletID, s.assetID); got !=
 		"sweep_item/operator_attention/"+DepositKeyMismatchCode {
 		t.Fatalf("the wallet's asset is %s, want set aside for an operator", got)
@@ -608,6 +638,34 @@ func TestASweepsUnseenSendIsJudgedAtItsDepositsSequence(t *testing.T) {
 
 // Recovery judges a sweep only by its own deposit's reading: when another replica takes the first candidate between the
 // two passes, the next one, another deposit's, waits for its own account's answer.
+// A deposit account the node does not answer for is passed over for the pass, never waited on: the stranded sweep of
+// another deposit is recovered beside it, and the unread account is named.
+func TestAnUnreadDepositAccountNeverHoldsBackAnotherSweepsRecovery(t *testing.T) {
+	t.Parallel()
+	s := newSweepFixture(t)
+	first := s.sweep(t, sweepAmount, sweepFeeDrops)
+	second := s.depositAt(t, 8)
+	other := s.sweepOf(t, second, s.assetID, sweepAmount, "20")
+	s.node.outcome = SendAmbiguous
+	s.run(t)
+	s.run(t)
+	s.ingestThrough(t, closedAfter(1020))
+	s.node.unread[s.deposit.Address] = errors.New("the node does not answer for this account")
+	// Read past its window, still at the sequence its send took: nothing used it.
+	s.node.accounts[second.Address] = AccountState{Sequence: 5, ValidatedLedger: 1022, BalanceDrops: 25_000_000}
+	var err error
+	s.withWorker(t, sweepFeeDrops, func(worker *SweepWorker) { err = worker.Recover(context.Background()) })
+	if err == nil || !strings.Contains(err.Error(), s.deposit.Address) {
+		t.Fatalf("recover = %v, want the unread deposit named", err)
+	}
+	if got := s.heldState(t, other); got != "queued - holds=0 cases=none" {
+		t.Fatalf("the other deposit's sweep is %s, want recovered beside the unread one", got)
+	}
+	if got := s.heldState(t, first); got != "broadcast - holds=1 cases=none" {
+		t.Fatalf("the unread deposit's sweep is %s, want left for a pass that reads its account", got)
+	}
+}
+
 func TestRecoveryNeverJudgesASweepByAnotherDepositsSequence(t *testing.T) {
 	t.Parallel()
 	s := newSweepFixture(t)

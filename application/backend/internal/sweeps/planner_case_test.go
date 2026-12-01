@@ -50,9 +50,9 @@ func TestAnOpenReorgCaseHoldsItsAddress(t *testing.T) {
 			INSERT INTO outbound_canonical_reorg_cases (id, withdrawal_id, blockchain_id, chain_asset_id,
 			       chain_transaction_id, signed_transaction_intent_id, generation, status, tx_hash,
 			       former_withdrawal_status, former_transaction_state, former_inclusion_block_id,
-			       former_inclusion_position, former_inclusion_block_hash, detected_at)
+			       former_inclusion_position, former_inclusion_block_hash)
 			SELECT @case, @sweep, @network, @asset, withdrawal.chain_transaction_id, @intent, 1, 'open', @hash,
-			       'confirmed', 'confirmed', @block, 1, @block_hash, clock_timestamp()
+			       'confirmed', 'confirmed', @block, 1, @block_hash
 			  FROM withdrawals AS withdrawal WHERE withdrawal.id = @sweep`, names)
 	})
 	planner := f.planner(t, f.solanaFamily(node))

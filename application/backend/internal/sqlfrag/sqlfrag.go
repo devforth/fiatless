@@ -17,7 +17,7 @@ func TextArray(values []string) string {
 }
 
 // Must stay in step with public.canonical_checkpoint_admits_spend, the payout reservation guard's rule.
-// The weaker gates in evmsweep and solanaoutbound differ on purpose.
+// The weaker gate in solanaoutbound differs on purpose.
 // A scanner fewer blocks behind its node than the confirmation count has seen every block the policy confirms.
 const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.next_position > 0
@@ -81,15 +81,10 @@ const NoLaneOfOursMade = `NOT EXISTS (
 		                 SELECT 1 FROM signed_transaction_intents intent
 		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
 		             AND NOT EXISTS (
-		                 SELECT 1 FROM evm_sweep_signed_transaction_intents intent
-		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
-		             AND NOT EXISTS (
 		                 SELECT 1 FROM bitcoin_sweep_intents intent
 		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
 		             AND NOT EXISTS (
 		                 SELECT 1 FROM withdrawals withdrawal WHERE withdrawal.chain_transaction_id = transaction.id)
-		             AND NOT EXISTS (
-		                 SELECT 1 FROM evm_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
 		             AND NOT EXISTS (
 		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)`
 
@@ -283,30 +278,17 @@ func NativeHoldable(filter string) string {
 	 WHERE account.status = 'active' AND asset.standard = 'native' AND ` + filter
 }
 
-// The fee hold the sweep item's newest plan needs, in atomic units; NULL before its first plan.
-func SweepPlannedHold(item string) string {
-	return `(SELECT planned.fee
-	   FROM (SELECT plan.plan_generation, plan.maximum_fee_atomic AS fee
-	           FROM evm_sweep_native_plans AS plan
-	          WHERE plan.evm_sweep_item_id = ` + item + `.id AND plan.outcome = 'native_transfer'
-	         UNION ALL
-	         SELECT plan.plan_generation, plan.aggregate_maximum_fee_atomic
-	           FROM evm_sweep_erc20_plans AS plan
-	          WHERE plan.evm_sweep_item_id = ` + item + `.id AND plan.outcome = 'token_transfer') AS planned
-	  ORDER BY planned.plan_generation DESC
-	  LIMIT 1)`
-}
-
-// Per network with queued sweeps, how many wait on a fee hold the project cannot cover (the native-funds gauge).
+// Per network with queued sweeps, how many wait on a fee ceiling the project cannot hold (the native-funds gauge), as
+// the sweep claims gate on it.
 var SweepsWaitingForNativeFunds = `
 WITH holdable AS MATERIALIZED (` + NativeHoldable("TRUE") + `)
-SELECT item.blockchain_id::text AS network_id,
-       count(*) FILTER (WHERE ` + SweepPlannedHold("item") + ` > holdable.atomic)::float8 AS items
-  FROM evm_sweep_items AS item
-  LEFT JOIN holdable ON holdable.blockchain_id = item.blockchain_id
- WHERE item.status = 'queued'
- GROUP BY item.blockchain_id
- ORDER BY item.blockchain_id`
+SELECT sweep.blockchain_id::text AS network_id,
+       count(*) FILTER (WHERE sweep.max_fee_atomic > COALESCE(holdable.atomic, 0))::float8 AS items
+  FROM withdrawals AS sweep
+  LEFT JOIN holdable ON holdable.blockchain_id = sweep.blockchain_id
+ WHERE sweep.kind = 'sweep' AND sweep.status = 'queued'
+ GROUP BY sweep.blockchain_id
+ ORDER BY sweep.blockchain_id`
 
 // One ? for the network id: admissions hold it shared, and a scanner starts a step only if it can take it alone.
 // Both sides must compute it identically, so it never changes.

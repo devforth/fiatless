@@ -6,11 +6,10 @@
 
     <div class="space-y-3 text-sm text-consoleText">
       <p class="m-0">Starts a sweep of {{ record.name }} now.</p>
-      <ul v-if="sessions.length" role="list" class="m-0 list-none space-y-1 p-0 tabular-nums">
-        <li v-for="session in sessions" :key="session.id">
-          {{ symbols?.[session.chain_asset_id] ?? session.asset_key }} · {{ session.state }} · {{ date(session.opened_at) }}
-        </li>
-      </ul>
+      <div v-if="answer" role="status" class="space-y-1">
+        <p class="m-0">{{ answer.started }}</p>
+        <p v-if="answer.reasons" class="s-muted m-0">{{ answer.reasons }}</p>
+      </div>
       <p v-if="refusal" role="alert" class="s-warn m-0" :title="refusal.reason">Refused: {{ refusal.message }}</p>
       <p v-if="error" role="alert" class="s-bad m-0">{{ error }}</p>
     </div>
@@ -21,29 +20,25 @@
 import { computed, ref } from "vue";
 import { Button, Dialog } from "@/afcl";
 import { can } from "./can";
-import { formatConsoleDateTime } from "./consoleDate";
-import { openSweepSession, SweepRefusedError, type SweepSession } from "./sweeps";
+import { sweepNow, sweepNowText, SweepRefusedError } from "./sweeps";
 
-// `record` is a blockchains row; `symbols` maps chain asset ids to symbols.
+// `record` is a blockchains row.
 const props = defineProps<{
   record: { id: string; name?: string };
   adminUser?: unknown;
-  symbols?: Record<string, string>;
 }>();
-const emit = defineEmits<{ (e: "opened", sessions: SweepSession[]): void }>();
+const emit = defineEmits<{ (e: "opened"): void }>();
 
 // The console route and the backend enforce the same key; this only decides rendering.
 const mayRun = computed(() => can(props.adminUser, "custom:sweeps.run"));
 
 const pending = ref(false);
-const sessions = ref<SweepSession[]>([]);
+const answer = ref<{ started: string; reasons: string } | null>(null);
 const refusal = ref<{ reason: string; message: string } | null>(null);
 const error = ref("");
 
-const date = (value: unknown) => formatConsoleDateTime(value);
-
 function reset() {
-  sessions.value = [];
+  answer.value = null;
   refusal.value = null;
   error.value = "";
 }
@@ -53,9 +48,8 @@ async function run() {
   pending.value = true;
   reset();
   try {
-    const opened = await openSweepSession(props.record.id);
-    sessions.value = opened.sessions;
-    emit("opened", opened.sessions);
+    answer.value = sweepNowText(await sweepNow(props.record.id));
+    emit("opened");
   } catch (cause) {
     if (cause instanceof SweepRefusedError) {
       refusal.value = { reason: cause.reason, message: cause.message };
@@ -74,8 +68,8 @@ const buttons = computed(() => [
     onclick: (dialog: { hide: () => void }) => dialog.hide(),
   },
   {
-    label: sessions.value.length ? "Started" : "Run sweep",
-    options: { disabled: pending.value || sessions.value.length > 0, loader: pending.value },
+    label: "Run sweep",
+    options: { disabled: pending.value || answer.value !== null, loader: pending.value },
     onclick: () => void run(),
   },
 ]);

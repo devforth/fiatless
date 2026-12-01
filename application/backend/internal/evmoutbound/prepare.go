@@ -34,12 +34,11 @@ var (
 type SignedAttemptEstimate struct {
 	ObservedPendingNonce uint64
 	// Required to adopt a pending nonce above the cursor: an account nonce at a block sunk below the followed reorg depth.
-	SpentThrough          *AccountNonceAt
-	ObservedBlockPosition *int64
-	GasLimit              uint64
-	LegacyGasPrice        *big.Int
-	MaxPriorityFeePerGas  *big.Int
-	MaxFeePerGas          *big.Int
+	SpentThrough         *AccountNonceAt
+	GasLimit             uint64
+	LegacyGasPrice       *big.Int
+	MaxPriorityFeePerGas *big.Int
+	MaxFeePerGas         *big.Int
 	// An OP-stack network's L1 data and operator fee ceiling, held beside the gas; nil elsewhere.
 	RollupFeeAtomic *big.Int
 	ProviderID      string
@@ -81,15 +80,14 @@ func (attempt PreparedSignedAttempt) SignedTransactionBytes() []byte {
 }
 
 type validatedSignedAttemptEstimate struct {
-	observedPendingNonce  uint64
-	spentThrough          *AccountNonceAt
-	observedBlockPosition *int64
-	gasLimit              uint64
-	legacyGasPrice        *big.Int
-	maxPriorityFeePerGas  *big.Int
-	maxFeePerGas          *big.Int
-	maximumFeeAtomic      *big.Int
-	providerID            string
+	observedPendingNonce uint64
+	spentThrough         *AccountNonceAt
+	gasLimit             uint64
+	legacyGasPrice       *big.Int
+	maxPriorityFeePerGas *big.Int
+	maxFeePerGas         *big.Int
+	maximumFeeAtomic     *big.Int
+	providerID           string
 }
 
 // One transaction: holds, nonce, signature, wire evidence and the first attempt. Never sends.
@@ -254,9 +252,6 @@ func validateSignedAttemptEstimate(estimate SignedAttemptEstimate) (validatedSig
 	if estimate.GasLimit == 0 {
 		return validatedSignedAttemptEstimate{}, errors.New("EVM gas limit must be positive")
 	}
-	if estimate.ObservedBlockPosition != nil && *estimate.ObservedBlockPosition < 0 {
-		return validatedSignedAttemptEstimate{}, errors.New("EVM observed block position must not be negative")
-	}
 	if !providerIDPattern.MatchString(estimate.ProviderID) {
 		return validatedSignedAttemptEstimate{}, errors.New("invalid safe EVM provider ID")
 	}
@@ -274,10 +269,6 @@ func validateSignedAttemptEstimate(estimate SignedAttemptEstimate) (validatedSig
 	if estimate.SpentThrough != nil {
 		spent := *estimate.SpentThrough
 		validated.spentThrough = &spent
-	}
-	if estimate.ObservedBlockPosition != nil {
-		position := *estimate.ObservedBlockPosition
-		validated.observedBlockPosition = &position
 	}
 
 	var maximumPrice *big.Int
@@ -537,43 +528,15 @@ func upsertPreparationNonceState(
 		StateID uuid.UUID `gorm:"column:state_id"`
 	}
 	result := tx.Raw(`
-		INSERT INTO evm_account_nonce_states (
-			id, blockchain_id, address, next_nonce, observed_pending_nonce,
-			observed_at, observed_block_position, version, metadata
-		) VALUES (?, ?, ?, ?::numeric, ?::numeric, clock_timestamp(), ?, 0,
-		          jsonb_build_object(
-		              'source', 'eth_getTransactionCount',
-		              'block_parameter', 'pending',
-		              'provider_id', ?::text
-		          ))
+		INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce, version)
+		VALUES (?, ?, ?, ?::numeric, 0)
 		ON CONFLICT (blockchain_id, address) DO UPDATE
-		   SET next_nonce = GREATEST(
-		           evm_account_nonce_states.next_nonce,
-		           EXCLUDED.observed_pending_nonce
-		       ),
-		       observed_pending_nonce = GREATEST(
-		           evm_account_nonce_states.observed_pending_nonce,
-		           EXCLUDED.observed_pending_nonce
-		       ),
-		       observed_at = EXCLUDED.observed_at,
-		       observed_block_position = CASE
-		           WHEN EXCLUDED.observed_block_position IS NULL
-		               THEN evm_account_nonce_states.observed_block_position
-		           WHEN evm_account_nonce_states.observed_block_position IS NULL
-		               THEN EXCLUDED.observed_block_position
-		           ELSE GREATEST(
-		               evm_account_nonce_states.observed_block_position,
-		               EXCLUDED.observed_block_position
-		           )
-		       END,
+		   SET next_nonce = GREATEST(evm_account_nonce_states.next_nonce, EXCLUDED.next_nonce),
 		       version = evm_account_nonce_states.version + 1,
-		       metadata = EXCLUDED.metadata,
 		       updated_at = clock_timestamp()
 		RETURNING id AS state_id
 	`, newID, execution.BlockchainID, execution.Sender(),
-		strconv.FormatUint(estimate.observedPendingNonce, 10),
-		strconv.FormatUint(estimate.observedPendingNonce, 10),
-		estimate.observedBlockPosition, estimate.providerID).Scan(&row)
+		strconv.FormatUint(estimate.observedPendingNonce, 10)).Scan(&row)
 	if result.Error != nil {
 		return uuid.Nil, fmt.Errorf("persist conservative EVM pending nonce observation: %w", result.Error)
 	}
@@ -626,9 +589,8 @@ func insertPreparationNonceAllocation(
 		INSERT INTO evm_nonce_allocations (
 			id, nonce_state_id, blockchain_id, address, withdrawal_id,
 			generation, nonce, allocation_fencing_token,
-			withdrawal_fencing_token, allocated_by, status, metadata
-		) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?, 'allocated',
-		          '{"source":"prepared_signed_attempt_v1"}'::jsonb)
+			withdrawal_fencing_token, allocated_by, status
+		) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?, 'allocated')
 		RETURNING nonce::text AS nonce, allocation_fencing_token
 	`, id, stateID, execution.BlockchainID, execution.Sender(),
 		execution.Lease.WithdrawalID, execution.Lease.AttemptCount,

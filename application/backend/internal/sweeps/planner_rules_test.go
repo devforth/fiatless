@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/outbound"
 	"fiatless/internal/quarantine"
+	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -389,6 +391,62 @@ func TestASweepWhoseTopUpFailedEndsAndNoTopUpRepeats(t *testing.T) {
 				t.Fatalf("internal moves announced %d events", events)
 			}
 		})
+	}
+}
+
+// A top-up that ended unsent because its deposit already held the gas lets its sweep go on: the pass ends only a sweep
+// whose top-up failed otherwise.
+func TestASweepWhoseTopUpFoundTheGasThereStaysQueued(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newPlannerFixture(t, evmPlannerSeed())
+	wallet, address := f.wallet(t, f.token)
+	f.credit(t, wallet, f.token, "9")
+	node := newPlannerEVMNode(f.seed.treasury)
+	node.tokens[common.HexToAddress(address)] = units(9_000_000)
+	planner := f.planner(t, f.evmFamily(node))
+	if err := planner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	topUps, sweeps := rowsFrom(f.rows(t), uuid.Nil, "gas_top_up"), rowsFrom(f.rows(t), wallet, "sweep")
+	if len(topUps) != 1 || len(sweeps) != 1 {
+		t.Fatalf("the token's pair is %+v", f.rows(t))
+	}
+	f.fail(t, topUps[0].ID, outbound.GasAlreadyThereCode)
+	if err := planner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(t, `SELECT count(*) FROM withdrawals WHERE id = ? AND status = 'queued'`, sweeps[0].ID) != 1 {
+		t.Fatalf("the sweep behind a top-up that found its gas there is %+v, want it still queued", f.rows(t))
+	}
+}
+
+// While the Solana treasury, every sweep's fee payer, cannot pay one more fee above its rent-exempt minimum, the
+// asset's wallets answer fee_payer_short, unpriced and uncharged; the verdict holds no wallet, so the pass after the
+// treasury holds exactly the fee plans it.
+func TestAShortFeePayerAnswersEveryWalletAndThePassAfterItsFundingPlans(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newPlannerFixture(t, solanaPlannerSeed())
+	wallet, address := f.wallet(t, f.native)
+	f.credit(t, wallet, f.native, "25")
+	// The rent-exempt minimum and two signatures at 5,000 lamports, one lamport short.
+	treasury := solanaoutbound.TreasuryBalance{Lamports: 890_880 + 10_000 - 1, RentExemptLamports: 890_880}
+	node := &plannerSolanaNode{fakeSolanaNode: fakeSolanaNode{reference: f.seed.reference},
+		lamports: map[string]*big.Int{address: new(big.Int).Mul(big.NewInt(25), big.NewInt(1e9))},
+		tokens:   map[string]*big.Int{}, treasury: &treasury}
+	planner := f.planner(t, f.solanaFamily(node))
+	outcome, err := planner.RunNow(ctx, f.network)
+	if err != nil || len(outcome.Queued) != 0 || outcome.Reasons[ReasonFeePayerShort] != 1 {
+		t.Fatalf("a pass under a short fee payer: %+v (%v), want one fee_payer_short", outcome, err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM sweep_verdicts WHERE deposit_wallet_id = ? AND chain_asset_id = ?
+		AND verdict = 'fee_payer_short'`, wallet, f.native); got != 1 {
+		t.Fatalf("%d fee_payer_short verdicts written, want the wallet's one", got)
+	}
+	treasury.Lamports++
+	if outcome, err = planner.RunNow(ctx, f.network); err != nil || len(outcome.Queued) != 1 {
+		t.Fatalf("a pass once the fee payer holds the fee: %+v (%v), want the wallet's sweep", outcome, err)
 	}
 }
 

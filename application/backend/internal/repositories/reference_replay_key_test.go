@@ -22,12 +22,6 @@ func bodyClaim(key, body string) repositories.IdempotencyClaim {
 	}
 }
 
-func bareParams(asset uuid.UUID) repositories.CreateWithdrawalParams {
-	params := referencedPayout(asset, "")
-	params.ExternalID = nil
-	return params
-}
-
 // Codex F01: a key whose call a payout's external_id answered keeps that answer, so the same key with another body is
 // refused (409 idempotency_key_conflict), never a second payout.
 func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
@@ -57,7 +51,6 @@ func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 		t.Fatalf("k-retry once more = %+v, %v; want the first payout", again, err)
 	}
 	for name, params := range map[string]repositories.CreateWithdrawalParams{
-		"without the reference":  bareParams(fixture.AssetID),
 		"with another reference": referencedPayout(fixture.AssetID, "order-f01-b"),
 	} {
 		if second, err := store.CreateQueuedWithdrawal(ctx, bodyClaim("k-retry", "body-2"), params); !errors.Is(err,
@@ -145,7 +138,7 @@ func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
 		t.Fatalf("the losing create = %+v, %v; want the winner's payout", loser, err)
 	}
 	if got, err := store.CreateQueuedWithdrawal(ctx, bodyClaim("k-loser", "body-2"),
-		bareParams(fixture.AssetID)); !errors.Is(err, repositories.ErrIdempotencyConflict) {
+		referencedPayout(fixture.AssetID, "order-race-b")); !errors.Is(err, repositories.ErrIdempotencyConflict) {
 		t.Fatalf("the losing key with another body = %+v, %v; want ErrIdempotencyConflict", got, err)
 	}
 	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 1 {

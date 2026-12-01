@@ -15,12 +15,8 @@ import (
 // The status reason a reorg case's freeze carries; the account guards read this exact word.
 const ReorgFreezeReason = "outbound_canonical_reorg"
 
-// A sweep leg's reorg case freezes under its own word.
-const SweepReorgFreezeReason = "evm_sweep_canonical_reorg"
-
-// A payout's and a sweep leg's reorg cases share each other's freeze of an account.
 func IsReorgFreeze(reason *string) bool {
-	return reason != nil && (*reason == ReorgFreezeReason || *reason == SweepReorgFreezeReason)
+	return reason != nil && *reason == ReorgFreezeReason
 }
 
 // Who ends a reorg case, and why its payout no longer waits on that transaction.
@@ -85,9 +81,8 @@ func SupersedeReorgCase(tx *gorm.DB, withdrawalID uuid.UUID, by Supersession) (S
 	}
 	closed := tx.Exec(`
 		UPDATE outbound_canonical_reorg_cases
-		   SET status = 'resolved', resolved_at = ?, updated_at = ?,
-		       superseded_reason_code = ?, superseded_audit_event_id = ?
-		 WHERE id = ? AND status = ?`, now, now, by.Code, ended.AuditEventID, open.ID, open.Status)
+		   SET status = 'resolved', resolved_at = ?, updated_at = ?, superseded_reason_code = ?
+		 WHERE id = ? AND status = ?`, now, now, by.Code, open.ID, open.Status)
 	if closed.Error != nil {
 		return SupersededCase{}, fmt.Errorf("supersede the reorg case: %w", closed.Error)
 	}
@@ -110,22 +105,13 @@ func SupersedeByProof(tx *gorm.DB, withdrawalID uuid.UUID, owner, code string) e
 
 // Thaws the accounts a resolved payout case fenced, except those another unresolved reorg case still owns.
 func ThawReorgCaseAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
-	return thawReorgCaseAccounts(tx, "outbound_canonical_reorg_account_fences", caseID, now)
-}
-
-// The same for a resolved sweep leg's case.
-func ThawSweepReorgCaseAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
-	return thawReorgCaseAccounts(tx, "evm_sweep_canonical_reorg_account_fences", caseID, now)
-}
-
-func thawReorgCaseAccounts(tx *gorm.DB, fences string, caseID uuid.UUID, now time.Time) error {
 	var accounts []models.ProjectAssetAccount
 	if err := tx.Raw(`
 		SELECT account.*
 		  FROM project_asset_accounts account
 		 WHERE account.id IN (
 		       SELECT fence.project_asset_account_id
-		         FROM `+fences+` fence
+		         FROM outbound_canonical_reorg_account_fences fence
 		        WHERE fence.case_id = ?
 		 )
 		 ORDER BY account.id
@@ -136,17 +122,12 @@ func thawReorgCaseAccounts(tx *gorm.DB, fences string, caseID uuid.UUID, now tim
 	for _, account := range accounts {
 		var otherOwners int64
 		if err := tx.Raw(`
-			SELECT (SELECT count(*)
-			          FROM outbound_canonical_reorg_account_fences AS fence
-			          JOIN outbound_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id
-			         WHERE fence.project_asset_account_id = ? AND fence.case_id <> ?
-			           AND reorg_case.status <> 'resolved')
-			     + (SELECT count(*)
-			          FROM evm_sweep_canonical_reorg_account_fences AS fence
-			          JOIN evm_sweep_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id
-			         WHERE fence.project_asset_account_id = ? AND fence.case_id <> ?
-			           AND reorg_case.status <> 'resolved')`,
-			account.ID, caseID, account.ID, caseID).Scan(&otherOwners).Error; err != nil {
+			SELECT count(*)
+			  FROM outbound_canonical_reorg_account_fences AS fence
+			  JOIN outbound_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id
+			 WHERE fence.project_asset_account_id = ? AND fence.case_id <> ?
+			   AND reorg_case.status <> 'resolved'`,
+			account.ID, caseID).Scan(&otherOwners).Error; err != nil {
 			return fmt.Errorf("inspect canonical reorg account owners: %w", err)
 		}
 		if otherOwners != 0 {

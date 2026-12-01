@@ -269,10 +269,10 @@ func seedEVMWithdrawal(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUI
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
-			created_at, updated_at
+			created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 2.5, '2.5',
 			'address', ?, 'normal', 'queued', 10, now() - interval '1 minute',
-			'evm-reorg-test', now(), now())`,
+			'evm-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID,
 		evmLaneDestination)
 	return withdrawalID

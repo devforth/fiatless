@@ -51,18 +51,20 @@ var (
 		"internal/confirmationworker/treasury.go":           1,
 		"internal/evmoutbound/canonical_checkpoint_gate.go": 1,
 		"internal/evmoutbound/nonce_drift.go":               1,
-		"internal/evmoutbound/store.go":                     10,
+		"internal/evmoutbound/store.go":                     9,
 		"internal/evmoutbound/sweep.go":                     3,
 		"internal/evmoutbound/treasury.go":                  5,
 		"internal/outbound/claim.go":                        6,
+		"internal/outbound/gas_top_up.go":                   2, // a sweep's own top-up, and the sweep that waits on one
 		"internal/outbound/prepare.go":                      2,
 		"internal/outbound/recovered.go":                    3,
 		"internal/outbound/settlement.go":                   7,
+		"internal/routes/sweeps/routes.go":                  2, // the sweep list and the last sweep: internal moves alone
 		"internal/solanaoutbound/treasury.go":               5,
-		"internal/sqlfrag/sqlfrag.go":                       3, // and a hold's own row; any kind is a lane of ours
+		"internal/sqlfrag/sqlfrag.go":                       4, // a hold's own row; any kind is ours; the gauge's sweeps
 		"internal/sweeps/enrol.go":                          2,
 		"internal/sweeps/planner.go":                        3,
-		"internal/tronoutbound/sweep.go":                    2,
+		"internal/tronoutbound/sweep.go":                    1,
 		"internal/tronoutbound/treasury.go":                 4,
 		"internal/xrploutbound/sweep_lane.go":               1, // a due sweep of the instance's own kinds
 
@@ -106,7 +108,7 @@ var (
 		// (kindTotals); the custody check reads the kept payout landings and settlement postings, a payout's alone.
 		"internal/repositories/external_api.go": 5,
 		"internal/server/metrics.go":            3,
-		"internal/server/metrics_money.go":      6,
+		"internal/server/metrics_money.go":      8,
 		"internal/treasurycustody/evaluate.go":  2,
 
 		// Test support.
@@ -128,6 +130,7 @@ var (
 		{"internal/server/metrics.go", "withdrawalsOverTheFeeLimitSQL"},
 		{"internal/server/metrics.go", "metricsStateQueries"},
 		{"internal/server/metrics_money.go", "unlandedPayoutsQuery"},
+		{"internal/sqlfrag/sqlfrag.go", "SweepsWaitingForNativeFunds"},
 	}
 
 	// Outbox rows written from production Go, per file: the aggregate, and what keeps an internal move's out.
@@ -135,7 +138,6 @@ var (
 		"internal/confirmationworker/outbound_reorg.go":         2, // payout.reorg_*: the caller returns first
 		"internal/confirmationworker/outbound_reorg_outcome.go": 1, // payout.*: the caller returns first
 		"internal/confirmationworker/processor.go":              2, // transaction.*
-		"internal/confirmationworker/sweep_reorg.go":            1, // the old engine's sweep.*, no merchant's
 		"internal/ops/deposit_gap_credit.go":                    1, // wallet.deposit_credited
 		"internal/ops/reorg_case.go":                            1, // payout.failed again only once announced
 		"internal/repositories/webhook_deliveries.go":           1, // an endpoint's test event
@@ -147,7 +149,7 @@ var (
 		"api/overview.ts":          4, // and LATEST_TREASURY_SQL: no send of ours, of any kind, is an outside one
 		"api/withdrawals.ts":       1,
 		"menuBadges.ts":            1,
-		"resources/withdrawals.ts": 3, // and the resource: its list and show read payouts alone (payoutsOnly)
+		"resources/withdrawals.ts": 4, // the resource reads payouts alone (payoutsOnly), MOVE_KIND_SQL internal moves
 	}
 
 	consolePayoutReaders = []struct{ file, constant string }{

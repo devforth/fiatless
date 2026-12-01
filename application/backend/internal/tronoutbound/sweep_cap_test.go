@@ -131,7 +131,8 @@ func TestAnUnansweredNodeSpendsNoTronSweepAttempt(t *testing.T) {
 	}
 }
 
-// Every sweep pays the bound treasury: a row naming another address is never signed, whatever wrote it.
+// Every sweep pays the bound treasury: a row naming another address is never signed, whatever wrote it, and ends at
+// once rather than standing first in line every cycle.
 func TestATronSweepToAnotherAddressThanTheTreasuryIsNeverSigned(t *testing.T) {
 	t.Parallel()
 	f := newSweepFixture(t)
@@ -145,11 +146,13 @@ func TestATronSweepToAnotherAddressThanTheTreasuryIsNeverSigned(t *testing.T) {
 	})
 	node := &sweepNode{trx: map[string]int64{deposit: 50_000_000}}
 	f.sweepAsRuntime(t, node, func(worker *SweepWorker) {
-		if err := worker.ProcessNext(context.Background()); !errors.Is(err, ErrNotAdmitted) {
-			t.Fatalf("a sweep to another address: ProcessNext() error = %v, want ErrNotAdmitted", err)
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("a sweep to another address: ProcessNext() error = %v, want it ended quietly", err)
 		}
 	})
-	if got, want := f.text(t, sweepState, sweep), "queued - - attempts=0 intents=0 holds=-"; got != want || node.sends != 0 {
+	ended := outbound.SweepNotAdmittedCode
+	if got, want := f.text(t, sweepState, sweep), "failed "+ended+" "+ended+" attempts=1 intents=0 holds=-"; got !=
+		want || node.sends != 0 {
 		t.Fatalf("the sweep = %q after %d sends, want %q and none", got, node.sends, want)
 	}
 }

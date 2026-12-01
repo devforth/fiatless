@@ -29,7 +29,7 @@ const (
 	// The deposit's own transfer of the token reverts: the token refuses the deposit (a freeze or a pause).
 	sweepTokenRefusedCode = "token_refused"
 	// The recorded path derives another address: nothing about the key can be trusted.
-	depositKeyMismatchCode = "deposit_key_mismatch"
+	depositKeyMismatchCode = outbound.DepositKeyMismatchCode
 )
 
 // The project's native account can still hold the sweep's fee ceiling: else it waits unclaimed.
@@ -53,6 +53,8 @@ type dueSweep struct {
 	SunkID        *uuid.UUID `gorm:"column:sunk_id"`
 	SunkPosition  *int64     `gorm:"column:sunk_position"`
 	SunkHash      *string    `gorm:"column:sunk_hash"`
+	// Its asset's policy stands and it pays the bound treasury; else it never signs (outbound.SweepNotAdmittedCode).
+	Admitted bool `gorm:"column:admitted"`
 }
 
 // The source's nonce state, read as the treasury's is but fail-closed.
@@ -74,7 +76,14 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		       withdrawal.raw_amount, asset.decimals, withdrawal.max_fee_atomic::text AS max_fee_atomic,
 		       COALESCE(state.next_nonce, 0)::text AS cursor,
 		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
-		       sunk.id AS sunk_id, sunk.position AS sunk_position, sunk.block_hash AS sunk_hash
+		       sunk.id AS sunk_id, sunk.position AS sunk_position, sunk.block_hash AS sunk_hash,
+		       -- A policy stands only on an active asset that sweeps (migration 33); the treasury is the one still bound.
+		       EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+		                WHERE policy.chain_asset_id = withdrawal.chain_asset_id
+		                  AND policy.blockchain_id = withdrawal.blockchain_id)
+		       AND EXISTS (SELECT 1 FROM chain_signer_bindings AS signer
+		                    WHERE signer.blockchain_id = withdrawal.blockchain_id
+		                      AND signer.main_address = withdrawal.destination_address) AS admitted
 		  FROM withdrawals AS withdrawal
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id AND asset.decimals IS NOT NULL
 		  LEFT JOIN evm_account_nonce_states AS state
@@ -131,6 +140,17 @@ func (w *Worker) processSweep(ctx context.Context) error {
 	nonces := make(map[uuid.UUID]treasuryNonce, len(due))
 	var failed []error
 	for _, sweep := range due {
+		// Ended unread: left queued it would take a read of the sweeps behind it every tick.
+		if !sweep.Admitted {
+			applog.L().Info("an EVM sweep that can no longer be signed as planned ended unsigned and uncharged",
+				"withdrawal_id", sweep.WithdrawalID, "blockchain_id", sweep.BlockchainID,
+				"failure_code", outbound.SweepNotAdmittedCode)
+			if err := w.store.endUnsignedSweep(ctx, sweep.WithdrawalID, outbound.SweepNotAdmittedCode,
+				outbound.SweepNotAdmittedMessage); err != nil {
+				failed = append(failed, err)
+			}
+			continue
+		}
 		nonce, ready, err := w.readSweepSource(ctx, sweep)
 		if err != nil {
 			failed = append(failed, err)
@@ -313,7 +333,7 @@ func (w *Worker) refusedAtTheDeposit(ctx, cleanupContext context.Context, networ
 			INSERT INTO sweep_verdicts AS verdict (deposit_wallet_id, chain_asset_id, verdict, decided_at)
 			VALUES (?, ?, 'token_refused', clock_timestamp())
 			ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
-			   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at, withdrawal_id = NULL`,
+			   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at`,
 			execution.SourceWalletID, execution.ChainAssetID).Error; err != nil {
 			return fmt.Errorf("record the refused EVM sweep's verdict: %w", err)
 		}

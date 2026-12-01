@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,10 +17,11 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/depositrecon"
 	depositreaders "fiatless/internal/depositrecon/readers"
-	"fiatless/internal/evmsweep"
 	historyxrpl "fiatless/internal/historybackfill/xrpl"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/repositories"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tasks"
 	"fiatless/internal/wallets/xrpl"
 	"fiatless/internal/xrploutbound"
@@ -39,7 +41,7 @@ type xrplConfig struct {
 
 	Canonical xrplruntime.Config
 
-	Sweep evmsweep.XRPLSweepTaskConfig
+	Sweep xrplSweepConfig
 
 	Outbound xrploutbound.TaskConfig
 }
@@ -53,8 +55,9 @@ type xrplChain struct {
 	withdrawalWorker *xrploutbound.Worker
 	reserveObserver  *xrploutbound.ReserveObserver
 	// The read-only node: the reserve observer's when it runs, and always the deposit reconciliation's.
-	reads       *xrploutbound.NodeRPC
-	sweepWorker *evmsweep.XRPLSweepWorker
+	reads        *xrploutbound.NodeRPC
+	sweepWorker  *xrploutbound.SweepWorker
+	sweepPlanner *sweeps.Planner
 
 	sweepAssetKeys func() []string
 
@@ -127,11 +130,11 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		}
 		c.reserveObserver = observer
 	}
-	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.HasHistory())
+	sweeper, planner, err := c.buildSweepLane(bundle.NetworkID(), bundle.HasHistory())
 	if err != nil {
 		return fmt.Errorf("compose XRPL consolidation worker: %w", err)
 	}
-	c.sweepWorker = sweeper
+	c.sweepWorker, c.sweepPlanner = sweeper, planner
 	return nil
 }
 
@@ -207,100 +210,123 @@ func (c *xrplChain) buildReserveObserver(
 	return xrploutbound.NewReserveObserver(store, node, treasury, []uuid.UUID{networkID})
 }
 
-func (c *xrplChain) buildSweepWorker(
+func (c *xrplChain) buildSweepLane(
 	networkID uuid.UUID, hasHistory bool,
-) (*evmsweep.XRPLSweepWorker, error) {
+) (*xrploutbound.SweepWorker, *sweeps.Planner, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
 	if !c.cfg.Sweep.Enabled || c.halt != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
-		return nil, refuseUnacceptedMainnetLane("XRPL_SWEEP_ENABLED", "XRPL", "testnet")
+		return nil, nil, refuseUnacceptedMainnetLane("XRPL_SWEEP_ENABLED", "XRPL", "testnet")
 	}
 	if c.cfg.NodeUrl == "" {
-		return nil, errors.New("XRPL consolidation requires XRPL_NODE_URL")
+		return nil, nil, errors.New("XRPL consolidation requires XRPL_NODE_URL")
 	}
 	if c.deps.DB == nil {
-		return nil, errors.New(
+		return nil, nil, errors.New(
 			"XRPL consolidation requires an initialized chain: set XRPL_WALLET_MNEMONIC")
 	}
-	if _, err := resolveXRPLSweepPolicies(c.cfg.Sweep, c.cfg.Outbound.FeeDrops); err != nil {
-		return nil, fmt.Errorf("resolve XRPL consolidation configuration: %w", err)
+	// Named here: a zero fee would price a sweep as costing nothing and offer the ledger less than its reference cost.
+	if c.cfg.Outbound.FeeDrops <= 0 {
+		return nil, nil, errors.New("resolve XRPL consolidation configuration: XRPL_OUTBOUND_FEE_DROPS must be " +
+			"positive: a zero fee would quote a consolidation as costing nothing and offer the ledger less than the " +
+			"reference cost, so it would never be included")
+	}
+	if _, err := sweeps.XRPLMaximumFeeDrops(c.cfg.Outbound.FeeDrops); err != nil {
+		return nil, nil, fmt.Errorf("resolve XRPL consolidation configuration: XRPL_OUTBOUND_FEE_DROPS: %w", err)
 	}
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "XRPL"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	policies, err := xrplSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
-		[]evmsweep.PolicyNetwork{xrplSweepPolicyChain.network(networkID, 0, reference)})
+		[]sweeps.PolicyNetwork{xrplSweepPolicyChain.network(networkID, 0, reference)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
 	if !hasHistory {
-		return nil, errors.New(
+		return nil, nil, errors.New(
 			"XRPL consolidation requires the wallet-history lane: every deposit " +
 				"account stays at history_sync_status = 'pending' without it, and the " +
-				"sweep claim query requires 'completed', so the lane would claim " +
+				"sweep planner plans only 'completed', so the lane would sweep " +
 				"nothing and report success")
 	}
-
-	sweepConfig := c.cfg.Sweep
-	// Own transports: a balance read queued behind ledger reads quotes a plan on a stale observation.
-	identitySource, err := chainxrpl.NewSource(chainxrpl.SourceConfig{
-		URL: c.cfg.NodeUrl,
-		Client: &http.Client{
-			Timeout:   xrplNodeTimeout,
-			Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
-		},
-	})
+	store, err := xrploutbound.NewStore(c.deps.DB)
 	if err != nil {
-		return nil, fmt.Errorf("compose the XRPL consolidation identity source: %w", err)
+		return nil, nil, err
 	}
-	accountNode, err := xrploutbound.NewNodeRPC(c.cfg.NodeUrl, &http.Client{
+	// Own transports: a submit queued behind ledger reads can outlive its LastLedgerSequence.
+	node, err := xrploutbound.NewNodeRPC(c.cfg.NodeUrl, &http.Client{
 		Timeout:   xrplNodeTimeout,
 		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	node, err := evmsweep.NewXRPLSweepNode(identitySource, accountNode)
+	identity, err := chainxrpl.NewSource(chainxrpl.SourceConfig{URL: c.cfg.NodeUrl, Client: &http.Client{
+		Timeout:   xrplNodeTimeout,
+		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
+	}})
 	if err != nil {
-		return nil, err
-	}
-	observation, err := evmsweep.NewXRPLObservationNetwork(
-		networkID, reference, xrplSweepProviderID, node,
-	)
-	if err != nil {
-		return nil, err
-	}
-	planning, err := evmsweep.NewXRPLPlanningNetwork(
-		networkID, reference, xrplSweepProviderID, node, c.cfg.Outbound.FeeDrops,
-	)
-	if err != nil {
-		return nil, err
-	}
-	store, err := evmsweep.NewStore(c.deps.DB, policies)
-	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("compose the XRPL consolidation identity source: %w", err)
 	}
 	keys, err := xrploutbound.NewDepositKeys(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	resolver, err := evmsweep.NewXRPLSourceSignerResolver(networkID, keys)
+	worker, err := xrploutbound.NewSweepWorker(store, node, keys, c.cfg.Outbound.SweepWorkerConfig(networkID))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	executions, err := evmsweep.NewXRPLExecutionStore(c.deps.DB, policies, resolver)
+	planner, err := sweeps.NewPlanner(c.deps.DB, policies, xrploutbound.SweepOwner+"-planner",
+		map[uuid.UUID]sweeps.Family{networkID: sweeps.XRPLFamily{
+			Node:     xrplPlanningNode{network: identity, accounts: node},
+			Network:  sweeps.ReferenceNetwork{BlockchainID: networkID, Reference: reference},
+			FeeDrops: c.cfg.Outbound.FeeDrops,
+		}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// Separate broadcaster: XRPLSweepNode cannot submit, so no observation or fee path can move money.
-	return evmsweep.NewXRPLSweepWorker(
-		store, executions, observation, planning, accountNode,
-		sweepConfig.WorkerConfig(),
-	)
+	return worker, planner, nil
+}
+
+func (c *xrplChain) sweepTasks() []tasks.Task {
+	if c.sweepWorker == nil {
+		return nil
+	}
+	return append(c.sweepWorker.Tasks(c.cfg.Outbound), sweepPlannerTask("xrpl", c.sweepPlanner, c.cfg.Sweep.PollInterval))
+}
+
+// The planner's reads, at the validated ledger: the network's id as the scanner reads it (an old rippled omits it,
+// and 0 is mainnet's), and an account with the reserve's parts; an unfunded one answers xrploutbound.ErrAccountNotFound.
+type xrplPlanningNode struct {
+	network  *chainxrpl.Source
+	accounts *xrploutbound.NodeRPC
+}
+
+func (n xrplPlanningNode) NetworkReference(ctx context.Context) (string, error) {
+	id, err := n.network.NetworkID(ctx)
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatUint(uint64(id), 10), nil
+}
+
+func (n xrplPlanningNode) XRPLAccountAtValidatedLedger(ctx context.Context, address string) (sweeps.XRPLAccount, error) {
+	account, err := n.accounts.AccountState(ctx, address)
+	if err != nil {
+		return sweeps.XRPLAccount{}, err
+	}
+	reserve, err := n.accounts.NetworkReserve(ctx)
+	if err != nil {
+		return sweeps.XRPLAccount{}, err
+	}
+	return sweeps.XRPLAccount{
+		BalanceDrops: account.BalanceDrops, OwnerCount: account.OwnerCount, Flags: account.Flags,
+		ReserveBaseDrops: reserve.BaseDrops, ReserveIncrementDrops: reserve.IncrementDrops,
+	}, nil
 }
 
 func (c *xrplChain) Tasks() []tasks.Task {
@@ -317,9 +343,7 @@ func (c *xrplChain) Tasks() []tasks.Task {
 	if c.reads != nil {
 		out = append(out, depositrecon.Task(c.deps.DB, c.bundle.NetworkID(), depositreaders.XRPL(c.reads)))
 	}
-	if c.sweepWorker != nil {
-		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
-	}
+	out = append(out, c.sweepTasks()...)
 	if history := c.bundle.HistoryTask(); history != nil {
 		out = append(out, *history)
 	}
@@ -423,9 +447,7 @@ func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
 	if c.reads != nil {
 		expected = append(expected, depositrecon.TaskName(c.bundle.NetworkID()))
 	}
-	if c.sweepWorker != nil {
-		expected = append(expected, c.sweepWorker.TaskNames(c.cfg.Sweep)...)
-	}
+	expected = append(expected, outbound.TaskNames(c.sweepTasks())...)
 	return validateCanonicalTaskCoverage("XRPL", provided, expected)
 }
 
@@ -461,10 +483,10 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 }
 
 func (c *xrplChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
-	if c.sweepWorker == nil || c.bundle == nil {
+	if c.bundle == nil {
 		return nil
 	}
-	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
+	return plannerOpeners(c.sweepPlanner, c.bundle.NetworkID())
 }
 
 func (c *xrplChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
@@ -492,27 +514,4 @@ func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
 		MainDerivationPath: c.manager.MainDerivationPath(),
 		ChangeReason:       "initial XRPL custody binding",
 	}, nil
-}
-
-const (
-	// Distinct from the withdrawal lane's "xrpl-jsonrpc" so an audit can tell which lane wrote a row.
-	xrplSweepProviderID = "xrpl-sweep-jsonrpc"
-)
-
-// RetainAmount is kept on top of the ledger reserve, which is read per account (it moves with owner_count).
-func resolveXRPLSweepPolicies(config evmsweep.XRPLSweepTaskConfig, feeDrops int64) (bool, error) {
-	return resolveSweepPolicies(
-		config.Enabled,
-		func() error {
-			// Validated here as well as in NewXRPLPlanningNetwork so the failure names the setting.
-			if feeDrops <= 0 {
-				return errors.New(
-					"XRPL_OUTBOUND_FEE_DROPS must be positive: a zero fee would quote a " +
-						"consolidation as costing nothing and offer the ledger less than the " +
-						"reference cost, so it would never be included",
-				)
-			}
-			return nil
-		},
-	)
 }

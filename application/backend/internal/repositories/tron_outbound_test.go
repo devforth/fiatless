@@ -133,9 +133,9 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?,
-			'normal', 'queued', now(), 'tron-outbound-test', now(), now())
+			'normal', 'queued', now(), 'tron-outbound-test', now(), now(), gen_random_uuid()::text)
 	`, withdrawalID, blockchainID, assetID,
 		tronTestAddress(t, 0x22)).Error; err != nil {
 		t.Fatalf("seed withdrawal: %v", err)

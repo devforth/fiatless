@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
@@ -34,7 +33,6 @@ const (
 	bscFirstCommit = 300 * time.Millisecond  // heads, then the first block's reads, before the first commit
 	bscCommit      = 125 * time.Millisecond  // about 8 blocks/s, as measured at BSC_RPS=25
 	bscNodeCall    = 120 * time.Millisecond  // one public-node round trip
-	bscSweepPoll   = 30 * time.Second        // the EVM sweep lane's poll: the reserve lane ticks every 10 s
 	bscPayoutPoll  = 30 * time.Second        // the EVM payout lane's poll: the broadcast lane ticks every 10 s
 	bscPayoutRetry = 15 * time.Second        // evmOutboundRetryDelay
 )
@@ -207,60 +205,6 @@ func (f *drainFixture) checkpointLag(t *testing.T) any {
 	return *lag
 }
 
-func (f *drainFixture) bothReserved(t *testing.T) bool {
-	t.Helper()
-	return f.itemStatus(t, f.nativeWallet.ID, f.asset.NativeAssetID) == "reserved" &&
-		f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID) == "reserved"
-}
-
-// Both funded wallets reserve on the reserve lane's ticks while the scanner drains on their grid: each tick waits out
-// the drain's opening second, named, and back-pressure charges nothing. Without the wait neither ever reserved.
-func TestBSCReserveTicksOnTheScannersGridReserve(t *testing.T) {
-	testutil.Budget(t)
-	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
-	f.planAll(t)
-	sweeps := newSweepWorkerWithConfig(t, f.db, f.asset, bscSlowNode{f.world}, &drainResolver{t: t, db: f.db},
-		evmsweep.SweepTaskConfig{
-			Owner: "bsc-cadence-lane", LeaseDuration: 2 * time.Minute, PlanningPageSize: 100,
-			PollInterval: bscSweepPoll,
-		}.WorkerConfig())
-	_, reserveTick := tasks.Pace(bscSweepPoll)
-	if reserveTick != bscScanPoll {
-		t.Fatalf("the reserve lane ticks every %s, want the scanner's %s", reserveTick, bscScanPoll)
-	}
-	logs := captureSweepLaneLog(t)
-
-	cadence := startBSCCadence(f, 0)
-	var lines []string
-	for tick := 0; tick < 4 && !f.bothReserved(t); tick++ {
-		at := cadence.grid.Add(time.Duration(tick) * reserveTick)
-		time.Sleep(time.Until(at))
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err := sweeps.ReserveNext(ctx)
-		cancel()
-		if err != nil {
-			t.Fatalf("reserve tick %d: %v", tick, err)
-		}
-		lines = append(lines, fmt.Sprintf("reserve tick %d returned +%s scanner_lag_after=%v", tick,
-			time.Since(at).Round(time.Millisecond), f.checkpointLag(t)))
-	}
-	scanner, scanErr := cadence.halt()
-	report := fmt.Sprintf("%s\n%s\n%s\nlog:\n%s", strings.Join(lines, "\n"), scanner, f.sweepReport(t), logs.String())
-	if scanErr != nil {
-		t.Fatalf("the scanner did not drain as modelled: %v\n%s", scanErr, report)
-	}
-	if charged := f.scalar(t, drainChargedItems, f.asset.BlockchainID); charged != 0 {
-		t.Fatalf("%d items were charged for the scanner's back-pressure:\n%s", charged, report)
-	}
-	if !f.bothReserved(t) {
-		t.Fatalf("the wallets are not both reserved after %d reserve ticks on the scanner's grid:\n%s", len(lines), report)
-	}
-	if !waitedOnTheLag.MatchString(logs.String()) || strings.Contains(logs.String(), "gave up waiting") {
-		t.Fatalf("the reserve ticks did not wait out the drain named as gate=scanner_lag past the count:\n%s", report)
-	}
-	t.Logf("reserved on the scanner's grid:\n%s", report)
-}
-
 // A payout queued before a broadcast tick on the scanner's grid is sent by that tick, on its one attempt, whether the
 // drain's first commit lands before the claim (its gate held the payout, as on nile2 2026-10-14) or between the claim
 // and the reservation guard (the guard refused it, as on 2026-10-13).
@@ -321,66 +265,4 @@ func runBSCPayoutOnTheGrid(t *testing.T, firstCommit time.Duration) {
 		t.Fatalf("the tick did not wait out the drain named as gate=scanner_lag past the count:\n%s", report)
 	}
 	t.Logf("sent on the scanner's grid:\n%s", report)
-}
-
-// The planning lane checks the checkpoint before any node read, so it lands in the drain's window only when its own
-// database work is slow: on nile2 three refusals in a row, 0.39-0.62 s after the tick, un-readied every replica for a
-// minute. That back-pressure is named, not failed, and spends no claim: whether the claim runs before the drain's first
-// commit (+300 ms) and its locked check after it, or a loaded host runs the claim itself after it.
-func TestBSCPlanningCheckInsideTheDrainWindowIsNotAFailure(t *testing.T) {
-	testutil.Budget(t)
-	for _, claimAt := range []time.Duration{250 * time.Millisecond, 350 * time.Millisecond} {
-		t.Run("claim-at-"+claimAt.String(), func(t *testing.T) { runBSCPlanningInTheDrain(t, claimAt) })
-	}
-}
-
-func runBSCPlanningInTheDrain(t *testing.T, claimAt time.Duration) {
-	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
-	sweeps := newSweepWorkerWithConfig(t, f.db, f.asset, bscSlowNode{f.world}, &drainResolver{t: t, db: f.db},
-		evmsweep.SweepTaskConfig{
-			Owner: "bsc-cadence-planning", LeaseDuration: 2 * time.Minute, PlanningPageSize: 100,
-			PollInterval: bscSweepPoll,
-		}.WorkerConfig())
-	if err := sweeps.QueueSessions(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	logs := captureSweepLaneLog(t)
-
-	cadence := startBSCCadence(f, 0)
-	// nile2's database latency, made deterministic: the policy lock waits on the signer binding until 150 ms after
-	// the drain's first commit (+300 ms), so a claim's gate passes at +250 ms and its locked check lands at +450; a
-	// claim at +350 ms meets the drain at its own gate.
-	time.Sleep(time.Until(cadence.grid.Add(200 * time.Millisecond)))
-	slow := f.db.Begin()
-	if err := slow.Exec(`SELECT 1 FROM chain_signer_bindings WHERE blockchain_id = ? FOR UPDATE`,
-		f.asset.BlockchainID).Error; err != nil {
-		t.Fatal(err)
-	}
-	released := make(chan error, 1)
-	go func() {
-		time.Sleep(time.Until(cadence.grid.Add(450 * time.Millisecond)))
-		released <- slow.Commit().Error
-	}()
-	time.Sleep(time.Until(cadence.grid.Add(claimAt)))
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	err := sweeps.PlanNext(ctx)
-	cancel()
-	if releaseErr := <-released; releaseErr != nil {
-		t.Fatal(releaseErr)
-	}
-	returned, lag := time.Since(cadence.grid), f.checkpointLag(t)
-	scanner, scanErr := cadence.halt()
-	charged := f.scalar(t, `SELECT count(*) FROM evm_sweep_sessions WHERE blockchain_id = ? AND attempt_count > 0`,
-		f.asset.BlockchainID)
-	report := scanner + "\n" + f.sweepReport(t) + "\nlog:\n" + logs.String()
-	if scanErr != nil {
-		t.Fatalf("the scanner did not drain as modelled: %v\n%s", scanErr, report)
-	}
-	planningWaited := regexp.MustCompile(`EVM sweep planning waits for the scanner; the next tick plans" network_id=\S+ ` +
-		`gate=scanner_lag required=12 scanner_lag=(1[2-9]|[2-9][0-9])`)
-	if err != nil || charged != 0 || !planningWaited.MatchString(logs.String()) {
-		t.Fatalf("a planning tick whose locked check landed in the drain returned %v at +%s (scanner_lag_after=%v), "+
-			"%d sessions charged, want nil, none and the gate named:\n%s", err, returned.Round(time.Millisecond), lag,
-			charged, report)
-	}
 }

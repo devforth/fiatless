@@ -123,7 +123,8 @@ test("Details: Assets first, then one status row, then Sync and Identifiers fold
 
 const base = (extra: Partial<AttentionInput> = {}): AttentionInput => ({
   adminUser: COUNTER, checkpoint: live, history: { status: "completed" }, shortfalls: [], queued: [], canTopUp: true,
-  coinOf: (id) => (id === "btc" ? "coin-btc" : undefined), custody: network([asset()]), payoutCases: 0, sweepCases: 0,
+  coinOf: (id) => (id === "btc" ? "coin-btc" : undefined), custody: network([asset()]), openCases: 0, keyMismatches: [],
+  symbolOf: (id) => (id === "usdt" ? "USDT" : ""),
   hrefs: { payout: (id) => `/p/${id}`, payouts: "/payouts", cases: (tab) => `/cases?tab=${tab}` },
   ...extra,
 });
@@ -154,7 +155,8 @@ test("what needs a person comes worst first, each with at most one action", () =
         transfer_refusal: { code: "node_refuses_the_transfer", since: "2026-11-20T10:00:00Z" } }),
       asset({ asset_id: "sol", symbol: "SOL", gap_state: "not_settled", not_settled_reason: "evaluating" }),
     ]),
-    payoutCases: 2, sweepCases: 1,
+    openCases: 2,
+    keyMismatches: [{ chain_asset_id: "usdt" }, { chain_asset_id: "usdt" }, { chain_asset_id: "trx-unknown" }],
   }));
   assert.deepEqual(lines.map((line) => [line.key, line.what, line.short, line.detail, line.tone, line.href]), [
     ["halted", "Scanner halted", "", "Block 331,813", "bad", ""],
@@ -165,9 +167,13 @@ test("what needs a person comes worst first, each with at most one action", () =
     ["start:trx", "Counting not started", "", "TRX", "warn", ""],
     ["gap:eth", "A payout marked failed landed on chain", "", "ETH", "warn", ""],
     ["refused:eth", "ETH payouts refused", "", "", "warn", ""],
-    ["payout-cases", "2 payout cases", "", "", "warn", "/cases?tab=payouts"],
-    ["sweep-cases", "Sweep case", "", "", "warn", "/cases?tab=sweeps"],
+    // Owner 11-26: an asset a customer key no longer derives is set aside, in one plain line per asset.
+    ["key:usdt", "USDT not swept", "", "2 customer keys derive other addresses", "bad", ""],
+    ["key:trx-unknown", "An asset not swept", "", "A customer key derives another address", "bad", ""],
+    // A payout's case and a sweep's alike, in Payouts.
+    ["cases", "2 open cases", "", "", "warn", "/cases?tab=payouts"],
   ]);
+  assert.deepEqual(attentionLines(base({ openCases: 1 })).map((line) => line.what), ["Open case"]);
   // A negative gap is an alarm with no button; a positive one and a first count carry the Count door.
   assert.equal(lines.find((line) => line.key === "gap:btc")!.count, undefined);
   assert.equal(lines.find((line) => line.key === "gap:usdt")!.count!.offer, "count");

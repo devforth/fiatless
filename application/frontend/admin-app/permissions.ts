@@ -83,7 +83,7 @@ export const DOORS: readonly Door[] = [
   {
     door: "sweeps.run",
     label: "Run a sweep",
-    description: "Opens a consolidation session, or gates an asset for sweeping.",
+    description: "Sweep now on a network, or an asset's sweep minimum.",
     risk: "high",
   },
   {

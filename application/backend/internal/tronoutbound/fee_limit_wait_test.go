@@ -181,9 +181,9 @@ func TestAPayoutWhoseDestinationAloneIsPastTheFeeLimitWaitsAlone(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 		) SELECT ?, blockchain_id, chain_asset_id, 1, amount, raw_amount, 'address', ?, 'normal',
-			'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp()
+			'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text
 		    FROM withdrawals WHERE id = ?`, next, elsewhere.String(), token.withdrawalID)
 	holder := usdtEnergy(elsewhere.String())
 	node.energy = func(recipient string) Energy {

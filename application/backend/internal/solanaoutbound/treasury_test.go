@@ -339,36 +339,41 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 	}
 }
 
-// Pins the gate against the sweep lane's table: a real hold needs a whole consolidation fixture.
-func (f *fixture) holdSweepFee(t *testing.T, blockchainID uuid.UUID, lamports int64, status string) {
+// A sweep of this network in flight, holding the fee and rent the treasury pays as its fee payer.
+func (f *fixture) holdSweepFee(t *testing.T, lamports int64) {
 	t.Helper()
-	mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations DISABLE TRIGGER USER`)
-	for _, key := range []string{"account", "erc20_plan", "item", "native_asset", "native_plan", "settlement"} {
-		mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations
-			DROP CONSTRAINT IF EXISTS fk_evm_sweep_fee_reservations_`+key)
-	}
+	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "solana-sweep-holder", f.nativeAssetID)
+	sweep := uuid.New()
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				next_attempt_at, requested_by)
+			SELECT ?, wallet.blockchain_id, ?, 1, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
+			       signer.main_address, 'normal', 'queued', clock_timestamp() + interval '1 hour', 'solana-sweep-test'
+			  FROM deposit_wallets AS wallet
+			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = wallet.blockchain_id
+			 WHERE wallet.id = ?`, sweep, f.nativeAssetID, lamports, wallet)
+	})
 	amount := decimal.NewFromInt(lamports).Shift(-lamportDecimals).String()
-	released := status == "released"
-	mustExec(t, f.db, `
-		INSERT INTO evm_sweep_fee_reservations (
-			id, evm_sweep_item_id, blockchain_id, native_chain_asset_id, project_asset_account_id,
-			erc20_plan_id, plan_generation, amount, raw_amount, reservation_token, reserved_by,
-			status, release_reason_code, released_by, terminal_at
-		) VALUES (gen_random_uuid(), gen_random_uuid(), ?, ?, gen_random_uuid(),
-			gen_random_uuid(), 1, ?::numeric, ?, gen_random_uuid(), 'solana-sweep-test',
-			?, CASE WHEN ? THEN 'session_cancelled' END,
-			CASE WHEN ? THEN 'solana-sweep-test' END, CASE WHEN ? THEN now() END)`,
-		blockchainID, f.nativeAssetID, amount, amount, status, released, released, released)
+	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawal_reservations (
+				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation,
+				amount, raw_amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
+			SELECT gen_random_uuid(), ?, account.id, account.blockchain_id, account.chain_asset_id, 'network_fee', 1,
+			       ?::numeric, ?, 'active', 1, gen_random_uuid(), 'solana-sweep-test'
+			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
+			sweep, amount, amount, f.blockchainID, f.nativeAssetID)
+	})
 }
 
-// The treasury pays every consolidation's fee, and the first SPL sweep of a mint its own token account.
-func TestAConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
+// The treasury pays every sweep's fee, and the first SPL sweep of a mint its own token account.
+func TestASweepsFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
 	f := newFixture(t)
 	const sweepFee = destinationRentLamports + 2*testFee
-	f.holdSweepFee(t, f.blockchainID, sweepFee, "active")
-	// Neither spends this treasury's lamports.
-	f.holdSweepFee(t, f.blockchainID, 1_000_000_000, "released")
-	f.holdSweepFee(t, uuid.New(), 1_000_000_000, "active")
+	f.holdSweepFee(t, sweepFee)
 
 	treasury := fundedTreasury
 	treasury.Lamports = uint64(payoutLamports + testFee + treasuryKeeps + sweepFee - 1)

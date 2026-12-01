@@ -31,7 +31,7 @@ tags:
   - name: Payouts
     description: Payouts only a person can end.
   - name: Sweeping
-    description: Sweep policies, each network's Auto sweep, Sweep now and the cases a sweep left for a person.
+    description: Sweep policies, each network's Auto sweep, Sweep now and each network's sweeps.
   - name: Networks
     description: Adding an EVM network, a network's confirmation count and payout fee limits, and listing a token.
   - name: Coins
@@ -732,21 +732,23 @@ paths:
 
   /sweeps/sessions:
     post:
-      operationId: openSweepSessions
+      operationId: sweepNow
       tags: [Sweeping]
       summary: Sweep now
       description: |
-        Runs the network's sweep lane now instead of at its next tick, past the
-        network's Auto sweep switch, under every other gate the tick keeps.
-        Answers the sessions still open on the network. A call while a session
-        of an asset is open opens no second one for it.
+        Plans the network's sweeps now instead of at Auto sweep's next pass,
+        past its switch and interval, never past the rule that sweeps only
+        customer addresses fresh at creation. Answers the sweeps and gas
+        top-ups it queued, and for each reason how many customer addresses'
+        assets it queued nothing for, among them `below_minimum`,
+        `used_before_fiatless`, `not_checked_yet`, `in_flight`, `set_aside`,
+        `token_refused`, `treasury_refuses`, `fee_above_cap` and `waiting`
+        (the node, the scanner, the network's native funds or a failed sweep's
+        quiet period; a later pass asks again). A Bitcoin network answers its
+        consolidation run, opened now or already open, and no reasons.
 
-        Refused with `409`, opening nothing, when no sweep lane runs for the
-        network in this process (`lane_disabled`), no active asset of it has a
-        sweep policy (`no_sweepable_assets`), no customer address on it is
-        active (`no_deposit_wallets`), none has completed its history
-        (`history_incomplete`), or the lane opened nothing for another reason,
-        such as no address holding coins to gather (`policy_not_ready`).
+        Refused with `409`, queueing nothing, when no sweep lane runs for the
+        network in this process (`lane_disabled`).
       x-required-scopes: [admin:sweep]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -755,17 +757,17 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/OpenSweepSessionsRequest'
+              $ref: '#/components/schemas/SweepNowRequest'
       responses:
         '200':
-          description: The network's open sessions.
+          description: What the pass queued, and why the rest queued nothing.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SweepSessions'
+                $ref: '#/components/schemas/SweepNowAnswer'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -775,7 +777,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Nothing was opened; `error.code` says why.
+          description: Nothing was queued; `error.code` says why.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -785,28 +787,29 @@ paths:
                 $ref: '#/components/schemas/SweepRefusal'
         '500':
           $ref: '#/components/responses/InternalError'
+
+  /sweeps:
     get:
-      operationId: listSweepSessions
+      operationId: listSweeps
       tags: [Sweeping]
-      summary: List sweep sessions
+      summary: List sweeps
       description: |
-        The network's 50 newest sweep sessions, newest first, each with how
-        many of its items are queued, reserved, settled or skipped. A Bitcoin
-        consolidation run is listed as a session of one item.
+        The network's 50 newest sweeps, gas top-ups and Bitcoin consolidation
+        runs, newest first. A pass that queued nothing leaves no row.
       x-required-scopes: [admin:sweep]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/NetworkIDQuery'
       responses:
         '200':
-          description: The network's newest sessions.
+          description: The network's newest sweeps.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SweepSessions'
+                $ref: '#/components/schemas/Sweeps'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -826,7 +829,7 @@ paths:
       description: |
         Every asset of the network with its sweep policy, natives first, and
         the network's sweeping: whether a sweep lane runs for it here, its Auto
-        sweep switch, and when a sweep last settled on it. A lane that keeps
+        sweep switch, and when a sweep last confirmed on it. A lane that keeps
         its native minimum in its own setting shows that minimum where a
         policy would be.
       x-required-scopes: [admin:sweep]
@@ -964,34 +967,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /sweeps/cases:
-    get:
-      operationId: listSweepCases
-      tags: [Sweeping]
-      summary: List sweep cases
-      description: |
-        The EVM sweep cases waiting for a person, oldest first, at most 100,
-        and how many there are. A case names no address or transaction hash.
-      x-required-scopes: [admin:sweep]
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-      responses:
-        '200':
-          description: The open cases.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SweepCases'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2002,8 +1977,8 @@ components:
           description: |
             Why the position is not settled: `evaluating`, `awaiting_new_reading`,
             `not_covered`, `reading_orphaned`, `payout_landed_after_failure`,
-            `sweep_in_reconciliation`, `account_frozen`, `movement_unconfirmed`,
-            `payout_unsettled`, `sweep_unlinked` or `movement_unposted`.
+            `account_frozen`, `movement_unconfirmed`, `payout_unsettled`,
+            `sweep_unlinked` or `movement_unposted`.
         ledger:
           $ref: '#/components/schemas/TreasuryLedger'
         payable:
@@ -2908,10 +2883,6 @@ components:
               type: string
               enum:
                 - lane_disabled
-                - no_sweepable_assets
-                - no_deposit_wallets
-                - history_incomplete
-                - policy_not_ready
                 - asset_not_active
                 - native_policy_required
                 - token_policies_remain
@@ -2926,7 +2897,7 @@ components:
           maxLength: 128
           pattern: '^[A-Za-z0-9._-]+$'
 
-    OpenSweepSessionsRequest:
+    SweepNowRequest:
       type: object
       additionalProperties: false
       required: [network_id]
@@ -2935,38 +2906,75 @@ components:
           type: string
           format: uuid
 
-    SweepSessions:
+    SweepNowAnswer:
       type: object
       additionalProperties: false
-      required: [network_id, sessions]
+      required: [network_id, queued, reasons]
       properties:
         network_id:
           type: string
           format: uuid
-        sessions:
+        queued:
+          type: array
+          description: The sweeps and gas top-ups the pass queued; on Bitcoin, the open consolidation run.
+          items:
+            type: string
+            format: uuid
+        reasons:
+          type: array
+          description: |
+            Why the pass queued nothing for the rest, the reason naming the
+            most customer addresses' assets first.
+          items:
+            $ref: '#/components/schemas/SweepNowReason'
+
+    SweepNowReason:
+      type: object
+      additionalProperties: false
+      required: [reason, count]
+      properties:
+        reason:
+          type: string
+          description: A code; a reason the operation's description does not list yet is a later planner's.
+        count:
+          type: integer
+          minimum: 1
+          description: How many customer addresses' assets it names.
+
+    Sweeps:
+      type: object
+      additionalProperties: false
+      required: [network_id, sweeps]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        sweeps:
           type: array
           items:
-            $ref: '#/components/schemas/SweepSession'
+            $ref: '#/components/schemas/Sweep'
 
-    SweepSession:
+    Sweep:
       type: object
       additionalProperties: false
       required:
         - id
         - network_id
+        - kind
         - chain_asset_id
         - asset_key
-        - standard
-        - state
+        - symbol
+        - source_address
+        - destination_address
+        - amount
+        - fee
+        - status
+        - tx_hash
         - failure_code
-        - created_by
-        - opened_at
+        - waiting_code
+        - after_withdrawal_id
+        - created_at
         - completed_at
-        - items_total
-        - items_queued
-        - items_reserved
-        - items_settled
-        - items_skipped
       properties:
         id:
           type: string
@@ -2974,44 +2982,59 @@ components:
         network_id:
           type: string
           format: uuid
+        kind:
+          type: string
+          enum: [sweep, gas_top_up, consolidation]
+          description: |
+            A sweep moves a customer address's asset to the treasury; a gas
+            top-up sends the treasury's native coin to a customer address so
+            its token sweep can pay its fee; a consolidation is a Bitcoin run
+            gathering the customer addresses' coins.
         chain_asset_id:
           type: string
           format: uuid
         asset_key:
           type: string
-        standard:
+        symbol:
           type: string
-        state:
+        source_address:
+          type: [string, 'null']
+          description: The customer address a sweep leaves; null for a gas top-up and a consolidation.
+        destination_address:
+          type: string
+          description: The treasury, or for a gas top-up the customer address.
+        amount:
+          type: [string, 'null']
+          description: In the asset's units; a consolidation's is null until it is signed.
+        fee:
+          type: [string, 'null']
+          description: The network fee paid, in the network's coin, once known.
+        status:
           type: string
           description: |
-            A sweep session is `queued`, `planning`, `planned`, `failed` or
-            `cancelled`; a Bitcoin consolidation run is `queued`, `signing`,
-            `broadcast`, `confirmed` or `failed`.
+            `queued`, `signing`, `broadcast`, `confirming`, `confirmed` or
+            `failed`; a consolidation is never `confirming`.
+        tx_hash:
+          type: [string, 'null']
         failure_code:
           type: [string, 'null']
-        created_by:
-          type: string
-        opened_at:
+          description: Why a `failed` one ended.
+        waiting_code:
+          type: [string, 'null']
+          description: |
+            What a `queued` one waits on: `gas_top_up` while its gas top-up
+            has not confirmed, else the last wait or retry its lane recorded,
+            as a code.
+        after_withdrawal_id:
+          type: [string, 'null']
+          format: uuid
+          description: The gas top-up a token sweep waits on.
+        created_at:
           type: string
           format: date-time
         completed_at:
           type: [string, 'null']
           format: date-time
-        items_total:
-          type: integer
-          minimum: 0
-        items_queued:
-          type: integer
-          minimum: 0
-        items_reserved:
-          type: integer
-          minimum: 0
-        items_settled:
-          type: integer
-          minimum: 0
-        items_skipped:
-          type: integer
-          minimum: 0
 
     SweepAssets:
       type: object
@@ -3176,67 +3199,6 @@ components:
         audit_event_id:
           type: string
           format: uuid
-
-    SweepCases:
-      type: object
-      additionalProperties: false
-      required: [cases, total]
-      properties:
-        cases:
-          type: array
-          items:
-            $ref: '#/components/schemas/SweepCase'
-        total:
-          type: integer
-          minimum: 0
-          description: Every open case, also those past the first 100.
-
-    SweepCase:
-      type: object
-      additionalProperties: false
-      required:
-        - id
-        - network_id
-        - chain_name
-        - network
-        - leg_id
-        - leg_kind
-        - symbol
-        - reason
-        - last_code
-        - attention_requested_at
-        - age_seconds
-      properties:
-        id:
-          type: string
-          format: uuid
-        network_id:
-          type: string
-          format: uuid
-        chain_name:
-          type: string
-        network:
-          type: [string, 'null']
-        leg_id:
-          type: string
-          format: uuid
-        leg_kind:
-          type: string
-        symbol:
-          type: string
-        reason:
-          type: string
-          description: Why the case waits for a person.
-        last_code:
-          type: [string, 'null']
-          description: The last error the lane recorded, as a code.
-        attention_requested_at:
-          type: string
-          format: date-time
-        age_seconds:
-          type: integer
-          minimum: 0
-          description: How long it has waited, by the database's clock.
 
     KnownEVMChains:
       type: object

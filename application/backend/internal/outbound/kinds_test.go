@@ -197,6 +197,85 @@ func TestASweepSignsOnlyWhileItsPolicyStands(t *testing.T) {
 	}
 }
 
+// While one replica's claim of a sweep is in flight, uncommitted, another replica's claim takes the next sweep and the
+// treasury's instance its payout, neither waiting on it.
+func TestAClaimInFlightHoldsBackNoOtherClaim(t *testing.T) {
+	t.Parallel()
+	f := newKindsFixture(t)
+	wallet, address := f.depositWallet(t)
+	first := f.sweep(t, f.native, wallet, address, "3")
+	other, otherAddress := f.depositWallet(t)
+	second := f.sweep(t, f.native, other, otherAddress, "3")
+	payout := f.payout(t, f.native, "2.5")
+	inFlight := f.db.Begin()
+	defer inFlight.Rollback()
+	testutil.MustExec(t, inFlight, `SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE`, first)
+	for _, want := range []struct {
+		sweeps bool
+		id     uuid.UUID
+	}{{true, second}, {false, payout}} {
+		if got := f.claimNeverWaiting(t, want.sweeps); got.WithdrawalID != want.id {
+			t.Fatalf("beside the claim in flight (sweeps %t) took %s, want %s", want.sweeps, got.WithdrawalID, want.id)
+		}
+	}
+}
+
+// Claims while polling for a session of the test's database that waits on a lock: the claim answers without one.
+func (f *kindsFixture) claimNeverWaiting(t *testing.T, sweeps bool) Lease {
+	t.Helper()
+	type answer struct {
+		lease Lease
+		err   error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		lease, err := f.claimOn(f.store, sweeps)
+		done <- answer{lease, err}
+	}()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		select {
+		case got := <-done:
+			if got.err != nil {
+				t.Fatalf("the claim (sweeps %t): %v", sweeps, got.err)
+			}
+			return got.lease
+		default:
+		}
+		if waiting := f.count(t, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`); waiting > 0 || time.Now().After(deadline) {
+			t.Fatalf("the claim (sweeps %t) waited on the claim in flight (%d waiting)", sweeps, waiting)
+		}
+	}
+}
+
+// A sweep its lane can no longer sign as planned ends at its claim, unsigned, uncharged and named, rather than parking
+// for every attempt in front of the sweeps behind it; the next claim takes the next sweep.
+func TestASweepThatNoLongerLoadsEndsAtItsClaim(t *testing.T) {
+	t.Parallel()
+	f := newKindsFixture(t)
+	wallet, address := f.depositWallet(t)
+	ended := f.sweep(t, f.token, wallet, address, "5")
+	other, otherAddress := f.depositWallet(t)
+	next := f.sweep(t, f.native, other, otherAddress, "3")
+	testutil.MustExec(t, f.db, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, f.token)
+
+	if _, err := f.claimOn(f.store, true); !errors.Is(err, ErrNoWork) {
+		t.Fatalf("the claim of a sweep whose policy is gone = %v, want it ended and no work", err)
+	}
+	state := `SELECT status || '/' || attempt_count || '/' || COALESCE(failure_code, '-') || '/' ||
+		(SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id) || '/' ||
+		(SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) FROM withdrawals AS w WHERE id = ?`
+	if got := f.text(t, state, ended); got != "failed/1/"+SweepNotAdmittedCode+"/0/0" {
+		t.Fatalf("the sweep whose policy is gone is %s, want ended unsigned and uncharged", got)
+	}
+	if got := f.text(t, state, next); got != "queued/0/-/0/0" {
+		t.Fatalf("the sweep behind it is %s, want untouched", got)
+	}
+	if got := f.claim(t, true).WithdrawalID; got != next {
+		t.Fatalf("the next claim took %s, want the sweep behind %s", got, next)
+	}
+}
+
 // The policy doors lock the asset's state, then its policy; a sweep's signing takes them in that order too, so one
 // waiting on the other never holds what the other waits for.
 func TestASweepLocksItsAssetBeforeItsPolicyAsThePolicyDoorsDo(t *testing.T) {

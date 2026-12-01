@@ -6,8 +6,8 @@ import (
 
 	"fiatless/internal/constants"
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
 	internalmodels "fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	evmwalletmanager "fiatless/internal/wallets/evm"
@@ -17,12 +17,9 @@ import (
 	"github.com/google/uuid"
 )
 
-const (
-	evmSweepResolverTestMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-	evmSweepResolverChainID      = int64(11_155_111)
-)
+const evmSweepResolverTestMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
-// The composed keys and the sweep resolver over them resolve a wallet the real manager issued and recorded.
+// The composed deposit keys sign for a wallet the real manager issued and recorded.
 func TestTheDepositKeysResolveARealManagersWallet(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -46,28 +43,19 @@ func TestTheDepositKeysResolveARealManagersWallet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolver, err := evmsweep.NewSourceSignerResolver(keys, evmSweepResolverChainID)
+	depositWalletID := uuid.New()
+	resolved, err := keys.Signer(t.Context(), outbound.DepositKey{
+		WalletID: depositWalletID, DerivationPath: record.DerivationPath,
+		Address: strings.ToLower(signer.GetAddress().Hex()),
+	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Signer() with real manager error = %v", err)
 	}
-	identity := evmsweep.SourceSignerIdentity{
-		Role: evmsweep.SignerRoleDepositWallet, BlockchainID: blockchainID,
-		EVMSweepItemID: uuid.New(), DepositWalletID: uuid.New(), WalletID: record.ID, WalletMetaID: record.MetaID,
-		EIP155ChainID: evmSweepResolverChainID, CoinType: 60, WalletIndex: record.Index,
-		DerivationPath: record.DerivationPath, SourceAddress: strings.ToLower(signer.GetAddress().Hex()),
+	if *resolved.GetAddress() != *signer.GetAddress() {
+		t.Fatalf("real-manager deposit key signs as %s, want %s", resolved.GetAddress(), signer.GetAddress())
 	}
-
-	resolved, err := resolver.ResolveSourceSigner(t.Context(), identity)
-	if err != nil {
-		t.Fatalf("ResolveSourceSigner() with real manager error = %v", err)
-	}
-	for _, component := range []string{
-		identity.BlockchainID.String(), identity.DepositWalletID.String(),
-		identity.WalletMetaID.String(), identity.WalletID.String(),
-	} {
-		if !strings.Contains(resolved.SignerKeyReference(), component) {
-			t.Fatalf("real-manager signer reference %q omits %q", resolved.SignerKeyReference(), component)
-		}
+	if !strings.Contains(resolved.KeyReference(), depositWalletID.String()) {
+		t.Fatalf("real-manager signer reference %q omits the deposit wallet %s", resolved.KeyReference(), depositWalletID)
 	}
 }
 

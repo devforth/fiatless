@@ -209,12 +209,9 @@ var overviewSQL = `
 	             FROM project_asset_accounts AS account
 	             JOIN active_project_asset_holds AS hold ON hold.project_asset_account_id = account.id
 	            WHERE account.chain_asset_id = asset.id), 0))::text AS ledger_available,
-	       (COALESCE((
+	       COALESCE((
 	           SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
-	            WHERE hold.chain_asset_id = asset.id AND hold.status = 'active'), 0)
-	        + CASE WHEN asset.standard = 'native' THEN COALESCE((
-	           SELECT sum(sweep.amount) FROM evm_sweep_fee_reservations AS sweep
-	            WHERE sweep.blockchain_id = asset.blockchain_id AND sweep.status = 'active'), 0) ELSE 0 END)::text AS held,
+	            WHERE hold.chain_asset_id = asset.id AND hold.status = 'active'), 0)::text AS held,
 	       (CASE
 	            -- The gates read the chain now: the reading, less what the ledger took from the treasury above it.
 	            WHEN runtime.namespace = 'xrpl' AND asset.standard = 'native' THEN (

@@ -51,30 +51,13 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatalf("unresolved reorg principal balance = %#v", principal)
 	}
 
-	now := databaseTime(t, fixture.broadcast.db)
-	result := fixture.broadcast.db.Table("outbound_canonical_reorg_cases").
-		Where("withdrawal_id = ? AND status = 'open'", settled.WithdrawalID).
-		Updates(map[string]any{
-			"status": "operator_attention", "operator_attention_at": now, "updated_at": now,
-		})
-	if result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("escalate reorg case: rows=%d err=%v", result.RowsAffected, result.Error)
-	}
-	withdrawal, err = store.GetWithdrawal(t.Context(), settled.WithdrawalID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertExternalReorgWithdrawalStatus(
-		t, withdrawal, "reorged", models.WithdrawalStatusConfirmed,
-	)
-
 	unsafeAt := databaseTime(t, fixture.broadcast.db)
 	if err := fixture.broadcast.db.Exec(`
 		UPDATE outbound_canonical_reorg_cases
 		   SET status = 'resolved', resolved_at = ?, updated_at = ?
-		 WHERE withdrawal_id = ? AND status = 'operator_attention'
+		 WHERE withdrawal_id = ? AND status = 'open'
 	`, unsafeAt, unsafeAt, settled.WithdrawalID).Error; err == nil {
-		t.Fatal("operator-attention canonical reorg case was resolved without reappearance proof")
+		t.Fatal("an open canonical reorg case was resolved without reappearance proof")
 	}
 	if err := fixture.broadcast.db.Exec(`
 		UPDATE project_asset_accounts account
@@ -89,7 +72,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		   )
 		   AND account.status = 'frozen'
 	`, unsafeAt, settled.WithdrawalID).Error; err == nil {
-		t.Fatal("operator-attention canonical reorg accounts were manually unfrozen")
+		t.Fatal("an open canonical reorg case's accounts were manually unfrozen")
 	}
 
 	withdrawal, err = store.GetWithdrawal(t.Context(), settled.WithdrawalID)
@@ -105,7 +88,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	}
 	principal = externalReorgBalanceForAsset(t, balances, withdrawal.AssetID)
 	if principal.Available.String() != "0" || principal.Spendable {
-		t.Fatalf("operator-attention reorg principal balance = %#v", principal)
+		t.Fatalf("open reorg principal balance after the refused writes = %#v", principal)
 	}
 }
 

@@ -413,9 +413,9 @@ func seedBitcoinWithdrawal(
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
-			created_at, updated_at
+			created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 0.005::numeric, '0.005', 'address', ?,
-			'normal', 'queued', 10, now(), 'bitcoin-reorg-test', now(), now())`,
+			'normal', 'queued', 10, now(), 'bitcoin-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID,
 		destination)
 	return withdrawalID

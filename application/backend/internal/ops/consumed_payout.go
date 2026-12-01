@@ -255,8 +255,8 @@ func failConsumedPayoutRows(
 	person string, auditID uuid.UUID, now time.Time,
 ) (int64, error) {
 	replaced := tx.Exec(`
-		UPDATE evm_nonce_allocations SET status = 'replaced', terminal_at = ?, updated_at = ?
-		 WHERE id = ? AND status = ?`, now, now, allocation.AllocationID, allocation.Status)
+		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = ?
+		 WHERE id = ? AND status = ?`, now, allocation.AllocationID, allocation.Status)
 	if replaced.Error != nil {
 		return 0, fmt.Errorf("mark the payout's nonce taken: %w", replaced.Error)
 	}

@@ -9,8 +9,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// A scanner that reaches a sweep leg, an internal move or an EVM payout already deep confirms it before its lane links
-// it: link it here.
+// A scanner that reaches a consolidation, an internal move or an EVM payout already deep confirms it before its lane
+// links it: link it here.
 func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy string, now time.Time) error {
 	id, network, hash := transaction.ID, transaction.BlockchainID, transaction.TxHash
 	for _, link := range []struct {
@@ -18,28 +18,6 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 		sql  string
 		args []any
 	}{
-		{"account-model sweep leg", `
-			WITH leg AS (
-			    SELECT execution.id AS execution_id, intent.id AS intent_id,
-			           execution.source_address, execution.destination_address
-			      FROM evm_sweep_signed_transaction_intents AS intent
-			      JOIN evm_sweep_leg_executions AS execution
-			        ON execution.id = intent.evm_sweep_leg_execution_id
-			       AND execution.blockchain_id = intent.blockchain_id
-			     WHERE intent.blockchain_id = ? AND intent.tx_hash = ? AND execution.status = 'broadcast'
-			), visible AS (
-			    INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
-			    SELECT ?, ?, 'sweep', ? FROM leg
-			    ON CONFLICT DO NOTHING
-			)
-			INSERT INTO evm_sweep_transaction_links (
-			    id, evm_sweep_leg_execution_id, signed_transaction_intent_id, chain_transaction_id, blockchain_id,
-			    tx_hash, source_address, destination_address, linked_by, linked_at, created_at)
-			SELECT gen_random_uuid(), leg.execution_id, leg.intent_id, ?, ?, ?,
-			       leg.source_address, leg.destination_address, ?, ?, ?
-			  FROM leg
-			ON CONFLICT DO NOTHING`,
-			[]any{network, hash, id, network, now, id, network, hash, linkedBy, now, now}},
 		// The lane's rows: the run's coins, then the treasury. No coins, or a coin naming the treasury, is its conflict.
 		{"Bitcoin consolidation", `
 			WITH run AS (

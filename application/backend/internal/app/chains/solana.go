@@ -15,11 +15,12 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/depositrecon"
 	depositreaders "fiatless/internal/depositrecon/readers"
-	"fiatless/internal/evmsweep"
 	historysolana "fiatless/internal/historybackfill/solana"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/repositories"
 	"fiatless/internal/solanaoutbound"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	solanatokenmeta "fiatless/internal/tokenmeta/solana"
@@ -46,7 +47,7 @@ type solanaConfig struct {
 
 	Outbound solanaoutbound.TaskConfig
 
-	Sweep evmsweep.SolanaSweepTaskConfig
+	Sweep solanaSweepConfig
 }
 
 type solanaChain struct {
@@ -56,7 +57,8 @@ type solanaChain struct {
 
 	bundle           *solanaruntime.Bundle
 	withdrawalWorker *solanaoutbound.Worker
-	sweepWorker      *evmsweep.SolanaSweepWorker
+	sweepWorker      *solanaoutbound.SweepWorker
+	sweepPlanner     *sweeps.Planner
 	custody          *tasks.Task
 	// The custody reader's own client; the deposit reconciliation reads through it too.
 	reads *solana_rpc.Client
@@ -114,94 +116,92 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose Solana withdrawal worker: %w", err)
 	}
-	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.HasHistory())
+	sweeper, planner, err := c.buildSweepLane(bundle.NetworkID(), bundle.HasHistory())
 	if err != nil {
 		return fmt.Errorf("compose Solana consolidation worker: %w", err)
 	}
 	c.withdrawalWorker = worker
-	c.sweepWorker = sweeper
+	c.sweepWorker, c.sweepPlanner = sweeper, planner
 	return nil
 }
 
-func (c *solanaChain) buildSweepWorker(
+func (c *solanaChain) buildSweepLane(
 	networkID uuid.UUID, hasHistory bool,
-) (*evmsweep.SolanaSweepWorker, error) {
+) (*solanaoutbound.SweepWorker, *sweeps.Planner, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
 	if !c.cfg.Sweep.Enabled || c.halt != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
-		return nil, refuseUnacceptedMainnetLane("SOLANA_SWEEP_ENABLED", "Solana", "devnet")
+		return nil, nil, refuseUnacceptedMainnetLane("SOLANA_SWEEP_ENABLED", "Solana", "devnet")
 	}
 	if c.manager == nil {
-		return nil, errors.New("Solana consolidation requires an initialized wallet manager")
-	}
-	if _, err := resolveSolanaSweepPolicies(c.cfg.Sweep); err != nil {
-		return nil, fmt.Errorf("resolve Solana consolidation configuration: %w", err)
+		return nil, nil, errors.New("Solana consolidation requires an initialized wallet manager")
 	}
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Solana"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	policies, err := solanaSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
-		[]evmsweep.PolicyNetwork{solanaSweepPolicyChain.network(networkID, 0, reference)})
+		[]sweeps.PolicyNetwork{solanaSweepPolicyChain.network(networkID, 0, reference)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
 	if !hasHistory {
-		return nil, errors.New(
+		return nil, nil, errors.New(
 			"Solana consolidation requires the wallet-history lane: every deposit " +
 				"wallet stays at history_sync_status = 'pending' without it, and the " +
-				"sweep claim query requires 'completed', so the lane would claim " +
+				"sweep planner plans only 'completed', so the lane would sweep " +
 				"nothing and report success")
 	}
-
-	sweepConfig := c.cfg.Sweep
-	// Own client: a balance read queued behind slot reads quotes a plan on a stale observation.
-	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
-	outbound, err := solanaoutbound.NewNodeRPC(rpcClient, "")
+	store, err := solanaoutbound.NewStore(c.deps.DB)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	node, err := evmsweep.NewSolanaSweepNode(rpcClient, outbound, "")
+	mainWallet, err := c.manager.GetMainWallet()
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("load Solana treasury wallet: %w", err)
 	}
-	observation, err := evmsweep.NewSolanaObservationNetwork(
-		networkID, reference, solanaSweepProviderID, node,
-	)
+	// The treasury pays every sweep's fee, so it co-signs each one.
+	treasury, err := solanaoutbound.NewKeySigner(mainWallet.GetPrivateKey())
 	if err != nil {
-		return nil, err
-	}
-	planning, err := evmsweep.NewSolanaPlanningNetwork(
-		networkID, reference, solanaSweepProviderID, node,
-		solanaoutbound.LamportsPerSignature,
-	)
-	if err != nil {
-		return nil, err
-	}
-	store, err := evmsweep.NewStore(c.deps.DB, policies)
-	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	keys, err := solanaoutbound.NewDepositKeys(wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	resolver, err := evmsweep.NewSolanaSourceSignerResolver(networkID, keys)
+	// Own client: a balance read queued behind slot reads prices a plan on a stale observation.
+	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
+	node, err := solanaoutbound.NewNodeRPC(rpcClient, "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	executions, err := evmsweep.NewSolanaExecutionStore(c.deps.DB, policies, resolver)
+	worker, err := solanaoutbound.NewSweepWorker(store, node, treasury, keys, c.cfg.Outbound.SweepWorkerConfig(networkID))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// Separate broadcaster: SolanaSweepNode cannot broadcast, so no observation or fee path can move money.
-	return evmsweep.NewSolanaSweepWorker(
-		store, executions, observation, planning, outbound,
-		sweepConfig.WorkerConfig(),
-	)
+	reads, err := solanaoutbound.NewReadNode(rpcClient, node)
+	if err != nil {
+		return nil, nil, err
+	}
+	planner, err := sweeps.NewPlanner(c.deps.DB, policies, solanaoutbound.SweepOwner+"-planner",
+		map[uuid.UUID]sweeps.Family{networkID: sweeps.SolanaFamily{
+			Node: reads, Network: sweeps.ReferenceNetwork{BlockchainID: networkID, Reference: reference},
+			LamportsPerSignature: solanaoutbound.LamportsPerSignature,
+		}})
+	if err != nil {
+		return nil, nil, err
+	}
+	return worker, planner, nil
+}
+
+func (c *solanaChain) sweepTasks() []tasks.Task {
+	if c.sweepWorker == nil {
+		return nil
+	}
+	return append(c.sweepWorker.Tasks(c.cfg.Outbound), sweepPlannerTask("solana", c.sweepPlanner, c.cfg.Sweep.PollInterval))
 }
 
 // Its own client, as each history reader has: none starves another's rate limit.
@@ -347,9 +347,7 @@ func (c *solanaChain) Tasks() []tasks.Task {
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}
-	if c.sweepWorker != nil {
-		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
-	}
+	out = append(out, c.sweepTasks()...)
 	if history := c.bundle.HistoryTask(); history != nil {
 		out = append(out, *history)
 	}
@@ -368,9 +366,7 @@ func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
 	}
-	if c.sweepWorker != nil {
-		expected = append(expected, c.sweepWorker.TaskNames(c.cfg.Sweep)...)
-	}
+	expected = append(expected, outbound.TaskNames(c.sweepTasks())...)
 	return validateCanonicalTaskCoverage("Solana", provided, expected)
 }
 
@@ -417,10 +413,10 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 }
 
 func (c *solanaChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
-	if c.sweepWorker == nil || c.bundle == nil {
+	if c.bundle == nil {
 		return nil
 	}
-	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
+	return plannerOpeners(c.sweepPlanner, c.bundle.NetworkID())
 }
 
 func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
@@ -471,13 +467,4 @@ func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 		MainDerivationPath: c.manager.MainDerivationPath(),
 		ChangeReason:       "initial Solana custody binding",
 	}, nil
-}
-
-const (
-	// Distinct from the withdrawal lane's "solana-jsonrpc" so an audit can tell which lane wrote a row.
-	solanaSweepProviderID = "solana-sweep-jsonrpc"
-)
-
-func resolveSolanaSweepPolicies(config evmsweep.SolanaSweepTaskConfig) (bool, error) {
-	return resolveSweepPolicies(config.Enabled, nil)
 }

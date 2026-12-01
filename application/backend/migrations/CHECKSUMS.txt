@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 181 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 184 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 182.
+# NEXT repair starts at version 185.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -261,6 +261,12 @@ c7184167869eb6aae69939671522922e1d13dd7416a56400e2c44fa73b33e65d  180_the_unswep
 ff2cfbf7085b8df8b1b4d0f9ecbf008b2571dbcc410105363050e72ff22b09c5  180_the_unswept_list_reads_sweep_withdrawals_and_verdicts.up.sql
 47632a78082d31c20a95a8052405a4e88e7fad918f8db19f2dc0b478100a055a  181_the_payout_lists_and_gauges_read_payouts_by_index.down.sql
 53a6a279bb3db0707c45de70a187781063f3d5142e67ad19210360dcec9cff58  181_the_payout_lists_and_gauges_read_payouts_by_index.up.sql
+d437a483cd4a6cc0344bddcb2506bd58b3ce740e636c271a9f7811da7c17eee1  182_the_old_sweep_engine_has_drained.down.sql
+a62419892352aec133fda4478ca14815f1028fbbf5f526da0b9e93d2f74104ec  182_the_old_sweep_engine_has_drained.up.sql
+01147eec9dd980d056d5d500aefc4bfd48d85c734f672e19bdf98a3e6776064f  183_the_console_lists_and_hears_sweeps_apart_from_payouts.down.sql
+06fd5e0f945cbcabefe330dc73a85da10b023744a482ecb3e5cc73cbe9134872  183_the_console_lists_and_hears_sweeps_apart_from_payouts.up.sql
+ea5106f2863cb245519ac16d60507b57007fb875669623cd64500f7edaaf4864  184_the_old_sweep_engine_leaves_the_schema.down.sql
+6ae71e8b2d68b93bc45ccafdf290b555a89e8fa5c0c3e080a902d89b4a1f7903  184_the_old_sweep_engine_leaves_the_schema.up.sql
 d9504cfa6ccd992dbfa21643f9db88a5ba30f7d1b8e2c2232f674e6e3adfade8  18_tron_hashes_take_their_native_spelling.down.sql
 11cdcfa1414b13b928609331055ca7cf684c2e3efc75957eaa4d97bcd879dd94  18_tron_hashes_take_their_native_spelling.up.sql
 53d6a6115319ff32e4ceb25c3916f68d5bab18c07468d9de258ec2f4a557d235  19_console_roles_carry_their_own_permissions.down.sql

@@ -31,11 +31,9 @@ const (
 func seedNonceCursor(t *testing.T, fixture preparationFixture, next uint64) {
 	t.Helper()
 	testutil.MustExec(t, fixture.db, `
-		INSERT INTO evm_account_nonce_states (
-			id, blockchain_id, address, next_nonce, observed_pending_nonce, observed_at, version, metadata)
-		VALUES (?, ?, ?, ?::numeric, ?::numeric, clock_timestamp(), 0, '{}'::jsonb)`,
-		uuid.New(), fixture.blockchainID, fixture.signerAddress,
-		strconv.FormatUint(next, 10), strconv.FormatUint(next, 10))
+		INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce, version)
+		VALUES (?, ?, ?, ?::numeric, 0)`,
+		uuid.New(), fixture.blockchainID, fixture.signerAddress, strconv.FormatUint(next, 10))
 }
 
 type nonceDrift struct {

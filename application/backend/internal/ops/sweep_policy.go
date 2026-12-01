@@ -22,7 +22,7 @@ type SetSweepPolicyRequest struct {
 	Reason             string
 }
 
-// A parameter, not an import: evmsweep imports packages whose tests import ops.
+// A parameter, not an import: sweeps imports packages whose tests import ops.
 type SweepPolicyValidator func(
 	namespace string, standard models.AssetStandard, decimals *int, minimum, retain string,
 ) (string, string, error)

@@ -7,6 +7,7 @@ import {
   addExactDecimals, formatAssetAmount, isNonZeroExactDecimal, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS,
 } from "./exactDecimal.js";
 import { currentPrice, referenceState, type Rate } from "./rates.js";
+import { sweepMark } from "./sweeps.js";
 import { gapLine, refusalLine, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
 import type { Shortfall } from "./treasuryReceive.js";
 
@@ -372,10 +373,12 @@ export type LatestItem = {
   amount: string | null; state: string; waiting_for_funds?: boolean; at: string | null;
   /** The network's name when the caller already has it (a sweep read per network). */
   title?: string;
+  /** A sweep's, as sweepMark words it. */
+  sent?: boolean; failure_code?: string | null; waiting_code?: string | null;
 };
 export type LatestRow = {
   key: string; kind: LatestKind; type: string; network: string; chain: string;
-  word: string; tone: "good" | "warn" | "bad" | "ok"; icon: "check" | "clock" | "warning" | "cross";
+  word: string; tone: "good" | "warn" | "bad" | "ok"; icon: "check" | "clock" | "warning" | "cross" | "failed";
   amount: string; ago: string;
   /** The row's own page, or "" for a viewer who may not open it. */
   href: string;
@@ -385,14 +388,22 @@ const MOVED: Record<string, [string, LatestRow["tone"], LatestRow["icon"]]> = {
   detected: ["Confirming", "ok", "clock"], confirming: ["Confirming", "ok", "clock"],
   confirmed: ["Confirmed", "good", "check"], reverted: ["Reverted", "bad", "cross"],
 };
-const STATES: Record<LatestKind, Record<string, [string, LatestRow["tone"], LatestRow["icon"]]>> = {
+const STATES: Record<Exclude<LatestKind, "sweep">, Record<string, [string, LatestRow["tone"], LatestRow["icon"]]>> = {
   payment: MOVED,
   payout: {
     queued: ["Queued", "ok", "clock"], signing: ["Signing", "ok", "clock"], broadcast: ["Sent", "ok", "clock"],
     confirming: ["Confirming", "ok", "clock"], confirmed: ["Confirmed", "good", "check"], failed: ["Failed", "bad", "cross"],
   },
-  sweep: { completed: ["Confirmed", "good", "check"], failed: ["Failed", "bad", "cross"] },
   treasury: MOVED,
+};
+const markOf = (kind: LatestKind, item: LatestItem): [string, LatestRow["tone"], LatestRow["icon"]] => {
+  if (kind === "sweep") {
+    const mark = sweepMark({ status: item.state, sent: item.sent === true, failure_code: item.failure_code ?? null,
+      waiting_code: item.waiting_code ?? null });
+    return [mark.word, mark.tone, mark.icon];
+  }
+  if (kind === "payout" && item.state === "queued" && item.waiting_for_funds) return ["Waiting for funds", "warn", "warning"];
+  return STATES[kind][item.state] ?? [item.state, "ok", "clock"];
 };
 const TYPES: Record<LatestKind, string> = { payment: "Payment", payout: "Payout", sweep: "Sweep", treasury: "Top-up" };
 
@@ -413,9 +424,7 @@ export function latestRows(
     .sort((a, b) => Date.parse(b.item.at ?? "") - Date.parse(a.item.at ?? "") || a.item.id.localeCompare(b.item.id))
     .slice(0, 6)
     .map(({ kind, item }) => {
-      const [word, tone, icon] = kind === "payout" && item.state === "queued" && item.waiting_for_funds
-        ? ["Waiting for funds", "warn", "warning"] as const
-        : STATES[kind][item.state] ?? (kind === "sweep" ? ["Sweeping", "ok", "clock"] as const : [item.state, "ok", "clock"] as const);
+      const [word, tone, icon] = markOf(kind, item);
       const out = kind === "payout" || (kind === "treasury" && (item.amount ?? "").startsWith("-"));
       const sign = kind === "sweep" ? "" : out ? "−" : "+";
       const amount = item.amount === null ? "" : `${sign}${holding(item.amount.replace(/^-/, ""), item.symbol ?? "").trim()}`;

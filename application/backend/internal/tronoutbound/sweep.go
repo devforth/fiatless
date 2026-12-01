@@ -24,7 +24,7 @@ import (
 const SweepStaleCode = "sweep_stale"
 
 // A deposit key that derives another address signs nothing; its wallet's asset is set aside at once.
-const DepositKeyMismatchCode = "deposit_key_mismatch"
+const DepositKeyMismatchCode = outbound.DepositKeyMismatchCode
 
 // The sweep instance: a deposit wallet's own key signs each sweep, which holds only its fee, its row's cap. It never
 // records or lifts a treasury refusal or a payout fee-limit hold: a deposit's simulation tells neither.
@@ -52,11 +52,7 @@ func NewSweepWorker(store *Store, node Node, keys *DepositKeys, config WorkerCon
 // A token sweep behind its gas top-up waits until the top-up confirmed with no reorg case open on it, and every sweep
 // until the project's native account can hold its fee: unclaimed, so neither wait spends an attempt.
 var sweepClaimable = `
-	AND (candidate.after_withdrawal_id IS NULL OR EXISTS (
-	     SELECT 1 FROM withdrawals AS top_up
-	      WHERE top_up.id = candidate.after_withdrawal_id AND top_up.status = 'confirmed'
-	        AND NOT EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg
-	                         WHERE reorg.withdrawal_id = top_up.id AND reorg.status <> 'resolved')))
+	AND ` + outbound.ToppedUp("candidate") + `
 	AND candidate.max_fee_atomic <= COALESCE((
 	     SELECT sum(holdable.atomic) FROM (` +
 	sqlfrag.NativeHoldable("account.blockchain_id = candidate.blockchain_id") + `) AS holdable), 0)`
@@ -259,11 +255,11 @@ func (w *SweepWorker) endRefused(ctx context.Context, execution Execution, code,
 	ctx, cancel := outbound.RecordContext(ctx)
 	defer cancel()
 	if err := w.store.db.WithContext(ctx).Exec(`
-		INSERT INTO sweep_verdicts AS verdict (deposit_wallet_id, chain_asset_id, verdict, decided_at, withdrawal_id)
-		SELECT sweep.source_wallet_id, sweep.chain_asset_id, ?, clock_timestamp(), sweep.id
+		INSERT INTO sweep_verdicts AS verdict (deposit_wallet_id, chain_asset_id, verdict, decided_at)
+		SELECT sweep.source_wallet_id, sweep.chain_asset_id, ?, clock_timestamp()
 		  FROM withdrawals AS sweep WHERE sweep.id = ? AND sweep.kind = 'sweep'
 		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
-		   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at, withdrawal_id = EXCLUDED.withdrawal_id`,
+		   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at`,
 		verdict, execution.Lease.WithdrawalID).Error; err != nil {
 		return fmt.Errorf("record the refused sweep's verdict: %w", err)
 	}

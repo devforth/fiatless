@@ -230,17 +230,19 @@ groups:
   - name: fiatless-outbound
     rules:
       - alert: WithdrawalsNotLeavingTheQueue
-        expr: fiatless_withdrawals{status="queued"} > 0
+        # Payouts alone: a sweep or gas top-up may wait queued for its gas, its funds or its quiet period
+        # (LaneMakingNoProgress for the sweeps lane and DepositsNotSwept see those).
+        expr: fiatless_withdrawals{status="queued", kind="payout"} > 0
         for: 30m
         labels:
           severity: page
         annotations:
-          summary: "Withdrawals have sat queued for 30 minutes; the outbound lane is not claiming work."
+          summary: "Payouts have sat queued for 30 minutes; the payout lane is not claiming them."
           runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
 
       - alert: PayoutsOverTheFeeLimit
         # A Tron token payout signed short would burn its limit, and a Bitcoin node's estimate above the ceiling is not paid.
-        expr: fiatless_withdrawals_over_the_fee_limit > 0
+        expr: fiatless_withdrawals_over_the_fee_limit{kind="payout"} > 0
         for: 10m
         labels:
           severity: page
@@ -251,7 +253,7 @@ groups:
       - alert: PayoutNotOnChain
         # A payout the node keeps refusing stays broadcast with no case and no failing lane; this is its page.
         # An hour is a default; tune it to the slowest network's inclusion time.
-        expr: fiatless_withdrawal_unlanded_seconds > 3600
+        expr: fiatless_withdrawal_unlanded_seconds{kind="payout"} > 3600
         for: 5m
         labels:
           severity: page
@@ -341,8 +343,9 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
 
       - alert: LaneItemSetAside
-        # One payout, sweep wallet, reconciliation case or history job failed the same way five times in a row.
+        # One payout, sweep, gas top-up, reconciliation case or history job failed the same way five times in a row.
         # Its lane moved on without it; nothing retries it until an operator returns it, or fails a payout for good.
+        # A deposit key that derives another address is set aside at once and pages as DepositKeyDerivesAnotherAddress.
         expr: fiatless_lane_items_quarantined > 0
         for: 5m
         labels:
@@ -354,9 +357,9 @@ groups:
   - name: fiatless-consolidation
     rules:
       - alert: DepositsNotSwept
-        # A confirmed deposit of an asset with a sweep policy that no sweep has settled or found below the
-        # policy, or a Bitcoin deposit coin no consolidation took. Six hours is a default; tune it to the
-        # deployment's policies and fee ceilings.
+        # A confirmed deposit of an asset with a sweep policy that no sweep has confirmed since, nor the planner
+        # found empty or below its minimum, or a Bitcoin deposit coin no consolidation took. Six hours is a default;
+        # tune it to the deployment's policies and fee ceilings.
         expr: fiatless_deposit_unswept_seconds > 21600
         for: 15m
         labels:
@@ -366,8 +369,8 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
 
       - alert: SweepsWaitingForNativeFunds
-        # The project's native balance on the network cannot cover a queued sweep's fee hold. Sweeps wait, spending no
-        # attempt; the network's payouts hold their fees from the same balance.
+        # The project's native balance on the network cannot hold a queued sweep's fee ceiling. Sweeps wait unclaimed,
+        # spending no attempt; the network's payouts hold their fees from the same balance.
         expr: fiatless_sweeps_waiting_for_native_funds > 0
         for: 15m
         labels:
@@ -376,16 +379,27 @@ groups:
           summary: "The project is short of native on network {{ $labels.network }}: {{ $value }} sweeps wait for their fee holds."
           runbook: docs/runbooks/lane-backlog-alerts.md#sweepswaitingfornativefunds
 
-      - alert: ConsolidationSessionsNotDraining
-        # Consolidation funds the treasury, and withdrawals spend the treasury
-        # only. A stalled consolidation lane is a payout outage on a delay.
-        expr: sum(fiatless_evm_sweep_sessions{status=~"queued|planning"}) > 0
-        for: 2h
+      - alert: SweepNotOnChain
+        # A sweep or gas top-up the node keeps refusing stays broadcast; on EVM a gas top-up holds the treasury's
+        # nonce, so its network's payouts queue behind it (WithdrawalsNotLeavingTheQueue).
+        expr: fiatless_withdrawal_unlanded_seconds{kind=~"sweep|gas_top_up"} > 3600
+        for: 5m
         labels:
           severity: ticket
         annotations:
-          summary: "EVM consolidation sessions have not reached a plan in 2 hours."
-          runbook: docs/runbooks/lane-backlog-alerts.md#consolidationsessionsnotdraining
+          summary: "A {{ $labels.kind }} broadcast more than an hour ago is in no block on network {{ $labels.network }}."
+          runbook: docs/runbooks/lane-backlog-alerts.md#sweepnotonchain
+
+      - alert: DepositKeyDerivesAnotherAddress
+        # Set aside at once, not after five failures: the seed or the recorded path is not the one that issued the
+        # address, so nothing can sign for its money until that seed is back. Other wallets keep sweeping.
+        expr: fiatless_deposit_keys_set_aside > 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "A customer address on network {{ $labels.network }} has a key that derives another address; nothing sweeps it."
+          runbook: docs/runbooks/lane-backlog-alerts.md#depositkeyderivesanotheraddress
 
       - alert: BitcoinConsolidationStalled
         expr: sum(fiatless_bitcoin_sweep_runs{status=~"queued|signing"}) > 0
@@ -406,34 +420,6 @@ groups:
         annotations:
           summary: "A Bitcoin consolidation has been in flight for 12 hours without confirming."
           runbook: docs/runbooks/lane-backlog-alerts.md#bitcoinconsolidationstalled
-
-      - alert: SweepReconciliationNeedsAnOperator
-        expr: fiatless_evm_sweep_reconciliation_cases{status="operator_attention"} > 0
-        for: 5m
-        labels:
-          severity: page
-        annotations:
-          summary: "EVM sweep reconciliation cases are parked for human resolution."
-          runbook: docs/runbooks/lane-backlog-alerts.md#sweepreconciliationneedsanoperator
-
-      - alert: SweepReconciliationNotResolving
-        expr: sum(fiatless_evm_sweep_reconciliation_cases{status=~"pending|retry|running"}) > 0
-        for: 1h
-        labels:
-          severity: ticket
-        annotations:
-          summary: "EVM sweep reconciliation cases have stayed open for an hour; the node may not be answering."
-          runbook: docs/runbooks/lane-backlog-alerts.md#sweepreconciliationnotresolving
-
-      - alert: SweepReorgCasesOpen
-        # A parked case holds the network's freeze as an open one does.
-        expr: sum(fiatless_evm_sweep_reorg_cases{status=~"open|operator_attention"}) > 0
-        for: 15m
-        labels:
-          severity: page
-        annotations:
-          summary: "A settled sweep transaction was orphaned by a chain reorganisation; the network's payouts wait."
-          runbook: docs/runbooks/lane-backlog-alerts.md#sweepreorgcasesopen
 
   - name: fiatless-deposit-reconciliation
     rules:

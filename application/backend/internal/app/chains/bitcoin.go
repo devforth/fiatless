@@ -549,15 +549,16 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 
 // Sweep now: the lane's own open, past the network's auto sweep switch.
 type bitcoinSweepOpener struct {
-	worker  *bitcoinoutbound.Worker
-	network bitcoinoutbound.SweepNetwork
+	worker   *bitcoinoutbound.Worker
+	network  bitcoinoutbound.SweepNetwork
+	settings bitcoinoutbound.SweepSettings
 }
 
 func (o bitcoinSweepOpener) QueueSessionsNow(ctx context.Context, networkID uuid.UUID) error {
 	if networkID != o.network.BlockchainID {
 		return bitcoinoutbound.ErrInvalidWorker
 	}
-	return o.worker.OpenSweepNow(ctx, o.network)
+	return o.worker.OpenSweepNow(ctx, o.network, o.settings)
 }
 
 func (c *bitcoinChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
@@ -565,7 +566,7 @@ func (c *bitcoinChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 		return nil
 	}
 	return map[uuid.UUID]SweepSessionOpener{
-		c.sweepNetwork.BlockchainID: bitcoinSweepOpener{worker: c.sweepWorker, network: c.sweepNetwork},
+		c.sweepNetwork.BlockchainID: bitcoinSweepOpener{worker: c.sweepWorker, network: c.sweepNetwork, settings: c.cfg.Sweep},
 	}
 }
 

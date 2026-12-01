@@ -137,12 +137,8 @@ func laneAddress(withdrawal string) string {
 	return `lower(COALESCE(` + withdrawal + `.source_address, signer.main_address))`
 }
 
-// A sweep behind a gas top-up waits until the top-up is confirmed and no reorg case of it is open.
-const toppedUp = ` AND (withdrawal.after_withdrawal_id IS NULL OR EXISTS (
-	SELECT 1 FROM withdrawals AS top_up
-	 WHERE top_up.id = withdrawal.after_withdrawal_id AND top_up.status = 'confirmed'
-	   AND NOT EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg
-	                    WHERE reorg.withdrawal_id = top_up.id AND reorg.status <> 'resolved')))`
+// A sweep behind a gas top-up waits until the top-up confirmed with no reorg case open, or ended as gas already there.
+var toppedUp = ` AND ` + outbound.ToppedUp("withdrawal")
 
 func (row claimedLeaseRow) lease() Lease {
 	return Lease{

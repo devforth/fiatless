@@ -181,7 +181,8 @@ func createWithdrawal(
 	_, err := store.CreateQueuedWithdrawal(
 		context.Background(), admissionClaim(label),
 		repositories.CreateWithdrawalParams{
-			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
 			DestinationType:    string(models.WithdrawalDestinationAddress),
 			FeePolicy:          string(models.WithdrawalFeePolicyNormal),

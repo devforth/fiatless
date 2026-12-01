@@ -69,7 +69,7 @@ const REASONS: [string, string, "warning" | "neutral"][] = [
   ["account_frozen", "A reorg froze this asset's ledger account", "warning"],
   ["movement_unconfirmed", "Waiting for a treasury movement to confirm", "neutral"],
   ["payout_unsettled", "Waiting for a payout to settle", "neutral"],
-  ["sweep_unlinked", "Waiting for a consolidation to be linked", "neutral"],
+  ["sweep_unlinked", "Waiting for a sweep to be linked", "neutral"],
   ["movement_unposted", "Waiting for a treasury movement to reach the ledger", "neutral"],
   ["evaluating", "Checking the latest reading", "neutral"],
   ["awaiting_new_reading", "Counted at this reading; waiting for the next one", "neutral"],

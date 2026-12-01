@@ -146,9 +146,9 @@ func TestAPayoutQueuedBehindARepeatedOneIsClaimed(t *testing.T) {
 	testutil.MustExec(t, fixture.db, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 		                         destination_type, destination_address, fee_policy, status, next_attempt_at,
-		                         requested_by, max_attempts)
+		                         requested_by, max_attempts, external_id)
 		SELECT ?, blockchain_id, chain_asset_id, 1, 2, '2', 'address', destination_address, 'normal',
-		       'queued', next_attempt_at + interval '1 second', requested_by, 10
+		       'queued', next_attempt_at + interval '1 second', requested_by, 10, gen_random_uuid()::text
 		  FROM withdrawals WHERE id = ?`, behind, fixture.withdrawalIDs[0])
 	if execution, err := fixture.store.claimAllNetworks(t.Context(), "behind-worker", time.Minute); err != nil ||
 		execution.Lease.WithdrawalID != behind {

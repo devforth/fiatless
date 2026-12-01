@@ -659,8 +659,8 @@ func TestAChangedOutcomesCaseEndsByHandOnlyWithItsSettlementRestored(t *testing.
 		exec(`
 			UPDATE outbound_canonical_reorg_cases
 			   SET status = 'resolved', resolved_at = clock_timestamp(), updated_at = clock_timestamp(),
-			       superseded_reason_code = 'closed_by_operator', superseded_audit_event_id = ?
-			 WHERE withdrawal_id = ? AND status = 'open'`, audit, f.withdrawalID),
+			       superseded_reason_code = 'closed_by_operator'
+			 WHERE withdrawal_id = ? AND status = 'open'`, f.withdrawalID),
 	}
 	err := tryAsRuntime(t, f.db, supersede...)
 	testutil.RequireRefusal(t, err, "23514",

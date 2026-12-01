@@ -320,33 +320,35 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 	}
 }
 
-func TestASweepWaitsWhenTheCoinsAreNotWorthMoving(t *testing.T) {
+// The open asks what its claim would take (BITCOIN_SWEEP_MINIMUM_SAT included): coins below it open no run, by the
+// schedule or by Sweep now, and coins that reach it open one (TABLE-AUDIT 11-27, nile2 run 627c0d4b).
+func TestNoSweepOpensOverCoinsBelowTheMinimum(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 20_000)
-
+	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 15_000)
 	settings := fixture.sweepSettings()
-	settings.MinimumSweepSat = 5_000_000
-	node := &stubNode{outcome: SendAccepted}
-	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
+	settings.MinimumSweepSat = 100_000
+	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
-		t.Fatalf("open a sweep: %v", err)
+		t.Fatalf("the scheduled open: %v", err)
 	}
-	if err := worker.SweepNext(context.Background(), settings); err != nil {
-		t.Fatalf("a sweep below the minimum reported an error instead of waiting: %v", err)
+	if err := worker.OpenSweepNow(context.Background(), fixture.sweepNetwork(), settings); err != nil {
+		t.Fatalf("Sweep now: %v", err)
 	}
-	if node.calls != 0 {
-		t.Fatalf("the node was called %d times for a sweep that should not have run", node.calls)
+	if got := fixture.scalar(t, `SELECT count(*)::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?`,
+		fixture.blockchainID); got != "0" {
+		t.Fatalf("%s runs opened over 15,000 sat against a 100,000 sat minimum, want none", got)
+	}
+
+	// Exactly the minimum, before the fee, is what the claim's selection could still send.
+	fixture.moreDepositCoins(t, address, 1, 85_000)
+	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
+		t.Fatalf("the scheduled open: %v", err)
 	}
 	if got := fixture.scalar(t, `
-		SELECT status FROM bitcoin_sweep_runs WHERE blockchain_id = ?
-	`, fixture.blockchainID); got != "queued" {
-		t.Fatalf("run status = %q, want queued", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*)::text FROM bitcoin_utxos
-		 WHERE blockchain_id = ? AND status = 'reserved'`, fixture.blockchainID); got != "0" {
-		t.Fatalf("%s coins reserved by a sweep that did not run", got)
+		SELECT COALESCE(string_agg(status, ','), 'none') FROM bitcoin_sweep_runs WHERE blockchain_id = ?`,
+		fixture.blockchainID); got != "queued" {
+		t.Fatalf("runs = %s once the coins reach the minimum, want one queued", got)
 	}
 }
 
@@ -625,35 +627,50 @@ func TestDustCannotCrowdOutARealDeposit(t *testing.T) {
 	}
 }
 
-// Dust alone is a wait like any sweep not worth making, not a failed delivery.
-func TestDustAloneWaitsWithoutSpendingAttempts(t *testing.T) {
+// A run an earlier open left over dust alone (nile2 run 627c0d4b, queued over one 15,000 sat coin) is retired by its
+// next claim under a named reason, its attempt refunded and nothing sent; the next open waits for coins that reach it.
+func TestARunOpenOverDustAloneIsRetiredBelowTheMinimum(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
 	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 300)
 	fixture.moreDepositCoins(t, address, 3, 300)
+	mustExec(t, fixture.db, `
+		INSERT INTO bitcoin_sweep_runs (id, blockchain_id, chain_asset_id, status, treasury_address, next_attempt_at,
+		                                created_by)
+		VALUES (gen_random_uuid(), ?, ?, 'queued', ?, clock_timestamp(), 'fiatless-bitcoin-sweep')`,
+		fixture.blockchainID, fixture.assetID, fixture.treasury)
 	node := &stubNode{outcome: SendAccepted}
-	worker, err := NewWorker(fixture.store, node, &stubFees{rate: 20}, fixture.sweepSigner(t), WorkerConfig{
-		Owner: "sweep-worker", NetworkIDs: []uuid.UUID{fixture.blockchainID},
-		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute, ProviderID: "bitcoin-core",
-	})
-	if err != nil {
-		t.Fatalf("build the sweep worker: %v", err)
-	}
-	fixture.sweepCycles(t, worker, 3)
+	fixture.sweepCycles(t, fixture.sweepWorker(t, node, &stubFees{rate: 20}), 3)
 	if got := fixture.scalar(t, `
-		SELECT status || '/' || attempt_count FROM bitcoin_sweep_runs WHERE blockchain_id = ?`,
-		fixture.blockchainID); got != "queued/0" || node.calls != 0 {
-		t.Fatalf("run = %s after %d sends over dust alone, want queued/0 and no send", got, node.calls)
+		SELECT string_agg(status || '/' || COALESCE(failure_code, '-') || '/' || attempt_count, ',')
+		  FROM bitcoin_sweep_runs WHERE blockchain_id = ?`, fixture.blockchainID); got != "failed/below_sweep_minimum/0" ||
+		node.calls != 0 {
+		t.Fatalf("runs = %s after %d sends over dust alone, want one failed/below_sweep_minimum/0 and no send",
+			got, node.calls)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*)::text FROM bitcoin_utxos WHERE blockchain_id = ? AND status = 'available'`,
+		fixture.blockchainID); got != "4" {
+		t.Fatalf("%s of the 4 dust coins are still available, want all", got)
+	}
+
+	fixture.moreDepositCoins(t, address, 1, 50_000)
+	fixture.sweepCycles(t, fixture.sweepWorker(t, node, &stubFees{rate: 20}), 1)
+	if got := fixture.scalar(t, `
+		SELECT string_agg(status, ',' ORDER BY created_at) FROM bitcoin_sweep_runs WHERE blockchain_id = ?`,
+		fixture.blockchainID); got != "failed,broadcast" || node.calls != 1 {
+		t.Fatalf("runs = %s after %d sends, want the retired run and one consolidation", got, node.calls)
 	}
 }
 
+// Coins that reach the minimum before the fee but not after it wait for the fee to fall or for more coins, unpaid.
 func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 20_000)
+	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 100_500)
 
 	settings := fixture.sweepSettings()
-	settings.MinimumSweepSat = 5_000_000
+	settings.MinimumSweepSat = 100_000
 	node := &stubNode{outcome: SendAccepted}
 	// No retry delay, so every cycle below can claim the run again at once.
 	worker, err := NewWorker(fixture.store, node, &stubFees{rate: 10}, fixture.sweepSigner(t), WorkerConfig{

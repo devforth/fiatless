@@ -42,9 +42,9 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 	mustExec(t, fixture.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at)
+			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id)
 		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
-		       destination_type, ?, fee_policy, 'queued', now(), requested_by, now(), now()
+		       destination_type, ?, fee_policy, 'queued', now(), requested_by, now(), now(), gen_random_uuid()::text
 		  FROM withdrawals WHERE id = ?`, customer, fixture.withdrawalID)
 
 	processor, err := NewProcessor(fixture.db, "tron-payout-confirmations")

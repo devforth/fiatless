@@ -881,8 +881,10 @@ state no version describes. Read the job output, decide whether the partial
 change is safe, repair forward with a new migration, and keep the applications
 on their previous digests until it is resolved. Migration 123 refusing
 because its tables stayed in use (`stayed in use for 30 s`, see
-[Deploy](#deploy)) and migration 149 refusing a server older than PostgreSQL
-18 (`needs PostgreSQL 18 or newer`) are the exceptions: both applied nothing,
+[Deploy](#deploy)), migration 149 refusing a server older than PostgreSQL
+18 (`needs PostgreSQL 18 or newer`) and migrations 182 and 184 refusing an
+undrained old sweep engine (`old_sweeps_not_drained`, see
+[the sweep cutover](sweep-cutover.md)) are the exceptions: each applied nothing,
 so [forcing the recorded version](#forcing-the-recorded-version) back is safe.
 
 ## Verifying the contract

@@ -40,8 +40,8 @@ only before deploys had gaps of 17 minutes to 4.5 days (restore drill,
 acceptance check was 41 minutes: BSC testnet started 6,253 blocks behind and
 was the last scanner to catch up. Estimate each network's catch-up
 as the blocks made since the recovery point divided by the rate its scanner
-reaches on your node. Where Tron runs, the recovery is accepted 35 minutes
-after it opens at the soonest, past a Tron sweep leg's life
+reaches on your node. The recovery is accepted 5 minutes of block time after
+it opens at the soonest
 ([Recovering after a restore](#recovering-after-a-restore), step 4).
 
 ## Recommended options
@@ -115,7 +115,8 @@ take the backup once none is
 (`SELECT count(*) FROM withdrawals WHERE status = 'signing'` reads 0). While a
 due payout waits, each lane logs `a payout waits for an operator's hold on
 payout sends` at INFO every cycle, and the API shows it waiting as
-`network_unavailable`. Sweeps keep their own switches. A backup
+`network_unavailable`. Sweeps and gas top-ups wait too; Bitcoin's
+consolidation, which spends deposit coins alone, does not. A backup
 taken under the hold restores with it: once such a restore's recovery is
 accepted, payouts still wait for `release-payout-sends`. End the hold with:
 
@@ -396,16 +397,8 @@ statistics as the schema owner
    not time, so a Solana scanner must also hold 151 blocks, and an XRPL
    scanner 21 ledgers, made after those 5 minutes: a network that halted keeps
    the recovery open until it has made them, however late its clock is. A
-   Tron sweep leg, a gas top-up from the treasury among them, lives 30
-   minutes, so a Tron scanner of a family that is on must also hold the blocks
-   of the 30 minutes after those 5: accepted earlier, the restored sweep lane
-   could sign such a leg again while the old database's still lands, and the
-   treasury would pay the top-up twice, the first paging
-   **TreasuryOutflowNotByTheGateway**. With Tron on, the accept therefore
-   comes 35 minutes after the opening at the soonest; `fail-payout` does not
-   wait for it, since no sweep leg pays a payout. A Tron family that is off is
-   not waited for: turn it on no sooner than 30 minutes after the old instance
-   stopped. Every count starts at the
+   Tron sweep or gas top-up signs for the same 60 seconds as a payout, so Tron
+   waits for nothing more. Every count starts at the
    opening by the database server's clock: keep it synchronized (NTP), since
    one more than 5 minutes slow against the chains' block times would start
    them early, possibly before the old database's last send. Every
@@ -460,7 +453,7 @@ statistics as the schema owner
 
    One sent from a
    deposit address holds only that
-   address's sweeps until it lands (**DepositsNotSwept**, item 10, in
+   address's sweeps until it lands (**DepositsNotSwept**, item 8, in
    [lane-backlog-alerts.md](lane-backlog-alerts.md#depositsnotswept)). A
    Bitcoin send never expires either: on each Bitcoin network with a payout
    not yet sent, the Bitcoin payout lane (`BITCOIN_OUTBOUND_ENABLED` on) must

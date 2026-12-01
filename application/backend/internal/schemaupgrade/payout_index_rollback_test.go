@@ -52,6 +52,7 @@ func TestThePayoutIndexRollbackRestoresEachPriorDefinition(t *testing.T) {
 	}
 	rolledBack := errors.New("rolled back")
 	err = testutil.NewPostgresDB(t).Transaction(func(tx *gorm.DB) error {
+		beforeOldSweepSchemaDrop(t, tx)
 		raised := definitions(tx)
 		mustExec(t, tx, migrationBody(t, down))
 		restored := definitions(tx)

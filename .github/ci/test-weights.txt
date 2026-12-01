@@ -1,13 +1,12 @@
-415 fiatless/internal/repositories
 252 fiatless/internal/app
 200 fiatless/internal/ops
-183 fiatless/internal/evmsweep
 179 fiatless/internal/treasurycustody
 176 fiatless/internal/confirmationworker
 135 fiatless/internal/solanaoutbound
 132 fiatless/internal/evmoutbound
 115 fiatless/internal/server
 96 fiatless/internal/tronoutbound
+88 fiatless/internal/repositories
 87 fiatless/internal/depositrecon
 78 fiatless/internal/bitcoinoutbound
 76 fiatless/internal/schemaupgrade
@@ -61,6 +60,7 @@
 4 fiatless/internal/outbound
 3 fiatless/pkg/services/esplora
 3 fiatless/internal/wallets/walletmgr
+3 fiatless/internal/routes/sweeps
 3 fiatless/internal/constants
 2 fiatless/pkg/services/tronscan
 2 fiatless/pkg/grpcclient
@@ -104,7 +104,6 @@
 1 fiatless/internal/terminalsafe
 1 fiatless/internal/sqlfrag
 1 fiatless/internal/routes/transactions
-1 fiatless/internal/routes/sweeps
 1 fiatless/internal/routes
 1 fiatless/internal/reqctx
 1 fiatless/internal/models

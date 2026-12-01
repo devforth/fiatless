@@ -63,9 +63,9 @@ func seedXRPLIntentFixture(t *testing.T) *xrplIntentFixture {
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 10, '10', 'address', ?,
-			'normal', 'queued', now(), 'xrpl-test', now(), now())`,
+			'normal', 'queued', now(), 'xrpl-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, xrplDestination)
 
 	owner := "xrpl-outbound-test"

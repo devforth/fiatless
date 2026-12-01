@@ -11,7 +11,7 @@ export const SET_ASIDE_SQL = `
          q.failure_code, q.consecutive_failures, q.first_failed_at, q.quarantined_at
     FROM public.lane_item_quarantine AS q
     JOIN public.blockchains AS chain ON chain.id = q.blockchain_id
-   WHERE q.status = 'operator_attention'
+   WHERE q.quarantined_at IS NOT NULL
    ORDER BY q.quarantined_at DESC, q.id
    LIMIT 100
 `;
@@ -19,11 +19,11 @@ export const SET_ASIDE_SQL = `
 const CASE_SQL = `
   SELECT lane, item_id, chain_asset_id, failure_code, consecutive_failures
     FROM public.lane_item_quarantine
-   WHERE id = $1 AND status = 'operator_attention'
+   WHERE id = $1 AND quarantined_at IS NOT NULL
 `;
 
 // The lane's next claim takes the item again. The Go suite runs this exact text as the console's role.
-export const RETURN_SQL = `DELETE FROM public.lane_item_quarantine WHERE id = $1 AND status = 'operator_attention' RETURNING id`;
+export const RETURN_SQL = `DELETE FROM public.lane_item_quarantine WHERE id = $1 AND quarantined_at IS NOT NULL RETURNING id`;
 
 export function initQuarantineApi(app: express.Application, admin: AdminForth) {
   const client = () => admin.resource("wallets").dataConnector.client;

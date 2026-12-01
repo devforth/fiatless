@@ -149,7 +149,7 @@ func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 	enterEVMNativeSweepPolicy(t, db, skipped)
 
 	chain := evmCapabilityChain(t, db, networks)
-	worker, composed, err := chain.buildSweepWorker(
+	worker, _, composed, err := chain.buildSweepLane(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("one unready network suppressed the whole sweep lane: %v", err)
@@ -228,9 +228,11 @@ func evmCapabilityChain(
 			Mode:  config.ModeTestnet,
 			Sweep: validEVMSweepConfig(),
 		},
-		deps:           Deps{DB: db},
-		registry:       chainRegistry,
-		dynamicRuntime: dynamic,
+		// Provision sets it from the bundle before it composes the lanes.
+		sweepReorgDepth: 64,
+		deps:            Deps{DB: db},
+		registry:        chainRegistry,
+		dynamicRuntime:  dynamic,
 		dynamicDepositKeys: map[int64]*evmoutbound.DepositKeys{
 			evmSweepCompositionChainID: dynamicDepositKeysForTest(t, sweepManager),
 		},

@@ -104,16 +104,15 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 		t.Fatalf("%d payouts, want the first alone", payouts)
 	}
 
-	// The key's own behaviour is unchanged: past its 24 hours, a retry without a reference queues again.
+	// A payout without a reference is refused before anything is written: the schema requires one.
 	bare := referencedPayout(fixture.AssetID, "")
 	bare.ExternalID = nil
-	bareKey := "payout-" + uuid.NewString()
-	if _, err := store.CreateQueuedWithdrawal(ctx, externalClaim(bareKey), bare); err != nil {
-		t.Fatal(err)
+	if got, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), bare); !errors.Is(err,
+		repositories.ErrExternalAPIInvalid) {
+		t.Fatalf("a payout without a reference = %+v, %v; want ErrExternalAPIInvalid", got, err)
 	}
-	expireKey(t, db, bareKey)
-	if again, err := store.CreateQueuedWithdrawal(ctx, externalClaim(bareKey), bare); err != nil || again.Replayed {
-		t.Fatalf("a bare retry past its key's window = %+v, %v; want a second payout", again, err)
+	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 1 {
+		t.Fatalf("%d payouts after the bare one, want the first alone", payouts)
 	}
 
 	// The merchant reads it back, and every event of the payout names it.

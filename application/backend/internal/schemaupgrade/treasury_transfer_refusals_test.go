@@ -28,6 +28,7 @@ func TestARefusalMarkOnACustodyReadingMovesWithItsTime(t *testing.T) {
 	rolledBack := errors.New("rolled back")
 
 	err := db.Transaction(func(tx *gorm.DB) error {
+		beforeOldSweepSchemaDrop(t, tx)
 		mustExec(t, tx, migrationBody(t, transferRefusals+".down.sql"))
 		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 		mustExec(t, tx, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'trm', 'Refusal Mark', 'TRM')`,

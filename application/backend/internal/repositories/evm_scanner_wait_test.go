@@ -1,8 +1,8 @@
 package repositories_test
 
-// The EVM lanes wait out the scanner's back-pressure inside their tick, at most min(half a tick, 5 s) for a sweep and
-// min(a third of the retry delay, 5 s) for a payout. Each retry rechecks the gate it waits on, so nothing reserves,
-// signs or sends on evidence above the reference; back-pressure that outlasts the wait is named, never failed.
+// The EVM payout lane waits out the scanner's back-pressure inside its tick, at most min(a third of the retry delay,
+// 5 s). Each retry rechecks the gate it waits on, so nothing signs or sends on evidence above the reference;
+// back-pressure that outlasts the wait is named, never failed.
 
 import (
 	"context"
@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
-	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum"
@@ -31,136 +29,6 @@ type estimateHookNode struct {
 func (n *estimateHookNode) EstimateGas(ctx context.Context, call ethereum.CallMsg) (uint64, error) {
 	n.once.Do(n.hook)
 	return n.drainWorld.EstimateGas(ctx, call)
-}
-
-// The highest block any balance observation of the item was read at, and the scanner's reference now.
-func (f *drainFixture) evidenceAndReference(t *testing.T, walletID, assetID uuid.UUID) (evidence, reference int64) {
-	t.Helper()
-	evidence = f.scalar(t, `
-		SELECT COALESCE(max(position), -1) FROM (
-		    SELECT observation.block_position AS position
-		      FROM evm_sweep_balance_observations AS observation
-		      JOIN evm_sweep_items AS item ON item.id = observation.evm_sweep_item_id
-		     WHERE item.deposit_wallet_id = ? AND item.chain_asset_id = ?
-		    UNION ALL
-		    SELECT observation.block_position
-		      FROM evm_sweep_erc20_balance_observations AS observation
-		      JOIN evm_sweep_items AS item ON item.id = observation.evm_sweep_item_id
-		     WHERE item.deposit_wallet_id = ? AND item.chain_asset_id = ?) AS above`,
-		walletID, assetID, walletID, assetID)
-	reference = f.scalar(t, `SELECT next_position - ? FROM chain_sync_checkpoints WHERE id = ?`,
-		drainRequired, f.checkpointID)
-	return evidence, reference
-}
-
-// The block the active reservation's plan observed, or -1.
-func (f *drainFixture) reservedAt(t *testing.T, walletID, assetID uuid.UUID) int64 {
-	t.Helper()
-	return f.scalar(t, `
-		SELECT COALESCE(max(position), -1) FROM (
-		    SELECT observation.block_position AS position
-		      FROM evm_sweep_fee_reservations AS reservation
-		      JOIN evm_sweep_items AS item ON item.id = reservation.evm_sweep_item_id
-		      JOIN evm_sweep_native_plans AS plan ON plan.id = reservation.native_plan_id
-		      JOIN evm_sweep_balance_observations AS observation ON observation.id = plan.balance_observation_id
-		     WHERE item.deposit_wallet_id = ? AND item.chain_asset_id = ? AND reservation.status = 'active'
-		    UNION ALL
-		    SELECT observation.block_position
-		      FROM evm_sweep_fee_reservations AS reservation
-		      JOIN evm_sweep_items AS item ON item.id = reservation.evm_sweep_item_id
-		      JOIN evm_sweep_erc20_plans AS plan ON plan.id = reservation.erc20_plan_id
-		      JOIN evm_sweep_erc20_balance_observations AS observation
-		        ON observation.id = plan.erc20_balance_observation_id
-		     WHERE item.deposit_wallet_id = ? AND item.chain_asset_id = ? AND reservation.status = 'active') AS held`,
-		walletID, assetID, walletID, assetID)
-}
-
-// A rewind inside the count lands between a wallet's observation and its plan. It stays ("persistent": the tick waits
-// its whole budget, reserves nothing and is named, not failed) or the scanner passes the old tip again 1.5 s later
-// ("healed": the same tick reserves, on evidence at or below the reference). A 15-minute poll still waits only 5 s.
-func TestTheReserveWaitUnderARewind(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		standard string
-		heal     time.Duration
-		poll     time.Duration
-	}{
-		{"persistent/native", "native", 0, 6 * time.Second},
-		{"persistent/token", "token", 0, 6 * time.Second},
-		{"healed/native", "native", 1500 * time.Millisecond, bscSweepPoll},
-		{"healed/token", "token", 1500 * time.Millisecond, bscSweepPoll},
-		{"capped", "native", 0, 15 * time.Minute},
-	} {
-		t.Run(tc.name, func(t *testing.T) { runReserveWaitUnderARewind(t, tc.standard, tc.heal, tc.poll) })
-	}
-}
-
-func runReserveWaitUnderARewind(t *testing.T, standard string, heal, poll time.Duration) {
-	_, tick := tasks.Pace(poll)
-	budget := min(tick/2, evmoutbound.MaxScannerWait)
-	f := newDrainFixture(t, time.Second, "FOR UPDATE")
-	f.planAll(t)
-	sweeps := newSweepWorkerWithConfig(t, f.db, f.asset, f.world, &drainResolver{t: t, db: f.db},
-		evmsweep.SweepTaskConfig{
-			Owner: "rewind-wait-lane", LeaseDuration: 2 * time.Minute, PlanningPageSize: 100, PollInterval: poll,
-		}.WorkerConfig())
-	wallet, asset := f.nativeWallet, f.asset.NativeAssetID
-	if standard == "token" {
-		wallet, asset = f.tokenWallet, f.asset.TokenAssetID
-	}
-	tip := f.tip(t)
-	fired, rewound := false, error(nil)
-	healed := make(chan error, 1)
-	f.world.OnNext(drainGasEstimate+" from "+strings.ToLower(*wallet.Address), func() {
-		fired, rewound = true, f.tipAt(tip-3, 3)
-		if heal > 0 {
-			go func() { time.Sleep(heal); healed <- f.tipAt(tip, 0) }()
-		}
-	})
-	logs := captureSweepLaneLog(t)
-	var err error
-	var took time.Duration
-	for tick := 0; tick < 8 && !fired; tick++ {
-		began := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err = sweeps.ReserveNext(ctx)
-		cancel()
-		took = time.Since(began)
-		if err != nil {
-			t.Fatalf("tick %d: %v", tick, err)
-		}
-	}
-	if !fired || rewound != nil {
-		t.Fatalf("premise: the rewind did not land between the observation and the plan (fired %t): %v", fired, rewound)
-	}
-	if heal > 0 {
-		if healErr := <-healed; healErr != nil {
-			t.Fatal(healErr)
-		}
-	}
-	evidence, reference := f.evidenceAndReference(t, wallet.ID, asset)
-	reservedAt := f.reservedAt(t, wallet.ID, asset)
-	status := f.itemStatus(t, wallet.ID, asset)
-	report := fmt.Sprintf("tick took %s; item %s; evidence max %d, reference %d (tip %d), reserved plan observed %d\n%s"+
-		"\nlog:\n%s", took.Round(time.Millisecond), status, evidence, reference, f.tip(t), reservedAt, f.sweepReport(t),
-		logs.String())
-	if charged := f.scalar(t, drainChargedItems, f.asset.BlockchainID); charged != 0 {
-		t.Fatalf("%d items charged for the rewind:\n%s", charged, report)
-	}
-	if heal == 0 {
-		gaveUp := `msg="an EVM sweep gave up waiting for the scanner this tick" network_id=` +
-			f.asset.BlockchainID.String() + ` gate=none required=12 scanner_lag=3`
-		if status != "queued" || reservedAt >= 0 || evidence <= reference || !strings.Contains(logs.String(), gaveUp) {
-			t.Fatalf("not left queued and named while the evidence sat above the reference:\n%s", report)
-		}
-		if took < budget-300*time.Millisecond || took > budget+3*time.Second {
-			t.Fatalf("the tick waited %s, want its %s budget:\n%s", took, budget, report)
-		}
-		return
-	}
-	if status != "reserved" || reservedAt > reference || evidence > reference || took > budget {
-		t.Fatalf("not reserved in the same tick on evidence at or below the reference:\n%s", report)
-	}
 }
 
 // The payout's reservation guard refuses: the scanner falls past the count between the estimate and the preparation.

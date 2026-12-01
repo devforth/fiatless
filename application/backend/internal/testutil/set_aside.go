@@ -34,7 +34,7 @@ func ConsoleSetAsideSQL(t *testing.T, name string) string {
 func ReturnSetAside(t *testing.T, db *gorm.DB, item uuid.UUID) {
 	t.Helper()
 	var caseID uuid.UUID
-	if err := db.Raw(`SELECT id FROM lane_item_quarantine WHERE item_id = ? AND status = 'operator_attention'`,
+	if err := db.Raw(`SELECT id FROM lane_item_quarantine WHERE item_id = ? AND quarantined_at IS NOT NULL`,
 		item).Row().Scan(&caseID); err != nil {
 		t.Fatalf("find the set-aside case of %s: %v", item, err)
 	}
@@ -58,12 +58,13 @@ func FailSetAsideClears(t *testing.T, db *gorm.DB) (lift func()) {
 	return func() { MustExec(t, db, `DROP TRIGGER test_fail_set_aside_clear ON lane_item_quarantine`) }
 }
 
-// SetAsideState reads an item's case as status/failures/code, or "none".
+// SetAsideState reads an item's case as counting or operator_attention/failures/code, or "none".
 func SetAsideState(t *testing.T, db *gorm.DB, lane string, item uuid.UUID) string {
 	t.Helper()
 	var state string
 	if err := db.Raw(`
-		SELECT COALESCE(max(status || '/' || consecutive_failures || '/' || failure_code), 'none')
+		SELECT COALESCE(max(CASE WHEN quarantined_at IS NULL THEN 'counting' ELSE 'operator_attention' END || '/' ||
+		                    consecutive_failures || '/' || failure_code), 'none')
 		  FROM lane_item_quarantine WHERE lane = ? AND item_id = ?`, lane, item).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}

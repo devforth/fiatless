@@ -219,11 +219,9 @@ func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcast
 		models.WithdrawalReservationPurposeNetworkFee, "0.0001",
 	)
 
-	now := databaseTime(t, base.db)
 	nonceState := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: base.blockchainID, Address: testSignerAddress,
-		NextNonce: testutil.MustParseExactAmount("7"), ObservedPendingNonce: testutil.MustParseExactAmount("7"),
-		ObservedAt: now, Metadata: datatypes.JSON([]byte(`{"provider_id":"provider-primary"}`)),
+		NextNonce: testutil.MustParseExactAmount("7"),
 	}
 	createModel(t, base.db, &nonceState)
 	allocation := EVMNonceAllocation{
@@ -232,7 +230,6 @@ func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcast
 		Generation: int64(execution.Lease.AttemptCount), Nonce: testutil.MustParseExactAmount("0"),
 		AllocationFencingToken: 1, WithdrawalFencingToken: execution.Lease.FencingToken,
 		AllocatedBy: execution.Lease.Owner, Status: EVMNonceAllocationStatusAllocated,
-		Metadata: datatypes.JSON([]byte(`{"source":"broadcast_test"}`)),
 	}
 	createModel(t, base.db, &allocation)
 	if err := base.db.First(&allocation, "id = ?", allocation.ID).Error; err != nil {

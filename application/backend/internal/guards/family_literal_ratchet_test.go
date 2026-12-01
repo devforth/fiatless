@@ -47,8 +47,7 @@ var (
 		"internal/ops/fail_payout.go":                   3,
 		"internal/ops/payment_arrivals.go":              5,
 		"internal/ops/reanchor.go":                      1,
-		"internal/ops/recovery.go":                      8, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), recoverySweepWindows, the coin and issuer checks
-		"internal/ops/reorg_case.go":                    1,
+		"internal/ops/recovery.go":                      7, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), the coin and issuer checks
 		"internal/ops/spent_payout.go":                  1,
 		"internal/ops/unrequested_arrival.go":           1,
 		"internal/outbound/claim.go":                    3,
@@ -68,31 +67,24 @@ var (
 	// Files named after one family inside a shared package: a family's own door, reader or model, reached by name
 	// from shared code. Each is listed, so a family-named file is a decision and never a way past the pins above.
 	familyFilesInSharedPackages = map[string]int{
-		"internal/models/evm_sweep.go":                           0,
-		"internal/models/evm_sweep_balance_observation.go":       0,
-		"internal/models/evm_sweep_canonical_reorg.go":           0,
-		"internal/models/evm_sweep_erc20_balance_observation.go": 0,
-		"internal/models/evm_sweep_erc20_plan.go":                0,
-		"internal/models/evm_sweep_native_plan.go":               0,
-		"internal/ops/evm_untraceable_pass.go":                   1,
-		"internal/ops/solana_unreadable_check.go":                2,
-		"internal/ops/tron_unreadable_check.go":                  2,
-		"internal/routes/transactions/bitcoin_flow.go":           2,
-		"internal/sweeps/evm.go":                                 0,
-		"internal/sweeps/solana.go":                              1, // its fee policy version
-		"internal/sweeps/tron.go":                                1, // its fee policy version
-		"internal/sweeps/xrpl.go":                                1, // its fee policy version
-		"internal/treasuryreaders/evm.go":                        1,
-		"internal/treasuryreaders/solana.go":                     1,
-		"internal/treasuryreaders/tron.go":                       1,
-		"internal/treasuryreaders/tron_node.go":                  0,
-		"internal/withdrawaldestination/bitcoin.go":              0,
-		"internal/withdrawaldestination/evm.go":                  0,
-		"internal/withdrawaldestination/xrpl.go":                 0,
+		"internal/ops/evm_untraceable_pass.go":         1,
+		"internal/ops/solana_unreadable_check.go":      2,
+		"internal/ops/tron_unreadable_check.go":        2,
+		"internal/routes/transactions/bitcoin_flow.go": 2,
+		"internal/sweeps/evm.go":                       0,
+		"internal/sweeps/solana.go":                    1, // its fee policy version
+		"internal/sweeps/tron.go":                      1, // its fee policy version
+		"internal/sweeps/xrpl.go":                      1, // its fee policy version
+		"internal/treasuryreaders/evm.go":              1,
+		"internal/treasuryreaders/solana.go":           1,
+		"internal/treasuryreaders/tron.go":             1,
+		"internal/treasuryreaders/tron_node.go":        0,
+		"internal/withdrawaldestination/bitcoin.go":    0,
+		"internal/withdrawaldestination/evm.go":        0,
+		"internal/withdrawaldestination/xrpl.go":       0,
 	}
 
 	sharedSQLFamilyLiterals = map[string]int{
-		"assert_sweep_chain_identity_pairing()":           1,
 		"effect_address_spelling(text,text)":              1, // the console views' address spelling, kept in the movements
 		"name_requested_effect_at_insert()":               2,
 		"protect_withdrawal_identity_and_lifecycle()":     1,

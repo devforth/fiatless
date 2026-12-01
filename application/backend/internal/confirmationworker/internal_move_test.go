@@ -150,8 +150,8 @@ func (m *moveFixture) sign(t *testing.T, withdrawalID uuid.UUID, from string) (h
 	if m.protocol == "evm" {
 		address, id := strings.ToLower(from), uuid.New()
 		mustExec(t, m.db, `
-			INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce, observed_pending_nonce, observed_at)
-			VALUES (?, ?, ?, 0, 0, now())`, uuid.New(), m.blockchainID, address)
+			INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce)
+			VALUES (?, ?, ?, 0)`, uuid.New(), m.blockchainID, address)
 		mustExec(t, m.db, `
 			INSERT INTO evm_nonce_allocations (
 				id, nonce_state_id, blockchain_id, address, withdrawal_id, nonce, allocation_fencing_token,
@@ -521,6 +521,59 @@ func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
 		!slices.Equal(adjusted, []string{"credit 100 at 60"}) {
 		t.Fatalf("the Count credited a gap of %s (%q), want the treasury's 100 of outside funding alone",
 			count.Gap, adjusted)
+	}
+}
+
+// CC-07: a gas top-up to a deposit address that requests native lands as that address's credit, but the treasury, a
+// wallet of ours, sent it: no confirmation names the address as paid, as a stranger's same payment beside it does.
+func TestAGasTopUpToANativeDepositAnnouncesNoCustomerPayment(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		network  treasuryNetwork
+		protocol string
+	}{{tronTreasury, "tron"}, {evmChecksummedTreasury, "evm"}} {
+		t.Run(test.protocol, func(t *testing.T) {
+			t.Parallel()
+			m := seedMoveNetwork(t, test.network, test.protocol)
+			ours, treasury, token := m.at(m.network.ours), m.at(m.network.treasury), m.token(t)
+			paid := m.land(t, 30, m.nextHash(), treasuryEffect{address: m.at(m.network.foreign), amount: "-1.1"},
+				treasuryEffect{address: ours, amount: "1.1", wallet: &m.oursWalletID})
+			topUp, _ := m.topUp(t, token, "1.1", "5")
+			hash, _ := m.sign(t, topUp, m.network.treasury)
+			m.broadcast(t, topUp, hash)
+			gas := m.land(t, 40, hash,
+				treasuryEffect{address: treasury, amount: "-1.1"},
+				treasuryEffect{address: treasury, amount: "-0.27", fee: true},
+				treasuryEffect{address: ours, amount: "1.1", wallet: &m.oursWalletID})
+			m.confirm(t)
+			// What a transaction.* event says was paid, whether or not the move's own state holds it back yet, and
+			// what was announced so far.
+			named := func(transaction uuid.UUID) string {
+				stated, _, err := paymentStatement(m.db, transaction, "event.chain_transaction_id = ?"+settledEvents,
+					false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var announced []string
+				if err := m.db.Raw(`SELECT COALESCE(payload->'wallets', '[]')::text FROM outbox_events
+					WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ?`, transaction.String()).
+					Scan(&announced).Error; err != nil {
+					t.Fatal(err)
+				}
+				return string(stated) + " " + strings.Join(announced, " ")
+			}
+			if wallets := named(paid); strings.Count(wallets, m.depositID.String()) != 2 {
+				t.Fatalf("premise: a stranger's payment states and announces %s, want the deposit as paid", wallets)
+			}
+			if wallets := named(gas); strings.Contains(wallets, m.depositID.String()) {
+				t.Fatalf("the top-up states or announces %s, want no customer paid by the treasury", wallets)
+			}
+			if got, want := m.posted(t, gas), []string{
+				treasury + " debit 1.1", treasury + " debit 0.27", ours + " credit 1.1",
+			}; !slices.Equal(got, want) {
+				t.Fatalf("the top-up's postings = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

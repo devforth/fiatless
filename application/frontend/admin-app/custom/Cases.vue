@@ -1,6 +1,6 @@
 <template>
   <main class="console-page">
-    <!-- Payout cases, gaps and arrivals move "cases"; incidents and shortfalls move "balances". Sweeps have no signal: Refresh. -->
+    <!-- Payout and sweep cases, gaps and arrivals move "cases"; incidents and shortfalls move "balances". -->
     <LiveUpdates :topics="['cases']" @change="refresh(['payouts', 'gaps', 'arrivals'])" />
     <LiveUpdates :topics="['balances']" @change="refresh(['treasury'])" />
     <div class="console-stack">
@@ -73,6 +73,7 @@
                       <button type="button" class="cases-go" :aria-expanded="openKey === row.key ? 'true' : 'false'" :aria-controls="panelId(row)" @click="toggle(row)">
                         <span class="cases-clip">{{ row.title }}</span>
                       </button>
+                      <span v-if="row.tag" class="cases-tag">{{ row.tag }}</span>
                     </span>
                     <span role="cell" class="cases-net"><ChainDot :chain="row.chain" small /><span class="whitespace-nowrap">{{ row.network }}</span></span>
                     <span role="cell" class="cases-mark"><StatusMark :tone="row.tone" :word="row.word" :icon="row.icon" /></span>
@@ -151,7 +152,7 @@ import { catalogResource, consoleCatalog } from "./catalogData";
 import { caseTabOf, type CaseTab } from "./caseKinds";
 import {
   CASE_HEADS, CLOSED_STATUSES, OPEN_STATUSES, arrivalRows, caseTabsFor, gapRows, incidentRows, openCounts, payoutCaseRows,
-  shortfallRows, shownRows, sweepRows, type CaseFact, type CaseNetwork, type CaseRow, type CaseShow, type GapOutflow,
+  shortfallRows, shownRows, type CaseFact, type CaseNetwork, type CaseRow, type CaseShow, type GapOutflow,
 } from "./cases";
 import { networkTitle } from "./chainHue";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -306,7 +307,7 @@ const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
       can(core.adminUser, "outbound_reconciliation_cases:list")
         ? resource("outbound_reconciliation_cases", statuses.outbound_reconciliation_cases, "created_at", networkFilterFor(which)) : [],
       can(core.adminUser, "outbound_canonical_reorg_cases:list")
-        ? resource("outbound_canonical_reorg_cases", statuses.outbound_canonical_reorg_cases, "detected_at", networkFilterFor(which)) : [],
+        ? resource("outbound_canonical_reorg_cases", statuses.outbound_canonical_reorg_cases, "created_at", networkFilterFor(which)) : [],
     ]);
     const ids = [...new Set([...reconciliation, ...reorg].map((item) => foreignKeyOf(item, "withdrawal_id")).filter((id): id is string => !!id))];
     // A payout's reference and amount only name the case: without them it still lists.
@@ -353,13 +354,6 @@ const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
     const body = await json(`/admin/api/unrequested-arrivals?state=${which}${networkParam(which)}`);
     const arrivals = Array.isArray(body.arrivals) ? body.arrivals : [];
     return { rows: arrivalRows({ arrivals, viewer: core.adminUser, now: Date.now() }), more: full(arrivals) };
-  },
-  async sweeps(which) {
-    // The backend lists only the legs that wait: there is no closed sweep case to read.
-    if (which === "closed") return { rows: [], more: false };
-    const body = await json("/admin/api/sweeps/cases");
-    const cases = Array.isArray(body.cases) ? body.cases : [];
-    return { rows: sweepRows({ cases, now: Date.now() }), more: typeof body.total === "number" && body.total > cases.length };
   },
 };
 
@@ -477,6 +471,7 @@ onBeforeUnmount(() => clearInterval(clock));
 .cases-go:focus-visible::after { outline: 2px solid #7FB3FF; outline-offset: -2px; }
 .cases-above { position: relative; z-index: 1; }
 .cases-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cases-tag { display: inline-flex; align-items: center; flex: none; align-self: center; min-height: 24px; margin-left: 8px; padding: 0 8px; border-radius: 8px; background: #1C242D; color: #9AA7B4; white-space: nowrap; }
 .cases-net { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cases-mark { display: flex; align-items: center; min-width: 0; }
 .cases-amount { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }

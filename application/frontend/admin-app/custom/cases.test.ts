@@ -8,7 +8,7 @@ import reconciliation from "../resources/outbound_reconciliation_cases.js";
 import reorgs from "../resources/outbound_canonical_reorg_cases.js";
 import {
   CASES_PAGE_KEYS, CLOSED_STATUSES, OPEN_STATUSES, arrivalRows, caseTabsFor, gapRows, incidentRows, openCounts,
-  payoutCaseRows, shortfallRows, shownRows, sweepRows, type CaseNetwork, type CaseRow,
+  payoutCaseRows, shortfallRows, shownRows, type CaseNetwork, type CaseRow,
 } from "./cases.js";
 import { RUNBOOK_BASE } from "./runbooks.js";
 
@@ -76,14 +76,14 @@ test("a payout case still checking needs nobody; a closed one says how it ended"
   assert.deepEqual([failed.word, failed.icon, failed.closed, failed.action], ["Failed", "failed", true, null]);
 });
 
-test("a reorged payout that needs a person links its own runbook section", () => {
+test("a reorged payout is checked while the chain decides, and links its own runbook section", () => {
   const [row] = payoutCaseRows({
     reconciliation: [],
-    reorg: [{ id: "r1", status: "operator_attention", blockchain_id: { label: "Bitcoin (SIGNET)", pk: BTC }, withdrawal_id: PAYOUT,
-      detected_at: "2026-11-21T10:04:00Z", updated_at: "2026-11-21T12:00:00Z" }],
+    reorg: [{ id: "r1", status: "open", blockchain_id: { label: "Bitcoin (SIGNET)", pk: BTC }, withdrawal_id: PAYOUT,
+      created_at: "2026-11-21T10:04:00Z", updated_at: "2026-11-21T12:00:00Z" }],
     payouts, networks: new Map(), viewer: ADMIN, now: NOW,
   });
-  assert.deepEqual([row.word, row.network, row.chain, row.at], ["Needs you", "Bitcoin Signet", "Bitcoin", "2026-11-21T10:04:00Z"]);
+  assert.deepEqual([row.word, row.network, row.chain, row.at], ["Checking", "Bitcoin Signet", "Bitcoin", "2026-11-21T10:04:00Z"]);
   assert.equal(row.action, null);
   assert.equal(row.link?.href, `${RUNBOOK_BASE}#outboundreorgcasesopen`);
 });
@@ -207,25 +207,37 @@ test("an undecided arrival: Decide for its key holder, What to do for anyone els
   assert.deepEqual(facts(dismissed), { Reason: "Test transfer from the merchant", By: "Withheld", Closed: "7 d ago" });
 });
 
-test("a sweep leg waiting for a person is read only: its reason in words, its leg, and What to do", () => {
-  const [row] = sweepRows({ cases: [{ id: "s1", network_id: "eth", chain_name: "Ethereum", network: "SEPOLIA", leg_id: "c7e2b915-4a6d-4d03-a1f8-0b9e5d3c7a26",
-    leg_kind: "token_transfer", symbol: "USDT", reason: "max_fee_below_base_fee", last_code: null, attention_requested_at: "2026-11-20T21:15:00Z",
-    age_seconds: 53340 }], now: NOW });
-  assert.deepEqual([row.title, row.network, row.word, row.amount, row.action], ["Token transfer · USDT", "Ethereum Sepolia", "Needs you", "—", null]);
-  assert.deepEqual(facts(row), { Reason: "No block takes it at its signed fee", "Leg ID": "c7e2b9…7a26" });
-  assert.equal(row.link?.href, `${RUNBOOK_BASE}#sweepreconciliationneedsanoperator`);
+// A sweep's or a gas top-up's case is a withdrawal's: in Payouts, its kind as a tag, its short id as its title, no amount
+// (the payouts read leaves internal moves out) and no payout door.
+test("a sweep's case waits among the payouts' with its kind as a tag and the runbook, never the payout door", () => {
+  const SWEEP = "5e0c7a1b-2d3f-4a5b-8c9d-0e1f2a3b4c5d";
+  const sweepCase = { ...nonceCase, id: "c9", withdrawal_id: { label: SWEEP, pk: SWEEP }, _move_kind: "sweep" };
+  const [held] = payoutCaseRows({ reconciliation: [sweepCase], reorg: [], payouts, networks: NETWORKS, viewer: ADMIN, now: NOW });
+  assert.deepEqual([held.tab, held.title, held.tag, held.amount, held.word, held.action], ["payouts", "5e0c7a1b", "Sweep", "—", "Needs you", null]);
+  assert.deepEqual(held.link, { text: "What to do", href: `${RUNBOOK_BASE}#outboundreconciliationneedsanoperator` });
+  assert.deepEqual(facts(held), { Reason: "Another transaction took its nonce", "Last check": "2 min ago", "Sweep ID": "5e0c7a…4c5d" });
+  const [topUp] = payoutCaseRows({ reconciliation: [], networks: NETWORKS, viewer: ADMIN, now: NOW, payouts,
+    reorg: [{ id: "r9", status: "open", blockchain_id: BSC, withdrawal_id: SWEEP, _move_kind: "gas_top_up",
+      created_at: "2026-11-21T12:00:00Z", updated_at: "2026-11-21T12:02:00Z" }] });
+  assert.deepEqual([topUp.title, topUp.tag, facts(topUp)["Gas top-up ID"]], ["5e0c7a1b", "Gas top-up", "5e0c7a…4c5d"]);
+  // A payout's case carries no tag; an unknown kind is no tag either.
+  const [payout] = payoutCaseRows({ reconciliation: [nonceCase], reorg: [], payouts, networks: NETWORKS, viewer: ADMIN, now: NOW });
+  assert.equal(payout.tag, null);
+  const [odd] = payoutCaseRows({ reconciliation: [{ ...nonceCase, _move_kind: "__proto__" }], reorg: [], payouts, networks: NETWORKS,
+    viewer: ADMIN, now: NOW });
+  assert.deepEqual([odd.tag, odd.title], [null, "affiliate-204"]);
 });
 
 test("the page opens for the case lists' keys only; each tab for the keys its own reads need", () => {
   assert.deepEqual([...CASES_PAGE_KEYS], [...DOOR_GATED_PAGES["/cases"]]);
   const tabs = (...keys: string[]) => caseTabsFor(viewer(...keys)).map((tab) => tab.id);
-  assert.deepEqual(tabs("*"), ["payouts", "treasury", "gaps", "arrivals", "sweeps"]);
+  assert.deepEqual(tabs("*"), ["payouts", "treasury", "gaps", "arrivals"]);
   // A merchant reads balances and payouts, but not one case list: no page, so no tab.
   assert.deepEqual(tabs("custom:balances.read", "withdrawals:list", "payments:list"), []);
   assert.deepEqual(tabs("deposit_gaps:list"), ["gaps"]);
   assert.deepEqual(tabs("deposit_gaps:list", "custom:balances.read", "chain_transactions:list"), ["treasury", "gaps", "arrivals"]);
   assert.deepEqual(tabs("outbound_canonical_reorg_cases:list"), ["payouts"]);
-  assert.deepEqual(tabs("outbound_reconciliation_cases:list"), ["payouts", "sweeps"]);
+  assert.deepEqual(tabs("outbound_reconciliation_cases:list"), ["payouts"]);
 });
 
 test("every status a case list can hold is open or closed, never both", () => {
@@ -246,7 +258,7 @@ test("a tab counts its open cases; the filters pick what the table shows", () =>
     ...gapRows({ ...read, gaps: [gap, { ...gap, id: "g9", status: "credited", closed_at: "2026-11-20T12:04:00Z" }] }),
     ...arrivalRows({ arrivals: [arrival], viewer: ADMIN, now: NOW }),
   ];
-  assert.deepEqual(openCounts(rows), { payouts: 0, treasury: 0, gaps: 1, arrivals: 1, sweeps: 0 });
+  assert.deepEqual(openCounts(rows), { payouts: 0, treasury: 0, gaps: 1, arrivals: 1 });
   assert.deepEqual(shownRows(rows, "gaps", "open", "").map((row) => row.record.id), ["g1"]);
   assert.deepEqual(shownRows(rows, "gaps", "closed", "").map((row) => row.record.id), ["g9"]);
   assert.deepEqual(shownRows(rows, "gaps", "all", "").map((row) => row.record.id), ["g1", "g9"]);

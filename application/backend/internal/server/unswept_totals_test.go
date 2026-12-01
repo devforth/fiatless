@@ -29,6 +29,38 @@ func unsweptRunbookSQL(t *testing.T, marker string) string {
 	return block
 }
 
+// The runbook's look at a deposit not swept names its wallet's newest sweep and the planner's verdict, its asset's only.
+func TestTheRunbookNamesTheNewestSweepAndVerdictBehindADepositNotSwept(t *testing.T) {
+	db, n := evmMoneyNetwork(t)
+	n.sweepPolicy(t)
+	token := n.admitToken(t)
+	wallet := n.depositWallet(t)
+	n.deposit(t, wallet, 4*time.Hour)
+	stale := n.sweep(t, wallet, "failed", 3*time.Hour, 2*time.Hour, "", "")
+	newer := n.sweep(t, wallet, "queued", time.Hour, 0, "", "token_refused")
+	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET failure_code = 'sweep_stale' WHERE id = ?`, stale)
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET chain_asset_id = ? WHERE id = ?`, token, newer)
+	})
+	testutil.MustExec(t, db, `INSERT INTO sweep_verdicts (deposit_wallet_id, chain_asset_id, verdict) VALUES (?, ?, ?)`,
+		wallet.depositID, n.assetID, "fee_above_cap")
+	query := strings.ReplaceAll(unsweptRunbookSQL(t,
+		"-- The newest sweep and planner verdict behind each deposit not swept"), "'<network id>'", "?")
+	var rows []struct {
+		Address       string  `gorm:"column:address"`
+		NewestSweep   *string `gorm:"column:newest_sweep"`
+		NewestVerdict *string `gorm:"column:newest_verdict"`
+	}
+	if err := db.Raw(query, n.blockchainID).Scan(&rows).Error; err != nil {
+		t.Fatalf("the runbook's query: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Address != wallet.address || rows[0].NewestSweep == nil ||
+		*rows[0].NewestSweep != "failed sweep_stale" || rows[0].NewestVerdict == nil ||
+		!strings.HasPrefix(*rows[0].NewestVerdict, "fee_above_cap at ") {
+		t.Fatalf("the runbook's query answered %+v, want the deposit with its asset's failed sweep and verdict", rows)
+	}
+}
+
 // The runbook's check of the kept list against the history, both ways.
 func unsweptDisagreements(t *testing.T, db *gorm.DB) []map[string]any {
 	t.Helper()
@@ -40,9 +72,9 @@ func unsweptDisagreements(t *testing.T, db *gorm.DB) []map[string]any {
 	return rows
 }
 
-// Every writer the gauge follows, in random order: credits in every state, confirmations and reorgs, verdicts of every
-// kind before and after a credit confirmed, a leg the chain failed and its resolution, policies set and removed, and
-// credits deleted. After each, the credits the gauge reads are the ones the week's history owes, and its age is theirs.
+// Every writer the gauge follows, in random order: credits in every state, confirmations and reorgs, sweeps and verdicts
+// of every kind before and after a credit confirmed, a sweep the chain failed and confirmed again, policies set and
+// removed, and credits deleted. After each, the credits the gauge reads are the ones the week's history owes, and its age is theirs.
 func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	rng := rand.New(rand.NewPCG(28, 142))
@@ -52,8 +84,6 @@ func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 	ago := func() time.Duration { return time.Duration(1+rng.IntN(9*24)) * time.Hour }
 	n.sweepPolicy(t)
 	policies := map[uuid.UUID]bool{n.assetID: true}
-	// failedSweepLeg drops the leg's plan and hold keys the first time: later legs go in without them.
-	legKeysDropped := false
 
 	writers := []struct {
 		name  string
@@ -117,50 +147,44 @@ func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 				id)
 		}},
 		{"a verdict", func() {
-			verdict := [][2]string{{"settled", ""}, {"skipped", "zero_balance"}, {"skipped", "below_threshold"},
-				{"queued", ""}, {"skipped", "address_lane_busy"}}[rng.IntN(5)]
-			when := time.Duration(rng.IntN(9*24)) * time.Hour
+			wallet, when := wallets[rng.IntN(len(wallets))], time.Duration(rng.IntN(9*24))*time.Hour
 			asset := n.assetID
 			if rng.IntN(4) == 0 {
 				asset = token
 			}
-			item := n.sweepItemOf(t, wallets[rng.IntN(len(wallets))], asset, verdict[0], verdict[1], when, when)
-			if verdict[0] == "settled" {
-				settled = append(settled, item)
+			switch rng.IntN(5) {
+			case 0:
+				settled = append(settled, n.endedSweep(t, wallet, asset, "confirmed", when))
+			case 1:
+				n.verdict(t, wallet, asset, "zero_balance", when)
+			case 2:
+				n.verdict(t, wallet, asset, "below_threshold", when)
+			case 3:
+				n.verdict(t, wallet, asset, "token_refused", when)
+			default:
+				n.sweep(t, wallet, "queued", when, 0, "", "")
 			}
 		}},
-		{"a leg the chain failed", func() {
+		// A confirmed sweep whose outcome the chain flipped, and back: each a status change the list follows.
+		{"a sweep the chain failed", func() {
 			if len(settled) == 0 {
 				return
 			}
-			item := settled[rng.IntN(len(settled))]
-			if !legKeysDropped {
-				n.failedSweepLeg(t, item)
-				legKeysDropped = true
-				return
-			}
-			testutil.WithTriggersDisabled(t, db, "evm_sweep_leg_executions", func(tx *gorm.DB) {
+			testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 				testutil.MustExec(t, tx, `
-					INSERT INTO evm_sweep_leg_executions (
-						id, evm_sweep_item_id, session_id, blockchain_id, chain_asset_id, fee_reservation_id,
-						native_plan_id, plan_generation, leg_ordinal, kind, source_address, destination_address, status,
-						attempt_count, attention_reason_code, attention_requested_at, created_by
-					)
-					SELECT ?, item.id, item.session_id, item.blockchain_id, item.chain_asset_id, ?, ?, 1,
-					       (SELECT count(*) FROM evm_sweep_leg_executions AS leg WHERE leg.evm_sweep_item_id = item.id),
-					       'native_transfer', item.source_address, ?, 'operator_attention', 1,
-					       'protocol_execution_failed', now(), 'money-test'
-					  FROM evm_sweep_items AS item WHERE item.id = ?`,
-					uuid.New(), uuid.New(), uuid.New(), moneyTreasury, item)
+					UPDATE withdrawals
+					   SET status = 'failed', failure_code = 'protocol_execution_failed', failure_message = 'money test',
+					       failure_retryable = false
+					 WHERE id = ? AND status = 'confirmed'`, settled[rng.IntN(len(settled))])
 			})
 		}},
-		{"a failed leg resolved", func() {
-			testutil.WithTriggersDisabled(t, db, "evm_sweep_leg_executions", func(tx *gorm.DB) {
+		{"a failed sweep confirmed again", func() {
+			testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 				testutil.MustExec(t, tx, `
-					UPDATE evm_sweep_leg_executions
-					   SET status = 'settled', attention_reason_code = NULL, attention_requested_at = NULL
-					 WHERE id = (SELECT id FROM evm_sweep_leg_executions
-					              WHERE blockchain_id = ? AND attention_reason_code = 'protocol_execution_failed'
+					UPDATE withdrawals
+					   SET status = 'confirmed', failure_code = NULL, failure_message = NULL, failure_retryable = NULL
+					 WHERE id = (SELECT id FROM withdrawals
+					              WHERE blockchain_id = ? AND kind = 'sweep' AND failure_code = 'protocol_execution_failed'
 					              ORDER BY random() LIMIT 1)`, n.blockchainID)
 			})
 		}},
@@ -208,7 +232,8 @@ func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 	testutil.WithTriggersDisabled(t, db, "unswept_deposit_credits", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			DELETE FROM unswept_deposit_credits
-			 WHERE chain_effect_id = (SELECT chain_effect_id FROM unswept_deposit_credits ORDER BY 1 LIMIT 1)`)
+			 WHERE chain_effect_id = (SELECT chain_effect_id FROM unswept_deposit_credits
+			                           WHERE credited_at > now() - interval '7 days' ORDER BY 1 LIMIT 1)`)
 		testutil.MustExec(t, tx, `
 			INSERT INTO unswept_deposit_credits (
 				chain_effect_id, chain_asset_id, deposit_wallet_id, confirmed_at, credited_at)

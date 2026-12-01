@@ -18,7 +18,6 @@ const (
 	ReasonNotCovered               = "not_covered"
 	ReasonReadingOrphaned          = "reading_orphaned"
 	ReasonPayoutLandedAfterFailure = "payout_landed_after_failure"
-	ReasonSweepInReconciliation    = "sweep_in_reconciliation"
 	ReasonAccountFrozen            = "account_frozen"
 	ReasonMovementUnconfirmed      = "movement_unconfirmed"
 	ReasonPayoutUnsettled          = "payout_unsettled"
@@ -168,32 +167,21 @@ func unsettled(
 		return ReasonPayoutLandedAfterFailure, nil
 	}
 
-	// A consolidation that landed is posted only once its lane links it, and a sweep or gas top-up once its 'sweep' role
-	// names it; a lane that gave up on it never will (a Bitcoin run that gave up still links its version once the
-	// ingester records the spend). Only landings with no link are read (migrations 143 and 179 keep them); a leg is
-	// stuck only while its own landing waits for its link.
+	// A consolidation that landed is posted only once its lane links it (a Bitcoin run that gave up still links its
+	// version once the ingester records the spend), and a sweep or gas top-up once its 'sweep' role names it. Only
+	// landings with no link are read (migrations 143 and 179 keep them).
 	var sweeps struct {
-		Stuck    bool `gorm:"column:stuck"`
 		Unlinked bool `gorm:"column:unlinked"`
 	}
 	if err := tx.Raw(`
-		SELECT COALESCE(bool_or(own.stuck), FALSE) AS stuck, count(*) > 0 AS unlinked
+		SELECT count(*) > 0 AS unlinked
 		  FROM (
-		      SELECT COALESCE(leg.stuck, FALSE) AS stuck, landed.id
+		      SELECT landed.id
 		        FROM unlinked_sweep_landings AS waiting
 		       CROSS JOIN LATERAL (
-		             SELECT landed.id, landed.tx_hash, landed.state, landed.inclusion_position
+		             SELECT landed.id, landed.state, landed.inclusion_position
 		               FROM chain_transactions AS landed WHERE landed.id = waiting.chain_transaction_id
 		             OFFSET 0) AS landed
-		        LEFT JOIN LATERAL (
-		             SELECT bool_or(leg.status IN ('reconciliation_required', 'operator_attention', 'failed',
-		                                           'cancelled')) AS stuck
-		               FROM evm_sweep_signed_transaction_intents AS intent
-		               JOIN evm_sweep_leg_executions AS leg ON leg.id = intent.evm_sweep_leg_execution_id
-		              WHERE intent.blockchain_id = waiting.blockchain_id AND intent.tx_hash = landed.tx_hash
-		                AND NOT EXISTS (
-		                    SELECT 1 FROM evm_sweep_transaction_links AS link
-		                     WHERE link.chain_transaction_id = landed.id)) AS leg ON TRUE
 		       WHERE waiting.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
 		  ) AS own
 		 WHERE EXISTS (
@@ -207,9 +195,6 @@ func unsettled(
 		      WHERE effect.blockchain_id = event.blockchain_id AND effect.chain_asset_id = ? AND effect.address = ?)`,
 		blockchainID, position, assetID, t.Treasury).Scan(&sweeps).Error; err != nil {
 		return "", fmt.Errorf("check the consolidations landed at the reading: %w", err)
-	}
-	if sweeps.Stuck {
-		return ReasonSweepInReconciliation, nil
 	}
 
 	var frozen bool

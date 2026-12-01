@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
+	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/testutil"
 	"fiatless/internal/tronoutbound"
 	"fiatless/internal/xrploutbound"
@@ -482,6 +483,15 @@ func (f *plannerFixture) tronFamily(node *plannerTronNode) TronFamily {
 type plannerSolanaNode struct {
 	fakeSolanaNode
 	lamports, tokens map[string]*big.Int
+	// The fee payer; nil holds a thousand SOL.
+	treasury *solanaoutbound.TreasuryBalance
+}
+
+func (n *plannerSolanaNode) Treasury(context.Context, string) (solanaoutbound.TreasuryBalance, error) {
+	if n.treasury == nil {
+		return solanaoutbound.TreasuryBalance{Lamports: 1_000_000_000_000, RentExemptLamports: 890_880}, nil
+	}
+	return *n.treasury, nil
 }
 
 func (n *plannerSolanaNode) LamportBalanceAtHead(_ context.Context, address string) (*big.Int, error) {

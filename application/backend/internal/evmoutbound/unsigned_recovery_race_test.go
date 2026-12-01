@@ -135,13 +135,12 @@ func raceUnsignedRecoveryAgainstPreparation(t *testing.T, maxAttempts int) (prep
 	lock(`SELECT pg_advisory_lock($1)`, racePauseCommitKey)
 
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 4*time.Second)
-	position := int64(12345)
 	prepared := make(chan error, 1)
 	go func() {
 		_, err := fixture.store.PrepareSignedAttempt(context.Background(), execution.Lease,
 			testWallet(t, strings.Repeat("1", 64)), SignedAttemptEstimate{
-				ObservedPendingNonce: 7, ObservedBlockPosition: &position,
-				GasLimit: 65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
+				ObservedPendingNonce: 7,
+				GasLimit:             65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
 				MaxFeePerGas: big.NewInt(3_000_000_000), ProviderID: preparationProviderID,
 			})
 		prepared <- err
@@ -209,11 +208,10 @@ func TestAPreparedAttemptWaitingItsTurnFailsNoRecoveryPass(t *testing.T) {
 		if err != nil || execution.Lease.WithdrawalID != withdrawalID {
 			t.Fatalf("claim on %s: %v", reference, err)
 		}
-		position := int64(12345)
 		if _, err := fixture.store.PrepareSignedAttempt(t.Context(), execution.Lease,
 			testWallet(t, strings.Repeat("1", 64)), SignedAttemptEstimate{
-				ObservedPendingNonce: 7, ObservedBlockPosition: &position,
-				GasLimit: 65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
+				ObservedPendingNonce: 7,
+				GasLimit:             65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
 				MaxFeePerGas: big.NewInt(3_000_000_000), ProviderID: preparationProviderID,
 			}); err != nil {
 			t.Fatalf("prepare on %s: %v", reference, err)

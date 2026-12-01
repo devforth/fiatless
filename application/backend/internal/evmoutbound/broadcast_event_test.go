@@ -34,10 +34,12 @@ func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
 		AssetID   string `gorm:"column:asset_id"`
 		Asset     string `gorm:"column:asset"`
 		RawAmount string `gorm:"column:raw_amount"`
+		Reference string `gorm:"column:external_id"`
 	}
 	if err := fixture.db.Raw(`
 		SELECT event.payload::text AS payload, withdrawal.blockchain_id::text AS network_id, chain.code AS network,
-		       withdrawal.chain_asset_id::text AS asset_id, coin.code AS asset, withdrawal.raw_amount
+		       withdrawal.chain_asset_id::text AS asset_id, coin.code AS asset, withdrawal.raw_amount,
+		       withdrawal.external_id
 		  FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
 		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
@@ -57,16 +59,18 @@ func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
 		t.Fatalf("no decodable payout.broadcast event: %v (%q)", err, row.Payload)
 	}
 	want := map[string]any{
-		"payout_id":  fixture.prepared.WithdrawalID.String(),
-		"network_id": row.NetworkID,
-		"network":    row.Network,
-		"asset_id":   row.AssetID,
-		"asset":      row.Asset,
-		"amount":     row.RawAmount,
-		"status":     "broadcast",
-		"tx_hash":    fixture.prepared.TxHash,
+		"payout_id":   fixture.prepared.WithdrawalID.String(),
+		"network_id":  row.NetworkID,
+		"network":     row.Network,
+		"asset_id":    row.AssetID,
+		"asset":       row.Asset,
+		"amount":      row.RawAmount,
+		"status":      "broadcast",
+		"tx_hash":     fixture.prepared.TxHash,
+		"external_id": row.Reference,
 	}
-	if row.RawAmount == "" || row.Network == "" || row.Asset == "" || !reflect.DeepEqual(got, want) {
+	if row.RawAmount == "" || row.Network == "" || row.Asset == "" || row.Reference == "" ||
+		!reflect.DeepEqual(got, want) {
 		t.Fatalf("payout.broadcast data = %v, want %v", got, want)
 	}
 }

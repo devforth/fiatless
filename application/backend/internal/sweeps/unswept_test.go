@@ -1,11 +1,13 @@
 package sweeps
 
 import (
+	"strings"
 	"testing"
 
 	"fiatless/internal/testutil"
 	"fiatless/pkg/chainhash"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -54,16 +56,7 @@ func TestAnUnsweptCreditLeavesOnlyForAConfirmedSweepOrABalanceVerdict(t *testing
 	owed(1, "a queued sweep")
 	landed := func(status, failure string) {
 		t.Helper()
-		testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
-			testutil.MustExec(t, tx, `
-				UPDATE withdrawals
-				   SET status = ?, failure_code = NULLIF(?, ''), failure_message = NULLIF(?, ''),
-				       failure_retryable = CASE WHEN ? = '' THEN NULL ELSE false END,
-				       chain_transaction_id = (SELECT id FROM chain_transactions WHERE blockchain_id = ? LIMIT 1),
-				       tx_hash = ?, broadcast_at = clock_timestamp(), next_attempt_at = NULL,
-				       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-				 WHERE id = ?`, status, failure, failure, failure, f.network, f.hash(t, chainhash.Transaction, "ef"), sweep)
-		})
+		f.landSweep(t, sweep, status, failure)
 	}
 	landed("failed", "protocol_execution_failed")
 	owed(1, "a sweep the chain failed")
@@ -75,5 +68,55 @@ func TestAnUnsweptCreditLeavesOnlyForAConfirmedSweepOrABalanceVerdict(t *testing
 	owed(0, "a confirmed sweep, the week set again")
 	landed("failed", "protocol_execution_failed")
 	owed(1, "a confirmed sweep a reorg turned failed")
+	testutil.CheckCustodyTotals(t, f.db)
+}
+
+// The sweep's transaction as its lane ends it: confirmed, or failed by the chain with failure.
+func (f *plannerFixture) landSweep(t *testing.T, sweep uuid.UUID, status, failure string) {
+	t.Helper()
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE withdrawals
+			   SET status = ?, failure_code = NULLIF(?, ''), failure_message = NULLIF(?, ''),
+			       failure_retryable = CASE WHEN ? = '' THEN NULL ELSE false END,
+			       chain_transaction_id = (SELECT id FROM chain_transactions WHERE blockchain_id = ? LIMIT 1),
+			       tx_hash = ?, broadcast_at = clock_timestamp(), next_attempt_at = NULL,
+			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ?`, status, failure, failure, failure, f.network, f.hash(t, chainhash.Transaction, "ef"), sweep)
+	})
+}
+
+// A sweep handles only what it was planned over: a credit that confirmed after it was planned, another asset's of its
+// wallet and another wallet's all stay owed once it confirms; the credit it was planned over leaves.
+func TestAConfirmedSweepHandlesOnlyTheCreditsItWasPlannedOver(t *testing.T) {
+	t.Parallel()
+	f := newPlannerFixture(t, evmPlannerSeed())
+	wallet, _ := f.wallet(t, f.native, f.token)
+	other, _ := f.wallet(t, f.native)
+	// Before the sweep is planned, so only their wallet or asset keeps the last two owed.
+	f.credit(t, wallet, f.native, "25")
+	f.credit(t, wallet, f.token, "5")
+	f.credit(t, other, f.native, "3")
+	sweep := f.move(t, f.db, "sweep", f.native, wallet, nil)
+	f.credit(t, wallet, f.native, "7")
+	owed := func() string {
+		t.Helper()
+		var rows []string
+		if err := f.db.Raw(`
+			SELECT CASE credit.deposit_wallet_id WHEN ? THEN 'wallet' ELSE 'other' END || ' ' ||
+			       CASE credit.chain_asset_id WHEN ? THEN 'native' ELSE 'token' END || ' ' || trim_scale(effect.amount)
+			  FROM unswept_deposit_credits AS credit JOIN chain_effects AS effect ON effect.id = credit.chain_effect_id
+			 ORDER BY 1`, wallet, f.native).Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(rows, ", ")
+	}
+	if got := owed(); got != "other native 3, wallet native 25, wallet native 7, wallet token 5" {
+		t.Fatalf("premise: owed %s, want every credit", got)
+	}
+	f.landSweep(t, sweep, "confirmed", "")
+	if got := owed(); got != "other native 3, wallet native 7, wallet token 5" {
+		t.Fatalf("once the sweep confirmed: owed %s, want all but the credit it was planned over", got)
+	}
 	testutil.CheckCustodyTotals(t, f.db)
 }

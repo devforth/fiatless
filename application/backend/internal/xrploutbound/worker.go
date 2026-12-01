@@ -73,28 +73,52 @@ func (s *Store) Recover(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration,
 	account func(ctx context.Context, address string) (AccountState, error),
 ) error {
-	err := s.recover(ctx, owner, networkIDs, retryDelay, nil)
-	var needed accountNeeded
-	if !errors.As(err, &needed) {
+	// An account the node does not answer is passed over this pass: one deposit's failing read must not hold the rest.
+	var unread []string
+	var failed []error
+	for range recoveryAccountReads {
+		err := s.recover(ctx, owner, networkIDs, retryDelay, nil, unread)
+		var needed accountNeeded
+		if !errors.As(err, &needed) {
+			return withUnread(err, failed)
+		}
+		if account == nil {
+			return fmt.Errorf("%w: recovery has no account reader", ErrInvalidStore)
+		}
+		state, err := account(ctx, string(needed))
+		if err != nil {
+			unread = append(unread, string(needed))
+			failed = append(failed, fmt.Errorf("read the XRPL account sequence of %s: %w", string(needed), err))
+			continue
+		}
+		err = s.recover(ctx, owner, networkIDs, retryDelay, &sourceAccount{address: string(needed), state: state},
+			unread)
+		if errors.As(err, &needed) {
+			// Another account's withdrawal came first meanwhile; the next pass reads that account.
+			err = ErrNothingToRecover
+		}
+		return withUnread(err, failed)
+	}
+	return errors.Join(failed...)
+}
+
+// The most accounts one recovery pass reads.
+const recoveryAccountReads = 8
+
+// An unread account is the pass's news even when nothing else was left to recover.
+func withUnread(err error, failed []error) error {
+	if len(failed) == 0 {
 		return err
 	}
-	if account == nil {
-		return fmt.Errorf("%w: recovery has no account reader", ErrInvalidStore)
+	if errors.Is(err, ErrNothingToRecover) {
+		err = nil
 	}
-	state, err := account(ctx, string(needed))
-	if err != nil {
-		return fmt.Errorf("read the XRPL account sequence of %s: %w", string(needed), err)
-	}
-	err = s.recover(ctx, owner, networkIDs, retryDelay, &sourceAccount{address: string(needed), state: state})
-	if errors.As(err, &needed) {
-		// Another account's withdrawal came first meanwhile; the next pass reads that account.
-		return ErrNothingToRecover
-	}
-	return err
+	return errors.Join(append(failed, err)...)
 }
 
 func (s *Store) recover(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration, account *sourceAccount,
+	unread []string,
 ) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" || len(networkIDs) == 0 {
 		return ErrInvalidStore
@@ -110,10 +134,13 @@ func (s *Store) recover(
 			       EXISTS (SELECT 1 FROM xrpl_transaction_intents AS intent
 			                WHERE intent.withdrawal_id = withdrawal.id
 			                  AND intent.blockchain_id = withdrawal.blockchain_id) AS signed,
-			       COALESCE(withdrawal.source_address, (
-			           SELECT signer.main_address FROM chain_signer_bindings AS signer
-			            WHERE signer.blockchain_id = withdrawal.blockchain_id), '') AS source_address
+			       source.address AS source_address
 			  FROM withdrawals AS withdrawal
+			 CROSS JOIN LATERAL (
+			      SELECT COALESCE(withdrawal.source_address, (
+			                 SELECT signer.main_address FROM chain_signer_bindings AS signer
+			                  WHERE signer.blockchain_id = withdrawal.blockchain_id), '') AS address
+			  ) AS source
 			  LEFT JOIN LATERAL (
 			      SELECT chain.tx_hash
 			        FROM signed_transaction_intents AS signed
@@ -128,6 +155,7 @@ func (s *Store) recover(
 			       LIMIT 1
 			  ) AS landed ON TRUE
 			 WHERE withdrawal.blockchain_id IN @networks
+			   AND source.address <> ALL(CAST(@unread AS text[]))
 			   AND withdrawal.status IN ('queued', 'signing', 'broadcast')`+s.ownKinds("withdrawal")+unparked("withdrawal")+`
 			   AND (withdrawal.status <> 'signing' OR
 			        withdrawal.lease_expires_at < clock_timestamp())
@@ -150,7 +178,7 @@ func (s *Store) recover(
 			 ORDER BY withdrawal.updated_at
 			 LIMIT 1
 			   FOR UPDATE OF withdrawal SKIP LOCKED
-		`, map[string]any{"networks": networkIDs}).Scan(&candidate)
+		`, map[string]any{"networks": networkIDs, "unread": sqlfrag.TextArray(unread)}).Scan(&candidate)
 		if result.Error != nil {
 			return fmt.Errorf("find a stranded XRPL withdrawal: %w", result.Error)
 		}

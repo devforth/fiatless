@@ -22,7 +22,8 @@ func TestABitcoinPayoutBelowItsDestinationsDustLimitIsRefusedAtCreation(t *testi
 	create := func(destination string, sats int) error {
 		_, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("dust-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
-				AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount(fmt.Sprintf("0.%08d", sats)),
+				ExternalID: testutil.NewExternalID(),
+				AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount(fmt.Sprintf("0.%08d", sats)),
 				DestinationAddress: destination, DestinationType: "address",
 				FeePolicy: "normal", RequestedBy: "bootstrap-key",
 			})

@@ -331,13 +331,10 @@ const unknownOutflowsSQL = `
 	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
 	   AND NOT EXISTS (SELECT 1 FROM bitcoin_transaction_intents AS intent
 	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
-	   AND NOT EXISTS (SELECT 1 FROM evm_sweep_signed_transaction_intents AS intent
-	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
 	   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS intent
 	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
 	   AND NOT EXISTS (SELECT 1 FROM evm_nonce_gap_fills AS fill
 	                    WHERE fill.blockchain_id = transaction.blockchain_id AND fill.tx_hash = transaction.tx_hash)
-	   AND NOT EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = transaction.id)
 	   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_transaction_links AS link
 	                    WHERE link.chain_transaction_id = transaction.id)
 	   AND (decision.chain_transaction_id IS NOT NULL OR NOT EXISTS (
@@ -483,9 +480,6 @@ var recoveryNetworksSQL = `
 	sqlfrag.HealthyCheckpoint + `
 	           AND tip.block_time >= hold.opened_at + interval '` + recoveryReadMargin + `'
 	           AND ` + recoveryExpiryRead() + `), FALSE)), '') AS behind,
-	       COALESCE(string_agg(checkpoint.stream, ', ' ORDER BY checkpoint.stream) FILTER (WHERE NOT COALESCE(
-	           tip.block_time >= hold.opened_at + interval '` + recoveryReadMargin + `' + ` + recoverySweepWindow() + `,
-	           FALSE)), '') AS sweeps_behind,
 	       EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
 	                WHERE reading.hold_id = hold.id AND reading.blockchain_id = blockchain.id) AS read,
 	       COALESCE((SELECT string_agg('pending ' || drift.pending_nonce || ', next ' || drift.next_nonce, '; '
@@ -546,20 +540,6 @@ func recoveryExpiryRead() string {
 	return clause + " ELSE TRUE END"
 }
 
-// Namespaces whose sweep legs outlive the margin by the clock (Tron's expire 30 minutes after signing): past the accept
-// the sweep lane signs such a leg again, a gas top-up from the treasury among them, while the old one may still land.
-var recoverySweepWindows = map[string]time.Duration{"tron": 30 * time.Minute}
-
-// The network's sweep window past the margin (alias runtime) as an interval, zero where none is longer.
-func recoverySweepWindow() string {
-	clause := "CASE COALESCE(runtime.namespace, '')"
-	for _, namespace := range slices.Sorted(maps.Keys(recoverySweepWindows)) {
-		clause += fmt.Sprintf(" WHEN '%s' THEN interval '%d seconds'", namespace,
-			int64(recoverySweepWindows[namespace].Seconds()))
-	}
-	return clause + " ELSE interval '0' END"
-}
-
 type recoveryNetwork struct {
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	Network      string    `gorm:"column:network"`
@@ -567,7 +547,6 @@ type recoveryNetwork struct {
 	Active       bool      `gorm:"column:active"`
 	Streams      int64     `gorm:"column:streams"`
 	Behind       string    `gorm:"column:behind"`
-	SweepsBehind string    `gorm:"column:sweeps_behind"`
 	Read         bool      `gorm:"column:read"`
 	Drift        string    `gorm:"column:drift"`
 	Unsent       bool      `gorm:"column:unsent"`
@@ -1164,9 +1143,9 @@ func SetRecoveryIndexFloor(
 	return floor, nil
 }
 
-// Past Tron's 60 s payout window (Solana's blocks and XRPL's ledgers are counted too, recoveryExpiryBlocks, and Tron's
-// sweep legs, recoverySweepWindows): one signed before the restore has landed or never will. EVM and Bitcoin sends
-// never expire: their lanes' readings decide.
+// Past Tron's 60 s window, which its sweeps sign for too (Solana's blocks and XRPL's ledgers are counted too,
+// recoveryExpiryBlocks): one signed before the restore has landed or never will. EVM and Bitcoin sends never expire:
+// their lanes' readings decide.
 const recoveryReadMargin = sqlfrag.RecoveryReadMargin
 
 // Its treasuries' nonces are stated at the accept (OldEVMNonces).
@@ -1200,14 +1179,6 @@ func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
 	}
 	for _, network := range networks {
 		switch {
-		case network.Behind == "" && network.SweepsBehind != "" && network.Active:
-			// Only the accept: a payout's own send there lives no longer than the margin, so fail-payout does not wait.
-			blockers = append(blockers, fmt.Sprintf("the scanner of %s (%s) has not yet read the blocks of the %d "+
-				"minutes after the recovery's first %s, which a sweep leg the old database signed there lives: past the "+
-				"accept the sweep lane signs such a leg again while the old one may still land, a gas top-up then "+
-				"leaving the treasury twice, the first as an outflow the gateway did not make "+
-				"(TreasuryOutflowNotByTheGateway): wait", network.Network, network.SweepsBehind,
-				int64(recoverySweepWindows[network.Namespace].Minutes()), recoveryReadMargin))
 		case !network.unread():
 		case network.Streams == 0:
 			blockers = append(blockers, "no scanner reads "+network.Network+", which holds a payout not yet final, so "+
@@ -1348,8 +1319,7 @@ func checkOldEVMNonces(tx *gorm.DB, stated map[uuid.UUID]*uint64) (map[string]st
 }
 
 // recovery-accept: closes the hold once every scanner of an active family, or of a network holding a payout not yet
-// final, has read past its first minutes (and an active family's past its sweep legs' window, recoverySweepWindows),
-// every unknown treasury transfer is decided, every network's deposit index
+// final, has read past its first minutes, every unknown treasury transfer is decided, every network's deposit index
 // floor is set and, where sends never expire (EVM, Bitcoin), the payout lane has read that none of the old database's
 // is still pending: on EVM wherever a payout waits, and on every network where it saw one pending since the opening.
 func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequest) (RecoveryHold, uuid.UUID, error) {

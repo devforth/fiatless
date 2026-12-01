@@ -29,27 +29,6 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 		after func(t *testing.T, f lateLinkFixture, effect uuid.UUID)
 	}{
 		{
-			name: "an EVM-family sweep link",
-			before: func(t *testing.T, f lateLinkFixture) (uuid.UUID, string) {
-				linkTransactionToProject(t, f)
-				return f.sweepTreasuryCredit(t), f.treasuryAddress
-			},
-			after: func(t *testing.T, f lateLinkFixture, _ uuid.UUID) {
-				// The writers' guards need a whole sweep; this asks only whether the link's insert queues.
-				mustExec(t, f.db, `ALTER TABLE evm_sweep_transaction_links
-					DROP CONSTRAINT fk_evm_sweep_transaction_links_execution,
-					DROP CONSTRAINT fk_evm_sweep_transaction_links_intent,
-					DISABLE TRIGGER evm_sweep_transaction_links_insert_guard`)
-				mustExec(t, f.db, `
-					INSERT INTO evm_sweep_transaction_links (id, evm_sweep_leg_execution_id,
-						signed_transaction_intent_id, chain_transaction_id, blockchain_id, tx_hash, source_address,
-						destination_address, linked_by, linked_at, created_at)
-					SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), id, blockchain_id, tx_hash, ?, ?,
-					       'late-work-test', now(), now()
-					  FROM chain_transactions WHERE id = ?`, f.depositAddress, f.treasuryAddress, f.transactionID)
-			},
-		},
-		{
 			name: "a Bitcoin sweep's treasury link",
 			before: func(t *testing.T, f lateLinkFixture) (uuid.UUID, string) {
 				linkTransactionToProject(t, f)

@@ -2,6 +2,7 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
 import { actorColumn } from "../permissions.js";
+import { annotateMoveKinds } from "./withdrawals.js";
 
 // The console's DB role may only SELECT this table; the action flags below are only UI.
 export default {
@@ -10,6 +11,10 @@ export default {
   resourceId: "outbound_reconciliation_cases",
   label: "Reconciliation",
   recordLabel: (r) => `Reconciliation case ${String(r.id).slice(0, 8)}`,
+  hooks: {
+    list: { afterDatasourceResponse: annotateMoveKinds },
+    show: { afterDatasourceResponse: annotateMoveKinds },
+  },
   options: {
     allowedActions: { edit: false, delete: false, create: false },
     showFieldGroups: [

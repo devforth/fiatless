@@ -127,7 +127,8 @@ func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	}
 	requireWaiting("its top-up queued")
 
-	f.asRuntime(t, &treasuryNode{trx: plentySun}, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
+	f.asRuntime(t, &treasuryNode{trx: plentySun, held: map[string]int64{deposit: 0}},
+		func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
 	if got, want := f.text(t, sweepState, topUp), "broadcast - - attempts=1 intents=1 holds=network_fee:1.1,principal:2"; got != want {
 		t.Fatalf("the top-up = %q, want %q", got, want)
 	}
@@ -147,10 +148,10 @@ func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 			INSERT INTO outbound_canonical_reorg_cases (
 				id, withdrawal_id, blockchain_id, chain_asset_id, chain_transaction_id, signed_transaction_intent_id,
 				generation, status, tx_hash, former_withdrawal_status, former_transaction_state,
-				former_inclusion_block_id, former_inclusion_position, former_inclusion_block_hash, detected_at
+				former_inclusion_block_id, former_inclusion_position, former_inclusion_block_hash
 			) SELECT gen_random_uuid(), intent.withdrawal_id, intent.blockchain_id, intent.chain_asset_id, landed.id,
 			         intent.id, intent.signing_generation, 'open', intent.tx_hash, 'confirmed', 'confirmed',
-			         landed.inclusion_block_id, landed.inclusion_position, landed.inclusion_block_hash, clock_timestamp()
+			         landed.inclusion_block_id, landed.inclusion_position, landed.inclusion_block_hash
 			    FROM signed_transaction_intents AS intent
 			    JOIN chain_transactions AS landed
 			      ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
@@ -191,7 +192,8 @@ func TestATokenSweepBehindItsTopUpWaitsOutAFeeRiseSpendingNoAttempt(t *testing.T
 	token := f.sweepableToken(t)
 	wallet, deposit := f.depositWallet(t, 3)
 	topUp, sweep := f.toppedUpSweep(t, token.assetID, wallet, deposit, "2", "5")
-	f.asRuntime(t, &treasuryNode{trx: plentySun}, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
+	f.asRuntime(t, &treasuryNode{trx: plentySun, held: map[string]int64{deposit: 0}},
+		func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
 	f.observeOutcome(t, f.text(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, topUp), 0, true)
 	f.asRuntime(t, &treasuryNode{trx: plentySun}, func(_ *Store, worker *Worker) {
 		if err := worker.SettleNext(context.Background()); err != nil {
@@ -252,9 +254,9 @@ func TestAFrozenDepositEndsItsSweepInAVerdictAndNeverInATreasuryRefusal(t *testi
 				t.Fatalf("the refused sweep = %q, want %q", got, want)
 			}
 			if got := f.text(t, `
-				SELECT verdict || ' ' || (withdrawal_id = ?)::text FROM sweep_verdicts
-				 WHERE deposit_wallet_id = ? AND chain_asset_id = ?`, sweep, wallet, token.assetID); got != test.verdict+" true" {
-				t.Fatalf("the wallet's verdict = %q, want %q from this sweep", got, test.verdict)
+				SELECT verdict FROM sweep_verdicts
+				 WHERE deposit_wallet_id = ? AND chain_asset_id = ?`, wallet, token.assetID); got != test.verdict {
+				t.Fatalf("the wallet's verdict = %q, want %q", got, test.verdict)
 			}
 			if got := f.scalar(t, `SELECT count(*) FROM treasury_transfer_refusals WHERE blockchain_id = ?`,
 				f.blockchainID); got != 0 {
@@ -428,7 +430,8 @@ func TestADepositKeyThatDerivesAnotherAddressSignsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.text(t, `
-		SELECT lane || ' ' || failure_code || ' ' || consecutive_failures || ' ' || status FROM lane_item_quarantine
+		SELECT lane || ' ' || failure_code || ' ' || consecutive_failures || ' ' ||
+		       CASE WHEN quarantined_at IS NULL THEN 'counting' ELSE 'operator_attention' END FROM lane_item_quarantine
 		 WHERE item_id = ? AND chain_asset_id = ?`, wallet, f.assetID); got !=
 		"sweep_item deposit_key_mismatch 1 operator_attention" {
 		t.Fatalf("the wallet's asset = %q, want set aside at once for deposit_key_mismatch", got)
@@ -511,5 +514,61 @@ func TestNewSweepWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	if config := (TaskConfig{FeeLimitSun: 7}).SweepWorkerConfig(uuid.New()); config.Owner != SweepOwner ||
 		config.ExpirationWindow != ExpirationWindow || config.FeeLimitSun != 7 {
 		t.Fatalf("the sweep instance's configuration = %+v, want its owner under the payout's window and fee limit", config)
+	}
+}
+
+// A restored database, or TRX someone else sent, can leave the deposit already holding what its top-up would bring:
+// the top-up's claim reads the deposit at the head, ends unsent as gas_already_there once it holds its sweep's fee
+// cap, and the token sweep waiting on it signs. Below the cap the top-up is sent.
+func TestATronGasTopUpWhoseDepositHoldsTheGasEndsUnsentAndItsSweepSigns(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name         string
+		held         int64
+		topUp, sweep string
+	}{
+		{"the deposit holds the sweep's fee cap", tokenSweepCapSun,
+			"failed gas_already_there gas_already_there attempts=1 intents=0 holds=-",
+			"broadcast - - attempts=1 intents=1 holds=network_fee:2"},
+		{"the deposit holds one sun less", tokenSweepCapSun - 1,
+			"broadcast - - attempts=1 intents=1 holds=network_fee:1.1,principal:2",
+			"queued - - attempts=0 intents=0 holds=-"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSweepFixture(t)
+			token := f.sweepableToken(t)
+			wallet, deposit := f.depositWallet(t, 4)
+			topUp, sweep := f.toppedUpSweep(t, token.assetID, wallet, deposit, "2", "5")
+			treasury := &treasuryNode{trx: plentySun, held: map[string]int64{deposit: test.held}}
+			f.asRuntime(t, treasury, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
+			if got := f.text(t, sweepState, topUp); got != test.topUp {
+				t.Fatalf("the top-up = %q with %d sent, want %q", got, treasury.sent, test.topUp)
+			}
+			f.sweepCycle(t, &sweepNode{trx: map[string]int64{deposit: test.held},
+				tokens: map[string]int64{deposit: 5_000_000}})
+			if got := f.text(t, sweepState, sweep); got != test.sweep {
+				t.Fatalf("the token sweep = %q, want %q", got, test.sweep)
+			}
+		})
+	}
+}
+
+// ATTACK S3, decided for the core claim: the Tron treasury signs with no nonce lane, so a payout behind an older gas
+// top-up waits for that top-up's claim alone, never its confirmation. Only the EVM claim, whose treasury admits one
+// transaction until it confirms, orders due payouts first.
+func TestATronPayoutBehindAnOlderGasTopUpWaitsOnlyForItsClaim(t *testing.T) {
+	t.Parallel()
+	f := newSweepFixture(t)
+	token := f.sweepableToken(t)
+	wallet, deposit := f.depositWallet(t, 5)
+	topUp, _ := f.toppedUpSweep(t, token.assetID, wallet, deposit, "2", "5")
+	payout := f.seedPayout(t, f.assetID, "1")
+	f.asRuntime(t, &treasuryNode{trx: plentySun, held: map[string]int64{deposit: 0}},
+		func(_ *Store, worker *Worker) { f.cycle(t, worker, 2) })
+	for name, id := range map[string]uuid.UUID{"the older top-up": topUp, "the payout behind it": payout} {
+		if got := f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, id); got != "broadcast" {
+			t.Fatalf("%s is %s after two ticks with nothing confirmed, want broadcast", name, got)
+		}
 	}
 }

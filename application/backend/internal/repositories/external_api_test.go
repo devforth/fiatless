@@ -623,7 +623,8 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	claim := externalClaim("withdrawal-" + uuid.NewString())
 
 	response, err := store.CreateQueuedWithdrawal(context.Background(), claim, repositories.CreateWithdrawalParams{
-		AssetID: fixture.AssetID, Amount: amount,
+		ExternalID: testutil.NewExternalID(),
+		AssetID:    fixture.AssetID, Amount: amount,
 		DestinationAddress: strings.ToUpper(externalBitcoinSignetP2WPKH), DestinationType: "address",
 		FeePolicy: "normal", RequestedBy: "bootstrap-key",
 	})
@@ -654,7 +655,8 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	}
 	precisionClaim := externalClaim("withdrawal-precision-" + uuid.NewString())
 	if _, err := store.CreateQueuedWithdrawal(context.Background(), precisionClaim, repositories.CreateWithdrawalParams{
-		AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("0.000000001"),
+		ExternalID: testutil.NewExternalID(),
+		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.000000001"),
 		DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
 		FeePolicy: "normal", RequestedBy: "bootstrap-key",
 	}); !errors.Is(err, repositories.ErrAmountPrecision) {
@@ -682,7 +684,8 @@ func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testin
 		context.Background(),
 		externalClaim("invalid-destination-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
-			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "bc1p-not-a-valid-address", DestinationType: "address",
 			FeePolicy: "normal", RequestedBy: "bootstrap-key",
 		},
@@ -713,7 +716,8 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	retryable := true
 
 	failedWithdrawal := models.Withdrawal{
-		ID: uuid.New(), BlockchainID: fixture.NetworkID,
+		ExternalID: testutil.NewExternalID(),
+		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1psafefailure",
@@ -789,7 +793,8 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 		t.Fatal("deposit asset from another blockchain unexpectedly attached")
 	}
 	invalidWithdrawalLease := models.Withdrawal{
-		ID: uuid.New(), BlockchainID: fixture.NetworkID,
+		ExternalID: testutil.NewExternalID(),
+		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pinvalidlease",
@@ -818,7 +823,8 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	}
 	broadcastAt := now
 	valid := models.Withdrawal{
-		ID: uuid.New(), BlockchainID: fixture.NetworkID,
+		ExternalID: testutil.NewExternalID(),
+		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pguard",
@@ -1023,7 +1029,8 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		context.Background(),
 		externalClaim("disabled-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
-			AssetID: disabled.AssetID, Amount: testutil.MustParseExactAmount("1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    disabled.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "TDisabledRuntimeAddress", DestinationType: "address",
 			FeePolicy: "normal", RequestedBy: "boundary-test",
 		},

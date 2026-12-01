@@ -35,7 +35,9 @@ const (
 type treasuryRead struct{ contract, holder string }
 
 type treasuryNode struct {
-	trx, tokens       int64
+	trx, tokens int64
+	// TRX held at these addresses, read before trx: a gas top-up's deposit.
+	held              map[string]int64
 	readErr, tokenErr error
 	reads             []treasuryRead
 	sent              int
@@ -78,6 +80,9 @@ func (n *treasuryNode) BroadcastRaw(context.Context, []byte) (bool, string, erro
 
 func (n *treasuryNode) AccountBalanceAtHead(_ context.Context, address string) (*big.Int, error) {
 	n.reads = append(n.reads, treasuryRead{holder: address})
+	if held, ok := n.held[address]; ok {
+		return big.NewInt(held), n.readErr
+	}
 	return big.NewInt(n.trx), n.readErr
 }
 
@@ -213,9 +218,9 @@ func (f adoptionFixture) seedPayout(t *testing.T, assetID uuid.UUID, amount stri
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
 			amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 		) SELECT ?, blockchain_id, ?, 1, ?::numeric, ?, 'address', destination_address,
-			'normal', 'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp()
+			'normal', 'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text
 		    FROM withdrawals WHERE id = ?`,
 		withdrawalID, assetID, amount, amount, f.withdrawalID)
 	return withdrawalID
@@ -594,9 +599,9 @@ func TestTenLostTreasuryRacesSpendNoAttempt(t *testing.T) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 				destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
-				created_at, updated_at
+				created_at, updated_at, external_id
 			) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?, 'normal', 'queued', now(),
-				'tron-treasury-test', now() - make_interval(mins => ?), now() - make_interval(mins => ?))`,
+				'tron-treasury-test', now() - make_interval(mins => ?), now() - make_interval(mins => ?), gen_random_uuid()::text)`,
 			competitor, f.blockchainID, f.assetID, destination, 60-round, 60-round)
 		// The earlier rounds' competitors hold theirs; this reading funds one more payout, never two.
 		reading := int64(perPayout*(round-1) + 5_000_000)
@@ -634,39 +639,31 @@ func TestTenLostTreasuryRacesSpendNoAttempt(t *testing.T) {
 	f.assertRaced(t, "the reaper ran")
 }
 
-// Pins the gate against the sweep lane's table: a real hold needs a whole consolidation fixture.
-func (f adoptionFixture) holdSweepFee(t *testing.T, blockchainID uuid.UUID, sun int64, status string) {
-	t.Helper()
-	mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations DISABLE TRIGGER USER`)
-	for _, key := range []string{"account", "erc20_plan", "item", "native_asset", "native_plan", "settlement"} {
-		mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations
-			DROP CONSTRAINT IF EXISTS fk_evm_sweep_fee_reservations_`+key)
-	}
-	amount := decimal.NewFromInt(sun).Shift(-6).String()
-	released := status == "released"
-	mustExec(t, f.db, `
-		INSERT INTO evm_sweep_fee_reservations (
-			id, evm_sweep_item_id, blockchain_id, native_chain_asset_id, project_asset_account_id,
-			erc20_plan_id, plan_generation, amount, raw_amount, reservation_token, reserved_by,
-			status, release_reason_code, released_by, terminal_at
-		) VALUES (gen_random_uuid(), gen_random_uuid(), ?, ?, gen_random_uuid(),
-			gen_random_uuid(), 1, ?::numeric, ?, gen_random_uuid(), 'tron-sweep-test',
-			?, CASE WHEN ? THEN 'session_cancelled' END,
-			CASE WHEN ? THEN 'tron-sweep-test' END, CASE WHEN ? THEN now() END)`,
-		blockchainID, f.assetID, amount, amount, status, released, released, released)
-}
-
-// A two-leg TRC-20 consolidation's top-up leaves the treasury: its fee hold comes off the headroom.
-func TestATronConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
+// A token sweep's gas top-up leaves the treasury: its fee hold comes off the headroom.
+func TestATronTopUpsFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
-	const sweepFee = 7_000_000
-	f.holdSweepFee(t, f.blockchainID, sweepFee, "active")
-	// Neither spends this treasury's TRX.
-	f.holdSweepFee(t, f.blockchainID, plentySun, "released")
-	f.holdSweepFee(t, uuid.New(), plentySun, "active")
-	node := &treasuryNode{trx: nativePayoutSun + treasuryMaximumFeeSun + sweepFee - 1}
+	const topUpFee = 7_000_000
+	f.holdTopUpFee(t, topUpFee)
+	node := &treasuryNode{trx: nativePayoutSun + treasuryMaximumFeeSun + topUpFee - 1}
 	f.waitsThenPays(t, f.withdrawalID, node, func() { node.trx++ })
+}
+
+// A gas top-up of this network in flight from the treasury to a deposit address, holding a network fee.
+func (f adoptionFixture) holdTopUpFee(t *testing.T, sun int64) {
+	t.Helper()
+	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "tron-top-up-target", f.assetID)
+	topUp := uuid.New()
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, amount, raw_amount, destination_type,
+				destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
+			SELECT ?, wallet.blockchain_id, ?, 1, 'gas_top_up', 1, '1', 'address', wallet.address, 'normal',
+			       'broadcast', NULL, repeat('e', 64), now(), 'tron-top-up-test'
+			  FROM deposit_wallets AS wallet WHERE wallet.id = ?`, topUp, f.assetID, wallet)
+	})
+	f.holdNetworkFee(t, topUp, sun)
 }
 
 // A sweep's fee hold is its deposit address's to pay: it never comes off the treasury's headroom.
@@ -696,6 +693,12 @@ func (f adoptionFixture) holdDepositFee(t *testing.T, sun int64) {
 			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = wallet.blockchain_id
 			 WHERE wallet.id = ?`, sweep, f.assetID, sun, wallet)
 	})
+	f.holdNetworkFee(t, sweep, sun)
+}
+
+// The withdrawal's active network fee hold of sun on the native account.
+func (f adoptionFixture) holdNetworkFee(t *testing.T, withdrawalID uuid.UUID, sun int64) {
+	t.Helper()
 	amount := decimal.NewFromInt(sun).Shift(-6).String()
 	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -705,7 +708,7 @@ func (f adoptionFixture) holdDepositFee(t *testing.T, sun int64) {
 			SELECT gen_random_uuid(), ?, account.id, account.blockchain_id, account.chain_asset_id, 'network_fee', 1,
 			       ?::numeric, ?, 'active', 1, gen_random_uuid(), 'tron-sweep-test'
 			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-			sweep, amount, amount, f.blockchainID, f.assetID)
+			withdrawalID, amount, amount, f.blockchainID, f.assetID)
 	})
 }
 

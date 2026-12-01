@@ -110,8 +110,8 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-			destination_address, fee_policy, status, requested_by
-		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?, 'normal', 'queued', 'recovery-test')`,
+			destination_address, fee_policy, status, requested_by, external_id
+		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?, 'normal', 'queued', 'recovery-test', gen_random_uuid()::text)`,
 		payout, network, native, family.destination)
 	lane, err := outbound.NewStore(db, outbound.Lane{
 		Name: "tron", Namespace: "tron", Protocol: "tron",
@@ -224,19 +224,10 @@ func (f *recoveryFixture) restore(t *testing.T) {
 		ON CONFLICT (singleton) DO UPDATE SET timeline = EXCLUDED.timeline`)
 }
 
-// Every scanner, healthy, has read a block made after the open recovery's first minutes, and past a sweep leg's window
-// where one lives longer (recoverySweepWindows).
+// Every scanner, healthy, has read a block made after the open recovery's first minutes.
 func (f *recoveryFixture) scanned(t *testing.T) {
 	t.Helper()
 	f.scannedThrough(t, "5 minutes 1 second")
-	for namespace, window := range recoverySweepWindows {
-		testutil.MustExec(t, f.db, `
-			UPDATE chain_blocks SET block_time = block_time + make_interval(secs => ?)
-			 WHERE id IN (SELECT checkpoint.last_block_id FROM chain_sync_checkpoints AS checkpoint
-			                JOIN chain_runtime_identities AS runtime
-			                  ON runtime.blockchain_id = checkpoint.blockchain_id AND runtime.namespace = ?)`,
-			window.Seconds(), namespace)
-	}
 }
 
 // Every scanner, healthy, has read a block made this long after the open recovery opened; where sends expire by height,
@@ -619,9 +610,9 @@ func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
 	foreign := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
-		                         destination_type, destination_address, fee_policy, status, requested_by)
+		                         destination_type, destination_address, fee_policy, status, requested_by, external_id)
 		VALUES (?, ?, ?, 1, 1, '1', 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
-		        'queued', 'recovery-test')`, foreign, xrpl, nativeAssetID(t, f.db, xrpl))
+		        'queued', 'recovery-test', gen_random_uuid()::text)`, foreign, xrpl, nativeAssetID(t, f.db, xrpl))
 
 	paid := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	// Every family is matched, each on its own network: a Tron transfer pays no XRPL payout.
@@ -894,8 +885,8 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
 		                         destination_type, destination_address, fee_policy, status, requested_by,
-		                         attempt_count, max_attempts)
-		VALUES (?, ?, ?, 1, 1, '1', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3)`,
+		                         attempt_count, max_attempts, external_id)
+		VALUES (?, ?, ?, 1, 1, '1', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
 		uuid.New(), f.network, f.native, evmRecovery.destination)
 	// An EVM network without a treasury.
 	seedEVMRecoveryNetwork(t, f.db, "no treasury", "17000")
@@ -994,9 +985,8 @@ func TestTheRestoredCursorCountsTheNoncesBelowItTaken(t *testing.T) {
 	// The restored database signed through nonce 5 (the guard of the fixture's chain code steps aside).
 	testutil.WithTriggersDisabled(t, f.db, "evm_account_nonce_states", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
-			INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce, observed_pending_nonce,
-			                                      observed_at)
-			VALUES (gen_random_uuid(), ?, ?, 6, 6, now())`, f.network, strings.ToLower(evmRecovery.treasury))
+			INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce)
+			VALUES (gen_random_uuid(), ?, ?, 6)`, f.network, strings.ToLower(evmRecovery.treasury))
 	})
 	accept := func(nonce uint64) error {
 		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
@@ -1048,8 +1038,8 @@ func TestAPayoutWhoseLastAttemptPaidAfterThePointSettlesOnItsTransfer(t *testing
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts
-		) VALUES (?, ?, ?, 1, 4, '4', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3)`,
+			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts, external_id
+		) VALUES (?, ?, ?, 1, 4, '4', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
 		spent, f.network, f.native, recoveryDestination)
 	transfer := f.landed(t, paidHash, recoveryDestination, "4", 1100000, 0)
 	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
@@ -1084,8 +1074,8 @@ func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts
-		) VALUES (?, ?, ?, 1, 4, '4', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3)`,
+			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts, external_id
+		) VALUES (?, ?, ?, 1, 4, '4', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
 		spent, f.network, f.native, recoveryDestination)
 	fence, err := strconv.ParseInt(f.scalar(t, `SELECT lease_fencing_token::text FROM withdrawals WHERE id = ?`,
 		spent), 10, 64)
@@ -1354,9 +1344,9 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 		testutil.MustExec(t, f.db, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-				destination_address, fee_policy, status, requested_by, created_at
+				destination_address, fee_policy, status, requested_by, created_at, external_id
 			) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?, 'normal', 'queued', 'recovery-test',
-			          now() - interval '2 hours')`, id, f.network, f.native, amount, amount, recoveryDestination)
+			          now() - interval '2 hours', gen_random_uuid()::text)`, id, f.network, f.native, amount, amount, recoveryDestination)
 		return id
 	}
 	paid, unpaid, earlier, between := overdue("1.5"), overdue("4"), overdue("5"), overdue("6")
@@ -1489,9 +1479,9 @@ func (f *recoveryFixture) overduePayout(t *testing.T) uuid.UUID {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
-			destination_address, fee_policy, status, requested_by, created_at
+			destination_address, fee_policy, status, requested_by, created_at, external_id
 		) VALUES (?, ?, ?, 1, 1, '1', 'address', ?, 'normal', 'queued', 'recovery-test',
-		          now() - interval '2 hours')`, id, f.network, f.native, f.family.destination)
+		          now() - interval '2 hours', gen_random_uuid()::text)`, id, f.network, f.native, f.family.destination)
 	return id
 }
 
@@ -1833,9 +1823,9 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 	unscanned := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
-		                         destination_type, destination_address, fee_policy, status, requested_by)
+		                         destination_type, destination_address, fee_policy, status, requested_by, external_id)
 		VALUES (?, ?, ?, 1, 1, '1', 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
-		        'queued', 'recovery-test')`, unscanned, xrpl, nativeAssetID(t, f.db, xrpl))
+		        'queued', 'recovery-test', gen_random_uuid()::text)`, unscanned, xrpl, nativeAssetID(t, f.db, xrpl))
 	testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, xrpl)
 	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers,
 		"no scanner reads XRPL issued currency test, which holds a payout not yet final") {
@@ -1862,15 +1852,11 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 	}
 }
 
-// Before: on Tron the accept waited 5 minutes of block time, past a payout's 60 seconds, while a sweep leg the old
-// database signed after the point lives 30 minutes: accepted early, the restored sweep lane signed a gas top-up again
-// while the old one could still land, so the treasury paid it twice, the first paging as an outflow it did not make.
-// Now the accept waits for the blocks of those 30 minutes too, where the family is on; fail-payout, whose payout no
-// sweep leg pays, does not.
-func TestTheAcceptWaitsOutTheThirtyMinutesATronSweepLegLives(t *testing.T) {
+// A Tron sweep or gas top-up signs for a payout's 60 seconds (owner, 11-26): with the family on, the accept waits for the
+// first 5 minutes alone, as a payout's send does.
+func TestATronAcceptWaitsOnlyThePayoutsMargin(t *testing.T) {
 	f := newRecoveryFixture(t)
 	ctx := context.Background()
-	payout := f.overduePayout(t)
 	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
 		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
 	if err != nil {
@@ -1880,27 +1866,17 @@ func TestTheAcceptWaitsOutTheThirtyMinutesATronSweepLegLives(t *testing.T) {
 		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
 		t.Fatal(err)
 	}
-	const waits = "the scanner of reconciliation resolution test (live:tron:canonical:v1) has not yet read the blocks " +
-		"of the 30 minutes after the recovery's first 5 minutes, which a sweep leg the old database signed there lives"
-	f.scannedThrough(t, "34 minutes 59 seconds")
-	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers, waits) {
-		t.Fatalf("the accept with a sweep leg of the old database still able to land: %s", blockers)
+	f.scannedThrough(t, "4 minutes 59 seconds")
+	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers, "has not yet read the blocks of the first 5 "+
+		"minutes") {
+		t.Fatalf("the accept before the scanner read the first 5 minutes: %s", blockers)
 	}
-	if _, err := failPayoutAsRuntime(t, f.db, cliFailPayout(payout)); err != nil {
-		t.Fatalf("fail-payout of a Tron payout, whose own send lives 60 seconds, waits for the sweep legs: %v", err)
-	}
-	family := `UPDATE chains SET is_active = ? WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`
-	testutil.MustExec(t, f.db, family, false, f.network)
-	if blockers := f.blockers(t, begun.Hold); strings.Contains(blockers, "sweep leg") {
-		t.Fatalf("a family that is off, whose sweep lane signs nothing after the accept, waits for its legs: %s", blockers)
-	}
-	testutil.MustExec(t, f.db, family, true, f.network)
-	f.scannedThrough(t, "35 minutes 1 second")
+	f.scannedThrough(t, "5 minutes 1 second")
 	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
 		hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
 		return hold, err
 	}); err != nil {
-		t.Fatalf("the accept past the 30 minutes of the sweep legs: %v", err)
+		t.Fatalf("the Tron accept once its scanner read the first 5 minutes, its family on: %v", err)
 	}
 }
 
@@ -2157,5 +2133,60 @@ func TestRecoveryListsOnlyTheTreasuryDebitsTheRestoredDatabaseDidNotKnow(t *test
 	if refusal := requireRecoveryRefusal(t, err, RecoveryNotSettled); !strings.Contains(
 		refusal.Message, "1 treasury transfer(s)") {
 		t.Fatalf("the accept refusal counts another number of unknown transfers: %s", refusal.Message)
+	}
+}
+
+// recovery-status names a deposit address's spend no sweep of ours signed: a sweep is a withdrawal, and its intent
+// names its transaction as a payout's does.
+func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T) {
+	f := newRecoveryFixture(t)
+	ctx := context.Background()
+	const deposit, oursHash, theirsHash = "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", sweptHash, othersHash
+	wallet := uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		VALUES (?, ?, (SELECT id FROM wallet_meta WHERE blockchain_id = ?), 7, 'm/44h/195h/0h/0/7')`,
+		wallet, deposit, f.network)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
+		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
+		VALUES (?, ?, ?, 'recovery-spends', 'default', 'default', ?, 'active', NULL, now(), 'recovery test')`,
+		wallet, f.network, wallet, deposit)
+	sweep := uuid.New()
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				next_attempt_at, tx_hash, broadcast_at, requested_by)
+			VALUES (?, ?, ?, 1, 'sweep', ?, ?, 1100000, 7, '7', 'address', ?, 'normal', 'broadcast', NULL, ?, now(),
+			        'recovery-test')`,
+			sweep, f.network, f.native, wallet, deposit, recoveryTreasury, oursHash)
+	})
+	testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO signed_transaction_intents (
+				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
+				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
+				signer_key_reference, signed_by, signed_at
+			) VALUES (gen_random_uuid(), ?, ?, ?, 1, 1, 'tron', '{}', ?, '\x02'::bytea, sha256('\x02'::bytea),
+			          'recovery-test', 'recovery-test-lane', now())`, sweep, f.network, f.native, oursHash)
+	})
+	f.landedFrom(t, deposit, oursHash, recoveryTreasury, "7", 1100000, 0)
+	f.landedFrom(t, deposit, theirsHash, recoveryDestination, "1", 1100000, 0)
+	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	var status strings.Builder
+	if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
+		t.Fatal(err)
+	}
+	_, listed, found := strings.Cut(status.String(), "Deposit addresses spent by a transaction no sweep here names")
+	if !found || !strings.Contains(listed, theirsHash) {
+		t.Fatalf("the deposit address's spend no sweep of ours signed is not named:\n%s", status.String())
+	}
+	if strings.Contains(listed, oursHash) {
+		t.Fatalf("the sweep's own transaction is named as one no sweep here names:\n%s", listed)
 	}
 }

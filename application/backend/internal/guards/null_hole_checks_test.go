@@ -15,9 +15,6 @@ var nullHoleExemptions = map[string]string{
 	"solana_transaction_intents.solana_transaction_intents_token_mint_check.token_mint": "" +
 		"ck_solana_transaction_intents_asset_shape requires token_mint IS NOT NULL on the " +
 		"SPL arm and IS NULL on the native arm",
-	"evm_sweep_nonce_allocations.ck_evm_sweep_nonce_allocations_nonce.nonce": "" +
-		"ck_evm_sweep_nonce_allocations_nonce_by_shape requires nonce IS NOT NULL for an " +
-		"EVM-shaped address and IS NULL for every other family",
 
 	// Latent: real holes, but only under phase modes, and only mode 'count' is provisioned.
 	// Whoever provisions a phase mode must fix these first.

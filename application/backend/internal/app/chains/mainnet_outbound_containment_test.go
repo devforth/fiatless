@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 
 	"fiatless/internal/config"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/xrploutbound"
 )
@@ -41,8 +40,8 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 		{
 			name: "solana sweep",
 			run: func(mode config.Mode, enabled bool) result {
-				c := &solanaChain{cfg: solanaConfig{Mode: mode, Sweep: evmsweep.SolanaSweepTaskConfig{Enabled: enabled}}}
-				worker, err := c.buildSweepWorker(uuid.New(), false)
+				c := &solanaChain{cfg: solanaConfig{Mode: mode, Sweep: solanaSweepConfig{Enabled: enabled}}}
+				worker, _, err := c.buildSweepLane(uuid.New(), false)
 				if worker != nil {
 					t.Fatal("no fixture path may compose a real worker")
 				}

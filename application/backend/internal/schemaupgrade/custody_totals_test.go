@@ -167,6 +167,8 @@ func TestTheCustodyTotalsAreWrittenOnlyByTheirTriggers(t *testing.T) {
 // reversals but without a credited gap's; after it, the writers keep both.
 func TestUpgradingSumsEachAddresssAndTreasurysHistory(t *testing.T) {
 	f := seedLedgerFixture(t, "TCustodyUpgradeTreasury000000001")
+	// Migration 138 reads the old sweep engine's tables.
+	beforeOldSweepSchemaDrop(t, f.db)
 	mustExec(t, f.db, `ALTER TABLE project_asset_postings DISABLE TRIGGER project_asset_postings_reference_guard`)
 	drops := regexp.MustCompile(`(?m)^DROP [^;]*;`).FindAllString(
 		migrationText(t, migrationBySlug(t, custodyTotalsSlug, "down")), -1)

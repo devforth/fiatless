@@ -66,12 +66,6 @@ SELECT count(*)
 	{"unlinked_sweep_landings", `
 WITH history AS (
     SELECT landed.id
-      FROM evm_sweep_signed_transaction_intents AS intent
-      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-     WHERE intent.blockchain_id = @network AND NOT EXISTS (
-           SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
-    UNION
-    SELECT landed.id
       FROM bitcoin_sweep_intents AS intent
       JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
      WHERE intent.blockchain_id = @network AND NOT EXISTS (
@@ -142,15 +136,6 @@ SELECT count(*)
    AND event.finality IN ('confirmed', 'finalized')
    AND chain_tx.blockchain_id = credit.blockchain_id AND chain_tx.state = 'confirmed'
    AND EXISTS (SELECT 1 FROM chain_sweep_policies AS policy WHERE policy.chain_asset_id = credit.chain_asset_id)
-   AND NOT EXISTS (
-       SELECT 1 FROM evm_sweep_items AS item
-        WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-          AND item.created_at > chain_tx.confirmed_at
-          AND (item.status = 'settled' AND NOT EXISTS (
-                   SELECT 1 FROM evm_sweep_leg_executions AS failed
-                    WHERE failed.evm_sweep_item_id = item.id
-                      AND failed.attention_reason_code = 'protocol_execution_failed')
-               OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
    AND NOT EXISTS (
        SELECT 1 FROM withdrawals AS sweep
         WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
@@ -339,9 +324,9 @@ func (c *metricsCollector) readUnswept(running chan struct{}) {
 	c.unswept.err, c.unswept.running = err, nil
 }
 
-// A credit is handled once a sweep enrolled after it confirmed settled, unless the chain failed it, or found the wallet
-// below its policy: unswept_deposit_credits (migration 138) keeps the ones that are not, so each asset's oldest is read by
-// index. Bitcoin, which has no sweep policies, follows as its own arm.
+// A credit is handled once a sweep of its wallet and asset created after it confirmed has confirmed, or the planner later
+// found the wallet empty or below its minimum: unswept_deposit_credits (migration 180) keeps the ones that are not, so each
+// asset's oldest is read by index. Bitcoin, which has no sweep policies, follows as its own arm.
 const unsweptDepositsQuery = `
 SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
        extract(epoch FROM clock_timestamp() - oldest.confirmed_at) AS seconds
@@ -375,6 +360,10 @@ SELECT withdrawal.blockchain_id::text AS network_id, withdrawal.kind,
  GROUP BY withdrawal.blockchain_id, withdrawal.kind
  LIMIT %d`
 
+// The one query the EVM claim's own test pins (Solana and XRPL gate on the fee they price at the claim, at most this
+// ceiling).
+var sweepsWaitingForNativeFundsQuery = sqlfrag.SweepsWaitingForNativeFunds + "\n LIMIT %d"
+
 // The payout lane refreshes a drift on every tick it holds payouts back; an older one says nothing waits on it.
 const treasuryNonceDriftQuery = `
 SELECT blockchain_id::text AS network_id, pending_nonce::float8 AS pending_nonce
@@ -404,12 +393,16 @@ var stalledLanes = []struct {
 		                AND state = 'confirmed'`,
 	},
 	{
+		// Sweeps and their gas top-ups; Bitcoin's consolidation runs have their own alerts.
 		lane: "sweeps",
-		waiting: `SELECT min(created_at) FROM evm_sweep_items WHERE blockchain_id = network.id
-		             AND status IN ('queued', 'reserved')`,
-		// A settled item is immutable, so its updated_at is when it settled.
-		progressed: `SELECT max(updated_at) FROM evm_sweep_items WHERE blockchain_id = network.id
-		                AND status = 'settled'`,
+		waiting: `SELECT min(created_at) FROM withdrawals WHERE blockchain_id = network.id
+		             AND kind IN ('sweep', 'gas_top_up') AND status IN ('queued', 'signing', 'broadcast', 'confirming')`,
+		// Each kind by its own index: a network's finished internal moves are never pruned.
+		progressed: `SELECT greatest(
+		                 (SELECT max(completed_at) FROM withdrawals WHERE blockchain_id = network.id
+		                     AND kind = 'sweep' AND completed_at IS NOT NULL),
+		                 (SELECT max(completed_at) FROM withdrawals WHERE blockchain_id = network.id
+		                     AND kind = 'gas_top_up' AND completed_at IS NOT NULL))`,
 	},
 	{
 		lane: "history",
@@ -469,7 +462,7 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 		NetworkID string  `gorm:"column:network_id"`
 		Items     float64 `gorm:"column:items"`
 	}
-	if err := c.db.WithContext(ctx).Raw(sqlfrag.SweepsWaitingForNativeFunds+"\n LIMIT ?", metricsMaxSeries).
+	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(sweepsWaitingForNativeFundsQuery, metricsMaxSeries)).
 		Scan(&unfunded).Error; err != nil {
 		return nil, fmt.Errorf("collect sweeps waiting for native funds: %w", err)
 	}
@@ -478,8 +471,8 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 	for _, row := range unfunded {
 		samples = append(samples, metricsSample{
 			name: "fiatless_sweeps_waiting_for_native_funds", kind: "gauge",
-			help: "Queued sweeps whose fee hold the project's native balance on the network cannot cover; they " +
-				"wait, spending no attempt, until the treasury is funded and counted.",
+			help: "Queued sweeps whose fee ceiling the project's native balance on the network cannot hold; they " +
+				"wait unclaimed, spending no attempt, until the treasury is funded and counted.",
 			labels: map[string]string{"network_id": row.NetworkID}, value: row.Items,
 		})
 	}
@@ -496,9 +489,9 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 	for _, row := range unswept {
 		samples = append(samples, metricsSample{
 			name: "fiatless_deposit_unswept_seconds", kind: "gauge",
-			help: "Seconds since the oldest confirmed deposit of a swept asset that no sweep has settled or found " +
-				"below its policy, or on Bitcoin a deposit coin no consolidation took; only deposits from the last " +
-				unsweptCreditWindow + " are read.",
+			help: "Seconds since the oldest confirmed deposit of a swept asset that no sweep has confirmed since, nor " +
+				"the planner found empty or below its minimum, or on Bitcoin a deposit coin no consolidation took; " +
+				"only deposits from the last " + unsweptCreditWindow + " are read.",
 			labels: map[string]string{"network_id": row.NetworkID, "asset_id": row.AssetID},
 			value:  row.Seconds,
 		})

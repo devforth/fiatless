@@ -241,8 +241,7 @@ func TestOutboundNonceObservationAndAllocationUseWallClock(t *testing.T) {
 	var observedAt time.Time
 	if err := tx.Raw(`
 		UPDATE evm_account_nonce_states
-		   SET observed_at = clock_timestamp(),
-		       version = version + 1,
+		   SET version = version + 1,
 		       updated_at = clock_timestamp()
 		 WHERE id = ?
 		 RETURNING updated_at
@@ -316,9 +315,7 @@ func createOutboundLeaseGuardNonceState(
 	t.Helper()
 	state := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: blockchainID, Address: address,
-		NextNonce:            testutil.MustParseExactAmount(nonce),
-		ObservedPendingNonce: testutil.MustParseExactAmount(nonce),
-		ObservedAt:           time.Now().UTC(), Metadata: datatypes.JSON([]byte(`{"test":true}`)),
+		NextNonce: testutil.MustParseExactAmount(nonce),
 	}
 	if err := db.Omit(clause.Associations).Create(&state).Error; err != nil {
 		t.Fatalf("create EVM nonce state: %v", err)
@@ -338,8 +335,7 @@ func newOutboundLeaseGuardNonceAllocation(
 		WithdrawalID: withdrawal.ID, Generation: 1,
 		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: fence, AllocatedBy: owner,
-		Status:   EVMNonceAllocationStatusAllocated,
-		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
+		Status: EVMNonceAllocationStatusAllocated,
 	}
 }
 

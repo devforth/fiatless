@@ -34,7 +34,9 @@ type fakeOutboundNode struct {
 	// eth_getTransactionCount at pending fails.
 	pendingErr error
 	// The treasury; nil funds every fixture payout.
-	native, tokens      *big.Int
+	native, tokens *big.Int
+	// Native held at these addresses, read before native: a gas top-up's deposit.
+	deposits            map[common.Address]*big.Int
 	nativeErr, tokenErr error
 	// Its token balance at the head header's block; nil reads tokens.
 	headTokens   *big.Int
@@ -108,6 +110,9 @@ func (n *fakeOutboundNode) BalanceAtCanonicalHash(
 	_ context.Context, account common.Address, block common.Hash,
 ) (*big.Int, error) {
 	n.balanceReads = append(n.balanceReads, balanceRead{account: account, block: block})
+	if held, ok := n.deposits[account]; ok {
+		return new(big.Int).Set(held), n.nativeErr
+	}
 	if n.native == nil {
 		return fundedTreasury, n.nativeErr
 	}

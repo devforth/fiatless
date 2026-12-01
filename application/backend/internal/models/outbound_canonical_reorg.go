@@ -9,10 +9,9 @@ import (
 type OutboundCanonicalReorgStatus string
 
 const (
-	OutboundCanonicalReorgStatusOpen              OutboundCanonicalReorgStatus = "open"
-	OutboundCanonicalReorgStatusReappeared        OutboundCanonicalReorgStatus = "reappeared"
-	OutboundCanonicalReorgStatusOperatorAttention OutboundCanonicalReorgStatus = "operator_attention"
-	OutboundCanonicalReorgStatusResolved          OutboundCanonicalReorgStatus = "resolved"
+	OutboundCanonicalReorgStatusOpen       OutboundCanonicalReorgStatus = "open"
+	OutboundCanonicalReorgStatusReappeared OutboundCanonicalReorgStatus = "reappeared"
+	OutboundCanonicalReorgStatusResolved   OutboundCanonicalReorgStatus = "resolved"
 )
 
 type OutboundCanonicalReorgAccountPurpose string
@@ -38,7 +37,6 @@ type OutboundCanonicalReorgCase struct {
 	ChainAssetID              uuid.UUID `gorm:"type:uuid"`
 	ChainTransactionID        uuid.UUID `gorm:"type:uuid"`
 	SignedTransactionIntentID uuid.UUID `gorm:"type:uuid"`
-	EVMNonceAllocationID      uuid.UUID `gorm:"column:evm_nonce_allocation_id;type:uuid"`
 	Generation                int64
 	Status                    OutboundCanonicalReorgStatus
 	TxHash                    string
@@ -47,11 +45,8 @@ type OutboundCanonicalReorgCase struct {
 	FormerInclusionBlockID    uuid.UUID `gorm:"type:uuid"`
 	FormerInclusionPosition   int64
 	FormerInclusionBlockHash  string
-	ReasonCode                string
 	AuditEventID              *uuid.UUID `gorm:"type:uuid"`
-	DetectedAt                time.Time
 	ReappearedAt              *time.Time
-	OperatorAttentionAt       *time.Time
 	ResolvedAt                *time.Time
 	CreatedAt                 time.Time
 	UpdatedAt                 time.Time

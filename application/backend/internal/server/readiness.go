@@ -96,8 +96,6 @@ var requiredSchemaCapabilities = []struct {
 	{"evm nonce lanes", `
 		SELECT nonce_state_id, blockchain_id, address, owner_kind, owner_id
 		  FROM public.active_evm_nonce_lanes LIMIT 0`},
-	{"repeatable sweep sessions", `
-		SELECT id, completed_at FROM public.evm_sweep_sessions LIMIT 0`},
 	{"replayable webhook deliveries", `
 		SELECT id, replay_generation, replayed_from_delivery_id
 		  FROM public.webhook_deliveries LIMIT 0`},

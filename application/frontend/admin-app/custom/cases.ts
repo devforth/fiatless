@@ -10,7 +10,6 @@ import { formatAssetAmount } from "./exactDecimal.js";
 import { agoText } from "./homeBalances.js";
 import { PAYMENT_ARRIVALS_DOOR } from "./paymentArrivals.js";
 import { RUNBOOK_SECTIONS, runbookLink, type RunbookCase } from "./runbooks.js";
-import { sweepCaseLine, type SweepCase } from "./sweeps.js";
 import { ACKNOWLEDGE_KEY, incidentLine, type Incident } from "./treasuryIncidents.js";
 import type { Shortfall } from "./treasuryReceive.js";
 
@@ -25,7 +24,6 @@ const TAB_READS: Record<CaseTab, readonly string[]> = {
   treasury: ["custom:balances.read"],
   gaps: ["deposit_gaps:list"],
   arrivals: ["chain_transactions:list"],
-  sweeps: ["outbound_reconciliation_cases:list"],
 };
 
 export function caseTabsFor(adminUser: unknown) {
@@ -35,7 +33,7 @@ export function caseTabsFor(adminUser: unknown) {
 
 export const OPEN_STATUSES = {
   outbound_reconciliation_cases: ["pending", "running", "retry", "operator_attention"],
-  outbound_canonical_reorg_cases: ["open", "reappeared", "operator_attention"],
+  outbound_canonical_reorg_cases: ["open", "reappeared"],
   deposit_gaps: ["open"],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -51,7 +49,6 @@ export const CASE_HEADS: Record<CaseTab, readonly [string, string, string, strin
   treasury: ["Incident", "Status", "Amount", "Detected"],
   gaps: ["Customer", "Kind", "Gap", "Detected"],
   arrivals: ["Arrival", "Status", "Amount", "Seen"],
-  sweeps: ["Leg", "Status", "Amount", "Waiting since"],
 };
 
 export type CaseNetwork = { name: string; chain: string };
@@ -75,6 +72,8 @@ export type CaseRow = {
   facts: CaseFact[];
   link: { text: string; href: string } | null;
   ask: boolean;
+  /** A case of a sweep or a gas top-up is a withdrawal's like a payout's: its kind, beside its title. */
+  tag: string | null;
   record: Row;
 };
 
@@ -149,10 +148,13 @@ export function networkOf(networks: ReadonlyMap<string, CaseNetwork>, value: unk
   return { id, name: networkTitle(chain, network) || "Unknown network", chain };
 }
 
-function row(base: Omit<CaseRow, "word" | "tone" | "icon" | "action" | "link" | "ask"> & Partial<CaseRow>, state: State): CaseRow {
+function row(base: Omit<CaseRow, "word" | "tone" | "icon" | "action" | "link" | "ask" | "tag"> & Partial<CaseRow>, state: State): CaseRow {
   const [word, tone, icon] = STATES[state];
-  return { action: null, link: null, ask: false, ...base, word, tone, icon };
+  return { action: null, link: null, ask: false, tag: null, ...base, word, tone, icon };
 }
+
+// The withdrawal kind a case resource annotates (resources/withdrawals.ts annotateMoveKinds); a payout's is none.
+const MOVE_TAGS: Record<string, string> = { sweep: "Sweep", gas_top_up: "Gas top-up" };
 
 // Reconciliation and reorg cases, newest first, each with its payout's reference and amount when payouts are readable.
 export function payoutCaseRows(input: {
@@ -163,11 +165,14 @@ export function payoutCaseRows(input: {
     const payoutId = foreignKeyOf(record, "withdrawal_id") ?? "";
     const payout = input.payouts.get(payoutId);
     const net = networkOf(input.networks, record.blockchain_id);
+    const tag = Object.hasOwn(MOVE_TAGS, String(record._move_kind)) ? MOVE_TAGS[String(record._move_kind)] : null;
     return {
-      payoutId,
+      payoutId, tag,
+      // A sweep's case names its id under its own kind.
+      id: copied(`${tag ?? "Payout"} ID`, payoutId),
       base: {
-        key: `${kind}:${String(record.id)}`, tab: "payouts" as const, record,
-        title: text(payout?.external_id) ?? `Payout ${payoutId.slice(0, 8)}`,
+        key: `${kind}:${String(record.id)}`, tab: "payouts" as const, record, tag,
+        title: tag ? payoutId.slice(0, 8) : text(payout?.external_id) ?? `Payout ${payoutId.slice(0, 8)}`,
         networkId: net.id, network: net.name, chain: net.chain,
         amount: payout ? money(payout.amount, payout._asset_symbol, "out") : "—",
         at: text(at),
@@ -176,42 +181,39 @@ export function payoutCaseRows(input: {
   };
   const rows: CaseRow[] = [];
   for (const record of input.reconciliation) {
-    const { payoutId, base } = common(record, "reconciliation", record.created_at);
+    const { payoutId, tag, id, base } = common(record, "reconciliation", record.created_at);
     const status = String(record.status);
     if (status === "resolved" || status === "cancelled") {
       const failed = status === "cancelled" && record.resolution_code === "nonce_consumed_elsewhere";
       rows.push(row({ ...base, closed: true, facts: [
-        { k: "Outcome", v: worded(record.resolution_code), wide: true }, { k: "Closed", v: ago(record.resolved_at, input.now) },
-        copied("Payout ID", payoutId),
+        { k: "Outcome", v: worded(record.resolution_code), wide: true }, { k: "Closed", v: ago(record.resolved_at, input.now) }, id,
       ] }, status === "resolved" ? "resolved" : failed ? "failed" : "cancelled"));
       continue;
     }
     const needs = status === "operator_attention";
-    // The nonce exit, for its key holder; anyone else, and any other case that needs a person, gets the runbook.
-    const fails = needs && offersConsumedNonceExit(record) && payoutId !== "" && can(input.viewer, CONSUMED_NONCE_DOOR);
+    // The nonce exit is a payout's, for its key holder; anyone else, and any other case that needs a person, gets the
+    // runbook.
+    const fails = needs && !tag && offersConsumedNonceExit(record) && payoutId !== "" && can(input.viewer, CONSUMED_NONCE_DOOR);
     rows.push(row({ ...base, closed: false,
       facts: [
         { k: "Reason", v: worded(record.attention_reason_code ?? record.reason_code), wide: true },
-        { k: "Last check", v: ago(record.updated_at, input.now) }, copied("Payout ID", payoutId),
+        { k: "Last check", v: ago(record.updated_at, input.now) }, id,
       ],
       action: fails ? { door: "fail" } : null,
       link: needs && !fails ? whatToDo("outbound_reconciliation") : null,
     }, needs ? "needs" : "checking"));
   }
   for (const record of input.reorg) {
-    const { payoutId, base } = common(record, "reorg", record.detected_at);
-    const status = String(record.status);
-    if (status === "resolved") {
-      rows.push(row({ ...base, closed: true, facts: [{ k: "Closed", v: ago(record.resolved_at, input.now) }, copied("Payout ID", payoutId)] },
-        "resolved"));
+    const { id, base } = common(record, "reorg", record.created_at);
+    if (String(record.status) === "resolved") {
+      rows.push(row({ ...base, closed: true, facts: [{ k: "Closed", v: ago(record.resolved_at, input.now) }, id] }, "resolved"));
       continue;
     }
-    const needs = status === "operator_attention";
+    // The chain decides it, so it is checked; the alert's runbook section says when a person steps in.
     rows.push(row({ ...base, closed: false,
-      facts: [{ k: "Reason", v: "Its block left the chain", wide: true }, { k: "Last check", v: ago(record.updated_at, input.now) },
-        copied("Payout ID", payoutId)],
-      link: needs ? whatToDo("outbound_reorg") : null,
-    }, needs ? "needs" : "checking"));
+      facts: [{ k: "Reason", v: "Its block left the chain", wide: true }, { k: "Last check", v: ago(record.updated_at, input.now) }, id],
+      link: whatToDo("outbound_reorg"),
+    }, "checking"));
   }
   return newestFirst(rows);
 }
@@ -356,20 +358,6 @@ export function arrivalRows(input: { arrivals: ArrivalRow[]; viewer: unknown; no
       action: decides ? { door: "decide" } : null,
       link: decides ? null : whatToDo("unrequested_arrival"),
     }, "undecided");
-  });
-}
-
-// Sweep legs waiting for a person: read only, every one of them.
-export function sweepRows(input: { cases: SweepCase[]; now: number }): CaseRow[] {
-  return input.cases.map((item) => {
-    const line = sweepCaseLine(item);
-    return row({
-      key: `sweep:${item.id}`, tab: "sweeps", record: item as unknown as Row, title: line.leg,
-      networkId: item.network_id, network: networkTitle(item.chain_name, item.network) || "Unknown network", chain: item.chain_name,
-      amount: "—", at: text(item.attention_requested_at), closed: false,
-      facts: [{ k: "Reason", v: line.reason, wide: true }, copied("Leg ID", item.leg_id)],
-      link: whatToDo("sweep_reconciliation"),
-    }, "needs");
   });
 }
 

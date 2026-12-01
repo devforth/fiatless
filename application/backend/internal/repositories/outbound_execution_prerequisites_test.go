@@ -309,6 +309,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	nextAttemptAt := createdAt.Add(time.Minute)
 	amount := testutil.MustParseExactAmount("1")
 	withdrawal := models.Withdrawal{
+		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.TokenAssetID,
 		AllowlistRevision: 1, Amount: amount, RawAmount: amount.String(),
@@ -324,10 +325,8 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 
 	nonceState := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
-		Address:              outboundSettlementSigner,
-		NextNonce:            testutil.MustParseExactAmount("7"),
-		ObservedPendingNonce: testutil.MustParseExactAmount("7"),
-		ObservedAt:           now, Metadata: datatypes.JSON([]byte(`{}`)),
+		Address:   outboundSettlementSigner,
+		NextNonce: testutil.MustParseExactAmount("7"),
 	}
 	allocation := EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: nonceState.ID,
@@ -335,8 +334,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		WithdrawalID: withdrawal.ID, Generation: 1,
 		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: 1, AllocatedBy: owner,
-		Status:   EVMNonceAllocationStatusAllocated,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		Status: EVMNonceAllocationStatusAllocated,
 	}
 	signedBytes := []byte{0x02, 0x01, 0x07}
 	digest := sha256.Sum256(signedBytes)

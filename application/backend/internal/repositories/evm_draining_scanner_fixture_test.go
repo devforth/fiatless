@@ -1,13 +1,8 @@
 package repositories_test
 
 import (
-	"context"
-	"database/sql"
-	"database/sql/driver"
-	"errors"
 	"fmt"
 	"math/big"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +11,6 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -44,7 +38,6 @@ type drainFixture struct {
 	nativeWallet  models.DepositWallet
 	tokenWallet   models.DepositWallet
 	scanner       *drainingScanner
-	sweeps        *evmsweep.SweepWorker
 	confirmations *confirmationworker.Processor
 }
 
@@ -89,12 +82,6 @@ func newDrainFixture(t *testing.T, period time.Duration, lock string) *drainFixt
 		lock: lock, period: period, hold: period * 9 / 10,
 	}
 	t.Cleanup(f.scanner.halt)
-	// The production lane's lease and the budgets it derives from it; a quick retry keeps the test short.
-	config := evmsweep.SweepTaskConfig{
-		Owner: "drain-lane", LeaseDuration: 2 * time.Minute, PlanningPageSize: 100,
-		PollInterval: 20 * time.Millisecond,
-	}.WorkerConfig()
-	f.sweeps = newSweepWorkerWithConfig(t, db, asset, f.world, &drainResolver{t: t, db: db}, config)
 	if f.confirmations, err = confirmationworker.NewProcessor(db, "drain-confirmations"); err != nil {
 		t.Fatal(err)
 	}
@@ -251,90 +238,6 @@ func (f *drainFixture) confirmDeposit(
 	return atomic
 }
 
-// Two keys, chosen by role: the treasury signs top-ups, a deposit wallet its own legs.
-type drainResolver struct {
-	t  *testing.T
-	db *gorm.DB
-}
-
-func (r *drainResolver) ResolveSourceSigner(
-	_ context.Context, identity evmsweep.SourceSignerIdentity,
-) (evmsweep.ResolvedSourceSigner, error) {
-	signer := sweepFixtureTreasurySigner(r.t)
-	if identity.Role != evmsweep.SignerRoleTreasury {
-		signer = sweepFixtureSignerForWallet(r.t, r.db, identity.WalletID)
-	}
-	return evmsweep.NewResolvedSourceSigner(signer, "local://fiatless-test/evm/sweep", "version-1")
-}
-
-// What each lane task returned while it ran, by task and error.
-type drainTally map[string]int
-
-func (tally drainTally) String() string {
-	lines := make([]string, 0, len(tally))
-	for key, count := range tally {
-		lines = append(lines, fmt.Sprintf("%5d  %s", count, key))
-	}
-	sort.Strings(lines)
-	return strings.Join(lines, "\n")
-}
-
-// Runs the lane's tasks, and the confirmation worker, as the runtime would, until done or the deadline.
-func (f *drainFixture) run(deadline time.Duration, extra map[string]func(context.Context) error, done func() bool) drainTally {
-	tally := drainTally{}
-	// A pinned connection that died stays dead: every later tick would only repeat its error until the window ends.
-	dead := false
-	tick := func(task string, do func(context.Context) error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := do(ctx); err != nil {
-			message := err.Error()
-			dead = dead || strings.Contains(message, sql.ErrConnDone.Error()) || strings.Contains(message, driver.ErrBadConn.Error())
-			if len(message) > 160 {
-				message = message[:160]
-			}
-			tally[task+": "+message]++
-		}
-	}
-	tasks := []struct {
-		name string
-		do   func(context.Context) error
-	}{
-		{"queue", f.sweeps.QueueSessions}, {"plan", f.sweeps.PlanNext}, {"reserve", f.sweeps.ReserveNext},
-		{"broadcast", f.sweeps.ProcessNext}, {"settle", f.sweeps.SettleNext}, {"reconcile", f.sweeps.ReconcileNext},
-		{"recover", f.sweeps.RecoverExpired}, {"unpreparable", f.sweeps.ReleaseUnpreparableSweeps},
-	}
-	names := make([]string, 0, len(extra))
-	for name := range extra {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	stop := time.Now().Add(deadline)
-	for time.Now().Before(stop) && !dead {
-		for _, task := range tasks {
-			tick(task.name, task.do)
-		}
-		for _, name := range names {
-			tick(name, extra[name])
-		}
-		for range 32 {
-			err := f.confirmations.ProcessNext(context.Background(), f.asset.BlockchainID, confirmationTestStream)
-			if errors.Is(err, confirmationworker.ErrNoTransaction) {
-				break
-			}
-			if err != nil {
-				tally["confirm: "+err.Error()]++
-				break
-			}
-		}
-		if done() {
-			return tally
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	return tally
-}
-
 func (f *drainFixture) scalar(t *testing.T, query string, args ...any) int64 {
 	t.Helper()
 	return sweepScalar(t, f.db, query, args...)
@@ -346,7 +249,8 @@ func (f *drainFixture) queuePayout(t *testing.T, amount string) models.Withdrawa
 	now := time.Now().UTC()
 	exact := testutil.MustParseExactAmount(amount)
 	withdrawal := models.Withdrawal{
-		ID: uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: f.asset.NativeAssetID,
+		ExternalID: testutil.NewExternalID(),
+		ID:         uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: f.asset.NativeAssetID,
 		AllowlistRevision: drainRevision, Amount: exact, RawAmount: exact.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: common.HexToAddress("0x52908400098527886e0f7030069857d2e4169ee7").Hex(),

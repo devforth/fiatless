@@ -165,6 +165,36 @@ func lockAvailableCoins(
 		ScriptPubKey []byte    `gorm:"column:script_pubkey"`
 		AmountSat    int64     `gorm:"column:amount_sat"`
 	}
+	query, arguments := availableCoins(blockchainID, sourceAddresses, excludeAddresses, depositWalletsOnly, limit)
+	if err := tx.Raw(query+`
+		   FOR UPDATE OF coin SKIP LOCKED`, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("lock available bitcoin coins: %w", err)
+	}
+	candidates := make([]Candidate, 0, len(rows))
+	for _, row := range rows {
+		candidates = append(candidates, Candidate{
+			ID: row.ID, TxID: row.TxID, Vout: row.Vout, Address: row.Address,
+			ScriptPubKey: row.ScriptPubKey, AmountSat: row.AmountSat,
+		})
+	}
+	return candidates, nil
+}
+
+// Whether the coins a consolidation would take now, as ReserveConsolidationTx selects them, reach minimumSat before
+// its fee: below it no fee rate makes the run worth sending, so none opens.
+func ConsolidationReaches(tx *gorm.DB, blockchainID uuid.UUID, treasuryAddress string, minimumSat int64) (bool, error) {
+	query, arguments := availableCoins(blockchainID, nil, []string{treasuryAddress}, true, maxSelectedInputs)
+	var reaches bool
+	if err := tx.Raw(`SELECT COALESCE(sum(coin.amount_sat), 0) >= ? FROM (`+query+`) AS coin`,
+		append([]any{minimumSat}, arguments...)...).Scan(&reaches).Error; err != nil {
+		return false, fmt.Errorf("total the bitcoin coins a consolidation would take: %w", err)
+	}
+	return reaches, nil
+}
+
+func availableCoins(
+	blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string, depositWalletsOnly bool, limit int,
+) (string, []any) {
 	// Addresses compare exactly (base58check and bech32 are case-significant).
 	// Skips coins whose creating tx was reverted: nothing retires them, and spending one wedges the lane.
 	query := `
@@ -205,20 +235,8 @@ func lockAvailableCoins(
 	}
 	query += `
 		 ORDER BY coin.amount_sat DESC, coin.id
-		 LIMIT ?
-		   FOR UPDATE OF coin SKIP LOCKED`
-	arguments = append(arguments, limit)
-	if err := tx.Raw(query, arguments...).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("lock available bitcoin coins: %w", err)
-	}
-	candidates := make([]Candidate, 0, len(rows))
-	for _, row := range rows {
-		candidates = append(candidates, Candidate{
-			ID: row.ID, TxID: row.TxID, Vout: row.Vout, Address: row.Address,
-			ScriptPubKey: row.ScriptPubKey, AmountSat: row.AmountSat,
-		})
-	}
-	return candidates, nil
+		 LIMIT ?`
+	return query, append(arguments, limit)
 }
 
 // Writes final totals: the lifecycle trigger freezes them while active and the deferred trigger checks them at commit.

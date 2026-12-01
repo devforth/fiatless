@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 	"fiatless/internal/treasurycustody"
@@ -44,6 +45,7 @@ const (
 	ReasonTokenRefused    = "token_refused"
 	ReasonTreasuryRefuses = "treasury_refuses"
 	ReasonFeeAboveCap     = "fee_above_cap"
+	ReasonFeePayerShort   = "fee_payer_short"
 	// The node, the scanner, the project's native funds or a failed sweep's quiet period: a later pass asks again.
 	ReasonWaiting = "waiting"
 )
@@ -196,6 +198,7 @@ func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (O
 }
 
 // A queued sweep whose gas top-up failed, or spent its attempts, can never pay its fee: it ends unsigned and uncharged.
+// One whose top-up ended because the deposit already held the gas goes on.
 func (p *Planner) reapToppedUpSweeps(ctx context.Context, networkID uuid.UUID) error {
 	if err := p.db.WithContext(ctx).Exec(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
@@ -206,8 +209,9 @@ func (p *Planner) reapToppedUpSweeps(ctx context.Context, networkID uuid.UUID) e
 		  FROM db_time
 		 WHERE sweep.blockchain_id = ? AND sweep.kind = 'sweep' AND sweep.status = 'queued'
 		   AND EXISTS (SELECT 1 FROM withdrawals AS top_up
-		                WHERE top_up.id = sweep.after_withdrawal_id AND top_up.status = 'failed')`,
-		networkID).Error; err != nil {
+		                WHERE top_up.id = sweep.after_withdrawal_id AND top_up.status = 'failed'
+		                  AND top_up.failure_code IS DISTINCT FROM ?)`,
+		networkID, outbound.GasAlreadyThereCode).Error; err != nil {
 		return fmt.Errorf("end the sweeps whose gas top-up failed: %w", err)
 	}
 	return nil
@@ -418,6 +422,17 @@ func (p *Planner) planAsset(
 			return nil
 		}
 	}
+	family, err := p.feePayer(ctx, network, asset, holding)
+	var node *NodeError
+	switch {
+	case errors.As(err, &node):
+		applog.L().Warn("an asset's sweeps wait: the node did not answer the fee payer's read",
+			"network_id", network.ID, "asset_id", asset.ID, "error", err)
+		outcome.Reasons[ReasonWaiting]++
+		return nil
+	case err != nil:
+		return err
+	}
 	after := uuid.Nil
 	for {
 		page, err := p.enrol(ctx, network, asset, block, after, manual)
@@ -429,7 +444,7 @@ func (p *Planner) planAsset(
 				outcome.Reasons[heldReason(*wallet.HeldBy)]++
 				continue
 			}
-			stop, err := p.planWallet(ctx, outcome, network, asset, holding, wallet, budget)
+			stop, err := p.planWallet(ctx, outcome, family, network, asset, holding, wallet, budget)
 			if err != nil || stop {
 				return err
 			}
@@ -473,6 +488,33 @@ func (p *Planner) treasuryRefuses(
 	return refused, nil
 }
 
+// The network's family, or one answering fee_payer_short for every wallet while the treasury cannot pay the asset's
+// next sweep fee (FeePayerProber): its wallets are written that verdict, never priced.
+func (p *Planner) feePayer(ctx context.Context, network plannedNetwork, asset plannedAsset, holding Holding) (
+	Family, error,
+) {
+	family := p.families[network.ID]
+	prober, ok := family.(FeePayerProber)
+	if !ok {
+		return family, nil
+	}
+	short, err := prober.FeePayerShort(ctx, p.db, holding)
+	if err != nil || !short {
+		return family, err
+	}
+	applog.L().Warn("an asset's sweeps wait: the treasury, every sweep's fee payer, cannot pay one more above its "+
+		"rent-exempt minimum; send it SOL and Count it on the console's Home page", "network_id", network.ID,
+		"asset_id", asset.ID)
+	return answers(VerdictFeePayerShort), nil
+}
+
+// A family that answers one verdict for every wallet, reading nothing.
+type answers Verdict
+
+func (verdict answers) Price(context.Context, Candidate) (Plan, error) {
+	return Plan{Verdict: Verdict(verdict), Amount: new(big.Int), MaxFee: new(big.Int)}, nil
+}
+
 func heldReason(held string) string {
 	switch Verdict(held) {
 	case VerdictZeroBalance, VerdictBelowThreshold:
@@ -483,13 +525,15 @@ func heldReason(held string) string {
 		return ReasonTreasuryRefuses
 	case VerdictFeeAboveCap:
 		return ReasonFeeAboveCap
+	case VerdictFeePayerShort:
+		return ReasonFeePayerShort
 	}
 	return held
 }
 
 // Prices one wallet's asset and writes its rows or verdict; stop is true once the node stopped answering.
 func (p *Planner) planWallet(
-	ctx context.Context, outcome *Outcome, network plannedNetwork, asset plannedAsset, holding Holding,
+	ctx context.Context, outcome *Outcome, family Family, network plannedNetwork, asset plannedAsset, holding Holding,
 	wallet enrolled, budget *passBudget,
 ) (stop bool, err error) {
 	holding.Source = wallet.Address
@@ -497,7 +541,7 @@ func (p *Planner) planWallet(
 	candidate.Confirmed, err = confirmedAtomic(wallet.Confirmed, asset.Decimals)
 	var plan Plan
 	if err == nil {
-		plan, err = p.families[network.ID].Price(ctx, candidate)
+		plan, err = family.Price(ctx, candidate)
 	}
 	var node *NodeError
 	switch {
@@ -618,7 +662,7 @@ func (p *Planner) write(
 			INSERT INTO sweep_verdicts AS verdict (deposit_wallet_id, chain_asset_id, verdict, decided_at)
 			VALUES (?, ?, ?, clock_timestamp())
 			ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
-			   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at, withdrawal_id = NULL`,
+			   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at`,
 			wallet.DepositWalletID, asset.ID, string(plan.Verdict)).Error; err != nil {
 			return fmt.Errorf("record the sweep verdict: %w", err)
 		}

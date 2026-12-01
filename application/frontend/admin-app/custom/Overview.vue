@@ -2,6 +2,7 @@
   <main class="console-page" :aria-busy="loading">
     <LiveUpdates :topics="['balances', 'payouts', 'sync']" @change="refresh" />
     <LiveUpdates :topics="['transactions', 'payouts']" @change="refreshLatest" />
+    <LiveUpdates :topics="['sweeps']" @change="readSweeps" />
     <PageHeader title="Home">
       <template v-if="canReceive" #actions>
         <a :href="`${CONSOLE_BASE_URL}/receive`" class="s-btn">
@@ -127,6 +128,7 @@ import {
 import { stepChart } from "./stepChart";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "./treasuryReceive";
 import type { Incident } from "./treasuryIncidents";
+import type { SweepRow } from "./sweeps";
 import type { TreasuryNetwork } from "./treasuryCount";
 import type { Rate } from "./rates";
 
@@ -264,16 +266,18 @@ async function readHoldings() {
   }
 }
 
-// A network's sweeps are read only while their tab is open: one call per network.
+// A network's sweeps are read only while their tab is open: one call per network. A gas top-up is no sweep of its own.
 async function readSweeps() {
   if (tab.value !== "sweep" || !canNetworkPage.value) return;
   const read = readJSON(AbortSignal.timeout(15000));
   const found: LatestItem[] = [];
   const outcomes = await Promise.allSettled(cards.value.map(async (card) => {
-    const body = await read(`/admin/api/sweeps/sessions?network_id=${encodeURIComponent(card.id)}`);
-    for (const session of Array.isArray(body.sessions) ? body.sessions : []) {
-      found.push({ id: session.id, network_id: card.id, chain_name: card.chain, network: null, title: card.name, symbol: null,
-        amount: null, state: String(session.state), at: session.completed_at ?? session.opened_at });
+    const body = await read(`/admin/api/sweeps?network_id=${encodeURIComponent(card.id)}`);
+    for (const sweep of (Array.isArray(body.sweeps) ? body.sweeps : []) as SweepRow[]) {
+      if (sweep.kind === "gas_top_up") continue;
+      found.push({ id: sweep.id, network_id: card.id, chain_name: card.chain, network: null, title: card.name, symbol: sweep.symbol,
+        amount: sweep.amount, state: sweep.status, sent: sweep.sent, failure_code: sweep.failure_code,
+        waiting_code: sweep.waiting_code, at: sweep.completed_at ?? sweep.created_at });
     }
   }));
   // Until the sweep doors answer here (mainnet, or an older backend), the tab goes.

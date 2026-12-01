@@ -932,17 +932,10 @@ func compare(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
 }
 
 // What the ledger itself counts of a movement at a deposit address: named to the wallet, already posted (as the
-// treasury branch posts), or a visible linked sweep leg's or internal move's. Reads id, wallet_id, address,
-// chain_transaction_id and blockchain_id of a row named movement.
+// treasury branch posts), or a visible internal move's. Reads id, wallet_id, address, chain_transaction_id and
+// blockchain_id of a row named movement.
 var LedgerCounts = `(movement.wallet_id IS NOT NULL
 	OR EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = movement.id)
-	OR EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link
-	             JOIN project_chain_transaction_roles AS visibility
-	               ON visibility.chain_transaction_id = link.chain_transaction_id
-	              AND visibility.blockchain_id = link.blockchain_id
-	            WHERE link.chain_transaction_id = movement.chain_transaction_id
-	              AND link.blockchain_id = movement.blockchain_id
-	              AND btrim(movement.address) IN (link.source_address, link.destination_address))
 	OR EXISTS (SELECT 1 FROM (` + sqlfrag.InternalMoveLeg("movement.chain_transaction_id") + `) AS leg
 	            WHERE btrim(movement.address) IN (leg.source, leg.destination)
 	              AND EXISTS (SELECT 1 FROM project_chain_transaction_roles AS visibility

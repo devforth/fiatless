@@ -98,22 +98,15 @@ func (p *Processor) projectOutboundCanonicalReorg(
 		ID: caseID, WithdrawalID: candidate.WithdrawalID, BlockchainID: candidate.BlockchainID, ChainAssetID: candidate.ChainAssetID,
 		ChainTransactionID:        candidate.ChainTransactionID,
 		SignedTransactionIntentID: candidate.SignedTransactionIntentID,
-		EVMNonceAllocationID:      candidate.EVMNonceAllocationID,
 		Generation:                generation, Status: models.OutboundCanonicalReorgStatusOpen,
 		TxHash: candidate.TxHash, FormerWithdrawalStatus: candidate.WithdrawalStatus,
 		FormerTransactionState:   candidate.FormerTransactionState,
 		FormerInclusionBlockID:   candidate.FormerInclusionBlockID,
 		FormerInclusionPosition:  candidate.FormerInclusionPosition,
 		FormerInclusionBlockHash: candidate.FormerInclusionBlockHash,
-		ReasonCode:               outboundCanonicalReorgReason, AuditEventID: &auditID,
-		DetectedAt: now, CreatedAt: now, UpdatedAt: now,
+		AuditEventID:             &auditID, CreatedAt: now, UpdatedAt: now,
 	}
-	// Omit the nonce column off EVM: a zero UUID would fail its foreign key; omitted, it defaults to NULL.
-	omitted := []string{clause.Associations}
-	if candidate.EVMNonceAllocationID == uuid.Nil {
-		omitted = append(omitted, "EVMNonceAllocationID")
-	}
-	if err := tx.Omit(omitted...).Create(&reorgCase).Error; err != nil {
+	if err := tx.Omit(clause.Associations).Create(&reorgCase).Error; err != nil {
 		return fmt.Errorf("insert outbound canonical reorg case: %w", err)
 	}
 	if internal {

@@ -9,6 +9,12 @@ import (
 	"gorm.io/gorm"
 )
 
+// NewExternalID is a payout's fresh reference: the schema requires one on every payout.
+func NewExternalID() *string {
+	reference := "test-" + uuid.NewString()
+	return &reference
+}
+
 type payoutTransfer struct {
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	TxHash       string    `gorm:"column:tx_hash"`

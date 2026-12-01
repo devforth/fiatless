@@ -76,17 +76,13 @@ type WithdrawalReservation struct {
 func (WithdrawalReservation) TableName() string { return "withdrawal_reservations" }
 
 type EVMAccountNonceState struct {
-	ID                    uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID          uuid.UUID `gorm:"type:uuid"`
-	Address               string
-	NextNonce             ledger.ExactAmount `gorm:"type:numeric;not null"`
-	ObservedPendingNonce  ledger.ExactAmount `gorm:"type:numeric;not null"`
-	ObservedAt            time.Time
-	ObservedBlockPosition *int64
-	Version               int64
-	Metadata              datatypes.JSON `gorm:"type:jsonb;not null"`
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
+	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`
+	BlockchainID uuid.UUID `gorm:"type:uuid"`
+	Address      string
+	NextNonce    ledger.ExactAmount `gorm:"type:numeric;not null"`
+	Version      int64
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 func (EVMAccountNonceState) TableName() string { return "evm_account_nonce_states" }
@@ -105,8 +101,6 @@ type EVMNonceAllocation struct {
 	Status                 EVMNonceAllocationStatus
 	SignedAt               *time.Time
 	BroadcastAt            *time.Time
-	TerminalAt             *time.Time
-	Metadata               datatypes.JSON `gorm:"type:jsonb;not null"`
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 }

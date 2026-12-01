@@ -52,7 +52,8 @@ export const NOT_SETTLED: Record<string, Words> = {
   account_frozen: { text: "A reorg froze this asset's ledger account", person: true },
   movement_unconfirmed: { text: "Waiting for a treasury movement to confirm" },
   payout_unsettled: { text: "Waiting for a payout to settle" },
-  sweep_unlinked: { text: "Waiting for a consolidation to be linked" },
+  // A Bitcoin consolidation, a sweep or a gas top-up that landed before its lane linked it.
+  sweep_unlinked: { text: "Waiting for a sweep to be linked" },
   movement_unposted: { text: "Waiting for a treasury movement to reach the ledger" },
 };
 

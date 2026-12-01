@@ -201,6 +201,7 @@ func createStoreWithdrawal(t *testing.T, db *gorm.DB, fixture storeFixture) uuid
 	t.Helper()
 	readyAt := databaseTime(t, db).Add(-time.Minute)
 	withdrawal := models.Withdrawal{
+		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
 		AllowlistRevision: 1,
@@ -656,12 +657,9 @@ func TestStoreClaimSkipsSignerLaneWithNonterminalNonce(t *testing.T) {
 
 func addNonceAllocation(t *testing.T, fixture storeFixture, lease Lease) uuid.UUID {
 	t.Helper()
-	now := databaseTime(t, fixture.db)
 	state := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Address: testSignerAddress,
-		NextNonce:            testutil.MustParseExactAmount("0"),
-		ObservedPendingNonce: testutil.MustParseExactAmount("0"), ObservedAt: now,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		NextNonce: testutil.MustParseExactAmount("0"),
 	}
 	createModel(t, fixture.db, &state)
 	allocation := EVMNonceAllocation{
@@ -669,8 +667,7 @@ func addNonceAllocation(t *testing.T, fixture storeFixture, lease Lease) uuid.UU
 		Address: testSignerAddress, WithdrawalID: lease.WithdrawalID, Generation: 1,
 		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: lease.FencingToken, AllocatedBy: lease.Owner,
-		Status:   EVMNonceAllocationStatusAllocated,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		Status: EVMNonceAllocationStatusAllocated,
 	}
 	createModel(t, fixture.db, &allocation)
 	return allocation.ID

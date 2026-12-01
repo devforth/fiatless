@@ -25,9 +25,9 @@ func seedQueuedPayout(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
-			destination_type, destination_address, fee_policy, status, requested_by, created_at
+			destination_type, destination_address, fee_policy, status, requested_by, created_at, external_id
 		) VALUES (?, ?, ?, 1, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
-		          'normal', 'queued', 'fail-payout-test', now() - make_interval(secs => ?))`,
+		          'normal', 'queued', 'fail-payout-test', now() - make_interval(secs => ?), gen_random_uuid()::text)`,
 		id, blockchainID, assetID, age.Seconds())
 	return id
 }
@@ -82,7 +82,8 @@ func payoutAfterDoor(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 		                         AND event.payload -> 'failure' ->> 'code' = ?) ||
 		       ' audits=' || (SELECT count(*) FROM audit_events AS audit
 		                       WHERE audit.action = 'withdrawal.failed_by_operator' AND audit.target_id = w.id::text) ||
-		       ' case=' || COALESCE((SELECT max(status) FROM lane_item_quarantine WHERE item_id = w.id), 'none')
+		       ' case=' || COALESCE((SELECT max(CASE WHEN quarantined_at IS NULL THEN 'counting' ELSE 'operator_attention' END) FROM lane_item_quarantine
+		                                WHERE item_id = w.id), 'none')
 		  FROM withdrawals AS w WHERE w.id = ?`, OperatorFailedCode, withdrawalID).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,6 @@ import (
 	"fiatless/internal/chainsync/scan"
 	tronsync "fiatless/internal/chainsync/tron"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	trontokenmeta "fiatless/internal/tokenmeta/tron"
 	"fiatless/internal/treasuryreaders"
@@ -226,7 +225,7 @@ func TestTronSweepNodeReads(t *testing.T) {
 	holder := Subject(t, "tron.holder", pickTronHolder)
 	client := Tron(t)
 	ctx := context.Background()
-	node, err := evmsweep.NewTronSweepNode(client)
+	node, err := tronoutbound.NewReadNode(client)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +303,7 @@ func TestTronUSDTSimulationReturnsFalseWithItsTransfer(t *testing.T) {
 		answer.GetConstantResult()[0], answer.GetEnergyUsed(), answer.GetEnergyPenalty())
 
 	// A payout signs what this transfer to a new holder can burn; the default limit covers it at the recorded price.
-	node, err := evmsweep.NewTronSweepNode(client)
+	node, err := tronoutbound.NewReadNode(client)
 	if err != nil {
 		t.Fatal(err)
 	}

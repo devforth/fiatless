@@ -90,9 +90,9 @@ func TestARecoveryTakesOnlyACheckedTreasuryNonce(t *testing.T) {
 				testutil.MustExec(t, fixture.db, `
 					INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount,
 					                         raw_amount, destination_type, destination_address, fee_policy, status,
-					                         requested_by, attempt_count, max_attempts, next_attempt_at)
+					                         requested_by, attempt_count, max_attempts, next_attempt_at, external_id)
 					VALUES (?, ?, ?, 1, 1, '1', 'address', ?, 'normal', 'queued', 'evm-prepare-test', 10, 10,
-					        clock_timestamp() - interval '1 minute')`,
+					        clock_timestamp() - interval '1 minute', gen_random_uuid()::text)`,
 					withdrawalID, fixture.blockchainID, fixture.nativeAssetID, storeDestination)
 			} else {
 				withdrawalID, attempts = createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0"), "queued/0/"

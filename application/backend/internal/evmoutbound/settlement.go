@@ -474,7 +474,7 @@ func releaseCanonicalPrincipal(tx *gorm.DB, reservation canonicalReservation, wo
 func confirmCanonicalNonceAllocation(tx *gorm.DB, candidate canonicalSettlementCandidate, now time.Time) error {
 	result := tx.Exec(`
 		UPDATE evm_nonce_allocations AS allocation
-		   SET status = 'confirmed', terminal_at = ?, updated_at = ?
+		   SET status = 'confirmed', updated_at = ?
 		  FROM signed_transaction_intents AS intent
 		 WHERE intent.withdrawal_id = ?
 		   AND intent.blockchain_id = ?
@@ -483,7 +483,7 @@ func confirmCanonicalNonceAllocation(tx *gorm.DB, candidate canonicalSettlementC
 		   AND allocation.withdrawal_id = intent.withdrawal_id
 		   AND allocation.blockchain_id = intent.blockchain_id
 		   AND allocation.status = 'broadcast'
-	`, now, now, candidate.WithdrawalID,
+	`, now, candidate.WithdrawalID,
 		candidate.BlockchainID, candidate.WithdrawalTxHash)
 	if result.Error != nil {
 		return fmt.Errorf("confirm canonical EVM nonce allocation: %w", result.Error)

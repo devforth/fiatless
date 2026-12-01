@@ -77,7 +77,8 @@ func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) 
 	}
 	if got := f.scalar(t, `
 		SELECT audit.actor_id || ' ' || audit.action FROM outbound_canonical_reorg_cases AS reorg_case
-		  JOIN audit_events AS audit ON audit.id = reorg_case.superseded_audit_event_id
+		  JOIN audit_events AS audit ON audit.action = 'withdrawal.canonical_reorg_superseded'
+		   AND audit.target_id = reorg_case.withdrawal_id::text AND audit.metadata ->> 'case_id' = reorg_case.id::text
 		 WHERE reorg_case.withdrawal_id = ?`, f.withdrawalID); got != "settler-1 withdrawal.canonical_reorg_superseded" {
 		t.Fatalf("the case was closed by %q, want the settlement's audited supersession", got)
 	}

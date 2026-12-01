@@ -18,6 +18,13 @@ import (
 
 const unloadableClaimCode = "withdrawal_not_admitted_for_signing"
 
+// A sweep that no longer loads never will: it ends unsigned and uncharged as this; the planner plans its wallet again.
+const (
+	SweepNotAdmittedCode    = "sweep_not_admitted"
+	SweepNotAdmittedMessage = "the sweep can no longer be signed as planned: its policy, its asset's sweeping or its " +
+		"treasury changed"
+)
+
 // FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
 // assetPredicate is spliced in as SQL: package-level constants only, never input.
 // A revision only adds assets, so a payout pinned to an earlier one stays payable while its asset is enabled.
@@ -175,6 +182,7 @@ func (s *Store) Claim(
 	var (
 		lease      Lease
 		unloadable error
+		ended      bool
 		head       struct {
 			ID           uuid.UUID `gorm:"column:id"`
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
@@ -264,6 +272,15 @@ func (s *Store) Claim(
 			AttemptCount: claimed.Attempts, ExpiresAt: claimed.ExpiresAt.UTC(),
 		}
 		if err := load(tx, lease); err != nil {
+			// Ended now rather than after every attempt: parked, it would hold the sweeps behind it for each.
+			if options.Sweeps && errors.Is(err, ErrNotAdmitted) {
+				failed, endErr := s.failUnsigned(tx, lease, SweepNotAdmittedCode, SweepNotAdmittedMessage)
+				if endErr != nil {
+					return endErr
+				}
+				ended, unloadable = failed, err
+				return nil
+			}
 			if !options.ParkUnloadable {
 				return err
 			}
@@ -291,6 +308,11 @@ func (s *Store) Claim(
 	}
 	if err != nil {
 		return Lease{}, err
+	}
+	if ended {
+		applog.L().Info("a sweep that no longer loads ended unsigned and uncharged; the planner plans its wallet again",
+			"lane", s.lane.Name, "withdrawal_id", head.ID, "failure_code", SweepNotAdmittedCode, "cause", unloadable)
+		return Lease{}, ErrNoWork
 	}
 	if unloadable != nil {
 		return Lease{}, unloadable
@@ -420,57 +442,63 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 	ctx, cancel := RecordContext(ctx)
 	defer cancel()
 	return s.transaction(ctx, func(tx *gorm.DB) error {
-		var intents int64
-		if err := tx.Raw(`
-			SELECT count(*) FROM signed_transaction_intents
-			 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
-		`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
-			return fmt.Errorf("count this claim's signed %s intents: %w", s.lane.Name, err)
-		}
-		if intents > 0 {
-			return ErrClaimSigned
-		}
-		proof := "false"
-		if function, ok := absenceProofs[s.lane.Protocol]; ok {
-			proof = function + "(withdrawal.id, withdrawal.blockchain_id)"
-		}
-		var held struct {
-			Holding bool `gorm:"column:holding"`
-			Absent  bool `gorm:"column:absent"`
-		}
-		if err := tx.Raw(`
-			SELECT EXISTS (SELECT 1 FROM withdrawal_reservations AS hold
-			                WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active') AS holding,
-			       `+proof+` AS absent
-			  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
-		`, lease.WithdrawalID).Scan(&held).Error; err != nil {
-			return fmt.Errorf("read the %s withdrawal's earlier sends: %w", s.lane.Name, err)
-		}
-		if held.Holding && !held.Absent {
-			return s.releaseClaim(tx, lease, unprovenSendRetryDelay, code, 0)
-		}
-		if held.Holding {
-			if err := ReleaseHolds(tx, lease.WithdrawalID, lease.Owner, code); err != nil {
-				return err
-			}
-		}
-		result := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'failed', failure_code = ?, failure_message = ?,
-			       failure_retryable = FALSE, next_attempt_at = NULL,
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       last_error = ?, last_error_at = clock_timestamp(),
-			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, code, message, code, lease.WithdrawalID, lease.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("fail the %s withdrawal before signing: %w", s.lane.Name, result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
+		_, err := s.failUnsigned(tx, lease, code, message)
+		return err
 	})
+}
+
+// false: an earlier fence's send may still land, so the claim went back to wait for its proof instead.
+func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bool, error) {
+	var intents int64
+	if err := tx.Raw(`
+		SELECT count(*) FROM signed_transaction_intents
+		 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
+	`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
+		return false, fmt.Errorf("count this claim's signed %s intents: %w", s.lane.Name, err)
+	}
+	if intents > 0 {
+		return false, ErrClaimSigned
+	}
+	proof := "false"
+	if function, ok := absenceProofs[s.lane.Protocol]; ok {
+		proof = function + "(withdrawal.id, withdrawal.blockchain_id)"
+	}
+	var held struct {
+		Holding bool `gorm:"column:holding"`
+		Absent  bool `gorm:"column:absent"`
+	}
+	if err := tx.Raw(`
+		SELECT EXISTS (SELECT 1 FROM withdrawal_reservations AS hold
+		                WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active') AS holding,
+		       `+proof+` AS absent
+		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
+	`, lease.WithdrawalID).Scan(&held).Error; err != nil {
+		return false, fmt.Errorf("read the %s withdrawal's earlier sends: %w", s.lane.Name, err)
+	}
+	if held.Holding && !held.Absent {
+		return false, s.releaseClaim(tx, lease, unprovenSendRetryDelay, code, 0)
+	}
+	if held.Holding {
+		if err := ReleaseHolds(tx, lease.WithdrawalID, lease.Owner, code); err != nil {
+			return false, err
+		}
+	}
+	result := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'failed', failure_code = ?, failure_message = ?,
+		       failure_retryable = FALSE, next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_error = ?, last_error_at = clock_timestamp(),
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+	`, code, message, code, lease.WithdrawalID, lease.FencingToken)
+	if result.Error != nil {
+		return false, fmt.Errorf("fail the %s withdrawal before signing: %w", s.lane.Name, result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return false, ErrStateConflict
+	}
+	return true, nil
 }
 
 func (s *Store) releaseClaim(tx *gorm.DB, lease Lease, retryDelay time.Duration, code string, refund int) error {

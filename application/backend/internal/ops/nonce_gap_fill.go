@@ -104,15 +104,10 @@ func RequestNonceGapFill(ctx context.Context, db *gorm.DB, request NonceGapFillR
 			SELECT EXISTS (
 			           SELECT 1 FROM evm_nonce_allocations AS ours
 			             JOIN signed_transaction_intents AS intent ON intent.evm_nonce_allocation_id = ours.id
-			            WHERE ours.blockchain_id = ? AND ours.address = ? AND ours.nonce = ?::numeric)
-			    OR EXISTS (
-			           SELECT 1 FROM evm_sweep_nonce_allocations AS ours
-			             JOIN evm_sweep_signed_transaction_intents AS intent
-			               ON intent.evm_sweep_nonce_allocation_id = ours.id
 			            WHERE ours.blockchain_id = ? AND ours.address = ? AND ours.nonce = ?::numeric),
 			       EXISTS (SELECT 1 FROM evm_nonce_gap_fills
 			                WHERE blockchain_id = ? AND address = ? AND nonce = ?::numeric AND status <> 'refused')`,
-			requested.BlockchainID, requested.Treasury, nonce, requested.BlockchainID, requested.Treasury, nonce,
+			requested.BlockchainID, requested.Treasury, nonce,
 			requested.BlockchainID, requested.Treasury, nonce).Row().Scan(&signed, &live); err != nil {
 			return fmt.Errorf("read what the gateway signed at the nonce: %w", err)
 		}

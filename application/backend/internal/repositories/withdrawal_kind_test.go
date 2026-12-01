@@ -4,10 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -459,19 +457,17 @@ func TestTheRuntimeKeepsASweepVerdict(t *testing.T) {
 }
 
 // The payout allocator's lookup and the nonce state's foreign key each hold the allocation's address, so the
-// cross-family guard the sweep rebuild drops takes no identity check with it.
+// cross-family guard the sweep rebuild dropped took no identity check with it.
 func TestAPayoutAllocatesOnlyFromItsOwnAddresssNonceState(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
-	testutil.MustExec(t, db, `DROP TRIGGER evm_nonce_allocations_cross_family_guard ON evm_nonce_allocations`)
 	const owner = "nonce-identity-test"
 	withdrawal := createOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
 	fence := claimOutboundWithdrawal(t, db, withdrawal.ID, owner)
 	state := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID, Address: "0x" + strings.Repeat("aa", 20),
-		NextNonce: testutil.MustParseExactAmount("7"), ObservedPendingNonce: testutil.MustParseExactAmount("7"),
-		ObservedAt: time.Now().UTC(), Metadata: datatypes.JSON([]byte(`{"nonce_identity_test":true}`)),
+		NextNonce: testutil.MustParseExactAmount("7"),
 	}
 	if err := db.Omit(clause.Associations).Create(&state).Error; err != nil {
 		t.Fatal(err)
@@ -481,7 +477,7 @@ func TestAPayoutAllocatesOnlyFromItsOwnAddresssNonceState(t *testing.T) {
 			ID: uuid.New(), NonceStateID: state.ID, BlockchainID: fixture.BlockchainID, Address: address,
 			WithdrawalID: withdrawal.ID, Generation: 1, Nonce: testutil.MustParseExactAmount("0"),
 			AllocationFencingToken: 1, WithdrawalFencingToken: fence, AllocatedBy: owner,
-			Status: EVMNonceAllocationStatusAllocated, Metadata: datatypes.JSON([]byte(`{"nonce_identity_test":true}`)),
+			Status: EVMNonceAllocationStatusAllocated,
 		}
 	}
 	// The code alone: the allocator's lookup and the state's foreign key each hold the identity.

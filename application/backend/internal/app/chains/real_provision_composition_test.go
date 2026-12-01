@@ -114,6 +114,35 @@ func loadSolanaChain(
 	return chain
 }
 
+// The cutover's composition on Solana: the payout lane's sweep instance and the planner, every loop clean with nothing
+// to sweep, and Sweep now a pass of that planner.
+func TestSolanaSweepsComposeOnThePayoutLaneThroughRealStartup(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), map[string]string{"SOLANA_SWEEP_ENABLED": "true"})
+	if err != nil {
+		t.Fatalf("provision testnet Solana with sweeping on: %v", err)
+	}
+	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
+		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
+	}
+	ran := 0
+	for _, task := range chain.Tasks() {
+		if strings.Contains(task.Name, "-sweep-") {
+			ran++
+			if err := task.Do(context.Background()); err != nil {
+				t.Errorf("%s failed with nothing to sweep: %v", task.Name, err)
+			}
+		}
+	}
+	opener, ok := chain.SweepSessionOpeners()[chain.bundle.NetworkID()].(plannerSweepOpener)
+	if ran != 4 || !ok || opener.Planner != chain.sweepPlanner {
+		t.Fatalf("ran %d sweep loops and Sweep now is %T, want the instance's three, the planner and its pass", ran,
+			chain.SweepSessionOpeners()[chain.bundle.NetworkID()])
+	}
+}
+
 func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)

@@ -29,7 +29,8 @@ func TestAnAddressKeyCannotTakeAPayoutsIdempotencyKey(t *testing.T) {
 	}
 	payout := func(key string) (repositories.StoredCommandResponse, error) {
 		return store.CreateQueuedWithdrawal(ctx, claim(key, "POST /api/v1/withdrawals"), repositories.CreateWithdrawalParams{
-			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
 			DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
 			FeePolicy: "normal", RequestedBy: "payout-service",
 		})

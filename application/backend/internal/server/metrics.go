@@ -183,18 +183,6 @@ var metricsStateQueries = []stateCountQuery{
 		sql:    `SELECT status, count(*) FROM outbound_canonical_reorg_cases GROUP BY status`,
 	},
 	{
-		metric: "fiatless_evm_sweep_reconciliation_cases",
-		help:   "EVM sweep reconciliation cases by status.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM evm_sweep_reconciliation_cases GROUP BY status`,
-	},
-	{
-		metric: "fiatless_evm_sweep_reorg_cases",
-		help:   "EVM sweep canonical reorg cases by status; operator_attention is human work.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM evm_sweep_canonical_reorg_cases GROUP BY status`,
-	},
-	{
 		metric: "fiatless_history_backfill_jobs",
 		help:   "Wallet history backfill jobs by status; a dead job a newer generation replaced is not counted.",
 		label:  "status",
@@ -217,18 +205,6 @@ var metricsStateQueries = []stateCountQuery{
 		                       'history_evm_node_state_code_present')
 		                  THEN 'used_before' ELSE history_sync_status END, count(*)
 		        FROM deposit_wallets WHERE status = 'active' GROUP BY 1`,
-	},
-	{
-		metric: "fiatless_evm_sweep_sessions",
-		help:   "EVM consolidation sessions by status; queued/planning that never drains is a stalled lane.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM evm_sweep_sessions GROUP BY status`,
-	},
-	{
-		metric: "fiatless_evm_sweep_items",
-		help:   "EVM consolidation items by status; queued is per-wallet work still owed to the treasury.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM evm_sweep_items GROUP BY status`,
 	},
 	{
 		metric: "fiatless_bitcoin_sweep_runs",
@@ -273,7 +249,17 @@ var metricsStateQueries = []stateCountQuery{
 		help:   "Lane items set aside for an operator after failing the same way five times in a row, by lane.",
 		label:  "lane",
 		sql: `SELECT lane, count(*) FROM lane_item_quarantine
-		       WHERE status = 'operator_attention' GROUP BY lane`,
+		       WHERE quarantined_at IS NOT NULL AND failure_code <> '` + outbound.DepositKeyMismatchCode + `'
+		       GROUP BY lane`,
+	},
+	{
+		metric: "fiatless_deposit_keys_set_aside",
+		help: "Customer addresses' assets set aside at once because the address's key derives another address, by " +
+			"network: nothing signs their sweeps until the seed that issued them is back and an operator returns them.",
+		label: "network_id",
+		sql: `SELECT blockchain_id::text, count(*) FROM lane_item_quarantine
+		       WHERE quarantined_at IS NOT NULL AND failure_code = '` + outbound.DepositKeyMismatchCode + `'
+		       GROUP BY blockchain_id`,
 	},
 	{
 		metric: "fiatless_chain_ingest_conflicts",

@@ -89,7 +89,8 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 			context.Background(),
 			externalClaim("runtime-rejected-withdrawal-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
-				AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
+				ExternalID: testutil.NewExternalID(),
+				AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 				DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 				DestinationType:    "address", FeePolicy: "normal",
 				RequestedBy: "runtime-capability-test",
@@ -148,7 +149,8 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 
 	withdrawalClaim := externalClaim("runtime-disable-withdrawal-" + uuid.NewString())
 	withdrawalParams := repositories.CreateWithdrawalParams{
-		AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
+		ExternalID: testutil.NewExternalID(),
+		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 		DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 		DestinationType:    "address", FeePolicy: "normal",
 		RequestedBy: "runtime-capability-test",
@@ -232,7 +234,8 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 		context.Background(),
 		externalClaim("listed-revision-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
-			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 			DestinationType:    "address", FeePolicy: "normal",
 			RequestedBy: "revision-gate-test",

@@ -38,8 +38,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 49 {
-		t.Fatalf("policy count = %d, want 49", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 48 {
+		t.Fatalf("policy count = %d, want 48", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -101,9 +101,8 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 
 	// The owner's call: a person controls sweeping on mainnet too, under admin:sweep only.
 	for _, pattern := range []string{
-		"POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps/sessions", "GET /api/v1/sweeps/assets",
+		"POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps", "GET /api/v1/sweeps/assets",
 		"POST /api/v1/sweeps/assets/{chain_asset_id}", "POST /api/v1/sweeps/networks/{network_id}",
-		"GET /api/v1/sweeps/cases",
 	} {
 		if !slices.Contains(router.Patterns, pattern) {
 			t.Errorf("the mainnet router does not mount %s", pattern)

@@ -37,9 +37,9 @@ func TestAnXRPLTransferPaysOnlyThePayoutWhoseTagItNamed(t *testing.T) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
 				destination_address, destination_tag, fee_policy, status, max_attempts, next_attempt_at,
-				requested_by, created_at, updated_at
+				requested_by, created_at, updated_at, external_id
 			) VALUES (?, ?, ?, 1, 12.5, '12.5', 'address', ?, ?, 'normal', 'queued', 10, now(),
-				'xrpl-test', now(), now())`, restored[name], f.blockchainID, f.assetID, destinationAddress, tag)
+				'xrpl-test', now(), now(), gen_random_uuid()::text)`, restored[name], f.blockchainID, f.assetID, destinationAddress, tag)
 	}
 	paid := func() string {
 		var named []string

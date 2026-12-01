@@ -3,17 +3,20 @@ package sweeps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"sync"
 	"time"
 
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/tronoutbound"
 	"fiatless/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"gorm.io/gorm"
 )
 
 // One wallet's asset as the planner hands it to its family: the holding, with the ledger's confirmed balance at the
@@ -28,6 +31,12 @@ type Candidate struct {
 // *NodeError the pass waits out uncharged, or an error of the wallet's own.
 type Family interface {
 	Price(ctx context.Context, candidate Candidate) (Plan, error)
+}
+
+// A family whose treasury pays every sweep's fee (Solana): while it cannot pay one more of the asset's, every wallet
+// of the asset answers fee_payer_short, unpriced and uncharged.
+type FeePayerProber interface {
+	FeePayerShort(ctx context.Context, db *gorm.DB, token Holding) (bool, error)
 }
 
 // A family whose tokens can refuse the treasury (EVM, Tron): whether the token refuses the treasury's own transfer, as
@@ -196,6 +205,8 @@ type SolanaNode interface {
 	SPLBalanceAtHead(ctx context.Context, owner, mint string) (*big.Int, error)
 	// Every token account owner holds of mint, as ingestion credits it.
 	SPLBalanceHeld(ctx context.Context, owner, mint string) (*big.Int, error)
+	// The fee payer's lamports and its rent-exempt minimum.
+	Treasury(ctx context.Context, address string) (solanaoutbound.TreasuryBalance, error)
 }
 
 type SolanaFamily struct {
@@ -230,6 +241,38 @@ func (f SolanaFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 		return Plan{}, err
 	}
 	return plan, nodeError(err)
+}
+
+// The treasury above its rent-exempt minimum cannot pay one more sweep of the asset, its token account's opening
+// rent included, beside what the sends in flight hold (the sweep lane's gate, asked once a pass).
+func (f SolanaFamily) FeePayerShort(ctx context.Context, db *gorm.DB, h Holding) (bool, error) {
+	treasury, err := f.Node.Treasury(ctx, h.Treasury)
+	if err != nil {
+		return false, nodeError(err)
+	}
+	rent := int64(0)
+	if h.Token != "" {
+		if rent, err = f.Node.TokenAccountRentLamports(ctx, h.Treasury, h.Token); err != nil {
+			return false, nodeError(err)
+		}
+	}
+	fee, err := SolanaMaximumFeeLamports(SolanaFeeRequirement{
+		LamportsPerSignature: f.LamportsPerSignature, AccountRentLamports: rent})
+	if err != nil {
+		return false, err
+	}
+	var held string
+	if err := db.WithContext(ctx).Raw(`SELECT trunc(`+solanaoutbound.HeldLamports("?")+`)::text`,
+		f.Network.BlockchainID).Row().Scan(&held); err != nil {
+		return false, fmt.Errorf("read what the Solana fee payer holds: %w", err)
+	}
+	lamports, ok := new(big.Int).SetString(held, 10)
+	if !ok {
+		return false, fmt.Errorf("the Solana fee payer holds %q, not lamports", held)
+	}
+	_, shortfall := FeePayerRoom(new(big.Int).SetUint64(treasury.Lamports),
+		new(big.Int).SetUint64(treasury.RentExemptLamports), lamports, fee)
+	return shortfall != nil, nil
 }
 
 // An XRPL account at the validated ledger, as its node reads it: the balance gross, the reserve's parts observed.

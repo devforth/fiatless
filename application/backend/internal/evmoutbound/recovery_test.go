@@ -269,12 +269,11 @@ func prepareRecoveryFixture(
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, leaseDuration)
 	seedNonceCursor(t, fixture, 7)
-	position := int64(12345)
 	prepared, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), execution.Lease, testWallet(t, strings.Repeat("1", 64)),
 		SignedAttemptEstimate{
-			ObservedPendingNonce: 7, ObservedBlockPosition: &position,
-			GasLimit: 65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
+			ObservedPendingNonce: 7,
+			GasLimit:             65_000, MaxPriorityFeePerGas: big.NewInt(1_000_000_000),
 			MaxFeePerGas: big.NewInt(3_000_000_000), ProviderID: preparationProviderID,
 		},
 	)

@@ -124,11 +124,14 @@ func write(t *testing.T, tx *gorm.DB, rows int64, query string, args ...any) {
 	}
 }
 
+// The names the console hears: a notifying trigger's table, or the one argument it names instead.
 func notifyingTables(t *testing.T, db *gorm.DB) []string {
 	t.Helper()
 	var tables []string
 	if err := db.Raw(`
-		SELECT DISTINCT c.relname
+		SELECT DISTINCT CASE WHEN tg.tgnargs = 0 THEN c.relname::text
+		                     ELSE convert_from(substring(tg.tgargs FOR position('\x00'::bytea IN tg.tgargs) - 1), 'UTF8')
+		                END
 		  FROM pg_trigger AS tg
 		  JOIN pg_class AS c ON c.oid = tg.tgrelid
 		  JOIN pg_namespace AS n ON n.oid = c.relnamespace AND n.nspname = 'public'
@@ -231,10 +234,25 @@ func (f *liveFixture) queueWithdrawal(t *testing.T, tx *gorm.DB) uuid.UUID {
 	write(t, tx, 1, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
-			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by
+			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id
 		) VALUES (?, ?, ?, 1, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123',
-		          'normal', 'queued', clock_timestamp(), 'console-live-test')`,
+		          'normal', 'queued', clock_timestamp(), 'console-live-test', gen_random_uuid()::text)`,
 		id, f.blockchainID, f.assetID)
+	return id
+}
+
+// A sweep of the customer's native to the bound treasury, as the planner queues it.
+func (f *liveFixture) queueSweep(t *testing.T, tx *gorm.DB) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	write(t, tx, 1, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+			next_attempt_at, requested_by
+		) VALUES (?, ?, ?, 1, 'sweep', ?, ?, 1000, 1, '1', 'address', ?, 'normal', 'queued', clock_timestamp(),
+		          'console-live-test')`,
+		id, f.blockchainID, f.assetID, f.depositID, f.depositAddress, f.walletAddress)
 	return id
 }
 
@@ -365,8 +383,8 @@ type liveTable struct {
 
 func liveTables(f *liveFixture) []liveTable {
 	runtime, admin := testutil.PostgresRuntimeRole, testutil.PostgresAdminRole
-	var transactionID, withdrawalID, checkpointID, metaID, reservationID uuid.UUID
-	var reconciliationID, reorgCaseID, sessionID, runID uuid.UUID
+	var transactionID, withdrawalID, sweepID, checkpointID, metaID, reservationID uuid.UUID
+	var reconciliationID, reorgCaseID, runID uuid.UUID
 	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
 	var incidentTransactionID, incidentID uuid.UUID
 	var countPostingID, countAuditID, countConsoleAuditID uuid.UUID
@@ -538,6 +556,38 @@ func liveTables(f *liveFixture) []liveTable {
 			}},
 		},
 		{
+			// A sweep or a gas top-up is heard as an internal move, never as a payout.
+			table: "internal_moves",
+			setup: func(t *testing.T) {
+				mustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = TRUE, updated_at = clock_timestamp()
+					WHERE chain_asset_id = ?`, f.assetID)
+				mustExec(t, f.db, `
+					INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type,
+					       main_address, main_derivation_path, activated_at, created_by, change_reason, created_at)
+					VALUES (?, 'local', 'bip44', 195, ?, 'm/44''/195''/0''/0/0', now(), 'console-live-test',
+					        'the treasury a sweep pays', now())`, f.blockchainID, f.walletAddress)
+			},
+			changes: []liveWrite{
+				{"a sweep is queued", runtime, func(t *testing.T, tx *gorm.DB) { sweepID = f.queueSweep(t, tx) }},
+				{"its waiting is recorded", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE withdrawals SET last_error = 'node_not_ready', last_error_at = clock_timestamp(),
+						       next_attempt_at = clock_timestamp() + interval '1 minute', updated_at = clock_timestamp()
+						 WHERE id = ? AND status = 'queued'`, sweepID)
+				}},
+				{"the lane claims it", runtime, func(t *testing.T, tx *gorm.DB) {
+					claimWithdrawal(t, tx, sweepID, "sweeper-live-test")
+				}},
+			},
+			bookkeeping: &liveWrite{"a lease renewal", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE withdrawals
+					   SET lease_expires_at = GREATEST(lease_expires_at, clock_timestamp() + interval '10 minutes'),
+					       updated_at = clock_timestamp()
+					 WHERE id = ? AND status = 'signing' AND lease_owner = 'sweeper-live-test'`, sweepID)
+			}},
+		},
+		{
 			table: "withdrawal_reservations",
 			setup: func(t *testing.T) { reservingWithdrawal = f.signingWithdrawal(t, "reserver-live-test") },
 			changes: []liveWrite{
@@ -680,35 +730,6 @@ func liveTables(f *liveFixture) []liveTable {
 		{
 			table:   "chain_sweep_switches",
 			changes: []liveWrite{autoSweep(false), autoSweep(true)},
-		},
-		{
-			table: "evm_sweep_sessions",
-			changes: []liveWrite{
-				{"a sweep is queued", runtime, func(t *testing.T, tx *gorm.DB) {
-					sessionID = uuid.New()
-					write(t, tx, 1, `
-						INSERT INTO evm_sweep_sessions (
-							id, blockchain_id, chain_asset_id, request_token, allowlist_revision,
-							sweep_policy_digest, treasury_address, planning_cutoff_at, created_by
-						) VALUES (?, ?, ?, ?, 1, 'console-live-test', ?, now(), 'console-live-test')`,
-						sessionID, f.blockchainID, f.assetID, uuid.New(), liveTreasury)
-				}},
-				{"the planner claims it", runtime, func(t *testing.T, tx *gorm.DB) {
-					write(t, tx, 1, `
-						UPDATE evm_sweep_sessions
-						   SET status = 'planning', lease_owner = 'planner-live-test',
-						       lease_acquired_at = clock_timestamp(),
-						       lease_expires_at = clock_timestamp() + interval '5 minutes',
-						       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
-						       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
-						 WHERE id = ? AND status = 'queued'`, sessionID)
-				}},
-			},
-			bookkeeping: &liveWrite{"the planning cursor moves", runtime, func(t *testing.T, tx *gorm.DB) {
-				write(t, tx, 1, `
-					UPDATE evm_sweep_sessions SET planning_cursor = ?, updated_at = clock_timestamp()
-					 WHERE id = ? AND status = 'planning'`, uuid.New(), sessionID)
-			}},
 		},
 		{
 			table: "bitcoin_sweep_runs",
@@ -994,8 +1015,8 @@ func liveTables(f *liveFixture) []liveTable {
 							id, withdrawal_id, blockchain_id, chain_asset_id, chain_transaction_id,
 							signed_transaction_intent_id, generation, tx_hash, former_withdrawal_status,
 							former_transaction_state, former_inclusion_block_id, former_inclusion_position,
-							former_inclusion_block_hash, detected_at
-						) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'broadcast', 'detected', ?, 90, ?, clock_timestamp())`,
+							former_inclusion_block_hash
+						) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'broadcast', 'detected', ?, 90, ?)`,
 						reorgCaseID, reorg.withdrawalID, f.blockchainID, f.assetID, reorg.transactionID,
 						reorg.intentID, reorg.txHash, reorg.blockID, reorg.blockHash)
 					write(t, tx, 1, `
@@ -1007,13 +1028,6 @@ func liveTables(f *liveFixture) []liveTable {
 						INSERT INTO outbound_canonical_reorg_account_fences (
 							case_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose
 						) VALUES (?, ?, ?, ?, 'principal')`, reorgCaseID, f.accountID, f.blockchainID, f.assetID)
-				}},
-				{"it is escalated to an operator", runtime, func(t *testing.T, tx *gorm.DB) {
-					write(t, tx, 1, `
-						UPDATE outbound_canonical_reorg_cases
-						   SET status = 'operator_attention', operator_attention_at = clock_timestamp(),
-						       updated_at = clock_timestamp()
-						 WHERE id = ? AND status = 'open'`, reorgCaseID)
 				}},
 			},
 		},

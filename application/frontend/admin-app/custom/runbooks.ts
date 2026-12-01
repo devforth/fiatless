@@ -20,10 +20,8 @@ export const RUNBOOK_SECTIONS = {
   counted_twice: "LedgerAboveChain",
   spent_outside: "LedgerAboveChain",
   ledger_counts_more: "LedgerAboveChain",
-  // Arrivals and sweeps.
+  // Arrivals. A sweep's case is a withdrawal's: the payout sections above.
   unrequested_arrival: "UnrequestedArrivalsOpen",
-  sweep_reconciliation: "SweepReconciliationNeedsAnOperator",
-  sweep_reorg: "SweepReorgCasesOpen",
   // A customer address Fiatless will not sweep by itself: deposit_wallets.history_sync_failure_code.
   used_before: "UsedBeforeFiatless",
 } as const;

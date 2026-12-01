@@ -22,7 +22,8 @@ func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 	withdraw := func(store *repositories.SQLExternalAPIStore, asset uuid.UUID) error {
 		_, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("payouts-off-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
-				AssetID: asset, Amount: testutil.MustParseExactAmount("1"),
+				ExternalID: testutil.NewExternalID(),
+				AssetID:    asset, Amount: testutil.MustParseExactAmount("1"),
 				DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
 				FeePolicy: "normal", RequestedBy: "payouts-off-test",
 			})

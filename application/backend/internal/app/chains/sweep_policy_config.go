@@ -27,16 +27,3 @@ var (
 		referenceMaxBlockGap: sweeps.XRPLReferenceMaxBlockGap,
 	}
 )
-
-// The lane's switch; its policies are read live (livePolicies).
-func resolveSweepPolicies(enabled bool, feeCheck func() error) (bool, error) {
-	if !enabled {
-		return false, nil
-	}
-	if feeCheck != nil {
-		if err := feeCheck(); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
-}

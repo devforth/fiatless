@@ -3,6 +3,7 @@ package chains
 import (
 	"context"
 	"math/big"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -10,12 +11,13 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/repositories"
+	sweep_routes "fiatless/internal/routes/sweeps"
 	"fiatless/internal/testutil"
 
 	"github.com/sethvargo/go-envconfig"
 )
 
-// Real addDynamic, not a hand-built resolver map: the mnemonic is dropped before buildSweepWorker runs.
+// Real addDynamic, not a hand-built resolver map: the mnemonic is dropped before buildSweepLane runs.
 func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	nodeURL := evmCompositionNodeFor(t, dynamicProvisionChainID)
@@ -60,7 +62,7 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 			dynamicProvisionChainID)
 	}
 
-	worker, composed, err := chain.buildSweepWorker(
+	worker, _, composed, err := chain.buildSweepLane(
 		context.Background(), realCompositionSweepFeePolicies())
 	if err != nil {
 		t.Fatalf("compose the sweep lane from real composition: %v", err)
@@ -73,10 +75,37 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 			"composed = %v", blockchainID, composed)
 	}
 
+	// The cutover's composition: the payout lane's sweep instance and the planner, every loop of them running clean on
+	// a network with nothing to sweep, and Sweep now a pass of that planner.
+	ran := 0
+	for _, task := range chain.Tasks() {
+		if !strings.Contains(task.Name, "-sweep-") {
+			continue
+		}
+		ran++
+		if err := task.Do(context.Background()); err != nil {
+			t.Errorf("%s failed on a network with nothing to sweep: %v", task.Name, err)
+		}
+	}
+	if ran != 5 {
+		t.Fatalf("the composed sweep lane ran %d loops, want the sweep instance's four and the planner", ran)
+	}
+	opener, ok := chain.SweepSessionOpeners()[blockchainID].(plannerSweepOpener)
+	if !ok || opener.Planner != chain.sweepPlanner {
+		t.Fatalf("Sweep now on the network is %T, want a pass of the composed planner", chain.SweepSessionOpeners()[blockchainID])
+	}
+	// The console's Sweep now answers the queued ids and reasons only through a Runner.
+	if _, ok := chain.SweepSessionOpeners()[blockchainID].(sweep_routes.Runner); !ok {
+		t.Fatal("the composed opener is no sweep_routes.Runner: Sweep now would answer an empty list")
+	}
+	if err := opener.QueueSessionsNow(context.Background(), blockchainID); err != nil {
+		t.Fatalf("Sweep now: %v", err)
+	}
+
 	// Anti-vacuity: without the resolver, the same call must skip the network.
 	delete(chain.dynamicDepositKeys, dynamicProvisionChainID)
 	chain.sweepAssetKeys = nil
-	_, withoutResolver, err := chain.buildSweepWorker(
+	_, _, withoutResolver, err := chain.buildSweepLane(
 		context.Background(), realCompositionSweepFeePolicies())
 	if err == nil {
 		if _, took := withoutResolver[blockchainID]; took {

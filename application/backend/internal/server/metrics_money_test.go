@@ -13,7 +13,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/sqlfrag"
 	"fiatless/internal/testutil"
 )
 
@@ -37,56 +36,58 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
 	})
 
-	for _, verdict := range []struct{ status, reason string }{
-		{"settled", ""}, {"skipped", "below_threshold"}, {"skipped", "zero_balance"},
+	for name, handle := range map[string]func(*testing.T, *moneyNetwork, moneyWallet){
+		"a sweep created after the deposit confirmed that confirmed": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.endedSweep(t, w, n.assetID, "confirmed", 2*time.Hour)
+		},
+		"a below_threshold verdict after the deposit confirmed": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.verdict(t, w, n.assetID, "below_threshold", 2*time.Hour)
+		},
+		"a zero_balance verdict after the deposit confirmed": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.verdict(t, w, n.assetID, "zero_balance", 2*time.Hour)
+		},
 	} {
-		t.Run("a sweep enrolled after the deposit confirmed that ended "+verdict.status+" "+verdict.reason+
-			" handles it", func(t *testing.T) {
+		t.Run(name+" handles it", func(t *testing.T) {
 			db, n := policed(t)
 			wallet := n.depositWallet(t)
 			n.deposit(t, wallet, 3*time.Hour)
-			n.sweepItem(t, wallet, verdict.status, verdict.reason, 2*time.Hour, 2*time.Hour)
+			handle(t, n, wallet)
 			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
 		})
 	}
 
-	t.Run("a sweep that settled because the chain failed it does not handle it", func(t *testing.T) {
-		db, n := policed(t)
-		wallet := n.depositWallet(t)
-		n.deposit(t, wallet, 3*time.Hour)
-		n.failedSweepLeg(t, n.sweepItem(t, wallet, "settled", "", 2*time.Hour, 2*time.Hour))
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
-	})
-
-	t.Run("a verdict from before the deposit confirmed does not handle it", func(t *testing.T) {
-		db, n := policed(t)
-		wallet := n.depositWallet(t)
-		n.sweepItem(t, wallet, "settled", "", 4*time.Hour, 4*time.Hour)
-		n.deposit(t, wallet, 3*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
-	})
-
-	for _, unfinished := range []struct{ status, reason string }{
-		{"queued", ""}, {"reserved", ""}, {"cancelled", ""}, {"skipped", "address_lane_busy"},
+	for name, leave := range map[string]func(*testing.T, *moneyNetwork, moneyWallet){
+		"a sweep the chain failed": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.endedSweep(t, w, n.assetID, "failed", 2*time.Hour)
+		},
+		"a sweep that confirmed before the deposit did": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.endedSweep(t, w, n.assetID, "confirmed", 4*time.Hour)
+		},
+		"a verdict from before the deposit confirmed": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.verdict(t, w, n.assetID, "below_threshold", 4*time.Hour)
+		},
+		"a sweep left queued": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.sweep(t, w, "queued", 2*time.Hour, 0, "", "")
+		},
+		"a sweep left broadcast": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.sweep(t, w, "broadcast", 2*time.Hour, 2*time.Hour, n.hash(), "")
+		},
+		"a token_refused verdict": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.verdict(t, w, n.assetID, "token_refused", 2*time.Hour)
+		},
+		"another wallet's or another asset's confirmed sweep": func(t *testing.T, n *moneyNetwork, w moneyWallet) {
+			n.endedSweep(t, n.depositWallet(t), n.assetID, "confirmed", 2*time.Hour)
+			n.endedSweep(t, w, n.admitToken(t), "confirmed", 2*time.Hour)
+		},
 	} {
-		t.Run("a sweep left "+unfinished.status+" "+unfinished.reason+" does not handle it", func(t *testing.T) {
+		t.Run(name+" does not handle it", func(t *testing.T) {
 			db, n := policed(t)
 			wallet := n.depositWallet(t)
 			n.deposit(t, wallet, 3*time.Hour)
-			n.sweepItem(t, wallet, unfinished.status, unfinished.reason, 2*time.Hour, 2*time.Hour)
+			leave(t, n, wallet)
 			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
 		})
 	}
-
-	t.Run("another wallet's or another asset's sweep does not handle it", func(t *testing.T) {
-		db, n := policed(t)
-		token := n.admitToken(t)
-		wallet := n.depositWallet(t)
-		n.deposit(t, wallet, 3*time.Hour)
-		n.sweepItem(t, n.depositWallet(t), "settled", "", 2*time.Hour, 2*time.Hour)
-		n.sweepItemOf(t, wallet, token, "settled", "", 2*time.Hour, 2*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
-	})
 
 	t.Run("the oldest unhandled deposit is the one reported", func(t *testing.T) {
 		db, n := policed(t)
@@ -281,10 +282,10 @@ func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
 		{
 			lane: "sweeps",
 			owe: func(t *testing.T, n *moneyNetwork, ago time.Duration) {
-				n.sweepItem(t, n.depositWallet(t), "queued", "", ago, ago)
+				n.sweep(t, n.depositWallet(t), "queued", ago, 0, "", "")
 			},
 			finish: func(t *testing.T, n *moneyNetwork, ago time.Duration) {
-				n.sweepItem(t, n.depositWallet(t), "settled", "", ago+time.Hour, ago)
+				n.sweep(t, n.depositWallet(t), "failed", ago+time.Hour, ago, "", "")
 			},
 		},
 		{
@@ -343,10 +344,19 @@ func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
 		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "confirmations"), (3 * time.Hour).Seconds(), ageSlack)
 	})
 
-	t.Run("sweeps: a skipped item moved no money", func(t *testing.T) {
+	t.Run("sweeps: a gas top-up is sweeping work owed, and its finish is progress", func(t *testing.T) {
 		db, n := evmMoneyNetwork(t)
-		n.sweepItem(t, n.depositWallet(t), "queued", "", 3*time.Hour, 3*time.Hour)
-		n.sweepItem(t, n.depositWallet(t), "skipped", "below_threshold", 4*time.Hour, 10*time.Minute)
+		n.gasTopUp(t, n.depositWallet(t), "queued", 3*time.Hour, 0)
+		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "sweeps"), (3 * time.Hour).Seconds(), ageSlack)
+		n.sweep(t, n.depositWallet(t), "queued", 4*time.Hour, 0, "", "")
+		n.gasTopUp(t, n.depositWallet(t), "failed", 5*time.Hour, 10*time.Minute)
+		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "sweeps"), (10 * time.Minute).Seconds(), ageSlack)
+	})
+
+	t.Run("sweeps: a payout finishing is no sweep's progress", func(t *testing.T) {
+		db, n := evmMoneyNetwork(t)
+		n.sweep(t, n.depositWallet(t), "queued", 3*time.Hour, 0, "", "")
+		n.payout(t, "failed", 4*time.Hour, 10*time.Minute, "")
 		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "sweeps"), (3 * time.Hour).Seconds(), ageSlack)
 	})
 
@@ -451,25 +461,23 @@ func TestEveryMoneyGaugeReadsTheMoneyTablesByIndex(t *testing.T) {
 	n.history(t, history)
 	n.finishedSweeps(t, history)
 	n.sweepPolicy(t)
-	busy := n.depositWallet(t)
-	n.sweepItem(t, busy, "settled", "", 6*time.Hour, 6*time.Hour)
-	n.deposit(t, busy, 3*time.Hour)
-	n.laneBusySkips(t, busy, 3*readBudget, 2*time.Hour)
+	n.deposit(t, n.depositWallet(t), 3*time.Hour)
 	payout := n.payout(t, "broadcast", 3*time.Hour, 2*time.Hour, n.hash())
 	n.signedIntent(t, payout, n.hash())
 	n.transaction(t, n.hash(), "detected", true, time.Hour)
-	n.sweepItem(t, n.depositWallet(t), "queued", "", time.Hour, time.Hour)
+	n.sweep(t, n.depositWallet(t), "queued", time.Hour, 0, "", "")
+	n.gasTopUp(t, n.depositWallet(t), "queued", time.Hour, 0)
 	n.historyJob(t, n.depositWallet(t), "pending", time.Hour, 0)
 	n.overTheFeeLimit(t, n.payout(t, "queued", time.Hour, 0, ""))
 	unbounded := []string{
 		"chain_effects", "chain_events", "chain_transactions", "withdrawals", "signed_transaction_intents",
-		"evm_sweep_items", "history_backfill_jobs", "deposit_wallets",
+		"history_backfill_jobs", "deposit_wallets",
 	}
 	mustSeed(t, db, `ANALYZE `+strings.Join(unbounded, ", "))
 
 	for name, query := range map[string]string{
 		"unswept deposits": unsweptDepositsQuery, "unlanded payouts": unlandedPayoutsQuery,
-		"stalled lanes": stalledLanesQuery, "sweeps waiting for native funds": sqlfrag.SweepsWaitingForNativeFunds + "\n LIMIT %d",
+		"stalled lanes": stalledLanesQuery, "sweeps waiting for native funds": sweepsWaitingForNativeFundsQuery,
 		"payouts over the fee limit": withdrawalsOverTheFeeLimitSQL + "\n LIMIT %d",
 	} {
 		var plan string

@@ -12,10 +12,10 @@ import (
 
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
+	"fiatless/internal/outbound"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	"fiatless/internal/xrploutbound"
@@ -29,8 +29,8 @@ import (
 )
 
 // Every field explicit: env defaults come from the loader, not the zero value.
-func xrplSweepTestConfig() evmsweep.XRPLSweepTaskConfig {
-	return evmsweep.XRPLSweepTaskConfig{Enabled: true}
+func xrplSweepTestConfig() xrplSweepConfig {
+	return xrplSweepConfig{Enabled: true}
 }
 
 // One XRPL fee: the sweep lane reads the payout lane's XRPL_OUTBOUND_FEE_DROPS and refuses a zero one by that name.
@@ -39,7 +39,7 @@ func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
 	chain := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", Sweep: xrplSweepTestConfig(),
 	}, deps: Deps{DB: testutil.NewPostgresDB(t)}}
-	if _, err := chain.buildSweepWorker(uuid.New(), false); err == nil ||
+	if _, _, err := chain.buildSweepLane(uuid.New(), false); err == nil ||
 		!strings.Contains(err.Error(), "XRPL_OUTBOUND_FEE_DROPS must be positive") {
 		t.Fatalf("a sweep lane with no payout fee: %v, want the refusal naming XRPL_OUTBOUND_FEE_DROPS", err)
 	}
@@ -49,7 +49,7 @@ func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
 func TestXRPLConsolidationSwitchedOffComposesNothing(t *testing.T) {
 	t.Parallel()
 	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
-	worker, err := bare.buildSweepWorker(uuid.New(), false)
+	worker, _, err := bare.buildSweepLane(uuid.New(), false)
 	if err != nil {
 		t.Fatalf("an unconfigured XRPL chain refused to compose: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 		Sweep:    xrplSweepTestConfig(),
 		Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 	}}
-	worker, err := mainnet.buildSweepWorker(uuid.New(), false)
+	worker, _, err := mainnet.buildSweepLane(uuid.New(), false)
 	if worker != nil {
 		t.Fatal("XRPL composed a consolidation worker on mainnet")
 	}
@@ -87,7 +87,7 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 		Sweep:    xrplSweepTestConfig(),
 		Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
 	}}
-	_, err = testnet.buildSweepWorker(uuid.New(), false)
+	_, _, err = testnet.buildSweepLane(uuid.New(), false)
 	if err == nil {
 		t.Fatal("the testnet path composed a worker with no database at all")
 	}
@@ -118,13 +118,13 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		deps: Deps{DB: db},
 	}
 
-	if _, err := chain.buildSweepWorker(networkID, false); err == nil ||
+	if _, _, err := chain.buildSweepLane(networkID, false); err == nil ||
 		!strings.Contains(err.Error(), "history_sync_status") {
 		t.Fatalf("a consolidation lane composed without the history lane: %v", err)
 	}
 
 	history := composedXRPLHistoryLane(t, db, chain, networkID)
-	worker, err := chain.buildSweepWorker(networkID, history)
+	worker, _, err := chain.buildSweepLane(networkID, history)
 	if err != nil {
 		t.Fatalf("compose the XRPL consolidation lane: %v", err)
 	}
@@ -133,17 +133,11 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	}
 
 	want := map[string]bool{
-		"canonical-xrpl-sweep-session":        false,
-		"canonical-xrpl-sweep-planning":       false,
-		"canonical-xrpl-sweep-reserve":        false,
-		"canonical-xrpl-sweep-broadcast":      false,
-		"canonical-xrpl-sweep-settlement":     false,
-		"canonical-xrpl-sweep-recovery":       false,
-		"canonical-xrpl-sweep-expiry":         false,
-		"canonical-xrpl-sweep-reconciliation": false,
-		"canonical-xrpl-sweep-unpreparable":   false,
+		"canonical-xrpl-sweep-withdrawal-broadcast":  false,
+		"canonical-xrpl-sweep-withdrawal-recovery":   false,
+		"canonical-xrpl-sweep-withdrawal-settlement": false,
 	}
-	scheduled := worker.Tasks(chain.cfg.Sweep)
+	scheduled := worker.Tasks(chain.cfg.Outbound)
 	if len(scheduled) != len(want) {
 		t.Fatalf("the lane schedules %d loops, want %d", len(scheduled), len(want))
 	}
@@ -163,7 +157,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		}
 		want[task.Name] = true
 	}
-	names := worker.TaskNames(chain.cfg.Sweep)
+	names := worker.TaskNames(chain.cfg.Outbound)
 	if len(names) != len(scheduled) {
 		t.Fatalf("TaskNames reports %d loops, Tasks schedules %d",
 			len(names), len(scheduled))
@@ -177,7 +171,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 
 	// The planner prices with the payout lane's fee: past the planner's 1 XRP ceiling, the lane is refused.
 	chain.cfg.Outbound.FeeDrops = 1_000_001
-	if _, err := chain.buildSweepWorker(networkID, history); err == nil || !strings.Contains(err.Error(), "1000001 drops") {
+	if _, _, err := chain.buildSweepLane(networkID, history); err == nil || !strings.Contains(err.Error(), "1000001 drops") {
 		t.Fatalf("a lane priced past the planner's ceiling: %v, want the ceiling's refusal", err)
 	}
 	chain.cfg.Outbound.FeeDrops = 20
@@ -192,7 +186,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	`, networkID).Error; err != nil {
 		t.Fatalf("quarantine the asset: %v", err)
 	}
-	if _, err := chain.buildSweepWorker(networkID, history); err != nil {
+	if _, _, err := chain.buildSweepLane(networkID, history); err != nil {
 		t.Fatalf("a lane with no policy left must still compose: %v", err)
 	}
 	if keys := chain.sweepAssetKeys(); len(keys) != 0 {
@@ -339,7 +333,7 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	for _, task := range chain.Tasks() {
 		scheduled[task.Name] = true
 	}
-	for _, name := range chain.sweepWorker.TaskNames(chain.cfg.Sweep) {
+	for _, name := range outbound.TaskNames(chain.sweepTasks()) {
 		if !scheduled[name] {
 			t.Fatalf("the composed lane's loop %q is not scheduled", name)
 		}
@@ -382,7 +376,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	history := composedXRPLHistoryLane(t, db, chain, networkID)
 
 	// Anti-vacuity: a guard that always refused would pass the assertion below.
-	worker, err := chain.buildSweepWorker(networkID, history)
+	worker, _, err := chain.buildSweepLane(networkID, history)
 	if err != nil || worker == nil {
 		t.Fatalf("the policed native asset did not compose a lane: worker=%v err=%v",
 			worker, err)
@@ -392,7 +386,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	assetKey := operatorEnableUnpolicedXRPLIOU(
 		t, db, networkID, "USD", "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe")
 
-	_, err = chain.buildSweepWorker(networkID, history)
+	_, _, err = chain.buildSweepLane(networkID, history)
 	if err == nil {
 		t.Fatal("an IOU with the sweep capability and no policy composed a lane")
 	}
@@ -410,7 +404,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	`, assetKey).Error; err != nil {
 		t.Fatalf("withdraw the sweep gate: %v", err)
 	}
-	if worker, err := chain.buildSweepWorker(networkID, history); err != nil || worker == nil {
+	if worker, _, err := chain.buildSweepLane(networkID, history); err != nil || worker == nil {
 		t.Fatalf("withdrawing the gate did not restore the lane: worker=%v err=%v",
 			worker, err)
 	}

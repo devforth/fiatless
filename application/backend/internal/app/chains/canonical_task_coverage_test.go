@@ -7,8 +7,9 @@ import (
 
 	"fiatless/internal/bitcoinoutbound"
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
+	"fiatless/internal/outbound"
 	"fiatless/internal/solanaoutbound"
+	"fiatless/internal/sweeps"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tronoutbound"
 	"fiatless/internal/xrploutbound"
@@ -151,25 +152,57 @@ func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
 		"canonical-tron-withdrawal-broadcast",
 		"canonical-tron-withdrawal-recovery",
 		"canonical-tron-withdrawal-settlement")
+	// Each account family's sweeps run on its payout lane's sweep instance, beside the planner that queues them.
+	lanes := composedSweeps()
+	expectLoops(t, "evm sweep", outbound.TaskNames(lanes.evm.sweepTasks()),
+		"canonical-evm-sweep-withdrawal-broadcast", "canonical-evm-sweep-withdrawal-settlement",
+		"canonical-evm-sweep-withdrawal-recovery", "canonical-evm-sweep-withdrawal-reconciliation",
+		"canonical-evm-sweep-planner")
+	expectLoops(t, "tron sweep", outbound.TaskNames(lanes.tron.sweepTasks()),
+		"canonical-tron-sweep-withdrawal-broadcast", "canonical-tron-sweep-withdrawal-recovery",
+		"canonical-tron-sweep-withdrawal-settlement", "canonical-tron-sweep-planner")
+	expectLoops(t, "solana sweep", outbound.TaskNames(lanes.solana.sweepTasks()),
+		"canonical-solana-sweep-withdrawal-broadcast", "canonical-solana-sweep-withdrawal-recovery",
+		"canonical-solana-sweep-withdrawal-settlement", "canonical-solana-sweep-planner")
+	expectLoops(t, "xrpl sweep", outbound.TaskNames(lanes.xrpl.sweepTasks()),
+		"canonical-xrpl-sweep-withdrawal-broadcast", "canonical-xrpl-sweep-withdrawal-recovery",
+		"canonical-xrpl-sweep-withdrawal-settlement", "canonical-xrpl-sweep-planner")
+}
+
+type sweepLanes struct {
+	evm    *evmChain
+	tron   *tronChain
+	solana *solanaChain
+	xrpl   *xrplChain
+}
+
+// Each family as Provision leaves it with its sweep instance and planner composed.
+func composedSweeps() sweepLanes {
+	planner := &sweeps.Planner{}
+	return sweepLanes{
+		evm:    &evmChain{sweepWorker: &evmoutbound.Worker{}, sweepPlanner: planner},
+		tron:   &tronChain{sweepWorker: &tronoutbound.SweepWorker{}, sweepPlanner: planner},
+		solana: &solanaChain{sweepWorker: &solanaoutbound.SweepWorker{}, sweepPlanner: planner},
+		xrpl:   &xrplChain{sweepWorker: &xrploutbound.SweepWorker{}, sweepPlanner: planner},
+	}
 }
 
 // No lane reads a poll setting: each paces itself from its own constant.
 func TestEveryLanePollsWithoutASetting(t *testing.T) {
 	t.Parallel()
 	bitcoin := &bitcoinoutbound.Worker{}
-	evm := &evmChain{withdrawalWorker: &evmoutbound.Worker{}}
 	for name, scheduled := range map[string][]tasks.Task{
-		"evm withdrawal":     evm.withdrawalTasks(),
-		"evm sweep":          (&evmsweep.SweepWorker{}).Tasks(evm.sweepTaskConfig()),
+		"evm withdrawal":     evmWithdrawalTasks("", &evmoutbound.Worker{}, 0),
+		"evm sweep":          composedSweeps().evm.sweepTasks(),
 		"bitcoin withdrawal": bitcoin.Tasks(bitcoinoutbound.TaskConfig{}),
 		"bitcoin sweep": bitcoin.SweepTasks(bitcoinoutbound.SweepNetwork{},
 			bitcoinoutbound.SweepSettings{Enabled: true}),
 		"tron withdrawal":   (&tronoutbound.Worker{}).Tasks(tronoutbound.TaskConfig{}),
-		"tron sweep":        (&evmsweep.TronSweepWorker{}).Tasks(evmsweep.TronSweepTaskConfig{}),
+		"tron sweep":        composedSweeps().tron.sweepTasks(),
 		"solana withdrawal": (&solanaoutbound.Worker{}).Tasks(solanaoutbound.TaskConfig{}),
-		"solana sweep":      (&evmsweep.SolanaSweepWorker{}).Tasks(evmsweep.SolanaSweepTaskConfig{}),
+		"solana sweep":      composedSweeps().solana.sweepTasks(),
 		"xrpl withdrawal":   (&xrploutbound.Worker{}).Tasks(xrploutbound.TaskConfig{}),
-		"xrpl sweep":        (&evmsweep.XRPLSweepWorker{}).Tasks(evmsweep.XRPLSweepTaskConfig{}),
+		"xrpl sweep":        composedSweeps().xrpl.sweepTasks(),
 	} {
 		if len(scheduled) == 0 {
 			t.Fatalf("%s scheduled nothing", name)

@@ -59,7 +59,8 @@ func (f *fixture) reorgCase(t *testing.T) string {
 		    || ' frozen=' || (SELECT count(*) FROM project_asset_accounts AS account
 		                       WHERE account.blockchain_id = c.blockchain_id AND account.status = 'frozen')
 		  FROM outbound_canonical_reorg_cases AS c
-		  LEFT JOIN audit_events AS audit ON audit.id = c.superseded_audit_event_id
+		  LEFT JOIN audit_events AS audit ON audit.action = 'withdrawal.canonical_reorg_superseded'
+		       AND audit.target_id = c.withdrawal_id::text AND audit.metadata ->> 'case_id' = c.id::text
 		 WHERE c.withdrawal_id = ?`, f.withdrawalID)
 }
 

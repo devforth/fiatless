@@ -137,7 +137,7 @@ func (s *Store) claim(
 		return nil, ErrInvalidStore
 	}
 	var execution Execution
-	// A sweep that no longer loads (its wallet, policy or treasury changed) spends its attempts and ends.
+	// A sweep the core cannot admit ends at once (outbound.SweepNotAdmittedCode); one it cannot read spends attempts.
 	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration,
 		outbound.ClaimOptions{CandidateFilter: candidateFilter, Sweeps: s.sweeps, ParkUnloadable: s.sweeps},
 		func(tx *gorm.DB, lease Lease) error {

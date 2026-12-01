@@ -65,7 +65,8 @@ func (n network) state(t *testing.T, lane string, item uuid.UUID) string {
 	t.Helper()
 	var state string
 	if err := n.db.Raw(`
-		SELECT COALESCE(max(status || '/' || consecutive_failures || '/' || failure_code), 'none')
+		SELECT COALESCE(max(CASE WHEN quarantined_at IS NULL THEN 'counting' ELSE 'operator_attention' END || '/' ||
+		                    consecutive_failures || '/' || failure_code), 'none')
 		  FROM lane_item_quarantine WHERE lane = ? AND item_id = ?`, lane, item).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,8 @@ func TestAnItemFailingTheSameWayNTimesInARowWaitsForAnOperator(t *testing.T) {
 	}
 	var caseID uuid.UUID
 	var stamped bool
-	if err := n.db.Raw(`SELECT id, quarantined_at = last_failed_at FROM lane_item_quarantine WHERE item_id = ?`,
+	if err := n.db.Raw(`
+		SELECT id, quarantined_at >= first_failed_at FROM lane_item_quarantine WHERE item_id = ?`,
 		payout).Row().Scan(&caseID, &stamped); err != nil || !stamped {
 		t.Fatalf("the case is not stamped when it was set aside: %v", err)
 	}
@@ -142,8 +144,8 @@ func TestAnItemFailingTheSameWayNTimesInARowWaitsForAnOperator(t *testing.T) {
 		testutil.RequireRefusal(t, db.Exec(`UPDATE lane_item_quarantine SET consecutive_failures = 1`).Error,
 			"42501", "permission denied", "the console rewrites a count")
 		testutil.RequireRefusal(t, db.Exec(`INSERT INTO lane_item_quarantine (lane, item_id, blockchain_id,
-			failure_code, consecutive_failures, status, first_failed_at, last_failed_at)
-			VALUES ('payout', gen_random_uuid(), ?, 'x', 1, 'counting', now(), now())`, n.blockchainID).Error,
+			failure_code, consecutive_failures, first_failed_at)
+			VALUES ('payout', gen_random_uuid(), ?, 'x', 1, now())`, n.blockchainID).Error,
 			"42501", "permission denied", "the console opens a case")
 		// The console's own reads, as its role: the list shows the waiting case, and the door finds it.
 		var listed []struct {
@@ -260,17 +262,17 @@ func TestADepositWalletIsSetAsidePerAsset(t *testing.T) {
 			t.Fatal(err)
 		}
 		testutil.RequireRefusal(t, db.Exec(`INSERT INTO lane_item_quarantine (lane, item_id, blockchain_id,
-			failure_code, consecutive_failures, status, first_failed_at, last_failed_at)
-			VALUES ('sweep_item', ?, ?, 'x', 1, 'counting', now(), now())`, wallet, n.blockchainID).Error,
+			failure_code, consecutive_failures, first_failed_at)
+			VALUES ('sweep_item', ?, ?, 'x', 1, now())`, wallet, n.blockchainID).Error,
 			"23514", "ck_lane_item_quarantine_asset", "a sweep wallet without its asset")
 		testutil.RequireRefusal(t, db.Exec(`INSERT INTO lane_item_quarantine (lane, item_id, chain_asset_id,
-			blockchain_id, failure_code, consecutive_failures, status, first_failed_at, last_failed_at)
-			VALUES ('payout', ?, ?, ?, 'x', 1, 'counting', now(), now())`, wallet, n.assetID, n.blockchainID).Error,
+			blockchain_id, failure_code, consecutive_failures, first_failed_at)
+			VALUES ('payout', ?, ?, ?, 'x', 1, now())`, wallet, n.assetID, n.blockchainID).Error,
 			"23514", "ck_lane_item_quarantine_asset", "a payout carrying an asset")
 		testutil.RequireRefusal(t, db.Exec(`INSERT INTO lane_item_quarantine (lane, item_id, blockchain_id,
-			failure_code, consecutive_failures, status, first_failed_at, last_failed_at)
-			VALUES ('payout', ?, ?, 'x', 5, 'operator_attention', now(), now())`, wallet, n.blockchainID).Error,
-			"23514", "ck_lane_item_quarantine_attention", "a case set aside with no time")
+			failure_code, consecutive_failures, first_failed_at, quarantined_at)
+			VALUES ('payout', ?, ?, 'x', 5, now(), now() - interval '1 second')`, wallet, n.blockchainID).Error,
+			"23514", "ck_lane_item_quarantine_times", "a case set aside before its first failure")
 	})
 	if got := n.state(t, SweepItem, wallet); got != fmt.Sprintf("operator_attention/%d/reservation_failed", Threshold) {
 		t.Fatalf("the wallet is %s, want set aside for its asset", got)

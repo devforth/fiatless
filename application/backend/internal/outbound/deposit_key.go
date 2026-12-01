@@ -19,6 +19,9 @@ type DepositKey struct {
 // Every refusal of a deposit key but a done context; it carries no detail, as a key's own errors may.
 var ErrDepositKeyMismatch = errors.New("the deposit key does not derive the recorded address")
 
+// Every family's sweep ends and sets its wallet's asset aside under this code; the metrics count it by name.
+const DepositKeyMismatchCode = "deposit_key_mismatch"
+
 func (key DepositKey) Reference() string { return "local-deposit-key-v1:" + key.WalletID.String() }
 
 // The index the path names, only if pathOf gives that exact path back for it.

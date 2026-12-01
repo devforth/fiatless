@@ -75,7 +75,8 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 				amount := atomicAsAmount(atomic, family.decimals)
 				return store.CreateQueuedWithdrawal(context.Background(), bodyClaim("k-"+amount, amount),
 					repositories.CreateWithdrawalParams{
-						AssetID: asset, Amount: testutil.MustParseExactAmount(amount),
+						ExternalID: testutil.NewExternalID(),
+						AssetID:    asset, Amount: testutil.MustParseExactAmount(amount),
 						DestinationAddress: family.destination, DestinationType: "address", FeePolicy: "normal",
 						RequestedBy: "wire-width-test",
 					})
