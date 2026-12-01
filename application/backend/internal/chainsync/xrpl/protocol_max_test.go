@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/testutil"
 
 	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
 )
@@ -125,7 +126,18 @@ var raceDetector bool
 // Round 23's residual: about 50 transactions at the metadata cap passed the old 256 MiB read and wedged the
 // scanner with no door. Streamed, a ledger of any count is read in memory that grows with what the decoder
 // keeps. FIATLESS_XRPL_PROTOCOL_MAX=1 reads 200 of them; by default 20.
+func TestALedgerOfTransactionsAtTheMetadataCapIsReadInBoundedMemory(t *testing.T) {
+	readAtTheMetadataCap(t, false)
+}
+
+// The read's time per transaction is a wall-clock verdict, so the budget job measures it on a quiet host.
 func TestALedgerOfTransactionsAtTheMetadataCapIsReadInsideTheRun(t *testing.T) {
+	testutil.Budget(t)
+	readAtTheMetadataCap(t, true)
+}
+
+func readAtTheMetadataCap(t *testing.T, timed bool) {
+	t.Helper()
 	if raceDetector {
 		t.Skip("the race detector slows decoding several times over; the bound is measured without it")
 	}
@@ -185,7 +197,7 @@ func TestALedgerOfTransactionsAtTheMetadataCapIsReadInsideTheRun(t *testing.T) {
 		t.Errorf("the live heap grew %d MiB, past %d MiB: the answer, not what is kept, is held", grown>>20, limit>>20)
 	}
 	// No ledger holds 500 of them: fee escalation and rippled's own apply time stop it far short.
-	if perTransaction := elapsed / time.Duration(count); perTransaction > xrplReadBound/500 {
+	if perTransaction := elapsed / time.Duration(count); timed && perTransaction > xrplReadBound/500 {
 		t.Errorf("%s per transaction at the metadata cap: 500 of them would not fit the %s a read may take",
 			perTransaction, xrplReadBound)
 	}
