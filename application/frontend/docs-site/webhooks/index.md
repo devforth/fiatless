@@ -8,7 +8,7 @@ Each active endpoint gets the events published after it was registered, of the t
 
 `sendWebhookTestEvent` sends one `endpoint.test` event to an endpoint, whatever its `events`, so you can check your signature code and your answer before a payment arrives.
 
-The URL may be https or plain http. Over http each event crosses the network in clear text: anyone on the path reads your customers' payments, though the [signature](/webhooks/signatures) still shows whether a body was changed. The URL must resolve to a public address, unless the install's operator allows the private one it names; each delivery checks the address it connects to.
+The URL may be https or plain http. Over http each event crosses the network in clear text: anyone on the path reads your customers' payments, though the [signature](./signatures.md) still shows whether a body was changed. The URL must resolve to a public address, unless the install's operator allows the private one it names; each delivery checks the address it connects to.
 
 | Field | Meaning |
 |---|---|
@@ -18,13 +18,13 @@ The URL may be https or plain http. Over http each event crosses the network in 
 | `aggregate_id` | The ID of that customer address, payment, payout or webhook endpoint |
 | `schema_version` | The version of `data` |
 | `occurred_at` | When the change happened, not when it was sent. [Order events](#order-events) by it. |
-| `data` | The event's own fields: see [wallet](/webhooks/events/wallet), [payment](/webhooks/events/transaction), [payout](/webhooks/events/payout) and [test](/webhooks/events/endpoint) events |
+| `data` | The event's own fields: see [wallet](./events/wallet.md), [payment](./events/transaction.md), [payout](./events/payout.md) and [test](./events/endpoint.md) events |
 
 | Header | Value |
 |---|---|
-| `webhook-id` | Same as `id`, as [Standard Webhooks](/webhooks/signatures) names it |
+| `webhook-id` | Same as `id`, as [Standard Webhooks](./signatures.md) names it |
 | `webhook-timestamp` | Unix time of this attempt, in seconds |
-| `webhook-signature` | The signature to [verify](/webhooks/signatures) before you trust the body |
+| `webhook-signature` | The signature to [verify](./signatures.md) before you trust the body |
 | `X-Fiatless-Event-Type` | Same as `type` |
 | `X-Fiatless-Delivery-Id` | This delivery; a replay gets a new one |
 | `X-Fiatless-Attempt` | The attempt number within this delivery |
@@ -53,7 +53,7 @@ Only the chain limits how many customers one payment pays: thousands for a token
 
 ## Order events
 
-Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](/payments#handle-an-event) has the whole rule. A payout's go by `occurred_at` alone: see [Payouts](/payouts#handle-an-event).
+Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](../payments.md#handle-an-event) has the whole rule. A payout's go by `occurred_at` alone: see [Payouts](../payouts.md#handle-an-event).
 
 - Parse `occurred_at` and compare times, not text. It is UTC to the microsecond with trailing zeros dropped, so `10:00:01.8093Z` is earlier than `10:00:01.809308Z` though its text sorts after.
 - Milliseconds are enough. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to. So changes made together, such as `payout.confirming` and `payout.confirmed`, read in the order they were made.

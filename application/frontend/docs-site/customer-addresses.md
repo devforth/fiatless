@@ -24,4 +24,4 @@ The install then reads the address's earlier transactions. A new address has non
 
 ## Find an address
 
-`listWallets` with `external_id` returns a customer's addresses, one per network. `getWallet` returns one by its `id`. [Wallet events](/webhooks/events/wallet) lists every `wallet.*` event.
+`listWallets` with `external_id` returns a customer's addresses, one per network. `getWallet` returns one by its `id`. [Wallet events](./webhooks/events/wallet.md) lists every `wallet.*` event.

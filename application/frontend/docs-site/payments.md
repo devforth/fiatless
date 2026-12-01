@@ -22,7 +22,7 @@ A payment that already meets its policy at the install's first check sends no `t
 
 ## Handle an event
 
-Store each event once by its `id`. Events can arrive twice, late and out of order, so apply them by `canonicality_generation` and then `occurred_at`, never by arrival. Compare `occurred_at` as a time, as [Order events](/webhooks/#order-events) explains.
+Store each event once by its `id`. Events can arrive twice, late and out of order, so apply them by `canonicality_generation` and then `occurred_at`, never by arrival. Compare `occurred_at` as a time, as [Order events](./webhooks/index.md#order-events) explains.
 
 A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A later change to its amounts or customers repeats `transaction.confirmed` for the same `canonicality_generation`: a credit that posts late, such as a token listed after the payment, or a sweep whose send timed out, which your install recognises as its own only after it confirmed. On EVM, and on TRON, Solana, XRPL and Bitcoin for a payout to one of your customer addresses, a payout's transaction is announced once the payout's outcome is known: an EVM payout whose send timed out sends its first `transaction.confirmed` once your install recognises it, and one whose transfer the chain leaves short or unclear once it settles, after an operator's ruling where it needs one. On TRON, Solana, XRPL and Bitcoin, a payout's transaction that a reorg reported as reverted is announced again once it confirms again and the payout has settled. A `transaction.reverted` can arrive for a payment that was never announced as confirmed in the generation it ends, and then lists no `amounts` and no `wallets`.
 

@@ -12,11 +12,11 @@ Creating an address or a payout answers `202` at once. The result arrives later 
 
 | Step | Call or event |
 |---|---|
-| 1. [Create a customer address](/customer-addresses) | `createWallet` |
-| 2. [Receive a payment](/payments) | `transaction.confirmed` |
-| 3. [Check the balance](/payouts#balances) | `listBalances` |
-| 4. [Send a payout](/payouts) | `createPayout` |
+| 1. [Create a customer address](./customer-addresses.md) | `createWallet` |
+| 2. [Receive a payment](./payments.md) | `transaction.confirmed` |
+| 3. [Check the balance](./payouts.md#balances) | `listBalances` |
+| 4. [Send a payout](./payouts.md) | `createPayout` |
 
-The [quickstart](/quickstart) runs these steps with curl.
+The [quickstart](./quickstart.md) runs these steps with curl.
 
-Fiatless covers Bitcoin, EVM chains, TRON, Solana and XRPL. Your install decides which networks are on: see [Networks and assets](/networks-and-assets).
+Fiatless covers Bitcoin, EVM chains, TRON, Solana and XRPL. Your install decides which networks are on: see [Networks and assets](./networks-and-assets.md).

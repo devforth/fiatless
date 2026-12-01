@@ -27,7 +27,7 @@ The install loads its keys when it starts. A new or removed key takes effect onl
 | The same key on the other call | A new key: `createWallet` and `createPayout` keep separate keys |
 | No key on `createWallet` | `400` with `idempotency_key_required` |
 
-A payout needs no key: its required `external_id` makes a retry safe at any age, and a key is forgotten after {{ facts.idempotency_ttl_h }} h. See [Retry a payout safely](/payouts#retry-a-payout-safely).
+A payout needs no key: its required `external_id` makes a retry safe at any age, and a key is forgotten after {{ facts.idempotency_ttl_h }} h. See [Retry a payout safely](./payouts.md#retry-a-payout-safely).
 
 `registerWebhookEndpoint` takes no key: the same URL returns the same endpoint, without its secret.
 

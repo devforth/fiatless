@@ -100,7 +100,7 @@ JSON
 }
 ```
 
-`events` `null` is every event type; send a list in `events` to take only some. The same URL again answers `200` with the same endpoint and no `secret`: if you lose the secret, [rotate it](/webhooks/signatures#rotate-the-secret). The secret is in the form [Standard Webhooks](/webhooks/signatures) defines, so its libraries verify each event with it as it is.
+`events` `null` is every event type; send a list in `events` to take only some. The same URL again answers `200` with the same endpoint and no `secret`: if you lose the secret, [rotate it](./webhooks/signatures.md#rotate-the-secret). The secret is in the form [Standard Webhooks](./webhooks/signatures.md) defines, so its libraries verify each event with it as it is.
 
 ::: danger
 Anyone who holds the `secret` can sign events your server will trust. Keep it out of logs and source code.
@@ -157,7 +157,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
 ```
 
 ::: warning
-Only assets in `asset_ids` are credited automatically. Another active asset sent to the address waits for the operator: see [Customer addresses](/customer-addresses).
+Only assets in `asset_ids` are credited automatically. Another active asset sent to the address waits for the operator: see [Customer addresses](./customer-addresses.md).
 :::
 
 **Done when** the customer's `address` is stored on your server.
@@ -168,7 +168,7 @@ A payment needs a chain, so this step has no call. Once one confirms, your endpo
 
 <<< @/.generated/events/transaction.confirmed.json
 
-[Verify the signature](/webhooks/signatures), store the event once by its `id`, then answer `2xx`. Each entry in `wallets` is a customer the payment paid, named by your `external_id`: set that customer's credit for this transaction and asset to the entry's amount. A later `transaction.reverted` sets those credits back to 0. Skip an event not newer than the last you applied for the transaction, by `canonicality_generation` and then `occurred_at`. A `transaction.detected` only says the payment is on its way: set its credits to 0 and show it as pending. [Payments](/payments#credit-a-customer) has the whole rule.
+[Verify the signature](./webhooks/signatures.md), store the event once by its `id`, then answer `2xx`. Each entry in `wallets` is a customer the payment paid, named by your `external_id`: set that customer's credit for this transaction and asset to the entry's amount. A later `transaction.reverted` sets those credits back to 0. Skip an event not newer than the last you applied for the transaction, by `canonicality_generation` and then `occurred_at`. A `transaction.detected` only says the payment is on its way: set its credits to 0 and show it as pending. [Payments](./payments.md#credit-a-customer) has the whole rule.
 
 **Done when** the event is stored once, its customer is credited, and it is answered with `2xx`.
 
@@ -204,7 +204,7 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK" \
 
 ## 6. Send a payout
 
-Payouts leave from the treasury. A payout the treasury cannot fund yet waits in `queued`: see [When money is short](/payouts#when-money-is-short).
+Payouts leave from the treasury. A payout the treasury cannot fund yet waits in `queued`: see [When money is short](./payouts.md#when-money-is-short).
 
 <!-- run: createPayout 202 -->
 ```sh
