@@ -606,7 +606,7 @@ func TestOnlyAFailureAboutTheWalletCountsTowardSettingItAside(t *testing.T) {
 		{"an EVM token balance read unanswered", live, &ERC20ObservationRPCError{Cause: outage}, false},
 		{"an EVM native estimate unanswered", live, &NativePlanningRPCError{Cause: outage}, false},
 		{"an EVM token estimate unanswered", live, &ERC20PlanningRPCError{Cause: outage}, false},
-		{"a Tron node", live, &TronSweepRPCError{cause: outage}, false},
+		{"a Tron node", live, &TronSweepRPCError{Cause: outage}, false},
 		{"a Solana node", live, &SolanaSweepRPCError{cause: outage}, false},
 		{"an XRPL node", live, &XRPLSweepRPCError{cause: outage}, false},
 		{"the scanner behind the head", live, ErrCheckpointUnavailable, false},

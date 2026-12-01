@@ -1,6 +1,7 @@
 package schemaupgrade
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -11,12 +12,14 @@ import (
 )
 
 // The Payouts list (custom/payoutList.ts) asks AdminForth's list for one page and its count under each filter, search
-// and sort it sends; these are the statements its Postgres connector writes for them. Over 200,000 payouts, 1% still
-// queued, as the console's role on statistics from before the payouts and on fresh ones: each answers inside the
-// console's 60 s wait, and on fresh statistics the default page and a day's window read by index, never the table.
+// and sort it sends; these are the statements its Postgres connector writes for them, each with the kind the
+// resource's payoutsOnly hook ANDs last. Over 200,000 payouts, 1% still queued, under internal moves newer than all of
+// them, as the console's role on statistics from before the payouts and on fresh ones: each answers inside the
+// console's 60 s wait, and on fresh statistics the default page and a day's window read by index, never the table or
+// past an internal move.
 func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	testutil.Budget(t)
-	const payouts = 200000
+	const payouts, moves = 200000, 2000
 	f := seedLiveFixture(t)
 	seed := uuid.New()
 	mustExec(t, f.db, `
@@ -43,12 +46,32 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 		       failure_retryable = FALSE, next_attempt_at = NULL, completed_at = created_at + interval '1 minute',
 		       updated_at = clock_timestamp()
 		 WHERE requested_by = 'console-scale-test' AND substr(external_id, 8)::int % 100 <> 0`)
+	// Sweeps finish beside payouts and are never pruned: failed ones from the deposit address, the newest rows.
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		mustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by,
+				created_at, updated_at)
+			SELECT gen_random_uuid(), ?, ?, ?, 'sweep', ?, ?, 1, 1, '1', 'address', ?, 'normal', 'failed', NULL,
+			       'sweep_stale', 'a scale test', false, now(), 'console-scale-moves', now(), now()
+			  FROM generate_series(1, ?)`,
+			f.blockchainID, f.assetID, f.revision, f.depositID, f.depositAddress, f.walletAddress, moves)
+	})
 
 	day := time.Now().UTC().AddDate(0, 0, -30).Truncate(24 * time.Hour)
-	page := func(where, order string) string {
-		return `SELECT * FROM "withdrawals" ` + where + ` ORDER BY ` + order + ` LIMIT 10 OFFSET 0`
+	// The kind payoutsOnly (resources/withdrawals.ts) ANDs to whatever the list asks; its value is bound last.
+	payoutsOnly := func(where string) string {
+		if where == "" {
+			return `WHERE "kind" = ?`
+		}
+		return where + ` AND "kind" = ?`
 	}
-	count := func(where string) string { return `SELECT COUNT(*) FROM "withdrawals" ` + where }
+	page := func(where, order string) string {
+		return `SELECT * FROM "withdrawals" ` + payoutsOnly(where) + ` ORDER BY ` + order + ` LIMIT 10 OFFSET 0`
+	}
+	count := func(where string) string { return `SELECT COUNT(*) FROM "withdrawals" ` + payoutsOnly(where) }
 	search := `WHERE ("external_id" ILIKE ? OR cast("id" as text) ILIKE ? OR "destination_address" ILIKE ?)`
 	type shape struct {
 		name, sql string
@@ -97,7 +120,7 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 						return err
 					}
 					before := tableReads(t, tx, "withdrawals")
-					rows, err := tx.Raw(read.sql, read.args...).Rows()
+					rows, err := tx.Raw(read.sql, append(slices.Clone(read.args), "payout")...).Rows()
 					if err != nil {
 						return err
 					}

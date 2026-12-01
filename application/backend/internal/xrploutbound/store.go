@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 	"time"
 
 	"fiatless/internal/models"
@@ -38,6 +39,16 @@ type Signer interface {
 type Store struct {
 	db   *gorm.DB
 	lane *outbound.Store
+	// The sweep instance's view: it claims, names and recovers sweeps alone, the treasury's every other kind.
+	sweeps bool
+}
+
+// The kinds this store's instance claims, names and recovers, of alias withdrawal.
+func (s *Store) ownKinds(withdrawal string) string {
+	if s.sweeps {
+		return ` AND ` + withdrawal + `.kind = 'sweep'`
+	}
+	return ` AND ` + withdrawal + `.kind <> 'sweep'`
 }
 
 func NewStore(db *gorm.DB) (*Store, error) {
@@ -70,10 +81,19 @@ type Execution struct {
 	DestinationAddress string
 	DestinationTag     *uint32
 	SourceAddress      string
+	Kind               models.WithdrawalKind
+	// A sweep's: the deposit wallet it leaves, the path that wallet's key was derived at, and its fee ceiling in drops.
+	SourceWalletID *uuid.UUID
+	DerivationPath string
+	MaxFeeDrops    int64
 }
 
 func (e Execution) IsIssued() bool {
 	return e.Standard == models.AssetStandardXRPLIssued
+}
+
+func (e Execution) IsSweep() bool {
+	return e.Kind == models.WithdrawalKindSweep
 }
 
 type PreparedTransaction struct {
@@ -117,8 +137,9 @@ func (s *Store) claim(
 		return nil, ErrInvalidStore
 	}
 	var execution Execution
+	// A sweep that no longer loads (its wallet, policy or treasury changed) spends its attempts and ends.
 	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration,
-		outbound.ClaimOptions{CandidateFilter: candidateFilter},
+		outbound.ClaimOptions{CandidateFilter: candidateFilter, Sweeps: s.sweeps, ParkUnloadable: s.sweeps},
 		func(tx *gorm.DB, lease Lease) error {
 			loaded, err := loadExecution(tx, lease)
 			if err != nil {
@@ -134,16 +155,21 @@ func (s *Store) claim(
 
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
-		AmountAtomic       *string   `gorm:"column:amount_atomic"`
-		Amount             string    `gorm:"column:amount"`
-		Standard           string    `gorm:"column:asset_standard"`
-		IssuedCurrency     *string   `gorm:"column:issued_currency"`
-		IssuedIssuer       *string   `gorm:"column:issued_issuer"`
-		NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
-		NativeDecimals     int       `gorm:"column:native_decimals"`
-		DestinationAddress string    `gorm:"column:destination_address"`
-		DestinationTag     *int64    `gorm:"column:destination_tag"`
-		SourceAddress      string    `gorm:"column:source_address"`
+		AmountAtomic       *string    `gorm:"column:amount_atomic"`
+		Amount             string     `gorm:"column:amount"`
+		Standard           string     `gorm:"column:asset_standard"`
+		IssuedCurrency     *string    `gorm:"column:issued_currency"`
+		IssuedIssuer       *string    `gorm:"column:issued_issuer"`
+		NativeAssetID      uuid.UUID  `gorm:"column:native_asset_id"`
+		NativeDecimals     int        `gorm:"column:native_decimals"`
+		DestinationAddress string     `gorm:"column:destination_address"`
+		DestinationTag     *int64     `gorm:"column:destination_tag"`
+		SourceAddress      string     `gorm:"column:source_address"`
+		Treasury           string     `gorm:"column:treasury"`
+		Kind               string     `gorm:"column:kind"`
+		SourceWalletID     *uuid.UUID `gorm:"column:source_wallet_id"`
+		DerivationPath     *string    `gorm:"column:derivation_path"`
+		MaxFeeAtomic       *string    `gorm:"column:max_fee_atomic"`
 	}
 	result := tx.Raw(`
 		SELECT CASE WHEN asset.standard = 'native'
@@ -157,7 +183,14 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       native_asset.decimals AS native_decimals,
 		       withdrawal.destination_address,
 		       withdrawal.destination_tag,
-		       signer.main_address AS source_address`+
+		       -- A sweep leaves its deposit address; every other kind the treasury.
+		       COALESCE(withdrawal.source_address, signer.main_address) AS source_address,
+		       signer.main_address AS treasury, withdrawal.kind, withdrawal.source_wallet_id,
+		       withdrawal.max_fee_atomic::text AS max_fee_atomic,
+		       (SELECT key.derivation_path
+		          FROM deposit_wallets AS deposit JOIN wallets AS key ON key.id = deposit.wallet_id
+		         WHERE deposit.id = withdrawal.source_wallet_id AND deposit.blockchain_id = withdrawal.blockchain_id
+		           AND deposit.status = 'active' AND deposit.address = withdrawal.source_address) AS derivation_path`+
 		// Each standard must carry its own amount model: drops are atomic, an issued amount has no scale.
 		outbound.ExecutionSource(`
 		   AND (
@@ -181,6 +214,19 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		Lease: lease, Standard: models.AssetStandard(row.Standard), Amount: row.Amount,
 		NativeChainAssetID: row.NativeAssetID, NativeDecimals: row.NativeDecimals,
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
+		Kind: models.WithdrawalKind(row.Kind), SourceWalletID: row.SourceWalletID,
+	}
+	if execution.IsSweep() {
+		// XRP alone (deposit wallets hold no trust lines), from an active deposit wallet to the bound treasury.
+		if row.MaxFeeAtomic == nil || row.DerivationPath == nil || row.SourceWalletID == nil ||
+			execution.Standard != models.AssetStandardNative || row.DestinationAddress != row.Treasury {
+			return Execution{}, ErrNotAdmitted
+		}
+		maxFee, err := strconv.ParseInt(*row.MaxFeeAtomic, 10, 64)
+		if err != nil || maxFee <= 0 {
+			return Execution{}, ErrNotAdmitted
+		}
+		execution.DerivationPath, execution.MaxFeeDrops = *row.DerivationPath, maxFee
 	}
 	switch execution.Standard {
 	case models.AssetStandardNative:

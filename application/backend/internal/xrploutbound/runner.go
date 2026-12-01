@@ -62,18 +62,27 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	if store == nil || node == nil || signer == nil {
 		return nil, ErrInvalidWorker
 	}
+	config, err := config.checked()
+	if err != nil {
+		return nil, err
+	}
+	return &Worker{store: store, node: node, signer: signer, config: config}, nil
+}
+
+// Either instance's configuration, trimmed.
+func (config WorkerConfig) checked() (WorkerConfig, error) {
 	config.Owner = strings.TrimSpace(config.Owner)
 	config.ProviderID = strings.TrimSpace(config.ProviderID)
 	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" ||
 		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
 		config.RetryDelay < 0 || config.FeeDrops <= 0 {
-		return nil, ErrInvalidWorker
+		return WorkerConfig{}, ErrInvalidWorker
 	}
 	if config.LedgerWindow == 0 || config.LedgerWindow > maxLedgerWindow {
-		return nil, fmt.Errorf("%w: ledger window must be between 1 and %d",
+		return WorkerConfig{}, fmt.Errorf("%w: ledger window must be between 1 and %d",
 			ErrInvalidWorker, maxLedgerWindow)
 	}
-	return &Worker{store: store, node: node, signer: signer, config: config}, nil
+	return config, nil
 }
 
 func (w *Worker) ProcessNext(ctx context.Context) error {
@@ -119,10 +128,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 }
 
 func logSequenceHold(withdrawalID uuid.UUID) {
-	applog.L().Warn("an XRPL payout is set aside with its holds: the treasury used the sequence of a send of it that "+
-		"the scanner never saw land, and no recorded transaction used it", "withdrawal_id", withdrawalID,
-		"code", sequenceUsedUnseenCode, "next_step", "find the treasury's transaction at that sequence on an explorer "+
-			"and close the payout's outbound_reconciliation_cases row with resolve-case once it is not this payout's; "+
+	applog.L().Warn("an XRPL withdrawal is set aside with its holds: the account it leaves used the sequence of a send "+
+		"of it that the scanner never saw land, and no recorded transaction used it", "withdrawal_id", withdrawalID,
+		"code", sequenceUsedUnseenCode, "next_step", "find that account's transaction at that sequence on an explorer "+
+			"and close the withdrawal's outbound_reconciliation_cases row with resolve-case once it is not this one's; "+
 			"if it is, leave the case open: the node dropped it from its ledger (docs/runbooks/lane-backlog-alerts.md)")
 }
 

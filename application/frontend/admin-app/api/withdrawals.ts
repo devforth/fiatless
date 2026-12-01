@@ -76,7 +76,7 @@ const OWN_ADDRESS_SQL = `
    WHERE chain.id = $1
 `;
 
-export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1`;
+export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1 AND kind = 'payout'`;
 
 export function initWithdrawalsApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;

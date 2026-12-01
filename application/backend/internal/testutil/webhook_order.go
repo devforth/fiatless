@@ -103,6 +103,41 @@ func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID str
 	return merchantEnds(events)
 }
 
+// A sweep or a gas top-up is no merchant's, whatever path wrote what a test left: no withdrawal event names one, and
+// its transaction never reads as a payout's. The same exemptions as the payout check: a test's own rows and fixtures.
+func checkInternalMovesQuiet(tb testing.TB, db *gorm.DB) {
+	tb.Helper()
+	var kinds bool
+	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.withdrawals')
+		AND attname = 'kind' AND NOT attisdropped)`).Scan(&kinds).Error; err != nil || !kinds {
+		if err != nil {
+			tb.Errorf("internal move check: %v", err)
+		}
+		return
+	}
+	var leaks []string
+	if err := db.Raw(`
+		SELECT moved.kind || ' ' || moved.id || ': ' || event.event_type
+		  FROM outbox_events AS event
+		  JOIN withdrawals AS moved ON moved.id::text = event.aggregate_id
+		 WHERE event.aggregate_type = 'withdrawal' AND moved.kind <> 'payout'
+		   AND event.deduplication_key NOT LIKE 'test:%' AND event.payload ->> 'fixture' IS DISTINCT FROM 'true'
+		UNION ALL
+		SELECT moved.kind || ' ' || moved.id || ': the withdrawal role of ' || landed.tx_hash
+		  FROM withdrawals AS moved
+		  JOIN signed_transaction_intents AS intent ON intent.withdrawal_id = moved.id
+		  JOIN chain_transactions AS landed
+		    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+		  JOIN project_chain_transaction_roles AS role ON role.chain_transaction_id = landed.id AND role.role = 'withdrawal'
+		 WHERE moved.kind <> 'payout'`).Scan(&leaks).Error; err != nil {
+		tb.Errorf("internal move check: %v", err)
+		return
+	}
+	for _, leak := range leaks {
+		tb.Errorf("an internal move reached a merchant: %s", leak)
+	}
+}
+
 // Runs after every DB test, over each payout a writer left: payouts.md's rule ends at one event in every delivery
 // order, and at the final status getPayout shows, unless at a reorg_detected whose case ended with no event.
 func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
@@ -119,6 +154,7 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 	if !present {
 		return
 	}
+	checkInternalMovesQuiet(tb, db)
 	var rows []struct {
 		ID               uuid.UUID `gorm:"column:id"`
 		DeduplicationKey string    `gorm:"column:deduplication_key"`

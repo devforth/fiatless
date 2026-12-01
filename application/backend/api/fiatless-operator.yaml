@@ -1582,10 +1582,11 @@ paths:
               schema:
                 type: string
               example: |
-                # HELP fiatless_withdrawals Withdrawals by durable status.
+                # HELP fiatless_withdrawals Withdrawals by durable status and kind (payout, sweep or gas_top_up).
                 # TYPE fiatless_withdrawals gauge
-                fiatless_withdrawals{status="queued"} 3
-                fiatless_withdrawals{status="confirmed"} 128
+                fiatless_withdrawals{kind="payout",status="queued"} 3
+                fiatless_withdrawals{kind="payout",status="confirmed"} 128
+                fiatless_withdrawals{kind="sweep",status="confirmed"} 412
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':

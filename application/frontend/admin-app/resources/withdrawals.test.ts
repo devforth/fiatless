@@ -1,7 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AfterDataSourceResponseFunction } from "adminforth";
+import type { AfterDataSourceResponseFunction, BeforeDataSourceRequestFunction } from "adminforth";
 import withdrawals from "./withdrawals.js";
+
+test("the list and a payout's page read payouts alone, whatever the request filters on", async () => {
+  const fence = { field: "kind", operator: "eq", value: "payout" };
+  for (const phase of ["list", "show"] as const) {
+    const hook = withdrawals.hooks?.[phase]?.beforeDatasourceRequest as BeforeDataSourceRequestFunction;
+    for (const filters of [
+      undefined,
+      [{ field: "id", operator: "eq", value: "a-sweep" }],
+      [{ field: "kind", operator: "eq", value: "sweep" }],
+      // One filter object, not a list: still ANDed with the fence.
+      { operator: "or", subFilters: [{ field: "status", operator: "eq", value: "queued" }] },
+    ]) {
+      const query: Record<string, unknown> = { filters };
+      assert.deepEqual(await hook({ query } as unknown as Parameters<typeof hook>[0]), { ok: true }, phase);
+      const asked = Array.isArray(filters) ? filters : filters ? [filters] : [];
+      assert.deepEqual(query.filters, [...asked, fence], `${phase} ${JSON.stringify(filters)}`);
+    }
+  }
+});
 
 type Row = Record<string, unknown>;
 

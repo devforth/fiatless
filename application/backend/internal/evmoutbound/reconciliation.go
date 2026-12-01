@@ -58,6 +58,8 @@ type ReconciliationLease struct {
 
 	TxHash     string
 	ProviderID string
+	// The address the bytes must be signed by (reconciliationEvidenceRow.SenderAddress).
+	SenderAddress string
 
 	signedTransactionBytes []byte
 }
@@ -98,6 +100,9 @@ type reconciliationEvidenceRow struct {
 	ProviderID                 *string    `gorm:"column:provider_id"`
 	OriginalAttemptStatus      *string    `gorm:"column:original_attempt_status"`
 	OriginalAttemptDeferred    bool       `gorm:"column:original_attempt_deferred"`
+	Kind                       string     `gorm:"column:kind"`
+	// What the bytes must be signed by, lowercase: a sweep's deposit address, every other kind the treasury.
+	SenderAddress string `gorm:"column:sender_address"`
 }
 
 type claimedReconciliationRow struct {
@@ -357,7 +362,9 @@ func selectReconciliationCandidate(
 		       attempt.status AS original_attempt_status,
 		       attempt.safe_context =
 		           '{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}'::jsonb
-		           AS original_attempt_deferred
+		           AS original_attempt_deferred,
+		       withdrawal.kind,
+		       `+laneAddress("withdrawal")+` AS sender_address
 		  FROM outbound_reconciliation_cases AS reconciliation
 		  JOIN signed_transaction_intents AS intent
 		    ON intent.id = reconciliation.signed_transaction_intent_id
@@ -367,6 +374,7 @@ func selectReconciliationCandidate(
 		    ON withdrawal.id = intent.withdrawal_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = reconciliation.blockchain_id
 		  JOIN chain_sync_checkpoints AS checkpoint
 		    ON checkpoint.blockchain_id = reconciliation.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
@@ -424,12 +432,16 @@ func loadReconciliationEvidence(tx *gorm.DB, caseID uuid.UUID) (reconciliationEv
 		       attempt.status AS original_attempt_status,
 		       attempt.safe_context =
 		           '{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}'::jsonb
-		           AS original_attempt_deferred
+		           AS original_attempt_deferred,
+		       withdrawal.kind,
+		       `+laneAddress("withdrawal")+` AS sender_address
 		  FROM outbound_reconciliation_cases AS reconciliation
 		  JOIN signed_transaction_intents AS intent
 		    ON intent.id = reconciliation.signed_transaction_intent_id
 		   AND intent.withdrawal_id = reconciliation.withdrawal_id
 		   AND intent.blockchain_id = reconciliation.blockchain_id
+		  JOIN withdrawals AS withdrawal ON withdrawal.id = reconciliation.withdrawal_id
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = reconciliation.blockchain_id
 		  LEFT JOIN outbound_broadcast_attempts AS attempt
 		    ON attempt.id = reconciliation.broadcast_attempt_id
 		   AND attempt.signed_transaction_intent_id = reconciliation.signed_transaction_intent_id
@@ -650,7 +662,7 @@ func reconciliationLease(
 		Owner:                      claimed.Owner, FencingToken: claimed.Fence,
 		AttemptCount: claimed.AttemptCount, MaxAttempts: claimed.MaxAttempts,
 		AcquiredAt: claimed.LeaseAcquired.UTC(), ExpiresAt: claimed.LeaseExpires.UTC(),
-		TxHash: evidence.TxHash, ProviderID: *evidence.ProviderID,
+		TxHash: evidence.TxHash, ProviderID: *evidence.ProviderID, SenderAddress: evidence.SenderAddress,
 		signedTransactionBytes: bytes.Clone(evidence.SignedTransactionBytes),
 	}
 }

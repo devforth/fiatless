@@ -39,6 +39,15 @@ type splToken struct {
 func newSPLFixtureOf(t *testing.T, count int) (*fixture, []splToken) {
 	t.Helper()
 	f := newNetworkFixture(t)
+	listedTokens := f.listSPL(t, count)
+	f.assetID, f.mint = listedTokens[0].assetID, listedTokens[0].mint
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 2, destinationPubkey)
+	return f, listedTokens
+}
+
+// Lists count SPL tokens at revision 2, the scanner's, each with a funded account.
+func (f *fixture) listSPL(t *testing.T, count int) []splToken {
+	t.Helper()
 	var nativeIdentity, coinID string
 	if err := f.db.Raw(`
 		SELECT identity::text, coin_id::text FROM chain_assets WHERE id = ?
@@ -109,12 +118,10 @@ func newSPLFixtureOf(t *testing.T, count int) (*fixture, []splToken) {
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ?`, f.blockchainID)
 
-	f.assetID, f.mint = listedTokens[0].assetID, listedTokens[0].mint
 	for _, token := range listedTokens {
 		f.seedAccount(t, token.assetID)
 	}
-	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 2, destinationPubkey)
-	return f, listedTokens
+	return listedTokens
 }
 
 func (f *fixture) splRequest(height, lastValid uint64, rent int64) SigningRequest {

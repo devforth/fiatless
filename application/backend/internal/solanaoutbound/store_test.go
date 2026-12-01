@@ -86,6 +86,12 @@ func newFixture(t *testing.T) *fixture {
 
 func newNetworkFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newNetworkFixtureFor(t, sourcePubkey)
+}
+
+// The network's treasury is bound at the given address, which signs as the fixture's signer.
+func newNetworkFixtureFor(t *testing.T, treasury string) *fixture {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
@@ -112,7 +118,7 @@ func newNetworkFixture(t *testing.T) *fixture {
 			blockchain_id, signer_profile, derivation_scheme, coin_type,
 			main_address, main_derivation_path, activated_at, created_by, change_reason
 		) VALUES (?, 'local', 'ed25519', 501, ?, 'm/44h/501h/0h', now(), 'test', 'fixture')`,
-		blockchainID, sourcePubkey)
+		blockchainID, treasury)
 
 	var assetID uuid.UUID
 	if err := db.Raw(`
@@ -122,7 +128,7 @@ func newNetworkFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{
 		db: db, blockchainID: blockchainID, assetID: assetID, nativeAssetID: assetID,
-		signer: &fakeSigner{address: sourcePubkey},
+		signer: &fakeSigner{address: treasury},
 	}
 	f.seedCheckpoint(t)
 	f.seedAccount(t, assetID)

@@ -121,7 +121,7 @@ func (s *Store) markTreasuryHeldBack(
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE candidate.blockchain_id IN ?
 		   AND candidate.chain_asset_id IN ?
-		   AND candidate.status = 'queued'
+		   AND candidate.status = 'queued' AND candidate.kind <> 'sweep'
 		   AND candidate.last_error IS DISTINCT FROM ?
 		   AND `+treasuryHeldBack(reading, maximumFeeSun),
 		treasuryHeldBackCode, networkIDs, reading.assetIDs(), treasuryHeldBackCode).Error; err != nil {
@@ -135,7 +135,8 @@ type treasuryAsset struct {
 	Contract *string   `gorm:"column:contract"`
 }
 
-// The assets a due payout needs read, native first and always; none lets an idle cycle skip the node.
+// The assets a due payout or gas top-up needs read, native first and always; none lets an idle cycle skip the node.
+// A sweep leaves a deposit address, so a queued one asks nothing of the treasury.
 func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) ([]treasuryAsset, error) {
 	var assets []treasuryAsset
 	if err := s.db.WithContext(ctx).Raw(`
@@ -146,7 +147,7 @@ func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) (
 		    ON asset.blockchain_id = withdrawal.blockchain_id
 		   AND (asset.id = withdrawal.chain_asset_id OR asset.standard = 'native')
 		 WHERE withdrawal.blockchain_id IN ?
-		   AND withdrawal.status = 'queued'
+		   AND withdrawal.status = 'queued' AND withdrawal.kind <> 'sweep'
 		   AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
 		   AND withdrawal.attempt_count < withdrawal.max_attempts
 		   AND asset.standard IN ('native', 'tron_trc20')`+notHeldOverTheFeeLimit("withdrawal")+`

@@ -215,32 +215,6 @@ func TestATRC20TransferIsPricedOnlyOnTrueOrItsLoggedTransfer(t *testing.T) {
 	}
 }
 
-// Either signal alone is a failed call; a successful one carries neither.
-func TestConstantCallOutcomeReadsJavaTronsRevertSignals(t *testing.T) {
-	t.Parallel()
-	for name, extension := range map[string]*api_tronpb.TransactionExtention{
-		"message only": {Result: &api_tronpb.Return{Result: true, Message: []byte("REVERT opcode executed")}},
-		"FAILED ret only": {
-			Result: &api_tronpb.Return{Result: true},
-			Transaction: &core_tronpb.Transaction{
-				Ret: []*core_tronpb.Transaction_Result{{Ret: core_tronpb.Transaction_Result_FAILED}},
-			},
-		},
-	} {
-		if err := tronConstantCallOutcome(extension); err == nil ||
-			!strings.Contains(err.Error(), "Tron constant call failed") {
-			t.Errorf("%s: a reverted call returned %v, want it refused as a failed call", name, err)
-		}
-	}
-	succeeded := &api_tronpb.TransactionExtention{
-		Result:      &api_tronpb.Return{Result: true, Code: api_tronpb.Return_SUCCESS},
-		Transaction: &core_tronpb.Transaction{Ret: []*core_tronpb.Transaction_Result{{}}},
-	}
-	if err := tronConstantCallOutcome(succeeded); err != nil {
-		t.Fatalf("a successful call was refused: %v", err)
-	}
-}
-
 // A node whose chain parameters lack the energy price.
 type pricelessTronNode struct {
 	api_tronpb.UnimplementedWalletServer

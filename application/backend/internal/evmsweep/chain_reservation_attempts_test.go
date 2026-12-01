@@ -61,7 +61,7 @@ func (w blacklistedHolderWallet) TriggerConstantContract(
 type unansweringTronNode struct{ *tronLedgerNode }
 
 func (n *unansweringTronNode) TRC20BalanceAtHead(context.Context, string, string) (*big.Int, error) {
-	return nil, &TronSweepRPCError{cause: errors.New("dial tcp: connection refused")}
+	return nil, &TronSweepRPCError{Cause: errors.New("dial tcp: connection refused")}
 }
 
 // Opens and plans both Tron sessions; returns the token item.
@@ -336,7 +336,7 @@ func TestSweepBackPressureIsTheNodeOrTheScannerNeverTheItem(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{"tron node", live, fmt.Errorf("observe: %w", &TronSweepRPCError{cause: errors.New("unavailable")}), true},
+		{"tron node", live, fmt.Errorf("observe: %w", &TronSweepRPCError{Cause: errors.New("unavailable")}), true},
 		{"solana node", live, fmt.Errorf("observe: %w", &SolanaSweepRPCError{cause: errors.New("429")}), true},
 		{"xrpl node", live, fmt.Errorf("observe: %w", &XRPLSweepRPCError{cause: errors.New("tooBusy")}), true},
 		{"scanner behind", live, fmt.Errorf("lock: %w", ErrCheckpointUnavailable), true},

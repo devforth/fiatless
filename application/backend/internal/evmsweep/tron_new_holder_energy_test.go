@@ -37,7 +37,7 @@ func (n *newHolderEnergyNode) EstimateEnergyAtHead(
 // fee limit priced for a holder runs out of energy and burns.
 func TestATronTokenLegIsPricedForATreasuryThatHoldsNone(t *testing.T) {
 	t.Parallel()
-	transport := &TronSweepRPCError{cause: errors.New("unavailable")}
+	transport := &TronSweepRPCError{Cause: errors.New("unavailable")}
 	// Mainnet USDT at its highest factor, 34000: 64,285 energy into a holder, 130,285 into a new one.
 	usdtIntoNewHolder := tronoutbound.Energy{Used: 130_285, Penalty: 100_635}
 	for _, test := range []struct {

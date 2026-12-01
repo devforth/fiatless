@@ -83,6 +83,34 @@ func Fail(db *gorm.DB, item Item, code string) error {
 	})
 }
 
+// SetAside sets the item aside at once, for a failure every retry repeats; a waiting case keeps its evidence.
+func SetAside(db *gorm.DB, item Item, code string) error {
+	code = strings.TrimSpace(code)
+	if db == nil || item.Lane == "" || item.ID == uuid.Nil || item.BlockchainID == uuid.Nil ||
+		code == "" || len(code) > maxCode {
+		return errors.New("invalid lane item failure")
+	}
+	if err := db.Exec(`
+		INSERT INTO lane_item_quarantine AS run (
+			lane, item_id, chain_asset_id, blockchain_id, failure_code,
+			consecutive_failures, status, first_failed_at, last_failed_at, quarantined_at
+		)
+		SELECT ?, ?, ?, ?, ?, 1, 'operator_attention', db_time.now, db_time.now, db_time.now
+		  FROM (SELECT clock_timestamp() AS now) AS db_time
+		ON CONFLICT ON CONSTRAINT uq_lane_item_quarantine_item DO UPDATE
+		   SET consecutive_failures = CASE WHEN run.failure_code = EXCLUDED.failure_code
+		                                   THEN run.consecutive_failures + 1 ELSE 1 END,
+		       first_failed_at = CASE WHEN run.failure_code = EXCLUDED.failure_code
+		                              THEN run.first_failed_at ELSE EXCLUDED.first_failed_at END,
+		       failure_code = EXCLUDED.failure_code, status = 'operator_attention',
+		       last_failed_at = EXCLUDED.last_failed_at, quarantined_at = EXCLUDED.quarantined_at
+		 WHERE run.status = 'counting'
+	`, item.Lane, item.ID, item.ChainAssetID, item.BlockchainID, code).Error; err != nil {
+		return fmt.Errorf("set the %s item aside for an operator: %w", item.Lane, err)
+	}
+	return nil
+}
+
 // Clear ends the runs of items that just succeeded; an item already waiting for an operator keeps waiting.
 func Clear(db *gorm.DB, lane string, chainAssetID *uuid.UUID, ids ...uuid.UUID) error {
 	if len(ids) == 0 {

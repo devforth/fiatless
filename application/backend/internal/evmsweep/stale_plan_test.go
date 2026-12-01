@@ -24,7 +24,7 @@ type flakyReferenceTronNode struct {
 func (n *flakyReferenceTronNode) ReferenceBlockAtHead(ctx context.Context) (tronoutbound.ReferenceBlock, error) {
 	if n.failures > 0 {
 		n.failures--
-		return tronoutbound.ReferenceBlock{}, &TronSweepRPCError{cause: errors.New("rpc error: code = Unavailable")}
+		return tronoutbound.ReferenceBlock{}, &TronSweepRPCError{Cause: errors.New("rpc error: code = Unavailable")}
 	}
 	return n.tronLedgerNode.ReferenceBlockAtHead(ctx)
 }

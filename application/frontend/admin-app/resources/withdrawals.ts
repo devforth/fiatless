@@ -1,12 +1,22 @@
-import { AdminForthDataTypes } from "adminforth";
-import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
+import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
+import type { AdminForthResourceInput, AfterDataSourceResponseFunction, BeforeDataSourceRequestFunction } from "adminforth";
 import { displayStatus } from "../custom/withdrawalState.js";
 import { foreignKeyOf } from "../custom/addressDisplay.js";
 import { sensitiveColumn } from "../permissions.js";
 import { annotateNetworks } from "./networkFence.js";
 
+// A sweep or a gas top-up is an internal move, never a payout: ANDed to whatever the request filters on, list or show.
+export const payoutsOnly: BeforeDataSourceRequestFunction = async ({ query }) => {
+  const asked: unknown = query.filters;
+  query.filters = [
+    ...(Array.isArray(asked) ? asked : asked ? [asked] : []),
+    { field: "kind", operator: AdminForthFilterOperators.EQ, value: "payout" },
+  ];
+  return { ok: true };
+};
+
 // The open case is picked exactly as repositories/external_api.go GetWithdrawal picks it for effective_status.
-const EVIDENCE_SQL = `
+export const EVIDENCE_SQL = `
   SELECT w.id::text AS withdrawal_id,
          (SELECT reorg_case.status
             FROM public.outbound_canonical_reorg_cases AS reorg_case
@@ -20,14 +30,14 @@ const EVIDENCE_SQL = `
          tx.fee::text AS fee
     FROM public.withdrawals AS w
     LEFT JOIN public.chain_transactions AS tx ON tx.id = w.chain_transaction_id
-   WHERE w.id = ANY($1::uuid[])`;
+   WHERE w.id = ANY($1::uuid[]) AND w.kind = 'payout'`;
 
 // A token held over its fee limit writes one row, not its payouts; as the lane reads it (tronoutbound/store.go
 // notHeldOverTheFeeLimit), a row whose payout left the queue holds nothing.
-const HELD_SQL = `
+export const HELD_SQL = `
   SELECT w.id::text AS withdrawal_id
     FROM public.withdrawals AS w
-   WHERE w.id = ANY($1::uuid[]) AND w.status = 'queued'
+   WHERE w.id = ANY($1::uuid[]) AND w.kind = 'payout' AND w.status = 'queued'
      AND EXISTS (SELECT 1 FROM public.outbound_fee_limit_holds AS held
                   WHERE held.blockchain_id = w.blockchain_id AND held.chain_asset_id = w.chain_asset_id
                     AND held.held_until > clock_timestamp()
@@ -105,11 +115,13 @@ export default {
     defaultSort: { columnName: "created_at", direction: "desc" },
   },
   hooks: {
-    list: { afterDatasourceResponse: annotate },
-    show: { afterDatasourceResponse: annotate },
+    list: { beforeDatasourceRequest: payoutsOnly, afterDatasourceResponse: annotate },
+    show: { beforeDatasourceRequest: payoutsOnly, afterDatasourceResponse: annotate },
   },
   columns: [
     { name: "created_at", label: "Created", type: AdminForthDataTypes.DATETIME },
+    // Read by the fence alone.
+    { name: "kind", type: AdminForthDataTypes.STRING, showIn: { all: false } },
     {
       name: "id",
       label: "Payout ID",

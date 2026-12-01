@@ -82,7 +82,7 @@ export const FLOW_SQL = `
       UNION ALL
       SELECT (payout.completed_at AT TIME ZONE 'UTC')::date, payout.chain_asset_id, payout.amount, false
         FROM public.withdrawals AS payout
-       WHERE payout.blockchain_id = $1::uuid AND payout.status = 'confirmed'
+       WHERE payout.blockchain_id = $1::uuid AND payout.kind = 'payout' AND payout.status = 'confirmed'
          AND payout.completed_at >= $2::date::timestamp AT TIME ZONE 'UTC'
          AND payout.completed_at < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
     ) AS moved

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/dbclock"
+	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -164,7 +165,7 @@ func verifyDeferredInitialBroadcastReplay(
 		state.AttemptCompletedAt == nil || state.AttemptReconciliationID != nil ||
 		state.AllocationStatus != "reconciliation_required" || state.AllocationBroadcastAt != nil ||
 		state.WithdrawalStatus != "signing" || state.WithdrawalTxHash != nil ||
-		state.WithdrawalBroadcastAt != nil || state.PrincipalReservationStatus != "active" ||
+		state.WithdrawalBroadcastAt != nil || !state.principalHeld() ||
 		state.FeeReservationStatus != "active" {
 		return ErrBroadcastConflict
 	}
@@ -243,6 +244,7 @@ type broadcastTransitionState struct {
 	AllocationWorkerFence int64      `gorm:"column:allocation_worker_fence"`
 
 	WithdrawalID          uuid.UUID  `gorm:"column:withdrawal_id"`
+	WithdrawalKind        string     `gorm:"column:withdrawal_kind"`
 	WithdrawalBlockchain  uuid.UUID  `gorm:"column:withdrawal_blockchain_id"`
 	WithdrawalAssetID     uuid.UUID  `gorm:"column:withdrawal_asset_id"`
 	WithdrawalStatus      string     `gorm:"column:withdrawal_status"`
@@ -251,6 +253,7 @@ type broadcastTransitionState struct {
 	WithdrawalTxHash      *string    `gorm:"column:withdrawal_tx_hash"`
 	WithdrawalBroadcastAt *time.Time `gorm:"column:withdrawal_broadcast_at"`
 
+	// Zero for a sweep, which holds no principal (lockBroadcastPrincipal).
 	PrincipalReservationID     uuid.UUID `gorm:"column:principal_reservation_id"`
 	PrincipalReservationToken  uuid.UUID `gorm:"column:principal_reservation_token"`
 	PrincipalReservationStatus string    `gorm:"column:principal_reservation_status"`
@@ -303,6 +306,7 @@ func lockBroadcastTransition(
 		       allocation.allocated_by AS allocation_owner,
 		       allocation.withdrawal_fencing_token AS allocation_worker_fence,
 		       withdrawal.id AS withdrawal_id,
+		       withdrawal.kind AS withdrawal_kind,
 		       withdrawal.blockchain_id AS withdrawal_blockchain_id,
 		       withdrawal.chain_asset_id AS withdrawal_asset_id,
 		       withdrawal.status AS withdrawal_status,
@@ -310,11 +314,6 @@ func lockBroadcastTransition(
 		       withdrawal.lease_owner AS withdrawal_lease_owner,
 		       withdrawal.tx_hash AS withdrawal_tx_hash,
 		       withdrawal.broadcast_at AS withdrawal_broadcast_at,
-		       principal.id AS principal_reservation_id,
-		       principal.reservation_token AS principal_reservation_token,
-		       principal.status AS principal_reservation_status,
-		       principal.amount::text AS principal_reservation_amount,
-		       principal.withdrawal_fencing_token AS principal_reservation_fence,
 		       fee.id AS fee_reservation_id,
 		       fee.reservation_token AS fee_reservation_token,
 		       fee.status AS fee_reservation_status,
@@ -337,12 +336,6 @@ func lockBroadcastTransition(
 		    ON withdrawal.id = intent.withdrawal_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
-		  JOIN withdrawal_reservations AS principal
-		    ON principal.withdrawal_id = withdrawal.id
-		   AND principal.blockchain_id = withdrawal.blockchain_id
-		   AND principal.purpose = 'principal'
-		   AND principal.id = ?
-		   AND principal.reservation_token = ?
 		  JOIN withdrawal_reservations AS fee
 		    ON fee.withdrawal_id = withdrawal.id
 		   AND fee.blockchain_id = withdrawal.blockchain_id
@@ -354,10 +347,9 @@ func lockBroadcastTransition(
 		   AND intent.id = ?
 		   AND allocation.id = ?
 		   AND nonce_state.id = ?
-		 FOR UPDATE OF attempt, intent, allocation, nonce_state, withdrawal, principal, fee
+		 FOR UPDATE OF attempt, intent, allocation, nonce_state, withdrawal, fee
 	`, broadcastAttemptInitialSafeContext, broadcastAttemptAcceptedSafeContext,
 		broadcastAttemptAmbiguousSafeContext, broadcastAttemptDeferredSafeContext,
-		prepared.PrincipalReservationID, prepared.PrincipalReservationToken,
 		prepared.FeeReservationID, prepared.FeeReservationToken,
 		prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
 		prepared.SignedTransactionIntentID, prepared.NonceAllocationID,
@@ -365,10 +357,50 @@ func lockBroadcastTransition(
 	if result.Error != nil {
 		return broadcastTransitionState{}, fmt.Errorf("lock EVM broadcast transition: %w", result.Error)
 	}
-	if result.RowsAffected != 1 || !state.matchesPrepared(prepared) {
+	if result.RowsAffected != 1 {
+		return broadcastTransitionState{}, ErrBroadcastConflict
+	}
+	if err := lockBroadcastPrincipal(tx, prepared, &state); err != nil {
+		return broadcastTransitionState{}, err
+	}
+	if !state.matchesPrepared(prepared) {
 		return broadcastTransitionState{}, ErrBroadcastConflict
 	}
 	return state, nil
+}
+
+// Every kind but a sweep sends under its principal hold, locked as its fee's is.
+func lockBroadcastPrincipal(tx *gorm.DB, prepared PreparedSignedAttempt, state *broadcastTransitionState) error {
+	if (state.WithdrawalKind == string(models.WithdrawalKindSweep)) != (prepared.PrincipalReservationID == uuid.Nil) {
+		return ErrBroadcastConflict
+	}
+	if prepared.PrincipalReservationID == uuid.Nil {
+		return nil
+	}
+	var principal struct {
+		ID     uuid.UUID `gorm:"column:id"`
+		Token  uuid.UUID `gorm:"column:reservation_token"`
+		Status string    `gorm:"column:status"`
+		Amount string    `gorm:"column:amount"`
+		Fence  int64     `gorm:"column:withdrawal_fencing_token"`
+	}
+	result := tx.Raw(`
+		SELECT id, reservation_token, status, amount::text AS amount, withdrawal_fencing_token
+		  FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND blockchain_id = ? AND purpose = 'principal' AND id = ? AND reservation_token = ?
+		 FOR UPDATE
+	`, state.WithdrawalID, state.WithdrawalBlockchain, prepared.PrincipalReservationID,
+		prepared.PrincipalReservationToken).Scan(&principal)
+	if result.Error != nil {
+		return fmt.Errorf("lock EVM broadcast principal: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrBroadcastConflict
+	}
+	state.PrincipalReservationID, state.PrincipalReservationToken = principal.ID, principal.Token
+	state.PrincipalReservationStatus, state.PrincipalReservationAmount = principal.Status, principal.Amount
+	state.PrincipalReservationFence = principal.Fence
+	return nil
 }
 
 func (state broadcastTransitionState) matchesPrepared(prepared PreparedSignedAttempt) bool {
@@ -396,7 +428,7 @@ func (state broadcastTransitionState) matchesPrepared(prepared PreparedSignedAtt
 		state.AttemptFence == state.IntentFence &&
 		state.AttemptFence == state.AllocationWorkerFence &&
 		state.AttemptFence == state.WithdrawalFence &&
-		state.AttemptFence == state.PrincipalReservationFence &&
+		(prepared.PrincipalReservationID == uuid.Nil || state.AttemptFence == state.PrincipalReservationFence) &&
 		state.AttemptFence == state.FeeReservationFence &&
 		state.AllocationOwner == state.AttemptWorker &&
 		state.WithdrawalBlockchain == state.IntentBlockchainID &&
@@ -417,8 +449,13 @@ func (state broadcastTransitionState) readyForInitialTransition() bool {
 		*state.WithdrawalLeaseOwner == state.AttemptWorker &&
 		state.WithdrawalTxHash == nil &&
 		state.WithdrawalBroadcastAt == nil &&
-		state.PrincipalReservationStatus == "active" &&
+		state.principalHeld() &&
 		state.FeeReservationStatus == "active"
+}
+
+// Its principal hold is active, or it holds none (a sweep, which lockBroadcastPrincipal admitted).
+func (state broadcastTransitionState) principalHeld() bool {
+	return state.PrincipalReservationID == uuid.Nil || state.PrincipalReservationStatus == "active"
 }
 
 func markBroadcastAttemptAccepted(
@@ -635,7 +672,7 @@ func acceptedBroadcastReplay(
 		state.WithdrawalBroadcastAt == nil ||
 		!state.AllocationBroadcastAt.Equal(*state.WithdrawalBroadcastAt) ||
 		!state.AttemptCompletedAt.Equal(*state.WithdrawalBroadcastAt) ||
-		state.PrincipalReservationStatus != "active" || state.FeeReservationStatus != "active" {
+		!state.principalHeld() || state.FeeReservationStatus != "active" {
 		return ErrBroadcastConflict
 	}
 	return nil
@@ -653,7 +690,7 @@ func ambiguousBroadcastReplay(
 		!state.AttemptAmbiguousContext ||
 		state.AllocationStatus != "reconciliation_required" || state.AllocationBroadcastAt != nil ||
 		state.WithdrawalStatus != "signing" || state.WithdrawalTxHash != nil ||
-		state.WithdrawalBroadcastAt != nil || state.PrincipalReservationStatus != "active" ||
+		state.WithdrawalBroadcastAt != nil || !state.principalHeld() ||
 		state.FeeReservationStatus != "active" {
 		return ErrBroadcastConflict
 	}
@@ -736,8 +773,8 @@ func deterministicBroadcastUUID(kind string, attemptID uuid.UUID) uuid.UUID {
 
 func validPreparedBroadcast(prepared PreparedSignedAttempt) bool {
 	return prepared.WithdrawalID != uuid.Nil &&
-		prepared.PrincipalReservationID != uuid.Nil &&
-		prepared.PrincipalReservationToken != uuid.Nil &&
+		validPrincipalHold(prepared.PrincipalReservationID, prepared.PrincipalReservationToken,
+			prepared.PrincipalAmount) &&
 		prepared.FeeReservationID != uuid.Nil &&
 		prepared.FeeReservationToken != uuid.Nil &&
 		prepared.NonceStateID != uuid.Nil &&

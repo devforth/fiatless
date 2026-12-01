@@ -103,41 +103,17 @@ func BuildSignedSweep(
 			"%w: the plan sweeps %q but the source key holds %q",
 			ErrInvalidSweep, plan.Source, source.Address())
 	}
-	if plan.Treasury == plan.Source {
-		return SignedSweep{}, fmt.Errorf(
-			"%w: the source and the treasury are the same account", ErrInvalidSweep)
-	}
-	if plan.Amount == 0 {
-		return SignedSweep{}, fmt.Errorf("%w: a positive amount is required", ErrInvalidSweep)
+	if err := checkSweepPlan(plan); err != nil {
+		return SignedSweep{}, err
 	}
 	if plan.LastValidBlockHeight == 0 {
 		return SignedSweep{}, fmt.Errorf(
 			"%w: a consolidation must pin the last block height its blockhash is "+
 				"valid at, or a crashed send can never be terminalised", ErrInvalidSweep)
 	}
-	treasuryKey, err := solana.PublicKeyFromBase58(plan.Treasury)
-	if err != nil {
-		return SignedSweep{}, fmt.Errorf("%w: unusable treasury %q: %v",
-			ErrInvalidSweep, plan.Treasury, err)
-	}
-	sourceKey, err := solana.PublicKeyFromBase58(plan.Source)
-	if err != nil {
-		return SignedSweep{}, fmt.Errorf("%w: unusable source %q: %v",
-			ErrInvalidSweep, plan.Source, err)
-	}
-	blockhash, err := solana.HashFromBase58(plan.Blockhash)
-	if err != nil {
-		return SignedSweep{}, fmt.Errorf("%w: unusable blockhash: %v", ErrInvalidSweep, err)
-	}
-
-	instructions, err := sweepInstructions(plan, treasuryKey, sourceKey)
+	transaction, treasuryKey, sourceKey, err := sweepTransaction(plan)
 	if err != nil {
 		return SignedSweep{}, err
-	}
-	transaction, err := solana.NewTransaction(
-		instructions, blockhash, solana.TransactionPayer(treasuryKey))
-	if err != nil {
-		return SignedSweep{}, fmt.Errorf("build the Solana consolidation: %w", err)
 	}
 
 	message, err := transaction.Message.MarshalBinary()
@@ -196,6 +172,56 @@ func BuildSignedSweep(
 		blockhash: plan.Blockhash,
 		lastValid: plan.LastValidBlockHeight,
 	}, nil
+}
+
+// The consolidation the node runs dry: unsigned, both signature slots zero, as a dry run without sigVerify takes it.
+func UnsignedSweep(plan SweepPlan) ([]byte, error) {
+	if err := checkSweepPlan(plan); err != nil {
+		return nil, err
+	}
+	transaction, _, _, err := sweepTransaction(plan)
+	if err != nil {
+		return nil, err
+	}
+	return transaction.MarshalBinary()
+}
+
+func checkSweepPlan(plan SweepPlan) error {
+	if plan.Treasury == plan.Source {
+		return fmt.Errorf("%w: the source and the treasury are the same account", ErrInvalidSweep)
+	}
+	if plan.Amount == 0 {
+		return fmt.Errorf("%w: a positive amount is required", ErrInvalidSweep)
+	}
+	return nil
+}
+
+// The treasury pays the fee, so it is account zero; the source authorises, so it is the other signer.
+func sweepTransaction(plan SweepPlan) (*solana.Transaction, solana.PublicKey, solana.PublicKey, error) {
+	treasuryKey, err := solana.PublicKeyFromBase58(plan.Treasury)
+	if err != nil {
+		return nil, solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("%w: unusable treasury %q: %v",
+			ErrInvalidSweep, plan.Treasury, err)
+	}
+	sourceKey, err := solana.PublicKeyFromBase58(plan.Source)
+	if err != nil {
+		return nil, solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("%w: unusable source %q: %v",
+			ErrInvalidSweep, plan.Source, err)
+	}
+	blockhash, err := solana.HashFromBase58(plan.Blockhash)
+	if err != nil {
+		return nil, solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("%w: unusable blockhash: %v",
+			ErrInvalidSweep, err)
+	}
+	instructions, err := sweepInstructions(plan, treasuryKey, sourceKey)
+	if err != nil {
+		return nil, solana.PublicKey{}, solana.PublicKey{}, err
+	}
+	transaction, err := solana.NewTransaction(instructions, blockhash, solana.TransactionPayer(treasuryKey))
+	if err != nil {
+		return nil, solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("build the Solana consolidation: %w", err)
+	}
+	return transaction, treasuryKey, sourceKey, nil
 }
 
 func sweepInstructions(

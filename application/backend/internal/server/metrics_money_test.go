@@ -141,7 +141,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 }
 
 func unlandedSeries(n *moneyNetwork) string {
-	return fmt.Sprintf(`fiatless_withdrawal_unlanded_seconds{network="%s",network_id="%s"}`, n.code(), n.blockchainID)
+	return fmt.Sprintf(`fiatless_withdrawal_unlanded_seconds{kind="payout",network="%s",network_id="%s"}`, n.code(), n.blockchainID)
 }
 
 // A control payout broadcast an hour ago never lands, so each case's value says whether its own payout counted.
@@ -449,6 +449,7 @@ func TestEveryMoneyGaugeReadsTheMoneyTablesByIndex(t *testing.T) {
 	const history, readBudget, pageSlack = 2000, 100, 5
 	db, n := evmMoneyNetwork(t)
 	n.history(t, history)
+	n.finishedSweeps(t, history)
 	n.sweepPolicy(t)
 	busy := n.depositWallet(t)
 	n.sweepItem(t, busy, "settled", "", 6*time.Hour, 6*time.Hour)

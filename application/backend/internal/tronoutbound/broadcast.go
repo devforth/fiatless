@@ -80,7 +80,7 @@ func (s *Store) AdoptLandedTransaction(
 			  JOIN withdrawals AS withdrawal
 			    ON withdrawal.id = tron_intent.withdrawal_id
 			 WHERE withdrawal.status = 'signing'
-			   AND withdrawal.blockchain_id IN ?
+			   AND withdrawal.blockchain_id IN ?`+s.ownKinds("withdrawal")+`
 			   AND intent.withdrawal_fencing_token = withdrawal.lease_fencing_token
 			   AND NOT EXISTS (
 			       SELECT 1
@@ -265,6 +265,7 @@ func (s *Store) resolveDead(
 		arguments = []any{lease.WithdrawalID, lease.Owner, lease.FencingToken}
 		actor = lease.Owner
 	}
+	selector += s.ownKinds("withdrawal")
 
 	// Asked before the transaction that ends the payout, both endings alike: the witness is a network read.
 	var candidates []deadCandidate

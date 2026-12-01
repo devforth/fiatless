@@ -79,7 +79,7 @@ export const ATTENTION_SQL = `
                   WHEN status = 'failed' THEN updated_at
                   ELSE created_at END AS waiting_since
         FROM public.withdrawals
-       WHERE status IN ('queued', 'signing', 'broadcast', 'confirming', 'failed')
+       WHERE kind = 'payout' AND status IN ('queued', 'signing', 'broadcast', 'confirming', 'failed')
     ) AS pending
     JOIN public.blockchains AS chain ON chain.id = pending.blockchain_id
     LEFT JOIN public.chain_asset_symbols AS asset ON asset.chain_asset_id = pending.chain_asset_id
@@ -99,7 +99,7 @@ export const TREASURY_FUNDS_CODES = [
 export const QUEUED_SQL = `
   SELECT blockchain_id, chain_asset_id, count(*)::int AS queued_count, sum(amount)::text AS queued
     FROM public.withdrawals
-   WHERE status = 'queued'
+   WHERE kind = 'payout' AND status = 'queued'
    GROUP BY 1, 2
   HAVING bool_or(last_error = ANY ($1::text[]))
 `;
@@ -118,11 +118,11 @@ export const LATEST_PAYMENTS_SQL = `
    LIMIT 6
 `;
 
-// In idx_withdrawals_listing's order (created_at DESC, id DESC), so the newest six come off the index.
+// In idx_withdrawals_listing's order (created_at DESC, id DESC, payouts alone), so the newest six come off the index.
 export const LATEST_PAYOUTS_SQL = `
   SELECT id, blockchain_id, chain_asset_id, status, amount::text AS amount, last_error, created_at AS at
     FROM public.withdrawals
-   WHERE blockchain_id = ANY ($1::uuid[])
+   WHERE kind = 'payout' AND blockchain_id = ANY ($1::uuid[])
    ORDER BY created_at DESC, id DESC
    LIMIT 6
 `;

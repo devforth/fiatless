@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -86,6 +87,32 @@ type Execution struct {
 	MainAddress        string
 	MainDerivationPath string
 	SignerActivatedAt  time.Time
+
+	Kind models.WithdrawalKind
+	// A sweep's deposit wallet and its key's path; the address is lowercase. Empty for every other kind.
+	SourceWalletID       uuid.UUID
+	SourceAddress        string
+	SourceDerivationPath string
+	// A sweep's fee ceiling, atomic: its amount was fixed under it.
+	MaxFeeAtomic *big.Int
+}
+
+func (execution Execution) Sweep() bool { return execution.Kind == models.WithdrawalKindSweep }
+
+// The address the transaction leaves, lowercase: a sweep's deposit address, every other kind the treasury.
+func (execution Execution) Sender() string {
+	if execution.Sweep() {
+		return execution.SourceAddress
+	}
+	return execution.MainAddress
+}
+
+// The key a withdrawal is signed by: a sweep's deposit key, every other kind the treasury's.
+func (execution Execution) KeyReference() string {
+	if execution.Sweep() {
+		return outbound.DepositKey{WalletID: execution.SourceWalletID}.Reference()
+	}
+	return outbound.TreasuryKeyReference(execution.BlockchainID)
 }
 
 type claimedLeaseRow struct {
@@ -99,10 +126,23 @@ type claimedLeaseRow struct {
 }
 
 type claimCandidate struct {
-	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
-	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
-	SignerAddress string    `gorm:"column:signer_address"`
+	WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	LaneAddress  string    `gorm:"column:lane_address"`
 }
+
+// The address alias withdrawal's transaction leaves (Execution.Sender), whose nonce lane it holds; signer is its
+// network's binding.
+func laneAddress(withdrawal string) string {
+	return `lower(COALESCE(` + withdrawal + `.source_address, signer.main_address))`
+}
+
+// A sweep behind a gas top-up waits until the top-up is confirmed and no reorg case of it is open.
+const toppedUp = ` AND (withdrawal.after_withdrawal_id IS NULL OR EXISTS (
+	SELECT 1 FROM withdrawals AS top_up
+	 WHERE top_up.id = withdrawal.after_withdrawal_id AND top_up.status = 'confirmed'
+	   AND NOT EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg
+	                    WHERE reorg.withdrawal_id = top_up.id AND reorg.status <> 'resolved')))`
 
 func (row claimedLeaseRow) lease() Lease {
 	return Lease{
@@ -134,16 +174,19 @@ func (s *Store) ClaimForNetworks(
 		seen[networkID] = struct{}{}
 		allowed = append(allowed, networkID)
 	}
-	return s.claim(ctx, owner, leaseDuration, allowed, "")
+	return s.claim(ctx, owner, leaseDuration, allowed, false, "")
 }
 
-// filter is raw SQL ANDed into the candidate selection, built in this package, never from input.
+// sweeps picks the instance's kinds (outbound.ClaimedKinds). filter is raw SQL ANDed into the candidate selection,
+// built in this package, never from input; args bind its placeholders.
 func (s *Store) claim(
 	ctx context.Context,
 	owner string,
 	leaseDuration time.Duration,
 	networkIDs []uuid.UUID,
+	sweeps bool,
 	filter string,
+	args ...any,
 ) (*Execution, error) {
 	owner = strings.TrimSpace(owner)
 	leaseMicros := leaseDuration.Microseconds()
@@ -160,7 +203,7 @@ func (s *Store) claim(
 			), candidate AS (
 				SELECT withdrawal.id AS withdrawal_id,
 				       withdrawal.blockchain_id,
-				       lower(signer.main_address) AS signer_address
+				       `+laneAddress("withdrawal")+` AS lane_address
 				  FROM withdrawals AS withdrawal
 				  JOIN blockchains AS blockchain
 				    ON blockchain.id = withdrawal.blockchain_id
@@ -198,15 +241,21 @@ func (s *Store) claim(
 				   AND withdrawal.destination_tag IS NULL
 				   AND withdrawal.destination_memo IS NULL
 				   AND asset_state.state = 'active'
-				   AND asset_state.withdraw_enabled
+				   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled
+				            ELSE asset_state.withdraw_enabled END
 				   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 				   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id")+`
 				   AND asset.standard IN ('native', 'evm_erc20')
 				   AND asset.amount_model = 'atomic_integer'
 				   AND asset.decimals IS NOT NULL
 				   AND native_state.state = 'active'
-				   AND native_state.withdraw_enabled
+				   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
 				   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
+				   -- A sweep signs only while its asset's policy stands.
+				   AND (withdrawal.kind <> 'sweep' OR EXISTS (
+				       SELECT 1 FROM chain_sweep_policies AS policy
+				        WHERE policy.chain_asset_id = withdrawal.chain_asset_id
+				          AND policy.blockchain_id = withdrawal.blockchain_id))
 				   AND native_asset.amount_model = 'atomic_integer'
 				   AND native_asset.decimals IS NOT NULL
 				   AND runtime.namespace = 'eip155'
@@ -217,11 +266,13 @@ func (s *Store) claim(
 					chain.code IN ('ethereum', 'bsc') OR
 					(chain.code = 'evm-' || runtime.reference AND chain.code ~ '^evm-[1-9][0-9]*$')
 				   )
+				   -- One transaction at a time per sending address: the treasury's lane, or a deposit address's.
 				   AND NOT EXISTS (
 					SELECT 1
 					  FROM withdrawals AS signing_withdrawal
 					 WHERE signing_withdrawal.blockchain_id = withdrawal.blockchain_id
 					   AND signing_withdrawal.status = 'signing'
+					   AND `+laneAddress("signing_withdrawal")+` = `+laneAddress("withdrawal")+`
 				   )
 				   AND NOT EXISTS (
 					SELECT 1
@@ -229,7 +280,7 @@ func (s *Store) claim(
 					  JOIN evm_nonce_allocations AS allocation
 					    ON allocation.nonce_state_id = nonce_state.id
 					 WHERE nonce_state.blockchain_id = withdrawal.blockchain_id
-					   AND nonce_state.address = lower(signer.main_address)
+					   AND nonce_state.address = `+laneAddress("withdrawal")+`
 					   AND allocation.status IN (
 						'allocated', 'signed', 'broadcast', 'reconciliation_required'
 					   )
@@ -238,7 +289,7 @@ func (s *Store) claim(
 					SELECT 1
 					  FROM active_evm_address_lanes AS lane
 					 WHERE lane.blockchain_id = withdrawal.blockchain_id
-					   AND lane.address = lower(signer.main_address)
+					   AND lane.address = `+laneAddress("withdrawal")+`
 				   )
 				   AND NOT EXISTS (
 					SELECT 1 FROM signed_transaction_intents AS intent
@@ -259,26 +310,29 @@ func (s *Store) claim(
 				   )
 				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
 				   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
-				   AND `+sqlfrag.NoRepeatHold("withdrawal")+filter+`
-				 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
+				   AND `+outbound.NoRepeatHold("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps)+
+			toppedUp+filter+`
+				 -- A due payout goes before a gas top-up: each holds the treasury's lane until it confirms.
+				 ORDER BY withdrawal.kind = 'gas_top_up', withdrawal.next_attempt_at, withdrawal.created_at,
+				          withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED
 				 FOR KEY SHARE OF checkpoint
 				 LIMIT 1
 			)
-			SELECT withdrawal_id, blockchain_id, signer_address FROM candidate
-		`, networkIDs).Scan(&candidate)
+			SELECT withdrawal_id, blockchain_id, lane_address FROM candidate
+		`, append([]any{networkIDs}, args...)...).Scan(&candidate)
 		if result.Error != nil {
 			return fmt.Errorf("select EVM withdrawal claim candidate: %w", result.Error)
 		}
 		if result.RowsAffected != 1 || candidate.WithdrawalID == uuid.Nil ||
-			candidate.BlockchainID == uuid.Nil || !canonicalLowerAddress(candidate.SignerAddress) {
+			candidate.BlockchainID == uuid.Nil || !canonicalLowerAddress(candidate.LaneAddress) {
 			return ErrNoWithdrawal
 		}
 		poisoned = &quarantine.Item{
 			Lane: quarantine.Payout, ID: candidate.WithdrawalID, BlockchainID: candidate.BlockchainID,
 		}
 
-		laneKey := "evm-outbound-lane:" + candidate.BlockchainID.String() + ":" + candidate.SignerAddress
+		laneKey := "evm-outbound-lane:" + candidate.BlockchainID.String() + ":" + candidate.LaneAddress
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", laneKey).Error; err != nil {
 			return fmt.Errorf("lock EVM outbound signer lane: %w", err)
 		}
@@ -307,9 +361,11 @@ func (s *Store) claim(
 			   AND NOT EXISTS (
 				SELECT 1
 				  FROM withdrawals AS signing_withdrawal
+				  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = signing_withdrawal.blockchain_id
 				 WHERE signing_withdrawal.blockchain_id = withdrawal.blockchain_id
 				   AND signing_withdrawal.status = 'signing'
 				   AND signing_withdrawal.id <> withdrawal.id
+				   AND `+laneAddress("signing_withdrawal")+` = ?
 			   )
 			   AND NOT EXISTS (
 				SELECT 1
@@ -328,7 +384,7 @@ func (s *Store) claim(
 			   )
 			   -- Read again after the lane lock: a hold committed while the claim waited holds it.
 			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
-			   AND `+sqlfrag.NoRepeatHold("withdrawal")+`
+			   AND `+outbound.NoRepeatHold("withdrawal")+`
 			 RETURNING withdrawal.id AS withdrawal_id,
 			           withdrawal.lease_owner,
 			           withdrawal.lease_fencing_token,
@@ -337,7 +393,7 @@ func (s *Store) claim(
 			           withdrawal.lease_acquired_at,
 			           withdrawal.lease_expires_at
 		`, owner, leaseMicros, candidate.WithdrawalID, candidate.BlockchainID,
-			candidate.SignerAddress, candidate.SignerAddress).Scan(&claimed)
+			candidate.LaneAddress, candidate.LaneAddress, candidate.LaneAddress).Scan(&claimed)
 		if result.Error != nil {
 			return fmt.Errorf("claim EVM withdrawal: %w", result.Error)
 		}
@@ -396,6 +452,12 @@ type executionRow struct {
 	MainAddress        string    `gorm:"column:main_address"`
 	MainDerivationPath string    `gorm:"column:main_derivation_path"`
 	SignerActivatedAt  time.Time `gorm:"column:signer_activated_at"`
+
+	Kind                 string     `gorm:"column:kind"`
+	SourceWalletID       *uuid.UUID `gorm:"column:source_wallet_id"`
+	SourceAddress        *string    `gorm:"column:source_address"`
+	SourceDerivationPath *string    `gorm:"column:source_derivation_path"`
+	MaxFeeAtomic         *string    `gorm:"column:max_fee_atomic"`
 }
 
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
@@ -435,8 +497,17 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       signer.coin_type,
 		       lower(signer.main_address) AS main_address,
 		       signer.main_derivation_path,
-		       signer.activated_at AS signer_activated_at
+		       signer.activated_at AS signer_activated_at,
+		       withdrawal.kind,
+		       withdrawal.source_wallet_id,
+		       lower(withdrawal.source_address) AS source_address,
+		       source_wallet.derivation_path AS source_derivation_path,
+		       withdrawal.max_fee_atomic::text AS max_fee_atomic
 		  FROM withdrawals AS withdrawal
+		  LEFT JOIN deposit_wallets AS source_deposit
+		    ON source_deposit.id = withdrawal.source_wallet_id
+		   AND source_deposit.blockchain_id = withdrawal.blockchain_id
+		  LEFT JOIN wallets AS source_wallet ON source_wallet.id = source_deposit.wallet_id
 		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
 		  JOIN chains AS chain ON chain.id = blockchain.chain_id
 		  JOIN chain_assets AS asset
@@ -507,8 +578,14 @@ func (row executionRow) execution(lease Lease) (Execution, error) {
 	default:
 		return Execution{}, errors.New("unsupported EVM withdrawal asset standard")
 	}
+	source, err := row.source()
+	if err != nil {
+		return Execution{}, err
+	}
 
 	return Execution{
+		Kind: models.WithdrawalKind(row.Kind), SourceWalletID: source.walletID, SourceAddress: source.address,
+		SourceDerivationPath: source.path, MaxFeeAtomic: source.maxFee,
 		Lease:        lease,
 		BlockchainID: row.BlockchainID, ChainCode: row.ChainCode,
 		Network: row.Network, NetworkName: row.NetworkName,
@@ -528,6 +605,37 @@ func (row executionRow) execution(lease Lease) (Execution, error) {
 		CoinType: row.CoinType, MainAddress: row.MainAddress,
 		MainDerivationPath: row.MainDerivationPath, SignerActivatedAt: row.SignerActivatedAt.UTC(),
 	}, nil
+}
+
+type executionSource struct {
+	walletID      uuid.UUID
+	address, path string
+	maxFee        *big.Int
+}
+
+// A sweep leaves its deposit wallet under its fee ceiling; every other kind names neither.
+func (row executionRow) source() (executionSource, error) {
+	switch models.WithdrawalKind(row.Kind) {
+	case models.WithdrawalKindPayout, models.WithdrawalKindGasTopUp:
+		if row.SourceWalletID != nil || row.SourceAddress != nil || row.MaxFeeAtomic != nil {
+			return executionSource{}, errors.New("an EVM payout or gas top-up names a deposit source")
+		}
+		return executionSource{}, nil
+	case models.WithdrawalKindSweep:
+	default:
+		return executionSource{}, errors.New("unsupported EVM withdrawal kind")
+	}
+	if row.SourceWalletID == nil || *row.SourceWalletID == uuid.Nil || row.SourceAddress == nil ||
+		!canonicalLowerAddress(*row.SourceAddress) || row.SourceDerivationPath == nil ||
+		*row.SourceDerivationPath == "" || row.MaxFeeAtomic == nil {
+		return executionSource{}, errors.New("an EVM sweep's deposit source is incomplete")
+	}
+	maxFee, ok := new(big.Int).SetString(*row.MaxFeeAtomic, 10)
+	if !ok || maxFee.Sign() <= 0 || maxFee.BitLen() > 256 {
+		return executionSource{}, errors.New("an EVM sweep's fee ceiling is not a positive uint256")
+	}
+	return executionSource{walletID: *row.SourceWalletID, address: *row.SourceAddress,
+		path: *row.SourceDerivationPath, maxFee: maxFee}, nil
 }
 
 func validateCanonicalDestination(value string) error {

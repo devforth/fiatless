@@ -100,7 +100,9 @@ test("the flow window counts whole UTC days, today last", () => {
 
 test("money in is confirmed payments and money out confirmed payouts, per UTC day, named by their coin", () => {
   assert.match(FLOW_SQL, /FROM public\.customer_payments AS payment\s+WHERE payment\.blockchain_id = \$1::uuid AND payment\.state = 'confirmed'/);
-  assert.match(FLOW_SQL, /FROM public\.withdrawals AS payout\s+WHERE payout\.blockchain_id = \$1::uuid AND payout\.status = 'confirmed'/);
+  // A merchant's payouts alone: a sweep or a gas top-up moves no money out.
+  assert.match(FLOW_SQL,
+    /FROM public\.withdrawals AS payout\s+WHERE payout\.blockchain_id = \$1::uuid AND payout\.kind = 'payout' AND payout\.status = 'confirmed'/);
   assert.equal(FLOW_SQL.match(/AT TIME ZONE 'UTC'/g)?.length, 6);
   assert.match(FLOW_SQL, /JOIN public\.chain_asset_symbols AS asset ON asset\.chain_asset_id = moved\.chain_asset_id/);
   assert.doesNotMatch(FLOW_SQL, /address|\btokens\b/);

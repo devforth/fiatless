@@ -17,9 +17,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// treasuryAt answers account_info at the next sequence and the validated ledger given.
-func treasuryAt(sequence uint32, ledger int64) func(context.Context) (AccountState, error) {
-	return func(context.Context) (AccountState, error) {
+// treasuryAt answers account_info for the treasury at the next sequence and the validated ledger given.
+func treasuryAt(sequence uint32, ledger int64) func(context.Context, string) (AccountState, error) {
+	return func(_ context.Context, address string) (AccountState, error) {
+		if address != treasuryAddress {
+			return AccountState{}, fmt.Errorf("asked for %s, not the treasury", address)
+		}
 		return AccountState{Sequence: sequence, ValidatedLedger: uint32(ledger), BalanceDrops: 1_000_000_000}, nil
 	}
 }
@@ -65,7 +68,7 @@ func TestAPayoutWhoseSequenceTheTreasuryUsedUnseenIsHeldForAnOperator(t *testing
 	)
 	for _, c := range []struct {
 		name     string
-		treasury func(context.Context) (AccountState, error)
+		treasury func(context.Context, string) (AccountState, error)
 		other    func(*testing.T, *fixture)
 		want     string
 	}{

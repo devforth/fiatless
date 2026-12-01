@@ -17,6 +17,7 @@ import (
 	api "fiatless/pkg/proto/tron/api"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type Node interface {
@@ -78,24 +79,11 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	if store == nil || node == nil || signer == nil {
 		return nil, ErrInvalidWorker
 	}
-	config.Owner = strings.TrimSpace(config.Owner)
-	config.ProviderID = strings.TrimSpace(config.ProviderID)
-	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" || config.Absence == nil ||
-		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
-		config.RetryDelay < 0 || config.FeeLimitSun < 0 ||
-		config.MaximumFeeSun == nil || config.MaximumFeeSun.Sign() <= 0 {
+	if err := validConfig(&config); err != nil {
+		return nil, err
+	}
+	if config.MaximumFeeSun == nil || config.MaximumFeeSun.Sign() <= 0 {
 		return nil, ErrInvalidWorker
-	}
-	if config.ExpirationWindow <= 0 || config.ExpirationWindow > maxExpirationWindow {
-		return nil, fmt.Errorf(
-			"%w: expiration window must be positive and at most %s",
-			ErrInvalidWorker, maxExpirationWindow)
-	}
-	// A transaction outliving its lease could be re-signed elsewhere while still includable.
-	if config.ExpirationWindow >= config.LeaseDuration {
-		return nil, fmt.Errorf(
-			"%w: expiration window must be shorter than the lease duration",
-			ErrInvalidWorker)
 	}
 	if config.MaximumFeeSun.Cmp(feeHoldSun(config.FeeLimitSun)) < 0 {
 		return nil, fmt.Errorf(
@@ -104,6 +92,29 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 			ErrInvalidWorker, trc20BandwidthCeilingSun, accountActivatingPayoutSun)
 	}
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
+}
+
+// Either instance's configuration but its held fee, which only the treasury's reads.
+func validConfig(config *WorkerConfig) error {
+	config.Owner = strings.TrimSpace(config.Owner)
+	config.ProviderID = strings.TrimSpace(config.ProviderID)
+	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" || config.Absence == nil ||
+		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
+		config.RetryDelay < 0 || config.FeeLimitSun < 0 {
+		return ErrInvalidWorker
+	}
+	if config.ExpirationWindow <= 0 || config.ExpirationWindow > maxExpirationWindow {
+		return fmt.Errorf(
+			"%w: expiration window must be positive and at most %s",
+			ErrInvalidWorker, maxExpirationWindow)
+	}
+	// A transaction outliving its lease could be re-signed elsewhere while still includable.
+	if config.ExpirationWindow >= config.LeaseDuration {
+		return fmt.Errorf(
+			"%w: expiration window must be shorter than the lease duration",
+			ErrInvalidWorker)
+	}
+	return nil
 }
 
 func (w *Worker) ProcessNext(ctx context.Context) error {
@@ -138,24 +149,8 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	}
 
 	// Until the intent exists every failure must release the claim: recovery can only find intents.
-	block, err := w.node.NowBlock(ctx)
-	if err != nil {
-		return errors.Join(
-			fmt.Errorf("read Tron reference block: %w", err),
-			w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
-	}
-	head, err := ReferenceBlockOf(block)
-	if err != nil {
-		return errors.Join(err,
-			w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
-	}
-	reference, err := ScannedReference(ctx, w.store.db, execution.Lease.BlockchainID, head.Number)
-	if errors.Is(err, ErrReferenceUnscanned) {
-		applog.L().Info("a payout waits for the scanner's next block to sign under", "lane", "tron",
-			"network_id", execution.Lease.BlockchainID, "node_head", head.Number, "reason", err)
-		return w.deferClaim(ctx, execution.Lease, "reference_block_unavailable")
-	}
-	if err != nil {
+	reference, ok, err := signingReference(ctx, w.store.db, w.node, execution.Lease)
+	if !ok {
 		return errors.Join(err, w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
 	}
 
@@ -186,19 +181,44 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 
-	_, err = w.store.Broadcast(ctx, prepared,
-		func(sendCtx context.Context, wire []byte) (SendOutcome, string, error) {
-			accepted, providerReference, sendErr := w.node.BroadcastRaw(sendCtx, wire)
-			if sendErr != nil {
-				// Unknown, not failed: a rejection here would admit a second signing.
-				return SendAmbiguous, providerReference, sendErr
-			}
-			if accepted {
-				return SendAccepted, providerReference, nil
-			}
-			return SendRejected, providerReference, nil
-		})
+	_, err = w.store.Broadcast(ctx, prepared, sendThrough(w.node))
 	return err
+}
+
+// The scanner's newest block to sign under (ScannedReference); false defers the claim, with no error when the scanner
+// has yet to store one: back-pressure, named here.
+func signingReference(ctx context.Context, db *gorm.DB, node Node, lease Lease) (ReferenceBlock, bool, error) {
+	block, err := node.NowBlock(ctx)
+	if err != nil {
+		return ReferenceBlock{}, false, fmt.Errorf("read Tron reference block: %w", err)
+	}
+	head, err := ReferenceBlockOf(block)
+	if err != nil {
+		return ReferenceBlock{}, false, err
+	}
+	reference, err := ScannedReference(ctx, db, lease.BlockchainID, head.Number)
+	if errors.Is(err, ErrReferenceUnscanned) {
+		applog.L().Info("a withdrawal waits for the scanner's next block to sign under", "lane", "tron",
+			"network_id", lease.BlockchainID, "withdrawal_id", lease.WithdrawalID, "node_head", head.Number,
+			"reason", err)
+		return ReferenceBlock{}, false, nil
+	}
+	return reference, err == nil, err
+}
+
+// The node's answer as a send outcome.
+func sendThrough(node Node) func(context.Context, []byte) (SendOutcome, string, error) {
+	return func(sendCtx context.Context, wire []byte) (SendOutcome, string, error) {
+		accepted, providerReference, sendErr := node.BroadcastRaw(sendCtx, wire)
+		if sendErr != nil {
+			// Unknown, not failed: a rejection here would admit a second signing.
+			return SendAmbiguous, providerReference, sendErr
+		}
+		if accepted {
+			return SendAccepted, providerReference, nil
+		}
+		return SendRejected, providerReference, nil
+	}
 }
 
 // A TRC-20 payout signs the energy its simulations need at today's price; false means the claim is done.
@@ -215,7 +235,7 @@ func (w *Worker) tokenFeeLimit(ctx context.Context, execution Execution) (int64,
 	if !passed {
 		return 0, false, err
 	}
-	feeLimit, anyPayout, prices, err := w.priceTokenTransfer(ctx, execution, own, data)
+	feeLimit, anyPayout, prices, err := priceTokenTransfer(ctx, w.node, execution, own, data)
 	if err != nil {
 		return 0, false, errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
 	}
@@ -261,10 +281,10 @@ func (w *Worker) liftFeeLimitHold(ctx context.Context, lease Lease) {
 
 // A destination that empties its balance before the payout lands is written as a new holder; anyPayout is what every
 // payout of the token needs, nil when the token refused a new holder.
-func (w *Worker) priceTokenTransfer(
-	ctx context.Context, execution Execution, own Energy, data []byte,
+func priceTokenTransfer(
+	ctx context.Context, node Node, execution Execution, own Energy, data []byte,
 ) (feeLimit, anyPayout *big.Int, prices FeePrices, err error) {
-	newHolder, err := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress,
+	newHolder, err := node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress,
 		evmoutbound.NewHolderTransferData(data))
 	held := &newHolder
 	if errors.Is(err, ErrTransferRefused) {
@@ -273,10 +293,10 @@ func (w *Worker) priceTokenTransfer(
 	if err != nil {
 		return nil, nil, FeePrices{}, err
 	}
-	if prices, err = w.node.FeePricesAtHead(ctx); err != nil {
+	if prices, err = node.FeePricesAtHead(ctx); err != nil {
 		return nil, nil, FeePrices{}, err
 	}
-	factor, err := w.node.EnergyFactor(ctx, *execution.ContractAddress)
+	factor, err := node.EnergyFactor(ctx, *execution.ContractAddress)
 	if err != nil {
 		return nil, nil, FeePrices{}, err
 	}
@@ -361,17 +381,20 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	return errors.Join(w.store.lane.RequeueStrandedClaims(ctx, w.config.NetworkIDs), w.recoverSigned(ctx))
+	return recoverExpired(ctx, w.store, w.config)
+}
+
+func recoverExpired(ctx context.Context, store *Store, config WorkerConfig) error {
+	return errors.Join(store.lane.RequeueStrandedClaims(ctx, config.NetworkIDs), recoverSigned(ctx, store, config))
 }
 
 // Adoption first: frozen money is the worse mistake. ErrStillLive means nothing is provable yet.
-func (w *Worker) recoverSigned(ctx context.Context) error {
-	if _, err := w.store.AdoptLandedTransaction(ctx, w.config.NetworkIDs); err != nil &&
+func recoverSigned(ctx context.Context, store *Store, config WorkerConfig) error {
+	if _, err := store.AdoptLandedTransaction(ctx, config.NetworkIDs); err != nil &&
 		!errors.Is(err, ErrNothingLanded) {
 		return err
 	}
-	_, err := w.store.RecoverNext(
-		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay, w.config.Absence)
+	_, err := store.RecoverNext(ctx, config.Owner, config.NetworkIDs, config.RetryDelay, config.Absence)
 	if errors.Is(err, ErrStillLive) {
 		return nil
 	}

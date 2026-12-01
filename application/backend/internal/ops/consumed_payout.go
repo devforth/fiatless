@@ -119,8 +119,9 @@ func FailConsumedPayout(
 		var withdrawal struct {
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			Status       string    `gorm:"column:status"`
+			Kind         string    `gorm:"column:kind"`
 		}
-		found := tx.Raw(`SELECT blockchain_id, status FROM withdrawals WHERE id = ? FOR UPDATE`,
+		found := tx.Raw(`SELECT blockchain_id, status, kind FROM withdrawals WHERE id = ? FOR UPDATE`,
 			request.WithdrawalID).Scan(&withdrawal)
 		if found.Error != nil {
 			return fmt.Errorf("lock the withdrawal: %w", found.Error)
@@ -213,7 +214,12 @@ func FailConsumedPayout(
 		if err != nil {
 			return err
 		}
-		released, err := failConsumedPayoutRows(tx, request.WithdrawalID, withdrawal.Status, allocation,
+		// A sweep holds its fee alone; every other kind its principal too.
+		holds := int64(2)
+		if withdrawal.Kind == string(models.WithdrawalKindSweep) {
+			holds = 1
+		}
+		released, err := failConsumedPayoutRows(tx, request.WithdrawalID, withdrawal.Status, holds, allocation,
 			person, auditID, now)
 		if err != nil {
 			return err
@@ -245,7 +251,7 @@ func FailConsumedPayout(
 
 // Write order matters: the allocation's guard checks the proof, and the holds' guard checks the allocation.
 func failConsumedPayoutRows(
-	tx *gorm.DB, withdrawalID uuid.UUID, withdrawalStatus string, allocation consumedPayoutAllocation,
+	tx *gorm.DB, withdrawalID uuid.UUID, withdrawalStatus string, holds int64, allocation consumedPayoutAllocation,
 	person string, auditID uuid.UUID, now time.Time,
 ) (int64, error) {
 	replaced := tx.Exec(`
@@ -271,7 +277,7 @@ func failConsumedPayoutRows(
 	if released.Error != nil {
 		return 0, fmt.Errorf("release the payout's holds: %w", released.Error)
 	}
-	if replaced.RowsAffected != 1 || failed.RowsAffected != 1 || released.RowsAffected != 2 {
+	if replaced.RowsAffected != 1 || failed.RowsAffected != 1 || released.RowsAffected != holds {
 		return 0, fmt.Errorf("the payout changed while it was failed: %d allocation, %d withdrawal, %d holds",
 			replaced.RowsAffected, failed.RowsAffected, released.RowsAffected)
 	}

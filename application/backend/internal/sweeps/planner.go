@@ -28,6 +28,8 @@ const (
 	longestHold      = 168
 	sweepMaxAttempts = 20
 	topUpMaxAttempts = 10
+	// Live gas top-ups per network: each takes the treasury's lane for a confirmation window, behind any due payout.
+	maxLiveTopUps = 8
 	// historybackfill.UsedBeforeCode: the freshness probe found the address used before Fiatless.
 	usedBeforeCode = "history_address_used_before"
 )
@@ -175,7 +177,7 @@ func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (O
 	if err != nil {
 		return outcome, err
 	}
-	budget, err := p.holdable(ctx, networkID)
+	budget, err := p.budget(ctx, networkID)
 	if err != nil {
 		return outcome, err
 	}
@@ -345,6 +347,28 @@ func (p *Planner) assets(ctx context.Context, network plannedNetwork, block plan
 	return planned, nil
 }
 
+// What one pass may still commit on a network: the native account's room for fees and top-ups, and how many more gas
+// top-ups may be live, since each holds the treasury's lane until it confirms (ATTACK S3).
+type passBudget struct {
+	native *big.Int
+	topUps int64
+}
+
+func (p *Planner) budget(ctx context.Context, networkID uuid.UUID) (*passBudget, error) {
+	native, err := p.holdable(ctx, networkID)
+	if err != nil {
+		return nil, err
+	}
+	var live int64
+	if err := p.db.WithContext(ctx).Raw(`
+		SELECT count(*) FROM withdrawals
+		 WHERE blockchain_id = ? AND kind = 'gas_top_up' AND status IN ('queued', 'signing', 'broadcast', 'confirming')`,
+		networkID).Scan(&live).Error; err != nil {
+		return nil, fmt.Errorf("count the network's live gas top-ups: %w", err)
+	}
+	return &passBudget{native: native, topUps: maxLiveTopUps - live}, nil
+}
+
 // What the project's native account can still hold, atomic: every plan's fees and top-up come out of it.
 func (p *Planner) holdable(ctx context.Context, networkID uuid.UUID) (*big.Int, error) {
 	var raw *string
@@ -372,7 +396,7 @@ type enrolled struct {
 
 func (p *Planner) planAsset(
 	ctx context.Context, outcome *Outcome, network plannedNetwork, asset plannedAsset, block plannedBlock,
-	budget *big.Int, manual bool,
+	budget *passBudget, manual bool,
 ) error {
 	holding := Holding{Source: "", Treasury: network.Treasury, BlockHash: block.Hash, BlockPosition: block.Position,
 		Minimum: asset.minimum, Retain: asset.retain, Token: asset.Token, TokenDecimals: asset.Decimals}
@@ -466,7 +490,7 @@ func heldReason(held string) string {
 // Prices one wallet's asset and writes its rows or verdict; stop is true once the node stopped answering.
 func (p *Planner) planWallet(
 	ctx context.Context, outcome *Outcome, network plannedNetwork, asset plannedAsset, holding Holding,
-	wallet enrolled, budget *big.Int,
+	wallet enrolled, budget *passBudget,
 ) (stop bool, err error) {
 	holding.Source = wallet.Address
 	candidate := Candidate{Holding: holding, Native: asset.Token == ""}
@@ -552,18 +576,19 @@ var (
 
 // Under the policy row, held FOR SHARE until it commits: the rows a plan needs, all or none, or its verdict.
 func (p *Planner) write(
-	ctx context.Context, network plannedNetwork, asset plannedAsset, wallet enrolled, plan Plan, budget *big.Int,
+	ctx context.Context, network plannedNetwork, asset plannedAsset, wallet enrolled, plan Plan, budget *passBudget,
 ) ([]uuid.UUID, string, error) {
-	need := new(big.Int)
+	need, topUp := new(big.Int), false
 	if plan.Verdict == VerdictTransfer {
 		need.Set(plan.MaxFee)
 		for _, leg := range plan.Legs {
 			if leg.Kind == LegGasTopUp {
 				need.Add(need, leg.Value)
+				topUp = true
 			}
 		}
 		// Every leg's fee and the top-up together, or nothing: a row the project cannot hold would only wait.
-		if need.Cmp(budget) > 0 {
+		if need.Cmp(budget.native) > 0 || topUp && budget.topUps <= 0 {
 			return nil, ReasonWaiting, nil
 		}
 	}
@@ -608,7 +633,10 @@ func (p *Planner) write(
 		return nil, "", err
 	}
 	if plan.Verdict == VerdictTransfer {
-		budget.Sub(budget, need)
+		budget.native.Sub(budget.native, need)
+		if topUp {
+			budget.topUps--
+		}
 		return queued, "", nil
 	}
 	return nil, heldReason(string(plan.Verdict)), nil

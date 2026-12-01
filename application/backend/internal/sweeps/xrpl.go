@@ -110,34 +110,14 @@ func XRPLUnfunded(readErr error, confirmed *big.Int) (bool, error) {
 	return true, nil
 }
 
-// The treasury's AccountRoot flags a consolidation, which carries no tag and no preauthorization, cannot pass.
+// Why the treasury cannot receive a consolidation, each a treasury_refuses verdict that charges nothing: the sweep
+// lane's rule, which its claim asks again as a wait.
 const (
-	xrplRequireDestTag = uint32(0x00020000)
-	xrplDepositAuth    = uint32(0x01000000)
+	XRPLTreasuryUnfunded  = xrploutbound.TreasuryUnfunded
+	XRPLTreasuryNeedsTag  = xrploutbound.TreasuryNeedsTag
+	XRPLTreasuryNeedsAuth = xrploutbound.TreasuryNeedsAuth
 )
 
-// Why the treasury cannot receive a consolidation, each a treasury_refuses verdict that charges nothing.
-const (
-	XRPLTreasuryUnfunded  = "treasury_account_unfunded"
-	XRPLTreasuryNeedsTag  = "treasury_requires_destination_tag"
-	XRPLTreasuryNeedsAuth = "treasury_requires_deposit_authorization"
-)
-
-// Why the treasury, read with flags or readErr, cannot receive a consolidation of amountDrops, "" if it can; a read
-// that failed is no answer.
 func XRPLTreasuryRefusal(flags uint32, readErr error, amountDrops, baseReserveDrops int64) (string, error) {
-	switch {
-	case errors.Is(readErr, xrploutbound.ErrAccountNotFound):
-		if amountDrops < baseReserveDrops {
-			return XRPLTreasuryUnfunded, nil
-		}
-		return "", nil
-	case readErr != nil:
-		return "", readErr
-	case flags&xrplRequireDestTag != 0:
-		return XRPLTreasuryNeedsTag, nil
-	case flags&xrplDepositAuth != 0:
-		return XRPLTreasuryNeedsAuth, nil
-	}
-	return "", nil
+	return xrploutbound.TreasuryRefusal(flags, readErr, amountDrops, baseReserveDrops)
 }

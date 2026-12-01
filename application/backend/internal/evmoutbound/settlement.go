@@ -123,6 +123,9 @@ func settleCanonicalWithdrawal(
 	if err := validateConfirmedSettlementCandidate(candidate); err != nil {
 		return result, err
 	}
+	if candidate.Kind != string(models.WithdrawalKindPayout) {
+		return settleInternalMove(tx, candidate, result, workerID, now)
+	}
 	reservations, err := lockCanonicalReservations(tx, candidate)
 	if err != nil {
 		return result, err
@@ -167,8 +170,32 @@ func settleCanonicalWithdrawal(
 	return result, nil
 }
 
+// A sweep or gas top-up posts nothing: its legs and fee post from chain effects once its sweep role names the
+// transaction. Linked and named already, it waits while the fee is unposted; then every hold is released.
+func settleInternalMove(
+	tx *gorm.DB, candidate canonicalSettlementCandidate, result CanonicalSettlementResult, workerID string, now time.Time,
+) (CanonicalSettlementResult, error) {
+	released, err := outbound.ReleaseInternalMoveHolds(
+		tx, candidate.WithdrawalID, candidate.TransactionID, candidate.TransactionFee, workerID, now)
+	if err != nil || !released {
+		return result, err
+	}
+	if err := finishCanonicalWithdrawal(tx, candidate, now); err != nil {
+		return result, err
+	}
+	if err := confirmCanonicalNonceAllocation(tx, candidate, now); err != nil {
+		return result, err
+	}
+	result.Status, result.Settled = models.WithdrawalStatusConfirmed, true
+	if !candidate.TransactionOutcome {
+		result.Status = models.WithdrawalStatusFailed
+	}
+	return result, nil
+}
+
 type canonicalSettlementCandidate struct {
 	WithdrawalID           uuid.UUID  `gorm:"column:withdrawal_id"`
+	Kind                   string     `gorm:"column:kind"`
 	BlockchainID           uuid.UUID  `gorm:"column:blockchain_id"`
 	ChainAssetID           uuid.UUID  `gorm:"column:chain_asset_id"`
 	WithdrawalStatus       string     `gorm:"column:withdrawal_status"`
@@ -183,7 +210,8 @@ type canonicalSettlementCandidate struct {
 	TransactionRawFee      *string    `gorm:"column:transaction_raw_fee"`
 	TransactionSender      *string    `gorm:"column:transaction_sender"`
 	TransactionConfirmedAt *time.Time `gorm:"column:transaction_confirmed_at"`
-	SignerAddress          string     `gorm:"column:signer_address"`
+	// The row's sender: a sweep's deposit address, every other kind the treasury.
+	SenderAddress string `gorm:"column:sender_address"`
 	// The schema's: an ERC-20 call that moved nothing failed, an operator's ruling decides an unclear one.
 	TransactionOutcome bool `gorm:"column:transaction_outcome"`
 	Ruled              bool `gorm:"column:ruled"`
@@ -196,6 +224,7 @@ func lockNextCanonicalWithdrawal(
 	var candidate canonicalSettlementCandidate
 	result := tx.Raw(`
 		SELECT withdrawal.id AS withdrawal_id,
+		       withdrawal.kind,
 		       withdrawal.blockchain_id,
 		       withdrawal.chain_asset_id,
 		       withdrawal.status AS withdrawal_status,
@@ -215,7 +244,7 @@ func lockNextCanonicalWithdrawal(
 		       transaction.raw_fee AS transaction_raw_fee,
 		       transaction.sender_address AS transaction_sender,
 		       transaction.confirmed_at AS transaction_confirmed_at,
-		       signer.main_address AS signer_address
+		       `+laneAddress("withdrawal")+` AS sender_address
 		  FROM withdrawals AS withdrawal
 		  JOIN chain_transactions AS transaction
 		    ON transaction.blockchain_id = withdrawal.blockchain_id
@@ -241,6 +270,9 @@ func lockNextCanonicalWithdrawal(
 		   AND (chain.code IN ('ethereum', 'bsc') OR chain.code ~ '^evm-[1-9][0-9]*$')
 		   AND withdrawal.blockchain_id IN ?
 		   AND `+outbound.NotQuarantined+`
+		   -- An internal move already linked waits apart for its fee's posting, so it heads no queue meanwhile.
+		   AND NOT (withdrawal.kind <> 'payout' AND withdrawal.chain_transaction_id IS NOT DISTINCT FROM transaction.id
+		            AND COALESCE(transaction.fee, 0) > 0 AND NOT `+outbound.FeePosted+`)
 		 ORDER BY `+outbound.RefusedLast+`,
 		          CASE transaction.state WHEN 'confirmed' THEN 0 WHEN 'reverted' THEN 1 ELSE 2 END,
 		          withdrawal.created_at, withdrawal.id
@@ -283,7 +315,7 @@ func linkCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandidate
 func validateConfirmedSettlementCandidate(candidate canonicalSettlementCandidate) error {
 	if !candidate.TransactionHasOutcome || candidate.TransactionConfirmedAt == nil ||
 		candidate.TransactionSender == nil ||
-		!strings.EqualFold(*candidate.TransactionSender, candidate.SignerAddress) ||
+		!strings.EqualFold(*candidate.TransactionSender, candidate.SenderAddress) ||
 		candidate.WithdrawalTxHash == "" || candidate.TransactionFee == "" ||
 		candidate.TransactionRawFee == nil {
 		return ErrCanonicalSettlementConflict

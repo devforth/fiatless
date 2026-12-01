@@ -86,31 +86,31 @@ func (s *Store) PrepareSignedTransaction(
 		// Exact comparison: classic addresses are case-significant base58.
 		if signer.Address() != execution.SourceAddress {
 			return outbound.Signed{}, fmt.Errorf(
-				"%w: signer %q is not the network's bound signer %q",
+				"%w: signer %q is not the account %q the withdrawal leaves",
 				ErrNotAdmitted, signer.Address(), execution.SourceAddress)
 		}
 		// Before the key is touched: the trigger refuses the same, but only as a bare constraint violation.
 		if err := checkIssuedPayment(tx, execution, request.FeeDrops); err != nil {
 			return outbound.Signed{}, err
 		}
-		if err := checkReserve(tx, execution, request.FeeDrops); err != nil {
+		// A sweep's own deposit account pays it; every other kind's, the treasury.
+		funds := checkReserve
+		if execution.IsSweep() {
+			funds = checkSweepFunds
+		}
+		if err := funds(tx, execution, request.FeeDrops); err != nil {
 			return outbound.Signed{}, err
 		}
 		accounts, err := outbound.LockAccounts(tx, lease, execution.NativeChainAssetID)
 		if err != nil {
 			return outbound.Signed{}, err
 		}
-		principal, err := ledger.ParseExactAmount(execution.Amount)
-		if err != nil {
-			return outbound.Signed{}, errors.New("invalid durable XRPL withdrawal principal")
-		}
 		fee, err := ledger.ExactAmountFromAtomic(
 			big.NewInt(request.FeeDrops), uint32(execution.NativeDecimals))
 		if err != nil || fee.IsZero() {
 			return outbound.Signed{}, errors.New("invalid durable XRPL network fee")
 		}
-		principalHold, feeHold, err := outbound.HoldsFor(
-			accounts, lease, principal, execution.NativeChainAssetID, fee)
+		principalHold, feeHold, err := holds(accounts, execution, fee)
 		if err != nil {
 			return outbound.Signed{}, err
 		}
@@ -167,6 +167,51 @@ func (s *Store) PrepareSignedTransaction(
 		Prepared: prepared, AccountSequence: sequence, LastLedgerSequence: lastLedger,
 		FeeDrops: request.FeeDrops, blob: blob,
 	}, nil
+}
+
+// A sweep holds its fee alone: what it moves leaves a deposit address, not the ledger.
+func holds(
+	accounts map[uuid.UUID]uuid.UUID, execution Execution, fee ledger.ExactAmount,
+) (outbound.Hold, outbound.Hold, error) {
+	if !execution.IsSweep() {
+		principal, err := ledger.ParseExactAmount(execution.Amount)
+		if err != nil {
+			return outbound.Hold{}, outbound.Hold{}, errors.New("invalid durable XRPL withdrawal principal")
+		}
+		return outbound.HoldsFor(accounts, execution.Lease, principal, execution.NativeChainAssetID, fee)
+	}
+	account, ok := accounts[execution.NativeChainAssetID]
+	if !ok {
+		return outbound.Hold{}, outbound.Hold{}, fmt.Errorf(
+			"%w: active project native fee account is unavailable", outbound.ErrInsufficientBalance)
+	}
+	return outbound.Hold{}, outbound.Hold{
+		Purpose: "network_fee", AccountID: account, AssetID: execution.NativeChainAssetID, Amount: fee,
+	}, nil
+}
+
+// The sweep no longer fits its deposit account, or its fee passes the ceiling it was planned under: it fails unsigned
+// and uncharged, and the planner plans the wallet again.
+var ErrSweepStale = errors.New("the XRPL sweep no longer fits its deposit account")
+
+// The fence under the sequence lock: the deposit's live reading, as its claim recorded it, must keep its reserve once
+// the amount and the fee leave it (XRPL-06), since an owner count or a voted reserve can grow after planning.
+func checkSweepFunds(tx *gorm.DB, execution Execution, feeDrops int64) error {
+	if feeDrops > execution.MaxFeeDrops {
+		return fmt.Errorf("%w: the fee of %d drops passes its ceiling of %d",
+			ErrSweepStale, feeDrops, execution.MaxFeeDrops)
+	}
+	var spendable *int64
+	if err := tx.Raw(`SELECT xrpl_account_spendable_drops(?, ?)`,
+		execution.Lease.BlockchainID, execution.SourceAddress).Scan(&spendable).Error; err != nil {
+		return fmt.Errorf("read the XRPL deposit account's reserve: %w", err)
+	}
+	// NULL means never observed; an unobserved account must not read as solvent.
+	if spendable == nil || *spendable < execution.AmountDrops+feeDrops {
+		return fmt.Errorf("%w: %s cannot pay %d drops and a %d-drop fee above its reserve",
+			ErrSweepStale, execution.SourceAddress, execution.AmountDrops, feeDrops)
+	}
+	return nil
 }
 
 func withdrawalPayment(

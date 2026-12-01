@@ -43,6 +43,8 @@ type strandedWithdrawal struct {
 	LandedHash   string    `gorm:"column:landed_hash"`
 	Exhausted    bool      `gorm:"column:exhausted"`
 	Signed       bool      `gorm:"column:signed"`
+	// The account its sends leave: a sweep's deposit address, every other kind's the treasury.
+	Source string `gorm:"column:source_address"`
 }
 
 const (
@@ -51,32 +53,48 @@ const (
 	exhaustedCode     = outbound.AttemptsExhaustedCode
 )
 
-// The first pass found a payout whose earlier sends need the treasury's sequence from the node.
-var errTreasuryNeeded = errors.New("the XRPL treasury's account state is needed")
+// The first pass found a withdrawal whose earlier sends need their account's sequence from the node.
+type accountNeeded string
+
+func (address accountNeeded) Error() string {
+	return "the XRPL account state of " + string(address) + " is needed"
+}
+
+// An account's state as the node answered it for that address.
+type sourceAccount struct {
+	address string
+	state   AccountState
+}
 
 // Acts only on the ingested chain, never a node's validated index, which can run ahead of the scanner.
 // An expired lease only makes a `signing` row eligible; it proves nothing.
-// treasury is read only for a payout whose earlier sends need it, and outside the transaction.
+// account is read only for a withdrawal whose earlier sends need it, at the account they leave, outside the transaction.
 func (s *Store) Recover(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration,
-	treasury func(context.Context) (AccountState, error),
+	account func(ctx context.Context, address string) (AccountState, error),
 ) error {
 	err := s.recover(ctx, owner, networkIDs, retryDelay, nil)
-	if !errors.Is(err, errTreasuryNeeded) {
+	var needed accountNeeded
+	if !errors.As(err, &needed) {
 		return err
 	}
-	if treasury == nil {
-		return fmt.Errorf("%w: recovery has no treasury reader", ErrInvalidStore)
+	if account == nil {
+		return fmt.Errorf("%w: recovery has no account reader", ErrInvalidStore)
 	}
-	account, err := treasury(ctx)
+	state, err := account(ctx, string(needed))
 	if err != nil {
-		return fmt.Errorf("read the XRPL treasury's account sequence: %w", err)
+		return fmt.Errorf("read the XRPL account sequence of %s: %w", string(needed), err)
 	}
-	return s.recover(ctx, owner, networkIDs, retryDelay, &account)
+	err = s.recover(ctx, owner, networkIDs, retryDelay, &sourceAccount{address: string(needed), state: state})
+	if errors.As(err, &needed) {
+		// Another account's withdrawal came first meanwhile; the next pass reads that account.
+		return ErrNothingToRecover
+	}
+	return err
 }
 
 func (s *Store) recover(
-	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration, account *AccountState,
+	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration, account *sourceAccount,
 ) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" || len(networkIDs) == 0 {
 		return ErrInvalidStore
@@ -91,7 +109,10 @@ func (s *Store) recover(
 			       `+sqlfrag.WithdrawalExhausted+` AS exhausted,
 			       EXISTS (SELECT 1 FROM xrpl_transaction_intents AS intent
 			                WHERE intent.withdrawal_id = withdrawal.id
-			                  AND intent.blockchain_id = withdrawal.blockchain_id) AS signed
+			                  AND intent.blockchain_id = withdrawal.blockchain_id) AS signed,
+			       COALESCE(withdrawal.source_address, (
+			           SELECT signer.main_address FROM chain_signer_bindings AS signer
+			            WHERE signer.blockchain_id = withdrawal.blockchain_id), '') AS source_address
 			  FROM withdrawals AS withdrawal
 			  LEFT JOIN LATERAL (
 			      SELECT chain.tx_hash
@@ -107,7 +128,7 @@ func (s *Store) recover(
 			       LIMIT 1
 			  ) AS landed ON TRUE
 			 WHERE withdrawal.blockchain_id IN @networks
-			   AND withdrawal.status IN ('queued', 'signing', 'broadcast')`+unparked("withdrawal")+`
+			   AND withdrawal.status IN ('queued', 'signing', 'broadcast')`+s.ownKinds("withdrawal")+unparked("withdrawal")+`
 			   AND (withdrawal.status <> 'signing' OR
 			        withdrawal.lease_expires_at < clock_timestamp())
 			   AND (
@@ -147,12 +168,17 @@ func (s *Store) recover(
 			// Signed while the lock ran: its window or its landing decides it later.
 			return ErrNothingToRecover
 		}
-		check, intentID, err := checkUsedSequences(tx, candidate.WithdrawalID, candidate.BlockchainID, account)
+		// Only its own account's sequence says whether one of its sends used it (XRPL-27).
+		var state *AccountState
+		if account != nil && account.address == candidate.Source {
+			state = &account.state
+		}
+		check, intentID, err := checkUsedSequences(tx, candidate.WithdrawalID, candidate.BlockchainID, state)
 		switch {
 		case err != nil:
 			return err
-		case check == sequencePending && account == nil:
-			return errTreasuryNeeded
+		case check == sequencePending && state == nil:
+			return accountNeeded(candidate.Source)
 		case check == sequencePending:
 			return ErrNothingToRecover
 		case check == sequenceHeld:

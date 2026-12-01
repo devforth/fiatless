@@ -2,43 +2,24 @@ package evmsweep
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/big"
 
 	"fiatless/internal/applog"
+	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/sweeps"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
-// The lamports a network's sweeps and payouts in flight hold, as the payout gate counts them: a payout's SOL, fee and
-// rent leave the same lamports. Binds the network twice.
-const solanaHeldLamports = `(1000000000 * (
-		           COALESCE((SELECT sum(hold.amount) FROM evm_sweep_fee_reservations AS hold
-		                      WHERE hold.blockchain_id = ? AND hold.status = 'active'), 0)
-		           + COALESCE((SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
-		                         JOIN chain_assets AS sol ON sol.id = hold.chain_asset_id AND sol.standard = 'native'
-		                        WHERE hold.blockchain_id = ? AND hold.status = 'active'), 0)))`
+// Moved to solanaoutbound, where the payout lane's sweep instance gates on it too. Binds the network twice.
+var solanaHeldLamports = solanaoutbound.HeldLamports("?")
 
-// A payout or sweep took the fee payer's room between its gate and the native account lock.
-var errFeePayerRoomTaken = errors.New("the Solana treasury's room above its rent-exempt minimum was taken")
+var errFeePayerRoomTaken = solanaoutbound.ErrFeePayerRoomTaken
 
-// The gate again under the native account lock every payout's holds are written under; room nil skips it.
 func requireFeePayerRoom(tx *gorm.DB, blockchainID uuid.UUID, room *big.Int) error {
-	if room == nil {
-		return nil
-	}
-	var taken bool
-	if err := tx.Raw(`SELECT `+solanaHeldLamports+` > ?::numeric`, blockchainID, blockchainID, room.String()).
-		Row().Scan(&taken); err != nil {
-		return fmt.Errorf("read what the Solana fee payer holds: %w", err)
-	}
-	if taken {
-		return errFeePayerRoomTaken
-	}
-	return nil
+	return solanaoutbound.RequireFeePayerRoom(tx, blockchainID, room)
 }
 
 // The treasury signs every consolidation as fee payer, and the cluster refuses one it would leave below its

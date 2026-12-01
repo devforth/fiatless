@@ -60,7 +60,11 @@ func (s *fakeSigner) Sign(payment map[string]any) (string, string, error) {
 }
 
 // An honest node that applied none of the sends a test signs: no sequence of theirs is used, every window closed.
-func untouchedTreasury(context.Context) (AccountState, error) {
+// It knows the treasury alone, which every payout's sends leave.
+func untouchedTreasury(_ context.Context, address string) (AccountState, error) {
+	if address != treasuryAddress {
+		return AccountState{}, fmt.Errorf("asked for %s, not the treasury", address)
+	}
 	return AccountState{Sequence: 1, ValidatedLedger: math.MaxUint32, BalanceDrops: 1_000_000_000}, nil
 }
 

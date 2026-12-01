@@ -21,7 +21,7 @@ func (n *moneyNetwork) overTheFeeLimit(t *testing.T, payout uuid.UUID) {
 // A payout waiting on its fee limit counts queued and mid-claim; one whose claim signed, sent or not, does not.
 func TestTheFeeLimitGaugeCountsPayoutsWaitingOnTheirFee(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
-	series := fmt.Sprintf(`fiatless_withdrawals_over_the_fee_limit{network="%s",network_id="%s"}`, n.code(),
+	series := fmt.Sprintf(`fiatless_withdrawals_over_the_fee_limit{kind="payout",network="%s",network_id="%s"}`, n.code(),
 		n.blockchainID)
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
 

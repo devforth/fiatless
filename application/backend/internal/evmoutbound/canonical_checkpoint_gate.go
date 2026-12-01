@@ -7,6 +7,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
+	"fiatless/internal/models"
 	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 
@@ -141,14 +142,26 @@ func lockCaughtUpCanonicalCheckpoint(
 }
 
 type canonicalSendAdmission struct {
-	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
-	PrincipalAccountID uuid.UUID `gorm:"column:principal_account_id"`
-	PrincipalAssetID   uuid.UUID `gorm:"column:principal_asset_id"`
+	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	Kind         string    `gorm:"column:kind"`
+	AssetID      uuid.UUID `gorm:"column:withdrawal_asset_id"`
+	// None for a sweep, which holds its fee alone.
+	PrincipalAccountID uuid.UUID
+	PrincipalAssetID   uuid.UUID
 	FeeAccountID       uuid.UUID `gorm:"column:fee_account_id"`
 	FeeAssetID         uuid.UUID `gorm:"column:fee_asset_id"`
 	AttemptWorker      string    `gorm:"column:attempt_worker"`
 	// An earlier attempt of these bytes is not a proven no-send: a node may hold them.
 	Public bool `gorm:"column:public"`
+}
+
+// The accounts a send's holds are on: its fee's, and its principal's unless it holds none.
+func (admission canonicalSendAdmission) accountIDs() []uuid.UUID {
+	accountIDs := []uuid.UUID{admission.FeeAccountID}
+	if admission.PrincipalAccountID != uuid.Nil && admission.PrincipalAccountID != admission.FeeAccountID {
+		accountIDs = append(accountIDs, admission.PrincipalAccountID)
+	}
+	return accountIDs
 }
 
 func lockCanonicalSendAdmission(
@@ -160,8 +173,8 @@ func lockCanonicalSendAdmission(
 	var admission canonicalSendAdmission
 	result := tx.Raw(`
 		SELECT withdrawal.blockchain_id,
-		       principal.project_asset_account_id AS principal_account_id,
-		       principal.chain_asset_id AS principal_asset_id,
+		       withdrawal.kind,
+		       withdrawal.chain_asset_id AS withdrawal_asset_id,
 		       fee.project_asset_account_id AS fee_account_id,
 		       fee.chain_asset_id AS fee_asset_id,
 		       attempt.worker_id AS attempt_worker,
@@ -210,7 +223,8 @@ func lockCanonicalSendAdmission(
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
-		   AND asset_state.withdraw_enabled
+		   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled
+		            ELSE asset_state.withdraw_enabled END
 		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
@@ -222,18 +236,8 @@ func lockCanonicalSendAdmission(
 		    ON native_state.chain_asset_id = native_asset.id
 		   AND native_state.blockchain_id = native_asset.blockchain_id
 		   AND native_state.state = 'active'
-		   AND native_state.withdraw_enabled
+		   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
 		   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
-		  JOIN withdrawal_reservations AS principal
-		    ON principal.id = ?
-		   AND principal.reservation_token = ?
-		   AND principal.withdrawal_id = withdrawal.id
-		   AND principal.blockchain_id = withdrawal.blockchain_id
-		   AND principal.chain_asset_id = withdrawal.chain_asset_id
-		   AND principal.purpose = 'principal'
-		   AND principal.amount::text = ?
-		   AND principal.status = 'active'
-		   AND principal.withdrawal_fencing_token = intent.withdrawal_fencing_token
 		  JOIN withdrawal_reservations AS fee
 		    ON fee.id = ?
 		   AND fee.reservation_token = ?
@@ -259,10 +263,12 @@ func lockCanonicalSendAdmission(
 		   AND intent.withdrawal_fencing_token = ?
 		   AND intent.withdrawal_fencing_token = withdrawal.lease_fencing_token
 		   AND allocation.withdrawal_fencing_token = intent.withdrawal_fencing_token
-		   AND allocation.address = lower(signer.main_address)
+		   AND allocation.address = `+laneAddress("withdrawal")+`
 		   AND allocation.nonce::text = intent.protocol_identity ->> 'nonce'
 		   AND allocation.broadcast_at IS NULL
-		   AND intent.signer_key_reference = 'local-chain-signer-binding-v1:' || withdrawal.blockchain_id::text
+		   AND intent.signer_key_reference = CASE WHEN withdrawal.kind = 'sweep'
+		       THEN 'local-deposit-key-v1:' || withdrawal.source_wallet_id::text
+		       ELSE 'local-chain-signer-binding-v1:' || withdrawal.blockchain_id::text END
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL
@@ -276,7 +282,7 @@ func lockCanonicalSendAdmission(
 		   AND lower(signer.main_address) ~ '^0x[0-9a-f]{40}$'
 		   AND lower(signer.main_address) <> '0x0000000000000000000000000000000000000000'
 		   AND intent.protocol_identity ->> 'chain_id' = runtime.reference
-		   AND intent.protocol_identity ->> 'from_address' = lower(signer.main_address)
+		   AND intent.protocol_identity ->> 'from_address' = `+laneAddress("withdrawal")+`
 		   AND intent.protocol_identity ->> 'to' = lower(withdrawal.destination_address)
 		   AND CASE
 		       WHEN asset.standard = 'native' THEN
@@ -308,12 +314,11 @@ func lockCanonicalSendAdmission(
 		         FROM withdrawal_reservations AS active_hold
 		        WHERE active_hold.withdrawal_id = withdrawal.id
 		          AND active_hold.status = 'active'
-		   ) = 2
+		   ) = CASE WHEN withdrawal.kind = 'sweep' THEN 1 ELSE 2 END
 		 FOR SHARE OF configured_chain, runtime, signer, asset, asset_state,
 		              native_asset, native_state, withdrawal, intent, allocation, nonce_state,
-		              attempt, principal, fee
-	`, broadcastAttemptDeferredSafeContext, request.PrincipalReservationID, request.PrincipalReservationToken,
-		request.PrincipalAmount, request.FeeReservationID, request.FeeReservationToken,
+		              attempt, fee
+	`, broadcastAttemptDeferredSafeContext, request.FeeReservationID, request.FeeReservationToken,
 		request.MaximumFeeAmount, request.BroadcastAttemptID, request.BroadcastAttemptToken,
 		request.SignedTransactionIntentID, request.WithdrawalID, request.BlockchainID,
 		request.NonceAllocationID, request.WithdrawalFencingToken,
@@ -324,10 +329,36 @@ func lockCanonicalSendAdmission(
 		return canonicalSendAdmission{}, fmt.Errorf("lock canonical EVM send admission: %w", result.Error)
 	}
 	if result.RowsAffected != 1 ||
-		admission.BlockchainID != request.BlockchainID || admission.PrincipalAccountID == uuid.Nil ||
-		admission.FeeAccountID == uuid.Nil || admission.PrincipalAssetID == uuid.Nil ||
-		admission.FeeAssetID == uuid.Nil || admission.AttemptWorker == "" {
+		admission.BlockchainID != request.BlockchainID ||
+		admission.FeeAccountID == uuid.Nil || admission.FeeAssetID == uuid.Nil || admission.AttemptWorker == "" {
 		return canonicalSendAdmission{}, ErrCanonicalSendAdmissionDenied
+	}
+	// A sweep holds no principal; every other kind sends only under its own.
+	if (admission.Kind == string(models.WithdrawalKindSweep)) != (request.PrincipalReservationID == uuid.Nil) {
+		return canonicalSendAdmission{}, ErrCanonicalSendAdmissionDenied
+	}
+	if request.PrincipalReservationID != uuid.Nil {
+		var principal struct {
+			AccountID uuid.UUID `gorm:"column:project_asset_account_id"`
+			AssetID   uuid.UUID `gorm:"column:chain_asset_id"`
+		}
+		held := tx.Raw(`
+			SELECT project_asset_account_id, chain_asset_id
+			  FROM withdrawal_reservations
+			 WHERE id = ? AND reservation_token = ? AND withdrawal_id = ? AND blockchain_id = ?
+			   AND chain_asset_id = ? AND purpose = 'principal' AND amount::text = ? AND status = 'active'
+			   AND withdrawal_fencing_token = ?
+			 FOR SHARE
+		`, request.PrincipalReservationID, request.PrincipalReservationToken, request.WithdrawalID,
+			request.BlockchainID, admission.AssetID, request.PrincipalAmount,
+			request.WithdrawalFencingToken).Scan(&principal)
+		if held.Error != nil {
+			return canonicalSendAdmission{}, fmt.Errorf("lock the canonical EVM send's principal: %w", held.Error)
+		}
+		if held.RowsAffected != 1 || principal.AccountID == uuid.Nil || principal.AssetID == uuid.Nil {
+			return canonicalSendAdmission{}, ErrCanonicalSendAdmissionDenied
+		}
+		admission.PrincipalAccountID, admission.PrincipalAssetID = principal.AccountID, principal.AssetID
 	}
 	if !isInitial {
 		var lockedCase struct {
@@ -366,10 +397,7 @@ type canonicalSendAccount struct {
 }
 
 func lockCanonicalSendAccounts(tx *gorm.DB, admission canonicalSendAdmission) error {
-	accountIDs := []uuid.UUID{admission.PrincipalAccountID}
-	if admission.FeeAccountID != admission.PrincipalAccountID {
-		accountIDs = append(accountIDs, admission.FeeAccountID)
-	}
+	accountIDs := admission.accountIDs()
 	var accounts []canonicalSendAccount
 	result := tx.Raw(`
 		SELECT id, chain_asset_id, status, status_reason_code
@@ -396,7 +424,8 @@ func lockCanonicalSendAccounts(tx *gorm.DB, admission canonicalSendAdmission) er
 		}
 		byID[account.ID] = account
 	}
-	if byID[admission.PrincipalAccountID].ChainAssetID != admission.PrincipalAssetID ||
+	if (admission.PrincipalAccountID != uuid.Nil &&
+		byID[admission.PrincipalAccountID].ChainAssetID != admission.PrincipalAssetID) ||
 		byID[admission.FeeAccountID].ChainAssetID != admission.FeeAssetID {
 		return ErrCanonicalSendAdmissionDenied
 	}
@@ -404,10 +433,7 @@ func lockCanonicalSendAccounts(tx *gorm.DB, admission canonicalSendAdmission) er
 }
 
 func requireCanonicalSendSolvency(tx *gorm.DB, admission canonicalSendAdmission) error {
-	accountIDs := []uuid.UUID{admission.PrincipalAccountID}
-	if admission.FeeAccountID != admission.PrincipalAccountID {
-		accountIDs = append(accountIDs, admission.FeeAccountID)
-	}
+	accountIDs := admission.accountIDs()
 	type solvencyRow struct {
 		ID      uuid.UUID `gorm:"column:id"`
 		Covered bool      `gorm:"column:covered"`
@@ -482,19 +508,26 @@ func validSendRefusalCode(code string) bool {
 	return code == canonicalSendDeferredCode || code == canonicalSendNotAdmittedCode || parksRefusedSend(code)
 }
 
+// A principal hold is whole, or absent altogether (a sweep's); the admission checks which the row's kind needs.
+func validPrincipalHold(id, token uuid.UUID, amount string) bool {
+	if id == uuid.Nil {
+		return token == uuid.Nil && amount == ""
+	}
+	principal, err := ledger.ParseExactAmount(amount)
+	return token != uuid.Nil && err == nil && !principal.IsZero() && principal.Coefficient().Sign() > 0
+}
+
 func validCanonicalSendRequest(request CanonicalSendRequest) bool {
 	if request.BlockchainID == uuid.Nil || request.WithdrawalID == uuid.Nil ||
 		request.WithdrawalFencingToken <= 0 || request.SignedTransactionIntentID == uuid.Nil ||
 		request.NonceAllocationID == uuid.Nil || request.BroadcastAttemptID == uuid.Nil ||
-		request.BroadcastAttemptToken == uuid.Nil || request.PrincipalReservationID == uuid.Nil ||
-		request.PrincipalReservationToken == uuid.Nil || request.FeeReservationID == uuid.Nil ||
-		request.FeeReservationToken == uuid.Nil {
+		request.BroadcastAttemptToken == uuid.Nil || request.FeeReservationID == uuid.Nil ||
+		request.FeeReservationToken == uuid.Nil || !validPrincipalHold(request.PrincipalReservationID,
+		request.PrincipalReservationToken, request.PrincipalAmount) {
 		return false
 	}
-	principal, principalErr := ledger.ParseExactAmount(request.PrincipalAmount)
 	fee, feeErr := ledger.ParseExactAmount(request.MaximumFeeAmount)
-	if principalErr != nil || feeErr != nil || principal.IsZero() || fee.IsZero() ||
-		principal.Coefficient().Sign() < 0 || fee.Coefficient().Sign() < 0 {
+	if feeErr != nil || fee.IsZero() || fee.Coefficient().Sign() < 0 {
 		return false
 	}
 	if request.ReconciliationCaseID == uuid.Nil {

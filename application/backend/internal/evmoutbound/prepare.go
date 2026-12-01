@@ -25,6 +25,8 @@ import (
 var (
 	ErrInsufficientBalance = outbound.ErrInsufficientBalance
 	ErrSigningFailed       = errors.New("local EVM transaction signing failed")
+	// A sweep's fee at today's price is above the ceiling its amount was fixed under.
+	ErrSweepFeeAboveCeiling = errors.New("the EVM sweep's fee is above its ceiling")
 
 	providerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 )
@@ -130,13 +132,17 @@ func (s *Store) PrepareSignedAttempt(
 		if feeErr != nil || maximumFee.IsZero() {
 			return errors.New("invalid durable EVM maximum fee")
 		}
+		// The planner fixed a sweep's amount under this ceiling: past it, amount and fee may not both fit.
+		if execution.Sweep() && validatedEstimate.maximumFeeAtomic.Cmp(execution.MaxFeeAtomic) > 0 {
+			return ErrSweepFeeAboveCeiling
+		}
 
 		accounts, accountErr := lockPreparationAccounts(tx, execution)
 		if accountErr != nil {
 			return accountErr
 		}
 		principalAccountID, ok := accounts[execution.ChainAssetID]
-		if !ok {
+		if !ok && !execution.Sweep() {
 			return errors.New("active project principal asset account is unavailable")
 		}
 		feeAccountID, ok := accounts[execution.NativeChainAssetID]
@@ -147,21 +153,23 @@ func (s *Store) PrepareSignedAttempt(
 		prepared = PreparedSignedAttempt{
 			WithdrawalID:           execution.Lease.WithdrawalID,
 			WithdrawalFencingToken: execution.Lease.FencingToken,
-			PrincipalReservationID: uuid.New(), PrincipalReservationToken: uuid.New(),
-			FeeReservationID: uuid.New(), FeeReservationToken: uuid.New(),
-			PrincipalAmount: principal.String(), PrincipalAmountAtomic: execution.AmountAtomic,
+			FeeReservationID:       uuid.New(), FeeReservationToken: uuid.New(),
 			MaximumFeeAmount: maximumFee.String(), MaximumFeeAtomic: validatedEstimate.maximumFeeAtomic.String(),
 			NonceStateID: uuid.New(), NonceAllocationID: uuid.New(),
 			SignedTransactionIntentID: uuid.New(),
 			BroadcastAttemptID:        uuid.New(), BroadcastAttemptToken: uuid.New(),
 			ProviderID: validatedEstimate.providerID, AttemptNumber: 1,
 		}
-
-		if insertErr := insertPreparationReservation(
-			tx, prepared.PrincipalReservationID, prepared.PrincipalReservationToken,
-			execution, principalAccountID, "principal", principal,
-		); insertErr != nil {
-			return insertErr
+		// A sweep's amount leaves a deposit address, not the ledger: it holds its fee alone.
+		if !execution.Sweep() {
+			prepared.PrincipalReservationID, prepared.PrincipalReservationToken = uuid.New(), uuid.New()
+			prepared.PrincipalAmount, prepared.PrincipalAmountAtomic = principal.String(), execution.AmountAtomic
+			if insertErr := insertPreparationReservation(
+				tx, prepared.PrincipalReservationID, prepared.PrincipalReservationToken,
+				execution, principalAccountID, "principal", principal,
+			); insertErr != nil {
+				return insertErr
+			}
 		}
 		if insertErr := insertPreparationReservation(
 			tx, prepared.FeeReservationID, prepared.FeeReservationToken,
@@ -194,7 +202,8 @@ func (s *Store) PrepareSignedAttempt(
 		if signingErr != nil {
 			return ErrSigningFailed
 		}
-		if signed.ProtocolIdentity().From != execution.MainAddress {
+		// The row names its signer: a sweep its deposit address, every other kind the treasury.
+		if signed.ProtocolIdentity().From != execution.Sender() {
 			return ErrSigningFailed
 		}
 		identity, marshalErr := json.Marshal(signed.ProtocolIdentity())
@@ -330,7 +339,8 @@ func lockLivePreparationLease(tx *gorm.DB, lease Lease) (Lease, error) {
 	return row.lease(), nil
 }
 
-// Locks whatever the status, so a freeze since the claim reads as one and not as a missing account.
+// Locks whatever the status, so a freeze since the claim reads as one and not as a missing account. By id, as the send
+// gate locks them: a sweep prepares beside a payout's send on the same accounts.
 func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -343,7 +353,7 @@ func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uu
 		  FROM project_asset_accounts
 		 WHERE blockchain_id = ?
 		   AND chain_asset_id IN (?, ?)
-		 ORDER BY chain_asset_id, id
+		 ORDER BY id
 		 FOR UPDATE
 	`, execution.BlockchainID,
 		execution.ChainAssetID, execution.NativeChainAssetID).Scan(&rows)
@@ -385,7 +395,8 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
-		   AND asset_state.withdraw_enabled
+		   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled
+		            ELSE asset_state.withdraw_enabled END
 		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
@@ -395,7 +406,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		    ON native_state.chain_asset_id = native_asset.id
 		   AND native_state.blockchain_id = native_asset.blockchain_id
 		   AND native_state.state = 'active'
-		   AND native_state.withdraw_enabled
+		   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
 		   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
 		 WHERE withdrawal.id = ?
 		   AND withdrawal.blockchain_id = ?
@@ -415,6 +426,19 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 	if result.RowsAffected != 1 || row.WithdrawalID != execution.Lease.WithdrawalID {
 		return ErrLeaseLost
 	}
+	if execution.Sweep() {
+		// After the asset's state, the order the policy doors lock them in: a sweep signs only while its policy stands.
+		var policies int64
+		if err := tx.Raw(`
+			SELECT count(*) FROM (
+			    SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = ? AND blockchain_id = ? FOR SHARE) AS held`,
+			execution.ChainAssetID, execution.BlockchainID).Scan(&policies).Error; err != nil {
+			return fmt.Errorf("hold the EVM sweep's policy: %w", err)
+		}
+		if policies != 1 {
+			return ErrLeaseLost
+		}
+	}
 	var addressLaneBusy bool
 	if err := tx.Raw(`
 		SELECT EXISTS (
@@ -424,7 +448,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 			   AND lane.address = ?
 			   AND (lane.owner_kind <> 'withdrawal' OR lane.owner_id <> ?)
 		)
-	`, execution.BlockchainID, execution.MainAddress,
+	`, execution.BlockchainID, execution.Sender(),
 		execution.Lease.WithdrawalID).Scan(&addressLaneBusy).Error; err != nil {
 		return fmt.Errorf("verify EVM preparation address lane: %w", err)
 	}
@@ -481,7 +505,7 @@ func upsertPreparationNonceState(
 	locked := tx.Raw(`
 		SELECT next_nonce::text AS next_nonce FROM evm_account_nonce_states
 		 WHERE blockchain_id = ? AND address = ?
-		 FOR UPDATE`, execution.BlockchainID, execution.MainAddress).Scan(&cursor)
+		 FOR UPDATE`, execution.BlockchainID, execution.Sender()).Scan(&cursor)
 	if locked.Error != nil {
 		return uuid.Nil, fmt.Errorf("lock the EVM nonce cursor: %w", locked.Error)
 	}
@@ -495,13 +519,13 @@ func upsertPreparationNonceState(
 		next = parsed
 	}
 	if estimate.observedPendingNonce > next {
-		if err := ProveOutOfBandNonceSpent(tx, execution.BlockchainID, execution.MainAddress,
+		if err := ProveOutOfBandNonceSpent(tx, execution.BlockchainID, execution.Sender(),
 			estimate.observedPendingNonce, estimate.spentThrough, estimate.providerID, execution.Lease.Owner); err != nil {
 			return uuid.Nil, err
 		}
 	}
 	// Under the lock too: an answer kept since the gate read, showing the nonce to sign at taken, refuses it.
-	taken, err := KeptAnswerPast(tx, execution.BlockchainID, execution.MainAddress,
+	taken, err := KeptAnswerPast(tx, execution.BlockchainID, execution.Sender(),
 		max(next, estimate.observedPendingNonce))
 	if err != nil {
 		return uuid.Nil, err
@@ -546,7 +570,7 @@ func upsertPreparationNonceState(
 		       metadata = EXCLUDED.metadata,
 		       updated_at = clock_timestamp()
 		RETURNING id AS state_id
-	`, newID, execution.BlockchainID, execution.MainAddress,
+	`, newID, execution.BlockchainID, execution.Sender(),
 		strconv.FormatUint(estimate.observedPendingNonce, 10),
 		strconv.FormatUint(estimate.observedPendingNonce, 10),
 		estimate.observedBlockPosition, estimate.providerID).Scan(&row)
@@ -606,7 +630,7 @@ func insertPreparationNonceAllocation(
 		) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?, 'allocated',
 		          '{"source":"prepared_signed_attempt_v1"}'::jsonb)
 		RETURNING nonce::text AS nonce, allocation_fencing_token
-	`, id, stateID, execution.BlockchainID, execution.MainAddress,
+	`, id, stateID, execution.BlockchainID, execution.Sender(),
 		execution.Lease.WithdrawalID, execution.Lease.AttemptCount,
 		execution.Lease.FencingToken, execution.Lease.Owner).Scan(&row)
 	if result.Error != nil {
@@ -670,7 +694,7 @@ func insertPreparationSignedIntent(
 		execution.BlockchainID, execution.ChainAssetID, execution.Lease.AttemptCount,
 		execution.Lease.FencingToken, string(identity), allocationID,
 		signed.TxHash(), signed.WireBytes(), digest[:],
-		signerKeyReference(execution), execution.Lease.Owner, signedAt)
+		execution.KeyReference(), execution.Lease.Owner, signedAt)
 	if result.Error != nil {
 		return fmt.Errorf("persist immutable signed EVM transaction intent: %w", result.Error)
 	}
@@ -678,10 +702,6 @@ func insertPreparationSignedIntent(
 		return errors.New("persist immutable signed EVM transaction intent: no row inserted")
 	}
 	return nil
-}
-
-func signerKeyReference(execution Execution) string {
-	return "local-chain-signer-binding-v1:" + execution.BlockchainID.String()
 }
 
 func markPreparationNonceSigned(

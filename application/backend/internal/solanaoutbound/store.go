@@ -140,19 +140,19 @@ func (s *Store) claim(
 	return &execution, nil
 }
 
-// Scaled by the asset's own decimals: scaling a token by SOL's 9 would overpay.
-func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
-	var row struct {
-		AmountAtomic       string    `gorm:"column:amount_atomic"`
-		Amount             string    `gorm:"column:amount"`
-		AssetDecimals      int       `gorm:"column:asset_decimals"`
-		Mint               *string   `gorm:"column:mint"`
-		NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
-		NativeDecimals     int       `gorm:"column:native_decimals"`
-		DestinationAddress string    `gorm:"column:destination_address"`
-		SourceAddress      string    `gorm:"column:source_address"`
-	}
-	result := tx.Raw(`
+// What both instances read of a claimed withdrawal; the source is the treasury for a payout, the deposit for a sweep.
+type executionRow struct {
+	AmountAtomic       string    `gorm:"column:amount_atomic"`
+	Amount             string    `gorm:"column:amount"`
+	AssetDecimals      int       `gorm:"column:asset_decimals"`
+	Mint               *string   `gorm:"column:mint"`
+	NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
+	NativeDecimals     int       `gorm:"column:native_decimals"`
+	DestinationAddress string    `gorm:"column:destination_address"`
+	SourceAddress      string    `gorm:"column:source_address"`
+}
+
+const executionColumns = `
 		SELECT (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text
 		           AS amount_atomic,
 		       withdrawal.amount::text AS amount,
@@ -161,12 +161,18 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		            THEN asset.identity ->> 'mint' END AS mint,
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
-		       withdrawal.destination_address,
-		       signer.main_address AS source_address`+
-		outbound.ExecutionSource(`
+		       withdrawal.destination_address`
+
+const solanaAssets = `
 		   AND asset.standard IN ('native', 'solana_spl')
 		   AND asset.amount_model = 'atomic_integer'
-		   AND asset.decimals IS NOT NULL`),
+		   AND asset.decimals IS NOT NULL`
+
+// Scaled by the asset's own decimals: scaling a token by SOL's 9 would overpay.
+func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
+	var row executionRow
+	result := tx.Raw(executionColumns+`,
+		       signer.main_address AS source_address`+outbound.ExecutionSource(solanaAssets),
 		outbound.ExecutionArgs(lease)...).Scan(&row)
 	if result.Error != nil {
 		return Execution{}, fmt.Errorf("load Solana withdrawal execution: %w", result.Error)
@@ -174,6 +180,10 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	if result.RowsAffected != 1 {
 		return Execution{}, ErrNotAdmitted
 	}
+	return row.execution(lease)
+}
+
+func (row executionRow) execution(lease Lease) (Execution, error) {
 	atomic, err := atomicAmount(row.AmountAtomic)
 	if err != nil {
 		return Execution{}, err
@@ -216,15 +226,8 @@ func (s *Store) PrepareSignedTransaction(
 			"%w: rent cannot be negative", ErrInvalidStore)
 	}
 	window := request.Window
-	if window.Blockhash == "" || window.CurrentHeight == 0 ||
-		window.LastValidBlockHeight <= window.CurrentHeight {
-		return PreparedTransaction{}, fmt.Errorf(
-			"%w: the blockhash window is not forward-looking", ErrInvalidStore)
-	}
-	if window.LastValidBlockHeight-window.CurrentHeight > maxBlockhashWindow {
-		return PreparedTransaction{}, fmt.Errorf(
-			"%w: a blockhash is valid for at most %d blocks",
-			ErrInvalidStore, maxBlockhashWindow)
+	if err := checkWindow(window); err != nil {
+		return PreparedTransaction{}, err
 	}
 
 	var (
@@ -314,7 +317,7 @@ func (s *Store) PrepareSignedTransaction(
 		}
 		signed.Sidecar = func(tx *gorm.DB, prepared outbound.Prepared) error {
 			return insertSolanaIntent(
-				tx, prepared.SignedTransactionIntentID, execution, plan, window, signer.Address(), rentLamports)
+				tx, prepared.SignedTransactionIntentID, lease, plan.Mint, window, signer.Address(), rentLamports)
 		}
 		return signed, nil
 	})
@@ -331,6 +334,17 @@ func (s *Store) PrepareSignedTransaction(
 		result.RentReservationID = &rentReservationID
 	}
 	return result, nil
+}
+
+func checkWindow(window BlockhashWindow) error {
+	if window.Blockhash == "" || window.CurrentHeight == 0 ||
+		window.LastValidBlockHeight <= window.CurrentHeight {
+		return fmt.Errorf("%w: the blockhash window is not forward-looking", ErrInvalidStore)
+	}
+	if window.LastValidBlockHeight-window.CurrentHeight > maxBlockhashWindow {
+		return fmt.Errorf("%w: a blockhash is valid for at most %d blocks", ErrInvalidStore, maxBlockhashWindow)
+	}
+	return nil
 }
 
 // Also decides a ledger fact: only a plan that creates the account takes a rent hold.
@@ -364,21 +378,22 @@ func transferPlan(
 	return plan, nil
 }
 
+// The fee payer is the treasury for every send, a sweep's too; the mint is empty for native SOL.
 func insertSolanaIntent(
-	tx *gorm.DB, intentID uuid.UUID, execution Execution,
-	plan TransferPlan, window BlockhashWindow, feePayer string, rentLamports int64,
+	tx *gorm.DB, intentID uuid.UUID, lease Lease,
+	mint string, window BlockhashWindow, feePayer string, rentLamports int64,
 ) error {
-	var mint *string
-	if plan.Mint != "" {
-		mint = &plan.Mint
+	var tokenMint *string
+	if mint != "" {
+		tokenMint = &mint
 	}
 	result := tx.Exec(`
 		INSERT INTO solana_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			last_valid_block_height, signed_at_block_height, token_mint, rent_lamports, fee_payer_address
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, intentID, execution.Lease.WithdrawalID, execution.Lease.BlockchainID,
-		window.LastValidBlockHeight, window.CurrentHeight, mint, rentLamports, feePayer)
+	`, intentID, lease.WithdrawalID, lease.BlockchainID,
+		window.LastValidBlockHeight, window.CurrentHeight, tokenMint, rentLamports, feePayer)
 	if result.Error != nil {
 		return fmt.Errorf("persist Solana transaction intent: %w", result.Error)
 	}

@@ -1294,7 +1294,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.completed_at,
 			withdrawal.created_at,
 			withdrawal.updated_at
-		`, heldBackCodes, backPressureCodes).Where("withdrawal.id = ?", id).
+		`, heldBackCodes, backPressureCodes).Where("withdrawal.id = ? AND withdrawal.kind = 'payout'", id).
 		Limit(1).Scan(&record)
 	if result.Error != nil {
 		return nil, fmt.Errorf("get withdrawal: %w", result.Error)

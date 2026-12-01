@@ -277,6 +277,39 @@ func TestADepositWalletIsSetAsidePerAsset(t *testing.T) {
 	}
 }
 
+// A failure every retry repeats sets the item aside on its first time, over a run counting another failure; a case
+// already waiting keeps its evidence.
+func TestAnItemSetAsideAtOnceWaitsForAnOperatorFromItsFirstFailure(t *testing.T) {
+	n := seedNetwork(t)
+	counted, fresh := uuid.New(), uuid.New()
+	sweeps := []string{SweepPlanning, SweepItem}
+	testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
+		item := func(wallet uuid.UUID) Item {
+			return Item{Lane: SweepItem, ID: wallet, BlockchainID: n.blockchainID, ChainAssetID: &n.assetID}
+		}
+		if err := Fail(db, item(counted), "reservation_failed"); err != nil {
+			t.Fatal(err)
+		}
+		for _, wallet := range []uuid.UUID{counted, fresh} {
+			if err := SetAside(db, item(wallet), "deposit_key_mismatch"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := claimable(t, db, true, sweeps,
+			[2]uuid.UUID{counted, n.assetID}, [2]uuid.UUID{fresh, n.assetID}); got != 0 {
+			t.Fatalf("planning sees %d of two wallets set aside", got)
+		}
+		if err := SetAside(db, item(fresh), "another_code"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, wallet := range []uuid.UUID{counted, fresh} {
+		if got := n.state(t, SweepItem, wallet); got != "operator_attention/1/deposit_key_mismatch" {
+			t.Fatalf("the wallet is %s, want set aside at once and keeping its first evidence", got)
+		}
+	}
+}
+
 func TestBackPressureIsNeverTheItemsFault(t *testing.T) {
 	for _, tc := range []struct {
 		err       error

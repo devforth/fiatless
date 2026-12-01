@@ -67,6 +67,17 @@ count falls, lower its pin. A file named after one family inside a shared
 package, such as a door in `internal/ops`, is listed there by name with its
 count too.
 
+## A withdrawal's kind
+
+A payout, a sweep and a gas top-up share `withdrawals`, and only a payout is a
+merchant's. A statement that reads or writes the table decides its kind: a
+merchant's reader (the public API, the console's payout lists and badges, a
+payout webhook) names `kind = 'payout'`, a total labels the kind, and a lane
+reads its own row by its lease. The tests in
+`application/backend/internal/guards/withdrawal_kinds_test.go` pin each such
+statement, the console's too, and each outbox writer, per file: a new one fails
+until it decides and its pin says how.
+
 ## Refusals Go acts on
 
 A database refusal that Go branches on carries a name:

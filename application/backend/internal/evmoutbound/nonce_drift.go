@@ -56,6 +56,9 @@ type treasuryNonceState struct {
 	SunkID       *uuid.UUID `gorm:"column:sunk_id"`
 	SunkPosition *int64     `gorm:"column:sunk_position"`
 	SunkHash     *string    `gorm:"column:sunk_hash"`
+	// A sweep's deposit address, read in Treasury's place: it signs only once the confirmed block shows its next nonce
+	// free (EVM-03), never on the treasury's fail-open path.
+	Deposit bool `gorm:"-"`
 }
 
 // Each network's treasury, the gateway's next nonce for it (0 before its first), and its confirmed and sunk blocks.
@@ -235,7 +238,7 @@ func (s *Store) recordNonceDrift(ctx context.Context, state treasuryNonceState, 
 		if err := tx.Exec(`
 			UPDATE withdrawals
 			   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE blockchain_id = ? AND status = 'queued' AND last_error IS DISTINCT FROM ?`,
+			 WHERE blockchain_id = ? AND status = 'queued' AND kind <> 'sweep' AND last_error IS DISTINCT FROM ?`,
 			treasuryNonceDriftCode, state.BlockchainID, treasuryNonceDriftCode).Error; err != nil {
 			return fmt.Errorf("record the EVM payouts the nonce drift holds back: %w", err)
 		}
@@ -339,7 +342,8 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 			return treasuryNonce{pending: kept.Nonce}, true, nil
 		}
 		nonce, held := w.heldAtCursor(readContext, network, treasury, state, nonce, cursor)
-		if !held || state.BlockID == nil {
+		// A deposit's unread answer holds it with nothing to keep: only an answer past the cursor is kept.
+		if !held || state.BlockID == nil || nonce.pending <= cursor {
 			return nonce, held, nil
 		}
 		return nonce, true, RecordNonceConsumption(db, ConsumedNonceCheck{
@@ -473,6 +477,9 @@ func (w *Worker) heldAtCursor(
 	cursor uint64,
 ) (treasuryNonce, bool) {
 	account, err := w.nonceAtConfirmedBlock(ctx, network, treasury, state)
+	if err != nil && state.Deposit {
+		return nonce, true
+	}
 	if err != nil {
 		if _, warned := w.unreadConfirmed.LoadOrStore(state.BlockchainID, true); !warned {
 			applog.L().Warn("the EVM treasury nonce at the confirmed block went unread, so payouts sign at the "+

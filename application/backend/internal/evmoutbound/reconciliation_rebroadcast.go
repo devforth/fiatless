@@ -1063,7 +1063,7 @@ func validReconciliationRebroadcastHolds(
 	caseRow reconciliationRebroadcastCaseRow,
 	evidence reconciliationEvidenceRow,
 ) bool {
-	if len(holds) != 2 {
+	if len(holds) != heldPurposes(evidence.Kind) {
 		return false
 	}
 	purposes := map[string]bool{}
@@ -1079,16 +1079,18 @@ func validReconciliationRebroadcastHolds(
 		}
 		purposes[hold.Purpose] = true
 	}
-	return purposes["principal"] && purposes["network_fee"]
+	return purposes["network_fee"] && purposes["principal"] == (heldPurposes(evidence.Kind) == 2)
 }
 
 func preparedReconciliationHoldsMatch(
 	prepared PreparedReconciliationRebroadcast,
 	holds []reconciliationRebroadcastHoldRow,
 ) bool {
+	principal := false
 	for _, hold := range holds {
 		switch hold.Purpose {
 		case "principal":
+			principal = true
 			if hold.ID != prepared.PrincipalReservationID ||
 				hold.ReservationToken != prepared.PrincipalReservationToken ||
 				hold.Amount != prepared.PrincipalAmount {
@@ -1104,7 +1106,8 @@ func preparedReconciliationHoldsMatch(
 			return false
 		}
 	}
-	return len(holds) == 2
+	// A sweep's names no principal, as it holds none.
+	return principal == (prepared.PrincipalReservationID != uuid.Nil)
 }
 
 func preparedReconciliationRebroadcast(
@@ -1154,9 +1157,10 @@ func validPreparedReconciliationRebroadcast(prepared PreparedReconciliationRebro
 		prepared.BroadcastAttemptID != uuid.Nil &&
 		prepared.BroadcastAttemptToken != uuid.Nil && prepared.ReconciliationFencingToken > 0 &&
 		prepared.WithdrawalFencingToken > 0 && prepared.ClaimedAttemptCount > 0 && prepared.AttemptNumber > 1 &&
-		prepared.PrincipalReservationID != uuid.Nil && prepared.PrincipalReservationToken != uuid.Nil &&
+		validPrincipalHold(prepared.PrincipalReservationID, prepared.PrincipalReservationToken,
+			prepared.PrincipalAmount) &&
 		prepared.FeeReservationID != uuid.Nil && prepared.FeeReservationToken != uuid.Nil &&
-		prepared.PrincipalAmount != "" && prepared.MaximumFeeAmount != "" &&
+		prepared.MaximumFeeAmount != "" &&
 		validReconciliationOwner(prepared.Owner) && providerIDPattern.MatchString(prepared.ProviderID) &&
 		canonicalEVMTransactionHash(prepared.TxHash) && !prepared.StartedAt.IsZero()
 }

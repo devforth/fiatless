@@ -32,6 +32,8 @@ const heldBackReason = `(
 	                     WHERE hold.blockchain_id = candidate.blockchain_id
 	                       AND hold.status = 'active'
 	                       AND hold.withdrawal_id <> candidate.id
+	                       -- a sweep's fee is its deposit address's to pay
+	                       AND holder.source_address IS NULL
 	                       -- a rejected send requeues with its holds; provably absent, they never spend
 	                       AND NOT (holder.status = 'queued' AND
 	                                xrpl_signed_send_is_provably_absent(holder.id, holder.blockchain_id))), 0)
@@ -110,15 +112,16 @@ func checkReserve(tx *gorm.DB, execution Execution, feeDrops int64) error {
 // A due payout's wait while the node's fee floor is above the payout fee, as Bitcoin's node floor names it.
 const feeFloorHeldBackCode = "fee_below_node_floor"
 
-// Names an unclaimed wait on every due payout.
+// Names an unclaimed wait on every due withdrawal of this instance's kinds.
 func (s *Store) markWaiting(ctx context.Context, networkIDs []uuid.UUID, code string) error {
 	if err := s.db.WithContext(ctx).Exec(`
 		UPDATE withdrawals AS waiting
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE blockchain_id IN ? AND status = 'queued'
 		   AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		   AND last_error IS DISTINCT FROM ?`+unparked("waiting"), code, networkIDs, code).Error; err != nil {
-		return fmt.Errorf("record the XRPL payouts waiting as %s: %w", code, err)
+		   AND last_error IS DISTINCT FROM ?`+s.ownKinds("waiting")+unparked("waiting"),
+		code, networkIDs, code).Error; err != nil {
+		return fmt.Errorf("record the XRPL withdrawals waiting as %s: %w", code, err)
 	}
 	return nil
 }
@@ -127,16 +130,23 @@ func (s *Store) markWaiting(ctx context.Context, networkIDs []uuid.UUID, code st
 func (s *Store) markHeldBack(
 	ctx context.Context, networkIDs []uuid.UUID, feeDrops int64, unfunded bool,
 ) error {
+	return s.markHeld(ctx, networkIDs, heldBackReasonFor(feeDrops, unfunded),
+		` AND `+outbound.LedgerCovers(big.NewInt(feeDrops)))
+}
+
+// Names why each queued withdrawal of this instance's kinds waits unclaimed; reason (NULL where it does not wait) and
+// filter are SQL over alias candidate, constants and integers only.
+func (s *Store) markHeld(ctx context.Context, networkIDs []uuid.UUID, reason, filter string) error {
 	if err := s.db.WithContext(ctx).Exec(`
 		UPDATE withdrawals AS target
 		   SET last_error = held.reason, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		  FROM (SELECT candidate.id, `+heldBackReasonFor(feeDrops, unfunded)+` AS reason
+		  FROM (SELECT candidate.id, `+reason+` AS reason
 		          FROM withdrawals AS candidate
-		         WHERE candidate.blockchain_id IN ? AND candidate.status = 'queued'
-		           AND `+outbound.LedgerCovers(big.NewInt(feeDrops))+unparked("candidate")+`) AS held
+		         WHERE candidate.blockchain_id IN ? AND candidate.status = 'queued'`+
+		filter+s.ownKinds("candidate")+unparked("candidate")+`) AS held
 		 WHERE target.id = held.id AND held.reason IS NOT NULL
 		   AND target.last_error IS DISTINCT FROM held.reason`, networkIDs).Error; err != nil {
-		return fmt.Errorf("record the XRPL payouts waiting on the treasury: %w", err)
+		return fmt.Errorf("record the XRPL withdrawals that wait: %w", err)
 	}
 	return nil
 }
@@ -151,7 +161,7 @@ func (s *Store) needsTreasuryRead(
 		           SELECT 1 FROM withdrawals AS due
 		            WHERE blockchain_id IN ? AND status = 'queued'
 		              AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		              AND attempt_count < max_attempts`+unparked("due")+`))
+		              AND attempt_count < max_attempts`+s.ownKinds("due")+unparked("due")+`))
 		    OR (SELECT count(*) FROM xrpl_account_reserves
 		         WHERE blockchain_id IN ? AND account_address = ?
 		           AND observed_at > clock_timestamp() - interval '10 minutes') < ?

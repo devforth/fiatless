@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fiatless/internal/ledger"
+	"fiatless/internal/models"
 	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 
@@ -29,6 +30,16 @@ var (
 type Store struct {
 	db   *gorm.DB
 	lane *outbound.Store
+	// The sweep instance's view: it claims and recovers sweeps alone, the treasury's every other kind.
+	sweeps bool
+}
+
+// The kinds this store's instance claims and recovers, of alias withdrawal.
+func (s *Store) ownKinds(withdrawal string) string {
+	if s.sweeps {
+		return ` AND ` + withdrawal + `.kind = 'sweep'`
+	}
+	return ` AND ` + withdrawal + `.kind <> 'sweep'`
 }
 
 func NewStore(db *gorm.DB) (*Store, error) {
@@ -48,6 +59,7 @@ type Lease = outbound.Lease
 
 type Execution struct {
 	Lease              Lease
+	Kind               models.WithdrawalKind
 	AmountAtomic       string
 	Amount             string
 	AssetStandard      string
@@ -57,6 +69,10 @@ type Execution struct {
 	NativeDecimals     uint32
 	DestinationAddress string
 	SourceAddress      string
+	// A sweep's: its deposit wallet, its fee cap in sun, and whether it waited on a gas top-up.
+	SourceWalletID *uuid.UUID
+	MaxFeeSun      *big.Int
+	AfterTopUp     bool
 }
 
 type PreparedTransaction struct {
@@ -78,7 +94,9 @@ type SigningRequest struct {
 	MaximumFeeSun   *big.Int
 	// FeeLimitSun caps energy on a contract call; ignored for a native transfer.
 	FeeLimitSun int64
-	ProviderID  string
+	// A sweep's: today's bandwidth price, burned beside the fee limit inside its row's cap.
+	BandwidthPerByte int64
+	ProviderID       string
 	// The worker's pre-claim read; nil skips the treasury fence (direct callers only).
 	Treasury *TreasuryReading
 }
@@ -102,7 +120,11 @@ func (s *Store) claim(
 	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
-	options.CandidateFilter = notHeldOverTheFeeLimit("candidate") + options.CandidateFilter
+	// The payouts' fee-limit hold is the treasury's: a sweep prices its own fee at its claim.
+	options.Sweeps = s.sweeps
+	if !s.sweeps {
+		options.CandidateFilter = notHeldOverTheFeeLimit("candidate") + options.CandidateFilter
+	}
 	var execution Execution
 	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, options,
 		func(tx *gorm.DB, lease Lease) error {
@@ -120,15 +142,20 @@ func (s *Store) claim(
 
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
-		AmountAtomic       string    `gorm:"column:amount_atomic"`
-		Amount             string    `gorm:"column:amount"`
-		AssetStandard      string    `gorm:"column:asset_standard"`
-		AssetDecimals      int       `gorm:"column:asset_decimals"`
-		ContractAddress    *string   `gorm:"column:contract_address"`
-		NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
-		NativeDecimals     int       `gorm:"column:native_decimals"`
-		DestinationAddress string    `gorm:"column:destination_address"`
-		SourceAddress      string    `gorm:"column:source_address"`
+		AmountAtomic       string     `gorm:"column:amount_atomic"`
+		Amount             string     `gorm:"column:amount"`
+		AssetStandard      string     `gorm:"column:asset_standard"`
+		AssetDecimals      int        `gorm:"column:asset_decimals"`
+		ContractAddress    *string    `gorm:"column:contract_address"`
+		NativeAssetID      uuid.UUID  `gorm:"column:native_asset_id"`
+		NativeDecimals     int        `gorm:"column:native_decimals"`
+		DestinationAddress string     `gorm:"column:destination_address"`
+		SourceAddress      string     `gorm:"column:source_address"`
+		Treasury           string     `gorm:"column:treasury"`
+		Kind               string     `gorm:"column:kind"`
+		SourceWalletID     *uuid.UUID `gorm:"column:source_wallet_id"`
+		MaxFeeAtomic       *string    `gorm:"column:max_fee_atomic"`
+		AfterTopUp         bool       `gorm:"column:after_top_up"`
 	}
 	result := tx.Raw(`
 		SELECT (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text
@@ -140,7 +167,12 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
 		       withdrawal.destination_address,
-		       signer.main_address AS source_address`+
+		       -- A sweep leaves its deposit address; every other kind the treasury.
+		       COALESCE(withdrawal.source_address, signer.main_address) AS source_address,
+		       signer.main_address AS treasury,
+		       withdrawal.kind, withdrawal.source_wallet_id,
+		       withdrawal.max_fee_atomic::text AS max_fee_atomic,
+		       withdrawal.after_withdrawal_id IS NOT NULL AS after_top_up`+
 		outbound.ExecutionSource(`
 		   AND asset.standard IN ('native', 'tron_trc20')
 		   AND asset.amount_model = 'atomic_integer'
@@ -158,13 +190,28 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	if row.AssetStandard == "tron_trc20" && row.ContractAddress == nil {
 		return Execution{}, ErrNotAdmitted
 	}
-	return Execution{
-		Lease: lease, AmountAtomic: row.AmountAtomic, Amount: row.Amount,
+	execution := Execution{
+		Lease: lease, Kind: models.WithdrawalKind(row.Kind), AmountAtomic: row.AmountAtomic, Amount: row.Amount,
 		AssetStandard: row.AssetStandard, AssetDecimals: row.AssetDecimals,
 		ContractAddress: row.ContractAddress, NativeChainAssetID: row.NativeAssetID,
 		NativeDecimals:     uint32(row.NativeDecimals),
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
-	}, nil
+		SourceWalletID: row.SourceWalletID, AfterTopUp: row.AfterTopUp,
+	}
+	if execution.Kind != models.WithdrawalKindSweep {
+		return execution, nil
+	}
+	// A sweep pays the bound treasury alone, under its own cap.
+	maxFee, ok := new(big.Int), row.MaxFeeAtomic != nil
+	if ok {
+		_, ok = maxFee.SetString(*row.MaxFeeAtomic, 10)
+	}
+	if !ok || maxFee.Sign() <= 0 || !maxFee.IsInt64() || row.SourceWalletID == nil ||
+		row.DestinationAddress != row.Treasury {
+		return Execution{}, ErrNotAdmitted
+	}
+	execution.MaxFeeSun = maxFee
+	return execution, nil
 }
 
 // The intent insert guard refuses a signing while a previous one could still be included.

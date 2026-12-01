@@ -73,24 +73,29 @@ func (w *Worker) storeRent(treasury TreasuryBalance) {
 var ErrInvalidWorker = errors.New("invalid Solana outbound worker")
 
 func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Worker, error) {
-	if store == nil || node == nil || signer == nil {
+	config, err := config.checked()
+	if store == nil || node == nil || signer == nil || err != nil {
 		return nil, ErrInvalidWorker
 	}
+	return &Worker{store: store, node: node, signer: signer, config: config}, nil
+}
+
+func (config WorkerConfig) checked() (WorkerConfig, error) {
 	config.Owner = strings.TrimSpace(config.Owner)
 	config.ProviderID = strings.TrimSpace(config.ProviderID)
 	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" ||
 		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
 		config.RetryDelay < 0 || config.FeeLamports <= 0 {
-		return nil, ErrInvalidWorker
+		return WorkerConfig{}, ErrInvalidWorker
 	}
-	return &Worker{store: store, node: node, signer: signer, config: config}, nil
+	return config, nil
 }
 
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	due, err := w.store.hasDueWithdrawal(ctx, w.config.NetworkIDs)
+	due, err := w.store.hasDueWithdrawal(ctx, w.config.NetworkIDs, false)
 	if err != nil {
 		return err
 	}
@@ -289,7 +294,7 @@ func judgeDryRun(failure any, tokenTransfer int) dryRunAnswer {
 // The treasury's account for every mint a due payout sends; a mint that will not parse is left out, so held back. A
 // read the node does not answer leaves that mint's payouts waiting on it, never the others' (C-21).
 func (w *Worker) treasuryTokens(ctx context.Context) (map[uuid.UUID]uint64, []uuid.UUID, error) {
-	due, err := w.store.dueSPLAssets(ctx, w.config.NetworkIDs)
+	due, err := w.store.dueSPLAssets(ctx, w.config.NetworkIDs, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -317,33 +322,29 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	return errors.Join(w.store.lane.RequeueStrandedClaims(ctx, w.config.NetworkIDs), w.recoverSigned(ctx))
+	return w.store.recover(ctx, w.config)
 }
 
-// Adoption runs first: a landed transaction is resolved by its hash, never by a timeout.
-func (w *Worker) recoverSigned(ctx context.Context) error {
-	err := w.store.AdoptLanded(ctx, w.config.NetworkIDs)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, ErrStillLive) {
-		return err
+// Every kind of the network's withdrawals, whichever instance runs it; a landed hash is adopted before any timeout.
+func (s *Store) recover(ctx context.Context, config WorkerConfig) error {
+	stranded := s.lane.RequeueStrandedClaims(ctx, config.NetworkIDs)
+	err := s.AdoptLanded(ctx, config.NetworkIDs)
+	if err == nil || !errors.Is(err, ErrStillLive) {
+		return errors.Join(stranded, err)
 	}
 	// Our own newest block stands for the cluster's height too: the node's figure would let it call a live send dead.
-	ingested, err := w.store.scannedHorizon(ctx, w.config.NetworkIDs)
+	ingested, err := s.scannedHorizon(ctx, config.NetworkIDs)
 	if errors.Is(err, ErrStillLive) {
 		// No usable watermark yet.
-		return nil
+		return stranded
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = s.RecoverExpired(ctx, config.Owner, config.NetworkIDs, ingested.BlockHeight, ingested, config.RetryDelay)
 	}
-	err = w.store.RecoverExpired(
-		ctx, w.config.Owner, w.config.NetworkIDs, ingested.BlockHeight, ingested, w.config.RetryDelay)
 	if errors.Is(err, ErrStillLive) {
-		return nil
+		return stranded
 	}
-	return err
+	return errors.Join(stranded, err)
 }
 
 // At once: recovery requeues an unsigned claim only once its lease has expired.

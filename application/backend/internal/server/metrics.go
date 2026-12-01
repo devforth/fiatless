@@ -49,23 +49,24 @@ const webhookDeliveriesSQL = `
 	UNION ALL SELECT status, sum(total)::bigint FROM webhook_delivery_totals GROUP BY status`
 
 // Claimed again at every retry, so one mid-claim counts until its claim signs; a held token's other payouts count
-// through its one row, from which they wait unwritten.
+// through its one row, from which they wait unwritten. A sweep prices its own fee at its claim: no hold holds it.
 const withdrawalsOverTheFeeLimitSQL = `
-	SELECT network_id, sum(waiting)::bigint FROM (
-	    SELECT payout.blockchain_id::text AS network_id, count(*) AS waiting FROM withdrawals AS payout
+	SELECT network_id, kind, sum(waiting)::bigint FROM (
+	    SELECT payout.blockchain_id::text AS network_id, payout.kind, count(*) AS waiting FROM withdrawals AS payout
 	     WHERE payout.status IN ('queued', 'signing') AND payout.last_error = '` + outbound.FeeAboveLimitCode + `'
 	       AND NOT EXISTS (
 	           SELECT 1 FROM signed_transaction_intents AS intent
 	            WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
-	     GROUP BY payout.blockchain_id
+	     GROUP BY payout.blockchain_id, payout.kind
 	    UNION ALL
-	    SELECT held.blockchain_id::text, count(*) FROM outbound_fee_limit_holds AS held
+	    SELECT held.blockchain_id::text, payout.kind, count(*) FROM outbound_fee_limit_holds AS held
 	      JOIN withdrawals AS payout
 	        ON payout.blockchain_id = held.blockchain_id AND payout.chain_asset_id = held.chain_asset_id
-	       AND payout.status = 'queued' AND payout.last_error IS DISTINCT FROM '` + outbound.FeeAboveLimitCode + `'
+	       AND payout.status = 'queued' AND payout.kind <> 'sweep'
+	       AND payout.last_error IS DISTINCT FROM '` + outbound.FeeAboveLimitCode + `'
 	     WHERE ` + sqlfrag.FeeLimitHoldActive + `
-	     GROUP BY held.blockchain_id) AS waiting
-	 GROUP BY network_id`
+	     GROUP BY held.blockchain_id, payout.kind) AS waiting
+	 GROUP BY network_id, kind`
 
 type metricsSample struct {
 	name   string
@@ -142,23 +143,25 @@ type stateCountQuery struct {
 	metric string
 	help   string
 	label  string
-	// Must return exactly two columns: the label value and the count.
+	// A withdrawals count: its kind label is the statement's second column.
+	byKind bool
+	// Must return the label value, the kind when byKind, and the count.
 	sql string
 }
 
 var metricsStateQueries = []stateCountQuery{
 	{
 		metric: "fiatless_withdrawals",
-		help:   "Withdrawals by durable status.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM withdrawals GROUP BY status`,
+		help:   "Withdrawals by durable status and kind (payout, sweep or gas_top_up).",
+		label:  "status", byKind: true,
+		sql: `SELECT status, kind, count(*) FROM withdrawals GROUP BY status, kind`,
 	},
 	{
 		metric: "fiatless_withdrawals_over_the_fee_limit",
-		help: "Payouts whose network fee at today's price is above what their lane may sign, by network; they wait " +
-			"unsigned, spending no attempt, until the price falls or the limit is raised.",
-		label: "network_id",
-		sql:   withdrawalsOverTheFeeLimitSQL,
+		help: "Withdrawals whose network fee at today's price is above what their lane may sign, by network and " +
+			"kind; they wait unsigned, spending no attempt, until the price falls or the limit is raised.",
+		label: "network_id", byKind: true,
+		sql: withdrawalsOverTheFeeLimitSQL,
 	},
 	{
 		metric: "fiatless_webhook_deliveries",
@@ -500,21 +503,28 @@ func (c *metricsCollector) collectStateCounts(
 ) ([]metricsSample, error) {
 	type stateCountRow struct {
 		Label string `gorm:"column:label"`
+		Kind  string `gorm:"column:kind"`
 		Count int64  `gorm:"column:count"`
 	}
 	var rows []stateCountRow
+	columns := "label, count"
+	if query.byKind {
+		columns = "label, kind, count"
+	}
 	statement := fmt.Sprintf(
-		"SELECT label, count FROM (%s) AS grouped(label, count) LIMIT %d",
-		query.sql, metricsMaxSeries)
+		"SELECT %[1]s FROM (%[2]s) AS grouped(%[1]s) LIMIT %[3]d",
+		columns, query.sql, metricsMaxSeries)
 	if err := c.db.WithContext(ctx).Raw(statement).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("collect %s: %w", query.metric, err)
 	}
 	samples := make([]metricsSample, 0, len(rows))
 	for _, row := range rows {
+		labels := map[string]string{query.label: row.Label}
+		if query.byKind {
+			labels["kind"] = row.Kind
+		}
 		samples = append(samples, metricsSample{
-			name: query.metric, kind: "gauge", help: query.help,
-			labels: map[string]string{query.label: row.Label},
-			value:  float64(row.Count),
+			name: query.metric, kind: "gauge", help: query.help, labels: labels, value: float64(row.Count),
 		})
 	}
 	return samples, nil

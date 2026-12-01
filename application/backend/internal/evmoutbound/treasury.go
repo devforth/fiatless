@@ -100,7 +100,7 @@ func (s *Store) claimFundable(
 	ctx context.Context, owner string, leaseDuration time.Duration,
 	networkIDs []uuid.UUID, reading treasuryReading,
 ) (*Execution, error) {
-	return s.claim(ctx, owner, leaseDuration, networkIDs, `
+	return s.claim(ctx, owner, leaseDuration, networkIDs, false, `
 				   AND NOT EXISTS (
 					SELECT 1 FROM withdrawals AS candidate
 					 WHERE candidate.id = withdrawal.id AND `+treasuryHeldBack(reading)+`)`)
@@ -116,7 +116,7 @@ func (s *Store) namePayoutSendHold(ctx context.Context) {
 		    ON runtime.blockchain_id = withdrawal.blockchain_id AND runtime.namespace = 'eip155'
 		 WHERE withdrawal.status = 'queued' AND withdrawal.next_attempt_at <= clock_timestamp()
 		   AND withdrawal.attempt_count < withdrawal.max_attempts
-		   AND NOT ` + sqlfrag.NoRepeatHold("withdrawal")).Scan(&repeated).Error; err != nil {
+		   AND NOT ` + outbound.NoRepeatHold("withdrawal")).Scan(&repeated).Error; err != nil {
 		applog.L().Warn("could not read what holds a payout back", "lane", "evm", "error", err)
 	}
 	for _, network := range repeated {
@@ -138,7 +138,7 @@ func (s *Store) markTreasuryHeldBack(ctx context.Context, reading treasuryReadin
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE candidate.blockchain_id IN ?
 		   AND candidate.chain_asset_id IN ?
-		   AND candidate.status = 'queued'
+		   AND candidate.status = 'queued' AND candidate.kind <> 'sweep'
 		   AND candidate.last_error IS DISTINCT FROM ?
 		   AND `+treasuryHeldBack(reading),
 		treasuryHeldBackCode, networkIDs, assetIDs, treasuryHeldBackCode).Error; err != nil {
@@ -173,7 +173,7 @@ func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) (
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 WHERE withdrawal.blockchain_id IN ?
-		   AND withdrawal.status = 'queued'
+		   AND withdrawal.status = 'queued' AND withdrawal.kind <> 'sweep'
 		   AND withdrawal.next_attempt_at <= clock_timestamp()
 		   -- A recovery reads behind a spent one too: its last attempt may be the transaction still coming.
 		   AND (withdrawal.attempt_count < withdrawal.max_attempts OR (SELECT public.recovery_hold_open()))
@@ -197,7 +197,7 @@ func (s *Store) dueBehindTheScanner(ctx context.Context, networkIDs []uuid.UUID)
 		    ON checkpoint.blockchain_id = withdrawal.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		 WHERE withdrawal.blockchain_id IN ?
-		   AND withdrawal.status = 'queued'
+		   AND withdrawal.status = 'queued' AND withdrawal.kind <> 'sweep'
 		   AND withdrawal.next_attempt_at <= clock_timestamp()
 		   AND withdrawal.attempt_count < withdrawal.max_attempts
 		   AND NOT COALESCE((`+sqlfrag.HealthyCheckpoint+`), false)

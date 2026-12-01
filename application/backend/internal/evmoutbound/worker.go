@@ -65,8 +65,11 @@ type NodeRPC interface {
 type Network struct {
 	Provider string
 	Node     NodeRPC
-	Signer   withdrawal.TransactionSigner
-	Policy   NetworkPolicy
+	// The treasury's key: the treasury instance's alone.
+	Signer withdrawal.TransactionSigner
+	// The network's deposit keys: the sweep instance's alone.
+	DepositKeys *DepositKeys
+	Policy      NetworkPolicy
 	// Its GasPriceOracle predeploy has code: every send also pays an L1 data fee.
 	OPStack bool
 }
@@ -79,6 +82,8 @@ type WorkerConfig struct {
 	RetryDelay         time.Duration
 	// The deepest reorg the networks' scanner follows: nonce evidence counts only once its block is below it.
 	ReorgDepth uint64
+	// The sweep instance: deposit keys sign sweeps alone. Otherwise the treasury's key signs payouts and gas top-ups.
+	Sweeps bool
 }
 
 // Confirmation is not polled here: the canonical scanner ingests the tx and settlement follows.
@@ -96,6 +101,7 @@ type Worker struct {
 	reorgDepth           uint64
 	// Networks whose cursor check at the confirmed block went unread, warned once until it reads again.
 	unreadConfirmed sync.Map
+	sweeps          bool
 }
 
 const defaultParkRefusedSendAfter = 30 * time.Minute
@@ -115,7 +121,12 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 	networkIDs := make([]uuid.UUID, 0, len(networks))
 	episodes := new(NonceTooLowEpisodes)
 	for id, network := range networks {
-		if id == uuid.Nil || network.Node == nil || network.Signer == nil ||
+		// Each instance holds one kind of key: the treasury's, or the network's deposit keys.
+		keyed := network.Signer != nil && network.DepositKeys == nil
+		if config.Sweeps {
+			keyed = network.Signer == nil && network.DepositKeys != nil && network.DepositKeys.BlockchainID() == id
+		}
+		if id == uuid.Nil || network.Node == nil || !keyed ||
 			!providerIDPattern.MatchString(network.Provider) || network.Policy.Validate() != nil {
 			return nil, errors.New("invalid EVM withdrawal worker network binding")
 		}
@@ -130,11 +141,14 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 		observationTimeout: config.ObservationTimeout,
 		broadcastTimeout:   config.BroadcastTimeout, retryDelay: config.RetryDelay,
 		parkRefusedSendAfter: defaultParkRefusedSendAfter,
-		reorgDepth:           config.ReorgDepth,
+		reorgDepth:           config.ReorgDepth, sweeps: config.Sweeps,
 	}, nil
 }
 
 func (w *Worker) ProcessNext(ctx context.Context) error {
+	if w.sweeps {
+		return w.processSweep(ctx)
+	}
 	// Before the claim: a claim spends an attempt, and an unanswered read is not a delivery.
 	reading, err := w.readTreasuries(ctx)
 	rollup, rollupErr := w.priceRollupFees(ctx, reading)
@@ -241,16 +255,24 @@ func (w *Worker) processFundable(
 			applog.L().Warn("the EVM token's cleared refusal was not recorded; payouts continue", "error", err)
 		}
 	}
+	return w.signAndSend(ctx, deadline, network, execution, network.Signer, estimate)
+}
+
+// Holds, nonce and signature in one transaction, then the send under the canonical gate; never signs twice.
+func (w *Worker) signAndSend(
+	ctx context.Context, deadline time.Time, network Network, execution *Execution,
+	signer withdrawal.TransactionSigner, estimate SignedAttemptEstimate,
+) error {
 	renewed, err := w.store.Renew(ctx, execution.Lease, w.leaseDuration)
 	if err != nil {
 		return err
 	}
 	execution.Lease = renewed
-	prepared, err := w.store.PrepareSignedAttempt(ctx, execution.Lease, network.Signer, estimate)
+	prepared, err := w.store.PrepareSignedAttempt(ctx, execution.Lease, signer, estimate)
 	// The reservation guard refused inside a rolled-back preparation: nothing was signed and the lease holds.
 	w.waitOutScanner(ctx, deadline, func() (uuid.UUID, bool) {
 		return execution.BlockchainID, errors.Is(err, ErrCanonicalCheckpointUnavailable)
-	}, func() { prepared, err = w.store.PrepareSignedAttempt(ctx, execution.Lease, network.Signer, estimate) },
+	}, func() { prepared, err = w.store.PrepareSignedAttempt(ctx, execution.Lease, signer, estimate) },
 		"step", "reservation", "withdrawal_id", execution.Lease.WithdrawalID)
 	if err != nil {
 		cleanupContext, cancel := w.persistenceContext(ctx)
@@ -372,7 +394,7 @@ func (w *Worker) reconcileClaimed(ctx context.Context) error {
 	if !ok {
 		return w.retryReconciliation(ctx, lease, reconciliationEvidenceInvalidCode)
 	}
-	signed, sender, err := reconciliationTransaction(lease, network)
+	signed, sender, err := reconciliationTransaction(lease)
 	if err != nil {
 		return w.retryReconciliation(ctx, lease, reconciliationEvidenceInvalidCode)
 	}
@@ -486,18 +508,16 @@ func (w *Worker) reconcileClaimed(ctx context.Context) error {
 	return nil
 }
 
-func reconciliationTransaction(
-	lease ReconciliationLease,
-	network Network,
-) (*types.Transaction, common.Address, error) {
+// The bytes' sender is the row's: a sweep's deposit address, every other kind the treasury.
+func reconciliationTransaction(lease ReconciliationLease) (*types.Transaction, common.Address, error) {
 	var signed types.Transaction
 	if err := signed.UnmarshalBinary(lease.SignedTransactionBytes()); err != nil ||
 		signed.Hash().Hex() != lease.TxHash || signed.ChainId() == nil || signed.ChainId().Sign() <= 0 {
 		return nil, common.Address{}, errors.New("invalid immutable EVM reconciliation transaction")
 	}
 	sender, err := types.Sender(types.LatestSignerForChainID(signed.ChainId()), &signed)
-	if err != nil || network.Signer.GetAddress() == nil ||
-		common.HexToAddress(network.Signer.GetAddress().String()) != sender {
+	if err != nil || !canonicalLowerAddress(lease.SenderAddress) ||
+		common.HexToAddress(lease.SenderAddress) != sender {
 		return nil, common.Address{}, errors.New("immutable EVM reconciliation signer mismatch")
 	}
 	return &signed, sender, nil
@@ -530,7 +550,7 @@ func (w *Worker) estimate(
 	if network.OPStack != (rollupFee != nil) {
 		return SignedAttemptEstimate{}, errors.New("EVM rollup fee does not match the network")
 	}
-	account := common.HexToAddress(execution.MainAddress)
+	account := common.HexToAddress(execution.Sender())
 	header, err := network.Node.HeaderByNumber(ctx, nil)
 	if err != nil || header == nil || header.Number == nil || header.Number.Sign() < 0 || !header.Number.IsInt64() {
 		return SignedAttemptEstimate{}, errors.New("invalid EVM head observation")
@@ -614,6 +634,8 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, checkpointUnavailableCode)
 	case errors.Is(err, outbound.ErrAccountFrozen):
 		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, outbound.AccountFrozenCode)
+	case errors.Is(err, ErrSweepFeeAboveCeiling):
+		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, outbound.FeeAboveLimitCode)
 	case errors.Is(err, ErrSigningFailed):
 		return w.store.FailPreBroadcast(ctx, lease, "signing_failed", "local transaction signing failed")
 	default:

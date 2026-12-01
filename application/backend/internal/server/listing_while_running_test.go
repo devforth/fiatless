@@ -536,7 +536,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 
 	// WithdrawalsNotLeavingTheQueue reads this series: the payouts are owed work it watches.
 	scrape := api.call(http.MethodGet, "/api/v1/metrics", "", nil)
-	for _, series := range []string{`fiatless_withdrawals{status="queued"} 3`} {
+	for _, series := range []string{`fiatless_withdrawals{kind="payout",status="queued"} 3`} {
 		if scrape.code != http.StatusOK || !strings.Contains(scrape.text, series) {
 			t.Fatalf("the metrics scrape (%d) lacks %s:\n%s", scrape.code, series, scrape.text)
 		}

@@ -257,7 +257,7 @@ func TestTheTreasuryHoldRunsAsTheRoleItActuallyHas(t *testing.T) {
 func TestATronTreasuryProbeTheNodeDoesNotAnswerHoldsNothing(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
-	node.fault = &TronSweepRPCError{cause: errors.New("dial tcp: connection refused")}
+	node.fault = &TronSweepRPCError{Cause: errors.New("dial tcp: connection refused")}
 	item := planTronTokenItem(t, f)
 	logs := captureWorkerLog(t)
 	for pass := range 3 {

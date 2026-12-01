@@ -27,7 +27,12 @@ func (s *Store) Broadcast(
 	}
 	return s.lane.Broadcast(ctx, prepared.Prepared, outbound.HoldInSigning, 0,
 		func(ctx context.Context, _ []byte) (SendOutcome, string, error) {
-			return send(ctx, prepared.EncodedTransaction())
+			outcome, reference, err := send(ctx, prepared.EncodedTransaction())
+			// "Already processed" names no signature: the cluster holds these very bytes.
+			if outcome == SendAccepted && reference == "" {
+				reference = prepared.TxHash
+			}
+			return outcome, reference, err
 		})
 }
 

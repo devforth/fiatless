@@ -148,7 +148,7 @@ func (f *fixture) closeOldestWindow(t *testing.T, node *simulatedNode) {
 // Recovery asks node for the treasury, as the worker's recovery does.
 func (f *fixture) drainRecovery(t *testing.T, node ReserveReader) {
 	t.Helper()
-	treasury := func(ctx context.Context) (AccountState, error) { return node.AccountState(ctx, treasuryAddress) }
+	treasury := node.AccountState
 	for {
 		err := f.store.Recover(context.Background(), "recovery-1",
 			[]uuid.UUID{f.blockchainID}, 0, treasury)

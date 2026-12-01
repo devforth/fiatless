@@ -66,16 +66,16 @@ func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 	  FROM chain_assets AS asset
 	 WHERE asset.id = candidate.chain_asset_id)`,
 		treasury.Lamports, treasury.RentExemptLamports, keptForConsolidation(feeLamports), feeLamports,
-		treasury.TokenAccountRentLamports, unreadAsset(treasury.Unread), tokenAtomic(treasury.Tokens))
+		treasury.TokenAccountRentLamports, candidateAssetIn(treasury.Unread), tokenAtomic(treasury.Tokens))
 }
 
-// C-21: a mint whose balance the node did not answer holds only its own payouts, as a node wait; never a zero.
-func unreadAsset(unread []uuid.UUID) string {
-	if len(unread) == 0 {
+// Whether the candidate's asset is one of these; C-21: an unread mint holds back only its own withdrawals.
+func candidateAssetIn(assets []uuid.UUID) string {
+	if len(assets) == 0 {
 		return "false"
 	}
-	quoted := make([]string, 0, len(unread))
-	for _, assetID := range unread {
+	quoted := make([]string, 0, len(assets))
+	for _, assetID := range assets {
 		quoted = append(quoted, "'"+assetID.String()+"'::uuid")
 	}
 	return "candidate.chain_asset_id IN (" + strings.Join(quoted, ", ") + ")"
@@ -142,29 +142,34 @@ func checkTreasuryFloor(
 func (s *Store) markHeldBack(
 	ctx context.Context, networkIDs []uuid.UUID, treasury TreasuryBalance, feeLamports int64,
 ) error {
+	return s.markWaiting(ctx, networkIDs, heldBackReason(treasury, feeLamports),
+		outbound.ClaimedKinds("candidate", false)+` AND `+outbound.LedgerCovers(big.NewInt(feeLamports)))
+}
+
+// reason and filter are SQL over alias candidate, built from integers and UUIDs only.
+func (s *Store) markWaiting(ctx context.Context, networkIDs []uuid.UUID, reason, filter string) error {
 	if err := s.db.WithContext(ctx).Exec(`
 		UPDATE withdrawals AS target
 		   SET last_error = held.reason, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		  FROM (SELECT candidate.id, `+heldBackReason(treasury, feeLamports)+` AS reason
+		  FROM (SELECT candidate.id, `+reason+` AS reason
 		          FROM withdrawals AS candidate
-		         WHERE candidate.blockchain_id IN ? AND candidate.status = 'queued'
-		           AND `+outbound.LedgerCovers(big.NewInt(feeLamports))+`) AS held
+		         WHERE candidate.blockchain_id IN ? AND candidate.status = 'queued'`+filter+`) AS held
 		 WHERE target.id = held.id AND held.reason IS NOT NULL
 		   AND target.last_error IS DISTINCT FROM held.reason`, networkIDs).Error; err != nil {
-		return fmt.Errorf("record the Solana payouts waiting on the treasury: %w", err)
+		return fmt.Errorf("record the Solana withdrawals waiting on the treasury: %w", err)
 	}
 	return nil
 }
 
-// Lets an idle cycle skip the node entirely.
-func (s *Store) hasDueWithdrawal(ctx context.Context, networkIDs []uuid.UUID) (bool, error) {
+// Lets an idle cycle skip the node entirely; each instance asks only of the kinds it claims.
+func (s *Store) hasDueWithdrawal(ctx context.Context, networkIDs []uuid.UUID, sweeps bool) (bool, error) {
 	var due bool
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (
-		    SELECT 1 FROM withdrawals
-		     WHERE blockchain_id IN ? AND status = 'queued'
-		       AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		       AND attempt_count < max_attempts)
+		    SELECT 1 FROM withdrawals AS withdrawal
+		     WHERE withdrawal.blockchain_id IN ? AND withdrawal.status = 'queued'
+		       AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
+		       AND withdrawal.attempt_count < withdrawal.max_attempts`+outbound.ClaimedKinds("withdrawal", sweeps)+`)
 	`, networkIDs).Row().Scan(&due); err != nil {
 		return false, fmt.Errorf("look for a due Solana withdrawal: %w", err)
 	}
@@ -176,7 +181,7 @@ type dueSPLAsset struct {
 	Mint         string    `gorm:"column:mint"`
 }
 
-func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID) ([]dueSPLAsset, error) {
+func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID, sweeps bool) ([]dueSPLAsset, error) {
 	var assets []dueSPLAsset
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT DISTINCT asset.id AS chain_asset_id, asset.identity ->> 'mint' AS mint
@@ -185,10 +190,10 @@ func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID) ([]due
 		    ON asset.id = withdrawal.chain_asset_id AND asset.standard = 'solana_spl'
 		 WHERE withdrawal.blockchain_id IN ? AND withdrawal.status = 'queued'
 		   AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
-		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		   AND withdrawal.attempt_count < withdrawal.max_attempts`+outbound.ClaimedKinds("withdrawal", sweeps)+`
 		   AND asset.identity ->> 'mint' IS NOT NULL
 	`, networkIDs).Scan(&assets).Error; err != nil {
-		return nil, fmt.Errorf("list the Solana token payouts that are due: %w", err)
+		return nil, fmt.Errorf("list the Solana token withdrawals that are due: %w", err)
 	}
 	return assets, nil
 }

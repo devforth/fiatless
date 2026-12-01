@@ -358,7 +358,7 @@ UNION ALL` + sqlfrag.BitcoinUnsweptDeposits + `
 
 // On chain means in a block; any transaction the payout signed counts, as Bitcoin versions spend the same coins.
 const unlandedPayoutsQuery = `
-SELECT withdrawal.blockchain_id::text AS network_id,
+SELECT withdrawal.blockchain_id::text AS network_id, withdrawal.kind,
        extract(epoch FROM clock_timestamp() - min(withdrawal.broadcast_at)) AS seconds
   FROM withdrawals AS withdrawal
  WHERE withdrawal.status IN ('broadcast', 'confirming')
@@ -372,7 +372,7 @@ SELECT withdrawal.blockchain_id::text AS network_id,
          JOIN chain_transactions AS landed
            ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
         WHERE intent.withdrawal_id = withdrawal.id AND landed.inclusion_position IS NOT NULL)
- GROUP BY withdrawal.blockchain_id
+ GROUP BY withdrawal.blockchain_id, withdrawal.kind
  LIMIT %d`
 
 // The payout lane refreshes a drift on every tick it holds payouts back; an older one says nothing waits on it.
@@ -388,10 +388,11 @@ var stalledLanes = []struct {
 	lane, waiting, progressed string
 }{
 	{
+		// A merchant's payouts alone: a sweep that finishes is no payout's progress.
 		lane: "payouts",
-		waiting: `SELECT min(created_at) FROM withdrawals WHERE blockchain_id = network.id
+		waiting: `SELECT min(created_at) FROM withdrawals WHERE blockchain_id = network.id AND kind = 'payout'
 		             AND status IN ('queued', 'signing', 'broadcast', 'confirming')`,
-		progressed: `SELECT max(completed_at) FROM withdrawals WHERE blockchain_id = network.id
+		progressed: `SELECT max(completed_at) FROM withdrawals WHERE blockchain_id = network.id AND kind = 'payout'
 		                AND completed_at IS NOT NULL`,
 	},
 	{
@@ -440,6 +441,7 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 	}
 	var unlanded []struct {
 		NetworkID string  `gorm:"column:network_id"`
+		Kind      string  `gorm:"column:kind"`
 		Seconds   float64 `gorm:"column:seconds"`
 	}
 	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(unlandedPayoutsQuery, metricsMaxSeries)).
@@ -504,9 +506,9 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 	for _, row := range unlanded {
 		samples = append(samples, metricsSample{
 			name: "fiatless_withdrawal_unlanded_seconds", kind: "gauge",
-			help: "Seconds since the oldest broadcast or confirming payout whose transaction is not on chain " +
-				"was broadcast.",
-			labels: map[string]string{"network_id": row.NetworkID}, value: row.Seconds,
+			help: "Seconds since the oldest broadcast or confirming withdrawal of its kind whose transaction is not " +
+				"on chain was broadcast.",
+			labels: map[string]string{"network_id": row.NetworkID, "kind": row.Kind}, value: row.Seconds,
 		})
 	}
 	for _, row := range stalled {

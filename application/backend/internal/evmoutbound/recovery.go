@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fiatless/internal/dbclock"
+	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -167,6 +168,7 @@ type recoveryCandidate struct {
 	IntentSignedBy        string     `gorm:"column:intent_signed_by"`
 	IntentSignedAt        time.Time  `gorm:"column:intent_signed_at"`
 	WithdrawalID          uuid.UUID  `gorm:"column:withdrawal_id"`
+	WithdrawalKind        string     `gorm:"column:withdrawal_kind"`
 	WithdrawalBlockchain  uuid.UUID  `gorm:"column:withdrawal_blockchain_id"`
 	WithdrawalAssetID     uuid.UUID  `gorm:"column:withdrawal_asset_id"`
 	WithdrawalOwner       string     `gorm:"column:withdrawal_owner"`
@@ -214,6 +216,7 @@ func recoveryLockCandidate(
 		       intent.signed_by AS intent_signed_by,
 		       intent.signed_at AS intent_signed_at,
 		       withdrawal.id AS withdrawal_id,
+		       withdrawal.kind AS withdrawal_kind,
 		       withdrawal.blockchain_id AS withdrawal_blockchain_id,
 		       withdrawal.chain_asset_id AS withdrawal_asset_id,
 		       withdrawal.lease_owner AS withdrawal_owner,
@@ -346,7 +349,7 @@ func recoveryStructuralEvidenceValid(
 		allocation.AllocatedBy != candidate.AttemptWorker || allocation.Status != "signed" ||
 		allocation.SignedAt == nil || !allocation.SignedAt.Equal(candidate.IntentSignedAt) ||
 		allocation.BroadcastAt != nil || !canonicalLowerAddress(allocation.Address) ||
-		len(reservations) != 2 {
+		len(reservations) != heldPurposes(candidate.WithdrawalKind) {
 		return false
 	}
 
@@ -364,7 +367,15 @@ func recoveryStructuralEvidenceValid(
 			return false
 		}
 	}
-	return seen["principal"] && seen["network_fee"]
+	return seen["network_fee"] && seen["principal"] == (heldPurposes(candidate.WithdrawalKind) == 2)
+}
+
+// How many holds a withdrawal signs under: a sweep its fee alone, every other kind its principal too.
+func heldPurposes(kind string) int {
+	if kind == string(models.WithdrawalKindSweep) {
+		return 1
+	}
+	return 2
 }
 
 func recoveryCryptographicEvidenceValid(candidate recoveryCandidate, allocation recoveryAllocation) bool {

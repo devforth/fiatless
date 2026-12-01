@@ -236,13 +236,17 @@ func TestTheGapFillDoorLeavesADepositAddresssGapToAnOperator(t *testing.T) {
 	t.Parallel()
 	fixture, prepared, _ := evictedPayoutFixture(t)
 	wallet := testutil.SeedDepositWallet(t, fixture.db, fixture.blockchainID, "gap-fill-deposit")
-	// No lane signs a sweep yet: the fixture's payout, recast.
+	// The fixture's payout, recast: the payout events it announced before are the fixture's, as no sweep announces any.
 	testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			UPDATE withdrawals SET kind = 'sweep', source_wallet_id = wallet.id, source_address = wallet.address,
 			       max_fee_atomic = 21000, external_id = NULL
 			  FROM deposit_wallets AS wallet
 			 WHERE wallet.id = ? AND withdrawals.id = ?`, wallet, prepared.WithdrawalID)
+	})
+	testutil.WithTriggersDisabled(t, fixture.db, "outbox_events", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE outbox_events SET payload = payload || '{"fixture": true}'
+			WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?`, prepared.WithdrawalID.String())
 	})
 	_, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
 	requireGapFillRefusal(t, err, ops.GapFillNotTheTreasury)

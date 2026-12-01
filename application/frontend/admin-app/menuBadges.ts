@@ -45,7 +45,7 @@ export const CASE_BADGE_SQL: Readonly<Partial<Record<CaseKind["id"], string>>> =
 // When it failed is its completed_at (ck_withdrawals_terminal); updated_at moves on later writes.
 export const FAILED_PAYOUTS_SQL = `
   SELECT count(*)::int AS n FROM public.withdrawals
-   WHERE status = 'failed' AND completed_at > now() - interval '24 hours'
+   WHERE kind = 'payout' AND status = 'failed' AND completed_at > now() - interval '24 hours'
 `;
 
 // This mode's live scanners that are halted, failing or stale (an unknown staleness counts). A console-added EVM

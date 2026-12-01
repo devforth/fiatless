@@ -375,7 +375,7 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 	if err != nil {
 		return nil, err
 	}
-	treasury, err := evmsweep.NewTronSweepNode(c.grpcClient)
+	treasury, err := tronoutbound.NewReadNode(c.grpcClient)
 	if err != nil {
 		return nil, err
 	}
@@ -396,10 +396,10 @@ func (c *tronChain) tronscanClient() *tronscan.Client {
 	return c.tronscan
 }
 
-// Sends through the outbound node, reads the treasury through the sweep lane's read-only one.
+// Sends through the outbound node, reads the treasury through the read-only one.
 type tronOutboundNode struct {
 	*tronoutbound.NodeRPC
-	*evmsweep.TronSweepNode
+	*tronoutbound.ReadNode
 }
 
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
