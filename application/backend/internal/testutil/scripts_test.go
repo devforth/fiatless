@@ -127,7 +127,7 @@ func TestTheTestServerStartDropsTheDatabasesOfGoneTestBinariesAlone(t *testing.T
 	const gone = 99999999 // above any kernel's pid_max
 	live := os.Getpid()
 	databases := []string{
-		"fiatless", "postgres", "template1", "nile2", "t_custom",
+		"fiatless", "postgres", "template1", "teststack", "t_custom",
 		fmt.Sprintf("t_server_%d_1_template", gone),
 		fmt.Sprintf("t_server_%d_1_17", gone),
 		fmt.Sprintf("t_runtime_%d_2_3", gone),
