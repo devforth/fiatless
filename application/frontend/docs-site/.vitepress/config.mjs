@@ -21,7 +21,8 @@ import { markSvg, shikiThemes } from './tokens.mjs'
 const inputs = loadInputs()
 const openapi = mergedSpec(inputs.spec, inputs.catalog)
 const assets = join(siteRoot, '../admin-app/custom/assets')
-const base = '/'
+// GitHub Pages serves the site under /fiatless/ (.github/workflows/docs.yml).
+const base = process.env.DOCS_BASE || '/'
 
 // The landing: DOCS_SITE_URL; without it a build links the docs root, never the local preview's landing.
 export const siteUrl = (env) => env.DOCS_SITE_URL || (env.NODE_ENV === 'production' ? '/' : 'http://127.0.0.1:28808/')

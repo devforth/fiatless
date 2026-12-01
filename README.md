@@ -79,8 +79,9 @@ create an address, take a payment, send a payout.
 
 ## Documentation
 
-- [API and webhooks](application/frontend/docs-site/index.md): the docs site;
-  `npm ci && npm run dev` in `application/frontend/docs-site` serves it locally.
+- [API and webhooks](https://devforth.github.io/fiatless/): the docs site, with the API reference and the
+  webhook events. Its source is [application/frontend/docs-site](application/frontend/docs-site/index.md);
+  `npm ci && npm run dev` there serves it locally.
 - [Runbooks](docs/runbooks): deploy, backups, nodes, recovery, and the
   [mainnet launch checklist](docs/runbooks/mainnet-launch-checklist.md).
 - [`.env.example`](.env.example): every setting.
