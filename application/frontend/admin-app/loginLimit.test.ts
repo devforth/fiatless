@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ACCOUNT_LIMIT, ADDRESS_LIMIT, FAMILIAR_FOR, LoginLimit, tooManyFailures } from "./loginLimit.js";
+import { ACCOUNT_LIMIT, ADDRESS_LIMIT, FAMILIAR_FOR, LoginLimit, MAX_KEYS, tooManyFailures } from "./loginLimit.js";
 
 const MINUTE = 60_000;
 
@@ -134,6 +134,15 @@ test("only a counted try is given back or reported: a held one, or a sign-in the
   limit.succeeded({});
   limit.succeeded(held);
   assert.ok(limit.attempt("owner@example.com", "192.0.2.99", {}) > 0, "an uncounted success gave a try back");
+});
+
+test("memory stays bounded: past MAX_KEYS names, the oldest count goes first", () => {
+  const { fail, pass } = limitAt();
+  for (let failure = 1; failure <= 10; failure += 1) fail("owner@example.com", `192.0.2.${failure}`);
+  for (let name = 1; name < MAX_KEYS; name += 1) fail(`guess-${name}@example.com`, null);
+  assert.equal(pass("owner@example.com", "203.0.113.1"), 1_000, "a count went before the map was full");
+  fail("guess-last@example.com", null);
+  assert.equal(pass("owner@example.com", "203.0.113.2"), 0, "the map grew past MAX_KEYS");
 });
 
 test("the refusal says how long to wait, in seconds under a minute", () => {

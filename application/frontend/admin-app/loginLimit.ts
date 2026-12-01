@@ -27,7 +27,7 @@ export const ACCOUNT_LIMIT: Rule = { free: 10, firstWait: 1_000, maxWait: 15 * M
 export const FAMILIAR_FOR = 30 * 24 * 60 * MINUTE;
 
 // shortcut: in memory and oldest-first capped, so a restart or a flood of names forgets counts; use the database if that matters.
-const MAX_KEYS = 100_000;
+export const MAX_KEYS = 100_000;
 
 // A Map keeps insertion order, so the oldest entries go first.
 function remember<V>(map: Map<string, V>, key: string, value: V): void {
