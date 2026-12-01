@@ -6,13 +6,9 @@ before anything else.
 ## Reporting a vulnerability
 
 Report privately: open this repository's **Security** tab and choose **Report a
-vulnerability** (GitHub's private vulnerability reporting). Do not open a
-public issue, pull request or discussion for it, and do not test against an
-install you do not run.
-
-If you cannot use GitHub's form, write to:
-
-> TODO(owner): add the security contact address before the repository goes public.
+vulnerability** (GitHub's private vulnerability reporting). That form is the
+one channel for security reports. Do not open a public issue, pull request or
+discussion for it, and do not test against an install you do not run.
 
 Include what you can of:
 
@@ -25,10 +21,10 @@ Include what you can of:
 
 ## What happens next
 
-- We aim to acknowledge a report within 3 working days, and to confirm or
-  refute it within 10.
-- We keep you informed while we fix it and agree a disclosure date with you,
-  by default no later than 90 days after the report.
+- We acknowledge a report as soon as we can, in the draft advisory GitHub
+  opens for it, and tell you there whether we can reproduce it.
+- We keep you informed there while we fix it, and agree a disclosure date
+  with you.
 - We publish a GitHub security advisory with the fix and credit you in it
   unless you ask us not to.
 
