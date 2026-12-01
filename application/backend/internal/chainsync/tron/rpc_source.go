@@ -48,6 +48,9 @@ const (
 
 var errInfoMissing = errors.New("has no transaction info")
 
+// A note java-tron may add in a later release; the operator's pass skips it as it does an unreadable body.
+var errNoteUnclassified = errors.New("this decoder cannot classify")
+
 func namedIfTooLarge(err error) error {
 	if !grpcclient.ResponseTooLarge(err) && !errors.Is(err, javaproto.ErrBodyTooLarge) {
 		return err
@@ -66,7 +69,7 @@ type RPCSource struct {
 
 type RPCSourceConfig struct {
 	Clock func() time.Time
-	// Transaction id to block hash: unreadable contracts an operator proved touch no tracked address.
+	// Transaction id to block hash: unreadable contracts or notes an operator proved touch no tracked address.
 	PassUnreadable map[string]string
 }
 
@@ -205,7 +208,7 @@ func (s *RPCSource) block(
 				"%w: java-tron keeps transaction infos only with storage.transHistory.switch on; turn it on, or point "+
 					"TRON_NODE_ADDRESS at a node that keeps them", err)}
 		}
-		if errors.Is(err, javaproto.ErrRefused) {
+		if errors.Is(err, javaproto.ErrRefused) || errors.Is(err, errNoteUnclassified) {
 			// Passed only while still unreadable, and only in the block the operator's proof named.
 			if s.passUnreadable[hex.EncodeToString(transaction.GetTxid())] == header.Hash {
 				continue
@@ -594,9 +597,8 @@ func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error)
 			continue
 		}
 		if !known {
-			return nil, fmt.Errorf(
-				"internal transaction %d carries %d SUN under a note %q this decoder cannot classify",
-				index, sun, note)
+			return nil, fmt.Errorf("internal transaction %d carries %d SUN under a note %q %w",
+				index, sun, note, errNoteUnclassified)
 		}
 		if !moves {
 			continue

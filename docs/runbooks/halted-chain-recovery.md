@@ -121,6 +121,11 @@ names the block number, its hash and the transaction:
 tron_contract_unreadable: Tron block 72441760 0000000004515fa0…: decode Tron transfer contract 9c78f385…: protobuf-java refuses this encoding: …
 ```
 
+An internal transaction under a note this release cannot classify, one a
+later java-tron release may add, is refused the same way and under the same
+reason, with `last_error` ending `under a note "<note>" this decoder cannot
+classify`. It goes through the same door below.
+
 Every Tron money lane waits behind that block: later deposits go unseen, and
 payouts and sweeps stay fenced by the stale checkpoint. A history job that
 reaches the block waits too, as `history_tron_contract_unreadable`, spending
@@ -194,7 +199,8 @@ while it stays unreadable: the block's other transactions are read as usual,
 a release that can read it decodes it again, and a reorg that moves it to
 another block stops the scanner for a new proof. Within a scan interval
 `last_error` clears and `last_successful_scan_at` advances. Only an unreadable
-body can be passed; any other refusal of a Tron block is a different finding.
+body or an unclassified note can be passed; any other refusal of a Tron block
+is a different finding.
 Remove the entry once a release reads the transaction.
 
 ## A Solana transaction the scanner cannot read

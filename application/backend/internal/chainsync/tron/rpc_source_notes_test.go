@@ -2,10 +2,13 @@ package tron
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
 
+	"fiatless/internal/chainsync/scan"
 	api "fiatless/pkg/proto/tron/api"
 	core "fiatless/pkg/proto/tron/core"
 )
@@ -96,6 +99,44 @@ func TestSourceRefusesNotesThatOnlyResembleJavaTrons(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "note \""+note+"\" this decoder cannot classify") {
 			t.Fatalf("note %q: error = %v, want a named refusal", note, err)
 		}
+	}
+}
+
+// An unclassified note waits under the unreadable reason, and the operator's pass skips that transaction alone.
+func TestAnUnclassifiedNoteIsPassedOnlyInItsBlock(t *testing.T) {
+	info := successInfo(0x83, 0)
+	info.InternalTransactions = []*core.InternalTransaction{
+		notedLeg("withdrawExpireUnfreezeWhileSleeping", 0xcc, 0x44, trx(1))}
+	rpc := &fakeTronRPC{
+		blocks: map[int64]*api.BlockExtention{61: testBlock(61, 61, 60,
+			contractCall(t, 0x83, 0x11, 0xcc, 0, true), transferTransaction(t, 0x84, 0x11, 0x22, 5))},
+		infos: map[int64][]*core.TransactionInfo{61: {info, successInfo(0x84, 0)}},
+	}
+	read := func(pass map[string]string) (scan.BlockEnvelope[Observation], error) {
+		source, err := NewRPCSource(rpc, RPCSourceConfig{PassUnreadable: pass})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source.Block(context.Background(), 61)
+	}
+	header, err := newTestSource(t, rpc).Header(context.Background(), 61)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txID := hex.EncodeToString(rawHash(0x83))
+
+	_, err = read(nil)
+	var named *scan.ReadFailure
+	if !errors.As(err, &named) || named.Reason != ContractUnreadable ||
+		!strings.Contains(err.Error(), txID) || !strings.Contains(err.Error(), header.Hash) {
+		t.Fatalf("error = %v, want a %s read failure naming the transaction and block", err, ContractUnreadable)
+	}
+	if _, err := read(map[string]string{txID: strings.Repeat("ab", 32)}); !errors.As(err, &named) {
+		t.Fatalf("a pass proven for another block let this one through: %v", err)
+	}
+	envelope, err := read(map[string]string{txID: header.Hash})
+	if err != nil || len(envelope.Observations) != 1 || envelope.Observations[0].TxHash == txID {
+		t.Fatalf("passed block: %#v, %v; want the other transaction alone", envelope.Observations, err)
 	}
 }
 
