@@ -1,6 +1,8 @@
-# Tron Nile testnet run on top of compose.yml. The mnemonic comes from
-# application/deploy/local/.env (gitignored), never from this file:
-#   docker compose -p nile2 -f compose.yml -f nile.override.yml up -d --wait
+# A local testnet stack on top of compose.yml: Tron Nile, Ethereum Sepolia,
+# BSC testnet, XRPL testnet, Bitcoin signet and, with a node URL, Solana devnet.
+# Seeds come from application/deploy/local/.env (gitignored), never from this
+# file; use fresh testnet-only seeds. From this directory:
+#   docker compose -f compose.yml -f nile.override.yml up -d --wait
 # --wait waits for /readyz, so it fails while any check is degraded, e.g. a
 # network the database scanned that this environment no longer configures.
 # Sweep policies are set per asset in the console.
@@ -81,9 +83,9 @@ services:
       BITCOIN_SWEEP_ENABLED: "true"
       BITCOIN_SWEEP_MINIMUM_SAT: "20000"
 
-  # Bitcoin signet node for the acceptance loop. Signet is the right network
-  # here: a few hundred megabytes, a free faucet, and the same consensus rules
-  # as mainnet. No txindex — the app calls getblock/getblockhash/getblockcount/
+  # Bitcoin signet node for this testnet stack. Signet suits a local stack: a
+  # few hundred megabytes, a free faucet, and the same consensus rules as
+  # mainnet. No txindex — the app calls getblock/getblockhash/getblockcount/
   # getblockchaininfo/getnetworkinfo/estimatesmartfee/sendrawtransaction and
   # never getrawtransaction, so the address index it does need comes from an
   # Esplora instance instead (BITCOIN_HISTORY_INDEX_URL).
