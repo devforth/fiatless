@@ -123,11 +123,26 @@ a shorter wait) when one of two limits holds a password try back:
   that address waits 15 minutes before it may try that account again. A
   correct password clears its count.
 - **One account from anywhere.** After 10 wrong passwords from any
-  addresses, each try from an address the account has not signed in from in
-  the last 30 days waits 1 second, then 2, 4 and so on, up to 15 minutes. A
-  day with no wrong password clears the count. An address the account signed
-  in from skips this wait, so guesses from elsewhere never keep the owner out
-  of their usual address.
+  addresses, each try waits 1 second, then 2, 4 and so on, up to 15 minutes,
+  and every further wrong password starts the wait again. A day with no wrong
+  password clears the count.
+
+A browser that completed a sign-in to the account, password and code, in the
+last 30 days skips the second limit, from any address. It carries a cookie
+the console signed with `ADMINFORTH_SECRET`, so a console restart keeps it,
+and in place of the first limit it has its own: 5 wrong passwords hold that
+browser alone for 15 minutes. Guesses made elsewhere never hold it.
+
+Any other browser can be held for as long as someone keeps guessing at the
+account: a new browser or computer, a cleared cookie, a new account, and the
+bootstrap account at its first sign-in (its email, `admin@fiatless.local`
+unless `ADMINFORTH_BOOTSTRAP_EMAIL` is set, is public). To get in while that
+lasts, sign in from a browser that signed in to the account before, or have
+another account sign in and look up the guessing addresses in the audit log
+(**Held back sign-ins**), then block them at the TLS terminator or firewall.
+The wait ends within 15 minutes of the last counted guess. A console restart
+also clears every count, but a guesser who keeps going holds the account again
+within seconds.
 
 A name no account has is limited the same way, so the answer never shows
 whether an account exists. Each hold on an account writes a **Held back
@@ -137,8 +152,7 @@ hold on a name no account has writes no row, since anyone can make up names:
 the console's log notes it with the address and the wait, never the typed
 name.
 
-The counts live in the console's memory, so a restart clears them and every
-address is unfamiliar until its next correct password.
+The counts live in the console's memory, so a restart clears them.
 
 The address comes from `ADMINFORTH_CLIENT_IP_HEADER` (see
 [production.env.reference](../../application/deploy/production/production.env.reference)).
@@ -147,12 +161,12 @@ Without it, AdminForth takes it from headers any client can send: the last
 `Client-IP`, `X-Host` and similar. It falls back to the connection's own
 address only when none is set or the one set is private. So unless a
 terminator in front overwrites those headers, a client picks its own address:
-it can spread guesses over made-up addresses, spend another address's tries
-and hold that address back, or claim an address the account signed in from.
+it can spread guesses over made-up addresses, or spend another address's tries
+and hold that address back.
 Reach the console only through a TLS terminator that overwrites the header
 you set there on every request. A private address, such as Docker's bridge
 on the local stack, reads as no address, and all such clients share one
-count.
+count, except browsers that signed in.
 
 ## Signing an account out
 

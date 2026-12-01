@@ -21,7 +21,7 @@ import {
   withoutServerOnlyUpdates,
 } from "./twoFactor.js";
 import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
-import { LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
+import { DEVICE_COOKIE, DEVICE_FOR, LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
 import { initLiveUpdates } from "./api/live.js";
 import { TOPIC_DEBOUNCE_MS } from "./custom/liveTopics.js";
 
@@ -212,7 +212,10 @@ async function start() {
     endpoint: (endpoint: Endpoint) => endpoints.set(endpoint.path, endpoint),
   });
   const slug = config.customization.brandNameSlug;
-  return { admin, config, endpoints, AUTH: `adminforth_${slug}_jwt`, PENDING: `adminforth_${slug}_2FaTemporaryJWT` };
+  return {
+    admin, config, endpoints, AUTH: `adminforth_${slug}_jwt`, PENDING: `adminforth_${slug}_2FaTemporaryJWT`,
+    DEVICE: `adminforth_${slug}_${DEVICE_COOKIE}`,
+  };
 }
 
 let started: ReturnType<typeof start> | null = null;
@@ -317,9 +320,9 @@ async function sessionOf(user: { id: string; email: string }): Promise<Jar> {
   return new Map([[AUTH, admin.auth.issueJWT({ username: user.email, pk: user.id, sessionId }, "auth", "1h")]]);
 }
 
-async function secondStep(user: { email: string }, headers: Record<string, string> = {}) {
+async function secondStep(user: { email: string }, headers: Record<string, string> = {}, jar: Jar = new Map()) {
   const { PENDING, AUTH } = await harness();
-  const first = await call("/login", { body: { username: user.email, password: PASSWORD, rememberMe: false }, headers });
+  const first = await call("/login", { body: { username: user.email, password: PASSWORD, rememberMe: false }, headers, jar });
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.ok(!first.cookies.has(AUTH), "the password alone issued a session");
   assert.ok(first.cookies.get(PENDING), "no second step was started");
@@ -543,10 +546,19 @@ test("passwords: an address that fails five times at an account waits, and the r
   assert.equal((await secondStep(user, from("9.9.9.9"))).redirectTo, "/confirm2fa");
 });
 
-test("passwords: ten failures from anywhere hold unfamiliar addresses, never the owner's usual one, and each hold is audited without the password", async (t) => {
+test("passwords: ten failures from anywhere hold every browser but one that completed a sign-in, and each hold is audited without the password", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { DEVICE } = await harness();
   const user = await account("operator");
-  await secondStep(user, from("8.8.4.8"));
+  const password = await secondStep(user, from("8.8.4.8"));
+  assert.equal(password.jar.has(DEVICE), false, "the password alone marked the browser");
+  const signedIn = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!) }, jar: password.jar });
+  const device = new Map([[DEVICE, signedIn.cookies.get(DEVICE)!]]);
+  assert.ok(device.get(DEVICE), "a full sign-in left no device cookie");
+  const marked = payloadOf(device.get(DEVICE)!);
+  assert.equal(marked.account, user.email);
+  assert.equal(marked.exp - marked.iat, DEVICE_FOR / 1000);
+
   for (let failure = 1; failure <= 9; failure += 1) {
     assert.equal((await signIn(user.email, "Guessed-Password-0451", `1.0.0.${failure}`)).status, 401);
   }
@@ -562,7 +574,20 @@ test("passwords: ten failures from anywhere hold unfamiliar addresses, never the
   const elsewhere = await signIn(user.email, PASSWORD, "9.9.9.50");
   assert.equal(elsewhere.body.error, "Too many failed sign-ins. Try again in 1 s.");
   assert.equal(holdsOf(user.id).length, 1, "a held try was audited");
-  assert.equal((await secondStep(user, from("8.8.4.8"))).redirectTo, "/confirm2fa", "the owner's usual address was held");
+  // The cookie alone carries the trust: from a new address, and with no count of it kept, so a restart keeps it.
+  assert.equal((await secondStep(user, from("9.9.9.51"), device)).redirectTo, "/confirm2fa", "the owner's browser was held");
+  assert.equal((await signIn(user.email, PASSWORD, "8.8.4.8")).body.error, "Too many failed sign-ins. Try again in 1 s.",
+    "an address the owner used skipped the wait without the browser's cookie");
+  const other = await account("operator");
+  const otherSignIn = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(other.secret!) }, jar: (await secondStep(other)).jar });
+  const forged = (await harness()).admin.auth.issueJWT({ account: user.email, id: "forged" }, "auth", "1h");
+  for (const [what, value] of [["another account's", otherSignIn.cookies.get(DEVICE)!], ["an auth token as a", forged]]) {
+    assert.ok(value, what);
+    const refused = await call("/login", {
+      body: { username: user.email, password: PASSWORD, rememberMe: false }, headers: from("9.9.9.52"), jar: new Map([[DEVICE, value]]),
+    });
+    assert.equal(refused.body.error, "Too many failed sign-ins. Try again in 1 s.", `${what} device cookie skipped the wait`);
+  }
   t.mock.timers.tick(1_000);
   assert.equal((await secondStep(user, from("9.9.9.50"))).redirectTo, "/confirm2fa", "the wait outlasted itself");
   assert.doesNotMatch(JSON.stringify(rowsOf("audit_events")), /Guessed-Password-0451/);

@@ -42,7 +42,9 @@ A new or changed password needs at least 12 characters, with an uppercase
 letter, a lowercase letter and a digit. A shorter one set earlier still signs
 in until it is changed.
 
-Wrong passwords slow sign-in down but never lock an account for good. See
+Wrong passwords slow sign-in down. A browser that completed a sign-in to the
+account in the last 30 days is never held by guesses made elsewhere. Any other
+browser can be held for as long as someone keeps guessing at the account. See
 [Too many failed sign-ins](../../../docs/runbooks/console-access.md#too-many-failed-sign-ins).
 
 Lost authenticator: a security admin opens the account under Users and clicks

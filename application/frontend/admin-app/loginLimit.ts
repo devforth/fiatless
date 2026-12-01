@@ -1,9 +1,11 @@
-// Password guesses at the console: a strict limit per account and client address, and a growing wait per account.
+// Password guesses at the console: a strict limit per account and client address (or signed-in browser), and a
+// growing wait per account that a browser which completed a sign-in skips.
 
 import { randomUUID } from "node:crypto";
 import AdminForth from "adminforth";
 import type {
-  AfterLoginFailedFunction, BeforeLoginAttemptFunction, BeforeLoginConfirmationFunction, HttpExtra, IAdminForth,
+  AfterLoginFailedFunction, AfterSessionCreatedFunction, BeforeLoginAttemptFunction, BeforeLoginConfirmationFunction,
+  HttpExtra, IAdminForth,
 } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 
@@ -21,10 +23,12 @@ interface Rule {
 
 // Five failures from one address at one account, then 15 minutes; a correct password clears it.
 export const ADDRESS_LIMIT: Rule = { free: 5, firstWait: 15 * MINUTE, maxWait: 15 * MINUTE, forget: 15 * MINUTE };
-// Ten failures from anywhere, then each try from an unfamiliar address waits 1 s, doubling to 15 minutes; forgotten after a quiet day.
+// Ten failures from anywhere, then each try from a browser that never signed in waits 1 s, doubling to 15 minutes;
+// forgotten after a quiet day.
 export const ACCOUNT_LIMIT: Rule = { free: 10, firstWait: 1_000, maxWait: 15 * MINUTE, forget: 24 * 60 * MINUTE };
-// An address that gave the account's password skips the account's wait, so guesses from elsewhere never lock the owner out.
-export const FAMILIAR_FOR = 30 * 24 * 60 * MINUTE;
+// A full sign-in (password and code) leaves this signed cookie; it outlasts a restart, as no count of it is kept.
+export const DEVICE_COOKIE = "login_device";
+export const DEVICE_FOR = 30 * 24 * 60 * MINUTE;
 
 // shortcut: in memory and oldest-first capped, so a restart or a flood of names forgets counts; use the database if that matters.
 export const MAX_KEYS = 100_000;
@@ -83,39 +87,34 @@ const pairOf = (account: string, address: string | null) => `${account}\n${addre
 export class LoginLimit {
   private readonly byAddress = new Failures(ADDRESS_LIMIT);
   private readonly byAccount = new Failures(ACCOUNT_LIMIT);
-  private readonly familiar = new Map<string, number>();
-  private readonly counted = new WeakMap<object, { account: string; address: string | null }>();
+  private readonly counted = new WeakMap<object, { account: string; address: string | null; pair: string; device: boolean }>();
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
   /**
-   * The wait before `account` may be tried from `address`; 0 once this try is counted as failed until its password
-   * proves right. Counted before the check, so parallel guesses cannot pass the limit.
+   * The wait before `account` may be tried from `address`, or from `device`, a browser that completed a sign-in to it;
+   * 0 once this try is counted as failed until its password proves right. Counted before the check, so parallel
+   * guesses cannot pass the limit.
    */
-  attempt(account: string, address: string | null, request: object): number {
+  attempt(account: string, address: string | null, request: object, device: string | null = null): number {
     const now = this.now();
-    const pair = pairOf(account, address);
-    const wait = Math.max(
-      this.byAddress.wait(pair, now),
-      this.isFamiliar(pair, now) ? 0 : this.byAccount.wait(account, now),
-    );
+    // A signed-in browser counts on its own and skips the account's wait, so guesses from elsewhere never hold it.
+    const pair = pairOf(account, device === null ? address : `device ${device}`);
+    const wait = Math.max(this.byAddress.wait(pair, now), device === null ? this.byAccount.wait(account, now) : 0);
     if (wait > 0) return wait;
     this.byAddress.add(pair, now);
     this.byAccount.add(account, now);
-    this.counted.set(request, { account, address });
+    this.counted.set(request, { account, address, pair, device: device !== null });
     return 0;
   }
 
-  /** The password was right: its address is cleared and familiar, and the account gets its try back. */
+  /** The password was right: its address or browser is cleared, and the account gets its try back. */
   succeeded(request: object): void {
     const counted = this.counted.get(request);
     if (!counted) return;
     this.counted.delete(request);
-    const pair = pairOf(counted.account, counted.address);
-    this.byAddress.clear(pair);
+    this.byAddress.clear(counted.pair);
     this.byAccount.takeBack(counted.account);
-    // No address cannot tell the owner from anyone else.
-    if (counted.address) remember(this.familiar, pair, this.now());
   }
 
   /** The try failed: what it left when a limit now holds the account or its address back, else null. */
@@ -124,20 +123,17 @@ export class LoginLimit {
     if (!counted) return null;
     this.counted.delete(request);
     const now = this.now();
-    const pair = pairOf(counted.account, counted.address);
-    const waitMs = Math.max(this.byAddress.wait(pair, now), this.byAccount.wait(counted.account, now));
+    const waitMs = Math.max(
+      this.byAddress.wait(counted.pair, now),
+      counted.device ? 0 : this.byAccount.wait(counted.account, now),
+    );
     if (waitMs === 0) return null;
     return {
       address: counted.address,
-      addressFailures: this.byAddress.failures(pair, now),
+      addressFailures: this.byAddress.failures(counted.pair, now),
       accountFailures: this.byAccount.failures(counted.account, now),
       waitMs,
     };
-  }
-
-  private isFamiliar(pair: string, now: number): boolean {
-    const at = this.familiar.get(pair);
-    return at !== undefined && now - at < FAMILIAR_FOR;
   }
 }
 
@@ -149,13 +145,21 @@ export function tooManyFailures(waitMs: number): string {
 const addressOf = (adminforth: IAdminForth, extra: HttpExtra): string | null =>
   adminforth.auth.getClientIp(extra?.headers ?? {}) || null;
 
+// The id of the browser's sign-in cookie, only when ADMINFORTH_SECRET signed it for this account.
+async function deviceOf(adminforth: IAdminForth, extra: HttpExtra, account: string): Promise<string | null> {
+  const token = adminforth.auth.getCustomCookie({ cookies: extra?.cookies ?? [], name: DEVICE_COOKIE });
+  const device = token ? await adminforth.auth.verify(token, DEVICE_COOKIE, false) : null;
+  return device?.account === account && typeof device.id === "string" ? device.id : null;
+}
+
 // AdminForth's /login is the console's only password check; the plugin's code step has its own limit (twoFactor.ts).
 export function loginLimitHooks(limit: LoginLimit) {
   // No password matches it; checked for a name no account has, so that answer takes as long as a wrong password's.
   const decoy = AdminForth.Utils.generatePasswordHash(randomUUID());
 
   const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra }) => {
-    const wait = limit.attempt(String(username), addressOf(adminforth, extra), extra);
+    const account = String(username);
+    const wait = limit.attempt(account, addressOf(adminforth, extra), extra, await deviceOf(adminforth, extra, account));
     return wait === 0 ? { ok: true } : { ok: false, error: tooManyFailures(wait) };
   };
 
@@ -191,9 +195,19 @@ export function loginLimitHooks(limit: LoginLimit) {
     return { body: {} };
   };
 
+  // Sessions start only after the code (twoFactor.ts), so this browser completed a full sign-in.
+  const afterSessionCreated: AfterSessionCreatedFunction = async ({ username, adminforth, extra }) => {
+    if (!extra?.response) return;
+    const value = adminforth.auth.issueJWT({ account: username, id: randomUUID() }, DEVICE_COOKIE, DEVICE_FOR / 1000);
+    adminforth.auth.setCustomCookie({
+      response: extra.response, payload: { name: DEVICE_COOKIE, value, httpOnly: true, expirySeconds: DEVICE_FOR / 1000 },
+    });
+  };
+
   return {
     beforeLoginAttempt: [beforeLoginAttempt],
     afterLoginFailed: [afterLoginFailed],
     beforeLoginConfirmation: [beforeLoginConfirmation],
+    afterSessionCreated: [afterSessionCreated],
   };
 }

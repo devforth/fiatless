@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ACCOUNT_LIMIT, ADDRESS_LIMIT, FAMILIAR_FOR, LoginLimit, MAX_KEYS, tooManyFailures } from "./loginLimit.js";
+import { ACCOUNT_LIMIT, ADDRESS_LIMIT, DEVICE_FOR, LoginLimit, MAX_KEYS, tooManyFailures } from "./loginLimit.js";
 
 const MINUTE = 60_000;
 
@@ -8,14 +8,15 @@ function limitAt(start = Date.parse("2026-12-01T00:00:00Z")) {
   const clock = { now: start };
   const limit = new LoginLimit(() => clock.now);
   // One request object per try, as AdminForth makes one per sign-in.
-  const fail = (account: string, address: string | null) => {
+  // device: the id of a browser that completed a sign-in to the account, as its cookie names it.
+  const fail = (account: string, address: string | null, device: string | null = null) => {
     const request = {};
-    const wait = limit.attempt(account, address, request);
+    const wait = limit.attempt(account, address, request, device);
     return { wait, held: wait === 0 ? limit.failed(request) : null };
   };
-  const pass = (account: string, address: string | null) => {
+  const pass = (account: string, address: string | null, device: string | null = null) => {
     const request = {};
-    const wait = limit.attempt(account, address, request);
+    const wait = limit.attempt(account, address, request, device);
     if (wait === 0) limit.succeeded(request);
     return wait;
   };
@@ -25,7 +26,7 @@ function limitAt(start = Date.parse("2026-12-01T00:00:00Z")) {
 test("the rules are the ones the docs give", () => {
   assert.deepEqual(ADDRESS_LIMIT, { free: 5, firstWait: 15 * MINUTE, maxWait: 15 * MINUTE, forget: 15 * MINUTE });
   assert.deepEqual(ACCOUNT_LIMIT, { free: 10, firstWait: 1_000, maxWait: 15 * MINUTE, forget: 24 * 60 * MINUTE });
-  assert.equal(FAMILIAR_FOR, 30 * 24 * 60 * MINUTE);
+  assert.equal(DEVICE_FOR, 30 * 24 * 60 * MINUTE);
 });
 
 test("an address that fails five times at an account waits 15 minutes; other addresses and accounts do not", () => {
@@ -56,7 +57,7 @@ test("a correct password clears its address, so the owner's own typos never pile
   }
 });
 
-test("after ten failures from anywhere, an unfamiliar address waits 1 s, doubling to 15 minutes, and never for good", () => {
+test("after ten failures from anywhere, a browser that never signed in waits 1 s, doubling to 15 minutes, and never for good", () => {
   const { clock, fail, pass } = limitAt();
   for (let failure = 1; failure <= 9; failure += 1) {
     assert.deepEqual(fail("owner@example.com", `192.0.2.${failure}`), { wait: 0, held: null }, `failure ${failure} was held`);
@@ -84,44 +85,52 @@ test("ten failures land at once: the eleventh parallel try is held before any pa
   assert.deepEqual(waits.slice(10), [1_000, 1_000]);
 });
 
-test("an address the owner signed in from passes at once while an attacker's failures hold the account", () => {
+// The review's attack: one guess from one of four addresses each time the wait ends, for a day.
+test("a browser that completed a sign-in passes from any address while guesses from elsewhere hold the account, also after a restart", () => {
   const { clock, fail, pass } = limitAt();
-  assert.equal(pass("owner@example.com", "198.51.100.7"), 0);
-  for (let failure = 1; failure <= 30; failure += 1) {
-    clock.now += 15 * MINUTE;
-    fail("owner@example.com", `192.0.2.${failure}`);
+  let attempts = 0;
+  let through = 0;
+  for (let minute = 0; minute < 24 * 60; minute += 1, clock.now += MINUTE) {
+    if (fail("owner@example.com", `192.0.2.${minute % 4}`).wait === 0) attempts += 1;
+    if (minute % 10 === 0 && pass("owner@example.com", `203.0.113.${minute % 250}`, "device-1") === 0) through += 1;
   }
-  assert.equal(pass("owner@example.com", "203.0.113.50"), 15 * MINUTE, "an unfamiliar address was not held");
-  assert.equal(pass("owner@example.com", "198.51.100.7"), 0, "the owner's usual address was held by failures from elsewhere");
+  assert.ok(attempts >= 10, `the attacker armed the account with only ${attempts} counted guesses`);
+  assert.ok(pass("owner@example.com", "203.0.113.251") > 0, "a browser that never signed in was not held");
+  assert.equal(through, 144, "the owner's browser was held by guesses from elsewhere");
 
-  // The exemption is that address's alone, and its own limit still holds.
-  for (let failure = 1; failure <= 5; failure += 1) fail("owner@example.com", "198.51.100.7");
-  assert.equal(pass("owner@example.com", "198.51.100.7"), 15 * MINUTE, "the usual address escaped its own limit");
-  assert.equal(pass("other@example.com", "198.51.100.7"), 0, "familiarity crossed to another account");
+  // A restart forgets every count, and the attacker re-arms the account at once; the cookie needs no memory.
+  const restarted = new LoginLimit(() => clock.now);
+  for (let guess = 0; guess < 10; guess += 1) restarted.attempt("owner@example.com", `192.0.2.${guess % 2}`, {});
+  assert.ok(restarted.attempt("owner@example.com", "203.0.113.252", {}) > 0, "the restarted limit did not hold a new browser");
+  assert.equal(restarted.attempt("owner@example.com", "203.0.113.252", {}, "device-1"), 0, "a restart held the owner's browser");
 });
 
-test("with no client address nothing becomes familiar", () => {
+test("a browser that signed in has a count of its own: 5 wrong passwords hold it 15 minutes, and no other browser", () => {
   const { fail, pass } = limitAt();
-  assert.equal(pass("owner@example.com", null), 0);
-  for (let failure = 1; failure <= 10; failure += 1) fail("owner@example.com", `192.0.2.${failure}`);
-  assert.equal(pass("owner@example.com", null), 1_000);
+  for (let failure = 1; failure <= 4; failure += 1) {
+    assert.deepEqual(fail("owner@example.com", `198.51.100.${failure}`, "device-1"), { wait: 0, held: null });
+  }
+  assert.deepEqual(fail("owner@example.com", "198.51.100.5", "device-1").held,
+    { address: "198.51.100.5", addressFailures: 5, accountFailures: 5, waitMs: 15 * MINUTE });
+  assert.equal(pass("owner@example.com", "198.51.100.6", "device-1"), 15 * MINUTE, "moving address escaped the browser's count");
+  assert.equal(pass("owner@example.com", "198.51.100.6", "device-2"), 0, "one browser's failures held another");
+  assert.equal(pass("owner@example.com", "198.51.100.6"), 0, "a browser's failures held its address for everyone");
 });
 
-test("an account's failures are forgotten after a quiet day, an address's familiarity after 30 days", () => {
-  const { clock, fail, pass } = limitAt();
-  assert.equal(pass("owner@example.com", "198.51.100.7"), 0);
+test("clients with no address share one count, but a browser that signed in counts on its own", () => {
+  const { fail, pass } = limitAt();
+  for (let failure = 1; failure <= 5; failure += 1) fail("owner@example.com", null);
+  assert.equal(pass("owner@example.com", null), 15 * MINUTE);
+  assert.equal(pass("owner@example.com", null, "device-1"), 0, "the shared count held a browser that signed in");
+});
+
+test("an account's failures are forgotten after a quiet day", () => {
+  const { clock, fail } = limitAt();
   for (let failure = 1; failure <= 10; failure += 1) fail("owner@example.com", `192.0.2.${failure}`);
   clock.now += 24 * 60 * MINUTE - 1;
   assert.equal(fail("owner@example.com", "192.0.2.201").held?.accountFailures, 11, "the count was forgotten within a day");
   clock.now += 24 * 60 * MINUTE;
   assert.equal(fail("owner@example.com", "192.0.2.202").held, null, "the count outlasted a quiet day");
-
-  clock.now = Date.parse("2026-12-01T00:00:00Z") + FAMILIAR_FOR - 1;
-  for (let failure = 1; failure <= 10; failure += 1) fail("owner@example.com", `192.0.2.${failure}`);
-  assert.equal(pass("owner@example.com", "198.51.100.7"), 0, "familiarity ended within 30 days");
-  clock.now += FAMILIAR_FOR;
-  for (let failure = 1; failure <= 10; failure += 1) fail("owner@example.com", `192.0.2.${failure}`);
-  assert.ok(pass("owner@example.com", "198.51.100.7") > 0, "familiarity outlasted 30 days");
 });
 
 test("only a counted try is given back or reported: a held one, or a sign-in the limit never saw, changes nothing", () => {
