@@ -51,9 +51,12 @@ trap 'rm -f "$events"' EXIT
 status=0
 while read -r dir test; do
     echo "== $dir $test"
-    FIATLESS_BUDGET_TESTS=1 go test -json -count=1 -p=1 "$@" -run "^$test\$" "$dir" </dev/null | tee "$events" |
-        jq -j --unbuffered 'select(.Output) | .Output' || status=1
+    # The full output stays in a file: streamed, the SQL log of a scale test is millions of lines and the runner's
+    # upload of it held the tests back past the job's timeout. The log gets the test's own lines and its verdict.
+    FIATLESS_BUDGET_TESTS=1 go test -json -count=1 -p=1 "$@" -run "^$test\$" "$dir" </dev/null >"$events" || status=1
+    jq -j 'select(.Output) | .Output' "$events" | grep -E '^ *([A-Za-z0-9_]+_test\.go:[0-9]+:|--- (PASS|FAIL|SKIP))' || true
     if ! jq -e --arg test "$test" 'select(.Action == "pass" and .Test == $test)' "$events" >/dev/null; then
+        jq -j 'select(.Output) | .Output' "$events" | tail -n 300
         echo "$dir $test did not pass: no pass event names it (it failed, skipped or never ran, or a build constraint left it out)" >&2
         status=1
     fi
