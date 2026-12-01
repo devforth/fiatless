@@ -23,9 +23,9 @@ const openapi = mergedSpec(inputs.spec, inputs.catalog)
 const assets = join(siteRoot, '../admin-app/custom/assets')
 const base = '/'
 
-// The landing and the repository; the owner confirms both before publishing. Absolute, as VitePress puts the base
-// before a root path.
-export const SITE_URL = process.env.DOCS_SITE_URL || 'http://127.0.0.1:28808/'
+// The landing: DOCS_SITE_URL; without it a build links the docs root, never the local preview's landing.
+export const siteUrl = (env) => env.DOCS_SITE_URL || (env.NODE_ENV === 'production' ? '/' : 'http://127.0.0.1:28808/')
+export const SITE_URL = siteUrl(process.env)
 export const REPO_URL = 'https://github.com/devforth/fiatless'
 
 const guides = [

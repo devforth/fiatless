@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
-import config, { REPO_URL, SITE_URL } from './config.mjs'
+import config, { REPO_URL, SITE_URL, siteUrl } from './config.mjs'
 import { isGenerated, loadInputs, siteRoot } from './gen.mjs'
 
 // The real config, on the real inputs: the checks the build runs are the ones the other tests prove.
@@ -37,10 +37,15 @@ test('the nav leads to the operator section, back to the landing in the same tab
   assert.deepEqual(Object.keys(nav), ['Guides', 'Operators', 'API reference', 'Home', 'GitHub'])
   assert.equal(nav.Operators.link, '/operate/')
   assert.ok(!new RegExp(nav.Guides.activeMatch).test('/operate/run/tokens'))
-  // A root path would get the base in front of it, so the landing is absolute and loads as a page.
-  assert.match(SITE_URL, /^https?:\/\/[^/]+/)
   assert.deepEqual([nav.Home.link, nav.Home.target, nav.Home.noIcon], [SITE_URL, '_self', true])
   assert.deepEqual([nav.GitHub.link, nav.GitHub.target], [REPO_URL, undefined])
+})
+
+test('a build links Home to DOCS_SITE_URL or the docs root, and only dev to the local landing', () => {
+  assert.equal(SITE_URL, siteUrl(process.env))
+  assert.equal(siteUrl({ NODE_ENV: 'production' }), '/')
+  assert.equal(siteUrl({ NODE_ENV: 'production', DOCS_SITE_URL: 'https://example.org/' }), 'https://example.org/')
+  assert.equal(siteUrl({}), 'http://127.0.0.1:28808/')
 })
 
 test('every operator page is in the sidebar, and every sidebar link has its page', () => {
