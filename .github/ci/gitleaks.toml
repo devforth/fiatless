@@ -12,6 +12,10 @@ regexes = [
     '''^4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T$''',
     '''^4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU$''',
     '''^TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf$''',
+    '''^TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t$''',
+    '''^TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj$''',
+    '''^AcL1Vo8oy1ULiavEcjSUcwfBSForXMudcZvDZy5nzJkU$''',
+    '''^Dyn9z8czxsQhekXBRVoybq8abBn33traLeBNu677E3oV$''',
 ]
 
 [[allowlists]]
@@ -36,4 +40,5 @@ regexes = [
     '''^Unique-Generated-Secret-42$''',
     '''^Zq7Bn2Vk9Wr4Xd6Hy1Pu(3Ls8Ct5Mj0Ge7Af2Nb4Kv6R)?$''',
     '''^UYYQVKBTIRHIJKMBZQZXCPH3DDHGMK22$''',
+    '''^[Aa]bcdefghij12$''',
 ]
