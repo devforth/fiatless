@@ -33,16 +33,22 @@ func runtimePool(t *testing.T, db *gorm.DB) *gorm.DB {
 // A pass cut by its cycle resumes where it stopped: 20,000 earlier payments to one address, raised in cycles far
 // shorter than one walk, end counted in full; each chunk reads its payments by key, never the address's history.
 func TestARaisePassCutByItsCycleResumesWhereItStopped(t *testing.T) {
-	const earlier, cycle = 20_000, 150 * time.Millisecond
+	const earlier = 20_000
+	cycle := 150 * time.Millisecond
 	f := seed(t)
 	f.dustHistory(t, earlier)
 	pair := Pair{DepositWalletID: f.deposit, ChainAssetID: f.native}
 	runtime, walk := runtimePool(t, f.db), &raiseWalk{}
 	resumed, stuck, last := 0, 0, ""
 	for cycles := 1; ; cycles++ {
+		smallest := walk.size == 1
 		ctx, cancel := context.WithTimeout(context.Background(), cycle)
 		err := raiseArrivals(ctx, runtime, f.network, walk)
 		cancel()
+		// A cycle shorter than this host's smallest step, one payment, doubles, up to the half a live pass raises in.
+		if smallest && errors.Is(err, errRaiseCut) {
+			cycle = min(2*cycle, interval/2)
+		}
 		// Either cut a cycle this short names: under -race a new connection alone can outlast its quarter.
 		if err != nil && !strings.Contains(err.Error(), errRaiseCut.Error()) &&
 			!strings.Contains(err.Error(), "an incident counted in full did not finish inside half the pass") {
