@@ -12,8 +12,8 @@ Backend tests run in three tiers, each from `application/backend`; every job in
   in parallel, 9 after).
   CI runs it in four shards balanced by `.github/ci/test-weights.txt`; refresh
   the weights as `test-shard.sh` says once package times move.
-- The budget tests below, alone and one at a time, as CI's budget job runs them
-  on every push.
+- The budget tests below, alone and one at a time, as the Budget workflow
+  (`.github/workflows/budget.yml`) runs them nightly and on demand.
 
 A database test calls `t.Parallel()` first unless it changes process-wide state
 (`t.Setenv`, `slog.SetDefault`, `tasks.UseHeartbeats`, a package variable,
@@ -40,7 +40,7 @@ A test whose verdict is a wall-clock budget (a lease, a run, a scrape), or that
 seeds attacker-scale data, calls `testutil.Budget(t)` as its first statement:
 its result depends on the host's load, so the ordinary suite skips it.
 `.github/ci/budget-tests.sh` runs every such test alone, one at a time with
-`FIATLESS_BUDGET_TESTS=1`, as CI's budget job does; run it on a quiet host
+`FIATLESS_BUDGET_TESTS=1`, as the Budget workflow does; run it on a quiet host
 before you call a change to code they measure done, and give a new test of
 either kind the same first line. A logic test that only needs time to pass,
 or a time-boxed loop to last, takes a clock it controls instead (as the lane

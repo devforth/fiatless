@@ -165,31 +165,7 @@ jobs:
           FIATLESS_WEBHOOK_OBSERVED: ${{ runner.temp }}/webhooks
         run: go test -count=1 -tags docscoverage -run '^TestEveryDocumentedWebhookWasEmitted$' ./internal/webhooks
 
-  # The tests that call testutil.Budget: wall-clock budgets and attacker-scale data, measured on a 16-core host, so
-  # each runs alone here, one at a time. BUDGET_TESTS_RUNNER names a larger runner where 4 cores fall short; a fork's
-  # pull request never runs there, since that runner would run the fork's code.
-  budget:
-    name: Budget and scale tests, alone
-    if: ${{ vars.BUDGET_TESTS_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ vars.BUDGET_TESTS_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 150
-    defaults:
-      run:
-        working-directory: application/backend
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: application/backend/go.mod
-          cache-dependency-path: application/backend/go.sum
-
-      - name: Run every budget test alone
-        run: ../../.github/ci/budget-tests.sh -timeout 60m
+  # The budget tests run nightly and on demand in budget.yml, not on every push.
 
   race:
     name: Money-moving and canonical race tests
