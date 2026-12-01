@@ -138,11 +138,21 @@ the console's log notes it with the address and the wait, never the typed
 name.
 
 The counts live in the console's memory, so a restart clears them and every
-address is unfamiliar until its next correct password. Behind a TLS
-terminator, set `ADMINFORTH_CLIENT_IP_HEADER` (see
+address is unfamiliar until its next correct password.
+
+The address comes from `ADMINFORTH_CLIENT_IP_HEADER` (see
 [production.env.reference](../../application/deploy/production/production.env.reference)).
-Without it, AdminForth reads private addresses as no address, and all such
-clients share one count.
+Without it, AdminForth takes it from headers any client can send: the last
+`X-Forwarded-For` entry, then `X-Real-IP`, `X-Client-IP`, `Forwarded`,
+`Client-IP`, `X-Host` and similar. It falls back to the connection's own
+address only when none is set or the one set is private. So unless a
+terminator in front overwrites those headers, a client picks its own address:
+it can spread guesses over made-up addresses, spend another address's tries
+and hold that address back, or claim an address the account signed in from.
+Reach the console only through a TLS terminator that overwrites the header
+you set there on every request. A private address, such as Docker's bridge
+on the local stack, reads as no address, and all such clients share one
+count.
 
 ## Signing an account out
 
