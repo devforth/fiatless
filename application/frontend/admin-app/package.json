@@ -29,7 +29,7 @@
     "@adminforth/connector-postgres": "1.1.2",
     "@adminforth/foreign-inline-list": "1.12.0",
     "@adminforth/mcp": "3.6.0",
-    "@adminforth/two-factors-auth": "7.4.3",
+    "@adminforth/two-factors-auth": "7.4.4",
     "@adminforth/user-sessions": "2.6.3",
     "@dotenvx/dotenvx": "2.38.2",
     "adminforth": "4.27.4",

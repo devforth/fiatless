@@ -654,7 +654,7 @@ test("passwords: a new or changed one needs 12 characters; a shorter one already
 });
 
 test("a correct code whose value is below 100000 signs in: codes are checked by RFC 6238, which zero-pads", async (t) => {
-  // Found by search: here the code's untruncated value is 73168, which notp 2.0.3 under node-2fa would expect as "73168".
+  // Found by search: here the code's untruncated value is 73168, which notp 2.0.3 (plugin 7.4.3 and before) expected as "73168".
   const secret = "UYYQVKBTIRHIJKMBZQZXCPH3DDHGMK22";
   const at = Date.parse("2026-11-17T12:00:15Z");
   assert.equal(totp(secret, at), "073168");

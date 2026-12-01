@@ -76,7 +76,10 @@ export function totpCode(secret: string, step: number): string | null {
   return String(value % 1_000_000).padStart(6, "0");
 }
 
-/** The 30-second step a code matches within the window, or null. Not node-2fa: notp drops a leading zero. */
+/**
+ * The 30-second step a code matches within the window, or null. Ours: the plugin's step finder is private (7.4.4,
+ * TotpService.findCodeStep) and the replay fence (twofa_last_step) needs the step, so the plugin checks codes with this.
+ */
 export function totpStep(secret: string, code: unknown, window: number): number | null {
   if (typeof code !== "string") return null;
   const typed = Buffer.from(code.replace(/\W+/g, ""));
