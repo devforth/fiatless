@@ -68,10 +68,10 @@ export function userActs(viewer: unknown, about: { self: boolean; outranked: boo
 
 // The resource's own rules (resources/adminuser.ts), checked here only to answer before the round trip.
 const EMAIL = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const STRONG = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
+const STRONG = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{12,}$/;
 
 export function inviteRefusal(form: { email: string; password: string }, keepsPassword = false): string {
   if (!EMAIL.test(form.email.trim())) return "Enter a valid email";
-  if ((form.password || !keepsPassword) && !STRONG.test(form.password)) return "Use 8+ characters with upper, lower, digit";
+  if ((form.password || !keepsPassword) && !STRONG.test(form.password)) return "Use 12+ characters with upper, lower, digit";
   return "";
 }

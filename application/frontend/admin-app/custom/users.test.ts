@@ -81,10 +81,12 @@ test("each action shows only for the key that runs it, and says why it cannot ru
 });
 
 test("an invitation needs a valid email and the resource's password rule, before it is sent", () => {
-  assert.equal(inviteRefusal({ email: "new@example.com", password: "Abcdefg1" }), "");
-  assert.equal(inviteRefusal({ email: "nope", password: "Abcdefg1" }), "Enter a valid email");
-  assert.equal(inviteRefusal({ email: "new@example.com", password: "abcdefg1" }), "Use 8+ characters with upper, lower, digit");
-  assert.equal(inviteRefusal({ email: "new@example.com", password: "Abc1" }), "Use 8+ characters with upper, lower, digit");
+  assert.equal(inviteRefusal({ email: "new@example.com", password: "Abcdefghij12" }), "");
+  assert.equal(inviteRefusal({ email: "nope", password: "Abcdefghij12" }), "Enter a valid email");
+  assert.equal(inviteRefusal({ email: "new@example.com", password: "abcdefghij12" }), "Use 12+ characters with upper, lower, digit");
+  // The resource refuses under 12 (resources/adminuser.ts), so the form does too.
+  assert.equal(inviteRefusal({ email: "new@example.com", password: "Abcdefghi12" }), "Use 12+ characters with upper, lower, digit");
+  assert.equal(inviteRefusal({ email: "new@example.com", password: "Abc1" }), "Use 12+ characters with upper, lower, digit");
   // An edit keeps the password when it is left empty.
   assert.equal(inviteRefusal({ email: "new@example.com", password: "" }, true), "");
 });
