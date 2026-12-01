@@ -32,8 +32,8 @@ measured against:
 | Operator and admin state | ≤ 5 minutes | 4 hours |
 
 Only continuous WAL archiving reaches an RPO of zero committed transactions. A
-dump on any schedule reaches its own interval at best: the nile2 testnet stack,
-dumped only before deploys, had gaps of 17 minutes to 4.5 days (restore drill,
+dump on any schedule reaches its own interval at best: a test stack dumped
+only before deploys had gaps of 17 minutes to 4.5 days (restore drill,
 2026-10-13). Scanner catch-up, not the restore, sets the RTO. In the drill of
 2026-11-17, `pg_restore` of a 646 MB dump (a 5.8 GB database, 7.1 million
 `chain_blocks` rows) took 7 minutes 12 seconds, and the RTO to the last
@@ -589,8 +589,8 @@ Measure the RTO to the last of these, not to the first `/readyz`.
 
 ## The local compose stack
 
-nile2 and other stacks on `application/deploy/local/compose.yml` run their own
-database container. Before a deploy, dump it. The file name carries the time
+A test stack on `application/deploy/local/compose.yml` runs its own database
+container. Before a deploy, dump it. The file name carries the time
 the dump started, which is its recovery point:
 
 ```sh
@@ -646,7 +646,7 @@ stack's own override files and `--env-file`, and `fiatless` for the stack's
    ```sh
    dc run --rm --no-deps migrate
    dc run --rm --no-deps fiatless recovery-begin -recovery-point 2026-11-17T04:20:52Z \
-     -operator alice -reason "restore of nile2-pre-17363695-20261117T042052Z.dump"
+     -operator alice -reason "restore of teststack-pre-0123abcd-20261117T042052Z.dump"
    ```
 
    Started without it, the api opens a recovery by itself that reaches back

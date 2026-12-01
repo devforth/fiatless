@@ -144,8 +144,8 @@ In summary:
   the API logs one WARN per network at startup to say so. An external signer
   (MPC, HSM or a signing service) is planned.
   Generate each network's seed fresh and offline, and never reuse a test,
-  development or nile2 seed, nor rebuild an install from an earlier one's: its
-  new database issues the seed's first addresses again, and each address's
+  development or test-stack seed, nor rebuild an install from an earlier one's:
+  its new database issues the seed's first addresses again, and each address's
   earlier payments are read and announced to merchants as payments to the new
   customer. Store it as its lower-case words separated by
   single spaces, with nothing around them, and write any passphrase in

@@ -3603,8 +3603,8 @@ A requested asset posts that life whole, and so does an accept: what the
 address received there, what it spent and the fees it paid, an earlier
 install's top-ups included. The decision's amount is therefore the arrivals
 net of that earlier life, and can be less than the one you passed: 10 TRX in,
-then 8 out with a 0.001 fee, before the floor (as on a reused nile2 address)
-credits 1.999 for an incident of 10. The door refuses, changing nothing:
+then 8 out with a 0.001 fee, before the floor (as on a reused test-stack
+address) credits 1.999 for an incident of 10. The door refuses, changing nothing:
 
 - `arrival_not_in_custody` when nothing of what arrived is left (it all left
   before the floor), and when the ledger would then count more of the asset at

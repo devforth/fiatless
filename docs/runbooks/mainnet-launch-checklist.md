@@ -1,17 +1,17 @@
 # Mainnet launch checklist
 
 What a mainnet deployment needs beyond
-[production-deploy-and-rollback.md](production-deploy-and-rollback.md), for the
-pilot: Tron (TRX, USDT), Ethereum (ETH, USDT, USDC) and BSC (BNB, USDT, USDC),
-each with deposits, payouts and sweeping. Bitcoin, XRPL and Solana stay
-deposit-only on mainnet until each passes its own testnet re-acceptance; leave
-their settings unset for the pilot.
+[production-deploy-and-rollback.md](production-deploy-and-rollback.md), for
+the networks this release pays out on: Tron (TRX, USDT), Ethereum (ETH, USDT,
+USDC) and BSC (BNB, USDT, USDC), each with deposits, payouts and sweeping.
+This release refuses Bitcoin, XRPL and Solana payouts and sweeping on mainnet
+(section 10); this checklist leaves their settings unset.
 
 On a fresh database, sections 1 to 7 in order bring the three networks up.
 Each item says what to set, what checks it, and what happens if it is missed.
-The last section lists what only the owner can decide.
+The last section lists what this release leaves to you.
 
-Nothing here replaces the human-owned release gates, each recorded with its
+Nothing here replaces your own release gates, each recorded with its
 date, environment, operator, reviewer and result:
 
 - funded deposit, confirmation, payout, sweep and reorg cycles for every
@@ -165,8 +165,8 @@ out pages someone.
   file. The process holds them: anyone with access to its host or its
   environment can take every deposit and treasury balance on those networks.
 - **Generate each seed fresh and offline,** for this deployment alone. Never
-  reuse a test, development or nile2 seed, or one that was ever typed into a
-  networked machine. Store it as its lower-case words separated by single
+  reuse a test, development or test-stack seed, or one that was ever typed into
+  a networked machine. Store it as its lower-case words separated by single
   spaces, with nothing around them, and write any passphrase in printable
   ASCII without a single quote, rendered single-quoted as Keys below says.
   Mainnet refuses a seed in any other spelling, any published test
@@ -177,20 +177,20 @@ out pages someone.
   `U+FFA0`, `U+2800`, the variation selectors), and leaves that network out
   with `/readyz` naming the setting. The rule cannot see every invisible
   character, nor two spaces in a row: hence ASCII. A dynamic EVM network (not
-  part of the pilot) names its seed in a variable ending in `_MNEMONIC` and
+  part of this checklist) names its seed in a variable ending in `_MNEMONIC` and
   its passphrase in one ending in `_PASSPHRASE`, or every dynamic network is
   left out.
 - **One warning per seed.** At every start the `api` logs one `WARN` per
   network whose seed it holds ("this process holds the network's wallet seed
   phrase"), naming the network and the setting, and the console shows a
-  **Seeds on server** pill beside its mode badge. That is the custody the
-  pilot runs on, not a fault.
+  **Seeds on server** pill beside its mode badge. That is the custody this
+  release runs on, not a fault.
 - **Each treasury is its seed's first address,** index 0:
   `m/44'/195'/0'/0/0` on Tron, `m/44'/60'/0'/0/0` on Ethereum and BSC.
   The first start binds it (section 4), and payouts draw on it.
-- **An external signer comes after the pilot.** MPC, an HSM or a signing
-  service replaces the seeds then. Until then keep the host and its secrets to
-  the people who may move these funds.
+- **This release has no external signer.** MPC, an HSM or a signing service
+  is not supported yet (section 10). Keep the host and its secrets to the
+  people who may move these funds.
 
 ### Keys
 
@@ -324,10 +324,11 @@ Payouts draw on each treasury alone: until sweeps have moved deposits there
 
 No process starts, on any network, while any setting still holds
 `production.env.reference`'s `REPLACE-WITH-OPERATOR` placeholder; the refusal
-names each one. Replace every placeholder the pilot uses (`DATABASE_HOST`,
-`ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`)
-and empty the rest: `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`,
-`SOLANA_NODE_URL` and `XRPL_NODE_URL`, whose networks the pilot leaves unset.
+names each one. Replace every placeholder this checklist uses
+(`DATABASE_HOST`, `ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`,
+`TRONSCAN_BASE_URL`) and empty the rest: `BITCOIN_NODE_URL`,
+`BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL` and `XRPL_NODE_URL`, whose
+networks this checklist leaves unset.
 Node, index and explorer URLs are `https://`: mainnet leaves out a network whose
 node, index or
 explorer URL is plain `http://` to anything but a literal loopback or private
@@ -424,7 +425,7 @@ itself: one that redirects fails each call with `refused redirect`.
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    section 8 and Evidence to retain.
 
-## 5. Listing the pilot tokens
+## 5. Listing the tokens
 
 TRX, ETH and BNB came with their networks in section 4. List each token with
 `admit-asset`, then `enable-asset`, as [listing-a-token.md](listing-a-token.md)
@@ -559,7 +560,7 @@ so the older the dump, the more of that work, and the addresses issued after it
 stay unwatched until re-created by hand. Declare every restore with
 `recovery-begin` before the api starts: a disk or volume snapshot, a storage
 clone or a copy of the data directory keeps the cluster's identity and holds
-nothing by itself. Before the pilot, run the database as a
+nothing by itself. Before you take traffic, run the database as a
 managed service with point-in-time recovery, or with pgBackRest, WAL-G or
 Barman archiving its WAL; a scheduled dump is only an archive copy beside it.
 Recreate the roles with `bootstrap-db-roles.sh` when you restore a dump, and
@@ -584,23 +585,24 @@ Raising the setting (for example to 256) takes a server restart, or the
 parameter group on a managed service, and a standby needs the same or a higher
 value than its primary.
 
-## 10. Owner decisions still open
+## 10. What this release leaves to you
 
-- **Pilot limits per payout and per day.** No limit exists in the code, and on
-  2026-10-13 the owner asked for none; this stays open only if that changes.
+- **Payout limits.** Fiatless sets no limit per payout or per day. Keep in
+  each treasury only what you are prepared to see paid out, and watch the
+  payouts in the console.
 - **An API rate limit.** None exists: the API limits no request rate of its
   own. Decide the limits per key and per address and enforce them in front of
   the API, at the TLS terminator or a proxy.
-- **A dust minimum for unrequested arrivals.** Every arrival of an active
+- **Dust at addresses that did not request it.** Every arrival of an active
   asset at an address that did not request it opens an
-  `UnrequestedArrivalsOpen` incident until an operator decides it, so Tron
-  address-poisoning dust opens one per poisoned address. Decide a per-asset
-  minimum below which no incident opens.
-- **When the external signer replaces the seeds.** By the owner's decision of
-  2026-10-13 the pilot runs on seeds held in the process (section 2); the
-  signer (lean-plan step 6) comes after it.
+  `UnrequestedArrivalsOpen` incident until an operator decides it, and there
+  is no minimum below which none opens: Tron address-poisoning dust opens one
+  per poisoned address.
+- **Seeds held in the process.** The `api` holds each network's seed
+  (section 2); no external signer (MPC, an HSM or a signing service) is
+  supported yet.
 - **Bitcoin, XRPL and Solana payouts and sweeping.** Refused on mainnet, so
-  those networks run deposit-only there until each passes its own testnet
-  re-acceptance; lifting each is the owner's call after that.
-- **An external security review,** targeted at the money paths, before the
-  pilot.
+  those networks run deposit-only there; a later release lifts the refusal for
+  each once it passes its own testnet re-acceptance.
+- **An independent security review.** None has been done yet; plan your own
+  review of the money paths before you hold real funds.
