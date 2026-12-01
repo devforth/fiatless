@@ -68,9 +68,9 @@ docker compose -f compose.yml -f nile.override.yml up -d --build
 ```
 
 The override hands those seeds to the container's environment, where
-`docker inspect` shows them, so never put a mainnet seed there: a mainnet
-install reads each seed from a file (`TRON_WALLET_MNEMONIC_FILE` and the
-like), as the
+`docker inspect` shows them, so never put a mainnet seed there. On mainnet,
+name each seed's file in its `_FILE` setting (`TRON_WALLET_MNEMONIC_FILE` and
+the like), which keeps it out of `docker inspect`, as the
 [production deploy runbook](docs/runbooks/production-deploy-and-rollback.md)
 describes.
 
