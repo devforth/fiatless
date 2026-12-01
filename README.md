@@ -26,10 +26,11 @@ Fiatless is not yet recommended for mainnet money. End-to-end acceptance runs
 Nile, Ethereum Sepolia and BSC testnet in October 2026, and on Bitcoin signet
 and XRPL testnet (8 of 9 checks) in November 2026, each on the code of its
 day. Solana devnet has not passed one: in November 2026 its scanner could not
-keep up with devnet. Sweeps are being rebuilt on the payout pipeline, and
-payout approval limits, one squashed database baseline (a beta database is
-recreated, not upgraded), a single install image and the operator guide are
-still to come before v1. No independent security review has been done yet.
+keep up with devnet. Since those runs, sweeps are being rebuilt on the payout
+pipeline, and payout approval limits, one squashed database baseline (a beta
+database is recreated, not upgraded), a single install image and the operator
+guide are still to come before v1. No independent security review has been
+done yet.
 
 Fiatless believes the nodes you connect, so run your own or use providers you
 trust ([node trust model](docs/runbooks/node-trust-model.md)). EVM nodes must
@@ -47,9 +48,9 @@ machine.
 docker compose -f application/deploy/local/compose.yml up --build
 ```
 
-The API listens on http://127.0.0.1:8080 and the console on
-http://127.0.0.1:3500/admin/. The console prints its first administrator's
-password once, to its log:
+The stack binds every port to 127.0.0.1 only: the API listens on
+http://127.0.0.1:8080 and the console on http://127.0.0.1:3500/admin/. The
+console prints its first administrator's password once, to its log:
 
 ```sh
 docker compose -f application/deploy/local/compose.yml logs admin
@@ -65,6 +66,13 @@ its own `bitcoind`), put fresh testnet-only seeds in
 cd application/deploy/local
 docker compose -f compose.yml -f nile.override.yml up -d --build
 ```
+
+The override hands those seeds to the container's environment, where
+`docker inspect` shows them, so never put a mainnet seed there: a mainnet
+install reads each seed from a file (`TRON_WALLET_MNEMONIC_FILE` and the
+like), as the
+[production deploy runbook](docs/runbooks/production-deploy-and-rollback.md)
+describes.
 
 Then follow the [API quickstart](application/frontend/docs-site/quickstart.md):
 create an address, take a payment, send a payout.
