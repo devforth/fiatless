@@ -579,6 +579,17 @@ test("passwords: a name no account has is limited the same way, and its hold nev
   assert.doesNotMatch(JSON.stringify(rowsOf("audit_events")), new RegExp(typed, "i"));
 });
 
+test("passwords: a name no account has costs one password check, as a wrong password does, so timing tells neither apart", async (t) => {
+  const user = await account("operator");
+  const checked = t.mock.method(AdminForth.Utils, "verifyPassword");
+  const typed = `nobody-${randomUUID().slice(0, 8)}@example.com`;
+  assert.equal((await signIn(typed, "Wrong-Guess-0003", "8.8.4.12")).body.error, "Invalid username or password");
+  assert.deepEqual(checked.mock.calls.map((call) => call.arguments[0]), ["Wrong-Guess-0003"]);
+  checked.mock.resetCalls();
+  assert.equal((await signIn(user.email, "Wrong-Guess-0003", "8.8.4.12")).status, 401);
+  assert.equal(checked.mock.callCount(), 0, "a real account's wrong password paid for a second check");
+});
+
 test("passwords: a new or changed one needs 12 characters; a shorter one already stored still signs in", async () => {
   const boss = await account("security_admin");
   const jar = await sessionOf(boss);

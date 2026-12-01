@@ -1,5 +1,7 @@
 // Password guesses at the console: a strict limit per account and client address, and a growing wait per account.
 
+import { randomUUID } from "node:crypto";
+import AdminForth from "adminforth";
 import type {
   AfterLoginFailedFunction, BeforeLoginAttemptFunction, BeforeLoginConfirmationFunction, HttpExtra, IAdminForth,
 } from "adminforth";
@@ -151,13 +153,17 @@ const addressOf = (adminforth: IAdminForth, extra: HttpExtra): string | null =>
 
 // AdminForth's /login is the console's only password check; the plugin's code step has its own limit (twoFactor.ts).
 export function loginLimitHooks(limit: LoginLimit) {
+  // No password matches it; checked for a name no account has, so that answer takes as long as a wrong password's.
+  const decoy = AdminForth.Utils.generatePasswordHash(randomUUID());
+
   const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra }) => {
     const wait = limit.attempt(String(username), addressOf(adminforth, extra), extra);
     return wait === 0 ? { ok: true } : { ok: false, error: tooManyFailures(wait) };
   };
 
   // Once per counted failure while held, so at most one row per allowed guess; the lock stands if the row fails.
-  const afterLoginFailed: AfterLoginFailedFunction = async ({ pk, adminforth, extra }) => {
+  const afterLoginFailed: AfterLoginFailedFunction = async ({ pk, reason, adminforth, extra }) => {
+    if (reason === "user_not_found") await AdminForth.Utils.verifyPassword(String(extra?.body?.password ?? ""), await decoy);
     const held = limit.failed(extra);
     if (!held) return;
     const recorded = await guardWithAudit(adminforth.resource("audit_events") as unknown as ConsoleAuditSink, {
