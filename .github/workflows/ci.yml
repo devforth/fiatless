@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # Branches are tested through their pull request; a push trigger on every branch ran Dependabot's twice.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
