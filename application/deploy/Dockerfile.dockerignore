@@ -1,5 +1,4 @@
 .git
-.gitnexus
 .env
 .env.*
 application/deploy/local
