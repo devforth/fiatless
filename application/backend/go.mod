@@ -86,7 +86,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect
 	github.com/grafana/pyroscope-go v1.5.0 // indirect
 	github.com/hashicorp/go-bexpr v0.1.17 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect
