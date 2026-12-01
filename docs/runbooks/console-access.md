@@ -130,10 +130,12 @@ a shorter wait) when one of two limits holds a password try back:
   of their usual address.
 
 A name no account has is limited the same way, so the answer never shows
-whether an account exists. Each hold writes a **Held back sign-ins** row to
-the audit log. Its actor is the console. The row names the account, the
-address, the counts and the wait. A name no account has shows as `unknown`.
-The row never holds a password or a typed name.
+whether an account exists. Each hold on an account writes a **Held back
+sign-ins** row to the audit log. Its actor is the console. The row names the
+account, the address, the counts and the wait, and never holds a password. A
+hold on a name no account has writes no row, since anyone can make up names:
+the console's log notes it with the address and the wait, never the typed
+name.
 
 The counts live in the console's memory, so a restart clears them and every
 address is unfamiliar until its next correct password. Behind a TLS

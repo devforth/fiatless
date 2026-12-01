@@ -21,7 +21,7 @@ import {
   withoutServerOnlyUpdates,
 } from "./twoFactor.js";
 import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
-import { LOGIN_LIMIT_ACTOR, NO_SUCH_ACCOUNT } from "./loginLimit.js";
+import { LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
 import { initLiveUpdates } from "./api/live.js";
 import { TOPIC_DEBOUNCE_MS } from "./custom/liveTopics.js";
 
@@ -568,15 +568,21 @@ test("passwords: ten failures from anywhere hold unfamiliar addresses, never the
   assert.doesNotMatch(JSON.stringify(rowsOf("audit_events")), /Guessed-Password-0451/);
 });
 
-test("passwords: a name no account has is limited the same way, and its hold never records the typed name", async () => {
-  const typed = `Typed-Password-${randomUUID().slice(0, 8)}`;
-  for (let failure = 1; failure <= 5; failure += 1) {
-    assert.equal((await signIn(typed, "Wrong-Guess-0002", "8.8.4.9")).body.error, "Invalid username or password");
+test("passwords: a name no account has is limited the same way; its holds write no audit row, only a log line without the typed name", async (t) => {
+  const logged = t.mock.method(console, "log", () => {});
+  const rows = rowsOf("audit_events").length;
+  // Each new name gets 5 free tries: without this, rotating names writes one append-only row per 5 requests.
+  for (let name = 1; name <= 3; name += 1) {
+    const typed = `Typed-Password-${randomUUID().slice(0, 8)}`;
+    for (let failure = 1; failure <= 5; failure += 1) {
+      assert.equal((await signIn(typed, "Wrong-Guess-0002", "8.8.4.9")).body.error, "Invalid username or password");
+    }
+    assert.equal((await signIn(typed, "Wrong-Guess-0002", "8.8.4.9")).body.error, "Too many failed sign-ins. Try again in 15 min.");
+    assert.doesNotMatch(JSON.stringify(logged.mock.calls), new RegExp(typed, "i"));
   }
-  assert.equal((await signIn(typed, "Wrong-Guess-0002", "8.8.4.9")).body.error, "Too many failed sign-ins. Try again in 15 min.");
-  const holds = holdsOf(NO_SUCH_ACCOUNT).filter((event) => (event.metadata as Row).ip === "8.8.4.9");
-  assert.equal(holds.length, 1);
-  assert.doesNotMatch(JSON.stringify(rowsOf("audit_events")), new RegExp(typed, "i"));
+  assert.equal(rowsOf("audit_events").length, rows, "a hold on a name no account has wrote an audit row");
+  const lines = logged.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("8.8.4.9"));
+  assert.deepEqual(lines, Array(3).fill("sign-ins held back for a name no account has, from 8.8.4.9, for 900 s"));
 });
 
 test("passwords: a name no account has costs one password check, as a wrong password does, so timing tells neither apart", async (t) => {

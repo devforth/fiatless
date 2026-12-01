@@ -9,8 +9,6 @@ import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 
 // The audit row's actor when a limit holds sign-ins back, as twoFactor.ts's code limit names itself.
 export const LOGIN_LIMIT_ACTOR = "console-login-limit";
-// The target of a row about a name no account has: the typed name may be a password typed into the email box.
-export const NO_SUCH_ACCOUNT = "unknown";
 
 const MINUTE = 60_000;
 
@@ -166,19 +164,25 @@ export function loginLimitHooks(limit: LoginLimit) {
     if (reason === "user_not_found") await AdminForth.Utils.verifyPassword(String(extra?.body?.password ?? ""), await decoy);
     const held = limit.failed(extra);
     if (!held) return;
+    const seconds = Math.ceil(held.waitMs / 1000);
+    // Rotating made-up names would otherwise fill the append-only log; the typed name may be a password, so it is never printed.
+    if (!pk) {
+      console.log(`sign-ins held back for a name no account has, from ${held.address ?? "no address"}, for ${seconds} s`);
+      return;
+    }
     const recorded = await guardWithAudit(adminforth.resource("audit_events") as unknown as ConsoleAuditSink, {
       adminUser: { pk: LOGIN_LIMIT_ACTOR },
       action: "admin_users.login_throttled",
       targetType: "admin_user",
-      targetId: pk ? String(pk) : NO_SUCH_ACCOUNT,
+      targetId: String(pk),
       metadata: {
         ip: held.address,
         address_failures: held.addressFailures,
         account_failures: held.accountFailures,
-        wait_seconds: Math.ceil(held.waitMs / 1000),
+        wait_seconds: seconds,
       },
     });
-    if (!recorded.ok) console.error(`a sign-in limit on ${pk ?? NO_SUCH_ACCOUNT} was not audited`);
+    if (!recorded.ok) console.error(`a sign-in limit on ${pk} was not audited`);
   };
 
   // First in the list: the two-factor plugin appends its own, which ends the list with a redirect.
