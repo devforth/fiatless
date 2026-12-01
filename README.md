@@ -100,4 +100,4 @@ create an address, take a payment, send a payout.
 
 - Report a vulnerability privately, as [SECURITY.md](.github/SECURITY.md) says.
 - [CONTRIBUTING.md](CONTRIBUTING.md): tests, family rules and the CI gate.
-- [MIT](LICENSE), Copyright (c) 2025 Devforth.io.
+- [MIT](LICENSE), Copyright (c) Devforth.io.
