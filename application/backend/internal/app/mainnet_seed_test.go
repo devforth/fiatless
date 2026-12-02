@@ -100,7 +100,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	if err := json.Unmarshal([]byte(wallet), &allocated); err != nil || allocated.Address == nil {
 		t.Fatalf("the customer address was never derived from the seed: %s", wallet)
 	}
-	payoutID := created(t, call, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,`+
+	payoutID := created(t, call, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,`+
 		`"amount":"0.01","destination":{"address":"0x742d35Cc6634C0532925a3b844Bc454e4438f44e"},`+
 		`"fee_policy":"normal","external_id":"mainnet-seed-payout"}`, native))
 	call(http.MethodGet, "/api/v1/payouts/"+payoutID, "")
