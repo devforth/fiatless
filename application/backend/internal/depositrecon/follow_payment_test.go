@@ -214,6 +214,36 @@ func transactionReads(t *testing.T, tx *gorm.DB) (int64, int64) {
 	return effects, events
 }
 
+// From a connection's sixth follow on, the plan cache may give the follow its generic plan, made for arrays of any
+// length, which took longer at each payment to the same ten thousand addresses. Even in a session that asks for the
+// generic plan, PostgreSQL plans each follow for its own arrays.
+func TestAFollowIsPlannedForItsOwnArraysWhereTheSessionWantsTheGenericPlan(t *testing.T) {
+	f := seed(t)
+	f.scanThrough(t, 20)
+	pair := Pair{DepositWalletID: f.deposit, ChainAssetID: f.native}
+	payment, _ := f.payment(t, 3, strangerAddress, true, leg{f.native, depositAddress, "0.5"})
+	var generic, custom int64
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if err := runtime.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(`SET LOCAL plan_cache_mode = force_generic_plan`).Error; err != nil {
+				return err
+			}
+			if err := FollowPayment(tx, payment, pair); err != nil {
+				return err
+			}
+			// The connection's statement cache prepared the follow; PostgreSQL counts the plans it ran on.
+			return tx.Raw(`SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE strpos(statement, ?) > 0`,
+				"WITH share AS MATERIALIZED").Row().Scan(&generic, &custom)
+		}); err != nil {
+			t.Fatalf("follow the payment in a session that wants the generic plan: %v", err)
+		}
+	})
+	if generic != 0 || custom != 1 {
+		t.Errorf("the follow ran on %d generic and %d custom plans, want one plan made for its own arrays", generic, custom)
+	}
+	f.requireFollowed(t, "after the follow", []Pair{pair}, "0.5")
+}
+
 // Every node's "Rows Removed by Join Filter" in a JSON plan, summed.
 func joinFilterRemoved(node map[string]any) float64 {
 	removed, _ := node["Rows Removed by Join Filter"].(float64)

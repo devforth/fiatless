@@ -642,11 +642,15 @@ func followPayments(tx *gorm.DB, shares []paymentShare) error {
 		assets, amounts = append(assets, share.ChainAssetID.String()), append(amounts, share.Amount)
 	}
 	array := func(values []string) string { return "{" + strings.Join(values, ",") + "}" }
+	// Planned for these arrays each time: after five follows on a connection the plan cache's generic plan reads every earlier payment's rows, so each follow took longer than the one before.
+	if err := tx.Exec(`SET LOCAL plan_cache_mode = force_custom_plan`).Error; err != nil {
+		return fmt.Errorf("plan payment %s's follow for its own arrays: %w", shares[0].ChainTransactionID, err)
+	}
 	if err := tx.Exec(followPaymentsSQL, array(payments), array(wallets), array(assets), array(amounts)).Error; err != nil {
 		return fmt.Errorf("follow payment %s at %d wallets and assets (wallet %s first): %w",
 			shares[0].ChainTransactionID, len(shares), shares[0].DepositWalletID, err)
 	}
-	return nil
+	return tx.Exec(`SET LOCAL plan_cache_mode = DEFAULT`).Error
 }
 
 // FollowPayment moves each pair's incident by the payment's own share, never recounting the address.

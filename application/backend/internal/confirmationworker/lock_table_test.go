@@ -544,8 +544,8 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	n, payments := dustCount(10000), 20
-	// Ten confirm in one run (pinned above); twenty take two on a 16-core host and three on a 4-core runner (11+7).
-	_, _, hashes := f.multiSendConfirmedIn(t, n, payments, 3)
+	// Ten confirm in one run (pinned above); twenty take one run on a 16-core host; two leave a 4-core runner room.
+	_, _, hashes := f.multiSendConfirmedIn(t, n, payments, 2)
 	var payment uuid.UUID
 	if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
 		f.blockchainID, hashes[0]).Row().Scan(&payment); err != nil {
