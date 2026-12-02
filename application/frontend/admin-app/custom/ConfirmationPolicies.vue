@@ -18,7 +18,6 @@
             <p v-if="submitError" role="alert" class="text-consoleNegative">{{ submitError }}</p>
           </div>
         </Dialog>
-        <p v-else-if="onMainnet" class="basis-full text-sm text-consoleTextDim">On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says.</p>
       </div>
       <p v-else-if="network" class="mb-4 text-sm text-consoleTextDim">No rule: deposits on this network cannot be credited.</p>
       <p v-else-if="!errors.length" class="mb-4 text-sm text-consoleTextDim">No rule is available for this network.</p>
@@ -49,7 +48,6 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { consoleCatalog, type CatalogNetwork } from "./catalogData";
 import { networkLabel } from "./coinDeployments";
-import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { errorMessageOf } from "./withdrawalForm";
 
 onMounted(() => setPageTitle("Confirmation policy"));
@@ -75,9 +73,7 @@ const reason = ref("");
 const submitting = ref(false);
 const submitError = ref("");
 
-// Mainnet mounts no policy route.
-const onMainnet = computed(() => resolveDeploymentMode(runtimeModeMeta(core.config)) === "mainnet");
-const mayConfigure = computed(() => !onMainnet.value && policy.value !== null && can(user.value, "custom:confirmation_policy.configure"));
+const mayConfigure = computed(() => policy.value !== null && can(user.value, "custom:confirmation_policy.configure"));
 const lowering = computed(() => Number(nextCount.value) > 0 && Number(nextCount.value) < (policy.value?.required_confirmation_count ?? 0));
 const canSubmit = computed(() => mayConfigure.value && !submitting.value && reason.value.trim() !== ""
   && Number.isInteger(Number(nextCount.value)) && Number(nextCount.value) >= 1 && Number(nextCount.value) <= 1000

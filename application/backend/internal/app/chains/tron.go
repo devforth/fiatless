@@ -66,9 +66,9 @@ type tronConfig struct {
 	TronscanRPS     float64 `env:"TRONSCAN_RPS, default=5"`
 
 	Canonical tronruntime.Config
+	// Seeds only a new network's confirmation policy, in both modes; the stored count governs after it.
 	// Text, read by decimalSetting: go-envconfig would read 031 as octal.
-	CanonicalConfirmations         string `env:"TRON_CANONICAL_CONFIRMATIONS, default=25"`
-	CanonicalConfirmationsApproved string `env:"TRON_CANONICAL_CONFIRMATIONS_APPROVED"`
+	CanonicalConfirmations string `env:"TRON_CANONICAL_CONFIRMATIONS, default=25"`
 
 	Outbound tronoutbound.TaskConfig
 
@@ -184,9 +184,6 @@ func (c *tronChain) Provision(ctx context.Context) error {
 			"accepts: write the block count to require (25 unless set) and recreate the api with the new environment",
 			tronMaxConfirmations)
 	}
-	if err := requireApprovedTronConfirmations(c.cfg.Mode, required, c.cfg.CanonicalConfirmationsApproved); err != nil {
-		return err
-	}
 	config := c.cfg.Canonical
 	config.RequiredConfirmations = required
 	if config.Owner == "" {
@@ -243,15 +240,6 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if c.halt == nil {
 		if err := c.manager.Init(); err != nil {
 			return fmt.Errorf("initialize tron wallet manager: %w", c.seed().custodyRoot(err))
-		}
-	}
-	// Mainnet only, as on EVM: testnet changes a depth through the console's door.
-	if c.network() == models.TronMainnet {
-		if err := warnUnappliedDepth(ctx, c.deps.DB, bundle.NetworkID(), tronruntime.Namespace+":"+c.canonicalReference(),
-			"TRON_CANONICAL_CONFIRMATIONS", required, "Set TRON_CANONICAL_CONFIRMATIONS and "+
-				"TRON_CANONICAL_CONFIRMATIONS_APPROVED back to the stored count, or rotate the policy head in a "+
-				"reviewed change as docs/runbooks/mainnet-launch-checklist.md, section 3 describes"); err != nil {
-			return err
 		}
 	}
 	if err := c.checkNodeFlags(ctx); err != nil {
@@ -719,44 +707,8 @@ var (
 	_ TreasuryHaltReporter          = (*tronChain)(nil)
 )
 
-// Tron's solidification depth: shallower blocks can still be forked away. A floor, not a default.
-const tronSolidifiedConfirmations = 19
-
 // chainsync/runtime's ceiling for a confirmation count.
 const tronMaxConfirmations = 10_000
-
-// Testnet never reads the approval.
-func requireApprovedTronConfirmations(mode config.Mode, required int64, approval string) error {
-	if mode != config.ModeMainnet {
-		return nil
-	}
-	if approval == "" {
-		return fmt.Errorf(
-			"mainnet TRON_CANONICAL_CONFIRMATIONS requires an explicit "+
-				"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%d restating "+
-				"TRON_CANONICAL_CONFIRMATIONS; refusing to seed an immutable "+
-				"confirmation policy no operator approved", required)
-	}
-	approved, err := decimalSetting("TRON_CANONICAL_CONFIRMATIONS_APPROVED", approval)
-	if err != nil {
-		return err
-	}
-	if approved != required {
-		return fmt.Errorf(
-			"TRON_CANONICAL_CONFIRMATIONS_APPROVED does not match "+
-				"TRON_CANONICAL_CONFIRMATIONS=%d: the approval must restate the "+
-				"depth actually seeded, and the policy revision is immutable once "+
-				"written: restate it and recreate the api with the new environment", required)
-	}
-	if required < tronSolidifiedConfirmations {
-		return fmt.Errorf(
-			"TRON_CANONICAL_CONFIRMATIONS=%d is below Tron's solidification depth "+
-				"of %d: a block that shallow can still be forked away by consensus, "+
-				"so mainnet may not treat it as confirmed",
-			required, tronSolidifiedConfirmations)
-	}
-	return nil
-}
 
 // Names the setting, never its value: an address pasted wrong may be a key.
 func tronTransportGate(mode config.Mode, setting, address string, useTLS bool, apiKey string) error {

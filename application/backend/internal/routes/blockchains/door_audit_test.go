@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fiatless/internal/apperr"
+	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -47,7 +48,7 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0)
+	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0, config.ModeMainnet)
 	set := func(body string) error {
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/blockchains/"+tron.String()+"/confirmation-policy",
 			strings.NewReader(body))

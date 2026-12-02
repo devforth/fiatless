@@ -68,10 +68,7 @@ export function requireAction(
 // The console refuses to start unless MODE is exactly testnet or mainnet (runtimeAdmission.ts).
 export const onMainnet = () => resolveDeploymentMode({ mode: process.env.MODE }) === "mainnet";
 
-const MAINNET_CONFIRMATIONS =
-  "On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says.";
-
-// Mainnet's backend mounts no operator door (server/router.go): refused before an audit row records a call that cannot run.
+// A door mainnet's backend does not mount (server/router.go): refused before an audit row records a call that cannot run.
 export function testnetOnly(
   instead: string,
   handler: (req: IAdminUserExpressRequest, res: express.Response) => Promise<void>,
@@ -196,7 +193,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/confirmation-policy`,
     admin.express.authorize(
-      requireAction("custom:confirmation_policy.configure", testnetOnly(MAINNET_CONFIRMATIONS, async (req, res) => {
+      requireAction("custom:confirmation_policy.configure", async (req, res) => {
         const blockchainId = String(
           (req as unknown as express.Request).params?.blockchainId ?? "",
         );
@@ -223,7 +220,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
           `/api/v1/blockchains/${encodeURIComponent(blockchainId)}/confirmation-policy`,
           "POST",
         );
-      })),
+      }),
     ),
   );
 

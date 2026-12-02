@@ -15,6 +15,10 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
+	// A block is not final on Tron: a payout says confirming from its inclusion until it settles at the depth.
+	if err := s.lane.LinkIncluded(ctx); err != nil {
+		return err
+	}
 	return s.lane.SettleNext(ctx, owner,
 		"the Tron transaction was included but its contract result was not SUCCESS")
 }

@@ -229,7 +229,11 @@ func (s *RPCSource) detectTraces(
 
 // Whether the node counts the block before position as confirmed under the network's policy.
 func (s *RPCSource) confirmedOnNode(ctx context.Context, position uint64) bool {
-	if position == 0 || s.confirmations == 0 {
+	if position == 0 || s.confirmations == nil {
+		return false
+	}
+	confirmations, err := s.confirmations(ctx)
+	if err != nil || confirmations == 0 {
 		return false
 	}
 	heads, err := s.Heads(ctx)
@@ -237,7 +241,7 @@ func (s *RPCSource) confirmedOnNode(ctx context.Context, position uint64) bool {
 		return false
 	}
 	parent := position - 1
-	return heads.Observed.Position >= parent+s.confirmations-1
+	return heads.Observed.Position >= parent+confirmations-1
 }
 
 // A refusal that names no method decides nothing: the block is retried, never read without traces.

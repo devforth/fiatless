@@ -329,8 +329,7 @@ func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
 				if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 					Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
 						"TRON_WALLET_MNEMONIC": seed, "TRON_WALLET_PASSPHRASE": passphrase,
-						"TRON_NODE_ADDRESS":                     node,
-						"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25",
+						"TRON_NODE_ADDRESS": node,
 					}),
 				}); err != nil {
 					t.Fatalf("process Tron configuration: %v", err)

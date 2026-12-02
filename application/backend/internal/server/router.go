@@ -107,13 +107,15 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// And reading a Bitcoin transaction's inputs and outputs.
 	transaction_routes.NewHandler(appDatabase(a), chains.CollectBitcoinTransactionReaders(a.Chains)).Register(router)
 
+	blockchains := blockchain_routes.NewHandler(
+		a.Repositories, a.DynamicEVMProfiles, config.DynamicEVMAdmissionTimeout, a.Config.Mode,
+	)
+	// And changing a network's confirmation count.
+	blockchains.RegisterConfirmationPolicy(router)
+
 	// Operator doors that mutate configuration: testnet only.
 	if a.Config.Mode != config.ModeMainnet {
-		blockchain_routes.NewHandler(
-			a.Repositories,
-			a.DynamicEVMProfiles,
-			config.DynamicEVMAdmissionTimeout,
-		).Register(router)
+		blockchains.Register(router)
 		coin_routes.NewHandler(a.Repositories).Register(router)
 		assetHandler := asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains))
 		assetHandler.Register(router)

@@ -864,8 +864,8 @@
       "default": ""
     },
     {
-      "name": "BSC_CANONICAL_CONFIRMATIONS_APPROVED",
-      "default": ""
+      "name": "BSC_CANONICAL_CONFIRMATIONS",
+      "default": "12"
     },
     {
       "name": "BSC_NODE_URL",
@@ -920,8 +920,8 @@
       "default": "fiatless_runtime"
     },
     {
-      "name": "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED",
-      "default": ""
+      "name": "ETHEREUM_CANONICAL_CONFIRMATIONS",
+      "default": "64"
     },
     {
       "name": "ETHEREUM_NODE_URL",
@@ -1054,10 +1054,6 @@
     {
       "name": "TRON_CANONICAL_CONFIRMATIONS",
       "default": "25"
-    },
-    {
-      "name": "TRON_CANONICAL_CONFIRMATIONS_APPROVED",
-      "default": ""
     },
     {
       "name": "TRON_CANONICAL_MAX_REORG_DEPTH",

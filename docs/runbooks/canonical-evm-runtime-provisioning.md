@@ -22,13 +22,10 @@ enable a mainnet network.
   In both modes a network's first start writes its exact EVM signer binding
   from the configured seed, and a later start whose seed derives another
   treasury halts that network
-  ([signer-binding-provisioning.md](signer-binding-provisioning.md)). Off
-  mainnet the application also seeds missing identity, policy and native-asset
-  rows; on mainnet it seeds a built-in network's identity, native asset,
-  allowlist revision 1 and confirmation policy only at the depth
-  `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` or
-  `BSC_CANONICAL_CONFIRMATIONS_APPROVED` approves by value (section 4), and
-  nothing else for a dynamic network.
+  ([signer-binding-provisioning.md](signer-binding-provisioning.md)). The
+  application also seeds every network's missing identity, native asset,
+  allowlist revision 1 and confirmation policy, built-in and console-added
+  alike, in both modes (section 4).
 - Use bound parameters or the quoted `psql` variables shown below. Enable
   `ON_ERROR_STOP`. Require exactly the documented row count before committing.
 - Do not edit or delete immutable runtime-identity, signer-binding, allowlist,
@@ -74,8 +71,8 @@ Prepare these non-secret values in the approved change ticket:
   dynamic endpoint requires an explicitly approved private-RPC exception;
 - allowlist revision/content hash;
 - every admitted asset's lifecycle state and deposit/withdraw/sweep flags;
-- confirmation policy UUID, version, mode, and count/target (for a built-in
-  network on mainnet, the approved count of section 4);
+- confirmation policy UUID, version, mode, and count/target (the count its
+  first start seeded, section 4);
 - actor and reason strings;
 - every runtime/schedule value this runbook sets;
 - every `EVM_OUTBOUND_*` value, and the newest fee policy revision of every
@@ -145,11 +142,9 @@ below in your own sign-off record. At minimum:
   network; a bad profile value fails the profile catalog, which leaves out
   every dynamic network; a malformed `ETHEREUM_RPS` or `BSC_RPS` still leaves
   out every EVM network. Size both with section 5A;
-- treat `EVM_CANONICAL_CONFIRMATIONS` only as a non-mainnet seeding input. It
-  never overrides an immutable database policy and has no mainnet effect;
-- on mainnet, record `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` and
-  `BSC_CANONICAL_CONFIRMATIONS_APPROVED`, the depth each built-in network's
-  first policy is seeded at (section 4).
+- record `ETHEREUM_CANONICAL_CONFIRMATIONS`, `BSC_CANONICAL_CONFIRMATIONS` and
+  `EVM_CANONICAL_CONFIRMATIONS` where set, the depth a network's first policy
+  is seeded at (section 4). None overrides a stored policy.
 
 `EVM_WALLET_SYNC_ENABLED`, `EVM_WALLET_SYNC_CONFIRMATIONS`,
 `ETHERSCAN_PAGE_SIZE` and `ETHERSCAN_MAX_PAGES_PER_RUN` no longer exist: they
@@ -247,9 +242,9 @@ review; any different row is a stop condition, not an invitation to update it.
 
 ## 2. Insert the unseeded immutable runtime identity
 
-A built-in network needs no insert: its first start writes the identity, on
-mainnet once its depth is approved (section 4). The template is for a dynamic
-network on mainnet. It validates the EIP-155 reference before inserting. It uses one
+A network needs no insert: its first start writes the identity, built-in and
+console-added alike, in both modes (section 4). The template is for review of
+a row written by hand. It validates the EIP-155 reference before inserting. It uses one
 database timestamp for activation and creation. The final aggregate assertion
 deliberately divides by a runtime row count; a zero count aborts the transaction
 under `ON_ERROR_STOP` without relying on a planner-folded constant expression.
@@ -371,11 +366,9 @@ no node.
 
 The runtime chooses the newest activated revision, then validates every
 manifest entry against `chain_assets`. A built-in network's revision 1, its
-native coin alone, is written by its first start (on mainnet at its approved
-depth, section 4); each token admission publishes the next revision
-([listing-a-token.md](listing-a-token.md)). No statement here writes a dynamic
-network's native asset or first revision, so a dynamic network does not
-compose on mainnet yet. Inspect exactly the newest revision:
+native coin alone, is written by its first start, and so is a console-added
+network's (section 4); each token admission publishes the next revision
+([listing-a-token.md](listing-a-token.md)). Inspect exactly the newest revision:
 
 ```sql
 WITH active AS MATERIALIZED (
@@ -439,89 +432,31 @@ published revision.
 
 ## 4. Insert and activate a confirmation policy
 
-On mainnet a built-in network's first policy is seeded at its first start, at
-the count `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` or
-`BSC_CANONICAL_CONFIRMATIONS_APPROVED` gives by value, in plain decimal digits.
-Neither has a default. Each has a floor: 64 on Ethereum, which finalizes a
-block about two epochs (64 slots) after it, and 3 on BSC, whose fast finality
-makes a block final once its child is justified, which the grandchild's votes
-prove. Both have the console's ceiling of 1000, past which a count is a typo.
-The approval is read at every start, not only the first: unset, below its
-floor, above the ceiling or not a plain decimal (`012`, `0x40`), the network is
-left out and `/readyz` names the setting. Once written the policy governs: a
-changed approval changes nothing, so a different depth is a rotation (below).
-Only a valid approval that differs from the head's count is merely warned: the
-start logs one `WARN` naming the network, the setting and both counts, and
-refuses nothing; after a rotation to another count, restate the approval at
-it. The values for the networks the launch checklist covers are in
+A network's first policy is seeded at its first start, in both modes: a
+built-in network at `ETHEREUM_CANONICAL_CONFIRMATIONS` (64 unless set) or
+`BSC_CANONICAL_CONFIRMATIONS` (12 unless set), a console-added one at
+`EVM_CANONICAL_CONFIRMATIONS` (12 unless set), each in plain decimal digits
+from 1 to 1000, the console's ceiling, past which a count is a typo. A value
+out of range or written any other way (`012`, `0x40`) leaves that network
+out, and `/readyz` names the setting. Once written the policy governs and the
+setting changes nothing. A `security_admin` changes a network's count on its
+Confirmations page in the console: it writes the next immutable policy
+version and moves the head in one audited transaction, and a running scanner
+applies it from its next block, without a restart. Transactions already
+detected keep the count they were detected under. The recommended depths, and
+what a count below a chain's finality risks, are in
 [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
 
 A head written in any other mode (`safe_tag`, `finalized_tag`, `commitment`,
 `validated`) is refused: the network is left out at start, and its scanner and
-confirmations stop. Rotate such a head to a count (below) before you start
-this version.
+confirmations stop. The Confirmations page edits count heads only, so rotate
+such a head to a count with the statements below before you start this
+version.
 
-### First policy for a network
+### Rotate a head written in another mode
 
-For a dynamic network on mainnet.
-
-Supply an explicit UUID and version; do not calculate or inherit a policy from
-another network.
-
-```sql
-BEGIN ISOLATION LEVEL SERIALIZABLE;
-
-SELECT pg_advisory_xact_lock(
-    hashtextextended(:'blockchain_id' || ':confirmation-policy', 0)
-);
-
-SELECT id
-FROM blockchains
-WHERE id = :'blockchain_id'::uuid
-FOR SHARE;
-
-WITH input AS (
-    SELECT :'policy_id'::uuid AS policy_id,
-           :'blockchain_id'::uuid AS blockchain_id,
-           :'policy_version'::bigint AS policy_version,
-           :'required_count'::bigint AS required_count,
-           :'actor'::text AS actor,
-           :'reason'::text AS reason,
-           clock_timestamp() AS activated_at
-)
-INSERT INTO confirmation_policies (
-    id, blockchain_id, version, mode, required_confirmation_count,
-    created_by, change_reason, activated_at, created_at
-)
-SELECT policy_id, blockchain_id, policy_version, 'count', required_count,
-       actor, reason, activated_at, activated_at
-FROM input;
-
-WITH activation AS (SELECT clock_timestamp() AS at)
-INSERT INTO confirmation_policy_heads (
-    blockchain_id, policy_id, policy_version,
-    activated_by, activation_reason,
-    activated_at, created_at, updated_at
-)
-SELECT :'blockchain_id'::uuid, :'policy_id'::uuid, :'policy_version'::bigint,
-       :'actor', :'reason', at, at, at
-FROM activation;
-
-SELECT 1::bigint / COUNT(*) AS exact_policy_head_inserted
-FROM confirmation_policy_heads
-WHERE blockchain_id = :'blockchain_id'::uuid
-  AND policy_id = :'policy_id'::uuid
-  AND policy_version = :'policy_version'::bigint;
-
-COMMIT;
-```
-
-### Rotate an existing policy head
-
-A running canonical bundle is pinned to the old policy and will reject all
-live/history commits after a head change. Use a controlled stop, create the new
-immutable policy, compare-and-swap the head, then rebuild and reprovision the
-whole bundle.
+With the `api` stopped, create the new immutable policy and compare-and-swap
+the head, then start the `api`.
 
 Set `expected_policy_id` and `expected_policy_version` to the currently approved
 head, and set `policy_id`/`policy_version` to the new immutable version:
@@ -1414,8 +1349,8 @@ approved.
 During the controlled window:
 
 1. deploy the reviewed manifest with exact `MODE=mainnet`,
-   the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, each built-in
-   network's approved depth (section 4), all shared canonical values, and the
+   the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, each network's
+   confirmation depth setting where set (section 4), all shared canonical values, and the
    complete intended built-in/dynamic network set, including the two
    deployment-owned dynamic catalogs;
 2. stop the previous deployment so no legacy or duplicate EVM task can run;
@@ -1426,11 +1361,9 @@ During the controlled window:
 5. check each EVM network's signer binding once its first start writes it, or
    bind it first with `fiatless bind-treasury` (section 2A; for Ethereum and
    BSC as [mainnet-launch-checklist.md](mainnet-launch-checklist.md)
-   section 4 runs it); for a dynamic network insert its runtime identity and
-   policy/head (sections 2 and 4), using reviewed transactions; a built-in
-   network's identity, native asset, allowlist revision and policy come from
-   its first start at its approved depth; never rely on a testnet
-   `202 pending_restart` result;
+   section 4 runs it); every network's identity, native asset, allowlist
+   revision and policy come from its first start (section 4); never rely on a
+   testnet `202 pending_restart` result;
 6. verify each binding row and any existing wallet namespace exactly match
    the configured profile, `bip44` coin type, derived index-0 address/path;
 7. verify each allowlisted asset has the approved active lifecycle state and
@@ -1738,11 +1671,9 @@ addresses. The steps above are for a row that is itself wrong.
 
 ### Confirmation policy
 
-Policy rows are immutable. A policy-head rollback is an audited compare-and-
-swap back to a previously approved UUID/version, followed by rebuilding and
-reprovisioning the runtime. Never update/delete a policy row. A running bundle
-pinned to another version will reject commits until the controlled transition
-is complete.
+Policy rows are immutable. A rollback is another change on the network's
+Confirmations page, back to the earlier count, which writes the next version.
+Never update/delete a policy row.
 
 ### Asset allowlist
 

@@ -19,6 +19,13 @@ import (
 // The scanner's rollback of the payout's detected transaction: the reorg case opens and freezes the accounts.
 func (f adoptionFixture) reorgOut(t *testing.T, txHash string) {
 	t.Helper()
+	f.includeDetected(t, txHash)
+	f.reverse(t, txHash)
+}
+
+// A block holds the payout's transaction, not yet confirmed, as the live scanner writes it.
+func (f adoptionFixture) includeDetected(t *testing.T, txHash string) {
+	t.Helper()
 	f.seedDetectedTransaction(t, txHash)
 	var landed struct {
 		ID       uuid.UUID `gorm:"column:id"`
@@ -41,7 +48,6 @@ func (f adoptionFixture) reorgOut(t *testing.T, txHash string) {
 			now(), now(), now())`,
 		uuid.New(), f.blockchainID, landed.BlockID, landed.Position, landed.Hash, landed.ID,
 		"tron:"+txHash+":fee", txHash)
-	f.reverse(t, txHash)
 }
 
 // Reverts the landed transaction and projects the reorg in one transaction, as the scanner's rewind does.

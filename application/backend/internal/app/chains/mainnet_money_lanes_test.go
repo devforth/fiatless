@@ -40,9 +40,6 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"BSC_RPS":              "50",
 			"EVM_OUTBOUND_ENABLED": "true",
 			"EVM_SWEEP_ENABLED":    "true",
-
-			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
-			"BSC_CANONICAL_CONFIRMATIONS_APPROVED":      "12",
 		}, config.ModeMainnet)
 		if err := chain.Provision(context.Background()); err != nil {
 			t.Fatalf("mainnet Ethereum and BSC refused their money lanes: %v", err)
@@ -68,8 +65,6 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"EVM_OUTBOUND_ENABLED": "true",
 			// On when unset (config.ReadSettings): turned off by hand.
 			"EVM_SWEEP_ENABLED": "false",
-
-			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
 		}, config.ModeMainnet)
 		if err := chain.Provision(context.Background()); err != nil {
 			t.Fatalf("mainnet Ethereum refused payouts without a sweep lane: %v", err)
@@ -87,11 +82,10 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 		networkID := constants.GetTronBlockchainID(models.TronMainnet)
 		node := startTronCompositionNode(t, tronruntime.MainnetReference)
 		environment := map[string]string{
-			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25",
-			"TRON_SOLIDITY_NODE_ADDRESS":            node,
-			"TRONSCAN_BASE_URL":                     "http://127.0.0.1:1",
-			"TRON_OUTBOUND_ENABLED":                 "true",
-			"TRON_SWEEP_ENABLED":                    "true",
+			"TRON_SOLIDITY_NODE_ADDRESS": node,
+			"TRONSCAN_BASE_URL":          "http://127.0.0.1:1",
+			"TRON_OUTBOUND_ENABLED":      "true",
+			"TRON_SWEEP_ENABLED":         "true",
 		}
 		first := loadTronChain(t, db, node, environment, config.ModeMainnet)
 		seedSignerBinding(t, owner, networkID, first)

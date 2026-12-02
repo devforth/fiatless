@@ -36,6 +36,10 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
 	}
+	// A payout says confirming from its version's inclusion until it settles at the depth.
+	if err := s.lane.LinkIncluded(ctx); err != nil {
+		return err
+	}
 	var refused error
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		candidate, err := claimSettlement(tx)

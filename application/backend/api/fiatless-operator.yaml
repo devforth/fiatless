@@ -1149,7 +1149,6 @@ paths:
         Refused with `409` when the network confirms by another mode or
         already needs that count.
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'
@@ -3480,7 +3479,6 @@ components:
         - policy_id
         - version
         - previous_version
-        - mode
         - required_confirmation_count
         - previous_required_confirmation_count
         - activated_at
@@ -3497,9 +3495,6 @@ components:
         previous_version:
           type: integer
           minimum: 1
-        mode:
-          type: string
-          const: count
         required_confirmation_count:
           type: integer
           minimum: 1

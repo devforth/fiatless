@@ -68,8 +68,9 @@ type RPCSourceConfig struct {
 	RequireTraces bool
 	// The method the network's last block was read with, from its TraceMethodKey; "" detects one.
 	TraceMethod string
-	// A count policy's confirmations: the method changes only once the node confirms the last block read.
-	Confirmations uint64
+	// The network's count policy, asked when it matters: the method changes only once the node confirms the last
+	// block read. Asked, not kept, so a console change applies without a restart.
+	Confirmations func(context.Context) (uint64, error)
 }
 
 type RPCSource struct {
@@ -80,7 +81,7 @@ type RPCSource struct {
 	headsMemoWindow time.Duration
 	opStack         bool
 	requireTraces   bool
-	confirmations   uint64
+	confirmations   func(context.Context) (uint64, error)
 
 	headsMu   sync.Mutex
 	heads     scan.Heads

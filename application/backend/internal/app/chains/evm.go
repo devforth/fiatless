@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,12 +64,12 @@ type evmConfig struct {
 	BSCScannerPrefetchDepth string  `env:"BSC_SCANNER_PREFETCH_DEPTH"`
 
 	CanonicalRuntime evmruntime.Config
-	// Seeds testnet auto-provisioning only; mainnet ignores it. Text, read by decimalSetting.
-	CanonicalConfirmations string `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
-	// Mainnet seeds each built-in network's policy at this depth, written by value; there is no default.
+	// Each seeds only a new network's confirmation policy, in both modes; the stored count governs after it.
 	// Text: go-envconfig would read 012 as octal and 0x40 as hex (decimalSetting).
-	EthereumConfirmationsApproved string `env:"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED"`
-	BSCConfirmationsApproved      string `env:"BSC_CANONICAL_CONFIRMATIONS_APPROVED"`
+	EthereumConfirmations string `env:"ETHEREUM_CANONICAL_CONFIRMATIONS, default=64"`
+	BSCConfirmations      string `env:"BSC_CANONICAL_CONFIRMATIONS, default=12"`
+	// A console-added network's.
+	CanonicalConfirmations string `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
 
 	Outbound evmOutboundConfig
 
@@ -339,15 +338,9 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	seeds, err := c.canonicalSeedNetworks()
-	if err != nil {
-		return err
-	}
-	if err := provisioning.SeedEVMCanonical(ctx, c.deps.DB, seeds, c.cfg.CanonicalRuntime.Owner); err != nil {
+	if err := provisioning.SeedEVMCanonical(
+		ctx, c.deps.DB, c.canonicalSeedNetworks(), c.cfg.CanonicalRuntime.Owner); err != nil {
 		return fmt.Errorf("seed canonical EVM config: %w", err)
-	}
-	if err := c.warnUnappliedApprovals(ctx); err != nil {
-		return err
 	}
 	if networks, err = c.validateDynamicNativeDecimals(ctx, networks); err != nil {
 		return fmt.Errorf("validate dynamic EVM native decimals: %w", err)
@@ -651,11 +644,9 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			c.dropNetwork(chainID, err)
 			continue
 		}
-		if c.cfg.Mode == config.ModeMainnet && c.builtinChainIDs[chainID] {
-			if _, _, err := c.approvedConfirmations(chainID); err != nil {
-				c.dropNetwork(chainID, err)
-				continue
-			}
+		if _, err := c.seedConfirmations(chainID); err != nil {
+			c.dropNetwork(chainID, err)
+			continue
 		}
 		networks = append(networks, evmruntime.Network{
 			BlockchainID:        manager.GetBlockchainID(),
@@ -675,22 +666,14 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 	return networks, nil
 }
 
-func (c *evmChain) canonicalSeedNetworks() ([]provisioning.Network, error) {
+func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 	managers := c.registry.GetEVMManagers()
 	out := make([]provisioning.Network, 0, len(managers))
 	for chainID, manager := range managers {
-		var confirmations int64
-		var err error
-		if c.cfg.Mode == config.ModeMainnet {
-			// A dynamic network's mainnet rows stay an operator's SQL step.
-			if !c.builtinChainIDs[chainID] {
-				continue
-			}
-			if _, confirmations, err = c.approvedConfirmations(chainID); err != nil {
-				continue
-			}
-		} else if confirmations, err = c.testnetConfirmations(); err != nil {
-			return nil, err
+		confirmations, err := c.seedConfirmations(chainID)
+		if err != nil {
+			// canonicalNetworks left it out.
+			continue
 		}
 		decimals := 18
 		if dynamic, ok := c.dynamicRuntime[chainID]; ok {
@@ -703,57 +686,31 @@ func (c *evmChain) canonicalSeedNetworks() ([]provisioning.Network, error) {
 			RequiredConfirmations: confirmations,
 		})
 	}
-	return out, nil
+	return out
 }
 
 // The console door's ceiling (routes/blockchains.MaxRequiredConfirmations): past it a count is a typo.
 const maxConfirmationCount = 1000
 
-// Every testnet network's first policy, built-in and dynamic alike.
-func (c *evmChain) testnetConfirmations() (int64, error) {
-	depth, err := decimalSetting("EVM_CANONICAL_CONFIRMATIONS", c.cfg.CanonicalConfirmations)
+// The count a network's first policy is seeded at, in both modes: its built-in chain's setting, or a console-added
+// network's.
+func (c *evmChain) seedConfirmations(chainID int64) (int64, error) {
+	setting, written := "EVM_CANONICAL_CONFIRMATIONS", c.cfg.CanonicalConfirmations
+	switch {
+	case c.builtinChainIDs[chainID] && isBSC(chainID):
+		setting, written = "BSC_CANONICAL_CONFIRMATIONS", c.cfg.BSCConfirmations
+	case c.builtinChainIDs[chainID]:
+		setting, written = "ETHEREUM_CANONICAL_CONFIRMATIONS", c.cfg.EthereumConfirmations
+	}
+	depth, err := decimalSetting(setting, written)
 	if err != nil {
 		return 0, err
 	}
 	if depth < 1 || depth > maxConfirmationCount {
-		return 0, fmt.Errorf("EVM_CANONICAL_CONFIRMATIONS is outside 1..%d: write the block count testnet seeds "+
-			"each EVM network's policy at (12 unless set) and recreate the api with the new environment",
-			maxConfirmationCount)
+		return 0, fmt.Errorf("%s is outside 1..%d: write the block count a new network's confirmation policy "+
+			"starts at and recreate the api with the new environment", setting, maxConfirmationCount)
 	}
 	return depth, nil
-}
-
-// Mainnet seeds a built-in network's immutable policy at this depth. A floor, not a default: below it a count
-// confirms blocks well short of the chain's finality.
-func (c *evmChain) approvedConfirmations(chainID int64) (string, int64, error) {
-	name, setting, written, floor := "Ethereum", "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED",
-		c.cfg.EthereumConfirmationsApproved, int64(64)
-	finality := "Ethereum finalizes a block about two epochs (64 slots) after it"
-	if chainID == getBSCChainID(models.BSCMainnet) {
-		name, setting, written, floor = "BSC", "BSC_CANONICAL_CONFIRMATIONS_APPROVED", c.cfg.BSCConfirmationsApproved, 3
-		finality = "BSC's fast finality finalizes a block once its child is justified, which the grandchild's votes prove"
-	}
-	if written == "" {
-		return setting, 0, fmt.Errorf(
-			"mainnet seeds %s's immutable confirmation policy only at a depth an operator approved: set %s to "+
-				"the block count to require, at least %d (%s), and recreate the api with the new environment; see "+
-				"docs/runbooks/mainnet-launch-checklist.md",
-			name, setting, floor, finality)
-	}
-	approved, err := decimalSetting(setting, written)
-	if err != nil {
-		return setting, 0, err
-	}
-	if approved < floor {
-		return setting, 0, fmt.Errorf("%s is below %d: %s, so mainnet may not call a shallower block confirmed; "+
-			"approve at least %d and recreate the api with the new environment", setting, floor, finality, floor)
-	}
-	if approved > maxConfirmationCount {
-		return setting, 0, fmt.Errorf("%s is above %d, the most the console accepts for a confirmation count: "+
-			"approve a block count from %d to %d and recreate the api with the new environment", setting,
-			maxConfirmationCount, floor, maxConfirmationCount)
-	}
-	return setting, approved, nil
 }
 
 // Base 10 as written: go-envconfig's base-0 parse would seed 012 as 10 and 0x40 as 64.
@@ -767,63 +724,6 @@ func decimalSetting(setting, written string) (int64, error) {
 	}
 	value, _ := strconv.ParseInt(written, 10, 64)
 	return value, nil
-}
-
-// Seeding never rewrites a stored policy, so an approval changed after the first start governs nothing.
-func (c *evmChain) warnUnappliedApprovals(ctx context.Context) error {
-	if c.cfg.Mode != config.ModeMainnet {
-		return nil
-	}
-	for chainID, manager := range c.registry.GetEVMManagers() {
-		if !c.builtinChainIDs[chainID] {
-			continue
-		}
-		setting, approved, err := c.approvedConfirmations(chainID)
-		if err != nil {
-			continue
-		}
-		if err := warnUnappliedDepth(ctx, c.deps.DB, manager.GetBlockchainID(), fmt.Sprintf("eip155:%d", chainID),
-			setting, approved, "Set the approval to the stored count, or rotate the policy head as "+
-				"docs/runbooks/canonical-evm-runtime-provisioning.md, section 4 describes"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// One WARN per process: its composition retries provision fresh chain copies on the startup's database handle.
-var warnedDepths sync.Map
-
-type unappliedDepth struct {
-	db                 *gorm.DB
-	network            string
-	configured, stored int64
-}
-
-// A count head that differs from the configured depth is named, never refused: the stored policy governs.
-func warnUnappliedDepth(
-	ctx context.Context, db *gorm.DB, networkID uuid.UUID, network, setting string, configured int64, next string,
-) error {
-	var stored []int64
-	if err := db.WithContext(ctx).Raw(`
-		SELECT policy.required_confirmation_count
-		  FROM confirmation_policy_heads AS head
-		  JOIN confirmation_policies AS policy
-		    ON policy.id = head.policy_id AND policy.version = head.policy_version
-		 WHERE head.blockchain_id = ? AND policy.mode = ?`,
-		networkID, string(models.ConfirmationPolicyModeCount)).Scan(&stored).Error; err != nil {
-		return fmt.Errorf("read the confirmation policy of network %s: %w", network, err)
-	}
-	if len(stored) != 1 || stored[0] == configured {
-		return nil
-	}
-	if _, warned := warnedDepths.LoadOrStore(unappliedDepth{db, network, configured, stored[0]}, true); warned {
-		return nil
-	}
-	applog.L().Warn("the stored confirmation policy governs this network, not its approval: a policy is "+
-		"written once, so a changed approval does nothing. "+next,
-		"network", network, "setting", setting, "approved", configured, "stored", stored[0])
-	return nil
 }
 
 // Recorded on scanner leases and checkpoints; keep it stable per network.

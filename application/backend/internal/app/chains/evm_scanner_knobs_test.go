@@ -112,7 +112,7 @@ func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeMainnet, BSCConfirmationsApproved: "12"},
+		cfg:      evmConfig{Mode: config.ModeMainnet, BSCConfirmations: "12"},
 		registry: registry.NewRegistry(), builtinChainIDs: map[int64]bool{56: true},
 		canonicalRPC: map[int64]*eth_client.EthereumClient{56: node},
 	}

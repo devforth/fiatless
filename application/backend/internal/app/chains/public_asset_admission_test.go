@@ -88,10 +88,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
 				t.Helper()
 				node := startTronCompositionNode(t, tronruntime.MainnetReference)
-				// Mainnet requires the operator's restated confirmation depth, part of the audited step.
-				chain := loadTronChain(t, db, node, map[string]string{
-					"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25",
-				}, config.ModeMainnet)
+				chain := loadTronChain(t, db, node, nil, config.ModeMainnet)
 				seedSignerBinding(t, db, constants.GetTronBlockchainID(models.TronMainnet),
 					chain)
 				if err := chain.Provision(context.Background()); err != nil {
@@ -224,8 +221,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				); err != nil {
 					t.Fatalf("perform the audited mainnet canonical EVM provisioning step: %v", err)
 				}
-				chain := loadEVMChain(t, db, evmCompositionNodeFor(t, evmEthereumMainnetChainID),
-					map[string]string{"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64"}, config.ModeMainnet)
+				chain := loadEVMChain(t, db, evmCompositionNodeFor(t, evmEthereumMainnetChainID), nil, config.ModeMainnet)
 				if err := chain.Provision(context.Background()); err != nil {
 					t.Fatalf("provision mainnet deposit-only EVM: %v", err)
 				}

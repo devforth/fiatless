@@ -2,15 +2,19 @@ package bitcoinoutbound
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"fiatless/internal/testutil"
+
+	"gorm.io/gorm"
 )
 
-// Confirming and confirmed share the settlement's transaction; a merchant must still end at confirmed.
-func TestABitcoinPayoutSettledInOneStepEndsConfirmedInEveryDeliveryOrder(t *testing.T) {
+// A block holds the payout's transaction short of its depth: it says confirming then and confirmed only at the depth,
+// from a later pass; a merchant applying the docs' rule still ends at confirmed.
+func TestABitcoinPayoutSaysConfirmingFromItsInclusionAndConfirmedAtTheDepth(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -22,17 +26,88 @@ func TestABitcoinPayoutSettledInOneStepEndsConfirmedInEveryDeliveryOrder(t *test
 		func(context.Context, []byte) (SendOutcome, string, error) { return SendAccepted, "node-1", nil }); err != nil {
 		t.Fatalf("broadcast: %v", err)
 	}
-	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
-	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
-		t.Fatalf("settle: %v", err)
+	spent := []string{"0x" + nonPalindromicTxID + ":0"}
+	f.recordSpend(t, prepared.TxID, spent)
+	f.setDepth(t, prepared.TxID, "detected")
+	f.passAsRuntime(t)
+
+	events := `SELECT COALESCE(string_agg(event_type, ',' ORDER BY created_at), '') FROM outbox_events
+		WHERE aggregate_id = ?::text AND event_type IN ('payout.confirming', 'payout.confirmed')`
+	linked := `SELECT withdrawal.status || ' ' || (withdrawal.chain_transaction_id = landed.id)
+		  FROM withdrawals AS withdrawal JOIN chain_transactions AS landed ON landed.tx_hash = withdrawal.tx_hash
+		 WHERE withdrawal.id = ?`
+	if got := f.scalar(t, linked, f.withdrawalID); got != "confirming true" {
+		t.Fatalf("in a block short of its depth the payout is %q, want confirming on its transaction", got)
 	}
-	if got := f.scalar(t, `SELECT string_agg(event_type, ',' ORDER BY created_at) FROM outbox_events
-		WHERE aggregate_id = ?::text AND event_type IN ('payout.confirming', 'payout.confirmed')`,
-		f.withdrawalID); got != "payout.confirming,payout.confirmed" {
-		t.Fatalf("premise: the settlement wrote %s, want confirming and then confirmed", got)
+	if got := f.scalar(t, events, f.withdrawalID); got != "payout.confirming" {
+		t.Fatalf("in a block short of its depth the payout announced %q, want payout.confirming alone", got)
+	}
+
+	f.setDepth(t, prepared.TxID, "confirmed")
+	f.ingest(t)
+	f.settleAsRuntime(t)
+	if got := f.scalar(t, events, f.withdrawalID); got != "payout.confirming,payout.confirmed" {
+		t.Fatalf("at the depth the payout announced %s, want confirming and then confirmed", got)
 	}
 	want := []string{"payout.confirmed/confirmed"}
 	if got := testutil.MerchantEndStates(t, f.db, "withdrawal", f.withdrawalID.String()); !slices.Equal(got, want) {
 		t.Fatalf("a merchant applying the docs' rule ends at %v, want only %v", got, want)
+	}
+}
+
+// Settlement's pass while nothing is deep enough: it only links or unlinks what a block holds.
+func (f *outboundFixture) passAsRuntime(t *testing.T) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := NewStore(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SettleNext(context.Background(), "settler-1"); !errors.Is(err, ErrNothingToSettle) {
+			t.Fatalf("settle short of the depth: %v, want nothing to settle", err)
+		}
+	})
+}
+
+// The live scanner's reading short of the depth, or the confirmation worker's at it.
+func (f *outboundFixture) setDepth(t *testing.T, txHash, state string) {
+	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET state = ?, confirmed_at = CASE WHEN ? = 'confirmed' THEN now() END,
+		       current_confirmation_count = CASE WHEN ? = 'confirmed' THEN required_confirmation_count ELSE 0 END,
+		       remaining_confirmation_count = CASE WHEN ? = 'confirmed' THEN 0 ELSE required_confirmation_count END,
+		       progress_percent = CASE WHEN ? = 'confirmed' THEN 100 ELSE 0 END
+		 WHERE blockchain_id = ? AND tx_hash = ?`, state, state, state, state, state, f.blockchainID, txHash)
+}
+
+// A reorg takes the block of the version the payout said confirming on: it returns to broadcast, unlinked, keeps its
+// case open, and settles by the version that lands, which ends the case.
+func TestABitcoinPayoutAReorgTookAfterItsInclusionSettlesByTheVersionThatLands(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	first, second := f.twoVersions(t)
+
+	included := f.detectedIn(t, 20, second.TxID)
+	f.passAsRuntime(t)
+	if got, want := f.reorgState(t), "confirming tx="+second.TxID+" cases= account=active"; got != want {
+		t.Fatalf("in a block the payout is %q, want %q", got, want)
+	}
+	if err := f.rewind(t, included); err != nil {
+		t.Fatalf("revert the included version: %v", err)
+	}
+	f.passAsRuntime(t)
+	if got, want := f.reorgState(t),
+		"broadcast tx="+second.TxID+" cases=open:"+second.TxID+" account=frozen"; got != want ||
+		f.scalar(t, `SELECT (chain_transaction_id IS NULL)::text FROM withdrawals WHERE id = ?`, f.withdrawalID) != "true" {
+		t.Fatalf("after the reorg the payout is %q, want %q and unlinked", got, want)
+	}
+
+	f.observeSpend(t, first.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.settleAsRuntime(t)
+	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+
+		" cases=resolved:"+codeOtherVersionConfirmed+":"+second.TxID+" account=active"; got != want {
+		t.Fatalf("after the other version settled the payout is %q, want %q", got, want)
 	}
 }

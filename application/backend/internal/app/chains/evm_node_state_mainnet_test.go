@@ -156,9 +156,7 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	head := &atomic.Int64{}
 	head.Store(100)
 	node := newStateNode(t, evmEthereumMainnetChainID, head)
-	chain := loadEVMChain(t, db, node.url, map[string]string{
-		"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
-	}, config.ModeMainnet)
+	chain := loadEVMChain(t, db, node.url, nil, config.ModeMainnet)
 	if err := chain.Provision(ctx); err != nil {
 		t.Fatalf("mainnet EVM did not compose: %v", err)
 	}

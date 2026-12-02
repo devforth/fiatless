@@ -77,7 +77,7 @@ and how to check it.
   `TRON_SOLIDITY_NODE_ADDRESS` if your provider serves WalletSolidity anywhere
   but the node's own address.
 - **`TRON_CANONICAL_MAX_REORG_DEPTH`** stays at most 64. Tron's confirmation
-  depth is approved in section 3.
+  depth is in section 3.
 
 ### BSC (`BSC_NODE_URL`, `BSC_RPS`)
 
@@ -237,9 +237,6 @@ out pages someone.
 Add these to the `api`'s environment, with the seeds:
 
 ```sh
-TRON_CANONICAL_CONFIRMATIONS_APPROVED=25
-ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED=64
-BSC_CANONICAL_CONFIRMATIONS_APPROVED=12
 BSC_RPS=25
 TRON_OUTBOUND_ENABLED=true
 TRON_SWEEP_ENABLED=true
@@ -251,34 +248,26 @@ EVM_SWEEP_ENABLED=true
 scanner then reads about 3 blocks a second against the chain's 2.2, so it
 catches up from an outage slowly, and BSC payouts wait meanwhile.
 
-Each approval is its network's confirmation depth, written by value in plain
-decimal digits. At the network's first start (section 4) the process seeds its
-runtime identity, its native coin (TRX, ETH, BNB), allowlist revision 1 and its
-confirmation policy at that count. The approval is read again at every start,
-not only the first: a network whose approval is missing, below its floor, above
-its ceiling, or written any other way (`012`, `0x40`, `+64`) is left out, and
-`/readyz` names the setting. The ceiling is 1000 on Ethereum and BSC, the most
-the console accepts for a count, and 10000 on Tron, the most its runtime
-accepts; past either a number is a typo.
+A network credits a deposit, and settles a payout, at its confirmation depth.
+At the network's first start (section 4) the process seeds its runtime
+identity, its native coin (TRX, ETH, BNB), allowlist revision 1 and its
+confirmation policy at its default depth:
 
-| Network | Floor | Why | Approved here |
+| Network | Default | Setting | Why |
 | --- | --- | --- | --- |
-| Tron | 19 | Tron solidifies a block after about 19 confirmations; the approval must also equal `TRON_CANONICAL_CONFIRMATIONS` (25 unless set) | 25 |
-| Ethereum | 64 | Ethereum finalizes a block about two epochs (64 slots) after it | 64, about 13 minutes |
-| BSC | 3 | fast finality: a block is final once its child is justified, which the grandchild's votes prove | 12, about 5 seconds, the count testnet re-acceptance ran |
+| Tron | 25 | `TRON_CANONICAL_CONFIRMATIONS` | Tron solidifies a block about 19 deep; 25 leaves margin |
+| Ethereum | 64 | `ETHEREUM_CANONICAL_CONFIRMATIONS` | Ethereum finalizes a block about two epochs (64 slots) after it, about 13 minutes |
+| BSC | 12 | `BSC_CANONICAL_CONFIRMATIONS` | fast finality makes a block final once its child is justified, 3 deep; 12, about 5 seconds, leaves margin |
 
-The policy is written once and cannot be changed in place: a later approval
-changes nothing, because the stored policy governs. That holds after a rotation
-too: an approval that is missing, out of range or misspelled still leaves the
-network out. Only
-a valid approval that differs from a stored count is merely warned: the start
-logs one `WARN` naming the network, the setting and both counts, and refuses
-nothing. On Tron that is `TRON_CANONICAL_CONFIRMATIONS` with its approval. Set
-the approval back to the stored count, or make the new depth a reviewed
-rotation of the policy head: stop the `api`, run the statements in
-[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
-section 4, "Rotate an existing policy head" (on Tron a `count` policy), then
-restate the approval at the new count and start it again.
+To start a network at another depth, set its setting before its first start,
+in plain decimal digits from 1 to 1000 (10000 on Tron). A value written any
+other way (`012`, `0x40`, `+64`) or out of range leaves that network out, and
+`/readyz` names the setting. After the first start the stored policy governs
+and the setting changes nothing. A `security_admin` changes a running
+network's depth on its Confirmations page in the console, with a reason; the
+change is audited, and transactions already detected keep the depth they were
+detected under. Below a chain's finality (Ethereum 64, BSC 3, Tron 19) a reorg
+can take back a deposit that was already credited.
 
 The four switches run payouts and sweeping on mainnet as on testnet. EVM
 payouts and sweeps spend within each network's fee limits: Ethereum starts at
@@ -412,8 +401,8 @@ itself: one that redirects fails each call with `refused redirect`.
    the start or the command bind it; never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
 
-   `/readyz`'s `chains` check names any network left out, with why: an
-   approval missing, misspelled or out of range; a seed that is no valid
+   `/readyz`'s `chains` check names any network left out, with why: a
+   confirmation depth misspelled or out of range; a seed that is no valid
    phrase; a node on another network or out of reach, each named by its
    setting (`the node at BSC_NODE_URL failed its chain id check: EVM RPC chain
    ID 1 differs from configured 56`, `the node at TRON_NODE_ADDRESS is on
@@ -527,7 +516,7 @@ Before you take traffic, all of these must hold:
   `halted by a treasury binding this seed does not derive` (section 4).
 - `GET /api/v1/networks` lists TRON, Ethereum and BNB Smart Chain (codes
   `tron`, `ethereum` and `bsc`), each with `testnet` false and with the
-  `confirmations.required` section 3 approved.
+  `confirmations.required` section 3 lists.
 - `GET /api/v1/assets` lists the five tokens with deposits and withdrawals
   on.
 - The console's Ethereum and BSC pages offer neither **Count…** nor **Start

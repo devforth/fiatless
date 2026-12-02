@@ -15,6 +15,7 @@ import (
 
 	"fiatless/internal/apperr"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -33,7 +34,7 @@ func stagingHandler(t *testing.T, db *gorm.DB, chainID int64, nodeChainIDHex str
 	node := rpcChainIDServer(t, nodeChainIDHex, 0)
 	t.Cleanup(node.Close)
 	catalog := dynamicProfileCatalog(t, chainID, node.URL)
-	return NewHandler(repositories.NewRepositories(db), catalog, stagingAdmissionTimeout)
+	return NewHandler(repositories.NewRepositories(db), catalog, stagingAdmissionTimeout, config.ModeTestnet)
 }
 
 func postBlockchain(t *testing.T, h *Handler, body any) (int, map[string]any) {

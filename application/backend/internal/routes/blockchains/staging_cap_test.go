@@ -23,7 +23,7 @@ const capFirstChainID = int64(20000)
 
 func stageDirectly(t *testing.T, db *gorm.DB, chainID int64) {
 	t.Helper()
-	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(chainID), dynamicProfileCatalog(t, chainID, ""))
+	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(chainID), dynamicProfileCatalog(t, chainID, ""), "testnet")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func runtimeStagingHandler(t *testing.T, db *gorm.DB, chainID int64, nodeChainID
 	t.Cleanup(func() { _ = pool.Close() })
 	node := rpcChainIDServer(t, nodeChainIDHex, 0)
 	t.Cleanup(node.Close)
-	return NewHandler(repositories.NewRepositories(runtime), dynamicProfileCatalog(t, chainID, node.URL), stagingAdmissionTimeout)
+	return NewHandler(repositories.NewRepositories(runtime), dynamicProfileCatalog(t, chainID, node.URL), stagingAdmissionTimeout, config.ModeTestnet)
 }
 
 func capRequest(t *testing.T, chainID int64) *http.Request {
@@ -95,7 +95,7 @@ func TestConcurrentStagingsCannotBothTakeTheLastPlace(t *testing.T) {
 		stageDirectly(t, db, capFirstChainID+int64(index))
 	}
 	last, err := prepareDynamicEVMCreate(validDynamicEVMRequest(capFirstChainID+99),
-		dynamicProfileCatalog(t, capFirstChainID+99, ""))
+		dynamicProfileCatalog(t, capFirstChainID+99, ""), "testnet")
 	if err != nil {
 		t.Fatal(err)
 	}

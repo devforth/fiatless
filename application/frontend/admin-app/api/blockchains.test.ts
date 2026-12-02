@@ -168,7 +168,7 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
   assert.equal(fetchMock.mock.callCount(), calls);
 });
 
-test("on mainnet, whose backend mounts none of them, adding a chain and changing a policy refuse before an audit row or a call", async (t) => {
+test("on mainnet, whose backend mounts neither, adding a chain refuses before an audit row or a call", async (t) => {
   const events: string[] = [];
   const auditRows: Array<Record<string, unknown>> = [];
   const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
@@ -185,8 +185,6 @@ test("on mainnet, whose backend mounts none of them, adding a chain and changing
   for (const [route, req, said] of [
     ["POST /admin/api/blockchains", { adminUser: admin, body: payload }, /^On mainnet, networks and assets come from the server: .*fiatless admit-asset/],
     ["GET /admin/api/blockchains/evm/available", { adminUser: admin }, /^On mainnet, networks and assets come from the server: /],
-    ["POST /admin/api/blockchains/:blockchainId/confirmation-policy", { adminUser: admin, params: { blockchainId: NETWORK }, body: policyChange },
-      /^On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says\.$/],
   ] as const) {
     let statusCode = 200;
     let result: unknown;
@@ -205,11 +203,11 @@ test("on mainnet, whose backend mounts none of them, adding a chain and changing
   assert.equal(fetchMock.mock.callCount(), 0, "a mainnet door called the backend");
 });
 
-test("off mainnet a policy change is still audited first, then forwarded to its network", async (t) => {
+for (const mode of ["testnet", "mainnet"]) test(`on ${mode} a policy change is audited first, then forwarded to its network`, async (t) => {
   const events: string[] = [];
   const auditRows: Array<Record<string, unknown>> = [];
   const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
-  withMode(t, "testnet");
+  withMode(t, mode);
   const priorKey = process.env.FIATLESS_API_KEY;
   process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
   t.after(() => {
@@ -306,12 +304,11 @@ test("a member the backend would read under another name, or of another type, is
   assert.deepEqual(forwarded.at(-1), { code: "btc", provider: "kraken", enabled: null, reason: "r" });
 });
 
-test("on mainnet the confirmations page offers no Change and says how a policy changes there", () => {
+test("the confirmations page offers Change to the key's holder on every network, whatever the mode", () => {
   const page = readFileSync(new URL("../custom/ConfirmationPolicies.vue", import.meta.url), "utf8");
-  assert.match(page, /const onMainnet = computed\(\(\) => resolveDeploymentMode\(runtimeModeMeta\(core\.config\)\) === "mainnet"\);/);
-  assert.match(page, /const mayConfigure = computed\(\(\) => !onMainnet\.value && policy\.value !== null && can\(/);
+  assert.match(page, /const mayConfigure = computed\(\(\) => policy\.value !== null && can\(user\.value, "custom:confirmation_policy\.configure"\)\);/);
   assert.match(page, /<Dialog v-if="mayConfigure"/);
-  assert.match(page, /<p v-else-if="onMainnet"[^>]*>On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says\.<\/p>/);
+  assert.doesNotMatch(page, /mainnet/i);
 });
 
 test("no network list is proxied: the backend answers GET /api/v1/blockchains with 405, and the console lists networks itself", () => {

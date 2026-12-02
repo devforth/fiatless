@@ -53,12 +53,11 @@ both numbers. `BITCOIN_CANONICAL_CONFIRMATIONS` only seeds a new network's
 policy, so raising it with the depth changes nothing. Either lower the depth
 below the stored count and recreate the `api` (`docker compose --env-file
 /path/to/operator.env -f compose.yml up -d --force-recreate api`; a `restart`
-keeps the old environment file), or, off mainnet, raise the count above the
-depth on the console's Confirmation Policies page (which refuses a Bitcoin
-count at or below the depth): the next composition attempt then composes
-Bitcoin. On mainnet the stored count has no door; keep the depth below it. A
+keeps the old environment file), or raise the count above the depth on the
+console's Confirmation Policies page (which refuses a Bitcoin count at or
+below the depth): the next composition attempt then composes Bitcoin. A
 depth lowered below the reorgs the network makes halts the scanner at the next
-deeper one (`halted-chain-recovery.md`): off mainnet, prefer raising the count. A
+deeper one (`halted-chain-recovery.md`): prefer raising the count. A
 transaction keeps the count it was detected under, so Bitcoin is left out too
 while one detected under a count at or below the depth is unconfirmed,
 reverted (it can land again under that count), or confirmed within that many
@@ -1926,7 +1925,10 @@ every cycle (`<Family> principal settlement requires exact canonical paired
 transfer effects` for that transaction), its case open and the network frozen,
 until you rule on it with `fiatless settle-payout` (see
 **LaneFailingEveryCycle**); the next cycle settles it as ruled and ends the
-case. A re-inclusion reorganised out again before it confirms leaves the case as it was. On Tron, Solana and XRPL it also ends when
+case. A re-inclusion reorganised out again before it confirms leaves the case as it was. A Tron or Bitcoin payout
+says `confirming` from the block that holds its transaction; once a reorg takes that block, its lane's next
+settlement pass returns it to `broadcast`, unlinked, until that transaction or another it signed lands. On Tron,
+Solana and XRPL it also ends when
 the lane proves the send absent (its window closed and the scanner read every
 block that could hold it): in that transaction the lane requeues the payout, or
 fails it once its attempts are spent, and the case records the proof's code as
@@ -1941,10 +1943,10 @@ payout as `failed_by_operator` and the merchant receives `payout.failed`
 (the merchant pays the customer with a new payout); a payout that had failed on
 chain stays failed. Nothing is sent. The reversal of its settlement stands, so
 what the payout charged the project is the project's again, as it is still the
-treasury's on chain, and the network's payouts go on. On mainnet
-`TRON_CANONICAL_CONFIRMATIONS` is at least Tron's solidification depth of 19,
-so only a consensus failure reorganises a settled payout: record it in the
-incident. A testnet with a lower count can see it after an ordinary fork.
+treasury's on chain, and the network's payouts go on. At Tron's default of
+25 confirmations, above its solidification depth of 19, only a consensus
+failure reorganises a settled payout: record it in the incident. A network
+set below 19 can see it after an ordinary fork.
 
 On Bitcoin every version a payout signs spends the same coins, and only the
 version whose hash the payout records opens a case. A reorg that takes another

@@ -82,26 +82,26 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	} {
 		t.Setenv(name, value)
 	}
-	// Section 3, line by line.
-	approved := map[uuid.UUID]int64{}
+	// Section 3, line by line, and the default depth its table gives each network.
 	for _, line := range doc.block(t, "3.", "sh") {
 		name, value, _ := strings.Cut(line, "=")
 		t.Setenv(name, value)
-		network, ok := map[string]uuid.UUID{
-			"TRON_CANONICAL_CONFIRMATIONS_APPROVED":     tronID,
-			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": ethereum,
-			"BSC_CANONICAL_CONFIRMATIONS_APPROVED":      bsc,
-		}[name]
-		if ok {
-			approved[network], _ = strconv.ParseInt(value, 10, 64)
-		}
 	}
-	if len(approved) != 3 {
-		t.Fatalf("section 3 approves %v, want a depth for each pilot network", approved)
+	depths := map[uuid.UUID]int64{}
+	for _, row := range doc.table(t, "3.") {
+		network, named := map[string]uuid.UUID{"Tron": tronID, "Ethereum": ethereum, "BSC": bsc}[row[0]]
+		depth, err := strconv.ParseInt(row[1], 10, 64)
+		if !named || err != nil {
+			t.Fatalf("section 3's table row %v names no pilot network and depth", row)
+		}
+		depths[network] = depth
+	}
+	if len(depths) != 3 {
+		t.Fatalf("section 3 gives the depths %v, want one for each pilot network", depths)
 	}
 
 	// Section 4.1: the first start writes the catalog, binds each treasury from its seed, seeds each network at its
-	// approval and composes its three lanes.
+	// default depth and composes its three lanes.
 	requirePilotLanes(t, startMainnet(t), pilot)
 
 	// Section 4.2: the checklist's own command, once per network, finds the treasury the operator's tools derived.
@@ -123,8 +123,8 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 			SELECT policy.required_confirmation_count
 			  FROM confirmation_policy_heads AS head
 			  JOIN confirmation_policies AS policy ON policy.id = head.policy_id AND policy.version = head.policy_version
-			 WHERE head.blockchain_id = ?`, network).Scan(&depth).Error; err != nil || depth != approved[network] {
-			t.Fatalf("network %s confirms at %d (%v), want the approved %d", network, depth, err, approved[network])
+			 WHERE head.blockchain_id = ?`, network).Scan(&depth).Error; err != nil || depth != depths[network] {
+			t.Fatalf("network %s confirms at %d (%v), want section 3's %d", network, depth, err, depths[network])
 		}
 	}
 
@@ -174,7 +174,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	requireSweptTokens(t, admin, started, pilot)
 
 	// Section 7, as the operator reads it.
-	requireChecklistAcceptance(t, started, approved, len(tokens))
+	requireChecklistAcceptance(t, started, depths, len(tokens))
 }
 
 type launchChecklist string
@@ -327,7 +327,7 @@ func requireSweptTokens(t *testing.T, admin *gorm.DB, application *app.App, netw
 	}
 }
 
-func requireChecklistAcceptance(t *testing.T, application *app.App, approved map[uuid.UUID]int64, tokens int) {
+func requireChecklistAcceptance(t *testing.T, application *app.App, depths map[uuid.UUID]int64, tokens int) {
 	t.Helper()
 	router := server.NewRouter(application)
 	get := func(path string, into any) {
@@ -366,12 +366,12 @@ func requireChecklistAcceptance(t *testing.T, application *app.App, approved map
 			listed[network.ID] = network.Confirmations.Required
 		}
 	}
-	if len(listed) != len(approved) {
-		t.Fatalf("GET /api/v1/networks lists %v, want %v", listed, approved)
+	if len(listed) != len(depths) {
+		t.Fatalf("GET /api/v1/networks lists %v, want %v", listed, depths)
 	}
-	for network, depth := range approved {
+	for network, depth := range depths {
 		if listed[network] != depth {
-			t.Fatalf("GET /api/v1/networks lists %v, want %v", listed, approved)
+			t.Fatalf("GET /api/v1/networks lists %v, want %v", listed, depths)
 		}
 	}
 	var assets struct {

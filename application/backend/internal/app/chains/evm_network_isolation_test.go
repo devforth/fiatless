@@ -122,7 +122,8 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg:             evmConfig{Mode: config.ModeTestnet},
+		cfg: evmConfig{Mode: config.ModeTestnet,
+			EthereumConfirmations: "64", BSCConfirmations: "12", CanonicalConfirmations: "12"},
 		registry:        registry.NewRegistry(),
 		builtinChainIDs: map[int64]bool{evmSepoliaChainID: true, 97: true},
 		canonicalRPC:    map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, isolatedHealthyChainID: node},

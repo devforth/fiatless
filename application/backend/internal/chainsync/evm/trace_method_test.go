@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"fiatless/internal/chainsync/scan"
@@ -136,7 +137,7 @@ func TestAPinnedTraceMethodThatStopsAnsweringSwitchesOnceTheNodeConfirmsTheLastB
 		unconfirm func(*rawFakeRPC)
 		confirm   func(*rawFakeRPC)
 	}{
-		{"three confirmations", RPCSourceConfig{Confirmations: 3},
+		{"three confirmations", RPCSourceConfig{Confirmations: fixedCount(3)},
 			func(*rawFakeRPC) {}, // head 50: block 49 has two
 			func(rpc *rawFakeRPC) { moveHead(rpc, "latest", 51) }},
 	}
@@ -185,9 +186,43 @@ func TestAPinnedTraceMethodThatStopsAnsweringSwitchesOnceTheNodeConfirmsTheLastB
 	}
 }
 
+// A count changed while the process runs decides the next switch: the source asks for it, never keeps it.
+func TestATraceSwitchReadsTheNetworksCountAsItIsNow(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	rpc := rawFixtureRPC(t, fixture)
+	callTracer, parity, want := syntheticTraces(fixture)
+	rpc.set(t, "debug_traceBlockByNumber 0x32", callTracer)
+	var count atomic.Uint64
+	count.Store(3)
+	source := configuredSource(t, rpc, withChain(RPCSourceConfig{
+		Confirmations: func(context.Context) (uint64, error) { return count.Load(), nil },
+	}, fixture.chainID, ""))
+	if got := traceMethodOf(t, source); got != "debug_traceBlockByNumber" {
+		t.Fatalf("first read with %q", got)
+	}
+	rpc.errs["debug_traceBlockByNumber 0x32"] = methodMissing("debug_traceBlockByNumber")
+	rpc.set(t, "trace_block 0x32", parity)
+	if _, err := source.Block(context.Background(), 50); err == nil ||
+		!strings.Contains(err.Error(), "kept until the node confirms block 49") {
+		t.Fatalf("at 3 confirmations, block 49 two deep: %v, want the method kept", err)
+	}
+	// Head 50: block 49 has two, which the lowered count calls confirmed.
+	count.Store(2)
+	envelope, err := source.Block(context.Background(), 50)
+	if err != nil || !reflect.DeepEqual(envelope.Observations[0].InternalTransfers, want) ||
+		envelope.Metadata[TraceMethodKey] != "trace_block" {
+		t.Fatalf("after the count fell to 2: %#v, %v, %v; want the block read with trace_block",
+			envelope.Observations, envelope.Metadata, err)
+	}
+}
+
 func withChain(config RPCSourceConfig, chainID *big.Int, method string) RPCSourceConfig {
 	config.ChainID, config.TraceMethod = chainID, method
 	return config
+}
+
+func fixedCount(count uint64) func(context.Context) (uint64, error) {
+	return func(context.Context) (uint64, error) { return count, nil }
 }
 
 // A failing node (a timeout, pruned state) says nothing about the method, and a network with no policy never moves.
@@ -197,8 +232,8 @@ func TestAPinnedTraceMethodNeverMovesForAFailureOrWithoutAPolicy(t *testing.T) {
 		err    error
 		reason string
 	}{
-		"a timeout, confirmed":             {RPCSourceConfig{Confirmations: 2}, errors.New("execution timeout"), NodeTraceFailed},
-		"pruned state, confirmed":          {RPCSourceConfig{Confirmations: 2}, prunedStateAnswers[0], NodeStateUnavailable},
+		"a timeout, confirmed":             {RPCSourceConfig{Confirmations: fixedCount(2)}, errors.New("execution timeout"), NodeTraceFailed},
+		"pruned state, confirmed":          {RPCSourceConfig{Confirmations: fixedCount(2)}, prunedStateAnswers[0], NodeStateUnavailable},
 		"missing, with no policy to count": {RPCSourceConfig{}, methodMissing("debug_traceBlockByNumber"), NodeTraceRefused},
 	}
 	for name, test := range cases {
@@ -248,7 +283,7 @@ func TestAPassingRefusalOfTheRecordedMethodKeepsIt(t *testing.T) {
 	rpc.set(t, "debug_traceBlockByNumber 0x32", callTracer)
 	rpc.set(t, "trace_block 0x32", parity)
 	source := configuredSource(t, &refusesOnce{rawFakeRPC: rpc, method: "trace_block"},
-		RPCSourceConfig{ChainID: fixture.chainID, Confirmations: 2, TraceMethod: "trace_block"})
+		RPCSourceConfig{ChainID: fixture.chainID, Confirmations: fixedCount(2), TraceMethod: "trace_block"})
 	envelope, err := source.Block(context.Background(), 50)
 	if err != nil || !reflect.DeepEqual(envelope.Observations[0].InternalTransfers, want) ||
 		envelope.Metadata[TraceMethodKey] != "trace_block" || rpc.count("debug_traceBlockByNumber") != 0 {

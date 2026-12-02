@@ -48,8 +48,7 @@ func TestATronNodeWithoutConstantCallsIsRefusedOnEveryNetwork(t *testing.T) {
 		t.Run(name+" on mainnet", func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			seedBuiltinBindingNetworks(t, db)
-			chain := loadTronChain(t, db, node.start(t, tronruntime.MainnetReference),
-				map[string]string{"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25"}, config.ModeMainnet)
+			chain := loadTronChain(t, db, node.start(t, tronruntime.MainnetReference), nil, config.ModeMainnet)
 			t.Cleanup(func() { _ = chain.Close() })
 			seedSignerBinding(t, db, constants.GetTronBlockchainID(models.TronMainnet), chain)
 			err := chain.Provision(context.Background())

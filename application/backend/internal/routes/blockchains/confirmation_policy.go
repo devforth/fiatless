@@ -39,7 +39,6 @@ type SetConfirmationPolicyResponse struct {
 	PolicyID                  uuid.UUID `json:"policy_id"`
 	Version                   int64     `json:"version"`
 	PreviousVersion           int64     `json:"previous_version"`
-	Mode                      string    `json:"mode"`
 	RequiredConfirmationCount int64     `json:"required_confirmation_count"`
 	PreviousRequiredCount     int64     `json:"previous_required_confirmation_count"`
 	ActivatedAt               time.Time `json:"activated_at"`
@@ -148,7 +147,6 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 		response = SetConfirmationPolicyResponse{
 			BlockchainID: blockchainID, PolicyID: policyID,
 			Version: version, PreviousVersion: current.Version,
-			Mode:                      string(models.ConfirmationPolicyModeCount),
 			RequiredConfirmationCount: required, PreviousRequiredCount: previous,
 			ActivatedAt: now,
 		}

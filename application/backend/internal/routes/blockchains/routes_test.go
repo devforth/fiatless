@@ -25,7 +25,7 @@ const routeTestMnemonic = "test test test test test test test test test test tes
 
 func TestPrepareDynamicEVMCreatePersistsOnlyProfileReferences(t *testing.T) {
 	catalog := dynamicProfileCatalog(t, 137, "https://rpc.example.com/deployment-owned-endpoint")
-	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(137), catalog)
+	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(137), catalog, runtimeconfig.DynamicEnvironmentTestnet)
 	if err != nil {
 		t.Fatalf("prepare dynamic EVM: %v", err)
 	}
@@ -72,12 +72,36 @@ func TestPrepareDynamicEVMCreatePersistsOnlyProfileReferences(t *testing.T) {
 	}
 }
 
+// A console-added network belongs to the process's mode: its profiles must be that mode's, and its metadata says so.
+func TestADynamicEVMNetworkTakesTheProcessMode(t *testing.T) {
+	catalog := dynamicProfileCatalog(t, 137, "")
+	mainnet := validDynamicEVMRequest(137)
+	mainnet.SignerProfile, mainnet.NodeProfile = "main-signer", "main-node"
+	prepared, err := prepareDynamicEVMCreate(mainnet, catalog, runtimeconfig.DynamicEnvironmentMainnet)
+	if err != nil {
+		t.Fatalf("prepare a mainnet network: %v", err)
+	}
+	var meta runtimeconfig.DynamicEVMMetaV1
+	if err := json.Unmarshal(*prepared.blockchain.Meta, &meta); err != nil ||
+		meta.Environment != runtimeconfig.DynamicEnvironmentMainnet {
+		t.Fatalf("a mainnet process staged metadata %+v (%v), want environment mainnet", meta, err)
+	}
+	if _, err := prepareDynamicEVMCreate(validDynamicEVMRequest(137), catalog,
+		runtimeconfig.DynamicEnvironmentMainnet); err == nil || !strings.Contains(err.Error(), "unavailable for mainnet") {
+		t.Fatalf("a mainnet process took testnet profiles: %v", err)
+	}
+	if _, err := prepareDynamicEVMCreate(mainnet, catalog,
+		runtimeconfig.DynamicEnvironmentTestnet); err == nil || !strings.Contains(err.Error(), "unavailable for testnet") {
+		t.Fatalf("a testnet process took mainnet profiles: %v", err)
+	}
+}
+
 func TestPrepareDynamicEVMCreateRejectsReservedBuiltinChainIDs(t *testing.T) {
 	catalog := dynamicProfileCatalog(t, 137, "https://rpc.example.com")
 	for _, chainID := range []int64{1, 56, 97, 11155111} {
 		t.Run(fmt.Sprintf("chain_%d", chainID), func(t *testing.T) {
 			req := validDynamicEVMRequest(chainID)
-			_, err := prepareDynamicEVMCreate(req, catalog)
+			_, err := prepareDynamicEVMCreate(req, catalog, runtimeconfig.DynamicEnvironmentTestnet)
 			if err == nil || !strings.Contains(err.Error(), "built-in") {
 				t.Fatalf("reserved chain %d error = %v", chainID, err)
 			}
@@ -99,7 +123,7 @@ func TestPrepareDynamicEVMCreateRejectsUnsafeExplorerSchemes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			req := validDynamicEVMRequest(137)
 			req.ExplorerURL = explorerURL
-			if _, err := prepareDynamicEVMCreate(req, catalog); err == nil {
+			if _, err := prepareDynamicEVMCreate(req, catalog, runtimeconfig.DynamicEnvironmentTestnet); err == nil {
 				t.Fatalf("unsafe explorer URL %q was accepted", explorerURL)
 			}
 		})
@@ -123,7 +147,7 @@ func TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			req := validDynamicEVMRequest(137)
 			test.mutate(&req)
-			_, err := prepareDynamicEVMCreate(req, catalog)
+			_, err := prepareDynamicEVMCreate(req, catalog, runtimeconfig.DynamicEnvironmentTestnet)
 			if err == nil {
 				t.Fatal("unavailable or incompatible profile was accepted")
 			}
@@ -151,7 +175,7 @@ func TestPrepareDynamicEVMCreateRejectsInvalidV1AssetContract(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			req := validDynamicEVMRequest(137)
 			mutate(&req)
-			if _, err := prepareDynamicEVMCreate(req, catalog); err == nil {
+			if _, err := prepareDynamicEVMCreate(req, catalog, runtimeconfig.DynamicEnvironmentTestnet); err == nil {
 				t.Fatal("invalid v1 request was accepted")
 			}
 		})
@@ -196,7 +220,7 @@ func TestVerifyDynamicEVMNode(t *testing.T) {
 func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	catalog := dynamicProfileCatalog(t, 137, "https://rpc.example.com")
-	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(137), catalog)
+	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(137), catalog, runtimeconfig.DynamicEnvironmentTestnet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +233,7 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 
 	conflictingRequest := validDynamicEVMRequest(137)
 	conflictingRequest.NodeProfile = "polygon-node-b"
-	conflicting, err := prepareDynamicEVMCreate(conflictingRequest, catalog)
+	conflicting, err := prepareDynamicEVMCreate(conflictingRequest, catalog, runtimeconfig.DynamicEnvironmentTestnet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +243,7 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	// Its fee limits are the first revision; a replay with others is refused, as the network page changes them.
 	otherFees := validDynamicEVMRequest(137)
 	otherFees.MaximumTotalFeeAtomic = "1"
-	otherFeePrepared, err := prepareDynamicEVMCreate(otherFees, catalog)
+	otherFeePrepared, err := prepareDynamicEVMCreate(otherFees, catalog, runtimeconfig.DynamicEnvironmentTestnet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +291,7 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 func TestProvisionDynamicEVMRollsBackAggregateOnLateFailure(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	catalog := dynamicProfileCatalog(t, 8453, "https://rpc.example.com")
-	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(8453), catalog)
+	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(8453), catalog, runtimeconfig.DynamicEnvironmentTestnet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +314,7 @@ func TestProvisionDynamicEVMRollsBackAggregateOnLateFailure(t *testing.T) {
 func TestProvisionDynamicEVMConcurrentReplay(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	catalog := dynamicProfileCatalog(t, 42161, "https://rpc.example.com")
-	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(42161), catalog)
+	prepared, err := prepareDynamicEVMCreate(validDynamicEVMRequest(42161), catalog, runtimeconfig.DynamicEnvironmentTestnet)
 	if err != nil {
 		t.Fatal(err)
 	}

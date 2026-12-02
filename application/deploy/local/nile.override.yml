@@ -19,6 +19,9 @@ services:
       # Ethereum Sepolia: the same mnemonic as Tron and a public RPC.
       ETHEREUM_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
       ETHEREUM_NODE_URL: "https://rpc.sepolia.ethpandaops.io"
+      # A new Sepolia network starts at 12 confirmations, not Ethereum's 64, so a
+      # test deposit lands in under three minutes.
+      ETHEREUM_CANONICAL_CONFIRMATIONS: "12"
       EVM_OUTBOUND_ENABLED: "true"
       EVM_SWEEP_ENABLED: "true"
       # BSC testnet and two dynamic networks on the Ethereum mnemonic, so index 0

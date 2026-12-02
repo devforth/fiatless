@@ -227,6 +227,68 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 	return refused
 }
 
+// For a lane whose blocks are not final: a withdrawal says confirming once a block holds what it signed, and
+// broadcast again, unlinked, once a reorg takes that block. Its settlement still waits for the depth.
+func (s *Store) LinkIncluded(ctx context.Context) error {
+	if s == nil || s.db == nil || ctx == nil {
+		return ErrInvalidStore
+	}
+	return s.transaction(ctx, func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			WITH reorged AS (
+			    SELECT withdrawal.id
+			      FROM chain_runtime_identities AS runtime
+			      JOIN chain_transactions AS reverted
+			        ON reverted.blockchain_id = runtime.blockchain_id AND reverted.state = 'reverted'
+			      JOIN withdrawals AS withdrawal
+			        ON withdrawal.chain_transaction_id = reverted.id AND withdrawal.status = 'confirming'
+			     WHERE runtime.namespace = ?
+			       FOR UPDATE OF withdrawal SKIP LOCKED
+			)
+			UPDATE withdrawals AS withdrawal
+			   SET status = 'broadcast', chain_transaction_id = NULL, updated_at = clock_timestamp()
+			  FROM reorged
+			 WHERE withdrawal.id = reorged.id`, s.lane.Namespace).Error; err != nil {
+			return fmt.Errorf("return the %s withdrawals a reorg took to broadcast: %w", s.lane.Name, err)
+		}
+		if err := tx.Exec(`
+			WITH included AS (
+			    SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.kind,
+			           transaction.id AS transaction_id, transaction.tx_hash
+			      FROM chain_runtime_identities AS runtime
+			      JOIN chain_transactions AS transaction
+			        ON transaction.blockchain_id = runtime.blockchain_id
+			       AND transaction.state IN ('detected', 'confirming')
+			      JOIN signed_transaction_intents AS intent
+			        ON intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash
+			       AND intent.protocol = ?
+			      JOIN withdrawals AS withdrawal
+			        ON withdrawal.id = intent.withdrawal_id AND withdrawal.blockchain_id = intent.blockchain_id
+			       AND withdrawal.status = 'broadcast'
+			     WHERE runtime.namespace = ?
+			       FOR UPDATE OF withdrawal SKIP LOCKED
+			), chosen AS (
+			    SELECT DISTINCT ON (id) * FROM included ORDER BY id, transaction_id
+			), linked AS (
+			    UPDATE withdrawals AS withdrawal
+			       SET status = 'confirming', chain_transaction_id = chosen.transaction_id, tx_hash = chosen.tx_hash,
+			           updated_at = clock_timestamp()
+			      FROM chosen
+			     WHERE withdrawal.id = chosen.id
+			    RETURNING chosen.transaction_id, chosen.blockchain_id, chosen.kind
+			)
+			-- The confirmation guard reads this row at COMMIT, as settlement's link writes it.
+			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			SELECT transaction_id, blockchain_id, CASE WHEN kind = 'payout' THEN ? ELSE ? END, clock_timestamp()
+			  FROM linked
+			ON CONFLICT DO NOTHING`, s.lane.Protocol, s.lane.Namespace,
+			models.ProjectTransactionSourceWithdrawal, models.ProjectTransactionSourceSweep).Error; err != nil {
+			return fmt.Errorf("link the %s withdrawals a block holds: %w", s.lane.Name, err)
+		}
+		return nil
+	})
+}
+
 var (
 	ErrFeeOverrunUnnamed  = errors.New("a fee past its hold was paid by no wallet of ours")
 	ErrRentOverrunUnnamed = errors.New("rent past its hold was paid by no wallet of ours")

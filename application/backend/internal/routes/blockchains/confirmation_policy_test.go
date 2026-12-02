@@ -14,6 +14,7 @@ import (
 
 	"fiatless/internal/apperr"
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/config"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
@@ -57,7 +58,7 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0)
+	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0, config.ModeMainnet)
 	set := func(network uuid.UUID, count int64) error {
 		body := fmt.Sprintf(`{"required_confirmation_count":%d,"change_reason":"door test"}`, count)
 		request := httptest.NewRequest(http.MethodPost,
@@ -127,7 +128,7 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	// The process clock moves on; the transaction's database time does not.
 	testutil.MustExec(t, outer, "SELECT pg_sleep(0.05)")
 
-	handler := NewHandler(repositories.NewRepositories(outer), nil, 0)
+	handler := NewHandler(repositories.NewRepositories(outer), nil, 0, config.ModeMainnet)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/blockchains/"+tron.String()+"/confirmation-policy",
 		strings.NewReader(`{"required_confirmation_count":20,"change_reason":"clock test"}`))
 	request.SetPathValue("id", tron.String())

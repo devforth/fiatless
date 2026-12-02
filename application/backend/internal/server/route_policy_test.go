@@ -113,8 +113,11 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		}
 	}
 	// A Bitcoin transaction's inputs and outputs read the same on mainnet, under admin:chains, and an EVM network's fee
-	// limits change only there.
-	for _, pattern := range []string{"GET /api/v1/transactions/{id}/bitcoin-flow", "POST /api/v1/blockchains/{id}/fee-policy"} {
+	// limits and any network's confirmation count change there too.
+	for _, pattern := range []string{
+		"GET /api/v1/transactions/{id}/bitcoin-flow", "POST /api/v1/blockchains/{id}/fee-policy",
+		"POST /api/v1/blockchains/{id}/confirmation-policy",
+	} {
 		if !slices.Contains(router.Patterns, pattern) {
 			t.Errorf("the mainnet router does not mount %s", pattern)
 		}

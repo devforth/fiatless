@@ -798,63 +798,6 @@ func TestProvisionPersistsReceiptFreeHHandoff(t *testing.T) {
 	}
 }
 
-func TestLiveTaskRejectsConfirmationPolicyHeadDriftWithoutAdvancingCheckpoint(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
-	bundle, err := evmruntime.NewBundle(
-		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
-	)
-	if err != nil {
-		t.Fatalf("compose canonical EVM runtime: %v", err)
-	}
-	if err := bundle.Provision(context.Background()); err != nil {
-		t.Fatalf("provision canonical EVM runtime: %v", err)
-	}
-	before := loadRuntimeCheckpoint(t, db, blockchainID)
-	if before.LastBlockHash == nil {
-		t.Fatal("provisioned checkpoint has no H hash")
-	}
-
-	activateReplacementCountPolicy(t, db, blockchainID)
-	nextBlock := fixture.node.exposeEmptyBlock(uint64(before.NextPosition))
-	if nextBlock == nil {
-		t.Fatalf("fake node has no prepared block at checkpoint position %d", before.NextPosition)
-	}
-	liveTaskName := "canonical-evm-live-" + blockchainID.String()
-	var liveTask func(context.Context) error
-	for _, task := range bundle.Tasks() {
-		if task.Name == liveTaskName {
-			liveTask = task.Do
-			break
-		}
-	}
-	if liveTask == nil {
-		t.Fatalf("canonical runtime has no task %q", liveTaskName)
-	}
-	err = liveTask(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "confirmation policy head drifted") {
-		t.Fatalf("policy-drift live task error = %v", err)
-	}
-
-	after := loadRuntimeCheckpoint(t, db, blockchainID)
-	if after.NextPosition != before.NextPosition || after.LastBlockID == nil || before.LastBlockID == nil ||
-		*after.LastBlockID != *before.LastBlockID || after.LastBlockHash == nil ||
-		*after.LastBlockHash != *before.LastBlockHash || after.Version != before.Version ||
-		!after.ScannerStale || after.LastError == nil || *after.LastError != "commit_failed" {
-		t.Fatalf("policy drift changed or failed to quarantine checkpoint: before=%#v after=%#v", before, after)
-	}
-	var nextBlockCount int64
-	if err := db.Model(&models.ChainBlock{}).Where(
-		"blockchain_id = ? AND position = ?", blockchainID, int64(nextBlock.NumberU64()),
-	).Count(&nextBlockCount).Error; err != nil {
-		t.Fatal(err)
-	}
-	if nextBlockCount != 0 {
-		t.Fatalf("policy drift committed %d canonical H+1 blocks", nextBlockCount)
-	}
-}
-
 func loadRuntimeCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) models.ChainSyncCheckpoint {
 	t.Helper()
 	var checkpoint models.ChainSyncCheckpoint
@@ -864,33 +807,6 @@ func loadRuntimeCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) mo
 		t.Fatalf("load runtime checkpoint: %v", err)
 	}
 	return checkpoint
-}
-
-func activateReplacementCountPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
-	t.Helper()
-	now := time.Now().UTC().Add(-100 * time.Millisecond).Truncate(time.Microsecond)
-	required := int64(24)
-	policyID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
-		ID: policyID, BlockchainID: blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "runtime-test", ChangeReason: "exercise immutable runtime policy pin",
-		ActivatedAt: now, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed replacement confirmation policy: %v", err)
-	}
-	result := db.Exec(`
-		UPDATE confirmation_policy_heads
-		SET policy_id = ?, policy_version = 1,
-			activated_at = ?, updated_at = ?
-		WHERE blockchain_id = ?
-	`, policyID, now, now, blockchainID)
-	if result.Error != nil {
-		t.Fatalf("activate replacement confirmation policy: %v", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		t.Fatalf("replacement confirmation policy updated %d heads", result.RowsAffected)
-	}
 }
 
 func assertRuntimeHasNoStartupWrites(t *testing.T, db *gorm.DB) {

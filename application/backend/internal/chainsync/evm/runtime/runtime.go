@@ -176,7 +176,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			OPStack:       opStack,
 			RequireTraces: network.RequireTraces,
 			TraceMethod:   traceMethod,
-			Confirmations: uint64(*snapshot.Policy.RequiredConfirmationCount),
+			Confirmations: headCount(db, network.BlockchainID),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s node source: %v", ErrInvalidConfiguration, network.BlockchainID, err)
@@ -191,17 +191,11 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		prepared = append(prepared, preparedNetwork{configured: network, snapshot: snapshot, source: source})
 	}
 
+	// Each batch reads its network's policy head, as on every family: a console change applies from the next block.
 	writerOptions := make([]canonical.Option, 0, len(prepared))
 	for _, network := range prepared {
-		writerOptions = append(
-			writerOptions,
-			canonical.WithAddressMode(network.configured.BlockchainID, canonical.AddressCaseInsensitive),
-			canonical.WithExpectedConfirmationPolicy(
-				network.configured.BlockchainID,
-				network.snapshot.Policy.ID,
-				network.snapshot.Policy.Version,
-			),
-		)
+		writerOptions = append(writerOptions,
+			canonical.WithAddressMode(network.configured.BlockchainID, canonical.AddressCaseInsensitive))
 	}
 	writer, err := canonical.NewWriter(db, writerOptions...)
 	if err != nil {
@@ -339,6 +333,17 @@ func (b *Bundle) Provision(ctx context.Context) error {
 	}
 	b.provisioned.Store(true)
 	return nil
+}
+
+// The network's count as its policy head says now.
+func headCount(db *gorm.DB, blockchainID uuid.UUID) func(context.Context) (uint64, error) {
+	return func(ctx context.Context) (uint64, error) {
+		snapshot, err := runtimeconfig.LoadEVMRuntimeSnapshot(ctx, db, blockchainID)
+		if err != nil {
+			return 0, err
+		}
+		return uint64(*snapshot.Policy.RequiredConfirmationCount), nil
+	}
 }
 
 // The method the scanner's last block was read with, so a restart keeps it; "" before any.

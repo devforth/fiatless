@@ -39,27 +39,35 @@ var (
 
 const dynamicEVMStagingLock = "fiatless:dynamic-evm-staging"
 
-// Testnet only: mainnet activation stays an audited provisioning operation.
 type Handler struct {
 	repos            *repositories.Repositories
 	provider         *chainsource.ChainIDNetworkProvider
 	profiles         *runtimeconfig.DynamicProfileCatalog
 	admissionTimeout time.Duration
+	// The process mode: a console-added network's profiles and stored metadata name it.
+	environment string
 }
 
-func NewHandler(repos *repositories.Repositories, profiles *runtimeconfig.DynamicProfileCatalog, admissionTimeout time.Duration) *Handler {
+func NewHandler(
+	repos *repositories.Repositories, profiles *runtimeconfig.DynamicProfileCatalog, admissionTimeout time.Duration,
+	mode config.Mode,
+) *Handler {
 	if admissionTimeout <= 0 {
 		admissionTimeout = 15 * time.Second
 	}
 	return &Handler{
 		repos: repos, provider: chainsource.NewChainIDNetworkProvider(),
-		profiles: profiles, admissionTimeout: admissionTimeout,
+		profiles: profiles, admissionTimeout: admissionTimeout, environment: string(mode),
 	}
 }
 
 func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/blockchains/evm/available", apperr.Wrap(h.GetAvailableEVMChains))
 	router.Handle("POST /api/v1/blockchains", apperr.Wrap(h.CreateEVMChain))
+}
+
+// Mounted in both modes: a network's confirmation count is an operator's to change on mainnet too.
+func (h *Handler) RegisterConfirmationPolicy(router *routes.Router) {
 	router.Handle("POST /api/v1/blockchains/{id}/confirmation-policy",
 		apperr.Wrap(h.SetConfirmationPolicy))
 }
@@ -88,7 +96,7 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 	if h == nil || h.repos == nil || h.repos.DB == nil {
 		return apperr.E(apperr.Internal, "Dynamic EVM configuration store is unavailable", nil)
 	}
-	prepared, err := prepareDynamicEVMCreate(*payload, h.profiles)
+	prepared, err := prepareDynamicEVMCreate(*payload, h.profiles, h.environment)
 	if err != nil {
 		// Public cause on purpose: this path is secret-free, pinned by TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles.
 		return apperr.E(apperr.Invalid, "Invalid dynamic EVM configuration: "+err.Error(), err)
@@ -127,7 +135,9 @@ type dynamicEVMCreate struct {
 	node       runtimeconfig.ResolvedDynamicNodeProfile
 }
 
-func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimeconfig.DynamicProfileCatalog) (dynamicEVMCreate, error) {
+func prepareDynamicEVMCreate(
+	req CreateEVMChainRequestBody, profiles *runtimeconfig.DynamicProfileCatalog, environment string,
+) (dynamicEVMCreate, error) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Symbol = strings.TrimSpace(req.Symbol)
 	req.NativeName = strings.TrimSpace(req.NativeName)
@@ -145,9 +155,7 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 		req.Slip44 == nil || *req.Slip44 >= 1<<31 {
 		return dynamicEVMCreate{}, errors.New("v1 requires explicit native_decimals=18 and an explicit slip44 below 2^31")
 	}
-	resolved, err := profiles.Resolve(
-		runtimeconfig.DynamicEnvironmentTestnet, req.ChainID, req.SignerProfile, req.NodeProfile,
-	)
+	resolved, err := profiles.Resolve(environment, req.ChainID, req.SignerProfile, req.NodeProfile)
 	if err != nil {
 		return dynamicEVMCreate{}, err
 	}
@@ -168,7 +176,7 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 
 	meta := runtimeconfig.DynamicEVMMetaV1{
 		SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion,
-		Environment:   runtimeconfig.DynamicEnvironmentTestnet,
+		Environment:   environment,
 		ChainID:       req.ChainID,
 		SignerProfile: req.SignerProfile, Slip44: *req.Slip44, NativeDecimals: *req.NativeDecimals,
 		NodeProfile: req.NodeProfile,
