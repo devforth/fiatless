@@ -250,7 +250,8 @@ Operator actions (each records an audit_events row):
                in it. A token needs its network's native asset swept first,
                because the native asset pays the token transfer's fee. It
                applies at the planner's next pass, with no restart. The
-               network's page in the console sets it too.
+               network's page in the console sets it too. A set on an asset
+               switched off turns it back on.
                -asset <uuid>        chain asset id
                -minimum <amount>    the least a wallet must hold to be swept
                -retain <amount>     what a sweep leaves in the wallet (0)
@@ -258,8 +259,10 @@ Operator actions (each records an audit_events row):
                -reason <text>       why this asset is swept
 
   remove-sweep-policy
-               Stop sweeping an asset from the lane's next tick. Refused for a
-               network's native asset while any of its tokens is swept.
+               Switch an asset's sweeping off from the lane's next tick; its
+               row keeps its amounts and set-sweep-policy turns it back on.
+               Refused for a network's native asset while any of its tokens is
+               swept.
                -asset <uuid>        chain asset id
                -operator <name>     who is accountable
                -reason <text>       why sweeping stops
@@ -1351,7 +1354,7 @@ func runRemoveSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, ar
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(output, `removed the sweep policy of asset %s
+	fmt.Fprintf(output, `switched off the sweep policy of asset %s
   audit event: %s
 
 The lane stops sweeping it at its next tick.

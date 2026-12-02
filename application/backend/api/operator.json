@@ -446,7 +446,7 @@
           },
           {
             "name": "set-sweep-policy",
-            "description": "Sweep an active asset into the treasury: a deposit wallet that holds at least the minimum is swept, leaving the retained amount in it. A token needs its network's native asset swept first, because the native asset pays the token transfer's fee. It applies at the planner's next pass, with no restart. The network's page in the console sets it too.",
+            "description": "Sweep an active asset into the treasury: a deposit wallet that holds at least the minimum is swept, leaving the retained amount in it. A token needs its network's native asset swept first, because the native asset pays the token transfer's fee. It applies at the planner's next pass, with no restart. The network's page in the console sets it too. A set on an asset switched off turns it back on.",
             "flags": [
               {
                 "flag": "-asset <uuid>",
@@ -472,7 +472,7 @@
           },
           {
             "name": "remove-sweep-policy",
-            "description": "Stop sweeping an asset from the lane's next tick. Refused for a network's native asset while any of its tokens is swept.",
+            "description": "Switch an asset's sweeping off from the lane's next tick; its row keeps its amounts and set-sweep-policy turns it back on. Refused for a network's native asset while any of its tokens is swept.",
             "flags": [
               {
                 "flag": "-asset <uuid>",
