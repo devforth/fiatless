@@ -34,9 +34,9 @@ done yet.
 
 Fiatless believes the nodes you connect, so run your own or use providers you
 trust ([node trust model](docs/runbooks/node-trust-model.md)). EVM nodes must
-answer `debug_traceBlockByNumber` or `trace_block`: on mainnet the scanner
-waits for them, and without them native coin sent by a contract is never
-credited.
+answer `debug_traceBlockByNumber` or `trace_block`, on every network: the
+scanner waits for one and credits nothing on a network whose node answers
+neither.
 
 ## Quick start
 
