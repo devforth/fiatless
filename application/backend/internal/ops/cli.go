@@ -74,10 +74,11 @@ Operator actions (each records an audit_events row):
 
   release-repeated-payout
                Send a queued payout that a treasury incident's transaction
-               pays exactly (its waiting_reason is set_aside): no lane claims
-               it until this door or fail-payout, acknowledged incident or
-               not. Check on chain first that the transaction paid something
-               else; if it paid this payout, fail-payout fails it instead.
+               pays exactly (its waiting_reason is needs_operator): no lane
+               claims it until this door or fail-payout, acknowledged
+               incident or not. Check on chain first that the transaction
+               paid something else; if it paid this payout, fail-payout
+               fails it instead.
                -withdrawal <uuid>   the queued withdrawal
                -operator <name>     who is accountable
                -reason <text>       what the transaction paid, and how you
