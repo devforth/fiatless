@@ -51,9 +51,8 @@ func TestInputEstimatesAreNeverUnderTheirRealCost(t *testing.T) {
 		"p2tr": 58,
 		// P2WPKH: 41 base + 108 witness bytes / 4 = 68.
 		"p2wpkh": 68,
-		// The same witness plus a 23-byte scriptSig with no witness discount.
-		"p2sh": 91,
-		// Anything unclassifiable must fall back to the largest common input.
+		// Anything unclassifiable must fall back to the largest common input; P2SH too, as no own address is one.
+		"p2sh":  148,
 		"p2pkh": 148,
 	} {
 		t.Run(name, func(t *testing.T) {

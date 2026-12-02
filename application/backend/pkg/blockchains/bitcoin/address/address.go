@@ -22,22 +22,15 @@ const (
 	P2TR
 )
 
-// Which types a deployment may derive its own addresses as (not who may be paid); P2SH only as BIP-49. Never P2PKH:
-// a legacy signature does not commit to the coin's amount.
+// Which types a deployment may derive its own addresses as (not who may be paid): P2TR and P2WPKH only (owner, 11-22).
+// Never P2PKH: a legacy signature does not commit to the coin's amount.
 func (t BitcoinAddressType) Signable() bool {
 	switch t {
-	case P2SH, P2WPKH, P2TR:
+	case P2WPKH, P2TR:
 		return true
 	default:
 		return false
 	}
-}
-
-// The one redeem script this wallet produces; allocation and the signer must both use it.
-func P2SHWitnessRedeemScript(publicKey *btcec.PublicKey) []byte {
-	// OP_0 OP_PUSHBYTES_20 [20-byte pubkey hash]
-	return append([]byte{txscript.OP_0, txscript.OP_DATA_20},
-		btcaddress.Hash160(publicKey.SerializeCompressed())...)
 }
 
 type BitcoinAddress struct {
@@ -91,10 +84,6 @@ func NewBitcoinAddressFromPrivateKey(privateKey *btcec.PrivateKey, addressType B
 	case P2PKH:
 		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
 		addr, err = btcaddress.NewAddressPubKeyHash(pubKeyHash, btcutilNetwork)
-	case P2SH:
-		// NewAddressScriptHash hashes its input, so pass the script, not its hash.
-		addr, err = btcaddress.NewAddressScriptHash(
-			P2SHWitnessRedeemScript(publicKey), btcutilNetwork)
 	case P2WPKH:
 		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
 		addr, err = btcaddress.NewAddressWitnessPubKeyHash(pubKeyHash, btcutilNetwork)

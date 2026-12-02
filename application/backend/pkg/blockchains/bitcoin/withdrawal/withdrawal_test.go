@@ -51,6 +51,22 @@ func scriptFor(t *testing.T, priv *btcec.PrivateKey, addrType address.BitcoinAdd
 	return script
 }
 
+// The BIP-49 form, P2SH over this key's own P2WPKH program: built by hand, as no own address takes it any more.
+func nestedSegwitScript(t *testing.T, priv *btcec.PrivateKey) []byte {
+	t.Helper()
+	program := append([]byte{txscript.OP_0, txscript.OP_DATA_20}, btcaddress.Hash160(priv.PubKey().SerializeCompressed())...)
+	// NewAddressScriptHash hashes its input, so pass the script, not its hash.
+	wrapped, err := btcaddress.NewAddressScriptHash(program, &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatalf("wrap the witness program: %v", err)
+	}
+	script, err := txscript.PayToAddrScript(wrapped)
+	if err != nil {
+		t.Fatalf("script for the nested segwit address: %v", err)
+	}
+	return script
+}
+
 // Executes every input under standard flags: a well-formed witness can still fail to unlock.
 func verifySpend(t *testing.T, tx *wire.MsgTx, coins []Coin) {
 	t.Helper()
@@ -89,10 +105,14 @@ func TestSignableIsExactlyWhatSigns(t *testing.T) {
 		address.P2PKH, address.P2SH, address.P2WPKH, address.P2TR,
 	} {
 		priv := fixedPriv(1)
+		script := nestedSegwitScript(t, priv)
+		if addrType != address.P2SH {
+			script = scriptFor(t, priv, addrType)
+		}
 		coins := []Coin{{
 			OutPoint: wire.OutPoint{Hash: chainhash.Hash{1}, Index: 0},
 			Value:    btcutil.Amount(100_000),
-			PkScript: scriptFor(t, priv, addrType),
+			PkScript: script,
 			PrivKey:  priv,
 		}}
 		proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, addrType)
@@ -112,11 +132,10 @@ func TestSignableIsExactlyWhatSigns(t *testing.T) {
 	}
 }
 
-// Mixed inputs: BIP143 over a redeem script, BIP143 and BIP341 sighashes serialize differently, and a mixed set is the
-// normal case.
-func TestSignsNestedAlongsideNativeWitnessInputs(t *testing.T) {
-	coins := make([]Coin, 0, 3)
-	for index, addrType := range []address.BitcoinAddressType{address.P2SH, address.P2WPKH, address.P2TR} {
+// Mixed inputs: BIP143 and BIP341 sighashes serialize differently, and a mixed set is the normal case.
+func TestSignsSegwitAlongsideTaprootInputs(t *testing.T) {
+	coins := make([]Coin, 0, 2)
+	for index, addrType := range []address.BitcoinAddressType{address.P2WPKH, address.P2TR} {
 		// A distinct key per coin: one shared key would let a signer using the wrong input's key still verify.
 		priv := fixedPriv(byte(index + 1))
 		coins = append(coins, Coin{
@@ -135,17 +154,11 @@ func TestSignsNestedAlongsideNativeWitnessInputs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignReservedInputs over a mixed coin set: %v", err)
 	}
-	if len(tx.TxIn[0].SignatureScript) == 0 {
-		t.Fatal("the P2SH-P2WPKH input carries no redeem scriptSig")
-	}
-	if len(tx.TxIn[0].Witness) == 0 {
-		t.Fatal("the P2SH-P2WPKH input carries no witness")
-	}
-	if len(tx.TxIn[1].Witness) == 0 || len(tx.TxIn[2].Witness) == 0 {
+	if len(tx.TxIn[0].Witness) == 0 || len(tx.TxIn[1].Witness) == 0 {
 		t.Fatal("a witness input was left unsigned")
 	}
-	if len(tx.TxIn[1].SignatureScript) != 0 {
-		t.Fatal("a native P2WPKH input was given a scriptSig")
+	if len(tx.TxIn[0].SignatureScript) != 0 || len(tx.TxIn[1].SignatureScript) != 0 {
+		t.Fatal("a native witness input was given a scriptSig")
 	}
 	verifySpend(t, tx, coins)
 }
@@ -154,7 +167,7 @@ func TestSignsNestedAlongsideNativeWitnessInputs(t *testing.T) {
 // rest paid as fee, and the fee checked on the false value. The owning key, beside witness coins, is refused all the same.
 func TestNeverSignsALegacyCoin(t *testing.T) {
 	for _, forms := range [][]address.BitcoinAddressType{
-		{address.P2PKH}, {address.P2TR, address.P2PKH}, {address.P2SH, address.P2WPKH, address.P2PKH},
+		{address.P2PKH}, {address.P2TR, address.P2PKH}, {address.P2WPKH, address.P2TR, address.P2PKH},
 	} {
 		coins := make([]Coin, 0, len(forms))
 		for index, addrType := range forms {
@@ -179,57 +192,18 @@ func TestNeverSignsALegacyCoin(t *testing.T) {
 	}
 }
 
-func TestOnlyTheWalletsOwnRedeemScriptIsSpendable(t *testing.T) {
+// The old BIP-49 form over the wallet's own key: no signing arm unlocks it any more (owner, 11-22).
+func TestNeverSignsANestedSegwitCoin(t *testing.T) {
 	priv := fixedPriv(1)
-
-	// The same key under a foreign script: a foreign key would be refused for the wrong reason.
-	foreignRedeem, err := txscript.NewScriptBuilder().
-		AddData(priv.PubKey().SerializeCompressed()).AddOp(txscript.OP_CHECKSIG).Script()
-	if err != nil {
-		t.Fatalf("build the foreign redeem script: %v", err)
-	}
-	foreignAddr, err := btcaddress.NewAddressScriptHash(foreignRedeem, &chaincfg.MainNetParams)
-	if err != nil {
-		t.Fatalf("wrap the foreign redeem script: %v", err)
-	}
-	foreignScript, err := txscript.PayToAddrScript(foreignAddr)
-	if err != nil {
-		t.Fatalf("script for the foreign P2SH address: %v", err)
-	}
-
-	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2SH)
-	recipientScript := p2trScript(t, fixedPriv(9))
-	_, _, err = proc.SignReservedInputs([]Coin{{
+	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2TR)
+	tx, _, err := proc.SignReservedInputs([]Coin{{
 		OutPoint: wire.OutPoint{Hash: chainhash.Hash{1}, Index: 0},
 		Value:    btcutil.Amount(100_000),
-		PkScript: foreignScript, PrivKey: priv,
-	}}, recipientScript, 90_000, nil, 0)
-	if err == nil {
-		t.Fatal("a P2SH output over an unknown redeem script was signed")
+		PkScript: nestedSegwitScript(t, priv), PrivKey: priv,
+	}}, p2trScript(t, fixedPriv(9)), 90_000, nil, 0)
+	if err == nil || !strings.Contains(err.Error(), "unsupported script type for input 0") || tx != nil {
+		t.Fatalf("a nested segwit coin of the wallet's own key = %v, %v; want the unsupported script refusal", tx, err)
 	}
-	// Which refusal matters: "unsupported script type" would mean the P2SH arm never ran.
-	if !strings.Contains(err.Error(), "redeem script this wallet cannot reconstruct") {
-		t.Fatalf("refused for the wrong reason: %v", err)
-	}
-
-	// Positive control: without it the test above passes against a signer that refuses every P2SH.
-	ownScript := scriptFor(t, priv, address.P2SH)
-	// Hash160 once: NewAddressScriptHash hashes its input, and a double hash is permanently unspendable.
-	wantHash := btcaddress.Hash160(address.P2SHWitnessRedeemScript(priv.PubKey()))
-	if !bytes.Equal(ownScript[2:22], wantHash) {
-		t.Fatalf("the wallet's own P2SH address does not commit to its redeem script:\n"+
-			" script commits to %x\n redeem hashes to  %x", ownScript[2:22], wantHash)
-	}
-	coins := []Coin{{
-		OutPoint: wire.OutPoint{Hash: chainhash.Hash{2}, Index: 0},
-		Value:    btcutil.Amount(100_000),
-		PkScript: ownScript, PrivKey: priv,
-	}}
-	tx, _, err := proc.SignReservedInputs(coins, recipientScript, 90_000, nil, 0)
-	if err != nil {
-		t.Fatalf("the wallet's own P2SH-P2WPKH coin was refused: %v", err)
-	}
-	verifySpend(t, tx, coins)
 }
 
 func TestSignReservedInputsSpendsEveryCoinItIsGiven(t *testing.T) {
@@ -311,22 +285,20 @@ func TestMissingCoinIsReportedNotPanicked(t *testing.T) {
 	}
 }
 
-// Every script form: the dust limit differs per form, so a threshold right for one is wrong for the others.
+// Every destination form, P2SH and P2WSH included: the dust limit differs per form, so a threshold right for one is
+// wrong for the others; at the limit the payout builds and sizes as estimated.
 func TestARecipientBelowItsOwnDustLimitIsRefused(t *testing.T) {
-	for _, form := range []struct {
-		name     string
-		addrType address.BitcoinAddressType
-	}{
-		{"p2pkh", address.P2PKH},
-		{"p2sh", address.P2SH},
-		{"p2wpkh", address.P2WPKH},
-		{"p2tr", address.P2TR},
+	for name, recipientScript := range map[string][]byte{
+		"p2pkh":  scriptFor(t, fixedPriv(9), address.P2PKH),
+		"p2sh":   nestedSegwitScript(t, fixedPriv(9)),
+		"p2wpkh": scriptFor(t, fixedPriv(9), address.P2WPKH),
+		"p2wsh":  append([]byte{txscript.OP_0, txscript.OP_DATA_32}, bytes.Repeat([]byte{0x09}, 32)...),
+		"p2tr":   scriptFor(t, fixedPriv(9), address.P2TR),
 	} {
-		t.Run(form.name, func(t *testing.T) {
-			recipientScript := scriptFor(t, fixedPriv(9), form.addrType)
+		t.Run(name, func(t *testing.T) {
 			limit := txsize.DustLimit(recipientScript)
 			if limit <= 0 {
-				t.Fatalf("fixture check: %s dust limit is %d", form.name, limit)
+				t.Fatalf("fixture check: %s dust limit is %d", name, limit)
 			}
 			priv := fixedPriv(1)
 			coins := []Coin{{
@@ -343,17 +315,24 @@ func TestARecipientBelowItsOwnDustLimitIsRefused(t *testing.T) {
 				t.Fatalf("signing a %d sat recipient output to a %s address was "+
 					"accepted, but that form's dust limit is %d — the node rejects "+
 					"the whole transaction and the reserved coins are spent on an "+
-					"attempt that could never relay", limit-1, form.name, limit)
+					"attempt that could never relay", limit-1, name, limit)
 			}
 			if !strings.Contains(err.Error(), "dust") {
 				t.Fatalf("refusal %q does not name dust, so an operator cannot tell "+
 					"this from any other signing failure", err)
 			}
 
-			if _, _, err := proc.SignReservedInputs(
-				coins, recipientScript, limit, nil, 0); err != nil {
+			tx, _, err := proc.SignReservedInputs(coins, recipientScript, limit, nil, 0)
+			if err != nil {
 				t.Fatalf("signing exactly at the %s dust limit (%d sat) was refused: "+
-					"%v", form.name, limit, err)
+					"%v", name, limit, err)
+			}
+			verifySpend(t, tx, coins)
+			// High by the marker and flag at most: a low estimate prices the fee under the relay floor.
+			estimate := txsize.TransactionVBytes([][]byte{coins[0].PkScript}, [][]byte{recipientScript})
+			actual := (tx.SerializeSizeStripped()*3 + tx.SerializeSize() + 3) / 4
+			if estimate < actual || estimate > actual+2 {
+				t.Fatalf("a payout to %s is estimated at %d vB but serializes to %d vB", name, estimate, actual)
 			}
 		})
 	}

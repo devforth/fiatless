@@ -36,7 +36,6 @@ func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndConten
 	}{
 		{"p2tr", "tb1p"},
 		{"p2wpkh", "tb1q"},
-		{"p2sh", "2"},
 	} {
 		t.Run(form.addressType, func(t *testing.T) {
 			lane := provisionBitcoinSweepLane(t, form.addressType, form.prefix)
@@ -373,8 +372,6 @@ func bitcoinExternalAddressType(t *testing.T, _ *gorm.DB, address string) string
 		return "p2tr"
 	case strings.HasPrefix(address, "tb1"):
 		return "p2wpkh"
-	case strings.HasPrefix(address, "2"):
-		return "p2sh"
 	default:
 		return "p2pkh"
 	}

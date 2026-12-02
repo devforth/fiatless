@@ -23,7 +23,6 @@ func TestBitcoinSignerBindingRecordsTheSchemeItDerives(t *testing.T) {
 	}{
 		{"p2tr", "bip86", "tb1p"},
 		{"p2wpkh", "bip84", "tb1q"},
-		{"p2sh", "bip49", "2"},
 	} {
 		t.Run(form.addressType, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)

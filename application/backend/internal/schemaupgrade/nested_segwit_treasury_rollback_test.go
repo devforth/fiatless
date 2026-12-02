@@ -11,9 +11,13 @@ import (
 	"gorm.io/gorm"
 )
 
-const nestedSegwitSlug = "_a_nested_segwit_treasury_posts_its_outside_credits"
+const (
+	nestedSegwitSlug = "_a_nested_segwit_treasury_posts_its_outside_credits"
+	ownBitcoinSlug   = "_own_bitcoin_addresses_are_p2tr_or_p2wpkh"
+)
 
-// The arm the version adds to the treasury branch, as the catalog prints it, and what it stood in for.
+// The arm version 155 added to the treasury branch and the version after takes out, as the catalog prints it, and what
+// it stood in for.
 const (
 	segwitOnly       = `meta.main_wallet::text ~ '^(bc|tb|bcrt)1[qp]'::text)`
 	segwitOrNestedV0 = `(meta.main_wallet::text ~ '^(bc|tb|bcrt)1[qp]'::text OR (EXISTS ( SELECT 1
@@ -31,31 +35,36 @@ func treasuryBranchView(t *testing.T, tx *gorm.DB) string {
 	return view
 }
 
-// prove-reversible cannot see this: its up-one re-applies the version before the dump. The rollback leaves the view as
-// the catalog held it before: the head's own text with exactly the BIP49 arm taken out.
-func TestTheNestedSegwitRollbackRestoresTheTreasuryBranch(t *testing.T) {
-	up := migrationBySlug(t, nestedSegwitSlug, "up")
-	version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
+// prove-reversible cannot see this: its up-one re-applies the version before the dump. The head holds no BIP49 arm;
+// rolling back the version that took it out restores it exactly, and rolling back the one that added it leaves the
+// head's text.
+func TestTheBIP49ArmLeavesTheTreasuryBranchAndEachRollbackRestoresIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	head := treasuryBranchView(t, db)
-	if strings.Count(head, segwitOrNestedV0) != 1 {
-		t.Fatalf("the head's treasury branch does not hold the BIP49 arm once:\n%s", head)
+	if strings.Count(head, segwitOnly) != 1 || strings.Contains(head, "bip49") {
+		t.Fatalf("the head's treasury branch still holds the BIP49 arm:\n%s", head)
 	}
-	want := strings.Replace(head, segwitOrNestedV0, segwitOnly, 1)
-	rolledBack := errors.New("rolled back")
-	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, version)).Error; err != nil {
-			return err
+	for _, step := range []struct{ slug, want string }{
+		{ownBitcoinSlug, strings.Replace(head, segwitOnly, segwitOrNestedV0, 1)},
+		{nestedSegwitSlug, head},
+	} {
+		up := migrationBySlug(t, step.slug, "up")
+		version, err := strconv.ParseUint(up[:strings.Index(up, "_")], 10, 64)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if got := treasuryBranchView(t, tx); got != want {
-			t.Errorf("the rollback leaves\n%s\nwant\n%s", got, want)
+		rolledBack := errors.New("rolled back")
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, version)).Error; err != nil {
+				return err
+			}
+			if got := treasuryBranchView(t, tx); got != step.want {
+				t.Errorf("rolling back version %d leaves\n%s\nwant\n%s", version, got, step.want)
+			}
+			return rolledBack
+		})
+		if !errors.Is(err, rolledBack) {
+			t.Fatalf("roll back to version %d: %v", version-1, err)
 		}
-		return rolledBack
-	})
-	if !errors.Is(err, rolledBack) {
-		t.Fatalf("roll back to version %d: %v", version-1, err)
 	}
 }

@@ -2,10 +2,9 @@ package confirmationworker
 
 import "testing"
 
-// Round 30 merge [8]: only bech32 and taproot Bitcoin treasuries were in the branch, so a p2sh install posted no outside
-// credit and its treasury read family_off. A BIP49 one nests P2WPKH, whose spends nobody alters in flight (BIP141 asks
-// its scriptSig be exactly one push), so it is in the branch as they are; an unbound P2SH address still is not.
-func TestABIP49TreasuryPostsItsOutsideCreditsAsSegwitDoes(t *testing.T) {
+// Own Bitcoin addresses are P2TR and P2WPKH only (owner, 11-22): a P2SH treasury is off the branch even when its
+// signer is bound under BIP49, as an unbound one is, so its outside credits never post.
+func TestABIP49TreasuryStaysOffTheBranch(t *testing.T) {
 	t.Parallel()
 	f := seedTreasuryNetwork(t, nestedSegwitTreasury)
 	mustExec(t, f.db, `
@@ -17,18 +16,16 @@ func TestABIP49TreasuryPostsItsOutsideCreditsAsSegwitDoes(t *testing.T) {
 	credit, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "1"},
 	}})
-	// In the branch, so it waits on its walk, not as a family the Count cannot open.
-	f.requireReason(t, f.assetID, "history_incomplete")
 	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
 	f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "-0.5"},
 	}})
 	f.drain(t)
-	_, opened := f.gate(t, f.assetID)
-	if status := f.status(t, f.assetID); !opened || len(f.posted(t, credit)) != 1 || len(f.incidents(t)) != 1 ||
-		!status.Counted || status.Reason != nil {
-		t.Fatalf("gate %t, credit posted %d time(s), %d incident(s), counted %t; want the branch on", opened,
-			len(f.posted(t, credit)), len(f.incidents(t)), status.Counted)
+	f.requireReason(t, f.assetID, "family_off")
+	if _, opened := f.gate(t, f.assetID); opened || len(f.posted(t, credit)) != 0 || len(f.incidents(t)) != 0 ||
+		!f.balance(t, f.assetID).IsZero() {
+		t.Fatalf("gate %t, credit posted %d time(s), %d incident(s), balance %s; want the branch off", opened,
+			len(f.posted(t, credit)), len(f.incidents(t)), f.balance(t, f.assetID))
 	}
 }

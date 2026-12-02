@@ -154,8 +154,6 @@ func (c *bitcoinChain) DepositAddressSources() (map[uuid.UUID]repositories.Depos
 // Covers exactly the signable set, so no one can request a deposit address this deployment cannot spend.
 func externalBitcoinAddressType(addressType btc_address.BitcoinAddressType) (string, error) {
 	switch addressType {
-	case btc_address.P2SH:
-		return "p2sh", nil
 	case btc_address.P2WPKH:
 		return "bech32", nil
 	case btc_address.P2TR:
@@ -172,7 +170,8 @@ func (c *bitcoinChain) network() models.BitcoinNetwork {
 	return models.BitcoinSignet
 }
 
-const bitcoinWalletAddressTypes = "p2tr, p2wpkh, p2sh"
+// Own addresses are P2TR and P2WPKH only (owner, 11-22).
+const bitcoinWalletAddressTypes = "p2tr, p2wpkh"
 
 func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 	normalized := strings.ToLower(strings.TrimSpace(s))
@@ -182,8 +181,6 @@ func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 		parsed = btc_address.P2TR
 	case "p2wpkh":
 		parsed = btc_address.P2WPKH
-	case "p2sh":
-		parsed = btc_address.P2SH
 	case "p2pkh":
 		return 0, fmt.Errorf("BITCOIN_WALLET_ADDRESS_TYPE p2pkh is refused: a legacy signature does not commit to its "+
 			"coin's amount, so a node that understates a coin would make the treasury pay the difference as fee. Set "+
@@ -211,8 +208,6 @@ func bitcoinKeyScheme(
 	switch addressType {
 	case btc_address.P2TR:
 		return "bip86", wallet.NewBIP86KeyGenerator(mnemonic, passphrase)
-	case btc_address.P2SH:
-		return "bip49", wallet.NewBIP49KeyGenerator(mnemonic, passphrase)
 	default:
 		return "bip84", wallet.NewBIP84KeyGenerator(mnemonic, passphrase)
 	}

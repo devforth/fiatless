@@ -1,17 +1,16 @@
 package chains
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 
+	"fiatless/internal/config"
+	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 	btc_address "fiatless/pkg/blockchains/bitcoin/address"
 	btc_wallet "fiatless/pkg/blockchains/bitcoin/wallet"
 	"fiatless/pkg/utils"
-
-	btcaddr "github.com/btcsuite/btcd/address/v2"
-	"github.com/btcsuite/btcd/btcec/v2"
 )
 
 const bitcoinAddressTypeTestMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
@@ -20,7 +19,6 @@ const bitcoinAddressTypeTestMnemonic = "abandon abandon abandon abandon abandon 
 var bitcoinConfiguredTypes = map[string]string{
 	"p2tr":   "bip86",
 	"p2wpkh": "bip84",
-	"p2sh":   "bip49",
 }
 
 // A legacy signature commits to no amount, so a lying node could turn a p2pkh treasury's coins into fees.
@@ -39,6 +37,28 @@ func TestBitcoinRefusesP2PKHAsItsOwnAddressTypeByName(t *testing.T) {
 	}
 }
 
+// Own addresses are P2TR and P2WPKH only (owner, 11-22): a P2SH install stops at start, before it writes a custody root.
+func TestBitcoinRefusesP2SHAsItsOwnAddressTypeAtStart(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	for _, spelling := range []string{"p2sh", " P2SH "} {
+		chain := configureBitcoinChain(t, "http://127.0.0.1:1", map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": spelling})
+		err := initBitcoinChain(chain, db, config.ModeTestnet)
+		if err == nil || !strings.Contains(err.Error(),
+			"invalid bitcoin address type in BITCOIN_WALLET_ADDRESS_TYPE: set one of p2tr, p2wpkh and recreate the api") {
+			t.Fatalf("BITCOIN_WALLET_ADDRESS_TYPE=%q started with %v; want the refusal naming p2tr and p2wpkh", spelling, err)
+		}
+	}
+	var written int64
+	if err := db.Raw(`SELECT (SELECT count(*) FROM wallet_meta WHERE blockchain_id = ?) +
+		(SELECT count(*) FROM chain_signer_bindings WHERE blockchain_id = ?)`,
+		constants.GetBitcoinBlockchainID(models.BitcoinSignet),
+		constants.GetBitcoinBlockchainID(models.BitcoinSignet)).Scan(&written).Error; err != nil || written != 0 {
+		t.Fatalf("a refused start wrote %d custody rows (%v)", written, err)
+	}
+}
+
 func TestBitcoinRefusesAnUnknownWalletAddressType(t *testing.T) {
 	t.Parallel()
 	for _, configured := range []string{"p2wsh", "bech32", "", "p2tr2"} {
@@ -52,7 +72,7 @@ func TestBitcoinRefusesAnUnknownWalletAddressType(t *testing.T) {
 	}
 }
 
-// All three types sign, so this proves the Signable guard is consulted, not that it fires.
+// Both types sign, so this proves the Signable guard is consulted, not that it fires.
 func TestBitcoinAcceptsExactlyTheSignableTypes(t *testing.T) {
 	t.Parallel()
 	for configured := range bitcoinConfiguredTypes {
@@ -115,59 +135,26 @@ func TestEachBitcoinSchemeDerivesADistinctKey(t *testing.T) {
 	}
 }
 
-// Pinned to BIP-49's published test vector; signet shares testnet's base58 prefixes.
-func TestBIP49DerivesTheStandardsPublishedAddress(t *testing.T) {
+// Pinned to BIP-84's and BIP-86's published first receive addresses: a standard wallet restores what is derived here.
+func TestEachOwnTypeDerivesItsStandardsPublishedAddress(t *testing.T) {
 	t.Parallel()
-	const bip49VectorAddress = "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
-
-	scheme, generator := bitcoinKeyScheme(
-		btc_address.P2SH, bitcoinAddressTypeTestMnemonic, "")
-	if scheme != "bip49" {
-		t.Fatalf("P2SH is derived under %q, not bip49", scheme)
-	}
-	// Coin type 1 as the vector specifies; the path shape matches production's.
-	key, err := generator.CreatePrivateKey(1, 0, 0, 0)
-	if err != nil {
-		t.Fatalf("derive the BIP-49 vector key: %v", err)
-	}
-	// Through the production wallet: its address constructor is half of what this asserts.
-	derived := btc_wallet.NewBitcoinWallet(
-		key, models.BitcoinSignet, btc_address.P2SH).GetAddress()
-	if derived == nil {
-		t.Fatal("the BIP-49 wallet produced no address")
-	}
-	if derived.String() != bip49VectorAddress {
-		t.Fatalf("BIP-49 m/49'/1'/0'/0/0 is %s, this deployment derived %s",
-			bip49VectorAddress, derived.String())
-	}
-
-	// The UTXO ingester re-derives the script from the address string, so the round trip must keep the type.
-	decoded, err := btc_address.NewBitcoinAddressFromString(
-		derived.String(), models.BitcoinSignet)
-	if err != nil {
-		t.Fatalf("the derived address does not decode: %v", err)
-	}
-	if decoded.GetAddressType() != btc_address.P2SH {
-		t.Fatalf("the derived address decodes as type %d, not P2SH",
-			decoded.GetAddressType())
-	}
-	derivedScript, err := derived.GetScriptPubKey()
-	if err != nil {
-		t.Fatalf("script of the derived address: %v", err)
-	}
-	decodedScript, err := decoded.GetScriptPubKey()
-	if err != nil {
-		t.Fatalf("script of the decoded address: %v", err)
-	}
-	if !bytes.Equal(derivedScript, decodedScript) {
-		t.Fatalf("allocation locks %x but recognition re-derives %x",
-			derivedScript, decodedScript)
-	}
-	//nolint:staticcheck // stdlib PrivateKey.Bytes rejects secp256k1.
-	btcecKey, _ := btcec.PrivKeyFromBytes(key.D.Bytes())
-	wantHash := btcaddr.Hash160(btc_address.P2SHWitnessRedeemScript(btcecKey.PubKey()))
-	if !bytes.Equal(derivedScript[2:22], wantHash) {
-		t.Fatalf("the allocated address commits to %x, but the signer rebuilds a "+
-			"redeem script hashing to %x", derivedScript[2:22], wantHash)
+	for configured, published := range map[string]string{
+		"p2wpkh": "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu",
+		"p2tr":   "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
+	} {
+		addressType, err := parseBitcoinAddressType(configured)
+		if err != nil {
+			t.Fatalf("parse %q: %v", configured, err)
+		}
+		scheme, generator := bitcoinKeyScheme(addressType, bitcoinAddressTypeTestMnemonic, "")
+		key, err := generator.CreatePrivateKey(utils.BitcoinCoinType, 0, 0, 0)
+		if err != nil {
+			t.Fatalf("derive the %s vector key: %v", scheme, err)
+		}
+		// Through the production wallet: its address constructor is half of what this asserts.
+		if derived := btc_wallet.NewBitcoinWallet(key, models.BitcoinMainnet, addressType).GetAddress(); derived == nil ||
+			derived.String() != published {
+			t.Fatalf("%s derived %v at index 0, the standard publishes %s", scheme, derived, published)
+		}
 	}
 }

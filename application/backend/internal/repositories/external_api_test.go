@@ -1081,7 +1081,7 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, fixture.NetworkID, 6)
-	for _, configured := range []string{"p2sh", "bech32", "p2tr"} {
+	for _, configured := range []string{"bech32", "p2tr"} {
 		t.Run(configured, func(t *testing.T) {
 			store := newExternalStoreWithCapabilities(
 				t, db, map[uuid.UUID]string{fixture.NetworkID: configured}, fixture.NetworkID,

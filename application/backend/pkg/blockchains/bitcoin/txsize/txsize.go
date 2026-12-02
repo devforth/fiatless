@@ -8,8 +8,6 @@ const (
 	inputVBytesP2TR = 58
 	// P2WPKH: 41 base + 108 witness bytes / 4.
 	inputVBytesP2WPKH = 68
-	// P2SH-P2WPKH: as above plus the 23-byte scriptSig, which gets no witness discount.
-	inputVBytesP2SHWrapped = 91
 	// Legacy P2PKH, also the fallback for anything unrecognised: the largest common input keeps the estimate high.
 	inputVBytesLegacy = 148
 )
@@ -26,8 +24,6 @@ func InputVBytes(scriptPubKey []byte) int {
 		return inputVBytesP2TR
 	case txscript.IsPayToWitnessPubKeyHash(scriptPubKey):
 		return inputVBytesP2WPKH
-	case txscript.IsPayToScriptHash(scriptPubKey):
-		return inputVBytesP2SHWrapped
 	default:
 		return inputVBytesLegacy
 	}
@@ -54,7 +50,7 @@ const (
 	dustSpendVBytesLegacy  = 32 + 4 + 1 + 107 + 4       // 148
 )
 
-// Must match Core exactly; InputVBytes would put P2SH and P2TR under Core's limit.
+// Must match Core exactly; InputVBytes would put P2TR under Core's limit.
 func DustLimit(scriptPubKey []byte) int64 {
 	spend := dustSpendVBytesLegacy
 	if txscript.IsWitnessProgram(scriptPubKey) {

@@ -51,13 +51,6 @@ func TestGetDerivationPathSpelling(t *testing.T) {
 			want: "m/44'/0'/0'/0/%d",
 		},
 		{
-			name: "bitcoin bip49",
-			path: func(i uint32) string {
-				return NewBIP49KeyGenerator(mnemonic, passphrase).GetDerivationPath(utils.BitcoinCoinType, 0, 0, i)
-			},
-			want: "m/49'/0'/0'/0/%d",
-		},
-		{
 			name: "bitcoin bip84",
 			path: func(i uint32) string {
 				return NewBIP84KeyGenerator(mnemonic, passphrase).GetDerivationPath(utils.BitcoinCoinType, 0, 0, i)

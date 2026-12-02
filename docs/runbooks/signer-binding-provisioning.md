@@ -23,7 +23,7 @@ the treasury address and what that address is**. It is:
 | Column | What the start or the command writes |
 |---|---|
 | `signer_profile` | `local` (the in-process seed) on Tron, Bitcoin, Solana and XRPL; `ethereum-env` and `bsc-env` on Ethereum and BSC; the signer profile's id on a network added from the console |
-| `derivation_scheme` | `bip44`, except Bitcoin: `bip86` for P2TR, `bip84` for P2WPKH, `bip49` for P2SH, per `BITCOIN_WALLET_ADDRESS_TYPE` |
+| `derivation_scheme` | `bip44`, except Bitcoin: `bip86` for P2TR, `bip84` for P2WPKH, per `BITCOIN_WALLET_ADDRESS_TYPE` |
 | `coin_type` | SLIP-44: Tron `195`, Ethereum and BSC `60`, Bitcoin `0` on every network, Solana `501`, XRPL `144`; a console-added network's `slip44` |
 | `main_address` | the seed's index-0 address, as its family spells it (EVM in its EIP-55 mixed case) |
 | `main_derivation_path` | the path that produced it, such as `m/44'/195'/0'/0/0` |

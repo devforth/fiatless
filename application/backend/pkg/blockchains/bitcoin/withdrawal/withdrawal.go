@@ -95,7 +95,7 @@ func (p *WithdrawProcessor) SignReservedInputs(
 	return tx, btcutil.Amount(fee), nil
 }
 
-// P2SH only as BIP-49: the redeem script is rebuilt and hashed, so any other P2SH script is refused.
+// Only the own forms, P2WPKH and P2TR, are signed; any other script, P2SH included, is refused.
 func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) error {
 	// One fetcher over every coin: BIP341's sighash commits to every input's amount and scriptPubKey.
 	prevOuts := make(map[wire.OutPoint]*wire.TxOut, len(coins))
@@ -123,30 +123,6 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 		if txscript.IsPayToPubKeyHash(c.PkScript) {
 			return fmt.Errorf("input %d is a legacy (P2PKH) coin, which this wallet never signs: its signature "+
 				"would not commit to the coin's amount", idx)
-		}
-
-		if txscript.IsPayToScriptHash(c.PkScript) {
-			redeemScript := address.P2SHWitnessRedeemScript(c.PrivKey.PubKey())
-			// OP_HASH160 OP_PUSHBYTES_20 [20-byte script hash] OP_EQUAL
-			if !bytes.Equal(btcaddress.Hash160(redeemScript), c.PkScript[2:22]) {
-				return fmt.Errorf(
-					"input %d is a P2SH output whose redeem script this wallet cannot "+
-						"reconstruct: only P2SH-P2WPKH for a key it derives is spendable", idx)
-			}
-			// The scriptSig is the redeem script alone; the rest lives in the witness.
-			sigScript, err := txscript.NewScriptBuilder().AddData(redeemScript).Script()
-			if err != nil {
-				return fmt.Errorf("failed to build redeem scriptSig for input %d: %w", idx, err)
-			}
-			tx.TxIn[idx].SignatureScript = sigScript
-			// BIP143 signs over the witness program's scriptCode, not the P2SH scriptPubKey; the wrong one only fails on the network.
-			witness, err := txscript.WitnessSignature(tx, sigHashes, idx, int64(c.Value),
-				redeemScript, txscript.SigHashAll, c.PrivKey, true)
-			if err != nil {
-				return fmt.Errorf("failed to create witness for input %d: %w", idx, err)
-			}
-			tx.TxIn[idx].Witness = witness
-			continue
 		}
 
 		if txscript.IsPayToWitnessPubKeyHash(c.PkScript) {

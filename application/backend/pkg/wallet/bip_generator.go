@@ -11,7 +11,6 @@ import (
 
 const (
 	bip44Purpose uint32 = 0x8000002C
-	bip49Purpose uint32 = 0x80000031
 	bip84Purpose uint32 = 0x80000054
 	bip86Purpose uint32 = 0x80000056
 )
@@ -25,11 +24,6 @@ type BIPKeyGenerator struct {
 
 func NewBIP44KeyGenerator(mnemonic string, passphrase string) *BIPKeyGenerator {
 	return &BIPKeyGenerator{mnemonic: mnemonic, passphrase: passphrase, purpose: bip44Purpose, pathNumber: 44}
-}
-
-// Not interchangeable with BIP-84: the same index gives a different key, which a standard wallet would not reconstruct.
-func NewBIP49KeyGenerator(mnemonic string, passphrase string) *BIPKeyGenerator {
-	return &BIPKeyGenerator{mnemonic: mnemonic, passphrase: passphrase, purpose: bip49Purpose, pathNumber: 49}
 }
 
 func NewBIP84KeyGenerator(mnemonic string, passphrase string) *BIPKeyGenerator {
