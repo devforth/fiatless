@@ -1,6 +1,7 @@
 package confirmationworker
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,11 @@ import (
 	"fiatless/internal/webhooks"
 )
 
-// The bytes one transaction.confirmed delivers when its payment names this many more customers, as sent and signed.
+// A marshalled time drops its fraction's trailing zeros, so two events' own times differ by a byte or more.
+var marshalledTime = regexp.MustCompile(`"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)"`)
+
+// The bytes one transaction.confirmed delivers when its payment names this many more customers, as sent and signed,
+// each time counted at its full width.
 func confirmedEventBytes(t *testing.T, customers int, reference string) int {
 	t.Helper()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
@@ -65,7 +70,10 @@ func confirmedEventBytes(t *testing.T, customers int, reference string) int {
 	if named := strings.Count(string(body), `"wallet_id"`); named != customers+1 {
 		t.Fatalf("the event names %d customers, want %d", named, customers+1)
 	}
-	return len(body)
+	if marshalledTime.Find(body) == nil {
+		t.Fatal("the event spells no time in the form the width fix reads")
+	}
+	return len(marshalledTime.ReplaceAllLiteral(body, []byte(`"2006-01-02T15:04:05.999999999+00:00"`)))
 }
 
 // webhooks/index.md and the webhook spec: a customer paid in one asset adds about 200 bytes with a 36-character
