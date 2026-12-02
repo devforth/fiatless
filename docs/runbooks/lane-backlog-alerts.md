@@ -3130,7 +3130,7 @@ and sends the merchant `transaction.confirmed` naming the customer, as for any
 requested asset. The install's own transfers there since it allocated the
 address (gas top-ups, a token leg's fee, a leftover swept back, a payout to it)
 are left as they were: the accept neither credits them nor adds them to the
-customer's `/transactions?wallet_id=` or `?source=deposit`.
+customer's `/transactions?wallet_id=` or `?type=payment`.
 From the planner's next pass the address's sweeps take it like any requested
 asset, once its history is `completed`, an asset the address had already
 requested included: the accept moves its balance (see **DepositsNotSwept**,

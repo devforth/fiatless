@@ -265,7 +265,7 @@ Bitcoin has no tokens.
    new revision reads nothing: it waits as `history_tron_decoder_behind_revision`,
    spending no attempt, and reads at the scanner's next tick
    (TestAHistoryJobFrozenAtAListingWaitsForTheScannerToAdoptIt). Solana's and
-   XRPL's lanes, testnet only, have no such wait yet.
+   XRPL's lanes have no such wait yet.
 
    A customer address still queued when the listing lands activates as
    before: activation accepts a requested asset pinned at an earlier revision
