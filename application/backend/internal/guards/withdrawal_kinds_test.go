@@ -98,6 +98,8 @@ var (
 		"internal/ops/reorg_case.go":      2, // a failure announced again only once announced
 		"internal/ops/repeated_payout.go": 1,
 		"internal/ops/settle_payout.go":   1,
+		// What starting a halted network over removes, payouts and sweeps apart (kindTotals).
+		"internal/routes/publicapi/treasury_binding.go": 1,
 
 		// Every kind: the send hold and a restore's recovery hold every send (owner 11-26).
 		"internal/ops/payout_send_hold.go": 2,
@@ -130,6 +132,7 @@ var (
 		{"internal/server/metrics.go", "metricsStateQueries"},
 		{"internal/server/metrics_money.go", "unlandedPayoutsQuery"},
 		{"internal/sqlfrag/sqlfrag.go", "SweepsWaitingForNativeFunds"},
+		{"internal/routes/publicapi/treasury_binding.go", "TreasuryBindingHandler.startOverPreview"},
 	}
 
 	// Outbox rows written from production Go, per file: the aggregate, and what keeps an internal move's out.

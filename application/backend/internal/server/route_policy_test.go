@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
 	"fiatless/internal/config"
 	"fiatless/internal/routes"
@@ -38,8 +37,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 50 {
-		t.Fatalf("policy count = %d, want 50", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 51 {
+		t.Fatalf("policy count = %d, want 51", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -60,65 +59,48 @@ func TestRoutePolicyDefinitionsHaveNoDuplicateOrEmptyEntries(t *testing.T) {
 	}
 }
 
-func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
-	digest := sha256.Sum256([]byte("mainnet-route-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"mainnet","sha256":"%s","scopes":["ledger:read","wallets:write","payouts:write","admin:sweep","admin:chains"]}]`, hex.EncodeToString(digest[:]))
-	a := &app.App{
-		Config: &config.Config{
-			Mode:    config.ModeMainnet,
-			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
-		},
-	}
-	router := newRouter(a, mainnetPublicRouteFixture{})
+// One router in every mode (owner, 11-23): each operator door mounts on mainnet as on testnet, and no retired route
+// answers on either.
+func TestRouterMountsNoLegacyRoute(t *testing.T) {
+	digest := sha256.Sum256([]byte("route-parity-secret"))
+	keysJSON := fmt.Sprintf(`[{"id":"parity","sha256":"%s","scopes":["ledger:read","wallets:write","payouts:write","admin:sweep","admin:chains"]}]`, hex.EncodeToString(digest[:]))
+	patterns := map[config.Mode][]string{}
+	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+		router := newRouter(&app.App{
+			Config: &config.Config{Mode: mode, APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
+		}, mainnetPublicRouteFixture{})
+		patterns[mode] = slices.Sorted(slices.Values(router.Patterns))
 
-	publicRequest := httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil)
-	publicRequest.Header.Set("Authorization", "Bearer mainnet-route-secret")
-	publicResponse := httptest.NewRecorder()
-	router.ServeHTTP(publicResponse, publicRequest)
-	if publicResponse.Code != http.StatusNoContent {
-		t.Fatalf("durable public route status = %d, want 204", publicResponse.Code)
-	}
-
-	testnetOnlyRoutes := []struct {
-		method string
-		path   string
-	}{
-		{http.MethodPost, "/api/v1/blockchains"},
-		{http.MethodPost, "/api/v1/coins"},
-		{http.MethodGet, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/tokens/describe?contract=x"},
-		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets"},
-		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/enable"},
-	}
-	for _, route := range testnetOnlyRoutes {
-		response := httptest.NewRecorder()
-		request := httptest.NewRequest(route.method, route.path, nil)
-		request.Header.Set("Authorization", "Bearer mainnet-route-secret")
-		router.ServeHTTP(response, request)
-		if response.Code != http.StatusNotFound {
-			t.Errorf("%s %s status = %d, want 404", route.method, route.path, response.Code)
+		for _, legacy := range []struct{ method, path string }{
+			{http.MethodPost, "/api/v1/ethereum/1/withdraw"},
+			{http.MethodPost, "/api/v1/ethereum/1/start-sweeping"},
+			{http.MethodPost, "/api/v1/tron/start-sweeping"},
+			{http.MethodPost, "/api/v1/withdrawals"},
+		} {
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest(legacy.method, legacy.path, nil)
+			request.Header.Set("Authorization", "Bearer route-parity-secret")
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusNotFound {
+				t.Errorf("%s: %s %s status = %d, want 404", mode, legacy.method, legacy.path, response.Code)
+			}
 		}
 	}
-
-	// The owner's call: a person controls sweeping on mainnet too, under admin:sweep only.
+	if !slices.Equal(patterns[config.ModeMainnet], patterns[config.ModeTestnet]) {
+		t.Fatalf("the routers differ by mode:\nmainnet %v\ntestnet %v", patterns[config.ModeMainnet],
+			patterns[config.ModeTestnet])
+	}
+	// Listing a token, adding a network or a coin, sweeping, a network's counts and fee limits, Bitcoin evidence.
 	for _, pattern := range []string{
-		"POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps", "GET /api/v1/sweeps/assets",
+		"GET /api/v1/blockchains/evm/available", "POST /api/v1/blockchains",
+		"GET /api/v1/blockchains/{blockchain_id}/tokens/describe", "POST /api/v1/blockchains/{blockchain_id}/assets",
+		"POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", "GET /api/v1/coins",
+		"POST /api/v1/coins", "POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps", "GET /api/v1/sweeps/assets",
 		"POST /api/v1/sweeps/assets/{chain_asset_id}", "POST /api/v1/sweeps/networks/{network_id}",
-	} {
-		if !slices.Contains(router.Patterns, pattern) {
-			t.Errorf("the mainnet router does not mount %s", pattern)
-		}
-		method, path, _ := strings.Cut(pattern, " ")
-		if scopes, _ := requiredScopes(method, path); len(scopes) != 1 || scopes[0] != apiauth.ScopeAdminSweep {
-			t.Errorf("%s requires %v, want admin:sweep alone", pattern, scopes)
-		}
-	}
-	// A Bitcoin transaction's inputs and outputs read the same on mainnet, under admin:chains, and an EVM network's fee
-	// limits and any network's confirmation count change there too.
-	for _, pattern := range []string{
 		"GET /api/v1/transactions/{id}/bitcoin-flow", "POST /api/v1/blockchains/{id}/fee-policy",
 		"POST /api/v1/blockchains/{id}/confirmation-policy",
 	} {
-		if !slices.Contains(router.Patterns, pattern) {
+		if !slices.Contains(patterns[config.ModeMainnet], pattern) {
 			t.Errorf("the mainnet router does not mount %s", pattern)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 )
@@ -87,12 +88,85 @@ func TestTheBindingsNameEachNetworksStateAgainstThisSeed(t *testing.T) {
 		if !ok || binding.State+" "+binding.BoundAddress+" "+derived(binding) != want || binding.LastRebind != nil {
 			t.Fatalf("network %s = %+v, want %s", network, binding, want)
 		}
+		// Only a halted network says what starting it over removes.
+		if (binding.StartOver != nil) != (network == halted) {
+			t.Fatalf("network %s start_over = %+v", network, binding.StartOver)
+		}
+	}
+	if preview := got[halted].StartOver; preview.Reason != "seed_changed" || preview.NetworkName != "binding test" ||
+		preview.CustomerAddresses != 0 || preview.InFlight != 0 || len(preview.Assets) != 0 {
+		t.Fatalf("an empty halted network's preview = %+v", preview)
+	}
+}
+
+// A bound network may start over only when its node lost the chain it was read on; a halted one always may.
+func TestAStartOverIsOfferedToAHaltedOrAResetNetwork(t *testing.T) {
+	for _, c := range []struct {
+		state string
+		reset bool
+		want  string
+	}{
+		{bindingBound, false, ""}, {bindingBound, true, "chain_reset"}, {bindingHalted, false, "seed_changed"},
+		{bindingHalted, true, "seed_changed"}, {bindingPendingRestart, false, ""},
+	} {
+		if got := startOverReason(c.state, c.reset); got != c.want {
+			t.Errorf("%s, reset %v: %q, want %q", c.state, c.reset, got, c.want)
+		}
+	}
+}
+
+// A reset network started over has no scanner until the api restarts: this process says so, a restarted one does not.
+func TestAResetNetworkStartedOverWaitsForTheApisRestart(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	network := seedBoundNetwork(t, db)
+	block, hash := uuid.New(), strings.Repeat("ab", 32)
+	testutil.MustExec(t, db, `
+		INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, asset_count, content_hash, created_by,
+			activated_at, created_at)
+		VALUES (?, 1, '[]'::jsonb, 0, 'sha256:reset-network', 'reset-network-test', clock_timestamp(), clock_timestamp())`,
+		network)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
+		VALUES (?, ?, 40, ?, ?, now(), 'canonical', 'finalized')`, block, network, hash, strings.Repeat("cd", 32))
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, allowlist_revision, version, next_position,
+			last_block_id, last_block_hash, observed_position, observed_hash, node_heads_observed_at,
+			last_successful_scan_at, scanner_stale, scanner_lag, halted_at, halt_reason, last_error, created_at,
+			updated_at)
+		VALUES (gen_random_uuid(), ?, 'live:tron:canonical:v1', 1, 1, 41, ?, ?, 40, ?, now(), now(), true, 0,
+		        clock_timestamp(), ?, 'the node lost the chain', now(), now())`,
+		network, block, hash, hash, scan.NodeHeadBelowCheckpoint)
+	noHalts := func() []provisioning.TreasuryHalt { return nil }
+	handler := NewTreasuryBindingHandler(db, noHalts)
+	if got := listBindings(t, handler)[network]; got.State != "bound" || got.StartOver == nil ||
+		got.StartOver.Reason != "chain_reset" {
+		t.Fatalf("a reset network = %+v", got)
+	}
+	event := uuid.New()
+	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
+		testutil.MustExec(t, admin, `
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state)
+			VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.treasury.start_over', 'blockchain', ?,
+			        jsonb_build_object('typed_name', 'binding test', 'reason', 'the testnet was reset'))`,
+			event, network.String())
+	})
+	started := execute(t, handler.StartOver, rebindRequest(t, network.String(),
+		`{"typed_name":"binding test","reason":"the testnet was reset","console_audit_event_id":"`+event.String()+`"}`))
+	if started.Code != http.StatusOK {
+		t.Fatalf("start over = %d %s", started.Code, started.Body)
+	}
+	if got := listBindings(t, handler)[network]; got.State != "restart_pending" || got.StartOver != nil {
+		t.Fatalf("started over, before the restart: %+v", got)
+	}
+	if got := listBindings(t, NewTreasuryBindingHandler(db, noHalts))[network]; got.State != "bound" ||
+		got.StartOver != nil {
+		t.Fatalf("after the restart: %+v", got)
 	}
 }
 
 func rebindRequest(t *testing.T, network string, body string) *http.Request {
 	t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/treasury-bindings/"+network+"/rebind",
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/treasury-bindings/"+network+"/start-over",
 		strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("id", network)
@@ -100,7 +174,7 @@ func rebindRequest(t *testing.T, network string, body string) *http.Request {
 }
 
 // A refusal is the shared envelope with its reason as the code; a request the door cannot read is a 400 or a 404.
-func TestTheRebindDoorAnswersEachRefusalByItsCode(t *testing.T) {
+func TestTheStartOverDoorAnswersEachRefusalByItsCode(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := seedBoundNetwork(t, db)
 	consoleRow := func(typed string) uuid.UUID {
@@ -108,24 +182,26 @@ func TestTheRebindDoorAnswersEachRefusalByItsCode(t *testing.T) {
 		testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
 			testutil.MustExec(t, admin, `
 				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state)
-				VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.treasury.rebind', 'blockchain', ?,
-				        jsonb_build_object('typed_suffix', ?::text, 'reason', 'wrong seed at first start'))`,
+				VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.treasury.start_over', 'blockchain', ?,
+				        jsonb_build_object('typed_name', ?::text, 'reason', 'wrong seed at first start'))`,
 				id, network.String(), typed)
 		})
 		return id
 	}
 	body := func(typed string, event uuid.UUID) string {
-		return `{"typed_suffix":"` + typed + `","reason":"wrong seed at first start","console_audit_event_id":"` +
+		return `{"typed_name":"` + typed + `","reason":"wrong seed at first start","console_audit_event_id":"` +
 			event.String() + `"}`
 	}
 	halts := []provisioning.TreasuryHalt{}
 	handler := NewTreasuryBindingHandler(db, func() []provisioning.TreasuryHalt { return halts })
 
-	notHalted := execute(t, handler.Rebind, rebindRequest(t, network.String(), body("89ujio", consoleRow("89ujio"))))
+	notHalted := execute(t, handler.StartOver, rebindRequest(t, network.String(),
+		body("binding test", consoleRow("binding test"))))
 	halts = append(halts, derivedHalt(network, derivedTron))
-	mismatch := execute(t, handler.Rebind, rebindRequest(t, network.String(), body("5wYjU7", consoleRow("5wYjU7"))))
+	mismatch := execute(t, handler.StartOver, rebindRequest(t, network.String(),
+		body("Binding test", consoleRow("Binding test"))))
 	for response, code := range map[*httptest.ResponseRecorder]string{
-		notHalted: "network_not_halted", mismatch: "typed_suffix_mismatch",
+		notHalted: "network_not_halted", mismatch: "typed_name_mismatch",
 	} {
 		var refused rebindConflict
 		if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &refused) != nil ||
@@ -133,11 +209,11 @@ func TestTheRebindDoorAnswersEachRefusalByItsCode(t *testing.T) {
 			t.Fatalf("want %s: %d %s", code, response.Code, response.Body)
 		}
 	}
-	assertCodedError(t, execute(t, handler.Rebind, rebindRequest(t, network.String(),
-		`{"typed_suffix":"89ujio","reason":"x"}`)), http.StatusBadRequest, "invalid_request", "public-api-test")
+	assertCodedError(t, execute(t, handler.StartOver, rebindRequest(t, network.String(),
+		`{"typed_name":"binding test","reason":"x"}`)), http.StatusBadRequest, "invalid_request", "public-api-test")
 	unknown := uuid.New()
-	assertCodedError(t, execute(t, handler.Rebind, rebindRequest(t, unknown.String(), body("89ujio", consoleRow("89ujio")))),
-		http.StatusNotFound, "resource_not_found", "public-api-test")
+	assertCodedError(t, execute(t, handler.StartOver, rebindRequest(t, unknown.String(),
+		body("binding test", consoleRow("binding test")))), http.StatusNotFound, "resource_not_found", "public-api-test")
 	if got := listBindings(t, handler)[network]; got.State != "halted" || got.BoundAddress != boundTron {
 		t.Fatalf("refusals changed the binding: %+v", got)
 	}

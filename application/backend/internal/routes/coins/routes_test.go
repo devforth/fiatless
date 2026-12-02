@@ -250,3 +250,46 @@ func TestCreateCoinRecordsTheKeyThatCreatedIt(t *testing.T) {
 		t.Fatalf("coin.create rows %q, want one naming operator:console and the coin", rows)
 	}
 }
+
+// Each answer of the price-source door: the mapping as stored, or the refusal's status in the API's words.
+func TestSetRateSourcesAnswersEachOutcome(t *testing.T) {
+	router, db := newCoinRouter(t)
+	for _, body := range []string{
+		`{"code":"usdx","name":"USD X","symbol":"USDX"}`,
+		`{"code":"usdy","name":"USD Y","symbol":"USDY","rate_sources":{"btse":"USDY-USD"}}`,
+	} {
+		if status, created := call(t, router, "POST", "/api/v1/coins", body); status != http.StatusCreated {
+			t.Fatalf("create: status %d body %v", status, created)
+		}
+	}
+	path := "/api/v1/coins/" + constants.DeriveCoinID("usdx").String() + "/rate-sources"
+	status, set := call(t, router, "POST", path, `{"rate_sources":{"kraken":"USDXUSD","gemini":""},"reason":"listed on Kraken"}`)
+	if status != http.StatusOK || set["code"] != "usdx" ||
+		!reflect.DeepEqual(set["rate_sources"], map[string]any{"kraken": "USDXUSD"}) {
+		t.Fatalf("set = %d %v", status, set)
+	}
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{path, `{"rate_sources":{"kraken":"usdxusd"},"reason":"r"}`, http.StatusBadRequest},
+		{path, `{"rate_sources":{"binance":"USDXUSDT"},"reason":"r"}`, http.StatusBadRequest},
+		{path, `{"reason":"r"}`, http.StatusBadRequest},
+		{path, `{"rate_sources":{},"reason":"r","code":"x"}`, http.StatusBadRequest},
+		{path, `{"rate_sources":{"btse":"USDY-USD"},"reason":"r"}`, http.StatusConflict},
+		{"/api/v1/coins/not-a-uuid/rate-sources", `{"rate_sources":{},"reason":"r"}`, http.StatusBadRequest},
+		{"/api/v1/coins/" + constants.DeriveCoinID("nope").String() + "/rate-sources",
+			`{"rate_sources":{},"reason":"r"}`, http.StatusNotFound},
+	} {
+		if status, body := call(t, router, "POST", tc.path, tc.body); status != tc.status {
+			t.Errorf("%s %s = %d %v, want %d", tc.path, tc.body, status, body, tc.status)
+		}
+	}
+	var sources string
+	if err := db.Raw(`SELECT (meta->'rate_sources')::text FROM coins WHERE code = 'usdx'`).Scan(&sources).Error; err != nil {
+		t.Fatal(err)
+	}
+	if sources != `{"kraken": "USDXUSD"}` {
+		t.Fatalf("a refused call changed the sources to %s", sources)
+	}
+}

@@ -27,6 +27,10 @@
         <p v-for="(message, part) in warnings" :key="part" role="alert" class="s-bad m-0">{{ message }}</p>
         <TreasuryBindingBanner v-if="canBalances" :bindings="binding ? [binding] : []" :names="{ [id]: title }" :may-rebind="can(user, REBIND_DOOR)"
           :show-network="false" title-id="network-halt" @rebound="refresh('binding'); refresh('custody')" />
+        <p v-if="canBalances && binding?.treasury_used_before" role="status" class="m-0 flex flex-wrap items-center gap-2">
+          <StatusMark tone="warn" word="Used before Fiatless" strong />
+          <span>{{ TREASURY_USED_BEFORE }}</span>
+        </p>
 
         <section v-if="canBalances" aria-labelledby="network-custody" class="s-tiles">
           <div class="s-tile flex-[1_1_340px]">
@@ -148,7 +152,7 @@ import TreasuryIncidents from "./TreasuryIncidents.vue";
 import TreasuryCount from "./TreasuryCount.vue";
 import FeeLimits from "./FeeLimits.vue";
 import TreasuryBindingBanner from "./TreasuryBindingBanner.vue";
-import { REBIND_DOOR, type TreasuryBinding } from "./treasuryBinding";
+import { REBIND_DOOR, TREASURY_USED_BEFORE, type TreasuryBinding } from "./treasuryBinding";
 import { feeLimitsText, type FeePolicy } from "./feeLimits";
 import AttentionLine from "./AttentionLine.vue";
 import StatusMark from "./StatusMark.vue";

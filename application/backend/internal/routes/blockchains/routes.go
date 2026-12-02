@@ -66,7 +66,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/blockchains", apperr.Wrap(h.CreateEVMChain))
 }
 
-// Mounted in both modes: a network's confirmation count is an operator's to change on mainnet too.
+// A network's confirmation count is an operator's to change.
 func (h *Handler) RegisterConfirmationPolicy(router *routes.Router) {
 	router.Handle("POST /api/v1/blockchains/{id}/confirmation-policy",
 		apperr.Wrap(h.SetConfirmationPolicy))

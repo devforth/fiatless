@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,37 +13,51 @@ import (
 	"fiatless/internal/testutil"
 )
 
-const feePolicyKeySlug = "_an_evm_network_pays_within_fee_limits_set_in_the_console."
+// The migrations that grant one door's key to the seeded operator, by their slug.
+var operatorKeyGrants = map[string]string{
+	"custom:fee_policy.configure": "_an_evm_network_pays_within_fee_limits_set_in_the_console.",
+	"custom:coins.price_sources":  "_the_seeded_operator_edits_a_coins_price_sources.",
+}
 
 // The role statement alone: the migration's table needs the schema it creates, and this test applies the grant twice.
-func feePolicyKeyGrant(t *testing.T) string {
+func operatorKeyGrant(t *testing.T, slug string) string {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*"+feePolicyKeySlug+"up.sql"))
+	matches, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*"+slug+"up.sql"))
 	if err != nil || len(matches) != 1 {
-		t.Fatalf("the fee policy migration: %v %v", matches, err)
+		t.Fatalf("the %s migration: %v %v", slug, matches, err)
 	}
 	up := migrationText(t, filepath.Base(matches[0]))
 	start := strings.Index(up, "UPDATE public.admin_roles")
 	end := strings.LastIndex(up, "COMMIT;")
 	if start < 0 || end < start {
-		t.Fatal("the fee policy migration grants no role")
+		t.Fatalf("the %s migration grants no role", slug)
 	}
 	return up[start:end]
 }
 
-// The fee-limit door's key goes to the seeded operator of an existing install that nobody saved; the merchant and the
-// observer get nothing, and an empty role is the console's to fill.
+// A door's key goes to the seeded operator of an existing install that nobody saved; the merchant and the observer
+// get nothing, and an empty role is the console's to fill.
 func TestTheFeePolicyKeyReachesOnlyTheSeededOperatorNobodySaved(t *testing.T) {
-	const key = "custom:fee_policy.configure"
 	permissions, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "permissions.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	for key, slug := range operatorKeyGrants {
+		t.Run(key, func(t *testing.T) { operatorKeyReachesOnlyTheSeededOperator(t, permissions, key, slug) })
+	}
+}
+
+func operatorKeyReachesOnlyTheSeededOperator(t *testing.T, permissions []byte, key, slug string) {
 	if !regexp.MustCompile(`door: "` + regexp.QuoteMeta(strings.TrimPrefix(key, "custom:")) + `"`).Match(permissions) {
 		t.Fatalf("permissions.ts declares no door for %s", key)
 	}
-	if !strings.Contains(feePolicyKeyGrant(t), `'["`+key+`"]'`) {
+	grant := operatorKeyGrant(t, slug)
+	if !strings.Contains(grant, `'["`+key+`"]'`) {
 		t.Fatalf("the migration does not grant %s", key)
+	}
+	sorted := func(keys ...string) string {
+		slices.Sort(keys)
+		return `["` + strings.Join(keys, `", "`) + `"]`
 	}
 
 	type role struct{ name, label, permissions string }
@@ -60,7 +75,7 @@ func TestTheFeePolicyKeyReachesOnlyTheSeededOperatorNobodySaved(t *testing.T) {
 		},
 		audits: [][2]string{{"admin_console.admin_roles.seed", "operator"}, {"admin_console.admin_roles.edit", "observer"}},
 		want: map[string]string{
-			"operator": `["custom:blockchains.configure", "custom:fee_policy.configure", "custom:sweeps.run", "withdrawals:list"]`,
+			"operator": sorted("custom:blockchains.configure", key, "custom:sweeps.run", "withdrawals:list"),
 			"merchant": `["withdrawals:list", "custom:withdrawals.create"]`,
 			"observer": `["withdrawals:list"]`,
 		},
@@ -88,7 +103,7 @@ func TestTheFeePolicyKeyReachesOnlyTheSeededOperatorNobodySaved(t *testing.T) {
 			}
 			// Twice: an upgrade that reruns finds nothing more to grant.
 			for range 2 {
-				if err := db.Exec(feePolicyKeyGrant(t)).Error; err != nil {
+				if err := db.Exec(grant).Error; err != nil {
 					t.Fatalf("apply the grant: %v", err)
 				}
 			}

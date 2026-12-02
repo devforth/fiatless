@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RATE_PROVIDERS, rateSourcesFromInputs } from "./rateSources.js";
+import { RATE_PROVIDERS, inputsFromRateSources, rateSourcesFromInputs } from "./rateSources.js";
 
 test("rateSourcesFromInputs omits blank providers and forwards the rest untouched", () => {
   assert.deepEqual(
@@ -25,5 +25,15 @@ test("the form offers exactly the providers the backend implements", () => {
   );
   for (const provider of RATE_PROVIDERS) {
     assert.ok(provider.label.length > 0 && provider.example.length > 0, provider.name);
+  }
+});
+
+test("the edit form starts from the stored mapping, one input a provider, and sends back what it was given", () => {
+  const stored = { rate_sources: { kraken: "XXBTZUSD", btse: "BTC-USD", coinranking: "Qwsogvtv82FCd", gemini: 7 } };
+  const inputs = inputsFromRateSources(stored);
+  assert.deepEqual(inputs, { kraken: "XXBTZUSD", bitfinex: "", bitstamp: "", gemini: "", btse: "BTC-USD" });
+  assert.deepEqual(rateSourcesFromInputs(inputs), { rate_sources: { kraken: "XXBTZUSD", btse: "BTC-USD" } });
+  for (const empty of [undefined, null, {}, { rate_sources: null }, { rate_sources: ["kraken"] }, "kraken"]) {
+    assert.deepEqual(Object.values(inputsFromRateSources(empty)), ["", "", "", "", ""], JSON.stringify(empty));
   }
 });

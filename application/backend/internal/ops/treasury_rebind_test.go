@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/testutil"
 )
 
@@ -67,7 +68,7 @@ func (f rebindFixture) consoleRow(t *testing.T, action string, target uuid.UUID,
 		testutil.MustExec(t, writer, `
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 			VALUES (?, 'admin_user', 'owner@example.test', ?, 'blockchain', ?,
-			        jsonb_build_object('typed_suffix', ?::text, 'reason', ?::text),
+			        jsonb_build_object('typed_name', ?::text, 'reason', ?::text),
 			        clock_timestamp() - make_interval(secs => ?))`, id, action, target.String(), typed, reason,
 			age.Seconds())
 	}
@@ -79,6 +80,9 @@ func (f rebindFixture) consoleRow(t *testing.T, action string, target uuid.UUID,
 	return id
 }
 
+// The network's name, typed back exactly.
+const startOverName = "reconciliation resolution test"
+
 func (f rebindFixture) rebind(t *testing.T, typed string, event uuid.UUID, halt *provisioning.TreasuryHalt) (
 	ReboundTreasury, error) {
 	t.Helper()
@@ -87,8 +91,8 @@ func (f rebindFixture) rebind(t *testing.T, typed string, event uuid.UUID, halt 
 		err     error
 	)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		rebound, err = RebindTreasury(context.Background(), runtime, RebindRequest{
-			NetworkID: f.network, TypedSuffix: typed, Reason: rebindReason, ConsoleAuditEventID: event,
+		rebound, err = StartNetworkOver(context.Background(), runtime, RebindRequest{
+			NetworkID: f.network, TypedName: typed, Reason: rebindReason, ConsoleAuditEventID: event,
 			Operator: "operator:console",
 		}, halt)
 	})
@@ -102,8 +106,8 @@ func (f rebindFixture) state(t *testing.T) string {
 	if err := f.db.Raw(`
 		SELECT (SELECT main_address || ' ' || main_derivation_path || ' ' || created_by FROM chain_signer_bindings
 		         WHERE blockchain_id = ?)
-		       || ' meta=' || (SELECT main_wallet || '/' || history_sync_status FROM wallet_meta WHERE id = ?)
-		       || ' main=' || (SELECT address || '/' || derivation_path FROM wallets WHERE id = ?)
+		       || ' meta=' || COALESCE((SELECT main_wallet || '/' || history_sync_status FROM wallet_meta WHERE id = ?), '-')
+		       || ' main=' || COALESCE((SELECT address || '/' || derivation_path FROM wallets WHERE id = ?), '-')
 		       || ' custody=' || (SELECT count(*) FROM treasury_custody WHERE blockchain_id = ?)
 		       || ' revisions=' || (SELECT count(*) FROM chain_signer_binding_revisions WHERE blockchain_id = ?)`,
 		f.network, f.meta, f.main, f.network, f.network).Row().Scan(&state); err != nil {
@@ -123,64 +127,65 @@ func requireRebindRefusal(t *testing.T, err error, code string) {
 	}
 }
 
-// A network bound to another seed moves to this seed's treasury: the binding, the root and its main wallet name the
-// new address, the old treasury's readings go and what they held is kept on the revision.
-func TestTheRebindDoorMovesAHaltedNetworkToTheTreasuryItsSeedDerives(t *testing.T) {
+// A network bound to another seed starts over on this seed's treasury: the binding names the new address, the old
+// root, its wallets and the old treasury's readings go, and what they held is kept on the revision.
+func TestStartingOverMovesAHaltedNetworkToTheTreasuryItsSeedDerives(t *testing.T) {
 	f := newRebindFixture(t)
 	if got := f.state(t); got != unboundState {
 		t.Fatalf("premise: %s", got)
 	}
-	typed := RebindSuffix(reboundTreasury)
-	event := f.consoleRow(t, rebindConsoleAction, f.network, typed, rebindReason, 0)
-	rebound, err := f.rebind(t, typed, event, f.halt())
+	event := f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0)
+	rebound, err := f.rebind(t, startOverName, event, f.halt())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := reboundTreasury + " " + reboundPath + " owner@example.test meta=" + reboundTreasury + "/pending main=" +
 		reboundTreasury + "/" + reboundPath + " custody=0 revisions=1"
 	if got := f.state(t); got != want {
-		t.Fatalf("after the re-bind: %s\nwant %s", got, want)
+		t.Fatalf("after starting over: %s\nwant %s", got, want)
 	}
 	if rebound.Revision != 1 || rebound.PreviousAddress != tronTreasury || rebound.Address != reboundTreasury ||
 		rebound.Status != "pending_restart" || rebound.ReboundBy != "owner@example.test" ||
 		rebound.ConsoleAuditEventID != event || len(rebound.LeftBehind) != 1 ||
 		rebound.LeftBehind[0].ChainAssetID != f.asset || rebound.LeftBehind[0].Amount != "100" ||
-		rebound.LeftBehind[0].Position != 7 {
-		t.Fatalf("rebound = %+v", rebound)
+		rebound.LeftBehind[0].Position != 7 || len(rebound.Removed) != 0 {
+		t.Fatalf("started over = %+v", rebound)
 	}
 	var audit string
 	if err := f.db.Raw(`SELECT action || ' ' || actor_id || ' ' || (metadata ->> 'console_audit_event_id') || ' ' ||
-		(after_state ->> 'main_address') FROM audit_events WHERE id = ?`, rebound.AuditEventID).Scan(&audit).Error; err != nil ||
-		audit != "chain_signer_binding.rebind owner@example.test "+event.String()+" "+reboundTreasury {
+		(after_state ->> 'main_address') || ' ' || (metadata -> 'removed')::text
+		FROM audit_events WHERE id = ?`, rebound.AuditEventID).Scan(&audit).Error; err != nil ||
+		audit != "chain_signer_binding.start_over owner@example.test "+event.String()+" "+reboundTreasury+
+			` {}` {
 		t.Fatalf("audit = %q, %v", audit, err)
 	}
 	// Once: the console's row is spent, and the binding is this seed's now.
-	if _, err = f.rebind(t, typed, event, f.halt()); !errors.Is(err, ErrInvalidRebind) ||
+	if _, err = f.rebind(t, startOverName, event, f.halt()); !errors.Is(err, ErrInvalidRebind) ||
 		!strings.Contains(err.Error(), "already used") {
 		t.Fatalf("the same console row again = %v, want it refused as used", err)
 	}
-	_, err = f.rebind(t, typed, f.consoleRow(t, rebindConsoleAction, f.network, typed, rebindReason, 0), f.halt())
+	_, err = f.rebind(t, startOverName, f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0),
+		f.halt())
 	requireRebindRefusal(t, err, RebindPendingRestart)
 }
 
-// The suffix is the new address's, typed exactly: the bound one's, a case change or a prefix moves nothing.
-func TestTheRebindDoorRefusesAnyOtherSuffix(t *testing.T) {
+// The name is the network's, typed exactly: another case, a part of it or an address moves nothing.
+func TestStartingOverRefusesAnyOtherName(t *testing.T) {
 	f := newRebindFixture(t)
-	suffix := RebindSuffix(reboundTreasury)
-	for _, typed := range []string{RebindSuffix(tronTreasury), strings.ToUpper(suffix), reboundTreasury[:6],
-		suffix[1:], ""} {
+	for _, typed := range []string{strings.ToUpper(startOverName), startOverName[:10], reboundTreasury,
+		startOverName + ".", ""} {
 		_, err := f.rebind(t, typed, f.consoleRow(t, rebindConsoleAction, f.network, typed, rebindReason, 0), f.halt())
-		requireRebindRefusal(t, err, RebindTypedSuffixMismatch)
+		requireRebindRefusal(t, err, RebindTypedNameMismatch)
 	}
 	if got := f.state(t); got != unboundState {
-		t.Fatalf("refused re-binds changed %s", got)
+		t.Fatalf("refused starts changed %s", got)
 	}
 }
 
-// Only a halted network moves, and only to what this process derives.
-func TestTheRebindDoorRefusesANetworkThatIsNotHalted(t *testing.T) {
+// Only a halted network starts over, and only onto what this process derives.
+func TestStartingOverRefusesANetworkThatIsNotHalted(t *testing.T) {
 	f := newRebindFixture(t)
-	typed := RebindSuffix(reboundTreasury)
+	typed := startOverName
 	other := f.halt()
 	other.BlockchainID = uuid.New()
 	for _, halt := range []*provisioning.TreasuryHalt{nil, other} {
@@ -188,90 +193,97 @@ func TestTheRebindDoorRefusesANetworkThatIsNotHalted(t *testing.T) {
 		requireRebindRefusal(t, err, RebindNotHalted)
 	}
 	if got := f.state(t); got != unboundState {
-		t.Fatalf("refused re-binds changed %s", got)
+		t.Fatalf("refused starts changed %s", got)
 	}
 }
 
-// What the old seed would strand refuses the door in the database, whoever calls it.
-func TestTheRebindDoorRefusesWhatTheOldSeedWouldStrand(t *testing.T) {
-	for name, tc := range map[string]struct {
-		seed func(t *testing.T, f rebindFixture)
-		code string
-	}{
-		"a customer address": {code: RebindCustomerAddresses, seed: func(t *testing.T, f rebindFixture) {
-			testutil.MustExec(t, f.db, `
-				INSERT INTO wallets (id, address, meta_id, index, derivation_path)
-				VALUES (?, 'TPL66VK2gCXNCD7EJg9pgJRfqcRazjhUZY', ?, 1, 'm/44''/195''/0''/0/1')`, uuid.New(), f.meta)
-		}},
-		"money the ledger counts": {code: RebindLedgerCountsMoney, seed: func(t *testing.T, f rebindFixture) {
-			account, audit := uuid.New(), uuid.New()
-			testutil.MustExec(t, f.db, `
-				INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-				VALUES (?, ?, ?, 'active', '{}'::jsonb)`, account, f.network, f.asset)
-			testutil.MustExec(t, f.db, `
-				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-				VALUES (?, 'system', 'rebind-test', 'balance.seed', 'project_asset_account', ?, '{}'::jsonb, now())`,
-				audit, account.String())
-			testutil.MustExec(t, f.db, `
-				INSERT INTO project_asset_postings (
-					id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
-					source_type, audit_event_id, created_by, effective_at, created_at
-				) VALUES (?, ?, ?, ?, 'credit', 100, '100', 'adjustment', 'operator_adjustment', ?, 'rebind-test',
-				          now(), now())`, uuid.New(), account, f.network, f.asset, audit)
-		}},
-		"an unfinished payout": {code: RebindPayoutInFlight, seed: func(t *testing.T, f rebindFixture) {
-			seedQueuedPayout(t, f.db, f.network, f.asset, 0)
-		}},
-		"the old treasury's walk": {code: RebindHistoryRunning, seed: func(t *testing.T, f rebindFixture) {
-			job := uuid.New()
-			if err := f.db.Transaction(func(tx *gorm.DB) error {
-				if err := tx.Exec(`
-					INSERT INTO history_backfill_jobs (
-						id, wallet_id, blockchain_id, deposit_wallet_id, provider, stream, generation,
-						frozen_upper_boundary, boundary_captured_at, opaque_cursor, allowlist_revision, status,
-						attempt_count, delivery_count, max_attempts, created_at, updated_at
-					) VALUES (?, ?, ?, NULL, 'tronscan', 'tron_transactions', 1, '{"position": 1}'::jsonb, now(),
-						'{}'::jsonb, 1, 'pending', 0, 0, 4, now(), now())`, job, f.main, f.network).Error; err != nil {
-					return err
-				}
-				return tx.Exec(`
-					INSERT INTO history_backfill_job_assets (
-						history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision
-					) VALUES (?, NULL, ?, ?, 1)`, job, f.network, f.asset).Error
-			}); err != nil {
-				t.Fatalf("seed the old treasury's walk: %v", err)
-			}
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newRebindFixture(t)
-			tc.seed(t, f)
-			typed := RebindSuffix(reboundTreasury)
-			_, err := f.rebind(t, typed, f.consoleRow(t, rebindConsoleAction, f.network, typed, rebindReason, 0), f.halt())
-			requireRebindRefusal(t, err, tc.code)
-			if got := f.state(t); got != unboundState {
-				t.Fatalf("a refused re-bind changed %s", got)
-			}
-			var audits int64
-			if err := f.db.Raw(`SELECT count(*) FROM audit_events WHERE action = ?`, rebindAuditAction).
-				Row().Scan(&audits); err != nil || audits != 0 {
-				t.Fatalf("a refused re-bind left %d audit rows (%v)", audits, err)
-			}
-		})
+// A reset test network starts over on the seed it has: its rows and the treasury's readings go, its binding and its
+// root's derivation index stay, and its history is read again; the node losing the chain is the halt that allows it.
+func TestAResetTestNetworkStartsOverOnTheSeedItHas(t *testing.T) {
+	f := newRebindFixture(t)
+	testutil.MustExec(t, f.db, `UPDATE wallet_meta SET last_index = 4, history_sync_status = 'completed',
+		history_sync_completed_at = now() WHERE id = ?`, f.meta)
+	block := uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
+		VALUES (?, ?, 40, ?, ?, now(), 'canonical', 'finalized')`, block, f.network, strings.Repeat("ab", 32),
+		strings.Repeat("cd", 32))
+	halt := func(reason string) {
+		testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, f.network)
+		testutil.MustExec(t, f.db, `
+			INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, allowlist_revision, version, next_position,
+				last_block_id, last_block_hash, observed_position, observed_hash, node_heads_observed_at,
+				last_successful_scan_at, scanner_stale, scanner_lag, halted_at, halt_reason, last_error, created_at,
+				updated_at)
+			VALUES (gen_random_uuid(), ?, 'live:tron:canonical:v1', 1, 1, 41, ?, ?, 40, ?, now(), now(), true, 0,
+			        clock_timestamp(), ?, 'the node lost the chain', now(), now())`,
+			f.network, block, strings.Repeat("ab", 32), strings.Repeat("ab", 32), reason)
+	}
+	halt("reorg deeper than policy")
+	_, err := f.rebind(t, startOverName, f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0), nil)
+	requireRebindRefusal(t, err, RebindNotHalted)
+
+	halt(scan.NodeHeadBelowCheckpoint)
+	started, err := f.rebind(t, startOverName,
+		f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tronTreasury + " m/44'/195'/0'/0/0 application:first-start meta=" + tronTreasury + "/pending main=" +
+		tronTreasury + "/m/44'/195'/0'/0/0 custody=0 revisions=0"
+	if got := f.state(t); got != want {
+		t.Fatalf("after starting over: %s\nwant %s", got, want)
+	}
+	var index int
+	if err := f.db.Raw(`SELECT last_index FROM wallet_meta WHERE id = ?`, f.meta).Scan(&index).Error; err != nil || index != 4 {
+		t.Fatalf("the derivation index is %d (%v), want 4: an index issued once is never issued again", index, err)
+	}
+	if started.Revision != 0 || started.PreviousAddress != tronTreasury || started.Address != tronTreasury ||
+		started.Removed["chain_sync_checkpoints"] != 1 || started.Removed["chain_blocks"] != 1 ||
+		started.Removed["treasury_custody"] != 1 || len(started.LeftBehind) != 0 {
+		t.Fatalf("started over = %+v", started)
+	}
+}
+
+// An unfinished payout or sweep of the network refuses, removing nothing; another network's does not.
+func TestStartingOverWaitsForEveryPayoutAndSweepOfTheNetwork(t *testing.T) {
+	f := newRebindFixture(t)
+	payout := seedQueuedPayout(t, f.db, f.network, f.asset, 0)
+	_, err := f.rebind(t, startOverName, f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0),
+		f.halt())
+	requireRebindRefusal(t, err, RebindPayoutInFlight)
+	if got := f.state(t); got != unboundState {
+		t.Fatalf("a refused start changed %s", got)
+	}
+	var audits int64
+	if err := f.db.Raw(`SELECT count(*) FROM audit_events WHERE action = ?`, rebindAuditAction).
+		Row().Scan(&audits); err != nil || audits != 0 {
+		t.Fatalf("a refused start left %d audit rows (%v)", audits, err)
+	}
+	// Failed, it no longer waits; a queued payout on another network never did.
+	testutil.MustExec(t, f.db, `
+		UPDATE withdrawals SET status = 'failed', completed_at = now(), next_attempt_at = NULL, failure_code = 'test_failed',
+		       failure_message = 'failed for the test', failure_retryable = false
+		 WHERE id = ?`, payout)
+	other, otherAsset := seedTronNetwork(t, f.db)
+	seedQueuedPayout(t, f.db, other, otherAsset, 0)
+	if _, err := f.rebind(t, startOverName, f.consoleRow(t, rebindConsoleAction, f.network, startOverName,
+		rebindReason, 0), f.halt()); err != nil {
+		t.Fatalf("with only another network's payout queued: %v", err)
 	}
 }
 
 // The person comes from the console's own row, which must record this very decision, recently, and only once.
 func TestTheRebindDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
 	f := newRebindFixture(t)
-	typed := RebindSuffix(reboundTreasury)
+	typed := startOverName
 	for name, tc := range map[string]struct {
 		event uuid.UUID
 		want  string
 	}{
 		"another action":  {f.consoleRow(t, "admin_console.withdrawals.fail", f.network, typed, rebindReason, 0), "is not a console decision"},
 		"another network": {f.consoleRow(t, rebindConsoleAction, uuid.New(), typed, rebindReason, 0), "records another decision"},
-		"another suffix":  {f.consoleRow(t, rebindConsoleAction, f.network, "zzzzzz", rebindReason, 0), "records another decision"},
+		"another name":    {f.consoleRow(t, rebindConsoleAction, f.network, "zzzzzz", rebindReason, 0), "records another decision"},
 		"another reason":  {f.consoleRow(t, rebindConsoleAction, f.network, typed, "another reason", 0), "records another decision"},
 		"an earlier time": {f.consoleRow(t, rebindConsoleAction, f.network, typed, rebindReason, 10*time.Minute), "not from the last few minutes"},
 		"no such event":   {uuid.New(), "does not exist"},
@@ -282,7 +294,7 @@ func TestTheRebindDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
 		}
 	}
 	if got := f.state(t); got != unboundState {
-		t.Fatalf("refused re-binds changed %s", got)
+		t.Fatalf("refused starts changed %s", got)
 	}
 }
 

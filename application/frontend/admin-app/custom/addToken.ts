@@ -1,15 +1,5 @@
 // Pure logic of AddToken.vue and AssetsPanel.vue, kept out of the components so tsx --test can reach it.
-import { resolveDeploymentMode } from "./deploymentMode.js";
 import { errorMessageOf } from "./withdrawalForm.js";
-
-// Mainnet's backend mounts none of the listing routes (server/router.go).
-export const MAINNET_LISTING = "On mainnet, networks and assets come from the server: list a token there with " +
-  "fiatless admit-asset, then fiatless enable-asset, as section 5 of the mainnet launch checklist shows.";
-
-/** What replaces the console's listing doors on mainnet; empty elsewhere. */
-export function serverListingNote(routeMeta: { mode?: unknown } | null | undefined): string {
-  return resolveDeploymentMode(routeMeta) === "mainnet" ? MAINNET_LISTING : "";
-}
 
 export type NetworkRow = { id: string; name: string; network?: string | null; chain_code?: string | null };
 

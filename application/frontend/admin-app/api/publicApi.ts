@@ -7,7 +7,7 @@ import type { Rate, RateStatus } from "../custom/rates.js";
 import type { CountSubmission, TreasuryAsset, TreasuryNetwork } from "../custom/treasuryCount.js";
 import type { PaymentArrivals } from "../custom/paymentArrivals.js";
 import type { PayoutFee, WithdrawalSubmission } from "../custom/withdrawalForm.js";
-import type { BindingState, LeftBehind, TreasuryBinding } from "../custom/treasuryBinding.js";
+import type { BindingState, LeftBehind, StartOverPreview, TreasuryBinding } from "../custom/treasuryBinding.js";
 import type { Page, PrivateAddresses, WebhookDelivery, WebhookEndpoint } from "../custom/webhooks.js";
 
 type Body = Record<string, unknown>;
@@ -20,6 +20,8 @@ export type Answer = { status: number; body: Body };
 /** Each published operation the console calls, by its operationId; `rule`: its 409 names the rule a Count failed. */
 export const OPERATIONS = {
   listAssets: { method: "GET", path: "/assets" },
+  listCoins: { method: "GET", path: "/coins" },
+  createCoin: { method: "POST", path: "/coins" },
   listRates: { method: "GET", path: "/rates" },
   setRateSourceState: { method: "POST", path: "/rates/sources" },
   listBalances: { method: "GET", path: "/balances" },
@@ -34,7 +36,7 @@ export const OPERATIONS = {
   reviewPaymentArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
   resolvePaymentArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
-  rebindTreasury: { method: "POST", path: "/admin/treasury-bindings/{id}/rebind" },
+  startNetworkOver: { method: "POST", path: "/admin/treasury-bindings/{id}/start-over" },
   listWebhookEndpoints: { method: "GET", path: "/webhook-endpoints" },
   registerWebhookEndpoint: { method: "POST", path: "/webhook-endpoints" },
   updateWebhookEndpoint: { method: "POST", path: "/webhook-endpoints/{id}" },
@@ -60,6 +62,22 @@ export function assetPageOf(body: Json): { assets: RunningAsset[]; next: string 
   }));
   const next = body.next_cursor;
   return { assets, next: typeof next === "string" && next !== "" ? next : null };
+}
+
+/** A coin as the listing dialogs offer it; a new one names only its id, which its page opens by. */
+export type ListedCoin = { id: string; code: string; name: string; symbol: string };
+
+const coinOf = (coin: Json): ListedCoin =>
+  ({ id: String(coin.id), code: String(coin.code), name: String(coin.name), symbol: String(coin.symbol) });
+
+export function coinsOf(body: Json): { data: ListedCoin[] } {
+  if (!Array.isArray(body?.data)) throw new Error("the backend listed no coins");
+  return { data: body.data.map(coinOf) };
+}
+
+export function createdCoinOf(body: Json): { id: string } {
+  if (typeof body?.id !== "string" || body.id === "") throw new Error("the backend named no new coin");
+  return { id: body.id };
 }
 
 const RATE_STATUSES: readonly RateStatus[] = ["fresh", "degraded", "disputed", "stale", "unavailable"];
@@ -176,6 +194,22 @@ const BINDING_STATES: readonly BindingState[] = ["bound", "halted", "restart_pen
 const addressOrNull = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 const leftBehindOf = (rows: Json): LeftBehind[] =>
   (Array.isArray(rows) ? rows : []).map((row: Json) => ({ chain_asset_id: String(row.chain_asset_id), amount: String(row.amount) }));
+const countOrZero = (value: unknown) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : 0);
+
+function startOverOf(preview: Json): StartOverPreview | null {
+  if (preview === null || typeof preview !== "object") return null;
+  return {
+    reason: preview.reason === "chain_reset" ? "chain_reset" : "seed_changed",
+    network_name: String(preview.network_name ?? ""),
+    customer_addresses: countOrZero(preview.customer_addresses), payments: countOrZero(preview.payments),
+    payouts: countOrZero(preview.payouts), sweeps: countOrZero(preview.sweeps), in_flight: countOrZero(preview.in_flight),
+    assets: (Array.isArray(preview.assets) ? preview.assets : []).map((asset: Json) => ({
+      chain_asset_id: String(asset.chain_asset_id), symbol: String(asset.symbol), ledger: String(asset.ledger),
+      at_treasury: String(asset.at_treasury),
+      at_customer_addresses: String(asset.at_customer_addresses),
+    })),
+  };
+}
 
 /** Each bound network against the seed the backend holds; an unknown state reads as halted. */
 export function treasuryBindingsOf(body: Json): { networks: TreasuryBinding[] } {
@@ -189,12 +223,14 @@ export function treasuryBindingsOf(body: Json): { networks: TreasuryBinding[] } 
         bound_address: addressOrNull(network.bound_address),
         derived_address: addressOrNull(network.derived_address),
         last_rebind: last ? { at: String(last.at), previous_address: addressOrNull(last.previous_address), left_behind: leftBehindOf(last.left_behind) } : null,
+        start_over: startOverOf(network.start_over),
+        treasury_used_before: network.treasury_used_before === true,
       };
     }),
   };
 }
 
-/** A landed re-bind: what the old treasury held, which stays there. */
+/** A network started over: what the old treasury held, which stays there. */
 export function reboundOf(body: Json): { status: string; left_behind: LeftBehind[] } {
   return { status: String(body?.status ?? ""), left_behind: leftBehindOf(body?.left_behind) };
 }
@@ -244,6 +280,8 @@ export const doneOf = (): Body => ({});
 /** What the console reads of each operation's answer. */
 export const READERS = {
   listAssets: assetPageOf,
+  listCoins: coinsOf,
+  createCoin: createdCoinOf,
   listRates: ratesOf,
   setRateSourceState: doneOf,
   listBalances: balancesOf,
@@ -258,7 +296,7 @@ export const READERS = {
   reviewPaymentArrivals: arrivalsReviewOf,
   resolvePaymentArrivals: doneOf,
   listTreasuryBindings: treasuryBindingsOf,
-  rebindTreasury: reboundOf,
+  startNetworkOver: reboundOf,
   listWebhookEndpoints: webhookEndpointPageOf,
   registerWebhookEndpoint: webhookEndpointOf,
   updateWebhookEndpoint: webhookEndpointOf,
@@ -375,6 +413,11 @@ export async function runningAssets(): Promise<RunningAsset[]> {
   throw new Error("the asset catalog did not end");
 }
 
+export const coins = () => call("listCoins");
+
+// The body is the door's checked command (api/assets.ts COIN_FIELDS), each field CreateCoinRequest's.
+export const createCoin = (body: Body) => call("createCoin", { body });
+
 export const rates = () => call("listRates");
 
 export const setRateSourceState = (command: Body) => call("setRateSourceState", { body: rateSourceRequest(command) });
@@ -416,7 +459,7 @@ export const resolvePaymentArrivals = (transactionId: string, body: Body) => cal
 
 export const treasuryBindings = () => call("listTreasuryBindings");
 
-export const rebindTreasury = (networkId: string, body: Body) => call("rebindTreasury", { id: networkId, body });
+export const startNetworkOver = (networkId: string, body: Body) => call("startNetworkOver", { id: networkId, body });
 
 // The Webhooks pages: endpoints, deliveries and the private-address setting; each request is built in custom/webhooks.ts.
 export const webhookEndpoints = (query: URLSearchParams) => call("listWebhookEndpoints", { query });

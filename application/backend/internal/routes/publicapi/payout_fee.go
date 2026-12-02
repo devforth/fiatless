@@ -20,7 +20,7 @@ import (
 )
 
 // The New payout form's fee line, before anything is created: the fee its payout lane's own dry run prices now, and
-// whether the treasury can hold the payout and the most that lane holds for its fee. Mounted on mainnet too.
+// whether the treasury can hold the payout and the most that lane holds for its fee.
 type PayoutFeeHandler struct {
 	db         *gorm.DB
 	ceilings   func() map[uuid.UUID]treasurycustody.PayoutCeiling

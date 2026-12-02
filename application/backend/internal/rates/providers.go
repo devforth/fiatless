@@ -65,6 +65,17 @@ func ValidInstrument(provider, instrument string) bool {
 	return false
 }
 
+// What ValidInstrument takes from a provider, in words for a refusal.
+func InstrumentShape(provider string) string {
+	return map[string]string{
+		"kraken":   "an uppercase Kraken pair ending in USD, e.g. XXBTZUSD",
+		"bitfinex": "a Bitfinex symbol like tBTCUSD",
+		"bitstamp": "a lowercase pair like btcusd",
+		"gemini":   "a lowercase pair like btcusd",
+		"btse":     "an uppercase BTSE pair like BTC-USD",
+	}[provider]
+}
+
 // A dormant market: absence of evidence, not a provider failure.
 var errNoRecentTrade = errors.New("no recent trade")
 

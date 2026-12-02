@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { assetAdmitAudit, assetEnableAudit, coinCreateAudit, initAssetsApi } from "./assets.js";
+import { assetAdmitAudit, assetEnableAudit, coinCreateAudit, coinPriceSourcesAudit, initAssetsApi } from "./assets.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { AUDIT_UNWRITTEN, buildConsoleAuditRow } from "../consoleAudit.js";
@@ -14,6 +14,8 @@ const REFERENCE_READ = "custom:reference.read";
 const BLOCKCHAINS_SHOW = "blockchains:show";
 const CONFIGURE = "custom:blockchains.configure";
 const COIN_CREATE = "coins:create";
+const PRICE_SOURCES = "custom:coins.price_sources";
+const COIN = "7a3e5c1d-2b4f-4e6a-8c9d-0f1e2d3c4b5a";
 
 const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
@@ -21,7 +23,7 @@ const session = (role: unknown, permissions: string[]) => ({
   permissions,
 });
 
-const operator = session("operator", [REFERENCE_READ, BLOCKCHAINS_SHOW, CONFIGURE, COIN_CREATE]);
+const operator = session("operator", [REFERENCE_READ, BLOCKCHAINS_SHOW, CONFIGURE, COIN_CREATE, PRICE_SOURCES]);
 const observer = session("observer", [REFERENCE_READ, BLOCKCHAINS_SHOW]);
 const unknown = session("auditor", []);
 const unhooked = { pk: operator.pk, dbUser: { ...operator.dbUser, role: undefined } };
@@ -120,14 +122,16 @@ const COINS = `GET ${CONSOLE_API_BASE}/coins`;
 const CREATE_COIN = `POST ${CONSOLE_API_BASE}/coins`;
 const ADMIT = `POST ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`;
 const ENABLE = `POST ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chainAssetId/enable`;
+const PRICES = `POST ${CONSOLE_API_BASE}/coins/:coinId/rate-sources`;
 
 const admitBody = { contract: CONTRACT, coin: "usdt", decimals: 6, reason: "USDT on Sepolia for the staging project" };
 const enableBody = { deposit: true, withdraw: false, verified_by: "etherscan verified source, matches tether.to", reason: "go live" };
 const coinBody = { code: "USDx", name: "USD X", symbol: "USDX", rate_sources: {} };
+const pricesBody = { rate_sources: { kraken: "USDXUSD", gemini: "" }, reason: "listed on Kraken" };
 
-test("the token routes are exactly six, all under the console prefix", () => {
+test("the token routes are exactly seven, all under the console prefix", () => {
   const { routes } = harness();
-  assert.deepEqual([...routes.keys()].sort(), [DESCRIBE, LIST, COINS, CREATE_COIN, ADMIT, ENABLE].sort());
+  assert.deepEqual([...routes.keys()].sort(), [DESCRIBE, LIST, COINS, CREATE_COIN, PRICES, ADMIT, ENABLE].sort());
 });
 
 test("describing a contract is a read of the chain: no audit row, the address forwarded, the answer verbatim", async () => {
@@ -180,6 +184,7 @@ test("each write door names its own key in the refusal, before anything is recor
     for (const [route, key, req] of [
       [DESCRIBE, CONFIGURE, { adminUser, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }],
       [CREATE_COIN, COIN_CREATE, { adminUser, body: coinBody }],
+      [PRICES, PRICE_SOURCES, { adminUser, params: { coinId: COIN }, body: pricesBody }],
       [ADMIT, CONFIGURE, { adminUser, params: { blockchainId: NETWORK }, body: admitBody }],
       [ENABLE, CONFIGURE, { adminUser, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
     ] as const) {
@@ -213,6 +218,8 @@ test("the reads need only their read key; a network's assets come from the conso
   const coins = response();
   await withProxy(h.fetchStub as never, () => h.routes.get(COINS)!({ adminUser: observer, query: {} }, coins.res));
   assert.equal(coins.captured.status, 200);
+  assert.deepEqual(coins.captured.body, { data: [{ id: "c1", code: "usdt", name: "Tether", symbol: "USDT" }] },
+    "the adapter copies what the listing dialogs read");
   assert.ok(h.fetched.at(-1)!.url.endsWith("/api/v1/coins"), h.fetched.at(-1)!.url);
   assert.equal(h.fetched.at(-1)!.method, "GET");
 
@@ -222,7 +229,7 @@ test("the reads need only their read key; a network's assets come from the conso
   assert.equal(h.rows.length, 0, "a read wrote an audit row");
 });
 
-test("creating a coin through the door is audited as the native hook's action, then forwarded verbatim", async () => {
+test("creating a coin through the door is audited as the native hook's action, then sent through the adapter", async () => {
   const h = harness();
   const created = { id: "c1", code: "usdx", name: "USD X", symbol: "USDX", logo_url: null };
   h.answer(201, created);
@@ -238,13 +245,13 @@ test("creating a coin through the door is audited as the native hook's action, t
   assert.equal(h.fetched[0].method, "POST");
   assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), coinBody);
   assert.equal(captured.status, 201);
-  assert.deepEqual(captured.body, created);
+  assert.deepEqual(captured.body, { id: "c1" }, "the new coin's id, copied: its page opens by it");
 
-  h.answer(409, { error: 'coin "usdx" already exists', request_id: "r" });
+  h.answer(409, { error: { code: "resource_conflict", message: 'coin "usdx" already exists' }, request_id: "r" });
   const duplicate = response();
   await withProxy(h.fetchStub as never, () => h.routes.get(CREATE_COIN)!({ adminUser: operator, body: coinBody }, duplicate.res));
   assert.equal(duplicate.captured.status, 409);
-  assert.deepEqual(duplicate.captured.body, { error: 'coin "usdx" already exists', request_id: "r" });
+  assert.deepEqual(duplicate.captured.body, { error: { code: "resource_conflict", message: 'coin "usdx" already exists' } });
 });
 
 test("admitting a token is audited against the network, then forwarded to it with the body intact", async () => {
@@ -329,37 +336,44 @@ test("enabling an asset is audited against the asset, then forwarded under its n
   assert.equal(h.rows.length, rows, "a malformed id was audited");
 });
 
-test("on mainnet, whose backend mounts none of these doors, each refuses before an audit row or a call, naming the CLI", async () => {
+test("on mainnet every door works as on testnet: a change is audited first, then forwarded", async () => {
   const h = harness();
-  for (const [route, req] of [
-    [DESCRIBE, { adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }],
-    [COINS, { adminUser: operator, query: {} }],
-    [CREATE_COIN, { adminUser: operator, body: coinBody }],
-    [ADMIT, { adminUser: operator, params: { blockchainId: NETWORK }, body: admitBody }],
-    [ENABLE, { adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
+  // An answer every door reads: the coin list's data and a new coin's id.
+  h.answer(200, { data: [], id: COIN });
+  for (const [route, req, path, audited] of [
+    [DESCRIBE, { adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } },
+      `/api/v1/blockchains/${NETWORK}/tokens/describe?contract=${CONTRACT}`, false],
+    [COINS, { adminUser: operator, query: {} }, "/api/v1/coins", false],
+    [CREATE_COIN, { adminUser: operator, body: coinBody }, "/api/v1/coins", true],
+    [PRICES, { adminUser: operator, params: { coinId: COIN }, body: pricesBody }, `/api/v1/coins/${COIN}/rate-sources`, true],
+    [ADMIT, { adminUser: operator, params: { blockchainId: NETWORK }, body: admitBody },
+      `/api/v1/blockchains/${NETWORK}/assets`, true],
+    [ENABLE, { adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody },
+      `/api/v1/blockchains/${NETWORK}/assets/${ASSET}/enable`, true],
   ] as const) {
+    h.order.length = 0;
     const { captured, res } = response();
     await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res), "mainnet");
-    assert.equal(captured.status, 403, route);
-    const error = String((captured.body as { error?: unknown } | undefined)?.error);
-    assert.match(error, /^On mainnet, /, route);
-    assert.match(error, /fiatless admit-asset, then fiatless enable-asset/, route);
+    assert.equal(captured.status ?? 200, 200, route);
+    assert.deepEqual(h.order, audited ? ["audit", "fetch"] : ["fetch"], route);
+    assert.ok(h.fetched.at(-1)?.url.endsWith(path), `${route} reached ${h.fetched.at(-1)?.url}`);
   }
-  assert.deepEqual(h.order, [], "a mainnet door wrote an audit row or called the backend");
 
-  // The network's asset list is the console's own read, in both modes.
+  // The network's asset list is the console's own read of this mode's networks.
+  h.order.length = 0;
   const list = response();
   await withProxy(h.fetchStub as never, () =>
     h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: NETWORK }, query: {} }, list.res), "mainnet");
   assert.equal(list.captured.status ?? 200, 200);
   assert.deepEqual(h.order, ["query"]);
-  assert.deepEqual(h.queries[0].params, [true, NETWORK]);
+  assert.deepEqual(h.queries.at(-1)?.params, [true, NETWORK]);
 });
 
 test("a change the audit trail cannot record is not attempted", async () => {
   const h = harness({ ok: false, error: "audit_events is full" });
   for (const [route, req] of [
     [CREATE_COIN, { adminUser: operator, body: coinBody }],
+    [PRICES, { adminUser: operator, params: { coinId: COIN }, body: pricesBody }],
     [ADMIT, { adminUser: operator, params: { blockchainId: NETWORK }, body: admitBody }],
     [ENABLE, { adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
   ] as const) {
@@ -368,7 +382,7 @@ test("a change the audit trail cannot record is not attempted", async () => {
     assert.equal(captured.status, 503, route);
     assert.equal((captured.body as { error: string }).error, AUDIT_UNWRITTEN, "the store's own words reached the operator");
   }
-  assert.deepEqual(h.order, ["audit", "audit", "audit"], "the backend was called after the audit was refused");
+  assert.deepEqual(h.order, ["audit", "audit", "audit", "audit"], "the backend was called after the audit was refused");
 });
 
 test("the audit builders name the target and produce rows in the console namespace", () => {
@@ -419,6 +433,9 @@ test("a body the backend would not read as sent is refused before an audit row o
     [ADMIT, { blockchainId: NETWORK }, { ...admitBody, decimals: "6" }],
     [ENABLE, { blockchainId: NETWORK, chainAssetId: ASSET }, { ...enableBody, Withdraw: true }],
     [ENABLE, { blockchainId: NETWORK, chainAssetId: ASSET }, "deposit=true"],
+    [PRICES, { coinId: COIN }, { ...pricesBody, code: "usdy" }],
+    [PRICES, { coinId: COIN }, { ...pricesBody, rate_sources: { kraken: { pair: "USDXUSD" } } }],
+    [PRICES, { coinId: COIN }, { ...pricesBody, rate_sources: ["kraken"] }],
   ] as const) {
     const { captured, res } = response();
     await withProxy(h.fetchStub as never, () => h.routes.get(route)!({ adminUser: operator, params, body }, res));
@@ -426,4 +443,43 @@ test("a body the backend would not read as sent is refused before an audit row o
     assert.match(String((captured.body as { error?: unknown }).error), /^This request takes a JSON object of /);
   }
   assert.deepEqual(h.order, [], "a refused body was recorded or forwarded");
+});
+
+test("a coin's price sources are audited against the coin, then forwarded to it with the body intact", async () => {
+  const h = harness();
+  const set = { id: COIN, code: "usdx", rate_sources: { kraken: "USDXUSD" }, audit_event_id: "e1" };
+  h.answer(200, set);
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(PRICES)!({ adminUser: operator, params: { coinId: COIN }, body: pricesBody }, res),
+  );
+  assert.deepEqual(h.order, ["audit", "fetch"], "the human must be on record before the service key is used");
+  assert.equal(h.rows[0].action, "admin_console.coins.price_sources");
+  assert.equal(h.rows[0].target_type, "coin");
+  assert.equal(h.rows[0].target_id, COIN);
+  assert.deepEqual(h.rows[0].after_state, pricesBody, "a blank instrument is what removes its provider: it is kept");
+  assert.ok(h.fetched[0].url.endsWith(`/api/v1/coins/${COIN}/rate-sources`), h.fetched[0].url);
+  assert.equal(h.fetched[0].method, "POST");
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), pricesBody);
+  assert.equal(captured.status, 200);
+  assert.deepEqual(captured.body, set);
+
+  const taken = { error: "price source already in use: rate_sources.kraken: USDXUSD already prices the coin usdy", request_id: "r" };
+  h.answer(409, taken);
+  const refused = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(PRICES)!({ adminUser: operator, params: { coinId: COIN }, body: pricesBody }, refused.res),
+  );
+  assert.equal(refused.captured.status, 409);
+  assert.deepEqual(refused.captured.body, taken);
+
+  const rows = h.rows.length;
+  const bad = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(PRICES)!({ adminUser: operator, params: { coinId: "usdx" }, body: pricesBody }, bad.res),
+  );
+  assert.equal(bad.captured.status, 400);
+  assert.equal(h.rows.length, rows, "a malformed coin id was audited");
+  assert.equal(coinPriceSourcesAudit(operator as never, COIN, { rate_sources: { kraken: "X" }, api_key: "S" }).after.api_key,
+    undefined, "the trail keeps only the backend's fields");
 });

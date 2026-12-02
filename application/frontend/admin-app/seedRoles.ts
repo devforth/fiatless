@@ -30,10 +30,13 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter(
 // So is webhooks.private_addresses (owner 11-23): it opens this server's own network to any URL a key registers.
 // fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
 // to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
+// coins.price_sources: an operator creates a coin with its price sources, so it edits them too; a migration grants it
+// the same way.
 const OPERATOR_DOORS = [
   "reference.read",
   "balances.read",
   "blockchains.configure",
+  "coins.price_sources",
   "fee_policy.configure",
   "rate_sources.configure",
   "withdrawals.create",

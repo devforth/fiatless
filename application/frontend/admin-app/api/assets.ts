@@ -1,12 +1,12 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "../consoleAudit.js";
-import { MAINNET_LISTING } from "../custom/addToken.js";
 import { exactCommand, isFlag, isText, isWhole, orNull, type Field } from "./command.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
-import { CONSOLE_API_BASE, isUuid, onMainnet, proxyToFiatless, requireAction, testnetOnly } from "./fiatless.js";
+import { CONSOLE_API_BASE, isUuid, onMainnet, proxyToFiatless, requireAction } from "./fiatless.js";
+import { coins, createCoin, send } from "./publicApi.js";
 
-// Describing a contract changes nothing, so it writes no audit row; mainnet mounts none of these but the asset list.
+// Describing a contract changes nothing, so it writes no audit row.
 
 type Body = Record<string, unknown>;
 type Fields = Readonly<Record<string, Field>>;
@@ -15,6 +15,11 @@ type Fields = Readonly<Record<string, Field>>;
 const isTextMap = (value: unknown) =>
   value !== null && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(isText);
 const COIN_FIELDS = { code: isText, name: isText, symbol: isText, logo_url: isText, rate_sources: isTextMap };
+// An empty instrument removes its provider, so a blank field is sent, not dropped.
+const isInstrumentMap = (value: unknown) =>
+  value !== null && typeof value === "object" && !Array.isArray(value) &&
+  Object.values(value).every((instrument) => typeof instrument === "string");
+const PRICE_SOURCE_FIELDS = { rate_sources: isInstrumentMap, reason: isText };
 const ADMIT_FIELDS = { contract: isText, coin: isText, decimals: orNull(isWhole), reason: isText };
 const ENABLE_FIELDS = { deposit: isFlag, withdraw: isFlag, verified_by: isText, reason: isText };
 
@@ -46,6 +51,10 @@ export function assetEnableAudit(adminUser: IAdminUserExpressRequest["adminUser"
   return assetAudit(adminUser, "assets.enable", "chain_asset", chainAssetId, body, ENABLE_FIELDS);
 }
 
+export function coinPriceSourcesAudit(adminUser: IAdminUserExpressRequest["adminUser"], coinId: string, body: Body) {
+  return assetAudit(adminUser, "coins.price_sources", "coin", coinId, body, PRICE_SOURCE_FIELDS);
+}
+
 export function initAssetsApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
@@ -65,7 +74,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/tokens/describe`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const blockchainId = request(req).params.blockchainId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -83,7 +92,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
           `/api/v1/blockchains/${blockchainId}/tokens/describe?contract=${encodeURIComponent(contract.trim())}`,
           "GET",
         );
-      })),
+      }),
     ),
   );
 
@@ -112,28 +121,44 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/coins`,
     admin.express.authorize(
-      requireAction("custom:reference.read", testnetOnly(MAINNET_LISTING, async (req, res) => {
+      requireAction("custom:reference.read", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, "/api/v1/coins", "GET");
-      })),
+        send(res, await coins());
+      }),
     ),
   );
 
   app.post(
     `${CONSOLE_API_BASE}/coins`,
     admin.express.authorize(
-      requireAction("coins:create", testnetOnly(MAINNET_LISTING, async (req, res) => {
+      requireAction("coins:create", async (req, res) => {
         const body = commandOf(req, res, COIN_FIELDS);
         if (!body || !(await recorded(res, coinCreateAudit(req.adminUser, body)))) return;
-        await proxyToFiatless({ body }, res, "/api/v1/coins", "POST");
-      })),
+        send(res, await createCoin(body));
+      }),
+    ),
+  );
+
+  app.post(
+    `${CONSOLE_API_BASE}/coins/:coinId/rate-sources`,
+    admin.express.authorize(
+      requireAction("custom:coins.price_sources", async (req, res) => {
+        const coinId = request(req).params.coinId;
+        if (!isUuid(coinId)) {
+          res.status(400).json({ error: "Not a coin id" });
+          return;
+        }
+        const body = commandOf(req, res, PRICE_SOURCE_FIELDS);
+        if (!body || !(await recorded(res, coinPriceSourcesAudit(req.adminUser, coinId, body)))) return;
+        await proxyToFiatless({ body }, res, `/api/v1/coins/${coinId}/rate-sources`, "POST");
+      }),
     ),
   );
 
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const blockchainId = request(req).params.blockchainId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -142,14 +167,14 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
         const body = commandOf(req, res, ADMIT_FIELDS);
         if (!body || !(await recorded(res, assetAdmitAudit(req.adminUser, blockchainId, body)))) return;
         await proxyToFiatless({ body }, res, `/api/v1/blockchains/${blockchainId}/assets`, "POST");
-      })),
+      }),
     ),
   );
 
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chainAssetId/enable`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const { blockchainId, chainAssetId } = request(req).params;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -167,7 +192,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
           `/api/v1/blockchains/${blockchainId}/assets/${chainAssetId}/enable`,
           "POST",
         );
-      })),
+      }),
     ),
   );
 }

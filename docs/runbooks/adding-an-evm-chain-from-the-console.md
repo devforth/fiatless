@@ -6,8 +6,10 @@ with a schema-v1 `blockchains.meta` that names three deployment-owned
 profiles, and the network's first fee limits. Nothing goes live on Save. The
 running backend does not hot-load a chain; the next controlled restart admits
 every staged row that resolves and leaves out, naming it in `/readyz`, one that
-does not (see "Activate" below). This is testnet only: `POST /api/v1/blockchains` is not
-mounted on mainnet, and mainnet networks are provisioned by
+does not (see "Activate" below). It works the same on mainnet and testnet; a
+network added this way has not been run end to end on mainnet yet, so before it
+takes real money read the chain's finality, set its confirmation count and send
+small test deposits and payouts. Networks provisioned by hand follow
 [`canonical-evm-runtime-provisioning.md`](canonical-evm-runtime-provisioning.md).
 
 ```
@@ -23,12 +25,14 @@ restart         →  signer binding, runtime identity, policy, allowlist, scanne
 Everything below is enforced by the backend. The dialog can only report a
 refusal; it cannot supply any of it.
 
-1. **`MODE=testnet`** on the backend. On mainnet the route does not exist.
+1. **The network belongs to the backend's `MODE`**: a testnet chain on a
+   testnet install, a mainnet chain on a mainnet one.
 2. **The console's `FIATLESS_API_KEY`** matches an `API_AUTH_KEYS_JSON` entry
    whose scopes include `admin:chains`. `application/deploy/local/compose.yml`
    already does this.
 3. **The two profile catalogs on the backend process**, each with
-   `"environment":"testnet"`, and the environment variables they name. The
+   `"environment"` equal to the backend's `MODE` (`"testnet"` below), and the
+   environment variables they name. The
    dialog sends only the profile `id`s; every endpoint and secret comes from
    here. The node profile's `chain_id` must equal the chain you are adding.
 
@@ -55,8 +59,8 @@ refusal; it cannot supply any of it.
 6. **The backend can reach `https://chainid.network`.** The dialog's chain
    list is fetched from there (cached for an hour). Without egress the dialog
    opens with "Could not load the chain registry".
-7. **A console user with the `operator` role.** `blockchains.configure` is
-   operator-only; observers and security admins get 403.
+7. **A console user whose role holds `custom:blockchains.configure`**: the
+   seeded operator and security admin do; an observer gets 403.
 8. The chain is not 1, 56, 97 or 11155111 (built-in Ethereum/BSC), and its
    native asset has 18 decimals.
 9. **The chain's fee limits.** The dialog asks for the most gas one payout

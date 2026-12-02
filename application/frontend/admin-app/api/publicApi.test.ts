@@ -14,7 +14,7 @@ import { toConsumedNonceRequest } from "../custom/consumedNonce.js";
 import { toDepositGapCreditRequest } from "../custom/depositGapCredit.js";
 import { toFailPayoutRequest } from "../custom/failPayout.js";
 import { toPaymentArrivalsRequest } from "../custom/paymentArrivals.js";
-import { toRebindRequest } from "../custom/treasuryBinding.js";
+import { toStartOverRequest } from "../custom/treasuryBinding.js";
 
 // The adapter's contract: every field it reads of an answer, and every field it sends, is in the published specs.
 const SPEC_FILES = ["fiatless-v1.yaml", "fiatless-operator.yaml"].map((name) => new URL(`../../../backend/api/${name}`, import.meta.url));
@@ -31,7 +31,10 @@ function loadSpec(): Spec {
   for (const kind of new Set([...Object.keys(merchant.components), ...Object.keys(operator.components)])) {
     components[kind] = { ...merchant.components[kind], ...operator.components[kind] };
   }
-  return { ...merchant, paths: { ...merchant.paths, ...operator.paths }, components };
+  // A path both specs hold (GET /coins is a merchant's, POST /coins an operator's) keeps every method.
+  const paths: Schema = { ...merchant.paths };
+  for (const [path, methods] of Object.entries(operator.paths)) paths[path] = { ...paths[path], ...(methods as Schema) };
+  return { ...merchant, paths, components };
 }
 
 function resolved(spec: Spec, schema: Schema | undefined): Schema {
@@ -112,8 +115,11 @@ function requestProblems(spec: Spec, raw: Schema, value: unknown, path: string):
   const problems: string[] = [];
   for (const [name, field] of Object.entries(value)) {
     if (field === undefined) continue;
-    if (!Object.hasOwn(properties, name)) problems.push(`${path}.${name} is not in the spec`);
-    else problems.push(...requestProblems(spec, properties[name], field, `${path}.${name}`));
+    // A map (additionalProperties with a schema) takes any name, each value of its schema.
+    const entry = Object.hasOwn(properties, name) ? properties[name]
+      : schema.additionalProperties !== null && typeof schema.additionalProperties === "object" ? schema.additionalProperties : null;
+    if (entry === null) problems.push(`${path}.${name} is not in the spec`);
+    else problems.push(...requestProblems(spec, entry, field, `${path}.${name}`));
   }
   for (const name of schema.required ?? []) {
     if ((value as Record<string, unknown>)[name] === undefined) problems.push(`${path}.${name} is required but not sent`);
@@ -159,6 +165,8 @@ const AUDIT = "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d";
 
 // What the adapter sends on each door, built by the same code the doors run.
 const REQUESTS: Partial<Record<Operation, unknown>> = {
+  // The coin door forwards its checked command, every one of these fields: api/assets.ts COIN_FIELDS.
+  createCoin: { code: "usdx", name: "USD X", symbol: "USDX", logo_url: "/static/usdx.svg", rate_sources: { kraken: "USDXUSD" } },
   setRateSourceState: rateSourceRequest({ coin_code: "btc", provider: "kraken", enabled: true, reason: "back in the band" }),
   createPayout: createPayoutRequest({
     submission_id: ID, asset_id: ID, amount: "1.5", destination: { address: "rTag", tag: 7 },
@@ -168,7 +176,7 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   failPayout: toFailPayoutRequest({ withdrawal_id: ID, reason: "never payable" }, AUDIT),
   failConsumedNoncePayout: toConsumedNonceRequest({ withdrawal_id: ID, reason: "another transaction took it" }, AUDIT),
   creditDepositGap: toDepositGapCreditRequest({ incident_id: ID, expected_delta: "2", reason: "decoder gap", tx_hash: "0x" + "ab".repeat(32) }, AUDIT),
-  rebindTreasury: toRebindRequest({ network_id: ID, typed_suffix: "89ujio", reason: "the first start used another seed" }, AUDIT),
+  startNetworkOver: toStartOverRequest({ network_id: ID, typed_name: "Tron Nile", reason: "the first start used another seed" }, AUDIT),
   resolvePaymentArrivals: toPaymentArrivalsRequest({
     transaction_id: ID, chain_asset_id: ID, decision: "accept", incidents: 1, amount: "3", review: "0123456789abcdef", reason: "asked for",
   }, AUDIT),

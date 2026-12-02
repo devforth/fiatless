@@ -14,6 +14,12 @@ type CoinsResponse struct {
 	Data []CoinResponse `json:"data"`
 }
 
+// The coin's whole price-source mapping: a provider left out or empty has no source.
+type SetRateSourcesRequestBody struct {
+	RateSources map[string]string `json:"rate_sources"`
+	Reason      string            `json:"reason"`
+}
+
 type CreateCoinRequestBody struct {
 	Code        string            `json:"code"`
 	Name        string            `json:"name"`

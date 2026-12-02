@@ -2,7 +2,6 @@
   <section aria-labelledby="assets-heading" :aria-busy="loading">
     <LiveUpdates :topics="['sweeps']" @change="reload(true)" />
     <h3 id="assets-heading" class="m-0 px-3 pb-2 pt-4 text-sm font-semibold">Assets</h3>
-    <p v-if="listingNote && assets.some((asset) => canEnable(asset.state))" class="s-muted m-0 px-3 pb-2">{{ listingNote }}</p>
     <p v-if="error" role="alert" class="s-bad m-0 px-3 pb-2">{{ error }}</p>
     <p v-if="notice" role="status" class="s-good m-0 px-3 pb-2">{{ notice }}</p>
     <p v-if="!loading && !error && !assets.length" class="s-muted m-0 px-3 pb-2">No assets</p>
@@ -24,7 +23,8 @@
               <th scope="row">
                 <span class="assets-name">
                   <img v-if="logoOf(asset)" :src="logoOf(asset)" alt="" class="h-5 w-5 shrink-0 object-contain" />
-                  <span class="font-semibold">{{ asset.symbol }}</span>
+                  <a v-if="mayOpenCoin" :href="`${CONSOLE_BASE_URL}/resource/coins/show/${encodeURIComponent(asset.coin_id)}`" class="assets-coin font-semibold" :title="`${asset.symbol}: price sources`">{{ asset.symbol }}</a>
+                  <span v-else class="font-semibold">{{ asset.symbol }}</span>
                   <span class="s-muted assets-long">{{ asset.name }}</span>
                   <StatusMark v-if="asset.state !== 'active'" tone="warn" :word="stateLabel(asset.state)" />
                   <NoteMark v-if="treasury?.[asset.id]?.note" :text="treasury[asset.id].note" :label="`About ${asset.symbol}`" />
@@ -77,30 +77,28 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { useCoreStore } from "@/stores/core";
 import LiveUpdates from "./LiveUpdates.vue";
 import NoteMark from "./NoteMark.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
+import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { sweepPolicyText } from "./chainStatus";
-import { buildEnableRequest, canEnable, serverListingNote } from "./addToken";
+import { buildEnableRequest, canEnable } from "./addToken";
 import { errorMessageOf } from "./withdrawalForm";
 import type { CatalogAsset as NetworkAsset } from "./catalogData";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
-import { runtimeModeMeta } from "./deploymentMode";
 import type { AssetFigures } from "./networkPage";
 
 // `sweep` is the parent's read of /sweeps/assets, `treasury` its custody figures by asset; on "changed" it reads again.
 const props = defineProps<{ networkId: string; adminUser?: unknown; sweep: { assets: SweepAsset[] } | null; treasury?: Record<string, AssetFigures> }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
-const core = useCoreStore();
-// Mainnet has no enable route, so there a note replaces the Enable button.
-const listingNote = computed(() => serverListingNote(runtimeModeMeta(core.config)));
 
 // Routes and the backend enforce the same keys; these only decide rendering.
-const mayConfigure = computed(() => !listingNote.value && can(props.adminUser, "custom:blockchains.configure"));
+const mayConfigure = computed(() => can(props.adminUser, "custom:blockchains.configure"));
 const maySweep = computed(() => can(props.adminUser, "custom:sweeps.run"));
+// The coin's page, where its price sources are read and edited.
+const mayOpenCoin = computed(() => can(props.adminUser, "coins:show"));
 
 const loading = ref(false);
 const busy = ref(false);
@@ -198,6 +196,7 @@ onMounted(() => reload());
 .assets-table thead th { padding-top: 4px; padding-bottom: 4px; border-top: 0; color: #9AA7B4; font-weight: 400; }
 .assets-table tbody th { font-weight: 400; }
 .assets-name { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; }
+.assets-coin { color: #7FB3FF; }
 .assets-table .assets-num { text-align: right; font-variant-numeric: tabular-nums; }
 .assets-table td.assets-num { font-weight: 600; }
 .assets-figure { display: inline-flex; flex-direction: column; align-items: flex-end; }

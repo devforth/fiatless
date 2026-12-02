@@ -8,7 +8,6 @@
       <template v-if="mayAddToken" #actions><AddToken :admin-user="user" trigger="button" @done="refresh(true)" /></template>
     </PageHeader>
     <div class="console-stack">
-      <p v-if="listingNote" class="s-muted m-0">{{ listingNote }}</p>
       <p v-if="!mayRead" class="s-muted m-0">Ask an administrator for access.</p>
       <p v-else-if="state === 'loading'" role="status" class="assets-state s-muted">Loading…</p>
       <div v-else-if="state === 'error'" role="alert" class="assets-state">
@@ -133,11 +132,9 @@ import LiveUpdates from "./LiveUpdates.vue";
 import NewAsset from "./NewAsset.vue";
 import PageHeader from "./PageHeader.vue";
 import Segmented from "./Segmented.vue";
-import { serverListingNote } from "./addToken";
 import { can } from "./can";
 import { CAPABILITIES, assetRows, assetsText, type AssetQuery, type AssetRow, type DeploymentsResponse } from "./coinDeployments";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
-import { runtimeModeMeta } from "./deploymentMode";
 import { coinName, countingSources, currentPrice, priceText, type Rate, type SourcesResponse } from "./rates";
 import { answerOf } from "./sweeps";
 
@@ -163,8 +160,7 @@ const mayRead = computed(() => can(user.value, "coins:list"));
 const mayPrices = computed(() => can(user.value, "custom:reference.read"));
 const mayOpenNetwork = computed(() => can(user.value, "blockchains:show"));
 // Mainnet mounts no coin or listing route: its note names the CLI instead.
-const listingNote = computed(() => serverListingNote(runtimeModeMeta(core.config)));
-const mayAddToken = computed(() => !listingNote.value && can(user.value, "custom:blockchains.configure") && mayPrices.value);
+const mayAddToken = computed(() => can(user.value, "custom:blockchains.configure") && mayPrices.value);
 
 const state = ref<"loading" | "error" | "ready">("loading");
 const catalog = ref<DeploymentsResponse>({ coins: [], deployments: [] });

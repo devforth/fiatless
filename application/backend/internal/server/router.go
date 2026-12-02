@@ -71,7 +71,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	metrics.kept.passes = true
 	metrics.halts = func() []provisioning.TreasuryHalt { return chains.CollectTreasuryHalts(a.Chains) }
 	registerMetricsRoute(router, metrics)
-	// Counting treasury money is an operator's job on mainnet too.
+	// Operator doors, mounted in every mode: counting treasury money.
 	publicapi.NewLiveTreasuryHandler(appDatabase(a), func() map[uuid.UUID]treasurycustody.PayoutCeiling {
 		return chains.CollectPayoutCeilings(a.Chains)
 	}, confirmationworker.PostingPaths()).Register(router)
@@ -112,14 +112,10 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	)
 	// And changing a network's confirmation count.
 	blockchains.RegisterConfirmationPolicy(router)
-
-	// Operator doors that mutate configuration: testnet only.
-	if a.Config.Mode != config.ModeMainnet {
-		blockchains.Register(router)
-		coin_routes.NewHandler(a.Repositories).Register(router)
-		assetHandler := asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains))
-		assetHandler.Register(router)
-	}
+	// And adding an EVM network, coins and tokens.
+	blockchains.Register(router)
+	coin_routes.NewHandler(a.Repositories).Register(router)
+	asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains)).Register(router)
 
 	return router
 }

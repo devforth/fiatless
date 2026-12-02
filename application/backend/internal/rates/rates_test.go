@@ -324,10 +324,10 @@ func TestEveryProviderListIsTheFiveKeylessVenues(t *testing.T) {
 	for _, match := range regexp.MustCompile(`name: "([a-z]+)"`).FindAllStringSubmatch(block, -1) {
 		lists["custom/rateSources.ts"] = append(lists["custom/rateSources.ts"], match[1])
 	}
-	route := read("../routes/coins/routes.go")
-	shapes := route[strings.Index(route, "instrumentShape = map[string]string{"):]
-	for _, match := range regexp.MustCompile(`(?m)^\t\t"([a-z]+)":`).FindAllStringSubmatch(shapes[:strings.Index(shapes, "}")], -1) {
-		lists["routes/coins instrumentShape"] = append(lists["routes/coins instrumentShape"], match[1])
+	providers := read("providers.go")
+	shapes := providers[strings.Index(providers, "func InstrumentShape(provider string) string {"):]
+	for _, match := range regexp.MustCompile(`(?m)^\t\t"([a-z]+)":`).FindAllStringSubmatch(shapes[:strings.Index(shapes, "}[provider]")], -1) {
+		lists["rates InstrumentShape"] = append(lists["rates InstrumentShape"], match[1])
 	}
 	for name, list := range lists {
 		if got := slices.Sorted(slices.Values(list)); !slices.Equal(got, want) {

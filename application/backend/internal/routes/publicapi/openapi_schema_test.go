@@ -49,6 +49,8 @@ type openAPIBodies struct {
 	errors    any
 	// Its handler can send a nil slice, which encodes as null.
 	nilSlices bool
+	// Every map its handler sends is made, so none encodes as null.
+	madeMaps bool
 }
 
 // The store builds the 201 and 202 bodies; TestStoreBuiltBodiesMatchTheSpec validates what it sends.
@@ -56,6 +58,7 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"listNetworks":     {responses: map[string]any{"200": pageEnvelope[networkResponse]{}}},
 	"listAssets":       {responses: map[string]any{"200": pageEnvelope[assetResponse]{}}},
 	"listRates":        {responses: map[string]any{"200": ratesResponse{}}},
+	"listCoins":        {responses: map[string]any{"200": coins.CoinsResponse{}}},
 	"createWallet":     {request: createWalletRequest{}, responses: map[string]any{"200": walletResponse{}, "201": walletResponse{}}},
 	"listWallets":      {responses: map[string]any{"200": pageEnvelope[walletResponse]{}}},
 	"getWallet":        {responses: map[string]any{"200": walletResponse{}}},
@@ -111,7 +114,8 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	}},
 	"reviewPaymentArrivals": {responses: map[string]any{"200": paymentArrivalsResponse{}}},
 	"listTreasuryBindings":  {responses: map[string]any{"200": treasuryBindingsResponse{}}},
-	"rebindTreasury": {request: rebindTreasuryRequest{}, responses: map[string]any{
+	// The door makes its removed counts before it reads them in.
+	"startNetworkOver": {madeMaps: true, request: startOverRequest{}, responses: map[string]any{
 		"200": ops.ReboundTreasury{}, "409": rebindConflict{},
 	}},
 	"resolvePaymentArrivals": {request: resolvePaymentArrivalsRequest{}, responses: map[string]any{
@@ -148,8 +152,10 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"enableToken": {request: assets.EnableRequest{}, responses: map[string]any{
 		"200": assets.EnableResponse{}, "409": doorRefusal{},
 	}},
-	"listCoins":      {responses: map[string]any{"200": coins.CoinsResponse{}}},
-	"createCoin":     {request: coins.CreateCoinRequestBody{}, responses: map[string]any{"201": coins.CoinResponse{}}},
+	"createCoin": {request: coins.CreateCoinRequestBody{}, responses: map[string]any{"201": coins.CoinResponse{}}},
+	"setCoinRateSources": {madeMaps: true, request: coins.SetRateSourcesRequestBody{}, responses: map[string]any{
+		"200": ops.CoinRateSources{},
+	}},
 	"getBitcoinFlow": {responses: map[string]any{"200": transactions.FlowResponse{}}},
 
 	"getWebhookPrivateAddresses": {responses: map[string]any{"200": webhookPrivateAddresses{}}},
@@ -415,7 +421,7 @@ func checkOpenAPIBodies(doc testutil.OpenAPIDocument, table map[string]openAPIBo
 			checker.fail("%s: documented, but no Go types are mapped", operation.id)
 			continue
 		}
-		checker.nilSlices = bodies.nilSlices
+		checker.nilSlices, checker.madeMaps = bodies.nilSlices, bodies.madeMaps
 		errorType := reflect.TypeFor[apperr.Envelope]()
 		if bodies.errors != nil {
 			errorType = reflect.TypeOf(bodies.errors)
@@ -470,6 +476,7 @@ type openAPIChecker struct {
 	constants map[string][]string
 	problems  []string
 	nilSlices bool
+	madeMaps  bool
 }
 
 func (c *openAPIChecker) fail(format string, args ...any) {
@@ -486,6 +493,9 @@ func (c *openAPIChecker) compare(goType reflect.Type, schema map[string]any, pat
 	}
 	if c.nilSlices && base.Kind() == reflect.Slice && kind == "array" {
 		nullable = true
+	}
+	if c.madeMaps && goType.Kind() == reflect.Map {
+		nullable = false
 	}
 	if response && nullable && !shape.nullable && kind != "any" {
 		c.fail("%s: Go can send null (%s), the spec does not allow it", path, goType)

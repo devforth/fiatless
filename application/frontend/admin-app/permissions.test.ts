@@ -158,6 +158,7 @@ const SEEDED_OPERATOR = [
   ...SEEDED_OBSERVER,
   "coins:create",
   "custom:blockchains.configure",
+  "custom:coins.price_sources",
   "custom:fee_policy.configure",
   "custom:lane_items.return",
   "custom:rate_sources.configure",
@@ -202,7 +203,7 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
   assert.equal(SEEDED_MERCHANT.length, 21, "a merchant grant was added or removed without a decision");
   assert.equal(SEEDED_OBSERVER.length, 50, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 74, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 75, "an operator grant was added or removed without a decision");
 });
 
 async function menuFor(permissions: string[]): Promise<string[]> {
@@ -405,7 +406,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 64, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 65, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -557,7 +558,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 101,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 102,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -575,6 +576,7 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
   assert.equal(risk("withdrawals.create"), "high");
   assert.equal(risk("confirmation_policy.configure"), "high");
   assert.equal(risk("fee_policy.configure"), "high");
+  assert.equal(risk("coins.price_sources"), "high");
   assert.equal(risk("sweeps.run"), "high");
   assert.equal(risk("treasury_incidents.acknowledge"), "high");
   assert.equal(risk("treasury.count"), "high");
@@ -1187,7 +1189,7 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 67, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 68, "a console route was added or removed without a permission decision");
 });
 
 test("every console API module is started, so no gated route is left unregistered", async () => {

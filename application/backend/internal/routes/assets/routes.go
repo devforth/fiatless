@@ -1,4 +1,4 @@
-// Package assets is the console's add-token flow; it only calls ops.AdmitAsset and ops.EnableAsset, and is mounted off mainnet only.
+// Package assets is the console's add-token flow; it only calls ops.AdmitAsset and ops.EnableAsset.
 package assets
 
 import (

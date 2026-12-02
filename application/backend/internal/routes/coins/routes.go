@@ -13,12 +13,14 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/ops"
 	"fiatless/internal/rates"
 	"fiatless/internal/repositories"
 	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
 	"fiatless/pkg/utils"
 
+	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -34,19 +36,48 @@ func NewHandler(repos *repositories.Repositories) *Handler {
 func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/coins", apperr.Wrap(h.GetCoins))
 	router.Handle("POST /api/v1/coins", apperr.Wrap(h.CreateCoin))
+	router.Handle("POST /api/v1/coins/{id}/rate-sources", apperr.Wrap(h.SetRateSources))
+}
+
+// A coin's price sources, the one thing on it an operator changes after it exists.
+func (h *Handler) SetRateSources(w http.ResponseWriter, r *http.Request) error {
+	principal, ok := apiauth.PrincipalFromContext(r.Context())
+	if !ok {
+		return apperr.E(apperr.Unauthorized, "unauthorized", nil)
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return apperr.E(apperr.Invalid, "id must be a coin's uuid", nil)
+	}
+	var payload *SetRateSourcesRequestBody
+	if err := routes.DecodeJSON(r, &payload); err != nil {
+		return err
+	}
+	if payload == nil {
+		return apperr.E(apperr.Invalid, "Invalid request body", nil)
+	}
+	set, err := ops.SetCoinRateSources(r.Context(), h.repos.DB, ops.SetCoinRateSourcesRequest{
+		CoinID: id, RateSources: payload.RateSources, Operator: "operator:" + principal.KeyID(), Reason: payload.Reason,
+	})
+	switch {
+	case errors.Is(err, ops.ErrInvalidRateSources):
+		return apperr.E(apperr.Invalid, err.Error(), err)
+	case errors.Is(err, ops.ErrCoinNotFound):
+		return apperr.E(apperr.NotFound, "no such coin", err)
+	case errors.Is(err, ops.ErrRateSourceTaken):
+		return apperr.E(apperr.Conflict, err.Error(), err)
+	case err != nil:
+		return apperr.E(apperr.Internal, "could not set the price sources", err)
+	}
+	applog.L().Info("coin price sources set", "code", set.Code, "coin_id", set.ID.String(),
+		"audit_event_id", set.AuditEventID.String(), "request_id", reqctx.RequestID(r.Context()))
+	return utils.RespondWithJSON(w, http.StatusOK, set)
 }
 
 // Code seeds the coin id, so it has the seeds' shape; a logo must be what custom/chainLogo.ts renders.
 var (
 	coinCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	coinLogoPattern = regexp.MustCompile(`^/static/[a-z0-9_-]+\.(svg|png)$`)
-	instrumentShape = map[string]string{
-		"kraken":   "an uppercase Kraken pair ending in USD, e.g. XXBTZUSD",
-		"bitfinex": "a Bitfinex symbol like tBTCUSD",
-		"bitstamp": "a lowercase pair like btcusd",
-		"gemini":   "a lowercase pair like btcusd",
-		"btse":     "an uppercase BTSE pair like BTC-USD",
-	}
 )
 
 // Writes exactly what the seed would: id derived from the code, rate_sources in meta.
@@ -106,7 +137,7 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 			return models.Coin{}, fmt.Errorf("rate_sources.%s: unsupported rate provider", provider)
 		}
 		if !rates.ValidInstrument(provider, instrument) {
-			return models.Coin{}, fmt.Errorf("rate_sources.%s: expected %s", provider, instrumentShape[provider])
+			return models.Coin{}, fmt.Errorf("rate_sources.%s: expected %s", provider, rates.InstrumentShape(provider))
 		}
 		sources[provider] = instrument
 	}

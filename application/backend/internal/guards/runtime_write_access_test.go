@@ -21,6 +21,7 @@ var runtimeUnwritableTables = map[string]string{
 	"schema_migrations": "golang-migrate's own bookkeeping, written by the migrate " +
 		"container as fiatless_schema_owner before the application starts",
 	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
+	"retired_payout_references":      "a started-over network's payout references; only the start-over function writes them",
 }
 
 func TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf(t *testing.T) {
@@ -81,6 +82,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"agent_turns":                    "assistant transcripts; fiatless_admin owns them",
 		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
+		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
 	},
 	"UPDATE": {
 		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
@@ -127,6 +129,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"evm_fee_policies":               "a fee policy revision is immutable; the next one replaces it",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"transaction_usd_rates":          "each confirmation deletes the rates it found and inserts its own; nothing edits one",
+		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -143,6 +146,8 @@ func deleteWithheld() map[string]string {
 		"agent_turns":                    consoleOwned,
 		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
+		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
+		"treasury_freshness":             "a treasury's reading before Fiatless; only a network starting over removes it",
 	}
 	for _, table := range []string{
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",

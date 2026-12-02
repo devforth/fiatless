@@ -14,8 +14,8 @@ info:
     API in `fiatless-v1.yaml`.
 
     Each call needs a key holding the scopes it names. The `admin:*` scopes
-    belong to the operator's keys, never to a merchant's. A call marked
-    `x-testnet-only` is mounted only when the install runs on a testnet.
+    belong to the operator's keys, never to a merchant's. Every call works
+    the same on mainnet and testnet.
 
     Every error answers the merchant API's envelope: an `error` with its
     `code` and `message`, and the `request_id`. Times are RFC 3339 in UTC,
@@ -401,11 +401,12 @@ paths:
         derives another treasury is `halted`: it keeps crediting the customer
         addresses it issued, and issues no new one, pays nothing and sweeps
         nothing until the seed that derives the bound treasury returns, or
-        until it is re-bound and the api restarts. One re-bound but not yet
-        restarted is `restart_pending`. `last_rebind` is the newest re-bind,
-        with what the old treasury held when it was last read: that money stays
-        there, outside the ledger, until it is moved to the new treasury and
-        counted there.
+        until it is started over and the api restarts. One started over but not
+        yet restarted is `restart_pending`. A `halted` network, and a bound one
+        whose node lost the chain it was read on (a reset test network), names
+        in `start_over` what starting it over removes. `last_rebind` is the newest
+        re-bind, with what the old treasury held when it was last read: that
+        money stays there, and only the old seed can move it.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -430,32 +431,38 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /admin/treasury-bindings/{id}/rebind:
+  /admin/treasury-bindings/{id}/start-over:
     post:
-      operationId: rebindTreasury
+      operationId: startNetworkOver
       tags: [Treasury]
-      summary: Re-bind a halted treasury
+      summary: Start a network over
       description: |
-        For the operator console. Binds a `halted` network to the treasury the
-        seed this process holds derives, records the binding it replaced and
-        what the old treasury held, and answers `pending_restart`: the network
-        runs on the new treasury once the api restarts. Coins at the old
-        treasury stay there and this seed cannot pay them out; move them to the
-        new treasury with the old seed and count them there.
+        For the operator console. Removes, in one transaction, every row of a
+        `halted` network, or of a network whose node lost the chain it was read
+        on (a reset test network), but its configuration (its listed assets,
+        runtime identity, treasury binding, the policies set on it and its
+        address derivation index, so no customer address is issued twice):
+        customer addresses, payments, payouts and sweeps, the ledger and every
+        reading. A `halted` network is then bound to the treasury the seed this
+        process holds derives, recording the binding it replaced and what the
+        old treasury held; a reset one keeps its binding. It answers
+        `pending_restart` with the rows each table lost: once the api restarts,
+        the network scans from its node's head. Coins at the old
+        treasury and at the old customer addresses stay there; only the old
+        seed can move them. A removed payout's `external_id` stays taken, so a
+        retry of it is refused. The integration must create new customer
+        addresses on this network. Back up the database first.
 
-        Refused with `409`, changing nothing, when the network is not halted
-        (`network_not_halted`), `typed_suffix` is not the new address's last
-        six characters as shown (`typed_suffix_mismatch`), it is already
-        re-bound (`rebind_pending_restart`), the bound seed issued customer
-        addresses on it (`customer_addresses_issued`), the ledger counts money
-        on it (`ledger_counts_money`), a payout on it is not finished
-        (`payout_in_flight`) or the bound treasury's history is still being
-        read (`history_walk_running`). Restore the seed that derives the bound
-        treasury in those cases.
+        Refused with `409`, changing nothing, when the network is neither
+        halted nor reset (`network_not_halted`), `typed_name` is not the network's name as
+        shown (`typed_name_mismatch`), it is already started over
+        (`rebind_pending_restart`), a payout or sweep on it is not finished
+        (`payout_in_flight`), or another write held its rows too long
+        (`network_busy`).
 
-        Send the `typed_suffix`, a `reason` and the id of the audit event the
+        Send the `typed_name`, a `reason` and the id of the audit event the
         console recorded for the person, a few minutes ago at most, for this
-        network, suffix and reason.
+        network, name and reason.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -465,10 +472,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/RebindTreasuryRequest'
+              $ref: '#/components/schemas/StartNetworkOverRequest'
       responses:
         '200':
-          description: The re-bind.
+          description: The network started over.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1080,7 +1087,6 @@ paths:
         The public EVM chain list from chainid.network, read at most once an
         hour, to fill in the Add EVM network form.
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
       responses:
@@ -1115,7 +1121,6 @@ paths:
         Refused with `409` when the network conflicts with one already staged
         or the most networks a restart admits are staged.
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
       requestBody:
@@ -1267,7 +1272,6 @@ paths:
         (`not_a_token`), or its standard cannot be listed
         (`unsupported_standard`).
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/BlockchainIDPath'
@@ -1330,7 +1334,6 @@ paths:
         network's checkpoint is halted (`checkpoint_halted`), or other
         admissions on the network won every attempt (`allowlist_raced`).
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/BlockchainIDPath'
@@ -1397,7 +1400,6 @@ paths:
         (`asset_not_pending`), or the network has no usable checkpoint yet
         (`checkpoint_unusable`).
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/BlockchainIDPath'
@@ -1445,35 +1447,6 @@ paths:
           $ref: '#/components/responses/InternalError'
 
   /coins:
-    get:
-      operationId: listCoins
-      tags: [Coins]
-      summary: List coins
-      description: |
-        Every coin. A coin is quoted when it has rate sources; there is no
-        other switch. The call takes no query parameters.
-      x-required-scopes: [ledger:read]
-      x-testnet-only: true
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-      responses:
-        '200':
-          description: The coins.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CoinList'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
     post:
       operationId: createCoin
       tags: [Coins]
@@ -1485,7 +1458,6 @@ paths:
 
         Refused with `409` when a coin with that `code` exists.
       x-required-scopes: [admin:chains]
-      x-testnet-only: true
       parameters:
         - $ref: '#/components/parameters/XRequestID'
       requestBody:
@@ -1510,6 +1482,55 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /coins/{id}/rate-sources:
+    post:
+      operationId: setCoinRateSources
+      tags: [Coins]
+      summary: Set price sources
+      description: |
+        Replaces the coin's whole price-source mapping, with an audit event
+        naming the mapping before and after: each entry maps a rate provider
+        to that provider's instrument for the coin. A provider left out or
+        sent empty has no source. Nothing else on the coin changes. The
+        collector asks the new instruments at its next poll, with no restart.
+
+        Refused with `400` for a provider the install does not collect from or
+        an instrument in another venue's spelling, and with `409` when another
+        coin already has the instrument, which would leave both unpriced by
+        that provider.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetCoinRateSourcesRequest'
+      responses:
+        '200':
+          description: The coin's price sources as they are now.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoinRateSources'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
         '500':
@@ -2494,7 +2515,7 @@ components:
     TreasuryBinding:
       type: object
       additionalProperties: false
-      required: [network_id, state, bound_address, derived_address, last_rebind]
+      required: [network_id, state, bound_address, derived_address, last_rebind, start_over, treasury_used_before]
       properties:
         network_id:
           type: string
@@ -2507,11 +2528,77 @@ components:
           minLength: 1
         derived_address:
           type: [string, 'null']
-          description: What this seed derives instead; null while the network is `bound`.
+          description: What this seed derives instead, when a seed change halted the network; null otherwise.
         last_rebind:
           oneOf:
             - $ref: '#/components/schemas/TreasuryRebind'
             - type: 'null'
+        start_over:
+          oneOf:
+            - $ref: '#/components/schemas/StartOverPreview'
+            - type: 'null'
+          description: What starting the network over removes; null unless it is `halted` or its node lost its chain.
+        treasury_used_before:
+          type: boolean
+          description: |
+            The bound treasury had activity on chain before Fiatless bound it:
+            if anyone else ever held its seed, a permit or permission they
+            signed can still move its money. A warning; nothing is refused.
+
+    StartOverPreview:
+      type: object
+      additionalProperties: false
+      required: [reason, network_name, customer_addresses, payments, payouts, sweeps, in_flight, assets]
+      properties:
+        reason:
+          type: string
+          enum: [seed_changed, chain_reset]
+          description: |
+            `seed_changed`: this seed derives another treasury than the bound
+            one. `chain_reset`: the node lost the chain the network was read
+            on, as a reset test network does; the binding stays.
+        network_name:
+          type: string
+          description: The name the person types back to start the network over.
+        customer_addresses:
+          type: integer
+          minimum: 0
+        payments:
+          type: integer
+          minimum: 0
+          description: Payments credited to the network's customer addresses.
+        payouts:
+          type: integer
+          minimum: 0
+        sweeps:
+          type: integer
+          minimum: 0
+        in_flight:
+          type: integer
+          minimum: 0
+          description: Payouts and sweeps not finished; the network cannot start over while there is one.
+        assets:
+          type: array
+          items:
+            $ref: '#/components/schemas/StartOverAsset'
+
+    StartOverAsset:
+      type: object
+      additionalProperties: false
+      required: [chain_asset_id, symbol, ledger, at_treasury, at_customer_addresses]
+      description: An asset the ledger counts or a last reading found; each amount is the last one known.
+      properties:
+        chain_asset_id:
+          type: string
+          format: uuid
+        symbol:
+          type: string
+        ledger:
+          $ref: '#/components/schemas/ExactAmountString'
+        at_treasury:
+          $ref: '#/components/schemas/ExactAmountString'
+        at_customer_addresses:
+          $ref: '#/components/schemas/ExactAmountString'
 
     TreasuryRebind:
       type: object
@@ -2554,14 +2641,14 @@ components:
           type: string
           format: date-time
 
-    RebindTreasuryRequest:
+    StartNetworkOverRequest:
       type: object
       additionalProperties: false
-      required: [typed_suffix, reason, console_audit_event_id]
+      required: [typed_name, reason, console_audit_event_id]
       properties:
-        typed_suffix:
+        typed_name:
           type: string
-          description: The new address's last six characters, as the console shows them.
+          description: The network's name, as the console shows it.
         reason:
           type: string
           minLength: 1
@@ -2581,6 +2668,7 @@ components:
         - address
         - status
         - left_behind
+        - removed
         - audit_event_id
         - console_audit_event_id
         - rebound_by
@@ -2590,7 +2678,8 @@ components:
           format: uuid
         revision:
           type: integer
-          minimum: 1
+          minimum: 0
+          description: The binding's new revision; 0 when a reset test network kept its binding.
         previous_address:
           type: string
         address:
@@ -2598,11 +2687,17 @@ components:
         status:
           type: string
           const: pending_restart
-          description: The network runs on the new treasury once the api restarts.
+          description: The network runs on its treasury from the node's head once the api restarts.
         left_behind:
           type: array
           items:
             $ref: '#/components/schemas/LeftAtTheOldTreasury'
+        removed:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 1
+          description: How many rows of the network each table lost, by table.
         audit_event_id:
           type: string
           format: uuid
@@ -2625,8 +2720,7 @@ components:
           properties:
             code:
               type: string
-              enum: [network_not_halted, typed_suffix_mismatch, rebind_pending_restart, customer_addresses_issued,
-                     ledger_counts_money, payout_in_flight, history_walk_running]
+              enum: [network_not_halted, typed_name_mismatch, rebind_pending_restart, payout_in_flight, network_busy]
             message:
               type: string
               minLength: 1
@@ -3765,16 +3859,6 @@ components:
           type: string
           format: uuid
 
-    CoinList:
-      type: object
-      additionalProperties: false
-      required: [data]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: '#/components/schemas/Coin'
-
     Coin:
       type: object
       additionalProperties: false
@@ -3817,6 +3901,45 @@ components:
           additionalProperties:
             type: string
           description: Each rate provider's instrument for the coin, by provider, such as `XXBTZUSD` for `kraken`.
+
+    SetCoinRateSourcesRequest:
+      type: object
+      additionalProperties: false
+      required: [rate_sources, reason]
+      properties:
+        rate_sources:
+          type: object
+          additionalProperties:
+            type: string
+          description: |
+            The coin's whole mapping, by provider: `kraken`, `bitfinex`,
+            `bitstamp`, `gemini` or `btse`. An empty instrument removes that
+            provider.
+          example: {kraken: XXBTZUSD, bitstamp: btcusd, gemini: ''}
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Why the sources change, kept in the audit event.
+
+    CoinRateSources:
+      type: object
+      additionalProperties: false
+      required: [id, code, rate_sources, audit_event_id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        rate_sources:
+          type: object
+          additionalProperties:
+            type: string
+          description: The instrument each provider is asked for, by provider.
+        audit_event_id:
+          type: string
+          format: uuid
 
     BitcoinFlow:
       type: object

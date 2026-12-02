@@ -5,7 +5,6 @@ import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
 import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
 import { resolveDeploymentMode } from "../custom/deploymentMode.js";
-import { MAINNET_LISTING } from "../custom/addToken.js";
 import { initWithdrawalsApi } from "./withdrawals.js";
 import { initAssetsApi } from "./assets.js";
 import { initCatalogApi } from "./catalog.js";
@@ -65,22 +64,9 @@ export function requireAction(
   };
 }
 
-// The console refuses to start unless MODE is exactly testnet or mainnet (runtimeAdmission.ts).
+// Which networks the console lists (network data): it refuses to start unless MODE is exactly testnet or mainnet
+// (runtimeAdmission.ts).
 export const onMainnet = () => resolveDeploymentMode({ mode: process.env.MODE }) === "mainnet";
-
-// A door mainnet's backend does not mount (server/router.go): refused before an audit row records a call that cannot run.
-export function testnetOnly(
-  instead: string,
-  handler: (req: IAdminUserExpressRequest, res: express.Response) => Promise<void>,
-) {
-  return async (req: IAdminUserExpressRequest, res: express.Response): Promise<void> => {
-    if (onMainnet()) {
-      res.status(403).json({ error: instead });
-      return;
-    }
-    await handler(req, res);
-  };
-}
 
 // Recorded before the call: `after` is what was asked for, so a failed change still leaves a record.
 export function confirmationPolicyAudit(
@@ -171,7 +157,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const command = exactCommand((req as unknown as express.Request).body, BLOCKCHAIN_FIELDS);
         if (!command.ok) {
           res.status(400).json({ error: command.error });
@@ -186,7 +172,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
           return;
         }
         await proxyToFiatless({ body: command.value }, res, "/api/v1/blockchains", "POST");
-      })),
+      }),
     ),
   );
 
@@ -227,9 +213,9 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/blockchains/evm/available`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         await proxyToFiatless(req, res, "/api/v1/blockchains/evm/available", "GET");
-      })),
+      }),
     ),
   );
 

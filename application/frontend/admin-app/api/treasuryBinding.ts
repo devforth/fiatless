@@ -4,12 +4,12 @@ import AdminForth from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { sessionCan } from "../permissions.js";
 import {
-  REBIND_DOOR, bindingsForViewer, parseRebindSubmission, rebindDecision, toRebindRequest, type TreasuryBinding,
+  REBIND_DOOR, bindingsForViewer, parseStartOverSubmission, startOverDecision, toStartOverRequest, type TreasuryBinding,
 } from "../custom/treasuryBinding.js";
-import { rebindTreasury, send, treasuryBindings } from "./publicApi.js";
+import { send, startNetworkOver, treasuryBindings } from "./publicApi.js";
 import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
 
-// Every viewer of balances learns a network is halted; only who may re-bind it reads the addresses.
+// Every viewer of balances learns a network is halted; only who may start it over reads the addresses.
 export function initTreasuryBindingApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
 
@@ -29,13 +29,13 @@ export function initTreasuryBindingApi(app: express.Application, admin: AdminFor
     ),
   );
 
-  // The backend takes the person from this audit row, by its id, and re-binds only what the row records.
+  // The backend takes the person from this audit row, by its id, and starts over only what the row records.
   app.post(
-    `${CONSOLE_API_BASE}/treasury-bindings/:networkId/rebind`,
+    `${CONSOLE_API_BASE}/treasury-bindings/:networkId/start-over`,
     admin.express.authorize(
       requireAction("custom:treasury.rebind", async (req, res) => {
         const request = req as unknown as express.Request;
-        const parsed = parseRebindSubmission(request.params?.networkId, request.body);
+        const parsed = parseStartOverSubmission(request.params?.networkId, request.body);
         if (!parsed.ok) {
           res.status(400).json({ error: parsed.error });
           return;
@@ -44,17 +44,17 @@ export function initTreasuryBindingApi(app: express.Application, admin: AdminFor
         const auditEventId = randomUUID();
         const recorded = await guardWithAudit(auditEvents(), {
           adminUser: req.adminUser as never,
-          action: "treasury.rebind",
+          action: "treasury.start_over",
           targetType: "blockchain",
           targetId: submission.network_id,
-          after: rebindDecision(submission),
+          after: startOverDecision(submission),
         }, auditEventId);
         if (!recorded.ok) {
           res.status(503).json({ error: recorded.error });
           return;
         }
         res.setHeader("Cache-Control", "no-store");
-        send(res, await rebindTreasury(submission.network_id, toRebindRequest(submission, auditEventId)));
+        send(res, await startNetworkOver(submission.network_id, toStartOverRequest(submission, auditEventId)));
       }),
     ),
   );

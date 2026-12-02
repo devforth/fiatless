@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The operator's view of custody against the ledger, and the Count. Mounted on mainnet too.
+// The operator's view of custody against the ledger, and the Count.
 type TreasuryHandler struct {
 	db       *gorm.DB
 	ceilings func() map[uuid.UUID]treasurycustody.PayoutCeiling

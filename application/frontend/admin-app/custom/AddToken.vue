@@ -61,7 +61,6 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useCoreStore } from "@/stores/core";
 import { Dialog, Input, Select } from "@/afcl";
 import Segmented from "./Segmented.vue";
 import { can } from "./can";
@@ -72,21 +71,18 @@ import {
   describeAdmitResult,
   prefillFor,
   reasonError,
-  serverListingNote,
   type CoinRow,
   type NetworkRow,
   type TokenDescription,
 } from "./addToken";
-import { runtimeModeMeta } from "./deploymentMode";
 import { errorMessageOf } from "./withdrawalForm";
 
 const props = withDefaults(defineProps<{ adminUser?: unknown; trigger?: "item" | "button" }>(), { adminUser: undefined, trigger: "item" });
 // An admitted token: the page that holds this dialog re-reads what it lists.
 const emit = defineEmits<{ (e: "done"): void }>();
-const core = useCoreStore();
 
-// The console route and the backend enforce the same key; this only decides rendering. Mainnet has no such route.
-const mayConfigure = computed(() => !serverListingNote(runtimeModeMeta(core.config)) && can(props.adminUser, "custom:blockchains.configure"));
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayConfigure = computed(() => can(props.adminUser, "custom:blockchains.configure"));
 
 const networks = ref<NetworkRow[]>([]);
 const coins = ref<CoinRow[]>([]);

@@ -13,7 +13,6 @@ import {
   identityOf,
   prefillFor,
   reasonError,
-  serverListingNote,
   suggestCoin,
   type CoinRow,
   type TokenDescription,
@@ -21,47 +20,26 @@ import {
 
 const source = (file: string) => readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
 
-test("mainnet names the CLI that lists and enables tokens instead of the console's doors; elsewhere nothing", () => {
-  const note = serverListingNote({ mode: "mainnet" });
-  assert.equal(note, "On mainnet, networks and assets come from the server: list a token there with fiatless admit-asset, " +
-    "then fiatless enable-asset, as section 5 of the mainnet launch checklist shows.");
-  assert.equal(serverListingNote({ mode: " MAINNET " }), note);
-  // Testnet keeps its doors, as does a mode the console cannot read.
-  for (const meta of [{ mode: "testnet" }, {}, null, undefined, { mode: "main" }]) {
-    assert.equal(serverListingNote(meta), "", JSON.stringify(meta));
-  }
-});
-
-test("on mainnet every listing door hides itself, and each page that held one says where listing happens", () => {
+test("every listing door shows for a role that holds it, in both modes: no gate reads the mode", () => {
   for (const [file, gate] of [
-    ["AddEVMChain.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, 'custom:blockchains\.configure'\)\);/],
-    ["AddToken.vue", /const mayConfigure = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
-    ["AssetsPanel.vue", /const mayConfigure = computed\(\(\) => !listingNote\.value && can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
-    ["NewAsset.vue", /const mayCreate = computed\(\(\) => !serverListingNote\(runtimeModeMeta\(core\.config\)\) && can\(props\.adminUser, "coins:create"\)\);/],
+    ["AddEVMChain.vue", /const mayConfigure = computed\(\(\) => can\(props\.adminUser, 'custom:blockchains\.configure'\)\);/],
+    ["AddToken.vue", /const mayConfigure = computed\(\(\) => can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
+    ["AssetsPanel.vue", /const mayConfigure = computed\(\(\) => can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
+    ["NewAsset.vue", /const mayCreate = computed\(\(\) => can\(props\.adminUser, "coins:create"\)\);/],
   ] as const) {
     const page = source(file);
-    assert.match(page, /const core = useCoreStore\(\);/, file);
-    assert.match(page, gate, `${file} still offers its door on mainnet`);
+    assert.match(page, gate, `${file} gates its door on something besides the role`);
+    assert.doesNotMatch(page, /listingNote|serverListingNote|runtimeModeMeta|resolveDeploymentMode/, `${file} reads the mode`);
   }
   assert.match(source("AddEVMChain.vue"), /<span v-if="mayConfigure"/);
   assert.match(source("AddToken.vue"), /<span v-if="mayConfigure"/);
   assert.match(source("NewAsset.vue"), /<span v-if="mayCreate" class="block">/);
-  const panel = source("AssetsPanel.vue");
-  assert.match(panel, /const listingNote = computed\(\(\) => serverListingNote\(runtimeModeMeta\(core\.config\)\)\);/);
-  assert.match(panel, /<button v-if="mayConfigure && canEnable\(asset\.state\)"/);
-  assert.match(panel, /<p v-if="listingNote && assets\.some\(\(asset\) => canEnable\(asset\.state\)\)"[^>]*>\{\{ listingNote \}\}<\/p>/,
-    "an asset waiting to be enabled on mainnet gets no word on how");
+  assert.match(source("AssetsPanel.vue"), /<button v-if="mayConfigure && canEnable\(asset\.state\)"/);
 
-  const networks = source("Blockchains.vue");
-  assert.match(networks, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
-  assert.match(networks, /const listingNote = computed\(\(\) => serverListingNote\(modeMeta\.value\)\);/);
-  assert.match(networks, /<p v-if="listingNote"[^>]*>\{\{ listingNote \}\}<\/p>/);
-  const assets = source("Coins.vue");
-  assert.match(assets, /const listingNote = computed\(\(\) => serverListingNote\(runtimeModeMeta\(core\.config\)\)\);/);
-  assert.match(assets, /<p v-if="listingNote"[^>]*>\{\{ listingNote \}\}<\/p>/);
+  for (const file of ["Blockchains.vue", "Coins.vue"]) assert.doesNotMatch(source(file), /listingNote/, file);
   // The Assets page's two doors: Add token in the top bar, New asset in More. Each also keeps its own gate above.
-  assert.match(assets, /const mayAddToken = computed\(\(\) => !listingNote\.value && can\(user\.value, "custom:blockchains\.configure"\) && mayPrices\.value\);/,
-    "Add token still shows on mainnet");
+  const assets = source("Coins.vue");
+  assert.match(assets, /const mayAddToken = computed\(\(\) => can\(user\.value, "custom:blockchains\.configure"\) && mayPrices\.value\);/);
   assert.match(assets, /<template v-if="mayAddToken" #actions><AddToken :admin-user="user" trigger="button" @done="refresh\(true\)" \/><\/template>/);
   assert.match(assets, /<li><NewAsset :admin-user="user" @done="refresh\(true\)" \/><\/li>/);
   assert.match(source("NewAsset.vue"), /fetch\("\/admin\/api\/coins", \{\s*method: "POST"/);
@@ -69,7 +47,7 @@ test("on mainnet every listing door hides itself, and each page that held one sa
 
 test("the Networks page's one Add menu holds both doors and shows only where a door would open", () => {
   const networks = source("Blockchains.vue");
-  assert.match(networks, /const mayAdd = computed\(\(\) => !listingNote\.value && can\(user\.value, "custom:blockchains\.configure"\)\);/);
+  assert.match(networks, /const mayAdd = computed\(\(\) => can\(user\.value, "custom:blockchains\.configure"\)\);/);
   assert.match(networks, /<template v-if="mayAdd" #actions>/);
   const menu = networks.slice(networks.indexOf('id="network-add"'), networks.indexOf("</ul>", networks.indexOf('id="network-add"')));
   assert.match(menu, /<li><AddEVMChain :admin-user="user" \/><\/li>/);
@@ -243,4 +221,22 @@ test("an asset state reads as a word, and an unknown one keeps its spelling", ()
   assert.equal(assetStateLabel("active"), "Active");
   assert.equal(assetStateLabel("frozen_by_something_new"), "frozen_by_something_new");
   assert.equal(assetStateLabel(null), "Unknown");
+});
+
+test("the network page warns of a treasury used before Fiatless, from its binding", () => {
+  const page = source("NetworkDetail.vue");
+  assert.match(page, /<p v-if="canBalances && binding\?\.treasury_used_before" role="status"/);
+  assert.match(page, /<span>\{\{ TREASURY_USED_BEFORE \}\}<\/span>/);
+});
+
+test("a coin's price sources are edited on its page, prefilled, and reached from the network's asset rows", () => {
+  const page = source("CoinRateSources.vue");
+  assert.match(page, /const mayEdit = computed\(\(\) => can\(core\.adminUser, "custom:coins\.price_sources"\)\);/);
+  assert.match(page, /<button v-if="mayEdit && !editing" type="button" class="s-btn" @click="open">Edit price sources<\/button>/);
+  assert.match(page, /<RateSources :value="\{ rate_sources: mapping \}" @update:value="draft = \$event\.rate_sources" \/>/);
+  assert.match(page, /fetch\(`\$\{CONSOLE_BASE_URL\}\/api\/coins\/\$\{encodeURIComponent\(String\(props\.record\.id\)\)\}\/rate-sources`/);
+  assert.match(source("RateSources.vue"), /reactive<Record<string, string>>\(inputsFromRateSources\(props\.value\)\)/);
+  const panel = source("AssetsPanel.vue");
+  assert.match(panel, /const mayOpenCoin = computed\(\(\) => can\(props\.adminUser, "coins:show"\)\);/);
+  assert.match(panel, /<a v-if="mayOpenCoin" :href="`\$\{CONSOLE_BASE_URL\}\/resource\/coins\/show\/\$\{encodeURIComponent\(asset\.coin_id\)\}`"/);
 });

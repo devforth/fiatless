@@ -1,10 +1,11 @@
 # Listing a token runbook
 
-Adding a token is two audited operator actions, in this order. On mainnet
-neither is reachable from the API: listing an asset decides what this
-deployment will accept and pay out, and that is a decision a person makes at
-the CLI. Off mainnet the console drives the same two actions through the
-routes in [From the console (testnet)](#from-the-console-testnet).
+Adding a token is two audited operator actions, in this order. Listing an
+asset decides what this deployment will accept and pay out, so a person makes
+that decision, at the CLI or in the console, which drives the same two actions
+through the routes in [From the console](#from-the-console). Both work the
+same on mainnet and testnet. On mainnet an enabled token is accepted and paid
+out at once: check its contract on the issuer's own page before you enable it.
 
 ```
 admit-asset   →  the runtime can DECODE the token. Nothing may move it.
@@ -99,7 +100,7 @@ at startup. It lists nothing and names the cause when:
   run it again.
 
 A dynamic EVM network has no reader at the CLI, so its tokens are listed from
-the console off mainnet.
+the console.
 
 This publishes a new allowlist revision containing every asset already live
 plus this one — a manifest is a complete snapshot, not a delta — and creates
@@ -184,14 +185,13 @@ network's page (Blockchains → the network), where a pending asset is enabled,
 and as a token on its coin's page; its admission and activation appear in
 **Audit Events**.
 
-## From the console (testnet)
+## From the console
 
-Off mainnet the backend mounts three operator routes (scope `admin:chains`,
+The backend mounts three operator routes (scope `admin:chains`,
 `server/router.go`) that run the same two actions as the CLI, under the same
-`audit_events` rows. As at the CLI, **decimals come from the contract**: the
-route asks the token itself and refuses a request that disagrees, so nobody
-types a number a listing site got wrong. Mainnet does not mount them; use the
-CLI above.
+`audit_events` rows, on mainnet as on testnet. As at the CLI, **decimals come
+from the contract**: the route asks the token itself and refuses a request that
+disagrees, so nobody types a number a listing site got wrong.
 
 The flow is describe → choose the coin → admit → enable. No restart: the
 scanner adopts the new revision before it reads its next block.

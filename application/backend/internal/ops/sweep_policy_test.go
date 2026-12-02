@@ -377,7 +377,7 @@ func TestTheSweepPolicyDoorRunsAsTheRoleItActuallyHas(t *testing.T) {
 	}
 }
 
-// Mainnet mounts no sweep route, so the terminal is the only door to a policy there.
+// The terminal sets and removes a policy as the console's door does.
 func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
@@ -396,9 +396,9 @@ func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 		if err := terminal("set-sweep-policy", "-asset", nativeID.String(), "-minimum", "10"); err != nil {
 			t.Fatalf("set the native policy: %v", err)
 		}
-		// L26-24: the verb of the unpoliced refusal and /readyz's sweep line, which print this command.
-		if !strings.Contains(out.String(), "recreate the api for this one to apply") {
-			t.Fatalf("the operator is not told the policy applies once the api is recreated:\n%s", out.String())
+		// The policy is read live: the operator is told it needs no restart.
+		if !strings.Contains(out.String(), "applies at the planner's next pass, with no restart") {
+			t.Fatalf("the operator is not told the policy applies at the next pass:\n%s", out.String())
 		}
 		if err := terminal("set-sweep-policy", "-asset", tokenID.String(),
 			"-minimum", "1", "-retain", "0.5"); err != nil {

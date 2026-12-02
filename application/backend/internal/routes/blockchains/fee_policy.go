@@ -50,7 +50,7 @@ type FeePolicyChange struct {
 	Status string `json:"status"`
 }
 
-// In both modes: the limits are a network's own, and mainnet has no other place to change them.
+// The limits are a network's own, and this is the one place to change them.
 type FeePolicyHandler struct{ db *gorm.DB }
 
 func NewFeePolicyHandler(db *gorm.DB) *FeePolicyHandler { return &FeePolicyHandler{db: db} }

@@ -1,5 +1,5 @@
 <template>
-  <!-- A network halted by its treasury binding: what it is, the steps that resume it, and the re-bind door. -->
+  <!-- A network halted by its treasury binding: what it is and its two ways on, restoring the seed or starting over. -->
   <section v-if="halted.length" :aria-labelledby="titleId" class="binding-banner">
     <h2 :id="titleId" class="binding-title">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF8A80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" /></svg>
@@ -9,21 +9,23 @@
       <li v-for="binding in halted" :key="binding.network_id" class="binding-item">
         <p class="m-0">
           <strong v-if="showNetwork && halted.length > 1">{{ nameOf(binding) }}: </strong>
-          <template v-if="binding.state === 'restart_pending'">Re-bound. {{ RESTART_STEP }}</template>
+          <template v-if="binding.state === 'restart_pending'">Started over. {{ RESTART_STEP }}</template>
+          <template v-else-if="binding.state === 'bound'">Its node no longer has the chain this network was read on, so nothing moves here. If the node is syncing or on another network, fix it and clear the halt; start the network over only if the test network itself was reset.</template>
           <template v-else>This seed derives another treasury. Nothing is paid, swept or issued here until you act.</template>
         </p>
         <dl v-if="binding.bound_address" class="binding-pairs">
           <div><dt>Bound treasury</dt><dd>{{ binding.bound_address }}</dd></div>
           <div v-if="binding.derived_address"><dt>This seed's treasury</dt><dd>{{ binding.derived_address }}</dd></div>
         </dl>
-        <div v-if="binding.state === 'halted'" class="binding-actions">
-          <details class="binding-restore">
+        <div v-if="binding.start_over" class="binding-actions">
+          <details v-if="binding.state === 'halted'" class="binding-restore">
             <summary>Restore the right seed</summary>
             <ol><li v-for="step in RESTORE_STEPS" :key="step.text">{{ step.text }}<code v-if="step.command" class="binding-command">{{ step.command }}</code></li></ol>
           </details>
-          <RebindTreasury v-if="mayRebind && binding.bound_address && binding.derived_address" :network-id="binding.network_id" :name="nameOf(binding)"
-            :bound="binding.bound_address" :derived="binding.derived_address" @rebound="emit('rebound')" @changed="emit('rebound')" />
-          <p v-else-if="!mayRebind" class="s-muted m-0">Or ask a security administrator to re-bind it.</p>
+          <StartNetworkOver v-if="mayRebind && binding.bound_address" :network-id="binding.network_id"
+            :name="nameOf(binding)" :bound="binding.bound_address" :derived="binding.derived_address ?? binding.bound_address" :preview="binding.start_over"
+            @started="emit('rebound')" @changed="emit('rebound')" />
+          <p v-else-if="!mayRebind" class="s-muted m-0">Or ask a security administrator to start it over with this seed.</p>
         </div>
       </li>
     </ul>
@@ -32,7 +34,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import RebindTreasury from "./RebindTreasury.vue";
+import StartNetworkOver from "./StartNetworkOver.vue";
 import { RESTART_STEP, RESTORE_STEPS, haltedBindings, type TreasuryBinding } from "./treasuryBinding";
 
 const props = withDefaults(defineProps<{

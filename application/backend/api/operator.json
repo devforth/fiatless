@@ -446,7 +446,7 @@
           },
           {
             "name": "set-sweep-policy",
-            "description": "Sweep an active asset into the treasury: a deposit wallet that holds at least the minimum is swept, leaving the retained amount in it. A token needs its network's native asset swept first, because the native asset pays the token transfer's fee. The lane reads policies when it starts: recreate the api after this. Mainnet mounts no console door for it; this is the door there.",
+            "description": "Sweep an active asset into the treasury: a deposit wallet that holds at least the minimum is swept, leaving the retained amount in it. A token needs its network's native asset swept first, because the native asset pays the token transfer's fee. It applies at the planner's next pass, with no restart. The network's page in the console sets it too.",
             "flags": [
               {
                 "flag": "-asset <uuid>",

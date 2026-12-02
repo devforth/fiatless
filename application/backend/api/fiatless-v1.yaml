@@ -180,6 +180,37 @@ paths:
         '503':
           $ref: '#/components/responses/RatesUnavailable'
 
+  /coins:
+    get:
+      operationId: listCoins
+      tags: [Catalog]
+      summary: List coins
+      description: |
+        Every coin the install knows. An asset's `code` from `listAssets` is
+        its coin's code. A coin is quoted when it has rate sources; there is
+        no other switch. The call takes no query parameters.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: The coins.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoinList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /wallets:
     get:
       operationId: listWallets
@@ -1865,6 +1896,34 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Pass it back as `cursor` for the next page; null on the last page.
+
+    CoinList:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Coin'
+
+    Coin:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, symbol, logo_url]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        symbol:
+          type: string
+        logo_url:
+          type: [string, 'null']
+          description: A path on the install's own origin, such as `/static/btc.svg`; null when the coin has no logo.
 
     CreateWalletRequest:
       type: object

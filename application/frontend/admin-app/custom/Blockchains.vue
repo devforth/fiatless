@@ -21,7 +21,6 @@
       </ul>
     </div>
     <div class="console-stack">
-      <p v-if="listingNote" class="s-muted m-0">{{ listingNote }}</p>
       <p v-if="loading" role="status" class="s-card s-muted m-0 flex min-h-[72px] items-center px-4">Loading…</p>
       <div v-else-if="error" role="alert" class="s-card flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
         <p class="m-0 flex min-w-0 flex-[1_1_260px] items-center gap-3 font-semibold">
@@ -117,7 +116,6 @@ import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, type ChainRow, type ConfirmationRule } from "./chainStatus";
 import { confirmationsText, networkMark } from "./networkPage";
 import { answerOf } from "./sweeps";
-import { serverListingNote } from "./addToken";
 import type { Shortfall } from "./treasuryReceive";
 
 type Network = { id: string; name: string; network: string };
@@ -132,10 +130,9 @@ const mode = computed(() => resolveDeploymentMode(modeMeta.value));
 const otherMode = computed(() => (mode.value === "mainnet" ? "testnet" : "mainnet"));
 const modeTitle = computed(() => (mode.value === "mainnet" ? "Mainnet" : "Testnet"));
 const otherTitle = computed(() => (mode.value === "mainnet" ? "Testnet" : "Mainnet"));
-const listingNote = computed(() => serverListingNote(modeMeta.value));
 const mayOpen = computed(() => can(user.value, "blockchains:show"));
 // The same gate each dialog keeps for itself: no Add without a door behind it.
-const mayAdd = computed(() => !listingNote.value && can(user.value, "custom:blockchains.configure"));
+const mayAdd = computed(() => can(user.value, "custom:blockchains.configure"));
 
 const networks = ref<Network[]>([]);
 const status = ref<Status | null>(null);

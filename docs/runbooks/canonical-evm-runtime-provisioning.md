@@ -36,7 +36,8 @@ enable a mainnet network.
   validated before opening the database and is revalidated by `App.New`.
 - `EVM_OUTBOUND_ENABLED` composes payouts on mainnet as on testnet, and the
   sweep lane composes with no setting; a network's Auto sweep is its only
-  off, and payouts with it off draw on a treasury you fund yourself. Mainnet mounts no sweep route, so its sweep policies are set with
+  off, and payouts with it off draw on a treasury you fund yourself. Sweep
+  policies are set on the network's page in the console or with
   `fiatless set-sweep-policy` (`listing-a-token.md`, Sweeping). Canonical provisioning occurs before
   wallet allocation is composed. The admitted task set must contain only the
   exact `canonical-evm-*` plan described below.
@@ -200,7 +201,7 @@ blockchain ID, and a metadata digest. It does not hot-load the new network. On a
 controlled restart, the process must still resolve all references and pass node,
 signer, migration-1 binding, canonical provisioning, and task-plan admission; a
 network that fails its own checks is left out and named in `/readyz` while the
-others start. The route is not mounted on mainnet.
+others start. The route works the same on mainnet and testnet.
 
 This remains a restart-based control plane. Connection-time DNS validation and
 redirect refusal are enforced, but hot activation/removal is not implemented.
@@ -1469,7 +1470,7 @@ leg's own bytes can never land, and that proof is what releases it:
 
 - **A payout is failed only by a person**, through the audited door
   `POST /api/v1/admin/payouts/{id}/fail-consumed-nonce` (`admin:chains`,
-  mounted on mainnet too), which the console's Reconciliation page calls beside
+  in every mode), which the console's Reconciliation page calls beside
   the payout's case. It acts only on a decision the console recorded in the
   last five minutes: an `admin_console.withdrawals.fail_consumed_nonce` audit
   row by an admin user, naming this payout, the reason and the person's

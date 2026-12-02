@@ -16,6 +16,11 @@ func (a *App) StartTasks() error {
 	if a.WithdrawalExhaustionTask != nil {
 		planned = append(planned, *a.WithdrawalExhaustionTask)
 	}
+	if a.Repositories != nil && len(a.Chains) > 0 {
+		planned = append(planned, treasuryFreshnessTask(a.Repositories.DB, func() []chains.TreasuryFreshnessProbe {
+			return chains.CollectTreasuryFreshness(a.Chains)
+		}))
+	}
 	for _, chain := range a.Chains {
 		provider, ok := chain.(chains.TaskProvider)
 		if !ok {

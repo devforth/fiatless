@@ -59,6 +59,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodPost, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/coins/{id}/rate-sources", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodGet, "/api/v1/admin/treasury", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/admin/payouts/fee-estimate", []apiauth.Scope{apiauth.ScopeAdminChains}},
@@ -73,7 +74,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/admin/webhooks/private-addresses", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	// Custody: the console's operator key, never a merchant's.
 	{http.MethodGet, "/api/v1/admin/treasury-bindings", []apiauth.Scope{apiauth.ScopeAdminChains}},
-	{http.MethodPost, "/api/v1/admin/treasury-bindings/{id}/rebind", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/treasury-bindings/{id}/start-over", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps", []apiauth.Scope{apiauth.ScopeAdminSweep}},

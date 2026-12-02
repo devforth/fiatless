@@ -76,8 +76,8 @@ function withMode(t: { after(fn: () => void): void }, mode: string) {
   });
 }
 
-test("creating a coin: audited first, sent to the backend, AdminForth's own write aborted with the backend's id", async (t) => {
-  withMode(t, "testnet");
+for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, creating a coin: audited first, sent to the backend, AdminForth's own write aborted with the backend's id`, async (t) => {
+  withMode(t, mode);
   const priorKey = process.env.FIATLESS_API_KEY;
   process.env.FIATLESS_API_KEY = "coins-test-key";
   t.after(() => {
@@ -147,7 +147,7 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
   });
   assert.equal((await invoke(creator, withoutMeta)).redirectToRecordId, created.id);
   upstream = { status: 201, body: { code: "usdx" } };
-  assert.deepEqual(await invoke(creator), { ok: false, error: "The request failed with status 201" });
+  assert.deepEqual(await invoke(creator), { ok: false, error: "The backend sent an unexpected answer" });
   upstream = { status: 200, body: created };
   assert.deepEqual(await invoke(creator), { ok: false, error: "The request failed with status 200" });
   upstream = { status: 201, body: created };
@@ -168,7 +168,7 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
     error: "rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD (invalid_request)",
   });
   upstream = { status: 502, body: "bad gateway" };
-  assert.deepEqual(await invoke(creator), { ok: false, error: "The request failed with status 502" });
+  assert.deepEqual(await invoke(creator), { ok: false, error: "The backend answered 502" });
 
   // Round 30 F11's class: a value the backend refuses never reaches the append-only trail first.
   const kept = rows.length;
@@ -195,21 +195,3 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
   assert.equal(fetchMock.mock.callCount(), unreachable, "a call went out without a credential");
 });
 
-test("on mainnet, whose backend mounts no coin route, creating one is refused before the audit row or the call, naming the CLI", async (t) => {
-  withMode(t, "mainnet");
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "coins-test-key";
-  t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
-  });
-  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("404 page not found\n", { status: 404 }));
-  const { rows, order, adminforth } = fakeAdminforth({ ok: true });
-  const outcome = await hook({ record: { code: "usdx", name: "USD X", symbol: "USDX" }, adminUser: creator, resource, adminforth });
-  assert.equal(outcome.ok, false);
-  assert.match(String(outcome.error), /^On mainnet, networks and assets come from the server: list a token there with fiatless admit-asset, then fiatless enable-asset, as section 5 of the mainnet launch checklist shows\.$/);
-  assert.equal(outcome.redirectToRecordId, undefined);
-  assert.deepEqual(order, [], "a mainnet coin was recorded");
-  assert.equal(rows.length, 0);
-  assert.equal(fetchMock.mock.callCount(), 0, "a mainnet coin reached the backend");
-});

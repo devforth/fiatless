@@ -248,9 +248,9 @@ Operator actions (each records an audit_events row):
                Sweep an active asset into the treasury: a deposit wallet that
                holds at least the minimum is swept, leaving the retained amount
                in it. A token needs its network's native asset swept first,
-               because the native asset pays the token transfer's fee. The lane
-               reads policies when it starts: recreate the api after this.
-               Mainnet mounts no console door for it; this is the door there.
+               because the native asset pays the token transfer's fee. It
+               applies at the planner's next pass, with no restart. The
+               network's page in the console sets it too.
                -asset <uuid>        chain asset id
                -minimum <amount>    the least a wallet must hold to be swept
                -retain <amount>     what a sweep leaves in the wallet (0)
@@ -994,7 +994,7 @@ be accepted later: only accepting a later arrival of this asset here credits it.
 	if resolved.Status == "accepted" {
 		next = fmt.Sprintf(`The asset is now requested for the address and %d transaction(s) name its wallet.
 The confirmation worker posts what arrived to the customer and sends the
-merchant transaction.confirmed for each payment; the next sweep session takes it.`, resolved.Transactions)
+merchant transaction.confirmed for each payment; the planner's next pass sweeps it.`, resolved.Transactions)
 	}
 	fmt.Fprintf(output, `%s arrival %s (chain %s)
   customer:    %s (wallet %s)
@@ -1082,7 +1082,7 @@ be accepted later: only accepting a later arrival of this asset at an address cr
 	if resolved.Status == "accepted" {
 		next = fmt.Sprintf(`The asset is now requested at each address and %d transaction(s) name its customer.
 The confirmation worker posts what arrived to each customer and sends the
-merchant transaction.confirmed for each payment; the next sweep session takes it.`, resolved.Transactions)
+merchant transaction.confirmed for each payment; the planner's next pass sweeps it.`, resolved.Transactions)
 	}
 	fmt.Fprintf(output, `%s %d incident(s) of transaction %s (chain %s)
   asset:       %s
@@ -1323,7 +1323,7 @@ func runSetSweepPolicy(
   retain:      %s
   audit event: %s
 
-The lane reads policies when it starts: recreate the api for this one to apply.
+It applies at the planner's next pass, with no restart.
 `, policy.AssetKey, policy.BlockchainID, policy.MinimumSweepAmount, policy.RetainAmount, policy.AuditEventID)
 	return nil
 }

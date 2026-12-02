@@ -93,14 +93,14 @@ async function invoke(handler: Handler, adminUser: unknown, body?: unknown) {
   return { statusCode, result };
 }
 
-test("adding a chain needs custom:blockchains.configure, is recorded before the backend is called, and answered in the backend's words", async (t) => {
+for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, adding a chain needs custom:blockchains.configure, is recorded before the backend is called, and answered in the backend's words`, async (t) => {
   const events: string[] = [];
   const auditRows: Array<Record<string, unknown>> = [];
   const audit = { ok: true };
   const handlers = registerConsoleRoutes(events, auditRows, audit);
   const create = handlers.get("POST /admin/api/blockchains");
   assert.ok(create, "POST /admin/api/blockchains was not registered");
-  withMode(t, "testnet");
+  withMode(t, mode);
 
   const priorKey = process.env.FIATLESS_API_KEY;
   process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
@@ -166,41 +166,6 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
   assert.equal(unconfigured.statusCode, 503);
   assert.deepEqual(unconfigured.result, { error: "Backend API credential is not configured" });
   assert.equal(fetchMock.mock.callCount(), calls);
-});
-
-test("on mainnet, whose backend mounts neither, adding a chain refuses before an audit row or a call", async (t) => {
-  const events: string[] = [];
-  const auditRows: Array<Record<string, unknown>> = [];
-  const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
-  withMode(t, "mainnet");
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
-  t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
-  });
-  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("404 page not found\n", { status: 404 }));
-  const admin = session("security_admin", ["*"]);
-
-  for (const [route, req, said] of [
-    ["POST /admin/api/blockchains", { adminUser: admin, body: payload }, /^On mainnet, networks and assets come from the server: .*fiatless admit-asset/],
-    ["GET /admin/api/blockchains/evm/available", { adminUser: admin }, /^On mainnet, networks and assets come from the server: /],
-  ] as const) {
-    let statusCode = 200;
-    let result: unknown;
-    const response = {
-      setHeader() {},
-      status(value: number) { statusCode = value; return response; },
-      json(value: unknown) { result = value; },
-      send() {},
-      end() {},
-    };
-    await handlers.get(route)!(req as never, response as never);
-    assert.equal(statusCode, 403, route);
-    assert.match(String((result as { error?: unknown } | undefined)?.error), said, route);
-  }
-  assert.deepEqual(events, [], "a mainnet door wrote an audit row");
-  assert.equal(fetchMock.mock.callCount(), 0, "a mainnet door called the backend");
 });
 
 for (const mode of ["testnet", "mainnet"]) test(`on ${mode} a policy change is audited first, then forwarded to its network`, async (t) => {

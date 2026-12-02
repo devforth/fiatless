@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The operator's exit for an EVM payout whose nonce another transaction took. Mounted on mainnet too.
+// The operator's exit for an EVM payout whose nonce another transaction took.
 type ConsumedPayoutHandler struct {
 	db *gorm.DB
 }

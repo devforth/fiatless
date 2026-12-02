@@ -49,6 +49,12 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "coins.price_sources",
+    label: "Edit a coin's price sources",
+    description: "Which market each rate provider is asked for a coin's price. A wrong one prices the coin from another market.",
+    risk: "high",
+  },
+  {
     door: "confirmation_policy.configure",
     label: "Set a confirmation policy",
     description:
@@ -113,9 +119,9 @@ export const DOORS: readonly Door[] = [
   },
   {
     door: "treasury.rebind",
-    label: "Re-bind a halted treasury",
+    label: "Start a halted network over",
     description:
-      "Moves a network whose seed derives another treasury to this seed's treasury. Coins at the old treasury stay there until moved with the old seed.",
+      "Removes everything held about a network whose seed derives another treasury and binds it to this seed's. Coins on the chain stay where they are; only the old seed moves them.",
     risk: "high",
   },
   {

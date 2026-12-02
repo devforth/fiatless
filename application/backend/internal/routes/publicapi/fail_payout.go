@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The operator's exit for a queued payout that can never be paid. Mounted on mainnet too.
+// The operator's exit for a queued payout that can never be paid.
 type FailPayoutHandler struct {
 	db *gorm.DB
 }

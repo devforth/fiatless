@@ -47,18 +47,16 @@ type openAPIDocument struct {
 		URL string `yaml:"url"`
 	} `yaml:"servers"`
 	Paths map[string]map[string]struct {
-		Scopes      []string `yaml:"x-required-scopes"`
-		TestnetOnly bool     `yaml:"x-testnet-only"`
+		Scopes []string `yaml:"x-required-scopes"`
 	} `yaml:"paths"`
 }
 
 type documentedOperation struct {
 	file, scopes string
-	testnetOnly  bool
 }
 
 // Each route either router mounts is documented once, with its scopes; each documented operation is mounted on both
-// routers, or on the testnet one alone when it is x-testnet-only.
+// routers: no call is a mode's alone (owner, 11-23).
 func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 	documented := documentedOperations(t)
 	mounted := map[config.Mode]map[string]string{}
@@ -75,15 +73,10 @@ func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 		}
 	}
 	for key, operation := range documented {
-		_, onMainnet := mounted[config.ModeMainnet][key]
-		_, onTestnet := mounted[config.ModeTestnet][key]
-		switch {
-		case !onTestnet:
-			t.Errorf("%s documents %s but the testnet router does not mount it", operation.file, key)
-		case operation.testnetOnly && onMainnet:
-			t.Errorf("%s marks %s x-testnet-only but the mainnet router mounts it", operation.file, key)
-		case !operation.testnetOnly && !onMainnet:
-			t.Errorf("%s documents %s for both modes but the mainnet router does not mount it", operation.file, key)
+		for _, mode := range parityModes {
+			if _, ok := mounted[mode][key]; !ok {
+				t.Errorf("%s documents %s but the %s router does not mount it", operation.file, key, mode)
+			}
 		}
 	}
 }
@@ -120,8 +113,8 @@ func TestEverySweepOperationNeedsAdminSweepAndNoMerchantScope(t *testing.T) {
 	}
 }
 
-// Both files' operations by "METHOD /api/v1/path". The merchant file holds what a merchant key calls in both modes,
-// the operator file everything else.
+// Both files' operations by "METHOD /api/v1/path". The merchant file holds what a merchant key calls, the operator
+// file every admin-scoped call.
 func documentedOperations(t *testing.T) map[string]documentedOperation {
 	t.Helper()
 	operations := make(map[string]documentedOperation)
@@ -130,12 +123,12 @@ func documentedOperations(t *testing.T) map[string]documentedOperation {
 			if earlier, twice := operations[key]; twice {
 				t.Errorf("%s documents %s, which %s documents too", file, key, earlier.file)
 			}
-			operator := operation.testnetOnly || strings.Contains(operation.scopes, "admin:")
+			operator := strings.Contains(operation.scopes, "admin:")
 			switch {
 			case operator && file == openAPIPath:
-				t.Errorf("%s documents %s, an admin-scoped or testnet-only call; it belongs in %s", file, key, operatorAPIPath)
+				t.Errorf("%s documents %s, an admin-scoped call; it belongs in %s", file, key, operatorAPIPath)
 			case !operator && file == operatorAPIPath:
-				t.Errorf("%s documents %s, which a merchant key calls in both modes; it belongs in %s", file, key, openAPIPath)
+				t.Errorf("%s documents %s, which a merchant key calls; it belongs in %s", file, key, openAPIPath)
 			}
 			operations[key] = operation
 		}
@@ -165,7 +158,7 @@ func fileOperations(t *testing.T, file string) map[string]documentedOperation {
 				continue
 			}
 			operations[strings.ToUpper(method)+" "+prefix+path] = documentedOperation{
-				file: file, scopes: joinScopes(toScopes(operation.Scopes)), testnetOnly: operation.TestnetOnly,
+				file: file, scopes: joinScopes(toScopes(operation.Scopes)),
 			}
 		}
 	}
@@ -201,10 +194,10 @@ func runtimeOperations(t *testing.T, mode config.Mode) map[string]string {
 	return operations
 }
 
-// Every documented 401 and 403, in both files, is the body the spec names, on the router the call is mounted on.
+// Every documented 401 and 403, in both files, is the body the spec names, on both routers.
 func TestDocumentedAuthErrorsMatchTheSpec(t *testing.T) {
 	handler := publicapi.NewHandler(nil, testWebhookConfig)
-	routers := map[bool]http.Handler{false: parityRouter(handler, config.ModeMainnet), true: parityRouter(handler, config.ModeTestnet)}
+	routers := []http.Handler{parityRouter(handler, config.ModeMainnet), parityRouter(handler, config.ModeTestnet)}
 	checked := 0
 	for _, file := range paritySpecFiles {
 		doc := loadParitySpec(t, file)
@@ -215,18 +208,20 @@ func TestDocumentedAuthErrorsMatchTheSpec(t *testing.T) {
 				forbidden = parityMerchantSecret
 			}
 			for _, tc := range []struct{ status, secret string }{{"401", ""}, {"403", forbidden}} {
-				request := httptest.NewRequest(operation.method, operation.target, nil)
-				if tc.secret != "" {
-					request.Header.Set("Authorization", "Bearer "+tc.secret)
+				for _, router := range routers {
+					request := httptest.NewRequest(operation.method, operation.target, nil)
+					if tc.secret != "" {
+						request.Header.Set("Authorization", "Bearer "+tc.secret)
+					}
+					response := httptest.NewRecorder()
+					router.ServeHTTP(response, request)
+					if strconv.Itoa(response.Code) != tc.status {
+						t.Errorf("%s: %s: status %d, want %s", file, operation.name, response.Code, tc.status)
+						continue
+					}
+					assertParityBody(t, doc, operation, tc.status, response)
+					checked++
 				}
-				response := httptest.NewRecorder()
-				routers[operation.testnetOnly].ServeHTTP(response, request)
-				if strconv.Itoa(response.Code) != tc.status {
-					t.Errorf("%s: %s: status %d, want %s", file, operation.name, response.Code, tc.status)
-					continue
-				}
-				assertParityBody(t, doc, operation, tc.status, response)
-				checked++
 			}
 		}
 	}
@@ -430,7 +425,6 @@ func loadParitySpec(t *testing.T, file string) testutil.OpenAPIDocument {
 type parityOperation struct {
 	id, name, method, target string
 	scopes                   []string
-	testnetOnly              bool
 	responses                map[string]any
 }
 
@@ -449,7 +443,9 @@ func parityOperations(t *testing.T, doc testutil.OpenAPIDocument) []parityOperat
 			node, _ := raw.(map[string]any)
 			id, _ := node["operationId"].(string)
 			responses, _ := node["responses"].(map[string]any)
-			testnetOnly, _ := node["x-testnet-only"].(bool)
+			if _, marked := node["x-testnet-only"]; marked {
+				t.Errorf("%s %s is marked x-testnet-only; every call is mounted in both modes", method, path)
+			}
 			declared, _ := node["x-required-scopes"].([]any)
 			var scopes []string
 			for _, scope := range declared {
@@ -457,10 +453,9 @@ func parityOperations(t *testing.T, doc testutil.OpenAPIDocument) []parityOperat
 			}
 			operations = append(operations, parityOperation{
 				id: id, name: strings.ToUpper(method) + " " + path, method: strings.ToUpper(method),
-				target:      prefix + parityPathParameter.ReplaceAllString(path, "0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"),
-				scopes:      scopes,
-				testnetOnly: testnetOnly,
-				responses:   responses,
+				target:    prefix + parityPathParameter.ReplaceAllString(path, "0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"),
+				scopes:    scopes,
+				responses: responses,
 			})
 		}
 	}

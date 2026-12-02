@@ -40,13 +40,13 @@ Payouts from the treasury: search by reference, filter by status (Queued, Signin
 One row per customer id and deposit address, with its network and status: Ready, Syncing, or Failed with its reason. A customer's page shows the address and the newest payments. Nothing to press.
 
 ## Networks (/admin/resource/blockchains)
-This deployment's networks, each scanner's state and the confirmations each needs. Add lists a new EVM network or a token where the page offers it. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, Receive, Sweep now with the last sweep, the Auto sweep switch, and Count… (or Start counting…) for money that reached the treasury outside Fiatless. Its Details list the assets (on chain, deposits and payouts on or off, sweep minimum), one status row (scanner, last block, confirmations with Change, an EVM network's fee limits with Change, sweeping, last sweep, open cases), Recent sweeps (each sweep and gas top-up: Sweeping, Waiting for gas, Waiting with why, Done, Failed, or Cancelled when nothing left the address), and under Technical the sync and the identifiers, the treasury among them.
+This deployment's networks, each scanner's state and the confirmations each needs. Add lists a new EVM network or a token where the page offers it. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, Receive, Sweep now with the last sweep, the Auto sweep switch, and Count… (or Start counting…) for money that reached the treasury outside Fiatless. Its Details list the assets (on chain, deposits and payouts on or off, sweep minimum), one status row (scanner, last block, confirmations with Change, an EVM network's fee limits with Change, sweeping, last sweep, open cases), Recent sweeps (each sweep and gas top-up: Sweeping, Waiting for gas, Waiting with why, Done, Failed, or Cancelled when nothing left the address), and under Technical the sync and the identifiers, the treasury among them. A network whose treasury had activity on chain before Fiatless bound it says Used before Fiatless: if anyone else ever held its seed, a permit or permission they signed can still move its money; nothing is refused, and the remedy is moving its money to a treasury nobody else has held.
 
 ## Transactions (/admin/resource/wallet_transactions)
 Every movement on this deployment's addresses, the treasury's included: search by hash or id, filter by status (Reverted included), network, asset and time. A row opens its transaction's page. Nothing to press.
 
 ## Assets (/admin/resource/coins)
-Each coin, the networks that carry it, whether its deposits, payouts and sweeps are on, and its price. Add token lists a token where the page offers it; More holds New asset.
+Each coin, the networks that carry it, whether its deposits, payouts and sweeps are on, and its price. Add token lists a token where the page offers it; More holds New asset. A coin's page, /admin/resource/coins/show/ followed by the coin's id and opened from an asset row on a network's page, lists its price sources (the market each rate provider is asked for its price) with Edit price sources; the next price poll asks the new ones, and nothing else on the coin changes.
 
 ## Cases (/admin/cases)
 Everything waiting for a person, in four tabs. Payouts: reorged payouts and reconciliation cases, with Fail payout for a payout whose nonce another transaction took; a sweep's or a gas top-up's case waits here too, tagged Sweep or Gas top-up. Treasury: shortfalls with Top up, and money spent outside Fiatless with Acknowledge. Deposit gaps: Credit. Arrivals: an asset a payment left that the customer did not request, accepted or dismissed per customer. A case with no button says what to do and links its runbook.
@@ -77,6 +77,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:blockchains.configure`: Add on Networks and Add token on Assets; operator.
 - `custom:fee_policy.configure`: Change an EVM network's fee limits on its page; operator.
 - `custom:rate_sources.configure`: switch a source on Prices; operator.
+- `custom:coins.price_sources`: Edit price sources on a coin's page; operator.
 - `custom:sweeps.run`: Sweep now and Auto sweep on a network's page; operator.
 - `custom:sweeps.interval`: Interval on a network's Auto sweep, how long it waits between passes; operator.
 - `custom:treasury_incidents.acknowledge`: Acknowledge money spent outside Fiatless; operator.
@@ -86,7 +87,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:webhooks.private_addresses`: Block private addresses and its allowed list on Webhooks; security_admin only.
 - `custom:confirmation_policy.configure`: Change the confirmations a network needs; security_admin only.
 - `custom:treasury.count`: Count… and Start counting… on a network's page; security_admin only.
-- `custom:treasury.rebind`: Re-bind to this seed… on the red banner of a halted network; security_admin only.
+- `custom:treasury.rebind`: Start this network over with this seed… on the red banner of a halted network; security_admin only.
 - `custom:deposit_gaps.credit`: Credit on a deposit gap; security_admin only.
 - `custom:unrequested_arrivals.decide`: accept or dismiss an unrequested arrival; security_admin only.
 - `custom:withdrawals.fail`: Fail payout for one that can never be paid; security_admin only.
@@ -103,7 +104,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - Money reached the treasury outside Fiatless, such as a faucet or an exchange withdrawal: payouts cannot spend it until it is counted, with Count… on the network's page.
 - A customer's payment is missing: Payments, searched by the customer; a confirming one shows its count. Check the network's scanner on Networks.
 - Something needs a person: Cases, or Needs attention on Home.
-- A red banner says a network is halted: its seed derives another treasury than the bound one, so it pays, sweeps and issues nothing. Restore the right seed (the banner's steps), or a security_admin presses Re-bind to this seed…; coins at the old treasury stay there until moved with the old seed and counted.
+- A red banner says a network is halted: its seed derives another treasury than the bound one, so it pays, sweeps and issues nothing. Two ways on: restore the seed that derives the bound treasury (the banner's steps), or a security_admin presses Start this network over with this seed…, which removes everything Fiatless holds about that network (customer addresses, payments, payouts, its ledger) after the name is typed back, then binds it to this seed; restart the api and it scans from the node's head. Back up the database first; coins at the old treasury and old customer addresses stay there and only the old seed can move them, and the integration must create new customer addresses. It is refused while a payout or sweep there is unfinished. A network whose node lost its chain halts with `node_head_below_checkpoint`: a node syncing or on another network is fixed and the halt cleared; only a test network that was itself reset is started over with the same button, keeping its treasury bound; then restart the api.
 - A network's page says "USDT not swept" (any asset): a customer address's key derives another address, so that address's asset is set aside and nothing signs for it; the other addresses keep sweeping. Restore the seed that issued the address, then Return the set-aside item on Home.
 - Sweeping: on a network's page, Auto sweep turns automatic sweeping on or off, and Sweep now starts one.
 - An EVM payout waiting as `rpc_estimate_failed` may be priced above its network's fee limits: it goes out once fees fall, or raise the limits with Change on the network's page; that applies when the api restarts.

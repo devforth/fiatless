@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The operator's door for what one payment left at many customer addresses. Mounted on mainnet too.
+// The operator's door for what one payment left at many customer addresses.
 type PaymentArrivalsHandler struct {
 	db *gorm.DB
 }

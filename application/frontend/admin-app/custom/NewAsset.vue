@@ -23,19 +23,16 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useCoreStore } from "@/stores/core";
 import { Dialog, Input } from "@/afcl";
 import { can } from "./can";
-import { buildCoinRequest, serverListingNote } from "./addToken";
-import { runtimeModeMeta } from "./deploymentMode";
+import { buildCoinRequest } from "./addToken";
 import { errorMessageOf } from "./withdrawalForm";
 
 const props = defineProps<{ adminUser?: unknown }>();
 const emit = defineEmits<{ (e: "done"): void }>();
-const core = useCoreStore();
 
-// The console route and the backend enforce the same key; this only decides rendering. Mainnet has no such route.
-const mayCreate = computed(() => !serverListingNote(runtimeModeMeta(core.config)) && can(props.adminUser, "coins:create"));
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayCreate = computed(() => can(props.adminUser, "coins:create"));
 
 const code = ref("");
 const name = ref("");

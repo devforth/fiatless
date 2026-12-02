@@ -4,9 +4,8 @@ import type {
   AdminUser,
   IAdminForth,
 } from "adminforth";
-import { callFiatless, onMainnet } from "../api/fiatless.js";
+import { createCoin } from "../api/publicApi.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import { MAINNET_LISTING } from "../custom/addToken.js";
 import { errorMessageOf } from "../custom/withdrawalForm.js";
 import { sessionCan } from "../permissions.js";
 
@@ -41,8 +40,6 @@ async function createCoinThroughBackend({
   if (!sessionCan(adminUser, "coins:create")) {
     return { ok: false, error: "Your role does not hold coins:create" };
   }
-  // Mainnet's backend mounts no coin route: refused before the audit row.
-  if (onMainnet()) return { ok: false, error: MAINNET_LISTING };
   const body = coinRequestFromRecord(record);
   // The backend takes text instruments only: anything else would stay in the audit row it then refuses.
   if (!Object.values(body.rate_sources).every((instrument) => typeof instrument === "string")) {
@@ -63,14 +60,12 @@ async function createCoinThroughBackend({
   );
   if (!recorded.ok) return recorded;
 
-  const upstream = await callFiatless("/api/v1/coins", "POST", body);
-  if (!upstream.ok) return { ok: false, error: upstream.error };
-  const answer: unknown = await upstream.response.json().catch(() => null);
-  const id = isRecord(answer) && typeof answer.id === "string" ? answer.id : "";
-  if (upstream.response.status === 201 && id !== "") {
+  const answer = await createCoin(body);
+  const id = typeof answer.body.id === "string" ? answer.body.id : "";
+  if (answer.status === 201 && id !== "") {
     return { ok: false, error: null, redirectToRecordId: id };
   }
-  return { ok: false, error: errorMessageOf(answer, upstream.response.status) };
+  return { ok: false, error: errorMessageOf(answer.body, answer.status) };
 }
 
 // Coins are logical assets (USDT, ETH); the Assets page lists each one's deployments from chain_assets.

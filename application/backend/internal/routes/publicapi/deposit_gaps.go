@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The operator's door for a deposit no decoder understood. Mounted on mainnet too.
+// The operator's door for a deposit no decoder understood.
 type DepositGapHandler struct {
 	db *gorm.DB
 }
