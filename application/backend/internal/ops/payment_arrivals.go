@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"fiatless/internal/depositrecon"
 	"fiatless/internal/ledger"
@@ -28,19 +29,28 @@ const (
 // The most arrivals the console's accept names in one decision: naming rewrites each, and the console waits 60 s.
 const ConsoleAcceptArrivals = 100_000
 
-// One payment's open unrequested arrivals of one asset: the open incidents holding an undecided arrival of it.
+// One payment and what it left undecided at customer addresses, per asset.
+type PaymentReview struct {
+	TransactionID uuid.UUID         `json:"transaction_id"`
+	NetworkID     uuid.UUID         `json:"network_id"`
+	TxHash        string            `json:"tx_hash"`
+	Arrivals      []PaymentArrivals `json:"arrivals"`
+}
+
+// One payment's open unrequested arrivals of one asset: the open incidents holding an undecided arrival of it. The
+// payment's own fields are the review's, said once.
 type PaymentArrivals struct {
-	TransactionID uuid.UUID `json:"transaction_id"`
-	NetworkID     uuid.UUID `json:"network_id"`
-	TxHash        string    `json:"tx_hash"`
-	ChainAssetID  uuid.UUID `json:"chain_asset_id"`
+	TransactionID uuid.UUID `json:"-"`
+	NetworkID     uuid.UUID `json:"-"`
+	TxHash        string    `json:"-"`
+	ChainAssetID  uuid.UUID `json:"asset_id"`
 	Symbol        string    `json:"symbol"`
 	Incidents     int       `json:"incidents"`
 	// What is undecided at those addresses, any payment's, and its review.
 	Amount string `json:"amount"`
 	Review string `json:"review"`
 	// The incidents that also hold another payment's undecided arrival, decided with this one's, and that amount.
-	Shared       int    `json:"shared"`
+	Shared       int    `json:"shared_incidents"`
 	SharedAmount string `json:"shared_amount"`
 }
 
@@ -64,27 +74,36 @@ type ResolvePaymentArrivalsRequest struct {
 type ResolvedPaymentArrivals struct {
 	TransactionID uuid.UUID `json:"transaction_id"`
 	NetworkID     uuid.UUID `json:"network_id"`
-	ChainAssetID  uuid.UUID `json:"chain_asset_id"`
+	ChainAssetID  uuid.UUID `json:"asset_id"`
 	// accepted or dismissed.
 	Status    string `json:"status"`
 	Incidents int    `json:"incidents"`
 	// What the incidents' decisions credit or cover, together.
-	Amount              string    `json:"amount"`
-	DecidedBy           string    `json:"decided_by"`
-	Reason              string    `json:"reason"`
-	AuditEventID        uuid.UUID `json:"audit_event_id"`
-	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+	Amount       string    `json:"amount"`
+	DecidedBy    string    `json:"by"`
+	DecidedAt    time.Time `json:"at"`
+	Reason       string    `json:"reason"`
+	AuditEventID uuid.UUID `json:"audit_event_id"`
+	// The decision's console audit row; nil for one the CLI made.
+	ConsoleAuditEventID *uuid.UUID `json:"console_audit_event_id"`
 	// Accept only: the transactions whose effects now name a customer's wallet.
 	Transactions int `json:"transactions"`
 }
 
 // What a payment left undecided at customer addresses, per asset, as resolve-payment-arrivals takes it back.
-func ReviewPaymentArrivals(ctx context.Context, db *gorm.DB, transactionID uuid.UUID) ([]PaymentArrivals, error) {
+func ReviewPaymentArrivals(ctx context.Context, db *gorm.DB, transactionID uuid.UUID) (PaymentReview, error) {
 	if db == nil || transactionID == uuid.Nil {
-		return nil, fmt.Errorf("%w: a payment is required", ErrInvalidUnrequestedArrival)
+		return PaymentReview{}, fmt.Errorf("%w: a payment is required", ErrInvalidUnrequestedArrival)
 	}
-	var reviewed []PaymentArrivals
+	reviewed := PaymentReview{TransactionID: transactionID, Arrivals: []PaymentArrivals{}}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		switch err := tx.Raw(`SELECT blockchain_id, COALESCE(tx_hash, '') FROM chain_transactions WHERE id = ?`,
+			transactionID).Row().Scan(&reviewed.NetworkID, &reviewed.TxHash); {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%w: no payment %s", ErrUnrequestedArrivalNotFound, transactionID)
+		case err != nil:
+			return fmt.Errorf("find the payment: %w", err)
+		}
 		var assets []uuid.UUID
 		// Each event's effects by key; OFFSET 0 keeps stale statistics from planning every event against every effect.
 		found := tx.Raw(`
@@ -100,9 +119,6 @@ func ReviewPaymentArrivals(ctx context.Context, db *gorm.DB, transactionID uuid.
 		if found.Error != nil {
 			return fmt.Errorf("list the assets the payment paid: %w", found.Error)
 		}
-		if found.RowsAffected == 0 {
-			return fmt.Errorf("%w: no payment %s", ErrUnrequestedArrivalNotFound, transactionID)
-		}
 		for _, asset := range assets {
 			if asset == uuid.Nil {
 				continue
@@ -112,7 +128,7 @@ func ReviewPaymentArrivals(ctx context.Context, db *gorm.DB, transactionID uuid.
 				return err
 			}
 			if arrivals.Incidents > 0 {
-				reviewed = append(reviewed, arrivals)
+				reviewed.Arrivals = append(reviewed.Arrivals, arrivals)
 			}
 		}
 		return nil
@@ -148,9 +164,9 @@ func ResolvePaymentArrivals(
 		return ResolvedPaymentArrivals{}, false, fmt.Errorf("%w: the review must be the 16 hex characters "+
 			"payment-arrivals prints", ErrInvalidUnrequestedArrival)
 	}
-	resolved := ResolvedPaymentArrivals{
-		TransactionID: request.TransactionID, ChainAssetID: request.ChainAssetID,
-		ConsoleAuditEventID: request.ConsoleAuditEventID,
+	resolved := ResolvedPaymentArrivals{TransactionID: request.TransactionID, ChainAssetID: request.ChainAssetID}
+	if request.ConsoleAuditEventID != uuid.Nil {
+		resolved.ConsoleAuditEventID = &request.ConsoleAuditEventID
 	}
 	decided := false
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -293,7 +309,7 @@ func ResolvePaymentArrivals(
 		resolved.Status, resolved.Incidents, resolved.Amount = status, len(incidents), amount.String()
 		resolved.DecidedBy, resolved.Reason, resolved.AuditEventID = person, reason, auditID
 		decided = true
-		return nil
+		return tx.Raw(`SELECT occurred_at FROM audit_events WHERE id = ?`, auditID).Row().Scan(&resolved.DecidedAt)
 	})
 	var databaseError *pgconn.PgError
 	if errors.As(err, &databaseError) && databaseError.Code == "53200" {
@@ -787,14 +803,18 @@ func repeatPaymentDecision(tx *gorm.DB, resolved *ResolvedPaymentArrivals, statu
 		ID           uuid.UUID      `gorm:"column:id"`
 		Action       string         `gorm:"column:action"`
 		ActorID      string         `gorm:"column:actor_id"`
+		OccurredAt   time.Time      `gorm:"column:occurred_at"`
 		Reason       sql.NullString `gorm:"column:reason"`
 		Incidents    sql.NullString `gorm:"column:incidents"`
 		Amount       sql.NullString `gorm:"column:amount"`
 		Transactions sql.NullString `gorm:"column:transactions"`
+		Console      *uuid.UUID     `gorm:"column:console_audit_event_id"`
 	}
 	found := tx.Raw(`
-		SELECT id, action, actor_id, metadata ->> 'reason' AS reason, metadata ->> 'incidents' AS incidents,
-		       metadata ->> 'amount' AS amount, metadata ->> 'transactions' AS transactions
+		SELECT id, action, actor_id, occurred_at, metadata ->> 'reason' AS reason,
+		       metadata ->> 'incidents' AS incidents, metadata ->> 'amount' AS amount,
+		       metadata ->> 'transactions' AS transactions,
+		       (metadata ->> 'console_audit_event_id')::uuid AS console_audit_event_id
 		  FROM audit_events
 		 WHERE action IN ('unrequested_arrival.payment_accepted', 'unrequested_arrival.payment_dismissed')
 		   AND target_type = 'chain_transaction' AND target_id = ? AND metadata ->> 'chain_asset_id' = ?
@@ -814,6 +834,8 @@ func repeatPaymentDecision(tx *gorm.DB, resolved *ResolvedPaymentArrivals, statu
 	}
 	resolved.Status, resolved.DecidedBy, resolved.Reason, resolved.AuditEventID = status, earlier.ActorID,
 		earlier.Reason.String, earlier.ID
+	// The first decision's, never this request's: the repeat writes nothing.
+	resolved.DecidedAt, resolved.ConsoleAuditEventID = earlier.OccurredAt, earlier.Console
 	resolved.Amount = earlier.Amount.String
 	resolved.Incidents, _ = strconv.Atoi(earlier.Incidents.String)
 	resolved.Transactions, _ = strconv.Atoi(earlier.Transactions.String)

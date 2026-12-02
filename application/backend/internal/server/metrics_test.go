@@ -25,7 +25,7 @@ func TestAFailedScrapeLogsWhy(t *testing.T) {
 	router := routes.NewRouter()
 	registerMetricsRoute(router, newMetricsCollector(nil, nil, nil))
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil))
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/admin/metrics", nil))
 	if response.Code != http.StatusServiceUnavailable || !strings.Contains(logs.String(), "the metrics scrape failed") ||
 		!strings.Contains(logs.String(), "metrics collector has no database") {
 		t.Fatalf("a failed scrape answered %d and logged %q, want 503 and its cause", response.Code, logs.String())
@@ -89,7 +89,7 @@ func TestMetricsCollectorRefusesWithoutDatabase(t *testing.T) {
 }
 
 func TestMetricsRouteRequiresAnExplicitPolicy(t *testing.T) {
-	scopes, protected := requiredScopes("GET", "/api/v1/metrics")
+	scopes, protected := requiredScopes("GET", "/api/v1/admin/metrics")
 	if !protected {
 		t.Fatal("metrics route has no authorization policy")
 	}

@@ -85,7 +85,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	native := provisioning.DeriveCanonicalAssetID(
 		constants.GetEthereumBlockchainID(models.EthereumMainnet), "native").String()
 	for _, path := range []string{
-		"/livez", "/readyz", "/api/v1/metrics", "/api/v1/networks", "/api/v1/assets",
+		"/livez", "/readyz", "/api/v1/admin/metrics", "/api/v1/networks", "/api/v1/assets",
 		"/api/v1/balances?network=" + ethereum, "/api/v1/wallets", "/api/v1/transactions",
 		"/api/v1/webhook-endpoints", "/api/v1/webhook-deliveries", "/api/v1/admin/treasury",
 	} {
@@ -110,10 +110,10 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 
 	// Not vacuous: each source carries what it exists to say.
 	for label, want := range map[string]string{
-		"GET /readyz":         "Bitcoin requires BITCOIN_HISTORY_INDEX_URL",
-		"database":            *allocated.Address,
-		"process log":         "canonical EVM runtime provisioned",
-		"GET /api/v1/metrics": "fiatless_",
+		"GET /readyz":               "Bitcoin requires BITCOIN_HISTORY_INDEX_URL",
+		"database":                  *allocated.Address,
+		"process log":               "canonical EVM runtime provisioned",
+		"GET /api/v1/admin/metrics": "fiatless_",
 	} {
 		if !strings.Contains(outputs[label], want) {
 			t.Fatalf("%s does not say %q, so its silence about the seed proves nothing:\n%s",

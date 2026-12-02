@@ -81,9 +81,10 @@ export function paymentArrivalsAttestation(decision: PaymentArrivalsDecision) {
   };
 }
 
-/** Exactly the backend's request: nothing the browser sent rides along. */
+/** Exactly the backend's request: nothing the browser sent rides along. The audit row names the asset as it did. */
 export function toPaymentArrivalsRequest(decision: PaymentArrivalsDecision, consoleAuditEventId: string) {
-  return { ...paymentArrivalsAttestation(decision), console_audit_event_id: consoleAuditEventId };
+  const { chain_asset_id: asset_id, ...decided } = paymentArrivalsAttestation(decision);
+  return { asset_id, ...decided, console_audit_event_id: consoleAuditEventId };
 }
 
 // The backend's refusal names the customer and the figures; it is shown as it came.

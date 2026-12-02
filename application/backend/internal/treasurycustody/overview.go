@@ -61,7 +61,8 @@ type LastCount struct {
 }
 
 type Funding struct {
-	Counted      bool       `json:"counted"`
+	// The ledger counts the treasury's outside movements by itself; the asset's counted is an amount.
+	Automatic    bool       `json:"automatic"`
 	Reason       *string    `json:"reason"`
 	CountedSince *time.Time `json:"counted_since"`
 	LastCount    *LastCount `json:"last_count"`
@@ -90,9 +91,10 @@ type AssetOverview struct {
 }
 
 type NetworkOverview struct {
-	NetworkID uuid.UUID       `json:"network_id"`
-	Name      string          `json:"name"`
-	Namespace string          `json:"namespace"`
+	NetworkID uuid.UUID `json:"network_id"`
+	Name      string    `json:"name"`
+	// Nil before the network's runtime identity exists.
+	Namespace *string         `json:"namespace"`
 	Assets    []AssetOverview `json:"assets"`
 }
 
@@ -339,9 +341,10 @@ func Overview(
 	}
 	for _, row := range rows {
 		if len(networks) == 0 || networks[len(networks)-1].NetworkID != row.NetworkID {
-			networks = append(networks, NetworkOverview{
-				NetworkID: row.NetworkID, Name: row.Name, Namespace: row.Namespace, Assets: []AssetOverview{},
-			})
+			networks = append(networks, NetworkOverview{NetworkID: row.NetworkID, Name: row.Name, Assets: []AssetOverview{}})
+			if row.Namespace != "" {
+				networks[len(networks)-1].Namespace = &row.Namespace
+			}
 			records, err := repositories.ProjectBalances(ctx, db, row.NetworkID)
 			if err != nil {
 				return nil, err
@@ -382,7 +385,7 @@ func Overview(
 func assetOverview(row overviewRow) (AssetOverview, error) {
 	asset := AssetOverview{
 		AssetID: row.AssetID, Symbol: row.Symbol, Decimals: row.Decimals, GapState: GapNotRead, Payable: "0",
-		Funding: Funding{Counted: row.FundingCounted, Reason: row.FundingReason, CountedSince: row.CountedSince},
+		Funding: Funding{Automatic: row.FundingCounted, Reason: row.FundingReason, CountedSince: row.CountedSince},
 	}
 	if row.LastPosition != nil && row.LastAt != nil && row.LastBy != nil && row.LastAmount != nil {
 		asset.Funding.LastCount = &LastCount{

@@ -240,7 +240,7 @@ func TestAPinnedReadingIsNotHeld(t *testing.T) {
 		        clock_timestamp())`,
 		audit, f.native.String(), f.networkID.String())
 	if _, err := ops.CountTreasury(context.Background(), f.db, ops.CountRequest{
-		NetworkID: f.networkID, ChainAssetID: f.native, Position: 90, ExpectedGap: "1.5",
+		ChainAssetID: f.native, Position: 90, ExpectedGap: "1.5",
 		Reason: "opening balance", ConsoleAuditEventID: audit, Operator: "reader-test",
 	}, confirmationworker.PostingPaths()); err != nil {
 		t.Fatalf("count the treasury at 90: %v", err)

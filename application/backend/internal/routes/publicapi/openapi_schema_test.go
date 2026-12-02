@@ -94,32 +94,33 @@ type doorRefusal struct {
 
 // api/fiatless-operator.yaml's operations.
 var operatorOperationBodies = map[string]openAPIBodies{
+	"listRateSources":    {responses: map[string]any{"200": rateSourcesResponse{}}},
 	"setRateSourceState": {request: setRateSourceRequest{}, responses: map[string]any{"200": sourceStateResponse{}}},
 	// Prometheus text: no JSON body, but its errors are the envelope.
 	"getMetrics":        {},
 	"getTreasury":       {responses: map[string]any{"200": treasuryOverviewResponse{}}},
 	"estimatePayoutFee": {responses: map[string]any{"200": payoutFeeEstimateResponse{}}},
-	// A refused Count names its rule, which the shared envelope has no field for.
+	// One refusal body on every door here; a refused Count also names its not-settled reason.
 	"countTreasury": {request: countTreasuryRequest{}, responses: map[string]any{
-		"201": ops.TreasuryCount{}, "409": countConflict{},
+		"201": ops.TreasuryCount{}, "409": refusalBody{},
 	}},
 	"failConsumedNoncePayout": {request: failConsumedPayoutRequest{}, responses: map[string]any{
-		"200": ops.FailedConsumedPayout{}, "409": consumedPayoutConflict{},
+		"200": ops.FailedConsumedPayout{}, "409": refusalBody{},
 	}},
 	"failPayout": {request: failPayoutRequest{}, responses: map[string]any{
-		"200": ops.FailedPayout{}, "409": failPayoutConflict{},
+		"200": ops.FailedPayout{}, "409": refusalBody{},
 	}},
 	"creditDepositGap": {request: creditDepositGapRequest{}, responses: map[string]any{
-		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": depositGapConflict{},
+		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": refusalBody{},
 	}},
-	"reviewPaymentArrivals": {responses: map[string]any{"200": paymentArrivalsResponse{}}},
-	"listTreasuryBindings":  {responses: map[string]any{"200": treasuryBindingsResponse{}}},
+	"reviewUnrequestedArrivals": {responses: map[string]any{"200": ops.PaymentReview{}}},
+	"listTreasuryBindings":      {responses: map[string]any{"200": treasuryBindingsResponse{}}},
 	// The door makes its removed counts before it reads them in.
 	"startNetworkOver": {madeMaps: true, request: startOverRequest{}, responses: map[string]any{
-		"200": ops.ReboundTreasury{}, "409": rebindConflict{},
+		"200": ops.ReboundTreasury{}, "409": refusalBody{},
 	}},
-	"resolvePaymentArrivals": {request: resolvePaymentArrivalsRequest{}, responses: map[string]any{
-		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": paymentArrivalsConflict{},
+	"resolveUnrequestedArrivals": {request: resolvePaymentArrivalsRequest{}, responses: map[string]any{
+		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": refusalBody{},
 	}},
 
 	"sweepNow": {request: sweeps.SweepNowRequest{}, responses: map[string]any{
@@ -268,12 +269,12 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 	for operationID, call := range map[string]apiHandler{
 		"getWallet": handler.GetWallet, "getTransaction": handler.GetTransaction, "getPayout": handler.GetWithdrawal,
 		"disableWebhookEndpoint": handler.DisableWebhookEndpoint, "rotateWebhookEndpointSecret": handler.RotateWebhookEndpointSecret,
-		"replayWebhookDelivery":   handler.ReplayWebhookDelivery,
-		"failConsumedNoncePayout": NewConsumedPayoutHandler(nil).Fail,
-		"failPayout":              NewFailPayoutHandler(nil).Fail,
-		"creditDepositGap":        NewDepositGapHandler(nil).Credit,
-		"reviewPaymentArrivals":   NewPaymentArrivalsHandler(nil).Review,
-		"resolvePaymentArrivals":  NewPaymentArrivalsHandler(nil).Resolve,
+		"replayWebhookDelivery":      handler.ReplayWebhookDelivery,
+		"failConsumedNoncePayout":    NewConsumedPayoutHandler(nil).Fail,
+		"failPayout":                 NewFailPayoutHandler(nil).Fail,
+		"creditDepositGap":           NewDepositGapHandler(nil).Credit,
+		"reviewUnrequestedArrivals":  NewPaymentArrivalsHandler(nil).Review,
+		"resolveUnrequestedArrivals": NewPaymentArrivalsHandler(nil).Resolve,
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/", nil)
 		request.SetPathValue("id", "not-a-uuid")
@@ -316,16 +317,18 @@ func TestARateFromEveryProviderMatchesTheSpec(t *testing.T) {
 			Price: price, SourceUpdatedAt: &now, ReceivedAt: now,
 		})
 	}
-	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?codes=btc", nil))
-	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
+	store.catalogue = []string{"btc"}
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/admin/rates/sources", nil))
+	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRateSources, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status %d; body=%s", response.Code, response.Body.String())
 	}
-	var body ratesResponse
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || len(body.Data) != 1 || len(body.Data[0].Sources) != 5 {
+	var body rateSourcesResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || len(body.Observations) != 5 ||
+		slices.ContainsFunc(body.Observations, func(seen rateObservation) bool { return !seen.Contributes }) {
 		t.Fatalf("the fixture must put all five providers behind one price: %s", response.Body.String())
 	}
-	assertMatchesSpec(t, "listRates", response.Code, response.Body.Bytes())
+	assertMatchesSpec(t, "listRateSources", response.Code, response.Body.Bytes())
 }
 
 var openAPISpecs = map[string]func() (testutil.OpenAPIDocument, error){

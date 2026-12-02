@@ -179,10 +179,11 @@ test("a submission is checked at the boundary, and only with the amount typed ba
   for (const body of [null, undefined, "text", []]) assert.equal(refused(body).ok, false, String(body));
 });
 
-test("the backend gets exactly its six fields, with the console's audit event", () => {
+test("the backend gets exactly its five fields, with the console's audit event: the asset names its network", () => {
   const request = countTreasuryRequest(valid, "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d");
-  assert.deepEqual(request, { ...valid, console_audit_event_id: "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d" });
-  assert.deepEqual(Object.keys(request).sort(), ["chain_asset_id", "console_audit_event_id", "expected_gap", "network_id", "position", "reason"]);
+  const { network_id: _network, chain_asset_id: asset_id, ...counted } = valid;
+  assert.deepEqual(request, { asset_id, ...counted, console_audit_event_id: "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d" });
+  assert.deepEqual(Object.keys(request).sort(), ["asset_id", "console_audit_event_id", "expected_gap", "position", "reason"]);
 });
 
 test("the dialog posts the reading it showed, and what was typed", () => {

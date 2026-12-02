@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"fiatless/internal/ops"
-	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
 
 	"github.com/google/uuid"
@@ -23,14 +22,6 @@ func NewFailPayoutHandler(db *gorm.DB) *FailPayoutHandler {
 
 func (h *FailPayoutHandler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/admin/payouts/{id}/fail", adaptError(h.Fail))
-}
-
-type failPayoutConflict struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-	RequestID string `json:"request_id"`
 }
 
 type failPayoutRequest struct {
@@ -66,10 +57,7 @@ func (h *FailPayoutHandler) Fail(w http.ResponseWriter, r *http.Request) error {
 	var refusal *ops.FailPayoutRefusal
 	switch {
 	case errors.As(err, &refusal):
-		var body failPayoutConflict
-		body.Error.Code, body.Error.Message = refusal.Code, refusal.Message
-		body.RequestID = reqctx.RequestID(r.Context())
-		return writeJSON(w, http.StatusConflict, body)
+		return refuse(w, r, refusalDetail{Code: refusal.Code, Message: refusal.Message})
 	case errors.Is(err, ops.ErrInvalidFailPayout):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrFailPayoutNotFound):

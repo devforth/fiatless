@@ -359,7 +359,7 @@ func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *test
 			defer cancel()
 			started := time.Now()
 			reviewed, err := ops.ReviewPaymentArrivals(review, door, payment)
-			if err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n {
+			if err != nil || len(reviewed.Arrivals) != 1 || reviewed.Arrivals[0].Incidents != n {
 				t.Fatalf("review within %s = %+v, %v; want one asset holding %d incidents", paymentReviewBudget,
 					reviewed, err, n)
 			}
@@ -369,7 +369,7 @@ func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *test
 			started = time.Now()
 			resolved, decided, err := ops.ResolvePaymentArrivals(decision, door, ops.ResolvePaymentArrivalsRequest{
 				TransactionID: payment, ChainAssetID: f.token, Outcome: c.outcome,
-				ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
+				ExpectedIncidents: reviewed.Arrivals[0].Incidents, ExpectedAmount: reviewed.Arrivals[0].Amount, Review: reviewed.Arrivals[0].Review,
 				Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
 			if err != nil || !decided || resolved.Incidents != n ||
 				(c.outcome == ops.ArrivalAccept && resolved.Transactions != c.payments) {
@@ -410,14 +410,14 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 	review, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	reviewed, err := ops.ReviewPaymentArrivals(review, door, payment)
-	if err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n || reviewed[0].Shared != n {
+	if err != nil || len(reviewed.Arrivals) != 1 || reviewed.Arrivals[0].Incidents != n || reviewed.Arrivals[0].Shared != n {
 		t.Fatalf("review = %+v, %v; want %d incidents, each sharing the other payments", reviewed, err, n)
 	}
 	decision, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	resolved, decided, err := ops.ResolvePaymentArrivals(decision, door, ops.ResolvePaymentArrivalsRequest{
 		TransactionID: payment, ChainAssetID: f.token, Outcome: ops.ArrivalAccept,
-		ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
+		ExpectedIncidents: reviewed.Arrivals[0].Incidents, ExpectedAmount: reviewed.Arrivals[0].Amount, Review: reviewed.Arrivals[0].Review,
 		Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
 	if err != nil || !decided || resolved.Incidents != n || resolved.Transactions != payments {
 		t.Fatalf("the accept = %+v, %v, %v; want %d incidents across %d payments", resolved, decided, err, n,
@@ -601,7 +601,7 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 
 	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
 	                    WHERE external_id LIKE 'many-%'`)
-	var reviewed []ops.PaymentArrivals
+	var reviewed ops.PaymentReview
 	if err := door.Transaction(func(tx *gorm.DB) error {
 		review, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -621,7 +621,7 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 				events, arrivals, 4*arrivals, 3*arrivals)
 		}
 		return nil
-	}); err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n || reviewed[0].Shared != n {
+	}); err != nil || len(reviewed.Arrivals) != 1 || reviewed.Arrivals[0].Incidents != n || reviewed.Arrivals[0].Shared != n {
 		t.Fatalf("review = %+v, %v; want %d incidents, each sharing the other payments", reviewed, err, n)
 	}
 	// The naming statement as the door sends it, kept to be planned again below.
@@ -642,7 +642,7 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 	started = time.Now()
 	resolved, decided, err := ops.ResolvePaymentArrivals(decision, door, ops.ResolvePaymentArrivalsRequest{
 		TransactionID: payment, ChainAssetID: f.token, Outcome: ops.ArrivalAccept,
-		ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
+		ExpectedIncidents: reviewed.Arrivals[0].Incidents, ExpectedAmount: reviewed.Arrivals[0].Amount, Review: reviewed.Arrivals[0].Review,
 		Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
 	if err != nil || !decided || resolved.Incidents != n || resolved.Transactions != payments {
 		t.Fatalf("the accept = %+v, %v, %v; want %d incidents across %d payments", resolved, decided, err, n,

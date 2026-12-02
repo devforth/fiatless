@@ -46,14 +46,14 @@ func TestABodyWithACaseVariantOrRepeatedMemberIsRefused(t *testing.T) {
 		`{"code":"btc","provider":"bitstamp","enabled":false,"enabled":true,"reason":"weekly review"}`,
 	} {
 		store := &recordingRateStore{}
-		response := post(NewRatesHandler(store, rates.Policy{}, true).SetRateSource, "/api/v1/rates/sources", body)
+		response := post(NewRatesHandler(store, rates.Policy{}, true).SetRateSource, "/api/v1/admin/rates/sources", body)
 		if response.Code != http.StatusBadRequest || store.calls != 0 {
 			t.Errorf("%s = %d with %d writes (enabled=%v), want 400 and none", body, response.Code, store.calls,
 				store.enabled)
 		}
 	}
 	store := &recordingRateStore{}
-	if response := post(NewRatesHandler(store, rates.Policy{}, true).SetRateSource, "/api/v1/rates/sources",
+	if response := post(NewRatesHandler(store, rates.Policy{}, true).SetRateSource, "/api/v1/admin/rates/sources",
 		`{"code":"btc","provider":"bitstamp","enabled":false,"reason":"weekly review"}`); response.Code !=
 		http.StatusOK || store.calls != 1 || store.enabled {
 		t.Fatalf("the exact body = %d with %d writes (enabled=%v), want 200 and one disabling write", response.Code,

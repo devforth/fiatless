@@ -56,11 +56,12 @@ type FailConsumedPayoutRequest struct {
 	Operator string
 }
 
+// The CLI prints every field; the door sends what is not the payout's own (getPayout reads its status).
 type FailedConsumedPayout struct {
-	WithdrawalID        uuid.UUID `json:"withdrawal_id"`
+	WithdrawalID        uuid.UUID `json:"payout_id"`
 	NetworkID           uuid.UUID `json:"network_id"`
-	Status              string    `json:"status"`
-	FailureCode         string    `json:"failure_code"`
+	Status              string    `json:"-"`
+	FailureCode         string    `json:"-"`
 	TxHash              string    `json:"tx_hash"`
 	Nonce               string    `json:"nonce"`
 	ProofBlockPosition  int64     `json:"proof_block_position"`
@@ -69,7 +70,8 @@ type FailedConsumedPayout struct {
 	ReleasedHolds       int64     `json:"released_holds"`
 	AuditEventID        uuid.UUID `json:"audit_event_id"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
-	FailedBy            string    `json:"failed_by"`
+	FailedBy            string    `json:"by"`
+	FailedAt            time.Time `json:"at"`
 }
 
 type consumedPayoutAllocation struct {
@@ -239,7 +241,7 @@ func FailConsumedPayout(
 			FailureCode: ConsumedPayoutCode, TxHash: allocation.TxHash, Nonce: allocation.Nonce,
 			ProofBlockPosition: proof.Position, ProofBlockHash: proof.Hash, AccountNonce: proof.AccountNonce,
 			ReleasedHolds: released, AuditEventID: auditID, ConsoleAuditEventID: request.ConsoleAuditEventID,
-			FailedBy: person,
+			FailedBy: person, FailedAt: now,
 		}
 		return nil
 	})

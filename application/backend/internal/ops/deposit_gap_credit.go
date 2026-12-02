@@ -63,20 +63,20 @@ type CreditDepositGapRequest struct {
 type DepositGapCredit struct {
 	ID                  uuid.UUID `gorm:"column:id" json:"id"`
 	NetworkID           uuid.UUID `gorm:"column:blockchain_id" json:"network_id"`
-	DepositWalletID     uuid.UUID `gorm:"column:deposit_wallet_id" json:"deposit_wallet_id"`
-	ChainAssetID        uuid.UUID `gorm:"column:chain_asset_id" json:"chain_asset_id"`
+	DepositWalletID     uuid.UUID `gorm:"column:deposit_wallet_id" json:"wallet_id"`
+	ChainAssetID        uuid.UUID `gorm:"column:chain_asset_id" json:"asset_id"`
 	Position            int64     `gorm:"column:position" json:"position"`
 	BlockHash           *string   `gorm:"column:block_hash" json:"block_hash"`
 	ChainBalance        string    `gorm:"column:chain_balance" json:"chain_balance"`
 	LedgerBalance       string    `gorm:"column:ledger_balance" json:"ledger_balance"`
-	Delta               string    `gorm:"column:delta" json:"delta"`
+	Delta               string    `gorm:"column:delta" json:"gap"`
 	PostingID           uuid.UUID `gorm:"column:posting_id" json:"posting_id"`
 	AuditEventID        uuid.UUID `gorm:"column:audit_event_id" json:"audit_event_id"`
 	ConsoleAuditEventID uuid.UUID `gorm:"column:console_audit_event_id" json:"console_audit_event_id"`
-	CreditedBy          string    `gorm:"column:credited_by" json:"credited_by"`
+	CreditedBy          string    `gorm:"column:credited_by" json:"by"`
 	Reason              string    `gorm:"column:credit_reason" json:"reason"`
 	TxHash              *string   `gorm:"column:credit_tx_hash" json:"tx_hash"`
-	CreditedAt          time.Time `gorm:"column:closed_at" json:"credited_at"`
+	CreditedAt          time.Time `gorm:"column:closed_at" json:"at"`
 }
 
 const depositGapCreditColumns = `gap.id, gap.blockchain_id, gap.deposit_wallet_id, gap.chain_asset_id, gap.position,
@@ -106,7 +106,7 @@ func CreditDepositGap(
 	}
 	expected, err := ledger.ParseExactAmount(strings.TrimSpace(request.ExpectedDelta))
 	if err != nil || expected.Coefficient().Sign() <= 0 {
-		return DepositGapCredit{}, false, fmt.Errorf("%w: expected_delta must be a positive exact amount",
+		return DepositGapCredit{}, false, fmt.Errorf("%w: expected_gap must be a positive exact amount",
 			ErrInvalidDepositGapCredit)
 	}
 

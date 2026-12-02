@@ -97,7 +97,7 @@ func newMetricsCollector(db *gorm.DB, scheduler gocron.Scheduler, ready readines
 }
 
 func registerMetricsRoute(router *routes.Router, collector *metricsCollector) {
-	router.HandleFunc("GET /api/v1/metrics", func(w http.ResponseWriter, r *http.Request) {
+	router.HandleFunc("GET /api/v1/admin/metrics", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), metricsTimeout)
 		defer cancel()
 

@@ -35,7 +35,7 @@ func NewLiveTreasuryHandler(
 
 func (h *TreasuryHandler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/admin/treasury", adaptError(h.Overview))
-	router.Handle("POST /api/v1/treasury/counts", adaptError(h.Count))
+	router.Handle("POST /api/v1/admin/treasury/counts", adaptError(h.Count))
 }
 
 func (h *TreasuryHandler) Overview(w http.ResponseWriter, r *http.Request) error {
@@ -57,22 +57,30 @@ type treasuryOverviewResponse struct {
 	Networks []treasurycustody.NetworkOverview `json:"networks"`
 }
 
+// The asset names its network.
 type countTreasuryRequest struct {
-	NetworkID           uuid.UUID `json:"network_id"`
-	ChainAssetID        uuid.UUID `json:"chain_asset_id"`
+	AssetID             uuid.UUID `json:"asset_id"`
 	Position            *int64    `json:"position"`
 	ExpectedGap         string    `json:"expected_gap"`
 	Reason              string    `json:"reason"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
 
-type countConflict struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-		Rule    string `json:"rule,omitempty"`
-	} `json:"error"`
-	RequestID string `json:"request_id"`
+// Every operator door's 409 here: nothing changed, and the code says why.
+type refusalBody struct {
+	Error     refusalDetail `json:"error"`
+	RequestID string        `json:"request_id"`
+}
+
+type refusalDetail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// A Count refused as not_settled: the reason, as the overview's not_settled_reason names it.
+	NotSettledReason string `json:"not_settled_reason,omitempty"`
+}
+
+func refuse(w http.ResponseWriter, r *http.Request, detail refusalDetail) error {
+	return writeJSON(w, http.StatusConflict, refusalBody{Error: detail, RequestID: reqctx.RequestID(r.Context())})
 }
 
 func (h *TreasuryHandler) Count(w http.ResponseWriter, r *http.Request) error {
@@ -85,30 +93,26 @@ func (h *TreasuryHandler) Count(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeStrictJSON(w, r, &payload); err != nil {
 		return err
 	}
-	if payload.NetworkID == uuid.Nil || payload.ChainAssetID == uuid.Nil || payload.Position == nil ||
-		payload.ConsoleAuditEventID == uuid.Nil {
+	if payload.AssetID == uuid.Nil || payload.Position == nil || payload.ConsoleAuditEventID == uuid.Nil {
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest,
-			"network_id, chain_asset_id, position and console_audit_event_id are required", nil)
+			"asset_id, position and console_audit_event_id are required", nil)
 	}
 	if h.db == nil {
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
 	}
 	count, err := ops.CountTreasury(r.Context(), h.db, ops.CountRequest{
-		NetworkID: payload.NetworkID, ChainAssetID: payload.ChainAssetID, Position: *payload.Position,
+		ChainAssetID: payload.AssetID, Position: *payload.Position,
 		ExpectedGap: payload.ExpectedGap, Reason: payload.Reason,
 		ConsoleAuditEventID: payload.ConsoleAuditEventID, Operator: "operator:" + principal.KeyID(),
 	}, h.paths)
 	var refusal *ops.CountRefusal
 	switch {
 	case errors.As(err, &refusal):
-		var body countConflict
-		body.Error.Code, body.Error.Message, body.Error.Rule = refusal.Code, refusal.Message, refusal.Rule
-		body.RequestID = reqctx.RequestID(r.Context())
-		return writeJSON(w, http.StatusConflict, body)
+		return refuse(w, r, refusalDetail{Code: refusal.Code, Message: refusal.Message, NotSettledReason: refusal.Rule})
 	case errors.Is(err, ops.ErrInvalidCount):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrCountAssetNotFound):
-		return apiError(http.StatusNotFound, errorCodeNotFound, "no treasury holds this asset on this network", err)
+		return apiError(http.StatusNotFound, errorCodeNotFound, "no treasury holds this asset", err)
 	case err != nil:
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
 	}

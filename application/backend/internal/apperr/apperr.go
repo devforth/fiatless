@@ -25,7 +25,9 @@ const (
 type Error struct {
 	Kind   Kind
 	Public string
-	err    error // never sent to clients
+	// The request field it is about, sent as error.field.
+	Field string
+	err   error // never sent to clients
 }
 
 func (e *Error) Error() string {
@@ -39,6 +41,11 @@ func (e *Error) Unwrap() error { return e.err }
 
 func E(kind Kind, public string, cause error) *Error {
 	return &Error{Kind: kind, Public: public, err: cause}
+}
+
+// An invalid_request about one request field: a body member's JSON path or a parameter's name.
+func FieldE(field, public string, cause error) *Error {
+	return &Error{Kind: Invalid, Public: public, Field: field, err: cause}
 }
 
 func (k Kind) Status() int {
@@ -118,10 +125,10 @@ func Wrap(h APIHandler) http.HandlerFunc {
 			return
 		}
 
-		kind, public := Internal, "internal error"
+		kind, public, field := Internal, "internal error", ""
 		var appErr *Error
 		if errors.As(err, &appErr) {
-			kind, public = appErr.Kind, appErr.Public
+			kind, public, field = appErr.Kind, appErr.Public, appErr.Field
 		}
 
 		applog.L().Error("request failed",
@@ -139,6 +146,6 @@ func Wrap(h APIHandler) http.HandlerFunc {
 		if kind == Unauthorized {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="fiatless"`)
 		}
-		WriteError(w, r, kind.Status(), Detail{Code: kind.Code(), Message: public})
+		WriteError(w, r, kind.Status(), Detail{Code: kind.Code(), Message: public, Field: field})
 	}
 }

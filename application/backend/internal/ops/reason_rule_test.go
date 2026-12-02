@@ -171,7 +171,7 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			return err
 		},
 		"console count": func(operator, reason string) error {
-			_, err := CountTreasury(ctx, db, CountRequest{NetworkID: id, ChainAssetID: id, Position: 1,
+			_, err := CountTreasury(ctx, db, CountRequest{ChainAssetID: id, Position: 1,
 				ExpectedGap: "0", Reason: reason, ConsoleAuditEventID: id, Operator: operator}, treasurycustody.Paths{})
 			return err
 		},

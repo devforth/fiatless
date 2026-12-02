@@ -134,11 +134,18 @@ Operator actions (each records an audit_events row):
                request (UnrequestedArrivalsOpen). accept credits it to the
                customer as a payment: the asset joins the address's assets,
                each payment of it that unrequested_arrivals lists there, a
-               dismissed one included, is posted and announced once, and sweeps
-               take it; an asset whose deposits are off needs
+               dismissed one included, is posted and announced once, net of
+               what the address moved before this install allocated it, and
+               sweeps take it; an asset whose deposits are off needs
                enable-asset-deposit first. dismiss credits nothing and leaves
                it there. Refused, changing nothing, once what is undecided
-               there is not the payments you reviewed.
+               there is not the payments you reviewed. An accept is also
+               refused while that earlier life is not known
+               (arrival_history_incomplete: its history is not completed, or
+               a movement of it still confirms), and when nothing is left to
+               credit after it, or the ledger would count more at the address
+               than it holds, less what is still leaving it
+               (arrival_not_in_custody).
                -incident <uuid>     the unrequested_arrival_incidents row
                -amount <amount>     the incident's amount you reviewed
                -review <hex>        the incident's review you looked at
@@ -1026,17 +1033,17 @@ func runPaymentArrivals(ctx context.Context, db *gorm.DB, output io.Writer, args
 	if err != nil {
 		return err
 	}
-	if len(reviewed) == 0 {
+	if len(reviewed.Arrivals) == 0 {
 		fmt.Fprintf(output, "transaction %s left nothing undecided at a customer address\n", id)
 	}
-	for _, arrivals := range reviewed {
+	for _, arrivals := range reviewed.Arrivals {
 		fmt.Fprintf(output, `transaction %s (%s, chain %s), asset %s (%s)
   incidents:   %d
   amount:      %s
   review:      %s
   shared:      %d incident(s) also hold %s of other payments, decided with it
 
-`, arrivals.TransactionID, arrivals.TxHash, arrivals.NetworkID, arrivals.ChainAssetID, arrivals.Symbol,
+`, reviewed.TransactionID, reviewed.TxHash, reviewed.NetworkID, arrivals.ChainAssetID, arrivals.Symbol,
 			arrivals.Incidents, arrivals.Amount, arrivals.Review, arrivals.Shared, arrivals.SharedAmount)
 	}
 	return nil

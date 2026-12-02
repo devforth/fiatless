@@ -23,8 +23,6 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/networks", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/assets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/rates", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	// A configuration change: admin scope, not the read scope of its GET.
-	{http.MethodPost, "/api/v1/rates/sources", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeWalletsWrite}},
 	{http.MethodGet, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/wallets/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
@@ -47,7 +45,10 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/webhook-deliveries/{id}", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	// Counts reveal business volume: authenticated, with its own read-only scope.
-	{http.MethodGet, "/api/v1/metrics", []apiauth.Scope{apiauth.ScopeAdminMetrics}},
+	{http.MethodGet, "/api/v1/admin/metrics", []apiauth.Scope{apiauth.ScopeAdminMetrics}},
+	// The sources behind each price name operators' reasons and keys: the operator's, never the read scope of GET /rates.
+	{http.MethodGet, "/api/v1/admin/rates/sources", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/rates/sources", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodGet, "/api/v1/blockchains/evm/available", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains", []apiauth.Scope{apiauth.ScopeAdminChains}},
@@ -63,7 +64,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 
 	{http.MethodGet, "/api/v1/admin/treasury", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/admin/payouts/fee-estimate", []apiauth.Scope{apiauth.ScopeAdminChains}},
-	{http.MethodPost, "/api/v1/treasury/counts", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/treasury/counts", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/fail-consumed-nonce", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/fail", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/credit", []apiauth.Scope{apiauth.ScopeAdminChains}},

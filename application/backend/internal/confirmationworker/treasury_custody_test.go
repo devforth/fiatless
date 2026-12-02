@@ -836,7 +836,7 @@ func TestTheCountLockKeyNeverChanges(t *testing.T) {
 
 func postCount(t *testing.T, handler *publicapi.TreasuryHandler, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/treasury/counts", strings.NewReader(body))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/treasury/counts", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	digest := sha256.Sum256([]byte("treasury-console-secret"))
 	verifier, err := apiauth.NewVerifier(fmt.Sprintf(`[{"id":"console","sha256":%q,"scopes":["admin:chains"]}]`,
@@ -855,7 +855,7 @@ func postCount(t *testing.T, handler *publicapi.TreasuryHandler, body string) *h
 	return response
 }
 
-// The console branches on error.code and shows error.rule; the 201 is the count row.
+// The console branches on error.code and shows error.not_settled_reason; the 201 is the count row.
 func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 	t.Parallel()
 	f := seedTreasuryNetwork(t, legacyTreasury)
@@ -865,29 +865,29 @@ func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 	}})
 	f.readTreasury(t, f.assetID, 50, "5")
 	bodyOf := func(asset uuid.UUID, position int64, gap string) string {
-		return fmt.Sprintf(`{"network_id":%q,"chain_asset_id":%q,"position":%d,"expected_gap":%q,`+
-			`"reason":"topped up from the exchange","console_audit_event_id":%q}`, f.blockchainID, asset, position, gap,
+		return fmt.Sprintf(`{"asset_id":%q,"position":%d,"expected_gap":%q,`+
+			`"reason":"topped up from the exchange","console_audit_event_id":%q}`, asset, position, gap,
 			f.consoleAudit(t, asset, position, gap))
 	}
 	body := func(position int64, gap string) string { return bodyOf(f.assetID, position, gap) }
 	response := postCount(t, handler, body(50, "5"))
 	if response.Code != http.StatusConflict ||
 		!strings.Contains(response.Body.String(), `"code":"not_settled"`) ||
-		!strings.Contains(response.Body.String(), `"rule":"movement_unconfirmed"`) {
-		t.Fatalf("status %d %s, want 409 not_settled naming its rule", response.Code, response.Body.String())
+		!strings.Contains(response.Body.String(), `"not_settled_reason":"movement_unconfirmed"`) {
+		t.Fatalf("status %d %s, want 409 not_settled naming its reason", response.Code, response.Body.String())
 	}
-	requireTheSpec(t, "/treasury/counts", "post", "409", response.Body.Bytes())
+	requireTheSpec(t, "/admin/treasury/counts", "post", "409", response.Body.Bytes())
 
 	confirmStalled(t, f, stalled)
 	f.readTreasury(t, f.assetID, 60, "5")
 	if response = postCount(t, handler, body(60, "5")); response.Code != http.StatusCreated {
 		t.Fatalf("status %d %s, want 201", response.Code, response.Body.String())
 	}
-	requireTheSpec(t, "/treasury/counts", "post", "201", response.Body.Bytes())
-	if response = postCount(t, handler, `{"network_id":"`+f.blockchainID.String()+`"}`); response.Code != http.StatusBadRequest {
+	requireTheSpec(t, "/admin/treasury/counts", "post", "201", response.Body.Bytes())
+	if response = postCount(t, handler, `{"asset_id":"`+f.assetID.String()+`"}`); response.Code != http.StatusBadRequest {
 		t.Fatalf("status %d %s, want 400 for a body without its fields", response.Code, response.Body.String())
 	}
-	requireTheSpec(t, "/treasury/counts", "post", "400", response.Body.Bytes())
+	requireTheSpec(t, "/admin/treasury/counts", "post", "400", response.Body.Bytes())
 	// Zero is a position, so a missing one is refused rather than read as zero.
 	unplaced := strings.Replace(body(70, "5"), `"position":70,`, "", 1)
 	if response = postCount(t, handler, unplaced); response.Code != http.StatusBadRequest {
@@ -897,11 +897,11 @@ func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 		!strings.Contains(response.Body.String(), `"code":"invalid_request"`) {
 		t.Fatalf("status %d %s, want 400 for a negative gap", response.Code, response.Body.String())
 	}
-	requireTheSpec(t, "/treasury/counts", "post", "400", response.Body.Bytes())
+	requireTheSpec(t, "/admin/treasury/counts", "post", "400", response.Body.Bytes())
 	if response = postCount(t, handler, bodyOf(uuid.New(), 70, "5")); response.Code != http.StatusNotFound {
 		t.Fatalf("status %d %s, want 404 for an asset the network does not hold", response.Code, response.Body.String())
 	}
-	requireTheSpec(t, "/treasury/counts", "post", "404", response.Body.Bytes())
+	requireTheSpec(t, "/admin/treasury/counts", "post", "404", response.Body.Bytes())
 }
 
 // A reorg case freezes the ledger account: the evaluation names it, and a freeze that lands while a Count

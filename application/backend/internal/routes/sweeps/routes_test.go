@@ -472,9 +472,19 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 		if status, body := serve(t, handler, http.MethodGet, "/api/v1/sweeps", ""); status != http.StatusBadRequest {
 			t.Fatalf("a list with no network: %d %v, want 400", status, body)
 		}
-		if status, _ := serve(t, handler, http.MethodGet, "/api/v1/sweeps?network_id="+uuid.NewString(), ""); status !=
-			http.StatusNotFound {
-			t.Fatalf("an unknown network's list: %d, want 404", status)
+		// A filter naming no network is the request's mistake, as on the merchant API.
+		for _, list := range []string{"/api/v1/sweeps", "/api/v1/sweeps/assets"} {
+			for query, message := range map[string]string{
+				"?network_id=" + uuid.NewString(): "network_id names no network on this install",
+				"?network_id=not-a-uuid":          "network_id must be a uuid",
+			} {
+				status, body := serve(t, handler, http.MethodGet, list+query, "")
+				detail, _ := body["error"].(map[string]any)
+				if status != http.StatusBadRequest || errorCode(body) != "invalid_request" ||
+					detail["field"] != "network_id" || detail["message"] != message {
+					t.Fatalf("%s%s: %d %v, want 400 naming network_id: %s", list, query, status, body, message)
+				}
+			}
 		}
 	})
 }

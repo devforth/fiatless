@@ -3,7 +3,7 @@
 # This file is a definition, not a deployment. Nothing in this repository
 # installs a monitoring platform, and no claim is made that one exists. It is
 # written in the Prometheus alerting-rule format because that is what the
-# scrape at GET /api/v1/metrics already speaks (text exposition, version
+# scrape at GET /api/v1/admin/metrics already speaks (text exposition, version
 # 0.0.4); any system that ingests that format — Prometheus, Thanos, Mimir,
 # VictoriaMetrics, Grafana Alerting — can load it unchanged. Adapt the
 # thresholds to the deployment's own cycle times before using it.

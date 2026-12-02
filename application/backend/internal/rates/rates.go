@@ -131,14 +131,15 @@ func (p Policy) Validate() error {
 	return nil
 }
 
+// GET /rates encodes it; its sources and observations are the operator's (GET /admin/rates/sources).
 type Rate struct {
 	CoinCode     string           `json:"code"`
 	Price        *decimal.Decimal `json:"price_usd"`
 	Status       string           `json:"status"`
-	Sources      []string         `json:"sources"`
+	Sources      []string         `json:"-"`
 	AsOf         *time.Time       `json:"as_of"`
 	ExpiresAt    *time.Time       `json:"expires_at"`
-	Observations []Observation    `json:"observations"`
+	Observations []Observation    `json:"-"`
 }
 
 var pricePattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)

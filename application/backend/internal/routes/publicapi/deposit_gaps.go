@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"fiatless/internal/ops"
-	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
 
 	"github.com/google/uuid"
@@ -26,18 +25,10 @@ func (h *DepositGapHandler) Register(router *routes.Router) {
 }
 
 type creditDepositGapRequest struct {
-	ExpectedDelta       string    `json:"expected_delta"`
+	ExpectedGap         string    `json:"expected_gap"`
 	Reason              string    `json:"reason"`
 	TxHash              string    `json:"tx_hash"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
-}
-
-type depositGapConflict struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-	RequestID string `json:"request_id"`
 }
 
 func (h *DepositGapHandler) Credit(w http.ResponseWriter, r *http.Request) error {
@@ -58,16 +49,13 @@ func (h *DepositGapHandler) Credit(w http.ResponseWriter, r *http.Request) error
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
 	}
 	credit, credited, err := ops.CreditDepositGap(r.Context(), h.db, ops.CreditDepositGapRequest{
-		IncidentID: id, ExpectedDelta: payload.ExpectedDelta, Reason: payload.Reason, TxHash: payload.TxHash,
+		IncidentID: id, ExpectedDelta: payload.ExpectedGap, Reason: payload.Reason, TxHash: payload.TxHash,
 		ConsoleAuditEventID: payload.ConsoleAuditEventID, Operator: "operator:" + principal.KeyID(),
 	})
 	var refusal *ops.DepositGapRefusal
 	switch {
 	case errors.As(err, &refusal):
-		var body depositGapConflict
-		body.Error.Code, body.Error.Message = refusal.Code, refusal.Message
-		body.RequestID = reqctx.RequestID(r.Context())
-		return writeJSON(w, http.StatusConflict, body)
+		return refuse(w, r, refusalDetail{Code: refusal.Code, Message: refusal.Message})
 	case errors.Is(err, ops.ErrInvalidDepositGapCredit):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrDepositGapNotFound):

@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"fiatless/internal/ops"
-	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
 
 	"github.com/google/uuid"
@@ -23,14 +22,6 @@ func NewConsumedPayoutHandler(db *gorm.DB) *ConsumedPayoutHandler {
 
 func (h *ConsumedPayoutHandler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/admin/payouts/{id}/fail-consumed-nonce", adaptError(h.Fail))
-}
-
-type consumedPayoutConflict struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-	RequestID string `json:"request_id"`
 }
 
 type failConsumedPayoutRequest struct {
@@ -63,10 +54,7 @@ func (h *ConsumedPayoutHandler) Fail(w http.ResponseWriter, r *http.Request) err
 	var refusal *ops.ConsumedPayoutRefusal
 	switch {
 	case errors.As(err, &refusal):
-		var body consumedPayoutConflict
-		body.Error.Code, body.Error.Message = refusal.Code, refusal.Message
-		body.RequestID = reqctx.RequestID(r.Context())
-		return writeJSON(w, http.StatusConflict, body)
+		return refuse(w, r, refusalDetail{Code: refusal.Code, Message: refusal.Message})
 	case errors.Is(err, ops.ErrInvalidConsumedPayout):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrConsumedPayoutNotFound):

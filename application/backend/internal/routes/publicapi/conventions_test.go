@@ -160,12 +160,12 @@ func TestTheRatesCallsNameTheFieldTheyRefuse(t *testing.T) {
 // A source or provider with nothing recorded answers null, never an empty string.
 func TestARateSourceWithNothingRecordedAnswersNull(t *testing.T) {
 	store := &fakeRateStore{sources: []rates.SourceState{{CoinCode: "btc", Provider: "gemini", Enabled: true}}}
-	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates,
-		withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil)))
+	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRateSources,
+		withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/admin/rates/sources", nil)))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	assertMatchesSpec(t, "listRates", response.Code, response.Body.Bytes())
+	assertMatchesSpec(t, "listRateSources", response.Code, response.Body.Bytes())
 	source := decodeJSONDocument(t, response)["sources"].([]any)[0].(map[string]any)
 	for _, field := range []string{"reason", "peer_count", "changed_by"} {
 		if value, present := source[field]; !present || value != nil {

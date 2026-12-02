@@ -125,9 +125,9 @@ paths:
       summary: List USD rates
       description: |
         Returns the stored USD rate of each coin that has an asset on a network
-        this install runs, with the providers behind it. This call never asks a
-        provider. An asset's `code` from `listAssets` is its coin's code here; a
-        symbol alone does not say which coin it is.
+        this install runs. This call never asks a provider. An asset's `code`
+        from `listAssets` is its coin's code here; a symbol alone does not say
+        which coin it is.
 
         Without `codes`, every such coin is listed, including coins with no
         rate. `codes` takes up to 100 codes, comma-separated, compared without
@@ -136,8 +136,7 @@ paths:
 
         A missing, stale or disputed rate has a `null` price. A `degraded` price
         comes from one source. A rate is a reference, never a quote: it changes
-        no balance and no payout. Rates still go stale while
-        `collection_enabled` is `false`.
+        no balance and no payout.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -157,7 +156,7 @@ paths:
           example: [btc, trx]
       responses:
         '200':
-          description: USD rates with their sources and the state of each provider.
+          description: USD rates.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1492,43 +1491,10 @@ components:
         UTF-8 bytes, with no whitespace, control characters or commas.
       examples: [btc, trx, ltc]
 
-    RateProvider:
-      type: string
-      enum: [kraken, bitfinex, bitstamp, gemini, btse]
-
-    RateObservation:
-      type: object
-      additionalProperties: false
-      required: [code, provider, instrument, price_usd, source_updated_at, received_at]
-      properties:
-        code:
-          $ref: '#/components/schemas/RateCoinCode'
-        provider:
-          $ref: '#/components/schemas/RateProvider'
-        instrument:
-          type: string
-          maxLength: 64
-          description: Explicit provider-specific market or coin identifier.
-        price_usd:
-          $ref: '#/components/schemas/ExactAmountString'
-          description: Positive USD value per coin, preserved as an exact decimal string.
-        source_updated_at:
-          type: [string, 'null']
-          format: date-time
-          description: |
-            When the market traded, as the provider says; every provider here
-            supplies its latest trade's time. Null only for a source that
-            supplies none, which may back a degraded price but no fresh one;
-            receipt time is never substituted.
-        received_at:
-          type: string
-          format: date-time
-          description: When Fiatless received this provider observation.
-
     ReferenceRate:
       type: object
       additionalProperties: false
-      required: [code, price_usd, status, sources, as_of, expires_at, observations]
+      required: [code, price_usd, status, as_of, expires_at]
       properties:
         code:
           $ref: '#/components/schemas/RateCoinCode'
@@ -1548,13 +1514,6 @@ components:
             sources disagree beyond policy. stale: observations exist but have
             expired. unavailable: no valid observation. Quality and expiry are
             evaluated on every read.
-        sources:
-          type: array
-          maxItems: 5
-          uniqueItems: true
-          items:
-            $ref: '#/components/schemas/RateProvider'
-          description: Providers contributing to price; excludes stale or rejected outliers.
         as_of:
           type: [string, 'null']
           format: date-time
@@ -1566,114 +1525,16 @@ components:
             When the oldest contributing observation expires under the install's
             rate policy. Null when there is no usable price. Averaging
             observations never renews their age.
-        observations:
-          type: array
-          maxItems: 5
-          items:
-            $ref: '#/components/schemas/RateObservation'
-          description: Latest valid stored observation per provider, including stale or outlying evidence.
-
-    RateProviderStatus:
-      type: object
-      additionalProperties: false
-      required: [provider, last_attempt_at, last_success_at, next_poll_at, last_error_code, consecutive_failures]
-      properties:
-        provider:
-          $ref: '#/components/schemas/RateProvider'
-        last_attempt_at:
-          type: [string, 'null']
-          format: date-time
-        last_success_at:
-          type: [string, 'null']
-          format: date-time
-          description: Successful collection time, not proof that every coin has a fresh price.
-        next_poll_at:
-          type: [string, 'null']
-          format: date-time
-        last_error_code:
-          type: [string, 'null']
-          description: Safe provider failure classification; null when no error is recorded.
-        consecutive_failures:
-          type: integer
-          minimum: 0
-
-    RateSourceState:
-      type: object
-      additionalProperties: false
-      required: [code, provider, enabled, reason, observed_price, peer_median, peer_count, deviation_bps, changed_at, changed_by]
-      properties:
-        code:
-          $ref: '#/components/schemas/RateCoinCode'
-        provider:
-          $ref: '#/components/schemas/RateProvider'
-        enabled:
-          type: boolean
-          description: |
-            False means this pair contributes to no status, quorum, price or
-            peer median. Its observations are still collected and still listed.
-        reason:
-          type: [string, 'null']
-          maxLength: 200
-          description: |
-            `outlier` when the collector suspended it, `recovered` when the
-            collector returned it after its price stayed within half the allowed
-            deviation of its peers for 30 minutes; free operator text when a
-            person decided. Null for a pair whose state has never been changed.
-        observed_price:
-          oneOf:
-            - $ref: '#/components/schemas/ExactAmountString'
-            - type: 'null'
-          description: The price this source reported when it was suspended. Null unless a collector suspension stands.
-        peer_median:
-          oneOf:
-            - $ref: '#/components/schemas/ExactAmountString'
-            - type: 'null'
-          description: The median its peers agreed on at that moment. Null unless a collector suspension stands.
-        peer_count:
-          type: [integer, 'null']
-          minimum: 3
-          description: How many fresh sources, this one included, that median was taken over. Null unless a collector suspension stands.
-        deviation_bps:
-          type: [integer, 'null']
-          minimum: 0
-          description: Distance from that median in basis points. Null unless a collector suspension stands.
-        changed_at:
-          type: [string, 'null']
-          format: date-time
-          description: Database time of the last state change; null for a pair never changed.
-        changed_by:
-          type: [string, 'null']
-          maxLength: 128
-          description: |
-            `collector` for an automatic suspension or return,
-            `operator:<api-key-id>` for a person's decision. Null for a pair
-            never changed.
 
     RatesEnvelope:
       type: object
       additionalProperties: false
-      required: [data, providers, sources, collection_enabled]
+      required: [data]
       properties:
         data:
           type: array
           items:
             $ref: '#/components/schemas/ReferenceRate'
-        providers:
-          type: array
-          maxItems: 5
-          items:
-            $ref: '#/components/schemas/RateProviderStatus'
-        sources:
-          type: array
-          description: |
-            One entry per mapped (coin, provider) pair, whatever its state, and
-            never filtered by `codes`: an operator clearing a suspension must be
-            able to find it without first guessing its coin.
-          items:
-            $ref: '#/components/schemas/RateSourceState'
-        collection_enabled:
-          type: boolean
-          description: Whether this install collects rates; stored rates stay readable when it does not.
 
     Network:
       type: object

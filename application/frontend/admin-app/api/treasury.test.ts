@@ -22,6 +22,8 @@ const session = (permissions: string[]) => ({
 
 const counting = (body: Row, permissions = [DOOR]) => ({ adminUser: session(permissions), body });
 const valid = { network_id: NETWORK, chain_asset_id: ASSET, position: 120, expected_gap: "0.00136473", reason: "Faucet top-up" };
+// What the backend takes: the asset alone names the network.
+const sent = { asset_id: ASSET, position: 120, expected_gap: "0.00136473", reason: "Faucet top-up" };
 // What the dialog posts: the backend's fields and the amount typed back.
 const typed = { ...valid, typed_amount: "0.00136473" };
 
@@ -105,14 +107,20 @@ test("the read is the backend's treasury overview, field by field, never cached"
     },
     counted: "1.499999999999999999", gap: "0.000000000000000001", gap_state: "countable", not_settled_reason: null,
     ledger: { confirmed: "1.4", held: "0", available: "1.4" }, payable: "1.39", transfer_refusal: null,
-    funding: { counted: false, reason: "needs_count", counted_since: null, last_count: null },
+    funding: { automatic: false, reason: "needs_count", counted_since: null, last_count: null },
   };
-  const overview = { networks: [{ network_id: NETWORK, name: "Bitcoin Signet", namespace: "bip122", assets: [asset] }] };
+  const unread = { network_id: NETWORK, name: "Signet before its identity", namespace: null, assets: [] };
+  const overview = { networks: [{ network_id: NETWORK, name: "Bitcoin Signet", namespace: "bip122", assets: [asset] }, unread] };
   const h = harness({ ok: true }, { status: 200, body: { ...overview, unknown_field: "dropped" } });
   const reply = await h.call(READ, { adminUser: session([BALANCES]) });
   assert.equal(reply.status, 200);
   assert.equal(reply.headers["Cache-Control"], "no-store");
-  assert.deepEqual(reply.body, overview, "the exact amounts or a field changed on the way, or a field nobody reads rode along");
+  // The console's words: whether the ledger counts by itself, and a family not known yet as no family.
+  const read = { networks: [
+    { ...overview.networks[0], assets: [{ ...asset, funding: { counted: false, reason: "needs_count", counted_since: null, last_count: null } }] },
+    { ...unread, namespace: "" },
+  ] };
+  assert.deepEqual(reply.body, read, "the exact amounts or a field changed on the way, or a field nobody reads rode along");
   assert.equal(h.fetched.length, 1);
   assert.ok(h.fetched[0].url.endsWith("/api/v1/admin/treasury"), h.fetched[0].url);
   assert.equal(h.fetched[0].method, "GET");
@@ -135,10 +143,10 @@ test("a Count records the person first, then sends that record's id with exactly
   assert.deepEqual(row.after_state, { network_id: NETWORK, position: 120, expected_gap: "0.00136473", reason: "Faucet top-up" });
 
   assert.equal(h.fetched.length, 1);
-  assert.ok(h.fetched[0].url.endsWith("/api/v1/treasury/counts"), h.fetched[0].url);
+  assert.ok(h.fetched[0].url.endsWith("/api/v1/admin/treasury/counts"), h.fetched[0].url);
   assert.equal(h.fetched[0].method, "POST");
-  // The backend refuses unknown fields and takes the person from this audit row, so both matter.
-  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...valid, console_audit_event_id: row.id });
+  // The backend refuses unknown fields and takes the person from this audit row, so both matter; the asset names its network.
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...sent, console_audit_event_id: row.id });
   assert.match(String(row.id), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
   const again = await h.call(COUNT, counting(typed));
@@ -196,7 +204,7 @@ test("starting to count is the same door: its own key, a reason, the audit row f
   // The backend binds the start to this row: same action, network, position and a gap of 0.
   assert.equal(h.audited[0].action, "admin_console.treasury.count");
   assert.deepEqual(h.audited[0].after_state, { network_id: NETWORK, position: 120, expected_gap: "0", reason: "Faucet top-up" });
-  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...start, console_audit_event_id: h.audited[0].id });
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...sent, expected_gap: "0", console_audit_event_id: h.audited[0].id });
 });
 
 test("a Count the audit trail cannot record is not attempted", async () => {
@@ -208,9 +216,9 @@ test("a Count the audit trail cannot record is not attempted", async () => {
 });
 
 test("a refusal comes back as the backend wrote it, status and all", async () => {
-  const refusal = { error: { code: "not_settled", message: "the reading's position is not settled: payout_unsettled", rule: "payout_unsettled" }, request_id: "r1" };
+  const refusal = { error: { code: "not_settled", message: "the reading's position is not settled: payout_unsettled", not_settled_reason: "payout_unsettled" }, request_id: "r1" };
   const h = harness({ ok: true }, { status: 409, body: refusal });
   const reply = await h.call(COUNT, counting(typed));
   assert.equal(reply.status, 409);
-  assert.deepEqual(reply.body, { error: refusal.error });
+  assert.deepEqual(reply.body, { error: { code: "not_settled", message: refusal.error.message, rule: "payout_unsettled" } });
 });

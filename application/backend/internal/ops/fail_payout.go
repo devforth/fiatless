@@ -57,17 +57,19 @@ type FailPayoutRequest struct {
 	ConsoleAuditEventID uuid.UUID
 }
 
+// The CLI prints every field; the door sends what is not the payout's own (getPayout reads its status and time).
 type FailedPayout struct {
-	WithdrawalID        uuid.UUID `json:"withdrawal_id"`
+	WithdrawalID        uuid.UUID `json:"payout_id"`
 	NetworkID           uuid.UUID `json:"network_id"`
-	Status              string    `json:"status"`
-	FailureCode         string    `json:"failure_code"`
+	Status              string    `json:"-"`
+	FailureCode         string    `json:"-"`
 	SetAside            bool      `json:"set_aside"`
-	QueuedSince         time.Time `json:"queued_since"`
+	QueuedSince         time.Time `json:"-"`
 	ReleasedHolds       int64     `json:"released_holds"`
 	AuditEventID        uuid.UUID `json:"audit_event_id"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
-	FailedBy            string    `json:"failed_by"`
+	FailedBy            string    `json:"by"`
+	FailedAt            time.Time `json:"at"`
 }
 
 // What a payout's signed send can still do: each family's absence proof, as the requeue arm of the lifecycle trigger
@@ -178,11 +180,13 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 		if released.Error != nil {
 			return fmt.Errorf("release the payout's holds: %w", released.Error)
 		}
-		closed := tx.Exec(`
+		var failedAt time.Time
+		closed := tx.Raw(`
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = ?, failure_message = ?, failure_retryable = FALSE,
 			       next_attempt_at = NULL, completed_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'queued'`, OperatorFailedCode, operatorFailedMessage, request.WithdrawalID)
+			 WHERE id = ? AND status = 'queued'
+			RETURNING completed_at`, OperatorFailedCode, operatorFailedMessage, request.WithdrawalID).Scan(&failedAt)
 		if closed.Error != nil {
 			return fmt.Errorf("fail the payout: %w", closed.Error)
 		}
@@ -196,7 +200,7 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 			WithdrawalID: request.WithdrawalID, NetworkID: payout.BlockchainID, Status: "failed",
 			FailureCode: OperatorFailedCode, SetAside: payout.SetAside, QueuedSince: payout.CreatedAt.UTC(),
 			ReleasedHolds: released.RowsAffected, AuditEventID: auditID,
-			ConsoleAuditEventID: request.ConsoleAuditEventID, FailedBy: person,
+			ConsoleAuditEventID: request.ConsoleAuditEventID, FailedBy: person, FailedAt: failedAt,
 		}
 		return nil
 	})

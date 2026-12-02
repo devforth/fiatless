@@ -269,7 +269,7 @@ func paymentNamingLock(sql string) bool {
 func (f tronUnrequested) acceptPaymentTen(t *testing.T, paid uuid.UUID, pauses ...*doorPause) <-chan acceptOutcome {
 	t.Helper()
 	seen, err := ops.ReviewPaymentArrivals(t.Context(), runtimeConnection(t, f.db), paid)
-	if err != nil || len(seen) != 1 || seen[0].Incidents != 1 || seen[0].Amount != "10" {
+	if err != nil || len(seen.Arrivals) != 1 || seen.Arrivals[0].Incidents != 1 || seen.Arrivals[0].Amount != "10" {
 		t.Fatalf("the review = %+v, %v; want t1's 10", seen, err)
 	}
 	door := runtimeConnection(t, f.db).Session(&gorm.Session{Logger: &doorWatch{Interface: logger.Discard,
@@ -277,8 +277,8 @@ func (f tronUnrequested) acceptPaymentTen(t *testing.T, paid uuid.UUID, pauses .
 	done := make(chan acceptOutcome, 1)
 	go func() {
 		_, decided, err := ops.ResolvePaymentArrivals(context.Background(), door, ops.ResolvePaymentArrivalsRequest{
-			TransactionID: paid, ChainAssetID: seen[0].ChainAssetID, Outcome: ops.ArrivalAccept, ExpectedIncidents: 1,
-			ExpectedAmount: "10", Review: seen[0].Review, Operator: "operator:alice", Reason: "TRX for USDT"})
+			TransactionID: paid, ChainAssetID: seen.Arrivals[0].ChainAssetID, Outcome: ops.ArrivalAccept, ExpectedIncidents: 1,
+			ExpectedAmount: "10", Review: seen.Arrivals[0].Review, Operator: "operator:alice", Reason: "TRX for USDT"})
 		done <- acceptOutcome{decided: decided, err: err}
 	}()
 	return done

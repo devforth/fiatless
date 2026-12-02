@@ -208,8 +208,9 @@ test("the audit row comes first, names the person, and records what the backend 
 
   assert.equal(new URL(h.fetched[0].url).pathname, `/api/v1/admin/transactions/${PAYMENT}/unrequested-arrivals`);
   assert.equal(h.fetched[0].method, "POST");
-  // The backend refuses unknown fields: nothing else the browser sent rides along.
-  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...recorded, console_audit_event_id: row.id });
+  // The backend refuses unknown fields: nothing else the browser sent rides along, and it names the asset asset_id.
+  const { chain_asset_id: asset_id, ...decided } = recorded;
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { asset_id, ...decided, console_audit_event_id: row.id });
 });
 
 test("a malformed decision reaches neither the audit trail nor the backend", async () => {

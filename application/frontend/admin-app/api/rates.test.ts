@@ -27,10 +27,9 @@ const rate: Rate = {
   expires_at: "2026-09-06T10:02:00Z",
   usable_for_quote: true,
 };
-// The same rate as the merchant API answers it (code and price_usd): the console reads only what Rate names.
+// The same rate as the merchant API answers it (code and price_usd): its five fields, the console's Rate in other words.
 const publicRate = {
   code: rate.coin_code, price_usd: rate.price, status: rate.status, as_of: rate.as_of, expires_at: rate.expires_at,
-  sources: ["btse", "kraken"], observations: [],
 };
 
 const REFERENCE_READ = "custom:reference.read";
@@ -81,7 +80,7 @@ test("rates use the authorized console proxy and preserve exact prices and backe
     if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
     else process.env.FIATLESS_API_KEY = priorKey;
   });
-  const body = { data: [publicRate], providers: [], sources: [], collection_enabled: false };
+  const body = { data: [publicRate] };
   let upstreamStatus = 200;
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
     assert.equal(new URL(String(url)).pathname, "/api/v1/rates");
@@ -311,7 +310,7 @@ test("changing a source is audited under the console prefix before the backend i
   const confirmed = { ...disabledSource, enabled: true, reason: "operator review", changed_by: "ops@example.com" };
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
     order.push("fetch");
-    assert.equal(new URL(String(url)).pathname, "/api/v1/rates/sources");
+    assert.equal(new URL(String(url)).pathname, "/api/v1/admin/rates/sources");
     assert.equal(options?.method, "POST");
     assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer rates-source-test-key");
     // The backend's code field: the console's own command keeps coin_code.

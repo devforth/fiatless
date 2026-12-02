@@ -203,7 +203,7 @@ func TestTheStartOverDoorAnswersEachRefusalByItsCode(t *testing.T) {
 	for response, code := range map[*httptest.ResponseRecorder]string{
 		notHalted: "network_not_halted", mismatch: "typed_name_mismatch",
 	} {
-		var refused rebindConflict
+		var refused refusalBody
 		if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &refused) != nil ||
 			refused.Error.Code != code || refused.RequestID != "public-api-test" {
 			t.Fatalf("want %s: %d %s", code, response.Code, response.Body)

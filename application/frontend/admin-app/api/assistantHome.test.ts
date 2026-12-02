@@ -38,7 +38,7 @@ const custody = (amount: string, extra: Row = {}) => ({
   amount, treasury: amount, deposits: "0", deposits_complete: true, staked: null, position: 120,
   block_hash: "0xblock", read_at: "2026-09-26T09:00:00Z", source: "solidity", address: TREASURY_ADDRESS, ...extra,
 });
-const funding = { counted: true, reason: null, counted_since: null, last_count: { position: 100, at: "2026-09-25T09:00:00Z", by: COUNTED_BY, amount: "5" } };
+const funding = { automatic: true, reason: null, counted_since: null, last_count: { position: 100, at: "2026-09-25T09:00:00Z", by: COUNTED_BY, amount: "5" } };
 
 const NETWORKS = [{
   network_id: NETWORK, name: "Tron", namespace: "tron", main_address: TREASURY_ADDRESS,

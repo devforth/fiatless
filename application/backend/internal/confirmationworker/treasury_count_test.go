@@ -50,7 +50,7 @@ func (f *treasuryFixture) readTreasury(t *testing.T, asset uuid.UUID, position i
 func (f *treasuryFixture) countRequest(t *testing.T, asset uuid.UUID, position int64, gap string) ops.CountRequest {
 	t.Helper()
 	return ops.CountRequest{
-		NetworkID: f.blockchainID, ChainAssetID: asset, Position: position, ExpectedGap: gap,
+		ChainAssetID: asset, Position: position, ExpectedGap: gap,
 		Reason: "topped up from the exchange", ConsoleAuditEventID: f.consoleAudit(t, asset, position, gap),
 		Operator: "operator:test",
 	}
@@ -318,7 +318,7 @@ func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
 	}
 	count := func(audit uuid.UUID) (ops.TreasuryCount, error) {
 		return ops.CountTreasury(t.Context(), f.db, ops.CountRequest{
-			NetworkID: f.blockchainID, ChainAssetID: f.assetID, Position: 50, ExpectedGap: "5",
+			ChainAssetID: f.assetID, Position: 50, ExpectedGap: "5",
 			Reason: "topped up", ConsoleAuditEventID: audit, Operator: "operator:test",
 		}, PostingPaths())
 	}
@@ -381,9 +381,9 @@ func TestAZeroGapStartsEVMCounting(t *testing.T) {
 		t.Fatalf("overview = %s, want no gap", body)
 	}
 
-	request := fmt.Sprintf(`{"network_id":%q,"chain_asset_id":%q,"position":50,"expected_gap":"0",`+
+	request := fmt.Sprintf(`{"asset_id":%q,"position":50,"expected_gap":"0",`+
 		`"reason":"topped up from the exchange","console_audit_event_id":%q}`,
-		f.blockchainID, f.assetID, f.consoleAudit(t, f.assetID, 50, "0"))
+		f.assetID, f.consoleAudit(t, f.assetID, 50, "0"))
 	var response *httptest.ResponseRecorder
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		response = postCount(t, publicapi.NewTreasuryHandler(runtime, nil, PostingPaths()), request)
@@ -391,7 +391,7 @@ func TestAZeroGapStartsEVMCounting(t *testing.T) {
 	if response.Code != http.StatusCreated {
 		t.Fatalf("status %d %s, want 201", response.Code, response.Body.String())
 	}
-	requireTheSpec(t, "/treasury/counts", "post", "201", response.Body.Bytes())
+	requireTheSpec(t, "/admin/treasury/counts", "post", "201", response.Body.Bytes())
 	var started map[string]any
 	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
 		t.Fatal(err)

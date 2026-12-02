@@ -312,13 +312,16 @@ func TestEveryProviderListIsTheFiveKeylessVenues(t *testing.T) {
 		return string(body)
 	}
 	lists := map[string][]string{}
-	for _, spec := range []string{"../../api/fiatless-v1.yaml", "../../api/fiatless-operator.yaml"} {
-		found := regexp.MustCompile(`RateProvider:\s+type: string\s+enum: \[([^\]]*)\]`).FindStringSubmatch(read(spec))
-		if found == nil {
-			t.Fatalf("%s documents no RateProvider enum", spec)
-		}
-		lists[spec] = strings.Split(strings.ReplaceAll(found[1], " ", ""), ",")
+	// Providers are the operator's (GET /admin/rates/sources); a merchant's rate names none.
+	if strings.Contains(read("../../api/fiatless-v1.yaml"), "RateProvider") {
+		t.Error("fiatless-v1.yaml names rate providers, which only the operator spec documents")
 	}
+	spec := "../../api/fiatless-operator.yaml"
+	found := regexp.MustCompile(`RateProvider:\s+type: string\s+enum: \[([^\]]*)\]`).FindStringSubmatch(read(spec))
+	if found == nil {
+		t.Fatalf("%s documents no RateProvider enum", spec)
+	}
+	lists[spec] = strings.Split(strings.ReplaceAll(found[1], " ", ""), ",")
 	console := read("../../../frontend/admin-app/custom/rateSources.ts")
 	block := console[:strings.Index(console, "] as const;")]
 	for _, match := range regexp.MustCompile(`name: "([a-z]+)"`).FindAllStringSubmatch(block, -1) {
@@ -334,8 +337,8 @@ func TestEveryProviderListIsTheFiveKeylessVenues(t *testing.T) {
 			t.Errorf("%s lists %v, want %v", name, got, want)
 		}
 	}
-	if len(lists) != 4 {
-		t.Fatalf("read %d provider lists, want 4: %v", len(lists), lists)
+	if len(lists) != 3 {
+		t.Fatalf("read %d provider lists, want 3: %v", len(lists), lists)
 	}
 	for _, coin := range constants.Coins {
 		for provider := range coin.RateSources {

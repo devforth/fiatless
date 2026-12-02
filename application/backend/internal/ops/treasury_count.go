@@ -39,11 +39,12 @@ var (
 	ErrCountAssetNotFound = errors.New("no treasury holds this asset on this network")
 )
 
+// The asset names its network.
 type CountRequest struct {
-	NetworkID, ChainAssetID uuid.UUID
-	Position                int64
-	ExpectedGap             string
-	Reason                  string
+	ChainAssetID uuid.UUID
+	Position     int64
+	ExpectedGap  string
+	Reason       string
 	// The audit row the console wrote before calling; it names the person.
 	ConsoleAuditEventID uuid.UUID
 	// The API key that called.
@@ -53,7 +54,7 @@ type CountRequest struct {
 type TreasuryCount struct {
 	ID              uuid.UUID `gorm:"column:id" json:"id"`
 	NetworkID       uuid.UUID `gorm:"column:blockchain_id" json:"network_id"`
-	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id" json:"chain_asset_id"`
+	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id" json:"asset_id"`
 	Position        int64     `gorm:"column:position" json:"position"`
 	BlockHash       *string   `gorm:"column:block_hash" json:"block_hash"`
 	TreasuryCustody string    `gorm:"column:treasury_custody" json:"treasury_custody"`
@@ -64,8 +65,8 @@ type TreasuryCount struct {
 	AuditEventID        *uuid.UUID `gorm:"column:audit_event_id" json:"audit_event_id"`
 	ConsoleAuditEventID uuid.UUID  `gorm:"column:console_audit_event_id" json:"console_audit_event_id"`
 	Reason              string     `gorm:"column:reason" json:"reason"`
-	CreatedBy           string     `gorm:"column:created_by" json:"created_by"`
-	CreatedAt           time.Time  `gorm:"column:created_at" json:"created_at"`
+	CreatedBy           string     `gorm:"column:created_by" json:"by"`
+	CreatedAt           time.Time  `gorm:"column:created_at" json:"at"`
 }
 
 // Credits a settled positive treasury gap as one operator_adjustment, pinned at the reading's position so the
@@ -74,9 +75,9 @@ type TreasuryCount struct {
 func CountTreasury(
 	ctx context.Context, db *gorm.DB, request CountRequest, paths treasurycustody.Paths,
 ) (TreasuryCount, error) {
-	if db == nil || request.NetworkID == uuid.Nil || request.ChainAssetID == uuid.Nil ||
-		request.ConsoleAuditEventID == uuid.Nil || request.Position < 0 {
-		return TreasuryCount{}, fmt.Errorf("%w: network, asset, position and console audit event are required",
+	if db == nil || request.ChainAssetID == uuid.Nil || request.ConsoleAuditEventID == uuid.Nil ||
+		request.Position < 0 {
+		return TreasuryCount{}, fmt.Errorf("%w: asset, position and console audit event are required",
 			ErrInvalidCount)
 	}
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
@@ -90,10 +91,18 @@ func CountTreasury(
 
 	var count TreasuryCount
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := treasurycustody.LockExclusive(tx, request.NetworkID); err != nil {
+		var network uuid.UUID
+		switch err := tx.Raw(`SELECT blockchain_id FROM chain_assets WHERE id = ?`, request.ChainAssetID).
+			Row().Scan(&network); {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrCountAssetNotFound
+		case err != nil:
+			return fmt.Errorf("read the asset's network: %w", err)
+		}
+		if err := treasurycustody.LockExclusive(tx, network); err != nil {
 			return err
 		}
-		person, err := consoleAuditActor(tx, request, expected)
+		person, err := consoleAuditActor(tx, request, network, expected)
 		if err != nil {
 			return err
 		}
@@ -103,7 +112,7 @@ func CountTreasury(
 			    SELECT 1 FROM chain_assets AS asset
 			      JOIN wallet_meta AS meta ON meta.blockchain_id = asset.blockchain_id
 			     WHERE asset.id = ? AND asset.blockchain_id = ?)`,
-			request.ChainAssetID, request.NetworkID).Row().Scan(&held); err != nil {
+			request.ChainAssetID, network).Row().Scan(&held); err != nil {
 			return fmt.Errorf("read the treasury's asset: %w", err)
 		}
 		if !held {
@@ -118,12 +127,12 @@ func CountTreasury(
 		found := tx.Raw(`
 			SELECT position, block_hash, treasury_balance::text AS treasury_balance
 			  FROM treasury_custody WHERE blockchain_id = ? AND chain_asset_id = ?
-			   FOR SHARE`, request.NetworkID, request.ChainAssetID).Scan(&reading)
+			   FOR SHARE`, network, request.ChainAssetID).Scan(&reading)
 		if found.Error != nil {
 			return fmt.Errorf("read the treasury's custody: %w", found.Error)
 		}
 		if found.RowsAffected != 1 {
-			return &CountRefusal{Code: CountNotSettled, Rule: "not_read",
+			return &CountRefusal{Code: CountNotSettled, Rule: treasurycustody.GapNotRead,
 				Message: "nothing has read this treasury on chain yet"}
 		}
 		if reading.Position != request.Position {
@@ -135,7 +144,7 @@ func CountTreasury(
 			SELECT EXISTS (
 			    SELECT 1 FROM treasury_counts
 			     WHERE blockchain_id = ? AND chain_asset_id = ? AND position >= ?)`,
-			request.NetworkID, request.ChainAssetID, reading.Position).Row().Scan(&pinned); err != nil {
+			network, request.ChainAssetID, reading.Position).Row().Scan(&pinned); err != nil {
 			return fmt.Errorf("read the treasury's counts: %w", err)
 		}
 		if pinned {
@@ -147,7 +156,7 @@ func CountTreasury(
 			hash = *reading.BlockHash
 		}
 		evaluation, err := treasurycustody.Evaluate(
-			tx, paths, request.NetworkID, request.ChainAssetID, reading.Position, hash)
+			tx, paths, network, request.ChainAssetID, reading.Position, hash)
 		if err != nil {
 			return err
 		}
@@ -169,7 +178,7 @@ func CountTreasury(
 				SELECT EXISTS (
 				    SELECT 1 FROM treasury_funding_status
 				     WHERE blockchain_id = ? AND chain_asset_id = ? AND reason = 'needs_count')`,
-				request.NetworkID, request.ChainAssetID).Row().Scan(&start); err != nil {
+				network, request.ChainAssetID).Row().Scan(&start); err != nil {
 				return fmt.Errorf("read the treasury's funding status: %w", err)
 			}
 		}
@@ -194,7 +203,7 @@ func CountTreasury(
 				Before:     map[string]any{"treasury_counted": evaluation.TreasuryCounted.String()},
 				After:      map[string]any{"treasury_counted": custody.String()},
 				Metadata: map[string]any{
-					"reason": reason, "blockchain_id": request.NetworkID.String(), "position": reading.Position,
+					"reason": reason, "blockchain_id": network.String(), "position": reading.Position,
 					"block_hash": reading.BlockHash, "treasury_custody": custody.String(), "gap": gap.String(),
 					"console_audit_event_id": request.ConsoleAuditEventID.String(), "counted_by": person,
 				},
@@ -202,7 +211,7 @@ func CountTreasury(
 			if err != nil {
 				return err
 			}
-			posting, err := creditAdjustment(tx, request.NetworkID, request.ChainAssetID, gap, audit, person, reason)
+			posting, err := creditAdjustment(tx, network, request.ChainAssetID, gap, audit, person, reason)
 			if err != nil {
 				return err
 			}
@@ -216,7 +225,7 @@ func CountTreasury(
 			RETURNING id, blockchain_id, chain_asset_id, position, block_hash,
 			          treasury_custody::text AS treasury_custody, counted::text AS counted, gap::text AS gap,
 			          posting_id, audit_event_id, console_audit_event_id, reason, created_by, created_at`,
-			request.NetworkID, request.ChainAssetID, reading.Position, reading.BlockHash, custody.String(),
+			network, request.ChainAssetID, reading.Position, reading.BlockHash, custody.String(),
 			evaluation.TreasuryCounted.String(), gap.String(), postingID, auditID,
 			request.ConsoleAuditEventID, reason, person).Scan(&count).Error; err != nil {
 			return fmt.Errorf("record the treasury count: %w", err)
@@ -226,7 +235,7 @@ func CountTreasury(
 			INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)
 			SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM treasury_funding_networks WHERE blockchain_id = ?)
 			ON CONFLICT (blockchain_id, chain_asset_id) DO NOTHING`,
-			request.NetworkID, request.ChainAssetID, reading.Position, request.NetworkID).Error; err != nil {
+			network, request.ChainAssetID, reading.Position, network).Error; err != nil {
 			return fmt.Errorf("open the treasury gate: %w", err)
 		}
 		return nil
@@ -238,8 +247,10 @@ func CountTreasury(
 }
 
 // The console's door writes this row as fiatless_admin, stamped by the database, right before it calls: the row
-// must record this very Count, or any key holder could put a Count on a console user.
-func consoleAuditActor(tx *gorm.DB, request CountRequest, expected ledger.ExactAmount) (string, error) {
+// must record this very Count, on the asset's network, or any key holder could put a Count on a console user.
+func consoleAuditActor(
+	tx *gorm.DB, request CountRequest, networkID uuid.UUID, expected ledger.ExactAmount,
+) (string, error) {
 	id := request.ConsoleAuditEventID
 	var audit struct {
 		ActorType, ActorID, Action, TargetID string
@@ -266,7 +277,7 @@ func consoleAuditActor(tx *gorm.DB, request CountRequest, expected ledger.ExactA
 	}
 	network, _ := uuid.Parse(audit.Network.String)
 	gap, gapErr := ledger.ParseExactAmount(audit.Gap.String)
-	if !strings.EqualFold(audit.TargetID, request.ChainAssetID.String()) || network != request.NetworkID ||
+	if !strings.EqualFold(audit.TargetID, request.ChainAssetID.String()) || network != networkID ||
 		audit.Position.String != strconv.FormatInt(request.Position, 10) || gapErr != nil || gap.Cmp(expected) != 0 ||
 		audit.Reason.String != request.Reason {
 		return "", fmt.Errorf("%w: console audit event %s records another count", ErrInvalidCount, id)

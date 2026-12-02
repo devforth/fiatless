@@ -17,24 +17,24 @@ type Json = any;
 /** What a console route sends on: a status and a body in the console's words. */
 export type Answer = { status: number; body: Body };
 
-/** Each published operation the console calls, by its operationId; `rule`: its 409 names the rule a Count failed. */
+/** Each published operation the console calls, by its operationId; `rule`: its 409 names why a Count's position is not settled. */
 export const OPERATIONS = {
   listAssets: { method: "GET", path: "/assets" },
   listCoins: { method: "GET", path: "/coins" },
   createCoin: { method: "POST", path: "/coins" },
   listRates: { method: "GET", path: "/rates" },
-  setRateSourceState: { method: "POST", path: "/rates/sources" },
+  setRateSourceState: { method: "POST", path: "/admin/rates/sources" },
   listBalances: { method: "GET", path: "/balances" },
   createPayout: { method: "POST", path: "/payouts" },
   getPayout: { method: "GET", path: "/payouts/{id}" },
   estimatePayoutFee: { method: "GET", path: "/admin/payouts/fee-estimate" },
   getTreasury: { method: "GET", path: "/admin/treasury" },
-  countTreasury: { method: "POST", path: "/treasury/counts", rule: true },
+  countTreasury: { method: "POST", path: "/admin/treasury/counts", rule: true },
   failPayout: { method: "POST", path: "/admin/payouts/{id}/fail" },
   failConsumedNoncePayout: { method: "POST", path: "/admin/payouts/{id}/fail-consumed-nonce" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
-  reviewPaymentArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
-  resolvePaymentArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
+  reviewUnrequestedArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
+  resolveUnrequestedArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
   startNetworkOver: { method: "POST", path: "/admin/treasury-bindings/{id}/start-over" },
   listWebhookEndpoints: { method: "GET", path: "/webhook-endpoints" },
@@ -137,7 +137,7 @@ function treasuryAssetOf(asset: Json): TreasuryAsset {
     payable: asset.payable,
     transfer_refusal: refusal ? { code: refusal.code, since: refusal.since } : null,
     funding: {
-      counted: funding?.counted,
+      counted: funding?.automatic,
       reason: funding?.reason ?? null,
       counted_since: funding?.counted_since ?? null,
       last_count: last ? { position: last.position, at: last.at, by: last.by, amount: last.amount } : null,
@@ -151,7 +151,7 @@ export function treasuryOf(body: Json): { networks: TreasuryNetwork[] } {
     networks: body.networks.map((network: Json) => ({
       network_id: network.network_id,
       name: network.name,
-      namespace: network.namespace,
+      namespace: network.namespace ?? "",
       assets: Array.isArray(network.assets) ? network.assets.map(treasuryAssetOf) : [],
     })),
   };
@@ -184,8 +184,8 @@ export function arrivalsReviewOf(body: Json): { arrivals: PaymentArrivals[] } {
   if (!Array.isArray(body?.arrivals)) throw new Error("the backend sent no review");
   return {
     arrivals: body.arrivals.map((row: Json) => ({
-      chain_asset_id: row.chain_asset_id, symbol: row.symbol, incidents: row.incidents, amount: row.amount,
-      review: row.review, shared: row.shared, shared_amount: row.shared_amount,
+      chain_asset_id: row.asset_id, symbol: row.symbol, incidents: row.incidents, amount: row.amount,
+      review: row.review, shared: row.shared_incidents, shared_amount: row.shared_amount,
     })),
   };
 }
@@ -293,8 +293,8 @@ export const READERS = {
   failPayout: doneOf,
   failConsumedNoncePayout: doneOf,
   creditDepositGap: doneOf,
-  reviewPaymentArrivals: arrivalsReviewOf,
-  resolvePaymentArrivals: doneOf,
+  reviewUnrequestedArrivals: arrivalsReviewOf,
+  resolveUnrequestedArrivals: doneOf,
   listTreasuryBindings: treasuryBindingsOf,
   startNetworkOver: reboundOf,
   listWebhookEndpoints: webhookEndpointPageOf,
@@ -308,13 +308,15 @@ export const READERS = {
   setWebhookPrivateAddresses: privateAddressesOf,
 } satisfies Record<Operation, (body: Json) => Body>;
 
-/** The console's refusal: the backend's code and words (and the rule a Count failed), else its status. */
+/** The console's refusal: the backend's code and words (and why a Count's position is not settled), else its status. */
 export function refusalOf(operation: Operation, status: number, body: Json): Body {
   const error = body?.error;
   if (error === null || typeof error !== "object") return { error: `The backend answered ${status}` };
   const message = typeof error.message === "string" && error.message !== "" ? error.message : `The backend answered ${status}`;
   const refusal: Body = { code: typeof error.code === "string" ? error.code : null, message };
-  if ("rule" in OPERATIONS[operation] && status === 409 && typeof error.rule === "string") refusal.rule = error.rule;
+  if ("rule" in OPERATIONS[operation] && status === 409 && typeof error.not_settled_reason === "string") {
+    refusal.rule = error.not_settled_reason;
+  }
   return { error: refusal };
 }
 
@@ -339,11 +341,10 @@ export function rateSourceRequest(command: Body) {
   return { code: command.coin_code, provider: command.provider, enabled: command.enabled, reason: command.reason };
 }
 
-/** Exactly the backend's request: nothing the browser sent rides along. */
+/** Exactly the backend's request: nothing the browser sent rides along. The asset names its network. */
 export function countTreasuryRequest(submission: CountSubmission, consoleAuditEventId: string) {
   return {
-    network_id: submission.network_id,
-    chain_asset_id: submission.chain_asset_id,
+    asset_id: submission.chain_asset_id,
     position: submission.position,
     expected_gap: submission.expected_gap,
     reason: submission.reason,
@@ -453,9 +454,9 @@ export const failConsumedNoncePayout = (withdrawalId: string, body: Body) => cal
 
 export const creditDepositGap = (incidentId: string, body: Body) => call("creditDepositGap", { id: incidentId, body });
 
-export const reviewPaymentArrivals = (transactionId: string) => call("reviewPaymentArrivals", { id: transactionId });
+export const reviewPaymentArrivals = (transactionId: string) => call("reviewUnrequestedArrivals", { id: transactionId });
 
-export const resolvePaymentArrivals = (transactionId: string, body: Body) => call("resolvePaymentArrivals", { id: transactionId, body });
+export const resolvePaymentArrivals = (transactionId: string, body: Body) => call("resolveUnrequestedArrivals", { id: transactionId, body });
 
 export const treasuryBindings = () => call("listTreasuryBindings");
 

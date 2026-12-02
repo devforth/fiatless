@@ -177,7 +177,7 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   failConsumedNoncePayout: toConsumedNonceRequest({ withdrawal_id: ID, reason: "another transaction took it" }, AUDIT),
   creditDepositGap: toDepositGapCreditRequest({ incident_id: ID, expected_delta: "2", reason: "decoder gap", tx_hash: "0x" + "ab".repeat(32) }, AUDIT),
   startNetworkOver: toStartOverRequest({ network_id: ID, typed_name: "Tron Nile", reason: "the first start used another seed" }, AUDIT),
-  resolvePaymentArrivals: toPaymentArrivalsRequest({
+  resolveUnrequestedArrivals: toPaymentArrivalsRequest({
     transaction_id: ID, chain_asset_id: ID, decision: "accept", incidents: 1, amount: "3", review: "0123456789abcdef", reason: "asked for",
   }, AUDIT),
   registerWebhookEndpoint: registerEndpointRequest({ url: "https://shop.example/hooks", description: "Orders", events: ["payout.failed"] }),
@@ -217,9 +217,9 @@ test("every query parameter the adapter sends is one its operation takes", () =>
 test("the contract check fails on a renamed field, a removed operation and a request field the spec dropped", () => {
   const renamed = loadSpec();
   const funding = renamed.components.schemas.TreasuryFunding.properties;
-  funding.automatic = funding.counted;
-  delete funding.counted;
-  assert.ok(contractProblems(renamed).some((problem) => problem.startsWith("getTreasury 200: reads body.networks[].assets[].funding.counted")),
+  funding.counted = funding.automatic;
+  delete funding.automatic;
+  assert.ok(contractProblems(renamed).some((problem) => problem.startsWith("getTreasury 200: reads body.networks[].assets[].funding.automatic")),
     "a renamed answer field passes");
 
   const paged = loadSpec();
@@ -227,8 +227,8 @@ test("the contract check fails on a renamed field, a removed operation and a req
   assert.ok(contractProblems(paged).some((problem) => problem.startsWith("listAssets 200: reads body.next_cursor")), "a removed cursor passes");
 
   const moved = loadSpec();
-  delete moved.paths["/treasury/counts"];
-  assert.ok(contractProblems(moved).includes("countTreasury: no POST /treasury/counts in the spec"), "a moved path passes");
+  delete moved.paths["/admin/treasury/counts"];
+  assert.ok(contractProblems(moved).includes("countTreasury: no POST /admin/treasury/counts in the spec"), "a moved path passes");
 
   const dropped = loadSpec();
   delete dropped.components.schemas.CreatePayoutRequest.properties.asset;
@@ -242,8 +242,8 @@ test("the contract check fails on a renamed field, a removed operation and a req
 test("a refusal is the backend's envelope on every route; anything else is its status, never [object Object]", () => {
   assert.deepEqual(refusalOf("failPayout", 409, { error: { code: "payout_not_queued", message: "the payout is sent" }, request_id: "r1" }),
     { error: { code: "payout_not_queued", message: "the payout is sent" } });
-  assert.deepEqual(refusalOf("countTreasury", 409, { error: { code: "not_settled", message: "wait", rule: "unconfirmed" }, request_id: "r1" }),
-    { error: { code: "not_settled", message: "wait", rule: "unconfirmed" } });
+  assert.deepEqual(refusalOf("countTreasury", 409, { error: { code: "not_settled", message: "wait", not_settled_reason: "movement_unconfirmed" }, request_id: "r1" }),
+    { error: { code: "not_settled", message: "wait", rule: "movement_unconfirmed" } });
   assert.deepEqual(refusalOf("listRates", 401, { error: { code: "authentication_required", message: "authentication required" }, request_id: "r1" }),
     { error: { code: "authentication_required", message: "authentication required" } });
   for (const body of [{ error: "unauthorized", request_id: "r1" }, null, "bad gateway", { error: null }]) {

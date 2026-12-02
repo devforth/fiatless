@@ -47,7 +47,7 @@ export function depositGapCreditAttestation(submission: DepositGapCreditSubmissi
 /** Exactly the backend's request: nothing the browser sent rides along. */
 export function toDepositGapCreditRequest(submission: DepositGapCreditSubmission, consoleAuditEventId: string) {
   return {
-    expected_delta: submission.expected_delta,
+    expected_gap: submission.expected_delta,
     reason: submission.reason,
     ...(submission.tx_hash === "" ? {} : { tx_hash: submission.tx_hash }),
     console_audit_event_id: consoleAuditEventId,

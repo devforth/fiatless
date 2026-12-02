@@ -780,9 +780,15 @@ func TestTheConsumedNonceRouteRunsTheDoor(t *testing.T) {
 	sinkProofs(t, stuck.fixture.db, stuck.fixture.blockchainID)
 	testutil.WithPostgresRole(t, stuck.fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		status, body := send(runtime, withdrawalID, decision())
-		if status != http.StatusOK || body["status"] != "failed" || body["failure_code"] != ops.ConsumedPayoutCode ||
-			body["released_holds"] != float64(2) {
-			t.Fatalf("with the proof: %d %v, want 200 and the failed payout", status, body)
+		_, constant := body["failure_code"]
+		if status != http.StatusOK || body["payout_id"] != withdrawalID.String() || body["released_holds"] != float64(2) ||
+			body["by"] == nil || body["at"] == nil || constant {
+			t.Fatalf("with the proof: %d %v, want 200 and the failure, without its constants", status, body)
+		}
+		var failed string
+		if err := stuck.fixture.db.Raw(`SELECT status || '/' || failure_code FROM withdrawals WHERE id = ?`,
+			withdrawalID).Row().Scan(&failed); err != nil || failed != "failed/"+ops.ConsumedPayoutCode {
+			t.Fatalf("the payout is %q (%v), want failed/%s", failed, err, ops.ConsumedPayoutCode)
 		}
 		if status, body := send(runtime, withdrawalID, decision()); status != http.StatusConflict ||
 			body["error"].(map[string]any)["code"] != ops.ConsumedPayoutNotStuck {

@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"fiatless/internal/ops"
-	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
 
 	"github.com/google/uuid"
@@ -26,26 +25,14 @@ func (h *PaymentArrivalsHandler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/admin/transactions/{id}/unrequested-arrivals", adaptError(h.Resolve))
 }
 
-type paymentArrivalsResponse struct {
-	Arrivals []ops.PaymentArrivals `json:"arrivals"`
-}
-
 type resolvePaymentArrivalsRequest struct {
-	ChainAssetID        uuid.UUID `json:"chain_asset_id"`
+	AssetID             uuid.UUID `json:"asset_id"`
 	Decision            string    `json:"decision"`
 	Incidents           int       `json:"incidents"`
 	Amount              string    `json:"amount"`
 	Review              string    `json:"review"`
 	Reason              string    `json:"reason"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
-}
-
-type paymentArrivalsConflict struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-	RequestID string `json:"request_id"`
 }
 
 func (h *PaymentArrivalsHandler) Review(w http.ResponseWriter, r *http.Request) error {
@@ -57,14 +44,14 @@ func (h *PaymentArrivalsHandler) Review(w http.ResponseWriter, r *http.Request) 
 	if h.db == nil {
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
 	}
-	arrivals, err := ops.ReviewPaymentArrivals(r.Context(), h.db, id)
+	review, err := ops.ReviewPaymentArrivals(r.Context(), h.db, id)
 	switch {
 	case errors.Is(err, ops.ErrUnrequestedArrivalNotFound):
 		return apiError(http.StatusNotFound, errorCodeNotFound, "no such transaction", err)
 	case err != nil:
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
 	}
-	return writeJSON(w, http.StatusOK, paymentArrivalsResponse{Arrivals: append([]ops.PaymentArrivals{}, arrivals...)})
+	return writeJSON(w, http.StatusOK, review)
 }
 
 func (h *PaymentArrivalsHandler) Resolve(w http.ResponseWriter, r *http.Request) error {
@@ -89,7 +76,7 @@ func (h *PaymentArrivalsHandler) Resolve(w http.ResponseWriter, r *http.Request)
 		return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
 	}
 	resolved, decided, err := ops.ResolvePaymentArrivals(r.Context(), h.db, ops.ResolvePaymentArrivalsRequest{
-		TransactionID: id, ChainAssetID: payload.ChainAssetID, Outcome: payload.Decision,
+		TransactionID: id, ChainAssetID: payload.AssetID, Outcome: payload.Decision,
 		ExpectedIncidents: payload.Incidents, ExpectedAmount: payload.Amount, Review: payload.Review,
 		Operator: "operator:" + principal.KeyID(), Reason: payload.Reason,
 		ConsoleAuditEventID: payload.ConsoleAuditEventID,
@@ -97,10 +84,7 @@ func (h *PaymentArrivalsHandler) Resolve(w http.ResponseWriter, r *http.Request)
 	var refusal *ops.UnrequestedArrivalRefusal
 	switch {
 	case errors.As(err, &refusal):
-		var body paymentArrivalsConflict
-		body.Error.Code, body.Error.Message = refusal.Code, refusal.Message
-		body.RequestID = reqctx.RequestID(r.Context())
-		return writeJSON(w, http.StatusConflict, body)
+		return refuse(w, r, refusalDetail{Code: refusal.Code, Message: refusal.Message})
 	case errors.Is(err, ops.ErrInvalidUnrequestedArrival):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrUnrequestedArrivalNotFound):

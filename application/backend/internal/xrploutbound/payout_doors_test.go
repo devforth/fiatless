@@ -146,9 +146,11 @@ func TestAnXRPLPayoutWhoseIssuerCannotBeReadIsFailedFromTheConsoleOnceOverdue(t 
 		t.Fatalf("without the console's audit row: %d, want 400", status)
 	}
 	status, body := failPayoutRoute(t, f.db, f.withdrawalID, decision(f.withdrawalID))
-	if status != http.StatusOK || body["status"] != "failed" || body["failure_code"] != ops.OperatorFailedCode ||
-		body["set_aside"] != false || body["released_holds"] != float64(0) || body["failed_by"] != "owner@example.test" {
-		t.Fatalf("past the bound: %d %v, want 200 and the failed payout", status, body)
+	_, constant := body["failure_code"]
+	if status != http.StatusOK || body["payout_id"] != f.withdrawalID.String() || constant ||
+		body["set_aside"] != false || body["released_holds"] != float64(0) || body["by"] != "owner@example.test" ||
+		body["at"] == nil {
+		t.Fatalf("past the bound: %d %v, want 200 and the failure, without its constants", status, body)
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || '/' || w.failure_code || ' events=' ||

@@ -193,7 +193,7 @@
           },
           {
             "name": "resolve-arrival",
-            "description": "Decide money of an active asset that a customer address did not request (UnrequestedArrivalsOpen). accept credits it to the customer as a payment: the asset joins the address's assets, each payment of it that unrequested_arrivals lists there, a dismissed one included, is posted and announced once, and sweeps take it; an asset whose deposits are off needs enable-asset-deposit first. dismiss credits nothing and leaves it there. Refused, changing nothing, once what is undecided there is not the payments you reviewed.",
+            "description": "Decide money of an active asset that a customer address did not request (UnrequestedArrivalsOpen). accept credits it to the customer as a payment: the asset joins the address's assets, each payment of it that unrequested_arrivals lists there, a dismissed one included, is posted and announced once, net of what the address moved before this install allocated it, and sweeps take it; an asset whose deposits are off needs enable-asset-deposit first. dismiss credits nothing and leaves it there. Refused, changing nothing, once what is undecided there is not the payments you reviewed. An accept is also refused while that earlier life is not known (arrival_history_incomplete: its history is not completed, or a movement of it still confirms), and when nothing is left to credit after it, or the ledger would count more at the address than it holds, less what is still leaving it (arrival_not_in_custody).",
             "flags": [
               {
                 "flag": "-incident <uuid>",

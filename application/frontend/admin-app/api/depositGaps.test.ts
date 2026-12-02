@@ -191,13 +191,13 @@ test("the audit row comes first, names the person, and records what the backend 
   assert.equal(h.fetched[0].method, "POST");
   // The backend refuses unknown fields: typed_amount never leaves the console.
   assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), {
-    expected_delta: "0.25", reason: valid.reason, tx_hash: HASH, console_audit_event_id: row.id,
+    expected_gap: "0.25", reason: valid.reason, tx_hash: HASH, console_audit_event_id: row.id,
   });
 
   await h.call(crediting({ ...valid, tx_hash: "" }));
   assert.equal(h.audited[1].after_state && (h.audited[1].after_state as Row).transaction, null);
   assert.deepEqual(Object.keys(JSON.parse(h.fetched[1].body ?? "{}")).sort(),
-    ["console_audit_event_id", "expected_delta", "reason"]);
+    ["console_audit_event_id", "expected_gap", "reason"]);
 });
 
 test("a malformed credit reaches neither the audit trail nor the backend", async () => {

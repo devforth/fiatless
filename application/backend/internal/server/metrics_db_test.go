@@ -285,7 +285,7 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 		Repositories: repositories.NewRepositories(runtimeDB),
 		Scheduler:    scheduler,
 	}, publicapi.NewHandler(nil, testWebhookConfig))
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/admin/metrics", nil)
 	request.Header.Set("Authorization", "Bearer metrics-secret")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)

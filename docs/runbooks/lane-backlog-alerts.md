@@ -157,9 +157,10 @@ metric named on this page is one this build actually exports.
 The scrape stopped answering, so every other alert here is blind and should be
 treated as unknown rather than clear.
 
-`GET /api/v1/metrics` requires the `admin:metrics` scope and fails the whole
-response — `503 # metrics unavailable` — if any single query fails, rather than
-serving a partial one. A missing series would otherwise read as a zero backlog.
+`GET /api/v1/admin/metrics` requires the `admin:metrics` scope and fails the
+whole response — `503 # metrics unavailable` — if any single query fails,
+rather than serving a partial one. A missing series would otherwise read as a
+zero backlog.
 
 1. Confirm the replica is up at all: `GET /livez` (never touches a dependency).
 2. `GET /readyz` — if `database` is failing, this is a database incident.

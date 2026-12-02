@@ -245,11 +245,8 @@ func (h *Handler) SweepNow(w http.ResponseWriter, r *http.Request) error {
 // The network's newest sweeps, gas top-ups and Bitcoin consolidation runs, newest first; a pass that queued nothing
 // left no row.
 func (h *Handler) ListSweeps(w http.ResponseWriter, r *http.Request) error {
-	networkID, err := networkQuery(r)
+	networkID, err := h.networkQuery(r)
 	if err != nil {
-		return err
-	}
-	if err := h.requireNetwork(r.Context(), networkID); err != nil {
 		return err
 	}
 	sweeps := make([]Sweep, 0)
@@ -333,11 +330,8 @@ func satoshis(sat *int64) *string {
 }
 
 func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
-	networkID, err := networkQuery(r)
+	networkID, err := h.networkQuery(r)
 	if err != nil {
-		return err
-	}
-	if err := h.requireNetwork(r.Context(), networkID); err != nil {
 		return err
 	}
 	assets := make([]Asset, 0)
@@ -562,10 +556,18 @@ func refuse(w http.ResponseWriter, r *http.Request, reason, message string) erro
 	return nil
 }
 
-func networkQuery(r *http.Request) (uuid.UUID, error) {
+var errNoNetwork = errors.New("no such network")
+
+// A filter naming no network is the request's mistake, as on the merchant API: 400 with error.field.
+func (h *Handler) networkQuery(r *http.Request) (uuid.UUID, error) {
 	networkID, err := uuid.Parse(r.URL.Query().Get("network_id"))
 	if err != nil || networkID == uuid.Nil {
-		return uuid.Nil, apperr.E(apperr.Invalid, "network_id must be a uuid", err)
+		return uuid.Nil, apperr.FieldE("network_id", "network_id must be a uuid", err)
+	}
+	if err := h.requireNetwork(r.Context(), networkID); errors.Is(err, errNoNetwork) {
+		return uuid.Nil, apperr.FieldE("network_id", "network_id names no network on this install", err)
+	} else if err != nil {
+		return uuid.Nil, err
 	}
 	return networkID, nil
 }
@@ -581,7 +583,7 @@ func (h *Handler) requireNetwork(ctx context.Context, networkID uuid.UUID) error
 		return apperr.E(apperr.Internal, "could not read the network", err)
 	}
 	if count != 1 {
-		return apperr.E(apperr.NotFound, "network not found", nil)
+		return apperr.E(apperr.NotFound, "network not found", errNoNetwork)
 	}
 	return nil
 }

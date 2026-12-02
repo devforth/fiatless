@@ -26,14 +26,17 @@ const paymentReason = "an airdrop to every customer"
 // What payment-arrivals prints for the payment, read as the runtime role.
 func (f unrequestedFixture) reviewPayment(t *testing.T, transaction uuid.UUID) []ops.PaymentArrivals {
 	t.Helper()
-	var reviewed []ops.PaymentArrivals
+	var reviewed ops.PaymentReview
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		var err error
 		if reviewed, err = ops.ReviewPaymentArrivals(t.Context(), runtime, transaction); err != nil {
 			t.Fatalf("review the payment: %v", err)
 		}
 	})
-	return reviewed
+	if reviewed.TransactionID != transaction {
+		t.Fatalf("the review names transaction %s, want %s", reviewed.TransactionID, transaction)
+	}
+	return reviewed.Arrivals
 }
 
 // The payment door as the runtime role, for an operator who saw seen.
@@ -602,8 +605,15 @@ func TestTheConsoleDecidesAPaymentsArrivalsAsThePersonItAudited(t *testing.T) {
 
 	event := write(this)
 	accepted, decided, err := f.decidePayment(t, seen, ops.ArrivalAccept, event)
-	if err != nil || !decided || accepted.DecidedBy != "owner@example.test" || accepted.ConsoleAuditEventID != event {
+	if err != nil || !decided || accepted.DecidedBy != "owner@example.test" || accepted.ConsoleAuditEventID == nil ||
+		*accepted.ConsoleAuditEventID != event || accepted.DecidedAt.IsZero() {
 		t.Fatalf("the console's door = %+v, decided %t, %v; want the person its audit row names", accepted, decided, err)
+	}
+	// A second click writes its own row and answers the first decision whole, that row's id included.
+	again, decided, err := f.decidePayment(t, seen, ops.ArrivalAccept, write(this))
+	if err != nil || decided || again.ConsoleAuditEventID == nil || *again.ConsoleAuditEventID != event ||
+		again.AuditEventID != accepted.AuditEventID || !again.DecidedAt.Equal(accepted.DecidedAt) {
+		t.Fatalf("the repeat = %+v, decided %t, %v; want the first decision %+v", again, decided, err, accepted)
 	}
 	if audited := f.scalar(t, `
 		SELECT actor_id || ' ' || (metadata ->> 'console_audit_event_id') || ' ' || (metadata ->> 'api_key')
@@ -704,13 +714,13 @@ func TestThePaymentDoorNetsTheAddressLifeBeforeItsFloor(t *testing.T) {
 
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		seen, err := ops.ReviewPaymentArrivals(t.Context(), runtime, paid)
-		if err != nil || len(seen) != 1 || seen[0].ChainAssetID != f.native || seen[0].Incidents != 1 ||
-			seen[0].Amount != "12" || seen[0].Shared != 1 || seen[0].SharedAmount != "10" {
+		if err != nil || len(seen.Arrivals) != 1 || seen.Arrivals[0].ChainAssetID != f.native || seen.Arrivals[0].Incidents != 1 ||
+			seen.Arrivals[0].Amount != "12" || seen.Arrivals[0].Shared != 1 || seen.Arrivals[0].SharedAmount != "10" {
 			t.Fatalf("the review = %+v, %v; want T1's 12, 10 of it another payment's", seen, err)
 		}
 		resolved, decided, err := ops.ResolvePaymentArrivals(t.Context(), runtime, ops.ResolvePaymentArrivalsRequest{
 			TransactionID: paid, ChainAssetID: f.native, Outcome: ops.ArrivalAccept, ExpectedIncidents: 1,
-			ExpectedAmount: "12", Review: seen[0].Review, Operator: "operator:alice", Reason: paymentReason,
+			ExpectedAmount: "12", Review: seen.Arrivals[0].Review, Operator: "operator:alice", Reason: paymentReason,
 		})
 		if err != nil || !decided || resolved.Amount != "4.5" || resolved.Transactions != 4 {
 			t.Fatalf("accept = %+v, decided %t, %v; want 4.5 over the four transactions before the floor and the "+

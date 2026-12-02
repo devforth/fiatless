@@ -10,7 +10,6 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ops"
-	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
 
 	"github.com/google/uuid"
@@ -92,14 +91,6 @@ type startOverRequest struct {
 	TypedName           string    `json:"typed_name"`
 	Reason              string    `json:"reason"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
-}
-
-type rebindConflict struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-	RequestID string `json:"request_id"`
 }
 
 func (h *TreasuryBindingHandler) halted() map[uuid.UUID]provisioning.TreasuryHalt {
@@ -282,10 +273,7 @@ func (h *TreasuryBindingHandler) StartOver(w http.ResponseWriter, r *http.Reques
 	var refusal *ops.RebindRefusal
 	switch {
 	case errors.As(err, &refusal):
-		var body rebindConflict
-		body.Error.Code, body.Error.Message = refusal.Code, refusal.Message
-		body.RequestID = reqctx.RequestID(r.Context())
-		return writeJSON(w, http.StatusConflict, body)
+		return refuse(w, r, refusalDetail{Code: refusal.Code, Message: refusal.Message})
 	case errors.Is(err, ops.ErrInvalidRebind):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, err.Error(), err)
 	case errors.Is(err, ops.ErrRebindNotFound):

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,7 +41,8 @@ func NewRatesHandler(store RateStore, policy rates.Policy, enabled bool) *RatesH
 
 func (h *RatesHandler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/rates", adaptError(h.ListRates))
-	router.Handle("POST /api/v1/rates/sources", adaptError(h.SetRateSource))
+	router.Handle("GET /api/v1/admin/rates/sources", adaptError(h.ListRateSources))
+	router.Handle("POST /api/v1/admin/rates/sources", adaptError(h.SetRateSource))
 }
 
 func (h *RatesHandler) ListRates(w http.ResponseWriter, r *http.Request) error {
@@ -62,20 +64,41 @@ func (h *RatesHandler) ListRates(w http.ResponseWriter, r *http.Request) error {
 		}
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
 	}
+	if data == nil {
+		data = []rates.Rate{}
+	}
+	return writeJSON(w, http.StatusOK, ratesResponse{Data: data})
+}
+
+type ratesResponse struct {
+	Data []rates.Rate `json:"data"`
+}
+
+// The operator's read of what is behind every price: each provider's polling, each pair's switch, each observation.
+func (h *RatesHandler) ListRateSources(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := principalFromRequest(r); err != nil {
+		return err
+	}
+	if h.store == nil {
+		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", nil)
+	}
+	quoted, err := h.store.Quoted(r.Context(), nil, h.policy)
+	if err != nil {
+		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
+	}
 	providers, err := h.store.ProviderStatuses(r.Context())
 	if err != nil {
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
 	}
-	// Unfiltered on purpose: an operator must find a suspension without guessing its coin.
+	// Every pair, its coin quoted or not: an operator must find a suspension without guessing its coin.
 	sources, err := h.store.SourceStates(r.Context())
 	if err != nil {
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
 	}
-	if data == nil {
-		data = []rates.Rate{}
-	}
-	response := ratesResponse{Data: data, Providers: make([]providerStatusResponse, 0, len(providers)),
-		Sources: make([]sourceStateResponse, 0, len(sources)), CollectionEnabled: h.enabled}
+	response := rateSourcesResponse{CollectionEnabled: h.enabled,
+		Providers: make([]providerStatusResponse, 0, len(providers)),
+		Sources:   make([]sourceStateResponse, 0, len(sources)), Observations: []rateObservation{}}
 	for _, provider := range providers {
 		response.Providers = append(response.Providers, providerStatusResponse{
 			Provider: provider.Provider, LastAttemptAt: provider.LastAttemptAt, LastSuccessAt: provider.LastSuccessAt,
@@ -86,14 +109,27 @@ func (h *RatesHandler) ListRates(w http.ResponseWriter, r *http.Request) error {
 	for _, source := range sources {
 		response.Sources = append(response.Sources, toSourceStateResponse(source))
 	}
+	for _, rate := range quoted {
+		for _, observation := range rate.Observations {
+			response.Observations = append(response.Observations, rateObservation{
+				Observation: observation, Contributes: slices.Contains(rate.Sources, observation.Provider),
+			})
+		}
+	}
 	return writeJSON(w, http.StatusOK, response)
 }
 
-type ratesResponse struct {
-	Data              []rates.Rate             `json:"data"`
+type rateSourcesResponse struct {
+	CollectionEnabled bool                     `json:"collection_enabled"`
 	Providers         []providerStatusResponse `json:"providers"`
 	Sources           []sourceStateResponse    `json:"sources"`
-	CollectionEnabled bool                     `json:"collection_enabled"`
+	Observations      []rateObservation        `json:"observations"`
+}
+
+type rateObservation struct {
+	rates.Observation
+	// It backs its coin's price now.
+	Contributes bool `json:"contributes"`
 }
 
 type providerStatusResponse struct {
