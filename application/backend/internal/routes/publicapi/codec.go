@@ -187,18 +187,6 @@ func canonicalRequestHash(request any) ([sha256.Size]byte, error) {
 	return sha256.Sum256(encoded), nil
 }
 
-func idempotencyClaim(
-	r *http.Request,
-	operation string,
-	requestHash [sha256.Size]byte,
-) (repositories.IdempotencyClaim, error) {
-	key, err := idempotencyKey(r)
-	if err != nil {
-		return repositories.IdempotencyClaim{}, err
-	}
-	return newIdempotencyClaim(key, operation, requestHash), nil
-}
-
 // No persistence: a bad key never reaches the database.
 func idempotencyKey(r *http.Request) (string, error) {
 	values := r.Header.Values("Idempotency-Key")
@@ -206,7 +194,7 @@ func idempotencyKey(r *http.Request) (string, error) {
 		return "", apiError(
 			http.StatusBadRequest,
 			errorCodeIdempotencyRequired,
-			"Idempotency-Key header is required",
+			"Idempotency-Key header is empty or sent twice",
 			nil,
 		)
 	}
