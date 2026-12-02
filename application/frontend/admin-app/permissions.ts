@@ -137,6 +137,24 @@ export const DOORS: readonly Door[] = [
       "Accepts for each customer, or dismisses, what one payment left at customer addresses in an asset they did not request.",
     risk: "high",
   },
+  {
+    door: "webhooks.read",
+    label: "See webhooks",
+    description: "Webhook endpoints, their deliveries and which private addresses they may reach.",
+    risk: "normal",
+  },
+  {
+    door: "webhooks.manage",
+    label: "Manage webhooks",
+    description: "Add, change and disable webhook endpoints, rotate their signing secrets and send deliveries again. A new or rotated secret is shown to whoever asked for it.",
+    risk: "high",
+  },
+  {
+    door: "webhooks.private_addresses",
+    label: "Let webhooks reach private addresses",
+    description: "Turns Block private addresses off and on, and sets the private addresses webhooks may reach, this server's own network included.",
+    risk: "high",
+  },
   { door: "sessions.manage", label: "Revoke other users' sessions", description: "See where other accounts are signed in, and sign them out.", risk: "high" },
   {
     door: "twofa.reset",
@@ -168,7 +186,6 @@ export const SENSITIVE_FIELDS: readonly SensitiveField[] = [
     risk: "high",
   },
   { resourceId: "withdrawals", column: "destination_tag", label: "Destination tag", risk: "high" },
-  { resourceId: "withdrawals", column: "destination_memo", label: "Destination memo", risk: "high" },
   { resourceId: "wallets", column: "address", label: "Wallet address", risk: "high" },
   { resourceId: "deposit_wallets", column: "address", label: "Deposit address", risk: "high" },
   {
@@ -218,10 +235,19 @@ export function pageKey(path: string): PermissionKey {
   return `page:${path}`;
 }
 
+// Whoever may change webhooks may see them: any one of these reads the Webhooks pages and their routes.
+export const WEBHOOK_READ_KEYS: readonly PermissionKey[] = [
+  "custom:webhooks.read",
+  "custom:webhooks.manage",
+  "custom:webhooks.private_addresses",
+];
+
 // Pages shown by the keys their own routes need (any one of them): no page: key, so no seeded role changes.
 export const DOOR_GATED_PAGES: Readonly<Record<string, readonly PermissionKey[]>> = {
   "/receive": ["custom:treasury.receive"],
   "/cases": ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"],
+  "/webhooks": WEBHOOK_READ_KEYS,
+  "/webhooks/deliveries": WEBHOOK_READ_KEYS,
 };
 
 export function doorKey(door: string): PermissionKey {

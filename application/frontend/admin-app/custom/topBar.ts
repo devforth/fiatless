@@ -12,7 +12,12 @@ const PAGES: Readonly<Record<string, Heading>> = {
   "/receive": { title: "Receive", parent: { label: "Home", to: "/overview" } },
   "/cases": { title: "Cases", parent: null },
   "/rates": { title: "Prices", parent: null },
+  "/webhooks": { title: "Webhooks", parent: null },
+  "/webhooks/deliveries": { title: "Deliveries", parent: { label: "Webhooks", to: "/webhooks" } },
 };
+
+// Pages with no menu entry of their own: their parent's entry is current.
+const UNDER: Readonly<Record<string, string>> = { "/webhooks/deliveries": "/webhooks" };
 
 // A case's record leads back to its tab on Cases, which replaced the three case lists.
 const CASE_LISTS: Readonly<Record<string, string>> = {
@@ -39,6 +44,7 @@ export function routeHeading(route: RouteLike, listTitle: (resourceId: string) =
 
 /** The menu entry a route belongs to: "page" on the entry's own page, "true" on a page under it. */
 export function currentEntry(path: string): { path: string; current: "page" | "true" } | null {
+  if (UNDER[path]) return { path: UNDER[path], current: "true" };
   if (PAGES[path]) return { path, current: "page" };
   const [, section, resourceId, action] = path.split("/");
   if (section !== "resource" || !resourceId) return null;

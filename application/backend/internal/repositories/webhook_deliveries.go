@@ -294,9 +294,10 @@ func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 		if loaded.RowsAffected == 0 {
 			return fmt.Errorf("%w: webhook delivery", ErrExternalAPINotFound)
 		}
-		if source.Status != "failed" {
+		// Owner 11-30: a delivered one may be sent again too; one still in flight, or superseded, may not.
+		if source.Status != "failed" && source.Status != "delivered" {
 			return &ConflictError{Code: "webhook_delivery_not_failed", Message: fmt.Sprintf(
-				"only a failed delivery can be replayed; this one is %s", source.Status)}
+				"only a failed or delivered delivery can be replayed; this one is %s", source.Status)}
 		}
 		if source.EndpointStatus != "active" {
 			return errWebhookEndpointDisabled
@@ -322,8 +323,17 @@ func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 			return fmt.Errorf("replay webhook delivery: %w", inserted.Error)
 		}
 		created = inserted.RowsAffected == 1
-		return loadWebhookDelivery(tx, `delivery.outbox_event_id = ? AND delivery.webhook_endpoint_id = ?
-			AND delivery.replay_generation = ?`, &record, source.EventID, source.EndpointID, source.ReplayGeneration+1)
+		if err := loadWebhookDelivery(tx, `delivery.outbox_event_id = ? AND delivery.webhook_endpoint_id = ?
+			AND delivery.replay_generation = ?`, &record, source.EventID, source.EndpointID, source.ReplayGeneration+1); err != nil {
+			return err
+		}
+		// Each replay names its key; a call answered with an earlier replay sends nothing, so it records nothing.
+		if !created {
+			return nil
+		}
+		return RecordOperatorAudit(tx, "operator:"+requestedBy, "webhook_delivery.replay", "webhook_delivery",
+			record.ID.String(), nil, map[string]any{"replayed_from_delivery_id": source.ID.String(),
+				"event_id": source.EventID.String(), "endpoint_id": source.EndpointID.String()})
 	})
 	if err != nil {
 		return WebhookDeliveryRecord{}, false, err

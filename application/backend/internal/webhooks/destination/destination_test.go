@@ -7,22 +7,39 @@ import (
 	"testing"
 )
 
-// The allowlist is the only authority: nothing private passes the block, and off, exactly what it lists passes.
+// The allowlist is the only authority: nothing private passes the block, and off, exactly what it lists passes; a cloud
+// metadata address, Azure's public-space one included, passes only when the list names it by itself.
 func TestOnlyTheAllowlistAdmitsAPrivateAddress(t *testing.T) {
-	private := []string{"10.0.0.1", "127.0.0.1", "::1", "192.168.1.5", "172.16.0.9", "100.100.100.200",
-		"fd00:ec2::254", "169.254.169.254", "::ffff:10.0.0.1", "fe80::1"}
-	public := []string{"8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8"}
+	metadata := []string{"169.254.169.254", "169.254.170.2", "169.254.170.23", "fd00:ec2::254", "fd00:ec2::23",
+		"100.100.100.200", "168.63.129.16", "::ffff:169.254.169.254", "::ffff:100.100.100.200", "::ffff:168.63.129.16"}
+	private := append([]string{"10.0.0.1", "127.0.0.1", "::1", "192.168.1.5", "172.16.0.9", "::ffff:10.0.0.1", "fe80::1",
+		"100.100.100.201", "fd00:ec2::253", "169.254.169.253"}, metadata...)
+	public := []string{"8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8", "168.63.129.17"}
+	prefixes := func(entries ...string) []netip.Prefix {
+		allowlist, err := ParseAllowlist(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return allowlist
+	}
 	for _, tc := range []struct {
 		name    string
 		setting PrivateAddresses
 		admits  []string
 	}{
 		{"blocked, with the default list kept", PrivateAddresses{Block: true, Allowlist: DefaultAllowlist}, nil},
+		{"blocked, with every metadata address listed", PrivateAddresses{Block: true, Allowlist: prefixes(
+			"169.254.169.254", "169.254.170.2", "169.254.170.23", "fd00:ec2::254", "fd00:ec2::23", "100.100.100.200",
+			"168.63.129.16")}, nil},
 		{"off with an empty list", PrivateAddresses{}, nil},
 		{"off with the default list", PrivateAddresses{Allowlist: DefaultAllowlist}, []string{"10.0.0.1",
-			"127.0.0.1", "::1", "192.168.1.5", "172.16.0.9", "100.100.100.200", "fd00:ec2::254", "::ffff:10.0.0.1"}},
-		{"off with the metadata address alone", PrivateAddresses{Allowlist: []netip.Prefix{
-			netip.MustParsePrefix("169.254.169.254/32")}}, []string{"169.254.169.254"}},
+			"127.0.0.1", "::1", "192.168.1.5", "172.16.0.9", "::ffff:10.0.0.1", "100.100.100.201", "fd00:ec2::253"}},
+		{"off with ranges around every metadata address", PrivateAddresses{Allowlist: prefixes(
+			"169.254.0.0/16", "fd00::/8", "100.64.0.0/10", "168.63.0.0/16")}, []string{"100.100.100.201",
+			"fd00:ec2::253", "169.254.169.253"}},
+		{"off with the metadata addresses by themselves", PrivateAddresses{Allowlist: prefixes(
+			"169.254.169.254/32", "169.254.170.2", "169.254.170.23", "fd00:ec2::254", "fd00:ec2::23/128", "100.100.100.200",
+			"168.63.129.16")}, metadata},
 	} {
 		for _, address := range append(slices.Clone(private), public...) {
 			want := slices.Contains(tc.admits, address) || slices.Contains(public, address)

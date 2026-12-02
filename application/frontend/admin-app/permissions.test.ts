@@ -140,6 +140,7 @@ const SEEDED_OBSERVER = [
   "confirmation_policy_heads:filter", "confirmation_policy_heads:list", "confirmation_policy_heads:show",
   "custom:balances.read",
   "custom:reference.read",
+  "custom:webhooks.read",
   "deposit_gaps:filter", "deposit_gaps:list", "deposit_gaps:show",
   "deposit_wallets:filter", "deposit_wallets:list", "deposit_wallets:show",
   // No field: key: wallets.address would expose every customer deposit address (see seedRoles.ts).
@@ -164,6 +165,7 @@ const SEEDED_OPERATOR = [
   "custom:sweeps.run",
   "custom:treasury.receive",
   "custom:treasury_incidents.acknowledge",
+  "custom:webhooks.manage",
   "custom:withdrawals.create",
   "field:audit_events.after_state",
   "field:audit_events.before_state",
@@ -177,16 +179,16 @@ const SEEDED_OPERATOR = [
   "field:wallet_transactions.sender_address",
   "field:wallets.address",
   "field:withdrawals.destination_address",
-  "field:withdrawals.destination_memo",
   "field:withdrawals.destination_tag",
 ].sort();
 
-// Merchant staff: money screens only, nothing from Blockchain or System.
+// Merchant staff: money screens and their webhooks, nothing else from Blockchain or System.
 const SEEDED_MERCHANT = [
-  "custom:balances.read", "custom:reference.read", "custom:treasury.receive", "custom:withdrawals.create",
+  "custom:balances.read", "custom:reference.read", "custom:treasury.receive", "custom:webhooks.manage", "custom:webhooks.read",
+  "custom:withdrawals.create",
   "deposit_wallets:filter", "deposit_wallets:list", "deposit_wallets:show",
   "field:deposit_wallets.address", "field:payments.deposit_address", "field:payments.sender_address",
-  "field:withdrawals.destination_address", "field:withdrawals.destination_memo", "field:withdrawals.destination_tag",
+  "field:withdrawals.destination_address", "field:withdrawals.destination_tag",
   "page:/overview",
   "payments:filter", "payments:list", "payments:show",
   "withdrawals:filter", "withdrawals:list", "withdrawals:show",
@@ -198,9 +200,9 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[0].permissions, SEEDED_MERCHANT);
   assert.deepEqual(seeds[1].permissions, SEEDED_OBSERVER);
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
-  assert.equal(SEEDED_MERCHANT.length, 20, "a merchant grant was added or removed without a decision");
-  assert.equal(SEEDED_OBSERVER.length, 49, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 73, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_MERCHANT.length, 21, "a merchant grant was added or removed without a decision");
+  assert.equal(SEEDED_OBSERVER.length, 50, "an observer read was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 74, "an operator grant was added or removed without a decision");
 });
 
 async function menuFor(permissions: string[]): Promise<string[]> {
@@ -211,13 +213,14 @@ async function menuFor(permissions: string[]): Promise<string[]> {
   return config.menu.filter((item) => item.visible?.(viewer)).map((item) => String(item.label));
 }
 
-test("a merchant sees the Merchant section and nothing else", async () => {
-  assert.deepEqual(await menuFor(SEEDED_MERCHANT), ["Merchant", "Home", "Receive", "Payments", "Payouts", "Customers"]);
+test("a merchant sees the Merchant section and Webhooks, nothing else", async () => {
+  assert.deepEqual(await menuFor(SEEDED_MERCHANT),
+    ["Merchant", "Home", "Receive", "Payments", "Payouts", "Customers", "System", "Webhooks"]);
 });
 
 test("the menu per seeded role: an observer has no Receive, only security_admin has Users and Roles", async () => {
   const all = ["Merchant", "Home", "Receive", "Payments", "Payouts", "Customers", "Blockchain", "Networks", "Transactions",
-    "Assets", "Cases", "System", "Audit log", "Prices", "Users", "Roles"];
+    "Assets", "Cases", "System", "Audit log", "Prices", "Webhooks", "Users", "Roles"];
   assert.deepEqual(await menuFor([WILDCARD]), all);
   assert.deepEqual(await menuFor(SEEDED_OPERATOR), all.filter((label) => !["Users", "Roles"].includes(label)));
   assert.deepEqual(await menuFor(SEEDED_OBSERVER), all.filter((label) => !["Receive", "Users", "Roles"].includes(label)));
@@ -237,6 +240,14 @@ test("a door-gated page shows by any one of its route keys and grants no page ke
   assert.deepEqual(visible(["page:/cases", "page:/receive", "withdrawals:list", "custom:balances.read"]), [false, false, false]);
   const keys = catalogKeys(catalogInputFromConfig(await liveConfig()));
   assert.ok(!keys.has("page:/cases") && !keys.has("page:/receive"), "a door-gated page added a grantable page key");
+  assert.ok(!keys.has("page:/webhooks") && !keys.has("page:/webhooks/deliveries"), "a webhook page added a page key");
+  // Webhooks shows to whoever may read, change or open them, by any one of the three keys, and to nobody else.
+  const webhooks = withMenuVisibility([{ type: "heading", label: "System" }, { label: "Webhooks", path: "/webhooks" }]) as
+    { visible?: (user: unknown) => boolean }[];
+  for (const key of ["custom:webhooks.read", "custom:webhooks.manage", "custom:webhooks.private_addresses"]) {
+    assert.deepEqual(webhooks.map((item) => item.visible?.(session([key]))), [true, true], key);
+  }
+  assert.deepEqual(webhooks.map((item) => item.visible?.(session(["page:/webhooks", "audit_events:list"]))), [false, false]);
 });
 
 test("the permission matrix reads exactly as before the Cases and Receive pages", async () => {
@@ -330,7 +341,7 @@ test("duties stay separated: no seeded role administers identity", async () => {
     );
     assert.equal(can(operator, fieldKey(field.resourceId, field.column)), true, subject);
   }
-  assert.equal(SENSITIVE_FIELDS.length, 14);
+  assert.equal(SENSITIVE_FIELDS.length, 13);
 });
 
 test("every registered resource action is either off or bound to its own key", async () => {
@@ -394,7 +405,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 57, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 63, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -546,7 +557,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 99,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 101,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -817,7 +828,7 @@ test("every sensitive column's registered gate actually withholds its value", as
     checked += 1;
   }
   assert.equal(checked, SENSITIVE_FIELDS.length);
-  assert.equal(checked, 14, "a sensitive column was added or removed without a decision");
+  assert.equal(checked, 13, "a sensitive column was added or removed without a decision");
 });
 
 test("the identity doors are wired to the lockout and amplification guards", async () => {
@@ -1165,13 +1176,18 @@ test("every console route registration carries a gate", async () => {
       assert.match(body, /if \(!sessionCan\(req.adminUser, permission\)\)/);
       gates += 1;
     }
+    // webhooks.ts reads by any one of the Webhooks keys, so its read gates are checked by pattern too.
+    if (file === "webhooks.ts") {
+      assert.match(body, /if \(!WEBHOOK_READ_KEYS\.some\(\(key\) => sessionCan\(req\.adminUser, key\)\)\)/);
+      gates += [...body.matchAll(/requireAnyRead\(async/g)].length;
+    }
   }
   assert.equal(
     registrations,
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 58, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 66, "a console route was added or removed without a permission decision");
 });
 
 test("every console API module is started, so no gated route is left unregistered", async () => {
@@ -1187,7 +1203,7 @@ test("every console API module is started, so no gated route is left unregistere
       modules += 1;
     }
   }
-  assert.equal(modules, 20, "an API module was added or removed");
+  assert.equal(modules, 21, "an API module was added or removed");
 });
 
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin

@@ -780,13 +780,16 @@ paths:
         the delivery worker's next pass on. So an endpoint registered while its
         range was allowed is refused once the block is back on.
 
-        The allowlist is the only authority: no address is refused or allowed
-        beyond it. With the block off, any key holding `webhooks:manage` can
-        make the install POST to a listed address and read from each delivery's
-        status code what answered there. A cloud metadata service answers the
-        host itself: 169.254.169.254, and fd00:ec2::254 and 100.100.100.200,
-        which the starting ranges fc00::/7 and 100.64.0.0/10 hold. List only
-        the hosts your receivers run on.
+        The allowlist is the only authority, with one rule beside it. A cloud
+        metadata or credential service answers for the host itself, so
+        169.254.169.254, fd00:ec2::254, AWS's 169.254.170.2, 169.254.170.23
+        and fd00:ec2::23, Alibaba Cloud's 100.100.100.200 and Azure's
+        168.63.129.16 are refused while the block is on, and with it off pass
+        only when the allowlist names the address by itself, never through a
+        range around it such as the starting fc00::/7 and 100.64.0.0/10. With
+        the block off, any key holding `webhooks:manage` can make the install
+        POST to a listed address and read from each delivery's status code what
+        answered there. List only the hosts your receivers run on.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1968,7 +1971,7 @@ components:
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
         webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
-        webhook_delivery_not_failed: Only a `failed` delivery can be replayed; wait for it to end, or replay the one that failed.
+        webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
 
     ErrorBody:
       type: object
@@ -2130,7 +2133,7 @@ components:
       properties:
         block_private_addresses:
           type: boolean
-          description: On, an endpoint must reach a public address.
+          description: On, an endpoint must reach a public address that is no cloud metadata service.
         allowlist:
           type: array
           maxItems: 100

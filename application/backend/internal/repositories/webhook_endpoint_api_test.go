@@ -310,7 +310,7 @@ func TestATestEventIsADeliveryLikeAnyOther(t *testing.T) {
 		""); status != http.StatusConflict {
 		t.Fatalf("replaying a pending delivery = %d %#v, want 409", status, refused)
 	} else if code, _, message := apiErrorOf(t, refused); code != "webhook_delivery_not_failed" ||
-		message != "only a failed delivery can be replayed; this one is pending" {
+		message != "only a failed or delivered delivery can be replayed; this one is pending" {
 		t.Fatalf("replaying a pending delivery answered %s %q, want webhook_delivery_not_failed", code, message)
 	}
 }

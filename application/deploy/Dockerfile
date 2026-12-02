@@ -72,6 +72,8 @@ WORKDIR /code
 # Root's, so the console changes none of it but the SPA's working copy, which a start rewrites to compare with the
 # build it serves. Not 0555: AdminForth gives each source it copies there that source's mode, then writes to it.
 COPY --from=admin-builder /code/ /code/
+# The Webhooks page's event catalog, which the backend's tests generate; api/webhooks.ts reads it at ../../../backend/api.
+COPY application/backend/api/facts.json /backend/api/facts.json
 COPY --chmod=0555 application/deploy/admin-start.sh /usr/local/bin/admin-start
 RUN chown node:node /code/.adminforth && chmod 0700 /code/.adminforth
 

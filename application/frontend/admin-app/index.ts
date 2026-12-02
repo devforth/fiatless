@@ -46,6 +46,7 @@ import { initReceiveApi } from "./api/receive.js";
 import { initHoldingsApi } from "./api/holdings.js";
 import { initEvmFeesApi } from "./api/evmFees.js";
 import { initTreasuryBindingApi } from "./api/treasuryBinding.js";
+import { initWebhooksApi } from "./api/webhooks.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
@@ -108,6 +109,16 @@ const CONSOLE_PAGES: {
     path: "/cases",
     component: { file: "@@/Cases.vue", meta: {} },
     meta: { title: "Cases" },
+  },
+  {
+    path: "/webhooks",
+    component: { file: "@@/Webhooks.vue", meta: {} },
+    meta: { title: "Webhooks" },
+  },
+  {
+    path: "/webhooks/deliveries",
+    component: { file: "@@/WebhookDeliveries.vue", meta: {} },
+    meta: { title: "Deliveries" },
   },
   ...[
     ["payments", "Payments", "Payments"],
@@ -238,6 +249,7 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
     { type: "heading", label: "System" },
     { label: "Audit log", icon: "hugeicons:note-01", resourceId: "audit_events" },
     { label: "Prices", icon: "hugeicons:chart-line-data-01", path: "/rates" },
+    { label: "Webhooks", icon: "hugeicons:webhook", path: "/webhooks" },
     { label: "Users", icon: "flowbite:user-solid", resourceId: "admin_users" },
     { label: "Roles", icon: "hugeicons:shield-key", resourceId: "admin_roles" },
 ];
@@ -398,6 +410,7 @@ async function startAdminApp(): Promise<void> {
   initHoldingsApi(app, admin);
   initEvmFeesApi(app, admin);
   initTreasuryBindingApi(app, admin);
+  initWebhooksApi(app, admin);
 
   const port = 3500;
 

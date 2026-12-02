@@ -29,6 +29,11 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
     label: "Deposits",
     patterns: ["deposit_gap.%", "unrequested_arrival.%", "admin_console.deposit_gaps.%", "admin_console.unrequested_arrivals.%"],
   },
+  webhooks: {
+    label: "Webhooks",
+    patterns: ["webhook_endpoint.%", "webhook_delivery.%", "webhook_private_addresses.%", "admin_console.webhook_endpoint.%",
+      "admin_console.webhook_delivery.%", "admin_console.webhook_private_addresses.%"],
+  },
 };
 const PEOPLE = ["admin_user", "operator", "user"];
 // The console's own automatic writers (seedRoles.ts, twoFactor.ts, loginLimit.ts): their rows carry a people actor type.
@@ -168,6 +173,14 @@ const LABELS: Record<string, string> = {
   "webhook_endpoint.rotate_secret": "Rotated a webhook secret",
   "webhook_endpoint.update": "Changed a webhook",
   "webhook_endpoint.test": "Sent a webhook test event",
+  "admin_console.webhook_endpoint.register": "Added a webhook",
+  "admin_console.webhook_endpoint.update": "Changed a webhook",
+  "admin_console.webhook_endpoint.rotate_secret": "Rotated a webhook secret",
+  "admin_console.webhook_endpoint.disable": "Disabled a webhook",
+  "admin_console.webhook_delivery.replay": "Sent a webhook again",
+  "webhook_delivery.replay": "Sent a webhook again",
+  "admin_console.webhook_private_addresses.configure": "Set webhook private addresses",
+  "webhook_private_addresses.configure": "Set webhook private addresses",
 };
 // Families whose last word varies (an outcome, a capability, a decision).
 const LABEL_PREFIXES: [string, string][] = [
@@ -236,6 +249,7 @@ const KINDS: Record<string, string> = {
   unrequested_arrival_incident: "Arrival", treasury_incident: "Incident", outbound_reconciliation_case: "Payout case",
   chain_sync_checkpoint: "Scanner", rate_source: "Price source", project_asset_account: "Ledger account", payout_sends: "Payouts",
   evm_sweep_leg_execution: "Sweep", lane_item_quarantine: "Set-aside item", webhook_endpoint: "Webhook",
+  webhook_delivery: "Webhook delivery", webhook_private_addresses: "Private addresses",
   assistant_session: "Assistant session", recovery_hold: "Recovery",
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

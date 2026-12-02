@@ -57,6 +57,9 @@ Who did what and when: every console change, door and assistant question, by peo
 ## Prices (/admin/rates)
 Each coin's USD price and the sources counting towards it. A source can be switched off, with a reason, and on again; one the collector switched off as an outlier returns by itself after 30 minutes near its peers.
 
+## Webhooks (/admin/webhooks)
+The endpoints Fiatless sends signed events to, how many of the allowed 50 are active, and the events each takes: every type, or the ones ticked by group (Payments, Payouts, Addresses). Add endpoint shows the new endpoint's signing secret once. A row opens Rotate secret (a new secret, shown once; the old one stops at once), Disable (for good: its URL registers anew) and its events with Save. An http endpoint is marked Not encrypted: its event bodies cross in clear text. Private addresses: Block private addresses is on by default; off, webhooks may also reach exactly the listed addresses and ranges, and a cloud metadata address only when listed by itself. Deliveries (/admin/webhooks/deliveries) lists each event sent to each endpoint, newest first, with its status (Delivered, Retrying, Failed, or Skipped for a detection its outcome overtook), attempts and last code; Send again sends a failed or delivered one again as a new delivery of the same event.
+
 ## Users (/admin/resource/admin_users)
 Console accounts and their roles: Invite, Edit, Delete, End sessions and Reset 2FA. Nobody acts on an account that outranks them.
 
@@ -78,6 +81,9 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:sweeps.interval`: Interval on a network's Auto sweep, how long it waits between passes; operator.
 - `custom:treasury_incidents.acknowledge`: Acknowledge money spent outside Fiatless; operator.
 - `custom:lane_items.return`: Return to lane on Home; operator.
+- `custom:webhooks.read`: see Webhooks and its Deliveries; observer, merchant and operator.
+- `custom:webhooks.manage`: Add endpoint, Rotate secret, Disable and an endpoint's events on Webhooks, Send again on Deliveries; merchant and operator.
+- `custom:webhooks.private_addresses`: Block private addresses and its allowed list on Webhooks; security_admin only.
 - `custom:confirmation_policy.configure`: Change the confirmations a network needs; security_admin only.
 - `custom:treasury.count`: Count… and Start counting… on a network's page; security_admin only.
 - `custom:treasury.rebind`: Re-bind to this seed… on the red banner of a halted network; security_admin only.
@@ -101,6 +107,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - A network's page says "USDT not swept" (any asset): a customer address's key derives another address, so that address's asset is set aside and nothing signs for it; the other addresses keep sweeping. Restore the seed that issued the address, then Return the set-aside item on Home.
 - Sweeping: on a network's page, Auto sweep turns automatic sweeping on or off, and Sweep now starts one.
 - An EVM payout waiting as `rpc_estimate_failed` may be priced above its network's fee limits: it goes out once fees fall, or raise the limits with Change on the network's page; that applies when the api restarts.
+- A merchant's server missed events: Webhooks, Deliveries, filtered by status or event; Send again on the delivery.
 - A new teammate: Users, Invite, with a role; Roles sets what each role may do.
 
 # Payouts

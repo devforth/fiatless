@@ -8,7 +8,7 @@ Each active endpoint gets the events published after it was registered, of the t
 
 `sendWebhookTestEvent` sends one `endpoint.test` event to an endpoint, whatever its `events`, so you can check your signature code and your answer before a payment arrives.
 
-The URL may be https or plain http. Over http each event crosses the network in clear text: anyone on the path reads your customers' payments, though the [signature](./signatures.md) still shows whether a body was changed. The URL must resolve to a public address, unless the install's operator allows the private one it names; each delivery checks the address it connects to.
+The URL may be https or plain http. Over http each event crosses the network in clear text: anyone on the path reads your customers' payments, though the [signature](./signatures.md) still shows whether a body was changed. The URL must resolve to a public address that is no cloud metadata service, unless the install's operator allows the private one it names; each delivery checks the address it connects to.
 
 | Field | Meaning |
 |---|---|
@@ -63,4 +63,4 @@ Order the events of one customer address, payment or payout by `occurred_at`, ne
 
 The first retry comes {{ facts.webhook_first_retry_s }} s after a failed attempt, and each wait doubles. After {{ facts.webhook_max_attempts }} attempts the delivery is dead-lettered; the last attempt comes about {{ facts.webhook_last_attempt_after }} after the first.
 
-`listWebhookDeliveries` with `status=failed` lists dead letters, and with `event_id` one event's deliveries. `getWebhookDelivery` shows one delivery with the body each attempt sends. `replayWebhookDelivery` sends a failed one again, with the same event `id` and a new `X-Fiatless-Delivery-Id`. A delivery is removed {{ facts.webhook_replay_days }} days after it ends, so replay a dead letter before then; one whose replay is still kept stays as long as that replay.
+`listWebhookDeliveries` with `status=failed` lists dead letters, and with `event_id` one event's deliveries. `getWebhookDelivery` shows one delivery with the body each attempt sends. `replayWebhookDelivery` sends a failed or a delivered one again, with the same event `id` and a new `X-Fiatless-Delivery-Id`, and the install records which key asked. A delivery is removed {{ facts.webhook_replay_days }} days after it ends, so replay a dead letter before then; one whose replay is still kept stays as long as that replay.

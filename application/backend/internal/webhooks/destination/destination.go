@@ -16,7 +16,8 @@ import (
 	"fiatless/pkg/httpclient"
 )
 
-// Prefilled when the block first goes off; it holds the metadata addresses fd00:ec2::254 and 100.100.100.200.
+// Prefilled when the block first goes off; its ranges hold fd00:ec2::254, fd00:ec2::23 and 100.100.100.200, which they
+// never admit.
 var DefaultAllowlist = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("172.16.0.0/12"),
@@ -38,8 +39,23 @@ type PrivateAddresses struct {
 	Allowlist []netip.Prefix
 }
 
+// Cloud metadata and credential services (owner 11-25; AWS ECS and EKS Pod Identity beside them): refused while
+// blocked, Azure's public-space one too, and off, admitted only by an entry naming the address, never by a range.
+var metadataAddresses = []netip.Addr{
+	netip.MustParseAddr("169.254.169.254"),
+	netip.MustParseAddr("169.254.170.2"),
+	netip.MustParseAddr("169.254.170.23"),
+	netip.MustParseAddr("fd00:ec2::254"),
+	netip.MustParseAddr("fd00:ec2::23"),
+	netip.MustParseAddr("100.100.100.200"),
+	netip.MustParseAddr("168.63.129.16"),
+}
+
 func (s PrivateAddresses) Admits(address netip.Addr) bool {
 	address = address.Unmap()
+	if slices.Contains(metadataAddresses, address) {
+		return !s.Block && slices.Contains(s.Allowlist, netip.PrefixFrom(address, address.BitLen()))
+	}
 	if httpclient.IsPublicEndpointIP(address.AsSlice()) {
 		return true
 	}

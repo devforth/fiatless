@@ -192,11 +192,35 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatal("the replay did not reach a delivered state")
 	}
 
-	if _, _, err := store.ReplayWebhookDelivery(
-		t.Context(), replay.ID, "operator-key",
-	); !isConflict(err, "webhook_delivery_not_failed") {
-		t.Fatalf("replaying a delivered delivery error = %v, want webhook_delivery_not_failed", err)
+	// Owner 11-30: a delivered delivery is sent again too, as a new delivery of the same event.
+	again, againCreated, err := store.ReplayWebhookDelivery(t.Context(), replay.ID, "console-key")
+	if err != nil || !againCreated || again.ID == replay.ID || again.EventID != dead.EventID || again.Status != "pending" ||
+		again.ReplayedFromDeliveryID == nil || *again.ReplayedFromDeliveryID != replay.ID {
+		t.Fatalf("replaying a delivered delivery = %#v created=%v, %v", again, againCreated, err)
 	}
+	if got := webhookScalar(t, fixture.db, `
+		SELECT count(*) FROM webhook_deliveries
+		 WHERE (id = ? AND replay_generation = 2) OR (id = ? AND status = 'delivered')
+	`, again.ID, replay.ID); got != 2 {
+		t.Fatal("the delivered replay is not the next generation, or its source changed")
+	}
+	before = len(fixture.deliveries())
+	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("deliver the delivered one again: %v", err)
+	}
+	sent := fixture.deliveries()
+	if len(sent) != before+1 {
+		t.Fatal("the delivered delivery was never sent again")
+	}
+	first, second := sent[before-1].headers, sent[before].headers
+	if second.Get("X-Fiatless-Delivery-Id") != again.ID.String() ||
+		second.Get("X-Fiatless-Delivery-Id") == first.Get("X-Fiatless-Delivery-Id") ||
+		second.Get("webhook-id") != dead.EventID.String() || first.Get("webhook-id") != dead.EventID.String() {
+		t.Fatalf("sent again with delivery %q and event %q after %q and %q, want a new delivery id and the same event",
+			second.Get("X-Fiatless-Delivery-Id"), second.Get("webhook-id"),
+			first.Get("X-Fiatless-Delivery-Id"), first.Get("webhook-id"))
+	}
+
 	resolved, resolvedCreated, err := store.ReplayWebhookDelivery(
 		t.Context(), dead.ID, "operator-key")
 	if err != nil {
@@ -206,8 +230,23 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("replay after success = %#v created=%v", resolved, resolvedCreated)
 	}
 	if got := webhookScalar(t, fixture.db,
-		`SELECT count(*) FROM webhook_deliveries`); got != 2 {
-		t.Fatalf("delivery rows = %d after replaying a succeeded chain, want 2", got)
+		`SELECT count(*) FROM webhook_deliveries`); got != 3 {
+		t.Fatalf("delivery rows = %d after replaying a succeeded chain, want 3", got)
+	}
+	// Every replay made, failed or delivered, names its key; a repeat answered with an earlier one records nothing.
+	var audit []string
+	if err := fixture.db.Raw(`
+		SELECT actor_id || ' ' || target_id || ' ' || (after_state ->> 'replayed_from_delivery_id')
+		       || ' ' || (after_state ->> 'event_id')
+		  FROM audit_events WHERE action = 'webhook_delivery.replay' AND target_type = 'webhook_delivery'
+		 ORDER BY occurred_at, id`).Scan(&audit).Error; err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{
+		fmt.Sprintf("operator:operator-key %s %s %s", replay.ID, dead.ID, dead.EventID),
+		fmt.Sprintf("operator:console-key %s %s %s", again.ID, replay.ID, dead.EventID),
+	}; fmt.Sprint(audit) != fmt.Sprint(want) {
+		t.Fatalf("replay audit rows = %q, want %q", audit, want)
 	}
 
 	if _, _, err := store.ReplayWebhookDelivery(

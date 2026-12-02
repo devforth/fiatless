@@ -27,6 +27,7 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter(
 
 // confirmation_policy.configure is deliberately absent: it decides when deposits are final, so it stays with security_admin.
 // So is treasury.count: it credits the ledger, and an operator gets it only by an explicit grant.
+// So is webhooks.private_addresses (owner 11-23): it opens this server's own network to any URL a key registers.
 // fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
 // to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
 const OPERATOR_DOORS = [
@@ -41,20 +42,23 @@ const OPERATOR_DOORS = [
   "treasury_incidents.acknowledge",
   "lane_items.return",
   "treasury.receive",
+  "webhooks.read",
+  "webhooks.manage",
 ] as const;
 
-// Merchant staff (finance, support): the money screens, paying out included, and nothing technical.
-// treasury.receive: a payout waiting for funds needs someone who can top the treasury up. A migration grants it to the
-// seeded roles of an existing install that nobody saved.
+// Merchant staff (finance, support): the money screens, paying out included, their webhooks, and nothing technical.
+// treasury.receive: a payout waiting for funds needs someone who can top the treasury up. A migration grants it, and the
+// webhook keys (owner 11-23), to the seeded roles of an existing install that nobody saved.
 const MERCHANT_RESOURCES = new Set(["payments", "withdrawals", "deposit_wallets"]);
 const MERCHANT_PAGES = new Set(["/overview"]);
-const MERCHANT_DOORS = ["reference.read", "balances.read", "withdrawals.create", "treasury.receive"] as const;
+const MERCHANT_DOORS = [
+  "reference.read", "balances.read", "withdrawals.create", "treasury.receive", "webhooks.read", "webhooks.manage",
+] as const;
 const MERCHANT_FIELDS = new Set([
   "deposit_wallets.address",
   "payments.deposit_address",
   "payments.sender_address",
   "withdrawals.destination_address",
-  "withdrawals.destination_memo",
   "withdrawals.destination_tag",
 ]);
 
@@ -91,7 +95,7 @@ export function seedRoleGrants(input: CatalogInput): SeedRole[] {
     if (MERCHANT_PAGES.has(page.path)) merchant.push(pageKey(page.path));
   }
 
-  observer.push(doorKey("reference.read"), doorKey("balances.read"));
+  observer.push(doorKey("reference.read"), doorKey("balances.read"), doorKey("webhooks.read"));
   for (const door of MERCHANT_DOORS) merchant.push(doorKey(door));
   for (const door of OPERATOR_DOORS) operator.push(doorKey(door));
 

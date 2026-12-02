@@ -82,6 +82,8 @@ test("every action a writer records falls in exactly one filter group", () => {
     "admin_console.admin_roles.edit", "admin_console.admin_roles.delete", "admin_console.admin_roles.seed",
     "admin_console.treasury_incidents.acknowledge", "admin_console.treasury.count", "admin_console.treasury.receive",
     "admin_console.deposit_gaps.credit", "admin_console.unrequested_arrivals.decide", "admin_console.fee_policy.configure",
+    "admin_console.webhook_endpoint.register", "admin_console.webhook_endpoint.update", "admin_console.webhook_endpoint.rotate_secret",
+    "admin_console.webhook_endpoint.disable", "admin_console.webhook_delivery.replay", "admin_console.webhook_private_addresses.configure",
     // The backend's writers.
     "withdrawal.canonical_reorg_detected", "withdrawal.failed_by_operator", "withdrawal.settlement_ruled", "withdrawal.attempts_exhausted",
     "outbound_reconciliation_case.confirmed", "outbound_reconciliation_case.adopted_landed_transaction", "payout_sends.held",
@@ -93,6 +95,8 @@ test("every action a writer records falls in exactly one filter group", () => {
     "rate_source.configure", "rate_source.recover", "treasury.count", "treasury.recovery_outflow_recorded", "recovery.opened",
     "deposit_gap.credit", "deposit_gap.credit_reversed", "deposit_gap.superseded",
     "unrequested_arrival.dismissed", "unrequested_arrival.payment_accepted", "fee_policy.configure", "api.recompose_restart",
+    "webhook_endpoint.register", "webhook_endpoint.update", "webhook_endpoint.rotate_secret", "webhook_endpoint.disable",
+    "webhook_endpoint.test", "webhook_delivery.replay", "webhook_private_addresses.configure",
   ];
   for (const action of written) {
     const groups = Object.entries(ACTION_GROUPS).filter(([, group]) => group.patterns.some(pattern => like(pattern, action)));

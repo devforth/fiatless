@@ -23,6 +23,8 @@ test("the console's own pages: Home stands alone, Receive sits under Home", () =
   assert.deepEqual(heading("/receive"), { title: "Receive", parent: { label: "Home", to: "/overview" } });
   assert.deepEqual(heading("/cases"), { title: "Cases", parent: null });
   assert.deepEqual(heading("/rates"), { title: "Prices", parent: null });
+  assert.deepEqual(heading("/webhooks"), { title: "Webhooks", parent: null });
+  assert.deepEqual(heading("/webhooks/deliveries"), { title: "Deliveries", parent: { label: "Webhooks", to: "/webhooks" } });
 });
 
 test("a list is named after its list page, and a record leads back to that list", () => {
@@ -48,6 +50,8 @@ test("the three case resources lead to their tab on Cases, and their old lists a
 test("the menu marks the entry a route belongs to: the page itself, or a page under it", () => {
   assert.deepEqual(currentEntry("/overview"), { path: "/overview", current: "page" });
   assert.deepEqual(currentEntry("/receive"), { path: "/receive", current: "page" });
+  assert.deepEqual(currentEntry("/webhooks"), { path: "/webhooks", current: "page" });
+  assert.deepEqual(currentEntry("/webhooks/deliveries"), { path: "/webhooks", current: "true" });
   assert.deepEqual(currentEntry("/resource/withdrawals"), { path: "/resource/withdrawals", current: "page" });
   assert.deepEqual(currentEntry("/resource/withdrawals/show/1"), { path: "/resource/withdrawals", current: "true" });
   assert.deepEqual(currentEntry("/resource/deposit_gaps/show/1"), { path: "/cases", current: "true" });
