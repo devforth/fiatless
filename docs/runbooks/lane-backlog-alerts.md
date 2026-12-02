@@ -2797,8 +2797,9 @@ for a window of blocks rather than one, so a wallet there that moves every few
 minutes is compared only once it rests.
 
 More on chain than in the ledger is a `deposit_gap` incident: money a customer
-sent that no decoder recorded, such as a transfer made from inside a contract
-on a node without traces, a SELFDESTRUCT, or a shape nobody has seen yet. It is
+sent that no decoder recorded, such as a beacon-chain withdrawal or a block's
+fee-recipient payout to the address, which no trace shows, or a shape nobody
+has seen yet. It is
 safe where it is. One incident per wallet and asset follows the latest
 comparison and resolves itself when the two agree again. Nothing is credited
 automatically. The console lists them under Blockchain, Deposit gaps:

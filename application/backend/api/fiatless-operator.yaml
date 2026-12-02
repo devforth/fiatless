@@ -2048,7 +2048,7 @@ components:
     TreasuryCustody:
       type: object
       additionalProperties: false
-      required: [amount, treasury, deposits, staked, deposits_complete, position, block_hash, read_at, source]
+      required: [amount, treasury, deposits, staked, deposits_complete, position, block_hash, read_at, source, verifying]
       properties:
         amount:
           allOf:
@@ -2082,6 +2082,15 @@ components:
         source:
           type: string
           enum: [node, recorded]
+        verifying:
+          oneOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+            - type: 'null'
+          description: |
+            `amount` moved by the install's addresses' confirmed movements in
+            blocks after `position`: what the chain holds now, shown as
+            verifying until a reading at or after those blocks lands. Null
+            when nothing moved. No payout ceiling, gap or Count reads it.
 
     TreasuryLedger:
       type: object

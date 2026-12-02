@@ -29,7 +29,6 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
-	solana_client "fiatless/pkg/blockchains/solana/client"
 )
 
 // A wallet with no creation floor has no point to be judged fresh at: every family's composed task refuses it, EVM's
@@ -356,12 +355,12 @@ func composedSolanaHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db, true)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db)
 	return task, walletID
 }
 
 func composedSolanaHistoryOnNode(
-	t *testing.T, db *gorm.DB, attestRetention bool,
+	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
 	t.Helper()
 	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
@@ -387,11 +386,7 @@ func composedSolanaHistoryOnNode(
 	}))
 	t.Cleanup(node.Close)
 
-	runtimeConfig := solanaruntime.Config{
-		History: historybackfill.DefaultConfig(),
-		// Imported wallets carry no activation floor; the operator's retention attestation is the way through.
-		HistoryAddressIndexRetentionAttested: attestRetention,
-	}
+	runtimeConfig := solanaruntime.Config{History: historybackfill.DefaultConfig()}
 	chain := &solanaChain{
 		cfg: solanaConfig{
 			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50, Canonical: runtimeConfig,
@@ -861,10 +856,11 @@ func composedTronHistoryClaiming(
 	return task.Do, walletID, claimedTotal
 }
 
-func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.T) {
+// Only a floor this deployment recorded certifies a Solana wallet, on every cluster.
+func TestAnImportedSolanaWalletIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db, false)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db)
 
 	ctx := context.Background()
 	var lastErr error
@@ -878,10 +874,10 @@ func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.
 	}
 	if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
 		t.Fatal("an imported Solana wallet was certified complete with no per-wallet " +
-			"floor and no retention attestation; its completion rests on a short page " +
-			"nothing can distinguish from a truncated address index")
+			"floor; its completion rests on a short page nothing can distinguish from a " +
+			"truncated address index")
 	}
-	// No floor, so no point to judge it fresh at: used before, whatever the attestation says.
+	// No floor, so no point to judge it fresh at: used before.
 	if deposit.HistorySyncFailureCode == nil ||
 		*deposit.HistorySyncFailureCode != historybackfill.UsedBeforeCode {
 		t.Fatalf("failure code = %v, want %s (last cycle: %v)",
@@ -891,40 +887,5 @@ func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.
 		t.Fatalf("failure retryable = %v; this refusal can never change its mind, and a "+
 			"retryable answer leaves the wallet cycling instead of reaching an operator",
 			deposit.HistorySyncFailureRetryable)
-	}
-}
-
-// The guard keys on the CAIP-2 reference, not the process mode.
-func TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	// New refuses before reading the node, so a closed port suffices.
-	compose := func(attested bool) error {
-		_, err := solanaruntime.New(db, solana_client.NewRPC("http://127.0.0.1:1", 50),
-			solanaruntime.Network{
-				BlockchainID: uuid.New(), Reference: solanaruntime.MainnetReference,
-			}, solanaruntime.Config{
-				Owner:                 "solana-mainnet-attestation-test",
-				RequiredConfirmations: 1, MaxReorgDepth: 32,
-				HistoryAddressIndexRetentionAttested: attested,
-			})
-		return err
-	}
-	err := compose(true)
-	if err == nil {
-		t.Fatal("mainnet Solana history composed with the retention attestation set")
-	}
-	for _, required := range []string{
-		"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true is refused on mainnet",
-		"verifyLedgerFloor",
-		"a provable floor",
-	} {
-		if !strings.Contains(err.Error(), required) {
-			t.Fatalf("the mainnet refusal does not mention %q: %v", required, err)
-		}
-	}
-
-	if err := compose(false); err != nil {
-		t.Fatalf("mainnet Solana refused to compose with the attestation unset: %v", err)
 	}
 }

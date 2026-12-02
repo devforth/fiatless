@@ -325,7 +325,7 @@ func (n *isolatedEVMNetworks) requireLeftOut(t *testing.T, chain *evmChain, reas
 
 func isolatedNodeProfile(chainID int64) string { return fmt.Sprintf("isolation-node-%d", chainID) }
 
-func isolatedRPCEnv(chainID int64) string { return fmt.Sprintf("ISOLATION_RPC_URL_%d", chainID) }
+func isolatedRPCEnv(chainID int64) string { return fmt.Sprintf("ISOLATION_%d_RPC_URL", chainID) }
 
 // One signer for both networks; a node profile each.
 func isolatedCatalog(t *testing.T) *runtimeconfig.DynamicProfileCatalog {

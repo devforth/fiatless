@@ -37,7 +37,7 @@ type solanaConfig struct {
 	Mode       config.Mode
 	Mnemonic   string `env:"SOLANA_WALLET_MNEMONIC"`
 	Passphrase string `env:"SOLANA_WALLET_PASSPHRASE"`
-	// No static default: the endpoint depends on MODE (nodeURL).
+	// No default: unset leaves Solana out, named.
 	NodeUrl string `env:"SOLANA_NODE_URL"`
 	// getBlock calls a second, and as many other calls: just under the common cap of 6 getBlock, since at a cap a
 	// call lands on a whole-second window's edge and its 429 pauses getBlock for the second.
@@ -295,7 +295,7 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
-	if err := c.seed().refusal(c.cfg.Mode); err != nil {
+	if err := c.seed().refusal(); err != nil {
 		return false, err
 	}
 	c.deps = d
@@ -377,12 +377,9 @@ func (c *solanaChain) network() models.SolanaNetwork {
 	return models.SolanaDevnet
 }
 
-// Mainnet never falls back: its public endpoint is rate-limited and not for production, so unset leaves Solana out.
+// Never a public endpoint: they are rate-limited and not for production, so unset leaves Solana out.
 func (c *solanaChain) nodeURL() string {
-	if c.cfg.NodeUrl != "" || c.network() == models.SolanaMainnet {
-		return c.cfg.NodeUrl
-	}
-	return "https://api.devnet.solana.com"
+	return c.cfg.NodeUrl
 }
 
 // No Token-2022: transfer hooks and fees make the amount that arrives differ from the amount sent.

@@ -110,9 +110,9 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 	if binding.MainDerivationPath != "m/44'/60'/0'/0/0" {
 		t.Fatalf("derivation path = %q, want m/44'/60'/0'/0/0", binding.MainDerivationPath)
 	}
-	// The BIP-39 "abandon ... about" vector's m/44'/60'/0'/0/0 address: proves the configured mnemonic and coin type.
-	if binding.MainAddress != "0x9858EfFD232B4033E47d90003D41EC34EcaEda94" {
-		t.Fatalf("main address = %q, want the test vector's m/44'/60'/0'/0/0 address; "+
+	// The configured seed's m/44'/60'/0'/0/0 address: proves the configured mnemonic and coin type.
+	if binding.MainAddress != dynamicMainWallet.Hex() {
+		t.Fatalf("main address = %q, want the seed's m/44'/60'/0'/0/0 address; "+
 			"the custody identity recorded for this network is not the one the "+
 			"configured signer profile derives", binding.MainAddress)
 	}

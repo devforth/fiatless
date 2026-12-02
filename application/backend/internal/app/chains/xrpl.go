@@ -385,7 +385,7 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
-	if err := c.seed().refusal(c.cfg.Mode); err != nil {
+	if err := c.seed().refusal(); err != nil {
 		return false, err
 	}
 	c.deps = d

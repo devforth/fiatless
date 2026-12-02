@@ -172,6 +172,12 @@ func TestRealSignetBlocksStillProve(t *testing.T) {
 	if header, err := source.Header(context.Background(), 2014); err != nil || header.Hash != "0x"+first.hash() {
 		t.Fatalf("signet's header 2014 = %+v, %v", header, err)
 	}
+	// Every network proves its anchor: a header under an invented parent is refused on signet too.
+	invented := strings.Replace(second.headerAnswer(), first.hash(), btchash.Hash{0x42}.String(), 1)
+	node := newProvenNode(first, second, third)
+	forged := provenSource(t, anchoredNode{provenNode: node, anchor: second.hash(), answer: invented}, &chaincfg.SigNetParams)
+	_, err := forged.Header(context.Background(), 2015)
+	requireUnproven(t, err, "its header hashes to")
 }
 
 // The floor is the checkpoint's target in its own period, 4x easier per retarget after it and 8x per retarget before

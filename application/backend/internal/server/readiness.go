@@ -422,8 +422,19 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		detail += fmt.Sprintf("; oldest scanner checkpoint %.0fs since its last successful step", *lanes.OldestAge)
 	}
 	if lanes.Halted > 0 {
-		detail += fmt.Sprintf("; %d checkpoint(s) halted — see docs/runbooks/halted-chain-recovery.md",
-			lanes.Halted)
+		var halts []string
+		if err := p.db.WithContext(ctx).Raw(`
+			SELECT network.name || ' (' || checkpoint.halt_reason || ')'
+			  FROM chain_sync_checkpoints AS checkpoint
+			  JOIN blockchains AS network ON network.id = checkpoint.blockchain_id
+			  JOIN chains AS family ON family.id = network.chain_id
+			 WHERE family.is_active AND checkpoint.halted_at IS NOT NULL
+			 ORDER BY network.name, checkpoint.stream
+		`).Scan(&halts).Error; err != nil {
+			return logAndFail("money_lanes", "scanner checkpoints are unreadable", err)
+		}
+		detail += fmt.Sprintf("; %d checkpoint(s) halted: %s — see docs/runbooks/halted-chain-recovery.md",
+			lanes.Halted, strings.Join(halts, ", "))
 	}
 	var waiting []struct {
 		Name   string `gorm:"column:name"`

@@ -1,12 +1,10 @@
 package repositories_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math/big"
 	"strings"
 	"sync"
@@ -88,16 +86,6 @@ func sweepScalarText(t *testing.T, db *gorm.DB, query string, args ...any) strin
 		t.Fatal(err)
 	}
 	return value
-}
-
-// The lanes log through slog's default in tests.
-func captureSweepLaneLog(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	return &logs
 }
 
 func erc20SweepUint256(value *big.Int) string {

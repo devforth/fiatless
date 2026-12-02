@@ -120,10 +120,10 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 		return scan.BlockHeader{}, fmt.Errorf("decode Bitcoin block %d header: %w", position, err)
 	}
 	read, err := headerOf(position, header)
-	if err != nil || s.params == nil || workFloor(s.params, position) == nil {
+	if err != nil || s.params == nil {
 		return read, err
 	}
-	// On mainnet the anchor a scanner provisions on, and each header a reorg walk compares, proves itself first.
+	// The anchor a scanner provisions on, and each header a reorg walk compares, proves itself first.
 	if err := s.provenAt(position, nodeHash, header, nil); err != nil {
 		return scan.BlockHeader{}, err
 	}

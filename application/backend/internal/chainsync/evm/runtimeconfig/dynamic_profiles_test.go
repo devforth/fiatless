@@ -1,11 +1,7 @@
 package runtimeconfig
 
 import (
-	"bytes"
 	"fmt"
-	"log"
-	"log/slog"
-	"os"
 	"strings"
 	"testing"
 )
@@ -64,11 +60,11 @@ func TestDynamicNodeProfilesRequireHTTPAndHTTPSOnly(t *testing.T) {
 }
 
 func TestDynamicProfileCatalogPropagatesPrivateEndpointApproval(t *testing.T) {
-	t.Setenv("PRIVATE_SIGNER", "test test test test test test test test test test test junk")
-	t.Setenv("PRIVATE_RPC", "http://127.0.0.1:8545")
+	t.Setenv("PRIVATE_SIGNER_MNEMONIC", "test test test test test test test test test test test junk")
+	t.Setenv("PRIVATE_RPC_URL", "http://127.0.0.1:8545")
 	catalog, err := ParseDynamicProfileCatalog(
-		`[{"id":"signer","environment":"testnet","mnemonic_env":"PRIVATE_SIGNER"}]`,
-		`[{"id":"node","environment":"testnet","chain_id":137,"provider":"approved-rpc","rpc_url_env":"PRIVATE_RPC","rps":10}]`,
+		`[{"id":"signer","environment":"testnet","mnemonic_env":"PRIVATE_SIGNER_MNEMONIC"}]`,
+		`[{"id":"node","environment":"testnet","chain_id":137,"provider":"approved-rpc","rpc_url_env":"PRIVATE_RPC_URL","rps":10}]`,
 		true,
 	)
 	if err != nil {
@@ -110,65 +106,47 @@ func TestDynamicProfileCatalogRejectsCrossEnvironmentAndChainSelection(t *testin
 	}
 }
 
-// The release contract finds a seed by its variable's suffix; testnet only warns.
-func TestAMainnetSignerProfileNamesItsSeedVariablesAsSecrets(t *testing.T) {
-	var logged bytes.Buffer
-	previous, flags := slog.Default(), log.Flags()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	// SetDefault also routes the log package into the buffer; put both back.
-	t.Cleanup(func() { slog.SetDefault(previous); log.SetOutput(os.Stderr); log.SetFlags(flags) })
-	for _, tc := range []struct{ environment, mnemonicEnv, passphraseEnv, want string }{
-		{"mainnet", "POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_PASSPHRASE", ""},
-		{"mainnet", "POLYGON_WALLET_MNEMONIC", "", ""},
-		{"mainnet", "POLYGON_SEED_WORDS", "", `EVM dynamic signer profile "signer": mnemonic_env ` +
-			`POLYGON_SEED_WORDS must end in _MNEMONIC, so the release contract treats it as a secret; rename the ` +
-			`variable and set mnemonic_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
-		{"mainnet", "POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_WORDS", `EVM dynamic signer profile "signer": ` +
-			`passphrase_env POLYGON_WALLET_WORDS must end in _PASSPHRASE, so the release contract treats it as a ` +
-			`secret; rename the variable and set passphrase_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
-		{"testnet", "POLYGON_SEED_WORDS", "POLYGON_WALLET_WORDS", ""},
-	} {
-		logged.Reset()
-		signer := fmt.Sprintf(`[{"id":"signer","environment":%q,"mnemonic_env":%q,"passphrase_env":%q}]`,
-			tc.environment, tc.mnemonicEnv, tc.passphraseEnv)
-		if tc.passphraseEnv == "" {
-			signer = fmt.Sprintf(`[{"id":"signer","environment":%q,"mnemonic_env":%q}]`, tc.environment, tc.mnemonicEnv)
-		}
-		_, err := ParseDynamicProfileCatalog(signer, "", false)
-		if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
-			t.Fatalf("%s %s/%s: parse error = %v, want %q", tc.environment, tc.mnemonicEnv, tc.passphraseEnv, err, tc.want)
-		}
-		warnings := strings.Count(logged.String(), "level=WARN")
-		if tc.environment == "testnet" && (warnings != 2 || !strings.Contains(logged.String(), "POLYGON_SEED_WORDS") ||
-			!strings.Contains(logged.String(), "POLYGON_WALLET_WORDS")) || tc.environment == "mainnet" && warnings != 0 {
-			t.Fatalf("%s %s/%s: logged %q", tc.environment, tc.mnemonicEnv, tc.passphraseEnv, logged.String())
+// The release contract finds a seed by its variable's suffix, whatever the profile's environment.
+func TestASignerProfileNamesItsSeedVariablesAsSecrets(t *testing.T) {
+	for _, environment := range []string{DynamicEnvironmentMainnet, DynamicEnvironmentTestnet} {
+		for _, tc := range []struct{ mnemonicEnv, passphraseEnv, want string }{
+			{"POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_PASSPHRASE", ""},
+			{"POLYGON_WALLET_MNEMONIC", "", ""},
+			{"POLYGON_SEED_WORDS", "", `EVM dynamic signer profile "signer": mnemonic_env ` +
+				`POLYGON_SEED_WORDS must end in _MNEMONIC, so the release contract treats it as a secret; rename the ` +
+				`variable and set mnemonic_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
+			{"POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_WORDS", `EVM dynamic signer profile "signer": ` +
+				`passphrase_env POLYGON_WALLET_WORDS must end in _PASSPHRASE, so the release contract treats it as a ` +
+				`secret; rename the variable and set passphrase_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
+		} {
+			signer := fmt.Sprintf(`[{"id":"signer","environment":%q,"mnemonic_env":%q,"passphrase_env":%q}]`,
+				environment, tc.mnemonicEnv, tc.passphraseEnv)
+			if tc.passphraseEnv == "" {
+				signer = fmt.Sprintf(`[{"id":"signer","environment":%q,"mnemonic_env":%q}]`, environment, tc.mnemonicEnv)
+			}
+			_, err := ParseDynamicProfileCatalog(signer, "", false)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
+				t.Fatalf("%s %s/%s: parse error = %v, want %q", environment, tc.mnemonicEnv, tc.passphraseEnv, err, tc.want)
+			}
 		}
 	}
 }
 
-// L27-28: config resolves NAME_FILE only for an endpoint name ending in _URL, so a node profile's variable must end so
-// on mainnet; testnet only warns.
-func TestAMainnetNodeProfileNamesItsEndpointVariableAsAnEndpoint(t *testing.T) {
-	var logged bytes.Buffer
-	previous, flags := slog.Default(), log.Flags()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous); log.SetOutput(os.Stderr); log.SetFlags(flags) })
-	for _, tc := range []struct{ environment, rpcURLEnv, want string }{
-		{"mainnet", "BASE_EVM_RPC_URL", ""},
-		{"mainnet", "BASE_RPC", `EVM dynamic node profile "node": rpc_url_env BASE_RPC must end in _URL, so the ` +
-			`release contract checks it as an endpoint and BASE_RPC_FILE can hold it; rename the variable and set ` +
-			`rpc_url_env to the new name in EVM_DYNAMIC_NODE_PROFILES_JSON`},
-		{"testnet", "BASE_RPC", ""},
-	} {
-		logged.Reset()
-		_, err := ParseDynamicProfileCatalog("", fmt.Sprintf(`[{"id":"node","environment":%q,"chain_id":8453,`+
-			`"provider":"approved-rpc","rpc_url_env":%q,"rps":10}]`, tc.environment, tc.rpcURLEnv), false)
-		if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
-			t.Fatalf("%s %s: parse error = %v, want %q", tc.environment, tc.rpcURLEnv, err, tc.want)
-		}
-		warned := strings.Count(logged.String(), "level=WARN") == 1 && strings.Contains(logged.String(), "BASE_RPC_FILE")
-		if warned != (tc.environment == "testnet") {
-			t.Fatalf("%s %s: logged %q", tc.environment, tc.rpcURLEnv, logged.String())
+// L27-28: config resolves NAME_FILE only for an endpoint name ending in _URL, so a node profile's variable must end so,
+// whatever the profile's environment.
+func TestANodeProfileNamesItsEndpointVariableAsAnEndpoint(t *testing.T) {
+	for _, environment := range []string{DynamicEnvironmentMainnet, DynamicEnvironmentTestnet} {
+		for _, tc := range []struct{ rpcURLEnv, want string }{
+			{"BASE_EVM_RPC_URL", ""},
+			{"BASE_RPC", `EVM dynamic node profile "node": rpc_url_env BASE_RPC must end in _URL, so the ` +
+				`release contract checks it as an endpoint and BASE_RPC_FILE can hold it; rename the variable and set ` +
+				`rpc_url_env to the new name in EVM_DYNAMIC_NODE_PROFILES_JSON`},
+		} {
+			_, err := ParseDynamicProfileCatalog("", fmt.Sprintf(`[{"id":"node","environment":%q,"chain_id":8453,`+
+				`"provider":"approved-rpc","rpc_url_env":%q,"rps":10}]`, environment, tc.rpcURLEnv), false)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
+				t.Fatalf("%s %s: parse error = %v, want %q", environment, tc.rpcURLEnv, err, tc.want)
+			}
 		}
 	}
 }
@@ -217,10 +195,10 @@ func TestAPastedCatalogIsRefusedByItsNameNeverQuoted(t *testing.T) {
 func TestDynamicProfileResolutionErrorsDoNotExposeSecrets(t *testing.T) {
 	const mnemonic = "sensitive mnemonic words must never appear"
 	t.Setenv("SAFE_MNEMONIC", mnemonic)
-	t.Setenv("SAFE_RPC", "https://rpc.example.com/credential-value")
+	t.Setenv("SAFE_RPC_URL", "https://rpc.example.com/credential-value")
 	catalog, err := ParseDynamicProfileCatalog(
 		`[{"id":"safe-signer","environment":"testnet","mnemonic_env":"SAFE_MNEMONIC"}]`,
-		`[{"id":"safe-node","environment":"testnet","chain_id":137,"provider":"approved-rpc","rpc_url_env":"SAFE_RPC","rps":10}]`,
+		`[{"id":"safe-node","environment":"testnet","chain_id":137,"provider":"approved-rpc","rpc_url_env":"SAFE_RPC_URL","rps":10}]`,
 		false,
 	)
 	if err != nil {
@@ -249,12 +227,12 @@ func TestReservedBuiltinEVMChainIDs(t *testing.T) {
 }
 
 func TestANodeProfileCarriesItsScannerPrefetchDepth(t *testing.T) {
-	t.Setenv("DEPTH_SIGNER", "test test test test test test test test test test test junk")
-	t.Setenv("DEPTH_RPC", "https://rpc.example.com")
+	t.Setenv("DEPTH_SIGNER_MNEMONIC", "test test test test test test test test test test test junk")
+	t.Setenv("DEPTH_RPC_URL", "https://rpc.example.com")
 	parse := func(depth string) (*DynamicProfileCatalog, error) {
 		return ParseDynamicProfileCatalog(
-			`[{"id":"signer","environment":"testnet","mnemonic_env":"DEPTH_SIGNER"}]`,
-			`[{"id":"node","environment":"testnet","chain_id":42161,"provider":"approved-rpc","rpc_url_env":"DEPTH_RPC","rps":25,"scanner_prefetch_depth":`+depth+`}]`,
+			`[{"id":"signer","environment":"testnet","mnemonic_env":"DEPTH_SIGNER_MNEMONIC"}]`,
+			`[{"id":"node","environment":"testnet","chain_id":42161,"provider":"approved-rpc","rpc_url_env":"DEPTH_RPC_URL","rps":25,"scanner_prefetch_depth":`+depth+`}]`,
 			false,
 		)
 	}

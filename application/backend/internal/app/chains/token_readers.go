@@ -46,6 +46,6 @@ func TokenReaders(mode config.Mode) func(context.Context, uuid.UUID) (tokenmeta.
 		}
 		return nil, nil, fmt.Errorf("%w (%s): the CLI reads Ethereum, BSC, Tron and Solana tokens in %s mode "+
 			"through ETHEREUM_NODE_URL, BSC_NODE_URL, TRON_NODE_ADDRESS and SOLANA_NODE_URL; "+
-			"list another network's token from the console off mainnet", ErrNoTokenReader, blockchainID, mode)
+			"list another network's token from the console", ErrNoTokenReader, blockchainID, mode)
 	}
 }

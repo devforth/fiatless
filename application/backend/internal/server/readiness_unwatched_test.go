@@ -69,7 +69,7 @@ func TestReadinessNamesANetworkTheDatabaseScannedThatNothingHereWatches(t *testi
 			ChainFailures: []app.ChainFailure{{
 				Chain: "Left out", Err: errors.New("its node serves another network"), Networks: []uuid.UUID{leftOut},
 			}},
-		}))
+		}), readsDetails)
 
 		const want = "failed: configured but not composed, so nothing is watching them -- " +
 			"Left out: its node serves another network"

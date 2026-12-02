@@ -2,14 +2,65 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"fiatless/internal/apiauth"
 	"fiatless/internal/routes"
 )
+
+// The readiness tests read each check's detail, as an operator's admin:metrics key does.
+var readsDetails readinessReader = func(*http.Request) bool { return true }
+
+// AUTH-3: a probe, or a key without admin:metrics, reads each check's name and status alone; the detail, which can name
+// a halted network's treasuries and a recovery hold, goes only to a key with admin:metrics.
+func TestReadinessDetailIsForAnAdminMetricsKeyAlone(t *testing.T) {
+	keys := ""
+	secrets := map[string]string{}
+	for _, key := range []struct{ id, scope string }{{"metrics", "admin:metrics"}, {"ledger", "ledger:read"}} {
+		secret := "readiness-" + key.id + "-key"
+		secrets[key.id] = secret
+		digest := sha256.Sum256([]byte(secret))
+		keys += fmt.Sprintf(`,{"id":%q,"sha256":%q,"scopes":[%q]}`, key.id, hex.EncodeToString(digest[:]), key.scope)
+	}
+	verifier, err := apiauth.NewVerifier("[" + keys[1:] + "]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := routes.NewRouter()
+	registerHealthRoutes(router, func(context.Context) readinessReport {
+		return readinessReport{Status: readinessDegraded, Checks: []readinessCheckResult{
+			{Name: "money_lanes", Status: checkOK, Detail: "network n is bound to treasury TBound"},
+			{Name: "chains", Status: checkFailed, Detail: "configured but not composed"},
+		}}
+	}, metricsReader(verifier))
+	for name, authorization := range map[string]string{
+		"a probe": "", "a ledger key": "Bearer " + secrets["ledger"], "a wrong key": "Bearer readiness-guess",
+		"an admin:metrics key": "Bearer " + secrets["metrics"],
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+		if authorization != "" {
+			request.Header.Set("Authorization", authorization)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		report := decodeReadiness(t, response)
+		if response.Code != http.StatusServiceUnavailable || report.Status != readinessDegraded ||
+			len(report.Checks) != 2 || report.Checks[1].Name != "chains" || report.Checks[1].Status != checkFailed {
+			t.Fatalf("%s reads %d %+v, want every check's name and status", name, response.Code, report)
+		}
+		detailed := strings.Contains(response.Body.String(), "TBound")
+		if detailed != (name == "an admin:metrics key") {
+			t.Fatalf("%s reads the details %t: %s", name, detailed, response.Body.String())
+		}
+	}
+}
 
 func decodeReadiness(t *testing.T, response *httptest.ResponseRecorder) readinessReport {
 	t.Helper()
@@ -28,7 +79,7 @@ func TestHealthRoutes(t *testing.T) {
 		return readinessReport{Status: readinessReady, Checks: []readinessCheckResult{
 			{Name: "database", Status: checkOK},
 		}}
-	})
+	}, readsDetails)
 
 	live := httptest.NewRecorder()
 	router.ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/livez", nil))
@@ -115,7 +166,7 @@ func TestReadinessDistinguishesStartingFromDegraded(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			router := routes.NewRouter()
-			registerHealthRoutes(router, test.check)
+			registerHealthRoutes(router, test.check, readsDetails)
 			response := httptest.NewRecorder()
 
 			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))

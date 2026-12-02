@@ -30,7 +30,9 @@ func NewRouter(a *app.App) *routes.Router {
 	}
 	handler := publicapi.NewHandler(store, a.Config.Webhooks)
 	router := newRouter(a, handler)
-	registerHealthRoutes(router, newReadinessProbe(a))
+	// newRouter refused an invalid key set already.
+	verifier, _ := apiauth.NewVerifier(a.Config.APIAuth.KeysJSON)
+	registerHealthRoutes(router, newReadinessProbe(a), metricsReader(verifier))
 	return router
 }
 

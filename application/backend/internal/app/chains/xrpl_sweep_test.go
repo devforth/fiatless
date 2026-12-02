@@ -276,10 +276,9 @@ const (
 	xrplSweepTestHead = 100
 	// Ripple epoch (2000-01-01 UTC) to Unix seconds; close_time is in Ripple epoch.
 	xrplRippleEpochOffset = 946684800
-
-	xrplSweepProvisionMnemonic = "abandon abandon abandon abandon abandon abandon " +
-		"abandon abandon abandon abandon abandon about"
 )
+
+var xrplSweepProvisionMnemonic = testutil.PrivateMnemonic
 
 func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	t.Parallel()

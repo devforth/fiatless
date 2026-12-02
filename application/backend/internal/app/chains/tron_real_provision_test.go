@@ -32,7 +32,7 @@ import (
 )
 
 // Without a mnemonic Init returns "not enabled" and nothing under test runs.
-const tronCompositionMnemonic = "test test test test test test test test test test test junk"
+var tronCompositionMnemonic = testutil.PrivateMnemonic
 
 // A real gRPC server: a Go stub would skip the dial, the transport gate and the real client.
 type tronCompositionNode struct {
@@ -237,9 +237,6 @@ func loadTronChain(
 		"TRON_WALLET_MNEMONIC": tronCompositionMnemonic,
 		"TRON_NODE_ADDRESS":    nodeAddress,
 	}
-	if mode == config.ModeMainnet {
-		environment["TRON_WALLET_MNEMONIC"] = mainnetTestMnemonic
-	}
 	for name, value := range overrides {
 		environment[name] = value
 	}
@@ -323,7 +320,6 @@ func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
 			if mode == config.ModeMainnet {
 				reference, network, kind = tronruntime.MainnetReference,
 					constants.GetTronBlockchainID(models.TronMainnet), models.TronMainnet
-				mnemonic = mainnetTestMnemonic
 			}
 			node := startTronNode(t, reference, false)
 			var started *tronChain

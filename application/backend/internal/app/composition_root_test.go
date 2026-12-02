@@ -41,7 +41,7 @@ func bitcoinGenesisHandler(t *testing.T, genesisPrefix string) http.Handler {
 		var result any
 		switch request.Method {
 		case "getblockcount":
-			result = compositionNodeTip
+			result = testutil.BitcoinAnchorTip(false)
 		case "getnetworkinfo":
 			result = map[string]any{"version": 250000}
 		case "getblockchaininfo":
@@ -54,8 +54,12 @@ func bitcoinGenesisHandler(t *testing.T, genesisPrefix string) http.Handler {
 			}
 			result = compositionBlockHash(genesis, uint64(height))
 		case "getblock":
-			// Provisioning reads the bootstrap anchor header, so answer for any height, not only genesis.
+			// Provisioning proves the anchor's header; every other height is answered unproven.
 			hash, _ := request.Params[0].(string)
+			if _, anchor, header := testutil.BitcoinAnchor(false); hash == anchor {
+				result = header
+				break
+			}
 			height, err := compositionBlockHeight(genesis, hash)
 			if err != nil {
 				t.Errorf("getblock for an unknown hash %q", hash)
@@ -88,10 +92,10 @@ func composeEnvironment(t *testing.T, nodeURL string) *gorm.DB {
 		t.Setenv(setting, "1000")
 	}
 	// The only configured chain: every other one reports enabled=false without a mnemonic.
-	t.Setenv("BITCOIN_WALLET_MNEMONIC",
-		"abandon abandon abandon abandon abandon abandon "+
-			"abandon abandon abandon abandon abandon about")
+	t.Setenv("BITCOIN_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("BITCOIN_NODE_URL", nodeURL)
+	// Every network requires one; a closed local port, never a public index.
+	t.Setenv("BITCOIN_HISTORY_INDEX_URL", "http://127.0.0.1:1")
 	return admin
 }
 
@@ -194,14 +198,17 @@ func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
 func compositionTestAPIKeys() string {
 	secret := "composition-root-test-secret-" + uuid.NewString()
 	digest := sha256.Sum256([]byte(secret))
+	readiness := sha256.Sum256([]byte(ReadinessAPIKey))
 	return fmt.Sprintf(
-		`[{"id":"composition-test","sha256":%q,"scopes":["ledger:read"]}]`,
-		hex.EncodeToString(digest[:]))
+		`[{"id":"composition-test","sha256":%q,"scopes":["ledger:read"]},`+
+			`{"id":"readiness","sha256":%q,"scopes":["admin:metrics"]}]`,
+		hex.EncodeToString(digest[:]), hex.EncodeToString(readiness[:]))
 }
 
-const compositionNodeTip = 2000
-
 func compositionBlockHash(genesis string, height uint64) string {
+	if anchorHeight, anchor, _ := testutil.BitcoinAnchor(false); height == anchorHeight {
+		return anchor
+	}
 	if height == 0 {
 		return genesis
 	}
@@ -243,9 +250,7 @@ func TestOneChainsProviderDoesNotStopTheOthers(t *testing.T) {
 	const signetGenesis = "00000008819873e925422c1ff0f99f7c"
 	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 
-	t.Setenv("SOLANA_WALLET_MNEMONIC",
-		"abandon abandon abandon abandon abandon abandon "+
-			"abandon abandon abandon abandon abandon about")
+	t.Setenv("SOLANA_WALLET_MNEMONIC", compositionMnemonic)
 	t.Setenv("SOLANA_NODE_URL", refusingSolanaNode(t))
 
 	cfg, err := config.LoadConfig()

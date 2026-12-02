@@ -53,7 +53,7 @@ func (c *evmChain) derivedTreasury(blockchainID uuid.UUID) (provisioning.Derived
 	if blockchainID == constants.GetBSCBlockchainID(c.bscNetwork()) {
 		seed, profile = c.bscSeed(), bscEnvSignerProfile
 	}
-	return evmTreasury(seed, c.cfg.Mode, blockchainID, profile, utils.EthereumCoinType)
+	return evmTreasury(seed, blockchainID, profile, utils.EthereumCoinType)
 }
 
 // A console-added network as composition resolves it: its active row's metadata and the profile catalog.
@@ -89,14 +89,14 @@ func dynamicTreasury(
 		network: fmt.Sprintf("eip155:%d", spec.chainID), setting: spec.signer.mnemonicEnv,
 		passphraseSetting: spec.signer.passphraseEnv, mnemonic: spec.signer.mnemonic,
 		passphrase: spec.signer.passphrase,
-	}, cfg.Mode, blockchainID, spec.signer.id, spec.slip44)
+	}, blockchainID, spec.signer.id, spec.slip44)
 }
 
 // As addBuiltinEVM and admitDynamic derive it: BIP-44 index 0 under the network's coin type.
 func evmTreasury(
-	seed seedSetting, mode config.Mode, blockchainID uuid.UUID, profile string, coinType uint32,
+	seed seedSetting, blockchainID uuid.UUID, profile string, coinType uint32,
 ) (provisioning.DerivedTreasury, error) {
-	if err := seed.derivable(mode); err != nil {
+	if err := seed.derivable(); err != nil {
 		return provisioning.DerivedTreasury{}, err
 	}
 	generator := wallet.NewBIP44KeyGenerator(seed.mnemonic, seed.passphrase)
@@ -114,7 +114,7 @@ func evmTreasury(
 
 // The server's own binding, from a manager built as Init builds it.
 func (c *tronChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury, error) {
-	return familyTreasury(c.seed(), c.cfg.Mode, provisioning.CheckTronAddress,
+	return familyTreasury(c.seed(), provisioning.CheckTronAddress,
 		func() (*provisioning.SignerBinding, error) {
 			c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), nil,
 				c.network())
@@ -123,7 +123,7 @@ func (c *tronChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury, er
 }
 
 func (c *bitcoinChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury, error) {
-	return familyTreasury(c.seed(), c.cfg.Mode, addressRule("bitcoin", models.BlockchainNetwork(c.network())),
+	return familyTreasury(c.seed(), addressRule("bitcoin", models.BlockchainNetwork(c.network())),
 		func() (*provisioning.SignerBinding, error) {
 			if err := c.newManager(nil); err != nil {
 				return nil, err
@@ -133,7 +133,7 @@ func (c *bitcoinChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury,
 }
 
 func (c *solanaChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury, error) {
-	return familyTreasury(c.seed(), c.cfg.Mode, addressRule("solana", models.BlockchainNetwork(c.network())),
+	return familyTreasury(c.seed(), addressRule("solana", models.BlockchainNetwork(c.network())),
 		func() (*provisioning.SignerBinding, error) {
 			c.manager = solana.NewWalletManager(
 				wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), nil, c.network())
@@ -142,7 +142,7 @@ func (c *solanaChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury, 
 }
 
 func (c *xrplChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury, error) {
-	return familyTreasury(c.seed(), c.cfg.Mode, addressRule("xrpl", models.BlockchainNetwork(c.network())),
+	return familyTreasury(c.seed(), addressRule("xrpl", models.BlockchainNetwork(c.network())),
 		func() (*provisioning.SignerBinding, error) {
 			c.manager = xrpl.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), nil,
 				c.network())
@@ -151,9 +151,9 @@ func (c *xrplChain) derivedTreasury(uuid.UUID) (provisioning.DerivedTreasury, er
 }
 
 func familyTreasury(
-	seed seedSetting, mode config.Mode, check func(string) error, binding func() (*provisioning.SignerBinding, error),
+	seed seedSetting, check func(string) error, binding func() (*provisioning.SignerBinding, error),
 ) (provisioning.DerivedTreasury, error) {
-	if err := seed.derivable(mode); err != nil {
+	if err := seed.derivable(); err != nil {
 		return provisioning.DerivedTreasury{}, err
 	}
 	derived, err := binding()
@@ -181,13 +181,13 @@ func addressRule(chainCode string, network models.BlockchainNetwork) func(string
 }
 
 // The server's own seed refusal, and an empty setting named as such.
-func (s seedSetting) derivable(mode config.Mode) error {
+func (s seedSetting) derivable() error {
 	if s.mnemonic == "" {
 		return fmt.Errorf("%s is empty in this environment, so the api derives no %s treasury: render the reviewed "+
 			"seed into the api's environment, recreate the api with up -d --force-recreate api and run this again",
 			s.setting, s.network)
 	}
-	return s.refusal(mode)
+	return s.refusal()
 }
 
 func (s seedSetting) settings() string {

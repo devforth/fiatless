@@ -83,30 +83,19 @@ func EstimateTransferFee(
 	return PriceTransferFee(ctx, node, policy, feePolicy, estimatedGas, header)
 }
 
-// A provider limiting its rate answers in JSON-RPC too (EIP-1474's -32005, QuickNode's -32007, Alchemy's 429), and so
-// does an overloaded or lagging node (-32603, "header not found"); a revert that names any of them is still the token's
-// refusal.
+// Only an answer saying the transfer cannot run refuses it: a revert (a revert naming a rate limit included), funds
+// short of its gas, or gas past the block's allowance. Any other JSON-RPC answer is back-pressure, as a provider's rate
+// limit and an overloaded or lagging node answer in JSON-RPC too, and spends no attempt.
 func refusedEstimate(err error) bool {
 	var answer gethrpc.Error
 	if !errors.As(err, &answer) {
 		return false
 	}
-	if IsTokenRefusal(err) {
+	if IsTokenRefusal(err) || answer.ErrorCode() == -32015 {
 		return true
 	}
-	switch answer.ErrorCode() {
-	case -32005, -32007, -32603, 429:
-		return false
-	}
 	message := strings.ToLower(answer.Error())
-	for _, backPressure := range []string{
-		"rate limit", "too many requests", "request limit", "header not found", "quota", "capacity",
-	} {
-		if strings.Contains(message, backPressure) {
-			return false
-		}
-	}
-	return true
+	return strings.Contains(message, "insufficient funds") || strings.Contains(message, "gas required exceeds")
 }
 
 // NewHolderTransferData is a transfer(address,uint256) call's data sent to a fresh address instead, which is how a

@@ -50,12 +50,6 @@ func CheckPassphrase(passphrase string) error {
 	return nil
 }
 
-// The phrases NewKeyFromMnemonic derives from: NewSeedWithErrorChecking also checks the words between ASCII spaces.
-func DerivableMnemonic(mnemonic string) bool {
-	_, err := bip39.MnemonicToByteArray(mnemonic)
-	return err == nil
-}
-
 // Published phrases are swept by bots within seconds, whatever passphrase comes with them.
 func PublicMnemonic(mnemonic string) bool {
 	return slices.Contains(publicMnemonics, strings.Join(strings.Fields(mnemonic), " "))

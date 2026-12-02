@@ -166,6 +166,10 @@ It prints the projection; a host that reads past the lease leaves the Solana
 scanner waiting on such a block. A provider may also refuse an answer that
 large.
 
-Check it: `scripts/nodes/verify-solana-node.sh <url> mainnet` checks the
-methods, spans and genesis the scanner needs (its header lists each check
-and the arguments it takes), and never prints the URL's key.
+Check it: put the URL in a file only you can read, then
+`SOLANA_NODE_URL_FILE=<that file> scripts/nodes/verify-solana-node.sh - mainnet`
+checks the methods, spans and genesis the scanner needs (its header lists each
+check and the arguments it takes). It never prints the URL's key, and never puts
+the URL on a command line, where the process list and the shell history would
+keep it. `SOLANA_NODE_URL` has no default: unset, Solana is left out, named in
+`/readyz`.

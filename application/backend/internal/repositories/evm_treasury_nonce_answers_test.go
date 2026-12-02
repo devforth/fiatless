@@ -42,10 +42,11 @@ func (n *zeroNonceNode) CallContext(ctx context.Context, result any, method stri
 // Integ2's A5: outside transactions took nonces 0-2, the next nonce is 2, the count is stale at 2 and the node answers 0.
 // The lane warns its check went unread, fails open, and the refusals that follow are warned once, not once a resend.
 func TestAZeroAnswerAtABlockTheNodeDoesNotHoldIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 300*time.Millisecond, "FOR NO KEY UPDATE")
 	f.outsideNonceAboveTheCursor(t)
 	node := &zeroNonceNode{drainWorld: f.world, pending: 2}
-	logs := captureSweepLaneLog(t)
+	logs := captureNetworkLog(t, f.asset.BlockchainID)
 	refusedTwice := func() bool { return len(f.world.Refused()) >= 2 }
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		f.queuePayout(t, "0.05")

@@ -297,7 +297,7 @@ test("the network page offers the Count and the start only through countOffer, a
   // No fee-reduced figure outside a payout (FEES-ONLY-AT-TRANSFER): neither the hero nor Details reads payable.
   assert.doesNotMatch(lines, /payable/);
   assert.doesNotMatch(page, /Ready to pay out|Available for payouts/);
-  assert.match(lines, /helper: stakedText\(asset\)\?\.text \?\? "",/);
+  assert.match(lines, /helper: \[shown\.verifying \? "Verifying" : "", stakedText\(asset\)\?\.text \?\? ""\]\.filter\(Boolean\)\.join\(" · "\),/);
   assert.match(page, /\.\.\.\(stakedText\(asset\) \? \[\{ text: stakedText\(asset\)!\.text, warn: false \}\] : \[\]\)/);
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
   assert.match(dialog, /fetch\("\/admin\/api\/treasury\/counts"/);

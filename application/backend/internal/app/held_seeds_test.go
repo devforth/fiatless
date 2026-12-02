@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -38,8 +39,9 @@ import (
 	"fiatless/pkg/wallet"
 )
 
-// Testnet startup stays as it was; the seed report names the variable each dynamic signer profile reads.
-func TestATestnetProcessIsNotWarnedAboutItsSeeds(t *testing.T) {
+// Every process warns once per seed it holds, testnet included, naming the network and the setting only; the seed
+// report names the variable each dynamic signer profile reads.
+func TestATestnetProcessIsWarnedOnceAboutEachSeedItHolds(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	newDynamicEVMFixture(t, admin, healthyEVMChainID)
 	cfg, err := config.LoadConfig()
@@ -54,48 +56,64 @@ func TestATestnetProcessIsNotWarnedAboutItsSeeds(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 
-	if log := output.read(); !strings.Contains(log, "canonical EVM runtime provisioned") ||
-		strings.Contains(log, "wallet seed phrase") || strings.Contains(log, "seed setting") {
-		t.Fatalf("testnet startup must log as before, with no seed warning:\n%s", log)
+	type warning struct{ Level, Msg, Network, Setting string }
+	var warned []warning
+	for _, line := range strings.Split(output.read(), "\n") {
+		var entry warning
+		if json.Unmarshal([]byte(line), &entry) == nil && strings.Contains(entry.Msg, "wallet seed phrase") {
+			warned = append(warned, warning{Level: entry.Level, Network: entry.Network, Setting: entry.Setting})
+		}
 	}
+	want := []warning{
+		{Level: "WARN", Network: "Bitcoin", Setting: "BITCOIN_WALLET_MNEMONIC"},
+		{Level: "WARN", Network: "dynamic EVM signer profile app-signer", Setting: "APP_DYNAMIC_MNEMONIC"},
+	}
+	if !slices.Equal(warned, want) {
+		t.Fatalf("testnet seed warnings = %+v, want one per held seed %+v", warned, want)
+	}
+	requireSeedUnsaid(t, output.read(), compositionMnemonic)
 	held := chains.DynamicHeldSeeds(application.DynamicEVMProfiles, config.ModeTestnet)
-	want := []chains.HeldSeed{{Network: "dynamic EVM signer profile app-signer", Setting: "APP_DYNAMIC_MNEMONIC"}}
-	if !slices.Equal(held, want) {
-		t.Fatalf("held seeds = %v, want %v", held, want)
+	wantHeld := []chains.HeldSeed{{Network: "dynamic EVM signer profile app-signer", Setting: "APP_DYNAMIC_MNEMONIC"}}
+	if !slices.Equal(held, wantHeld) {
+		t.Fatalf("held seeds = %v, want %v", held, wantHeld)
 	}
 }
 
-// A testnet seed a standard wallet would not restore derives as before, with one warning naming its setting.
-func TestATestnetSeedAWalletWouldNotRestoreIsWarnedAboutOnce(t *testing.T) {
-	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	t.Setenv("BITCOIN_WALLET_MNEMONIC", strings.Join(strings.Fields(compositionMnemonic), "\t"))
-	cfg, err := config.LoadConfig()
-	if err != nil {
-		t.Fatalf("load the configuration: %v", err)
-	}
-	output := captureProcessOutput(t)
-	application, err := New(context.Background(), cfg)
-	output.restoreStreams()
-	if err != nil {
-		t.Fatalf("app.New: %v", err)
-	}
-	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
-
-	composedChain(t, application, "Bitcoin")
-	type warning struct{ Level, Network, Setting, Reason string }
-	var warned []warning
-	// JSON lines, as on mainnet: a text line parses as nothing.
-	for _, line := range strings.Split(output.read(), "\n") {
-		var entry warning
-		if json.Unmarshal([]byte(line), &entry) == nil && entry.Level == "WARN" && entry.Setting != "" {
-			warned = append(warned, entry)
+// No word of the seed: none of compositionMnemonic's is one the process says on its own.
+func requireSeedUnsaid(t *testing.T, log, seed string) {
+	t.Helper()
+	for _, word := range strings.Fields(seed) {
+		if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(word) + `\b`).MatchString(log) {
+			t.Fatalf("the process log says %q, a word of the seed", word)
 		}
 	}
-	want := warning{Level: "WARN", Network: "Bitcoin", Setting: "BITCOIN_WALLET_MNEMONIC",
-		Reason: "BITCOIN_WALLET_MNEMONIC must be its words separated by single spaces; check the value in your " +
-			"secret manager and recreate the api with the new environment"}
-	if len(warned) != 1 || warned[0] != want {
-		t.Fatalf("testnet seed warnings = %+v, want one %+v", warned, want)
+}
+
+// A testnet seed a standard wallet would not restore, or a published one, is left out by name, as on mainnet.
+func TestATestnetSeedAWalletWouldNotRestoreOrAPublicOneIsLeftOutByName(t *testing.T) {
+	for name, tc := range map[string]struct{ seed, refusal string }{
+		"tabs": {strings.Join(strings.Fields(compositionMnemonic), "\t"),
+			"BITCOIN_WALLET_MNEMONIC must be its words separated by single spaces; check the value in your secret manager"},
+		"a public phrase": {"test test test test test test test test test test test junk",
+			"BITCOIN_WALLET_MNEMONIC is a public test phrase; generate a fresh seed offline"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+			t.Setenv("BITCOIN_WALLET_MNEMONIC", tc.seed)
+			cfg, err := config.LoadConfig()
+			if err != nil {
+				t.Fatalf("load the configuration: %v", err)
+			}
+			output := captureProcessOutput(t)
+			application, err := New(context.Background(), cfg)
+			output.restoreStreams()
+			if err != nil {
+				t.Fatalf("app.New: %v", err)
+			}
+			t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
+			requireOnlyFailure(t, application, "Bitcoin", tc.refusal)
+			requireSeedUnsaid(t, output.read(), compositionMnemonic)
+		})
 	}
 }
 

@@ -103,7 +103,7 @@ services:
       RATES_ENABLED: ${RATES_ENABLED:-false}
       RATES_MAX_AGE: ${RATES_MAX_AGE:-5m}
       RATES_MAX_DEVIATION_BPS: ${RATES_MAX_DEVIATION_BPS:-200}
-      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains"]}]'
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","webhooks:manage","admin:sweep","admin:chains"]}]'
     volumes:
       - fiatless_local_secrets:/run/secrets/fiatless-local:ro
     ports:

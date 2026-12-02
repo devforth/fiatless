@@ -25,9 +25,7 @@ func TestADeadDynamicEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
 	dead := httptest.NewServer(nil)
 	dead.Close()
 	t.Setenv("APP_DYNAMIC_RPC_URL", dead.URL+"/rpc-path-secret?key=query-secret")
-	t.Setenv("APP_DYNAMIC_MNEMONIC",
-		"abandon abandon abandon abandon abandon abandon "+
-			"abandon abandon abandon abandon abandon about")
+	t.Setenv("APP_DYNAMIC_MNEMONIC", compositionMnemonic)
 	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
 	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON",
 		`[{"id":"app-signer","environment":"testnet","mnemonic_env":"APP_DYNAMIC_MNEMONIC"}]`)

@@ -64,15 +64,35 @@ func runNodeCheckWith(t *testing.T, indent string, answer func(method string, r 
 		_ = encoder.Encode(reply)
 	}))
 	t.Cleanup(node.Close)
+	// SS-04: the keyed URL comes from the environment, never a command line any user of the host can read.
+	endpoint := url(node.URL)
 	cmd := exec.Command("bash", append([]string{filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
-		"verify-solana-node.sh"), url(node.URL)}, args...)...)
+		"verify-solana-node.sh"), "-"}, args...)...)
 	// The closing 30-read rate observation sleeps 0.1 s a read and is never asserted: a no-op sleep skips its pacing.
 	shim := t.TempDir()
 	if err := os.WriteFile(filepath.Join(shim, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd.Env = append(os.Environ(), "PATH="+shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Each curl's command line, as ps would show it.
+	realCurl, _ := exec.LookPath("curl")
+	argv := filepath.Join(shim, "argv")
+	if err := os.WriteFile(filepath.Join(shim, "curl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '"+argv+
+		"'\nexec '"+realCurl+"' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(os.Environ(), "PATH="+shim+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"SOLANA_NODE_URL="+endpoint)
 	output, err := cmd.CombinedOutput()
+	lines, _ := os.ReadFile(argv)
+	host := strings.TrimPrefix(node.URL, "http://")
+	for _, part := range append(strings.Split(strings.TrimPrefix(endpoint, "http://"), host), endpoint) {
+		if part = strings.Trim(part, "@/"); part != "" && strings.Contains(string(lines), part) {
+			t.Errorf("a curl command line carries %q of the node's URL:\n%s", part, lines)
+		}
+	}
+	if !strings.Contains(string(lines), "-K -") {
+		t.Errorf("curl did not read its URL from standard input:\n%s", lines)
+	}
 	return string(output), err
 }
 

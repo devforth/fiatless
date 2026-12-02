@@ -92,6 +92,10 @@ test("one asset's network counts in its own units; several count in dollars at t
     note: "DAI has no price, so its value is left out of the total. The rest is at mainnet prices.",
   });
   assert.equal(networkHero(network([eth, usdt]), rows.filter((row) => row.key !== "dai"), true).note, "");
+  // A movement confirmed after the reading: the figure past it, said to be verifying beside what is staked.
+  const moved = asset({ symbol: "TRX", custody: { ...asset().custody!, verifying: "0.01852", staked: "12" } });
+  assert.deepEqual([networkHero(network([moved]), [], true).total, networkHero(network([moved]), [], true).helper],
+    ["0.01852 TRX", "Verifying · 12 TRX staked"]);
   assert.deepEqual(networkHero(null, [], true), { total: "—", deposits: "—", helper: "", note: "", single: false });
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
   assert.match(page, /<p class="s-figure">\{\{ hero\.total \}\}<NoteMark v-if="hero\.note" :text="hero\.note" label="About this total" \/><\/p>/);
@@ -103,6 +107,9 @@ test("an asset's row shows what is on chain, the ledger only where it differs, a
   assert.deepEqual(same, { onChain: "100 TRX", ledger: "", note: "TRX top-ups count by themselves. TRX payouts are refused.", warn: true });
   const apart = assetFigures(asset({ symbol: "TRX", custody: { ...asset().custody!, amount: "100" }, ledger: { confirmed: "84.6", held: "0", available: "84.6" } }), []);
   assert.deepEqual([apart.onChain, apart.ledger, apart.note, apart.warn], ["100 TRX", "84.6 TRX", "", false]);
+  // A movement confirmed after the reading: the figure past it, the ledger against that, and the word first.
+  const moved = assetFigures(asset({ symbol: "TRX", custody: { ...asset().custody!, amount: "84.6", verifying: "100" }, ledger: { confirmed: "100", held: "0", available: "100" } }), notes);
+  assert.deepEqual(moved, { onChain: "100 TRX", ledger: "", note: "Verifying. TRX top-ups count by themselves. TRX payouts are refused.", warn: true });
   // Unread custody: a dash, and no difference to claim.
   assert.deepEqual(assetFigures(asset({ custody: null }), []).ledger, "");
   // The table has no fee-reduced column; Deposits and Payouts are the asset's switches.

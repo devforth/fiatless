@@ -64,7 +64,7 @@ type RPCSourceConfig struct {
 	Logger          *slog.Logger
 	// DetectOPStack's answer: a receipt without l1Fee is refused, never read as free.
 	OPStack bool
-	// Mainnet: a block with transactions is never committed without its traces.
+	// A block with transactions is never committed without its traces; every composed network sets it.
 	RequireTraces bool
 	// The method the network's last block was read with, from its TraceMethodKey; "" detects one.
 	TraceMethod string

@@ -143,7 +143,8 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES (?, ?, 'Totals test', 'TOT', 'testnet')`,
 		n.network, chainID)
-	reference := map[string]string{"eip155": "11155111", "tron": "0xcd8690dc"}[namespace]
+	reference := map[string]string{"eip155": "11155111", "tron": "0xcd8690dc", "xrpl": "1",
+		"solana": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1"}[namespace]
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: n.network, Namespace: namespace, Reference: reference, NativeDecimals: 6,
 		RequiredConfirmations: 1, ProvisioningReason: "custody totals test", VerificationSource: "test",

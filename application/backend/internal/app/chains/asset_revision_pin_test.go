@@ -52,9 +52,6 @@ func loadXRPLChain(
 		"XRPL_NODE_URL":         nodeURL,
 		"XRPL_OUTBOUND_ENABLED": "true",
 	}
-	if mode == config.ModeMainnet {
-		environment["XRPL_WALLET_MNEMONIC"] = mainnetTestMnemonic
-	}
 	for name, value := range overrides {
 		environment[name] = value
 	}

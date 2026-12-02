@@ -35,6 +35,7 @@ func (n *estimateHookNode) EstimateGas(ctx context.Context, call ethereum.CallMs
 // It stays there for the whole wait ("persistent": deferred with the attempt refunded, nothing durable or sent, named),
 // or catches up 1.5 s later ("healed": sent once, on the first attempt). A retry delay of an hour still waits 5 s.
 func TestThePayoutGuardWait(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		heal  time.Duration
@@ -44,7 +45,10 @@ func TestThePayoutGuardWait(t *testing.T) {
 		{"healed", 1500 * time.Millisecond, bscPayoutRetry},
 		{"capped", 0, time.Hour},
 	} {
-		t.Run(tc.name, func(t *testing.T) { runPayoutGuardWait(t, tc.heal, tc.retry) })
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runPayoutGuardWait(t, tc.heal, tc.retry)
+		})
 	}
 }
 
@@ -108,7 +112,7 @@ func runPayoutGuardWait(t *testing.T, heal, retry time.Duration) {
 		fired <- f.db.Exec(fallBehindSQL, drainRequired, drainRequired, f.checkpointID).Error
 	}
 	healed := f.healAfterFallingBehind(heal)
-	logs := captureSweepLaneLog(t)
+	logs := captureNetworkLog(t, f.asset.BlockchainID)
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	err := worker.ProcessNext(ctx)
@@ -158,6 +162,7 @@ func runPayoutGuardWait(t *testing.T, heal, retry time.Duration) {
 // The same bytes wait under the same lease; healed, they go out once on the first attempt, and persistent, the send is
 // deferred unsent, as before, and named.
 func TestThePayoutSendGateWait(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		heal, retry time.Duration
@@ -165,7 +170,10 @@ func TestThePayoutSendGateWait(t *testing.T) {
 		{"persistent", 0, 3 * time.Second},
 		{"healed", 1500 * time.Millisecond, bscPayoutRetry},
 	} {
-		t.Run(tc.name, func(t *testing.T) { runPayoutSendGateWait(t, tc.heal, tc.retry) })
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runPayoutSendGateWait(t, tc.heal, tc.retry)
+		})
 	}
 }
 
@@ -186,7 +194,7 @@ func runPayoutSendGateWait(t *testing.T, heal, retry time.Duration) {
 	testutil.MustExec(t, f.db, `CREATE TRIGGER fall_behind_after_signing AFTER INSERT ON outbound_broadcast_attempts
 		FOR EACH ROW WHEN (NEW.reconciliation_case_id IS NULL) EXECUTE FUNCTION public.fall_behind_after_signing()`)
 	healed := f.healAfterFallingBehind(heal)
-	logs := captureSweepLaneLog(t)
+	logs := captureNetworkLog(t, f.asset.BlockchainID)
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	err := worker.ProcessNext(ctx)

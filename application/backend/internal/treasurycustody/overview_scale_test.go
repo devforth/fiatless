@@ -74,6 +74,10 @@ func TestTheTreasuryPageFindsWhatMovedAboveItsReadingByIndex(t *testing.T) {
 			if trimmed(row.Deposits) != "0" {
 				t.Fatalf("the page's deposits at the reading are %s, want 0", row.Deposits)
 			}
+			// And what they moved since, which the page shows as verifying.
+			if trimmed(row.MovedAbove) != "0.05" {
+				t.Fatalf("the page's movements above the reading are %s, want 0.05", row.MovedAbove)
+			}
 		}
 	}
 	if !found {

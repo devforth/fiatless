@@ -45,3 +45,29 @@ func TestABitcoinConsolidationIsNotClaimedWhileARecoveryIsOpen(t *testing.T) {
 		t.Fatalf("claim after the recovery = %+v, %v", run, err)
 	}
 }
+
+// The send hold holds sweeps too (owner answer 3, 11-26): no consolidation is claimed while hold-payout-sends stands.
+func TestABitcoinConsolidationIsNotClaimedWhilePayoutSendsAreHeld(t *testing.T) {
+	fixture := newOutboundFixture(t)
+	ctx := context.Background()
+	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("b2", 32), 0, 400_000)
+	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {
+		t.Fatalf("open a sweep: %v", err)
+	}
+	networks := []uuid.UUID{fixture.blockchainID}
+	audit := uuid.New()
+	testutil.MustExec(t, fixture.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		VALUES (?, 'admin_user', 'cli:send-hold-test', 'payout_sends.held', 'payout_sends', 'every network', '{}', now())`,
+		audit)
+	testutil.MustExec(t, fixture.db, `INSERT INTO payout_send_holds (held_by, hold_reason, audit_event_id)
+		VALUES ('cli:send-hold-test', 'a planned backup', ?)`, audit)
+	if run, err := fixture.store.ClaimSweep(ctx, "sweep-worker", networks, time.Hour); !errors.Is(err, ErrNoSweepWork) {
+		t.Fatalf("claim while payout sends are held = %+v, %v, want ErrNoSweepWork", run, err)
+	}
+	testutil.MustExec(t, fixture.db, `DELETE FROM payout_send_holds`)
+	if run, err := fixture.store.ClaimSweep(ctx, "sweep-worker", networks, time.Hour); err != nil || run == nil {
+		t.Fatalf("claim after the release = %+v, %v", run, err)
+	}
+}

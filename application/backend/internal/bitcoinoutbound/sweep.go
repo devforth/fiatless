@@ -235,7 +235,8 @@ func (s *Store) ClaimSweep(
 			                  LIMIT 1), FALSE) AS free
 			        FROM bitcoin_sweep_runs AS candidate
 			       WHERE candidate.blockchain_id IN ?
-			         AND `+sqlfrag.NoRecoveryHold+`
+			         -- The send hold holds sweeps too (owner, 11-26), as the recovery hold does.
+			         AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
 			         AND (
 			             (candidate.status = 'queued' AND
 			              candidate.attempt_count < candidate.max_attempts AND

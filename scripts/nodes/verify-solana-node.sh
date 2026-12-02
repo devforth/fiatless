@@ -59,8 +59,8 @@
 #
 #   SN6  getSignaturesForAddress answers
 #        The history lane walks an address's signature index rather than blocks.
-#        Note the standing refusal in internal/chainsync/solana/runtime: this
-#        index is NOT accepted as a completeness proof on mainnet.
+#        This index is NOT accepted as a completeness proof on any cluster: only
+#        a floor this deployment recorded when it allocated the address is.
 #
 # WHAT IT DELIBERATELY DOES NOT CHECK
 #
@@ -78,17 +78,28 @@
 #   a provider's billing choice and no requirement here is expressed in them.
 #
 # USAGE
-#   scripts/nodes/verify-solana-node.sh <rpc-url> [expected-network] [history-floor-slot]
+#   SOLANA_NODE_URL_FILE=<file> scripts/nodes/verify-solana-node.sh - [expected-network] [history-floor-slot]
+#   scripts/nodes/verify-solana-node.sh - ...   (reads SOLANA_NODE_URL from the environment)
 #     expected-network: devnet (default) | mainnet | testnet
 #     history-floor-slot: SOLANA_HISTORY_FLOOR_SLOT as configured (default 0)
+#   A URL given as the first argument still works, but any user of the host sees it in the process list and it stays
+#   in the shell history: give a keyed URL through the file or the environment instead.
 #
-# The URL's key is never printed: output names the scheme and host only, and of
+# The URL's key is never printed or put on a command line: curl reads it from its standard input, output names the
+# scheme and host only, and of
 # the node's answers only a JSON-RPC error code, an HTTP status, a slot number or
 # a known cluster's name. A node may echo what it was sent, which curl decodes first, so
 # no redaction of its free text could be trusted.
 set -u
 
-URL="${1:?usage: verify-solana-node.sh <rpc-url> [devnet|mainnet|testnet] [history-floor-slot]}"
+URL=${1:-}
+if [ -z "$URL" ] || [ "$URL" = - ]; then
+  if [ -n "${SOLANA_NODE_URL_FILE:-}" ]; then URL=$(cat -- "$SOLANA_NODE_URL_FILE") || exit 2
+  else URL=${SOLANA_NODE_URL:-}; fi
+fi
+[ -n "$URL" ] || { echo "usage: SOLANA_NODE_URL_FILE=<file> verify-solana-node.sh - [devnet|mainnet|testnet] [history-floor-slot]"; exit 2; }
+# curl's config syntax: a backslash and a double quote are escaped inside the quotes.
+CURL_URL="url = \"$(printf '%s' "$URL" | sed 's/[\\"]/\\&/g')\""
 WANT="${2:-devnet}"
 FLOOR="${3:-0}"
 case "$FLOOR" in ''|*[!0-9]*) echo "history-floor-slot '$FLOOR' is not a slot number"; exit 2 ;; esac
@@ -112,8 +123,8 @@ trap 'rm -rf "$ANSWER"' EXIT
 # RATE (set when the node refused for rate).
 call() {
   : >"$ANSWER/body"; : >"$ANSWER/headers"
-  STATUS=$(curl -s -m 25 -D "$ANSWER/headers" -o "$ANSWER/body" -w '%{http_code}' "$URL" -X POST \
-    -H 'Content-Type: application/json' --data "$1")
+  STATUS=$(printf '%s\n' "$CURL_URL" | curl -s -m 25 -K - -D "$ANSWER/headers" -o "$ANSWER/body" -w '%{http_code}' \
+    -X POST -H 'Content-Type: application/json' --data "$1")
   BODY=$(tr -d ' \t\r\n' <"$ANSWER/body")
   RATE=$(throttled && echo 1)
 }

@@ -14,6 +14,7 @@ import (
 	"fiatless/internal/chainsync/bitcoin/bitcointest"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/pkg/httpclient"
@@ -209,7 +210,8 @@ func tasksByName(t *testing.T, bundle *bitcoinruntime.Bundle, blockchainID uuid.
 	return byName
 }
 
-// The runtime holds each block to its network's work: an invented one waits on its node by name and posts nothing.
+// The runtime holds each block to its network's work, signet's anchor too: an invented one is refused by name and
+// nothing is kept.
 func TestTheComposedRuntimeReadsNoInventedBlock(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -220,27 +222,19 @@ func TestTheComposedRuntimeReadsNoInventedBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose Bitcoin runtime: %v", err)
 	}
-	if err := bundle.Provision(context.Background()); err != nil {
-		t.Fatalf("provision Bitcoin runtime: %v", err)
-	}
-	node.blocks[2] = blockJSON(2, spendJSON())
-	node.head = 2
-	if err := tasksByName(t, bundle, blockchainID)["canonical-bitcoin-live"](context.Background()); err == nil {
-		t.Fatal("the live task read an invented block")
-	}
-	var lastError string
-	if err := db.Raw(`SELECT COALESCE(last_error, '') FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
-		blockchainID).Row().Scan(&lastError); err != nil {
-		t.Fatal(err)
+	err = bundle.Provision(context.Background())
+	var failure *scan.ReadFailure
+	if !errors.As(err, &failure) || failure.Reason != chainbitcoin.NodeBlockUnproven {
+		t.Fatalf("provision on an invented anchor = %v, want %s", err, chainbitcoin.NodeBlockUnproven)
 	}
 	var stored int64
-	if err := db.Raw(`SELECT count(*) FROM chain_transactions WHERE blockchain_id = ?`, blockchainID).
+	if err := db.Raw(`SELECT (SELECT count(*) FROM chain_transactions WHERE blockchain_id = ?) +
+		(SELECT count(*) FROM chain_blocks WHERE blockchain_id = ?)`, blockchainID, blockchainID).
 		Row().Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
-	if lastError != chainbitcoin.NodeBlockUnproven || stored != 0 {
-		t.Fatalf("checkpoint last_error = %q with %d transactions stored, want %s and none", lastError, stored,
-			chainbitcoin.NodeBlockUnproven)
+	if stored != 0 {
+		t.Fatalf("%d blocks and transactions kept from an invented anchor, want none", stored)
 	}
 }
 

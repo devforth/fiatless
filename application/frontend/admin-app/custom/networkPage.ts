@@ -3,7 +3,7 @@ import { chainScannerState, blocksBehind, chainPosition, treasuryHistoryFailure,
 import { addExactDecimals, formatAssetAmount, isNonZeroExactDecimal, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
 import { agoText, homeHero, totalNote, usdText, type HomeRow } from "./homeBalances.js";
 import type { SweepState } from "./sweeps.js";
-import { countOffer, gapLine, stakedText, type CountOffer, type TreasuryAsset, type TreasuryNetwork } from "./treasuryCount.js";
+import { countOffer, gapLine, shownOnChain, stakedText, type CountOffer, type TreasuryAsset, type TreasuryNetwork } from "./treasuryCount.js";
 import type { Shortfall } from "./treasuryReceive.js";
 
 export type Mark = { word: string; tone: "good" | "warn" | "bad" | "ok"; quiet: string };
@@ -52,10 +52,11 @@ export function networkHero(custody: TreasuryNetwork | null, rows: HomeRow[], te
   const assets = custody?.assets ?? [];
   if (assets.length === 1) {
     const [asset] = assets;
+    const shown = shownOnChain(asset);
     return {
-      total: holding(asset.custody?.amount, asset.symbol),
+      total: holding(shown.amount, asset.symbol),
       deposits: holding(asset.custody?.deposits, asset.symbol),
-      helper: stakedText(asset)?.text ?? "",
+      helper: [shown.verifying ? "Verifying" : "", stakedText(asset)?.text ?? ""].filter(Boolean).join(" · "),
       note: "",
       single: true,
     };
@@ -68,7 +69,8 @@ export function networkHero(custody: TreasuryNetwork | null, rows: HomeRow[], te
 export type AssetFigures = { onChain: string; ledger: string; note: string; warn: boolean };
 
 export function assetFigures(asset: TreasuryAsset, notes: { text: string; warn: boolean }[]): AssetFigures {
-  const onChain = asset.custody?.amount;
+  const { amount: onChain, verifying } = shownOnChain(asset);
+  if (verifying) notes = [{ text: "Verifying.", warn: false }, ...notes];
   const confirmed = asset.ledger?.confirmed;
   let differs = false;
   try {

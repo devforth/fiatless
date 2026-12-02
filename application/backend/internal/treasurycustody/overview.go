@@ -42,6 +42,9 @@ type Custody struct {
 	BlockHash        *string   `json:"block_hash"`
 	ReadAt           time.Time `json:"read_at"`
 	Source           string    `json:"source"`
+	// Amount moved by our addresses' confirmed movements above the reading: what the chain holds now, to show as
+	// verifying until a reading at or after them lands. Nil when nothing moved; no gate, gap or Count reads it.
+	Verifying *string `json:"verifying"`
 }
 
 type Ledger struct {
@@ -113,6 +116,7 @@ type overviewRow struct {
 	UnsettledReason  *string    `gorm:"column:unsettled_reason"`
 	TreasuryCounted  *string    `gorm:"column:treasury_counted"`
 	Deposits         string     `gorm:"column:deposits"`
+	MovedAbove       string     `gorm:"column:moved_above"`
 	DepositsComplete bool       `gorm:"column:deposits_complete"`
 	Pin              *int64     `gorm:"column:pin"`
 	FundingCounted   bool       `gorm:"column:funding_counted"`
@@ -154,32 +158,7 @@ var overviewSQL = `
 	           -- Each address's kept custody by key alone (OFFSET 0): joined, stale statistics hash every address of the
 	           -- network. Less what they gained above the reading: each event's effects by its key alone, summed per
 	           -- address, each address found in ours by its index (joined, stale statistics scan ours once per effect).
-	           SELECT COALESCE(sum(balance.confirmed), 0) - COALESCE((
-	                      SELECT sum(moved.amount)
-	                        FROM (SELECT effect.address, sum(effect.amount) AS amount
-	                                FROM chain_events AS event
-	                               CROSS JOIN LATERAL (
-	                                     SELECT effect.amount, effect.address, effect.blockchain_id, effect.chain_asset_id,
-	                                            effect.kind
-	                                       FROM chain_effects AS effect WHERE effect.event_id = event.id
-	                                     OFFSET 0) AS effect
-	                               WHERE event.blockchain_id = meta.blockchain_id AND event.block_position > custody.position
-	                                 AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-	                                 AND effect.blockchain_id = event.blockchain_id AND effect.chain_asset_id = asset.id
-	                                 AND effect.kind IN ('balance_delta', 'fee')
-	                               GROUP BY effect.address) AS moved
-	                       WHERE EXISTS (
-	                                 SELECT 1
-	                                   FROM (SELECT mine."index" FROM wallets AS mine
-	                                          WHERE mine.meta_id = meta.id AND mine.address = moved.address
-	                                         OFFSET 0) AS mine
-	                                  WHERE mine."index" <> 0 AND NOT fold.lowered)
-	                          OR EXISTS (
-	                                 SELECT 1
-	                                   FROM (SELECT mine."index", mine.meta_id FROM wallets AS mine
-	                                          WHERE lower(mine.address) = moved.address
-	                                         OFFSET 0) AS mine
-	                                  WHERE mine.meta_id = meta.id AND mine."index" <> 0 AND fold.lowered)), 0)
+	           SELECT COALESCE(sum(balance.confirmed), 0) - ` + movedAbove(`mine."index" <> 0`) + `
 	             FROM ours
 	            CROSS JOIN LATERAL (
 	                  SELECT balance.confirmed FROM chain_address_balances AS balance
@@ -190,6 +169,7 @@ var overviewSQL = `
 	           SELECT sum(gap.delta) FROM deposit_gap_incidents AS gap
 	            WHERE gap.blockchain_id = meta.blockchain_id AND gap.chain_asset_id = asset.id
 	              AND gap.status = 'credited' AND gap.position <= custody.position), 0))::text AS deposits,
+	       trim_scale(` + movedAbove(`TRUE`) + `)::text AS moved_above,
 	       NOT EXISTS (
 	           SELECT 1 FROM deposit_wallets AS deposit
 	            WHERE deposit.blockchain_id = meta.blockchain_id AND deposit.status = 'active'
@@ -211,7 +191,9 @@ var overviewSQL = `
 	            WHERE account.chain_asset_id = asset.id), 0))::text AS ledger_available,
 	       COALESCE((
 	           SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
-	            WHERE hold.chain_asset_id = asset.id AND hold.status = 'active'), 0)::text AS held,
+	             JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id
+	            WHERE hold.chain_asset_id = asset.id AND hold.status = 'active'
+	              AND ` + treasuryPaysHold("holder", "runtime.namespace") + `), 0)::text AS held,
 	       (CASE
 	            -- The gates read the chain now: the reading, less what the ledger took from the treasury above it.
 	            WHEN runtime.namespace = 'xrpl' AND asset.standard = 'native' THEN (
@@ -264,6 +246,44 @@ var overviewSQL = `
 	 WHERE state.state = 'active' OR custody.chain_asset_id IS NOT NULL
 	    OR EXISTS (SELECT 1 FROM project_asset_accounts AS account WHERE account.chain_asset_id = asset.id)
 	 ORDER BY chain.name, meta.blockchain_id, asset.standard <> 'native', coin.symbol, asset.asset_key`
+
+// The family dispatch point (R6) for whose money a hold is, as each payout lane's gate counts it: a sweep's holds are
+// its deposit address's to pay, except on Solana, where the treasury signs every sweep as fee payer.
+func treasuryPaysHold(holder, namespace string) string {
+	return `(` + holder + `.source_address IS NULL OR ` + namespace + ` = 'solana')`
+}
+
+// What our addresses that mine names gained by confirmed movements above the reading: each event's effects by its key
+// alone, summed per address, each address found in ours by its index (joined, stale statistics scan ours once per
+// effect).
+func movedAbove(mine string) string {
+	return `COALESCE((
+	                      SELECT sum(moved.amount)
+	                        FROM (SELECT effect.address, sum(effect.amount) AS amount
+	                                FROM chain_events AS event
+	                               CROSS JOIN LATERAL (
+	                                     SELECT effect.amount, effect.address, effect.blockchain_id, effect.chain_asset_id,
+	                                            effect.kind
+	                                       FROM chain_effects AS effect WHERE effect.event_id = event.id
+	                                     OFFSET 0) AS effect
+	                               WHERE event.blockchain_id = meta.blockchain_id AND event.block_position > custody.position
+	                                 AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	                                 AND effect.blockchain_id = event.blockchain_id AND effect.chain_asset_id = asset.id
+	                                 AND effect.kind IN ('balance_delta', 'fee')
+	                               GROUP BY effect.address) AS moved
+	                       WHERE EXISTS (
+	                                 SELECT 1
+	                                   FROM (SELECT mine."index" FROM wallets AS mine
+	                                          WHERE mine.meta_id = meta.id AND mine.address = moved.address
+	                                         OFFSET 0) AS mine
+	                                  WHERE ` + mine + ` AND NOT fold.lowered)
+	                          OR EXISTS (
+	                                 SELECT 1
+	                                   FROM (SELECT mine."index", mine.meta_id FROM wallets AS mine
+	                                          WHERE lower(mine.address) = moved.address
+	                                         OFFSET 0) AS mine
+	                                  WHERE mine.meta_id = meta.id AND ` + mine + ` AND fold.lowered)), 0)`
+}
 
 // What the ledger took from the asset's treasury above a reading at position: the reading cannot show it yet.
 func takenAbove(position string) string {
@@ -387,10 +407,18 @@ func assetOverview(row overviewRow) (AssetOverview, error) {
 	if err != nil {
 		return asset, fmt.Errorf("read the deposits of %s: %w", row.Symbol, err)
 	}
+	moved, err := decimal.NewFromString(row.MovedAbove)
+	if err != nil {
+		return asset, fmt.Errorf("read what moved above the reading of %s: %w", row.Symbol, err)
+	}
 	asset.Custody = &Custody{
 		Amount: treasury.Add(deposits).String(), Treasury: treasury.String(), Deposits: deposits.String(),
 		DepositsComplete: row.DepositsComplete, Position: *row.Position, BlockHash: row.BlockHash,
 		ReadAt: *row.ReadAt, Source: *row.Source,
+	}
+	if !moved.IsZero() {
+		verifying := treasury.Add(deposits).Add(moved).String()
+		asset.Custody.Verifying = &verifying
 	}
 	if row.StakedBalance != nil {
 		staked := trimmed(*row.StakedBalance)

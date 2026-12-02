@@ -48,9 +48,7 @@ type Config struct {
 
 	// 0 demands a full archive: a pruning RPC's short page looks exactly like no history left.
 	HistoryFloorSlot int64 `env:"SOLANA_HISTORY_FLOOR_SLOT, default=0"`
-	// The operator attests the RPC's address index covers imported wallets; false refuses them.
-	HistoryAddressIndexRetentionAttested bool `env:"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED, default=false"`
-	History                              historybackfill.Config
+	History          historybackfill.Config
 }
 
 // 250 steps, not 25: a step is one ~150ms slot, and 25 would never work off an outage.
@@ -106,17 +104,6 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 			"waits out past its blockhash's expiry, so a deeper rewind could replace the block a failed payout rested "+
 			"on; set it at or below %d and recreate the api (at finalized a deeper fork halts the scanner for an "+
 			"operator)", MaxReorgDepthCeiling, MaxReorgDepthCeiling)
-	}
-	// Refused on mainnet: a wrongly 'completed' wallet becomes sweepable with unenumerated deposits.
-	if config.HistoryAddressIndexRetentionAttested && network.Reference == MainnetReference {
-		return nil, errors.New(
-			"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true is refused on mainnet: " +
-				"it certifies an imported wallet's history from the operator's attestation " +
-				"instead of a per-wallet floor, and verifyLedgerFloor cannot prove " +
-				"getSignaturesForAddress enumerated the whole range -- its own doc comment " +
-				"concedes the residual risk is a wallet marked 'completed' whose oldest " +
-				"deposits were never indexed, and 'completed' is the status every sweep " +
-				"query requires; mainnet Solana history always demands a provable floor")
 	}
 	passUnreadable, err := solana.ParsePassUnreadable(config.PassUnreadable)
 	if err != nil {
@@ -178,16 +165,12 @@ func composeHistory(
 	}
 	adapter, err := historysolana.NewAdapter(
 		network.BlockchainID, network.HistoryDiscovery, network.HistoryBlocks, decoder, loader,
-		historysolana.Config{
-			FloorSlot:                     config.HistoryFloorSlot,
-			AddressIndexRetentionAttested: config.HistoryAddressIndexRetentionAttested,
-		})
+		historysolana.Config{FloorSlot: config.HistoryFloorSlot})
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana history adapter: %w", err)
 	}
 	plan := historysolana.ActivationPlan(
-		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
-		historybackfill.MaxAttempts, config.HistoryAddressIndexRetentionAttested)
+		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, historybackfill.MaxAttempts)
 	plan.Freshness = network.Freshness
 	return chainruntime.ComposeHistory(db, "Solana", network.BlockchainID, chainruntime.HistoryLane{
 		Adapter: adapter,

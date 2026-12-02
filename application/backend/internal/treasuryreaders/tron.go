@@ -77,8 +77,9 @@ func TronTaskName(networkID uuid.UUID) string {
 
 func (r *Tron) Task() tasks.Task { return task(TronTaskName(r.networkID), r.Run) }
 
-// A read counts only when the next tick's read agrees; the pair waits until the scanner holds its window, and no new
-// read is taken meanwhile.
+// TRX the node answers at a block is kept on that read once the scanner holds the block, as EVM's balance is (owner,
+// 11-24); a token read counts only when the next tick's read agrees, and the pair waits until the scanner holds its
+// window, no new read taken meanwhile.
 func (r *Tron) Run(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -91,6 +92,9 @@ func (r *Tron) Run(ctx context.Context) error {
 		if current.unbound != nil && !r.noted {
 			r.noted = true
 			readErr = errors.Join(readErr, fmt.Errorf("%w: %w", ErrTRXCustodyFallback, current.unbound))
+		}
+		if current.unbound == nil {
+			readErr = errors.Join(readErr, r.keepBoundTRX(ctx, current))
 		}
 		if r.first == nil {
 			r.first = current
@@ -112,7 +116,17 @@ func (r *Tron) Run(ctx context.Context) error {
 	}
 	first, second := r.first, r.second
 	r.first, r.second = nil, nil
-	return errors.Join(readErr, r.keep(ctx, first, second))
+	return errors.Join(readErr, r.keep(ctx, first, second, false))
+}
+
+// A balance at a block needs no second read: nothing hides it but a movement since the block the node named, which the
+// scanner holds once it holds the read's later head.
+func (r *Tron) keepBoundTRX(ctx context.Context, read *tronReading) error {
+	covered, err := coveredThrough(ctx, r.db, r.networkID)
+	if err != nil || covered < int64(read.to.Position) {
+		return err
+	}
+	return r.keep(ctx, read, read, true)
 }
 
 // The second read follows the first and returns the same balance for every asset both read.
@@ -183,9 +197,9 @@ func answeredAt(named, asked scan.Head) error {
 		named.Position, named.Hash, asked.Position, asked.Hash)
 }
 
-// Kept at the second read's head when no treasury movement of the asset lies in its window. A solidified block the
-// scanner does not hold as canonical is an error: the solidity node serves another chain.
-func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
+// Kept at the second read's head when no treasury movement of the asset lies in its window; trxOnly keeps TRX alone. A
+// solidified block the scanner does not hold as canonical is an error: the solidity node serves another chain.
+func (r *Tron) keep(ctx context.Context, first, second *tronReading, trxOnly bool) error {
 	for _, head := range []scan.Head{first.from, first.to, second.from, second.to} {
 		var canonical bool
 		if err := r.db.WithContext(ctx).Raw(`
@@ -203,7 +217,7 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 	var failed []error
 	for _, asset := range second.assets {
 		balance, read := second.balances[asset.ID]
-		if _, confirmed := first.balances[asset.ID]; !read || !confirmed {
+		if _, confirmed := first.balances[asset.ID]; !read || !confirmed || trxOnly && !asset.Native {
 			continue
 		}
 		after, through := int64(first.from.Position)-TronBackendLagBlocks, int64(second.to.Position)+TronBackendLagBlocks

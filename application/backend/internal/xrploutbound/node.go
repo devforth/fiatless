@@ -317,7 +317,21 @@ func classifyEngineResult(code string) SendOutcome {
 
 // rippled's refusal of a request itself, inside a 200: its error code alone, as its free-text error_message can quote a
 // keyed path into stored errors and logs.
-type commandError struct{ method, code string }
+type commandError struct {
+	method, code string
+	// The validated ledger an actNotFound answer names beside the error, as rippled's lookupLedger fills it: the
+	// account is absent there. 0 when the answer names none.
+	absentAt uint32
+}
+
+// The validated ledger at which the node found no such account, or 0 when its answer named none.
+func AbsentAt(err error) uint32 {
+	var failed *commandError
+	if !errors.Is(err, ErrAccountNotFound) || !errors.As(err, &failed) {
+		return 0
+	}
+	return failed.absentAt
+}
 
 func (e *commandError) Error() string {
 	return fmt.Sprintf("XRPL %s failed: %q", e.method, e.code)
@@ -414,8 +428,11 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 	// rippled reports command failures inside a 200 with status "error".
 	var status struct {
 		Result struct {
-			Status string `json:"status"`
-			Error  string `json:"error"`
+			Status    string `json:"status"`
+			Error     string `json:"error"`
+			Validated bool   `json:"validated"`
+			// A number in a result; anything else names no ledger.
+			LedgerIndex any `json:"ledger_index"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(payload, &status); err != nil {
@@ -423,6 +440,10 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 	}
 	if status.Result.Status == "error" || status.Result.Error != "" {
 		failed := &commandError{method: method, code: status.Result.Error}
+		if index, ok := status.Result.LedgerIndex.(float64); ok && status.Result.Validated && index >= 1 &&
+			index <= math.MaxUint32 && index == math.Trunc(index) {
+			failed.absentAt = uint32(index)
+		}
 		if failed.code == "actNotFound" {
 			return fmt.Errorf("%w: %w", ErrAccountNotFound, failed)
 		}

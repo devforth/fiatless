@@ -568,7 +568,7 @@ func assertPermanent(t *testing.T, err error, code string) {
 	}
 }
 
-// NewEsploraDiscovery("") means public mainnet, which answers a signet address with an empty history.
+// An index of another network, such as a public mainnet one, answers a signet address with an empty history.
 func TestTheAddressIndexMustBeOnThisDeploymentsNetwork(t *testing.T) {
 	tests := []struct {
 		name      string

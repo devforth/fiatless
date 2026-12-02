@@ -72,7 +72,7 @@ func TestANetworkLeftOutAtBootComposesOnceItsNodeAnswers(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
 	url, up := refusedUntilUp(t, evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID]))
-	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
 
 	application := composeApp(t)
 	requireComposed(t, application, "Bitcoin", evmChainName)
@@ -265,10 +265,10 @@ func TestAnAttemptThatComposesInPartKeepsNoConnectionOpen(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
 	healthyURL, healthy := countedServer(t, evmTestHandler(t, healthyEVMChainID, fixture.heads[healthyEVMChainID]))
-	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", healthyEVMChainID), healthyURL+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", healthyEVMChainID), healthyURL+"/rpc-path-secret?key=query-secret")
 	// Answers for another network, so every attempt composes the healthy network alone.
 	wrongURL, wrong := countedServer(t, evmTestHandler(t, healthyEVMChainID, fixture.heads[lateEVMChainID]))
-	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", lateEVMChainID), wrongURL+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), wrongURL+"/rpc-path-secret?key=query-secret")
 
 	application := composeApp(t)
 	requireComposed(t, application, "Bitcoin", evmChainName)
@@ -373,7 +373,7 @@ func TestANodeThatStopsAnsweringMidCompositionLeavesOutOnlyItsNetwork(t *testing
 			fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
 			url, asked, answer := stopsAnsweringAfter(t,
 				evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID]), answers)
-			t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
+			t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
 			requireOnlyTheStuckNetworkLeftOut(t, asked, answers, answer)
 		})
 	}

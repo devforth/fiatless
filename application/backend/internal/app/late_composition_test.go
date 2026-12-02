@@ -49,7 +49,7 @@ func TestAStartComposesANetworkWhoseNodeRefusedItsFirstPreflight(t *testing.T) {
 	handler, refused := refusingFirstHeads(evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID]))
 	node := httptest.NewServer(handler)
 	t.Cleanup(node.Close)
-	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", lateEVMChainID), node.URL+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), node.URL+"/rpc-path-secret?key=query-secret")
 
 	application := composeApp(t)
 	if refused.Load() != 1 {

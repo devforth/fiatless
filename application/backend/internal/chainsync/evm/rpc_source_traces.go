@@ -31,7 +31,7 @@ const (
 	traceModeUnknown    traceMode = iota
 	traceModeCallTracer           // debug_traceBlockByNumber {tracer: callTracer}: geth, bor, erigon, reth, nethermind
 	traceModeParity               // trace_block: erigon and the OpenEthereum lineage
-	traceModeNone                 // both reported missing: kept on testnet, asked again each block under RequireTraces
+	traceModeNone                 // both reported missing: asked again each block under RequireTraces, kept without it
 )
 
 // Names a block's trace method in its metadata; trace_block omits precompile calls, so paths differ.
@@ -86,6 +86,10 @@ type parityTrace struct {
 		From     string       `json:"from"`
 		To       string       `json:"to"`
 		Value    *hexutil.Big `json:"value"`
+		// A suicide's: the contract, its beneficiary and the balance it moved.
+		Address       string       `json:"address"`
+		RefundAddress string       `json:"refundAddress"`
+		Balance       *hexutil.Big `json:"balance"`
 	} `json:"action"`
 	Error               string       `json:"error"`
 	TraceAddress        []uint64     `json:"traceAddress"`
@@ -97,7 +101,8 @@ type parityTrace struct {
 const (
 	// Past a full node's state window (~128 blocks) every trace fails until the node keeps more state.
 	NodeStateUnavailable = "evm_node_state_unavailable"
-	// Only where RPCSourceConfig.RequireTraces holds (mainnet); elsewhere such a node credits without traces.
+	// Where RPCSourceConfig.RequireTraces holds, as every composed network does; without it such a node credits
+	// without traces.
 	NodeNoTraceMethod = "evm_node_no_trace_method"
 	// A trace refused without the method named as missing (a bare HTTP 403, a gateway's 404); decides nothing.
 	NodeTraceRefused = "evm_node_trace_refused"
@@ -487,7 +492,8 @@ func callFrameTransfers(stream *httpclient.JSONStream, frames *traceCounter, pat
 	}); err != nil || failure != "" {
 		return nil, err
 	}
-	if transfer, ok := callTransfer(path != nil && kind == "CALL", from, to, value, path); ok {
+	if transfer, ok := callTransfer(path != nil && (kind == "CALL" || kind == "SELFDESTRUCT"), from, to, value,
+		path); ok {
 		return append([]InternalTransfer{transfer}, moved...), nil
 	}
 	return moved, nil
@@ -547,8 +553,12 @@ func parityTraces(
 		if len(trace.TraceAddress) == 0 || !receiptSucceeded(receipts[index]) {
 			return nil
 		}
-		if transfer, ok := callTransfer(trace.Type == "call" && trace.Action.CallType == "call",
-			trace.Action.From, trace.Action.To, trace.Action.Value, trace.TraceAddress); ok {
+		from, to, value := trace.Action.From, trace.Action.To, trace.Action.Value
+		if trace.Type == "suicide" {
+			from, to, value = trace.Action.Address, trace.Action.RefundAddress, trace.Action.Balance
+		}
+		if transfer, ok := callTransfer(trace.Type == "call" && trace.Action.CallType == "call" ||
+			trace.Type == "suicide", from, to, value, trace.TraceAddress); ok {
 			candidates = append(candidates, candidate{index: index, hash: hash, address: trace.TraceAddress, transfer: transfer})
 		}
 		return nil
@@ -579,7 +589,8 @@ func undone(address []uint64, errored [][]uint64) bool {
 	return false
 }
 
-// SELFDESTRUCT beneficiaries and CREATE endowments are not credited; add them if a wallet gets one.
+// A CALL's value or a SELFDESTRUCT's balance. A CREATE's endowment is not credited: it lands at a new contract, never
+// at a wallet's address.
 func callTransfer(eligible bool, from, to string, value *hexutil.Big, path []uint64) (InternalTransfer, bool) {
 	if !eligible || value == nil || value.ToInt().Sign() <= 0 || strings.EqualFold(from, to) {
 		return InternalTransfer{}, false

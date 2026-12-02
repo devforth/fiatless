@@ -76,8 +76,9 @@ func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 	for _, transfers := range fromCalls {
 		total += len(transfers)
 	}
-	if total != 91 {
-		t.Fatalf("internal transfers = %d, want 91", total)
+	// Three of them a self-destruct's balance, which both tracers name alike.
+	if total != 94 {
+		t.Fatalf("internal transfers = %d, want 94", total)
 	}
 
 	first := fromCalls[position[common.HexToHash("0xaea8312ec8f970af5080278afba78a5cab49d7291f81d75b7345f1643d209d89")]]
@@ -416,6 +417,45 @@ func TestANullTraceEntryOrFrameMovesNothing(t *testing.T) {
 		got, err := callTracerTransfers(traceStream(t, []byte(answer)), block, succeeded)
 		if err != nil || len(got) != 1 || got[0] != nil {
 			t.Fatalf("%s = %#v, %v; want the transaction read with no transfers", name, got, err)
+		}
+	}
+}
+
+// HN-2: a contract that self-destructs to a deposit address moves its balance there, which its history proof then reads
+// on the node, so both tracers credit it; under a reverted ancestor it moved nothing.
+func TestASelfDestructsBalanceIsCreditedToItsBeneficiary(t *testing.T) {
+	hash := common.HexToHash("0x" + strings.Repeat("5d", 32))
+	block := blockRead{transactions: []nodeTransaction{{Hash: hash}}}
+	succeeded := []*types.Receipt{{Status: types.ReceiptStatusSuccessful}}
+	const caller, contract, wallet = "0x1111111111111111111111111111111111111111",
+		"0x2222222222222222222222222222222222222222", "0x3333333333333333333333333333333333333333"
+	want := []InternalTransfer{{TracePath: "0", From: contract, To: wallet, ValueAtomic: "42"}}
+	for name, reverted := range map[string]bool{"a self-destruct": false, "under a reverted frame": true} {
+		failure := ""
+		if reverted {
+			failure = `,"error":"execution reverted"`
+		}
+		callTracer := `[{"txHash":"` + hash.Hex() + `","result":{"type":"CALL","from":"` + caller + `","to":"` +
+			contract + `","value":"0x0","calls":[{"type":"SELFDESTRUCT","from":"` + contract + `","to":"` + wallet +
+			`","value":"0x2a"}]` + failure + `}}]`
+		parity := `[{"type":"call","action":{"callType":"call","from":"` + caller + `","to":"` + contract +
+			`","value":"0x0"},"traceAddress":[],"transactionHash":"` + hash.Hex() + `","transactionPosition":0` +
+			failure + `},{"type":"suicide","action":{"address":"` + contract + `","refundAddress":"` + wallet +
+			`","balance":"0x2a"},"traceAddress":[0],"transactionHash":"` + hash.Hex() + `","transactionPosition":0}]`
+		fromCalls, err := callTracerTransfers(traceStream(t, []byte(callTracer)), block, succeeded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fromParity, err := parityTransfers(traceStream(t, []byte(parity)), block, succeeded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := want
+		if reverted {
+			expected = nil
+		}
+		if !reflect.DeepEqual(fromCalls[0], expected) || !reflect.DeepEqual(fromParity[0], expected) {
+			t.Fatalf("%s: callTracer %#v, trace_block %#v, want %#v", name, fromCalls[0], fromParity[0], expected)
 		}
 	}
 }

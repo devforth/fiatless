@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -128,11 +129,11 @@ func newDynamicEVMFixture(t *testing.T, admin *gorm.DB, chainIDs ...int64) *dyna
 		head.Store(100)
 		fixture.heads[chainID] = head
 		// Keyed like a provider URL: no recorded failure may repeat it.
-		t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", chainID),
+		t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", chainID),
 			evmTestNode(t, chainID, head)+"/rpc-path-secret?key=query-secret")
 		nodes = append(nodes, fmt.Sprintf(
 			`{"id":"app-node-%d","environment":"testnet","chain_id":%d,"provider":"approved-rpc",`+
-				`"rpc_url_env":"APP_RPC_URL_%d","rps":50}`, chainID, chainID, chainID))
+				`"rpc_url_env":"APP_%d_RPC_URL","rps":50}`, chainID, chainID, chainID))
 	}
 	t.Setenv("APP_DYNAMIC_MNEMONIC", compositionMnemonic)
 	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
@@ -142,5 +143,4 @@ func newDynamicEVMFixture(t *testing.T, admin *gorm.DB, chainIDs ...int64) *dyna
 	return fixture
 }
 
-const compositionMnemonic = "abandon abandon abandon abandon abandon abandon " +
-	"abandon abandon abandon abandon abandon about"
+var compositionMnemonic = testutil.PrivateMnemonic

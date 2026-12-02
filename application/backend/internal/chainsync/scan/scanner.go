@@ -355,6 +355,16 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	}
 	lastPosition := lease.NextPosition - 1
 	if observedPosition < lastPosition {
+		lost, err := s.nodeLostTheChain(ctx, lastPosition, heads.Observed)
+		if err != nil {
+			return Result{}, s.fail(ctx, lease, "node_head_behind_checkpoint", err)
+		}
+		if lost {
+			return Result{}, s.halt(ctx, lease, heads, NodeHeadBelowCheckpoint, fmt.Errorf("the node's head %d is more "+
+				"than the %d-block rewind below block %d this network committed, and it is not the block committed "+
+				"there: the node holds another chain, such as a testnet that restarted, or has lost this one",
+				heads.Observed.Position, s.config.MaxReorgDepth, lastPosition))
+		}
 		return Result{}, s.fail(ctx, lease, "node_head_behind_checkpoint", errors.New("node observed head is behind the durable checkpoint"))
 	}
 	if observedPosition == lastPosition {
@@ -445,6 +455,26 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	}
 	s.cuts.Store(0)
 	return result, nil
+}
+
+// A halt: the node is far below the checkpoint on a chain it did not commit. Nothing moves until an operator acts.
+const NodeHeadBelowCheckpoint = "node_head_below_checkpoint"
+
+// Past the deepest rewind the scanner follows, a head that is not the block this network committed at its position (a
+// position committed before the anchor, or pruned, has none) is on no chain this checkpoint is on; within it, or on the
+// committed block, the node is only behind.
+func (s *Scanner[O]) nodeLostTheChain(ctx context.Context, last int64, head Head) (bool, error) {
+	position, err := persistentPosition(head.Position)
+	if err != nil || last-position <= int64(s.config.MaxReorgDepth) {
+		return false, err
+	}
+	var committed []string
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT block_hash FROM chain_blocks WHERE blockchain_id = ? AND position = ? AND status = 'canonical'`,
+		s.config.BlockchainID, position).Scan(&committed).Error; err != nil {
+		return false, fmt.Errorf("read the block committed at the node's head %d: %w", position, err)
+	}
+	return len(committed) != 1 || committed[0] != head.Hash, nil
 }
 
 // The parent is the checkpoint's last block, whose hash the block just named.

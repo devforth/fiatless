@@ -465,10 +465,11 @@ func TestTheComposedTronReaderLeavesAPooledTransferOut(t *testing.T) {
 	if reading.Balance != "2061.889039" {
 		t.Fatalf("custody = %s, want 2061.889039: the pooled 1 TRX is on no block yet", reading.Balance)
 	}
-	solidified := int64(60 - tronSolidifiedLag)
+	// TRX at a block is kept on the first read, at its solidified block, and the later reads of it hold that position.
+	solidified := int64(30 - tronSolidifiedLag)
 	want := hex.EncodeToString(node.id(solidified))
 	if reading.Position != solidified || reading.BlockHash == nil || *reading.BlockHash != want {
-		t.Fatalf("custody = %+v, want the solidified block %d (%s)", reading, solidified, want)
+		t.Fatalf("custody = %+v, want the first read's solidified block %d (%s)", reading, solidified, want)
 	}
 	treasury, err := tronaddress.NewTronAddressFromBase58(treasuryOf(t, db, networkID))
 	if err != nil {
@@ -477,8 +478,8 @@ func TestTheComposedTronReaderLeavesAPooledTransferOut(t *testing.T) {
 	if asked, _ := node.asked.Load().(string); asked != hex.EncodeToString(treasury.Bytes()) {
 		t.Fatalf("the reader asked about %q, want the treasury %s", asked, treasury)
 	}
-	if at := node.balanceAt.Load(); at != solidified {
-		t.Fatalf("the wallet's balance history was asked at %d, want the solidified block %d", at, solidified)
+	if at, latest := node.balanceAt.Load(), int64(60-tronSolidifiedLag); at != latest {
+		t.Fatalf("the wallet's balance history was asked at %d, want the latest read's solidified block %d", at, latest)
 	}
 }
 

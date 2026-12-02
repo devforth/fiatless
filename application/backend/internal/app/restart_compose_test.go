@@ -23,7 +23,7 @@ func TestARestartComposesANetworkWhoseNodeStopsAnsweringAtItsLastRead(t *testing
 	boot := func(answers int64) (*App, int64, time.Duration) {
 		t.Helper()
 		url, asked, _ := stopsAnsweringAfter(t, handler, answers)
-		t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
+		t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
 		started := time.Now()
 		application := composeApp(t)
 		took := time.Since(started)

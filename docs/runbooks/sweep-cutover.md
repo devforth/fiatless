@@ -6,7 +6,10 @@ its batched consolidation and needs nothing here. A fresh install has nothing to
 
 Migration 182 refuses with `old_sweeps_not_drained`, naming each table that still holds live state, while any leg of
 the old engine is live: an active fee hold, a leg that is not terminal, a live nonce, or an unresolved reconciliation
-or reorg case. A refused upgrade applies nothing; the running version keeps running.
+or reorg case. A leg the old engine parked for good counts as drained once it proves nothing can land: parked as
+`plan_expired_unsigned`, `nonce_consumed_elsewhere` or `closed_by_operator`, with each byte it signed on a nonce that
+another transaction took, its allocation `replaced` or the taking proven at a block the chain has confirmed. A refused
+upgrade applies nothing; the running version keeps running.
 
 Migration 184 checks again, then drops the old engine's tables. It also refuses while a transaction of the old engine
 that landed waits for its link in `unlinked_sweep_landings`, whose treasury credit would then never post, or while an
@@ -38,7 +41,17 @@ SELECT chain.name AS network,
          WHERE hold.blockchain_id = chain.id AND hold.status = 'active')
      + (SELECT count(*) FROM evm_sweep_leg_executions AS leg
          WHERE leg.blockchain_id = chain.id
-           AND leg.status NOT IN ('settled', 'failed', 'cancelled', 'expired_unsent'))
+           AND leg.status NOT IN ('settled', 'failed', 'cancelled', 'expired_unsent')
+           AND NOT (leg.status = 'operator_attention' AND
+                    leg.attention_reason_code IN ('plan_expired_unsigned', 'nonce_consumed_elsewhere',
+                                                  'closed_by_operator') AND
+                    NOT EXISTS (SELECT 1 FROM evm_sweep_signed_transaction_intents AS intent
+                                  JOIN evm_sweep_nonce_allocations AS nonce
+                                    ON nonce.id = intent.evm_sweep_nonce_allocation_id
+                                 WHERE intent.evm_sweep_leg_execution_id = leg.id
+                                   AND nonce.status <> 'replaced'
+                                   AND NOT evm_nonce_consumed_elsewhere(nonce.blockchain_id, nonce.address,
+                                                                        nonce.nonce, intent.tx_hash))))
      + (SELECT count(*) FROM evm_sweep_nonce_allocations AS nonce
          WHERE nonce.blockchain_id = chain.id
            AND nonce.status IN ('allocated', 'signed', 'broadcast', 'reconciliation_required', 'operator_attention'))

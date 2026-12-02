@@ -304,6 +304,13 @@ func TestARateLimitedEstimateIsNoRefusal(t *testing.T) {
 			true},
 		{rpcAnswer{-32603, "Transaction reverted without a reason string"}, true},
 		{rpcAnswer{-32603, "request timed out"}, false},
+		// HN-3: an overloaded or lagging pool's own answers are back-pressure; only one saying the transfer cannot run
+		// refuses it.
+		{rpcAnswer{-32000, "execution aborted (timeout = 5s)"}, false},
+		{rpcAnswer{-32000, "request timed out"}, false},
+		{rpcAnswer{-32000, "missing trie node 5e4a6b0c (path ) state 0x5e4a6b0c is not available"}, false},
+		{rpcAnswer{-32602, "invalid argument 0: json: cannot unmarshal hex string"}, false},
+		{rpcAnswer{-32000, "insufficient funds for gas * price + value: balance 1, tx cost 2"}, true},
 	} {
 		_, err := EstimateTransferFee(t.Context(), &transferFeeNodeStub{estimateErr: test.answer},
 			transferFeePolicy(), models.WithdrawalFeePolicyNormal, ethereum.CallMsg{},

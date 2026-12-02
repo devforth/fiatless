@@ -13,24 +13,19 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/wallets/walletmgr"
 	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
 )
 
 // Stored in chain_signer_bindings and compared at every startup: changing it is a custody change.
 const localSignerProfile = "local"
 
-// A network whose wallet seed phrase this process holds, the setting that supplied it, and why standard
-// wallets would not restore its keys from it (nil when they would). Never any part of the seed.
+// A network whose wallet seed phrase this process holds and the setting that supplied it. Never any part of the seed.
 type HeldSeed struct {
 	Network, Setting string
-	Problem          error
 }
 
 // One wallet seed setting and its passphrase; the values never leave this package.
 type seedSetting struct {
 	network, setting, passphraseSetting, mnemonic, passphrase string
-	// Solana derives through SLIP-10, every other chain through BIP-32.
-	slip10 bool
 }
 
 func (c *evmChain) ethereumSeed() seedSetting {
@@ -52,7 +47,7 @@ func (c *tronChain) seed() seedSetting {
 func (c *solanaChain) seed() seedSetting {
 	return seedSetting{network: "Solana", setting: "SOLANA_WALLET_MNEMONIC",
 		passphraseSetting: "SOLANA_WALLET_PASSPHRASE",
-		mnemonic:          c.cfg.Mnemonic, passphrase: c.cfg.Passphrase, slip10: true}
+		mnemonic:          c.cfg.Mnemonic, passphrase: c.cfg.Passphrase}
 }
 
 func (c *xrplChain) seed() seedSetting {
@@ -101,7 +96,7 @@ func DynamicHeldSeeds(catalog *runtimeconfig.DynamicProfileCatalog, mode config.
 }
 
 func (s seedSetting) held() HeldSeed {
-	return HeldSeed{Network: s.network, Setting: s.setting, Problem: s.problem()}
+	return HeldSeed{Network: s.network, Setting: s.setting}
 }
 
 func (s seedSetting) problem() error {
@@ -125,19 +120,11 @@ func (s seedSetting) custodyRoot(err error) error {
 		"environment", err, s.setting, s.passphraseSetting)
 }
 
-// Mainnet refuses a public seed or one standard wallets would not restore. Testnet refuses only what its
-// derivation refuses anyway, so it derives what it did before; app.New warns about the rest.
-func (s seedSetting) refusal(mode config.Mode) error {
-	if mode == config.ModeMainnet && utils.PublicMnemonic(s.mnemonic) {
+// Every network refuses a public seed, and one standard wallets would not restore.
+func (s seedSetting) refusal() error {
+	if utils.PublicMnemonic(s.mnemonic) {
 		return fmt.Errorf("%s is a public test phrase; generate a fresh seed offline and recreate the api with the new "+
 			"environment", s.setting)
-	}
-	derivable := utils.DerivableMnemonic(s.mnemonic)
-	if s.slip10 {
-		derivable = wallet.SLIP10Derivable(s.mnemonic)
-	}
-	if mode != config.ModeMainnet && derivable {
-		return nil
 	}
 	return s.problem()
 }

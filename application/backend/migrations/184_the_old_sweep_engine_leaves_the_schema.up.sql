@@ -44,8 +44,21 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.evm_sweep_fee_reservations WHERE status = 'active') THEN
         live := live || 'evm_sweep_fee_reservations: a fee hold is active'::text;
     END IF;
-    IF EXISTS (SELECT 1 FROM public.evm_sweep_leg_executions
-                WHERE status NOT IN ('settled', 'failed', 'cancelled', 'expired_unsent')) THEN
+    -- A permanent park counts as drained once it proves nothing can land: each byte it signed is on a nonce another
+    -- transaction took, replaced or, as a reorged top-up's stays confirmed, proven taken at a confirmed block. Its hold
+    -- and its nonce answer to the arms beside this one.
+    IF EXISTS (SELECT 1 FROM public.evm_sweep_leg_executions AS leg
+                WHERE leg.status NOT IN ('settled', 'failed', 'cancelled', 'expired_unsent')
+                  AND NOT (leg.status = 'operator_attention' AND
+                           leg.attention_reason_code IN ('plan_expired_unsigned', 'nonce_consumed_elsewhere',
+                                                         'closed_by_operator') AND
+                           NOT EXISTS (SELECT 1 FROM public.evm_sweep_signed_transaction_intents AS intent
+                                         JOIN public.evm_sweep_nonce_allocations AS nonce
+                                           ON nonce.id = intent.evm_sweep_nonce_allocation_id
+                                        WHERE intent.evm_sweep_leg_execution_id = leg.id
+                                          AND nonce.status <> 'replaced'
+                                          AND NOT public.evm_nonce_consumed_elsewhere(
+                                                  nonce.blockchain_id, nonce.address, nonce.nonce, intent.tx_hash)))) THEN
         live := live || 'evm_sweep_leg_executions: a leg is not terminal'::text;
     END IF;
     IF EXISTS (SELECT 1 FROM public.evm_sweep_nonce_allocations

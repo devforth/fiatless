@@ -56,7 +56,7 @@ type Network struct {
 	PrefetchDepth int
 	// How often the live scanner looks for blocks, at most the schedule's poll; zero takes it. A drain starts no step after it.
 	ScannerPollInterval time.Duration
-	// Mainnet: a block with transactions is never committed without its traces.
+	// A block with transactions is never committed without its traces; every composed network sets it.
 	RequireTraces bool
 	// The latency each of a block's reads must stay well under to keep pace, named when a run ends before its first
 	// block; zero names the run's budget alone.

@@ -20,7 +20,7 @@ import (
 )
 
 // Without a mnemonic Init returns "not enabled" and nothing under test runs.
-const solanaCompositionMnemonic = "test test test test test test test test test test test junk"
+var solanaCompositionMnemonic = testutil.PrivateMnemonic
 
 // Real devnet genesis: Provision refuses a node whose genesis does not match the runtime's reference.
 const solanaDevnetGenesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
@@ -91,9 +91,6 @@ func loadSolanaChain(
 	environment := map[string]string{
 		"SOLANA_WALLET_MNEMONIC": solanaCompositionMnemonic,
 		"SOLANA_NODE_URL":        nodeURL,
-	}
-	if mode == config.ModeMainnet {
-		environment["SOLANA_WALLET_MNEMONIC"] = mainnetTestMnemonic
 	}
 	for name, value := range overrides {
 		environment[name] = value

@@ -59,7 +59,7 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 		{
 			name: "its node URL env is unset",
 			misconfigure: func(t *testing.T, _ *gorm.DB) {
-				t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", misconfiguredEVMChainID), "")
+				t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", misconfiguredEVMChainID), "")
 			},
 			leftOut: misconfiguredEVMChainID, composed: []int64{healthyEVMChainID},
 			reason: "RPC reference is unresolved",

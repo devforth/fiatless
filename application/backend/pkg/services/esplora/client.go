@@ -13,10 +13,6 @@ import (
 	"fiatless/pkg/httpclient"
 )
 
-const DefaultBaseURL = "https://blockstream.info/api"
-
-const DefaultTestnetBaseURL = "https://blockstream.info/testnet/api"
-
 var (
 	ErrRateLimited = errors.New("esplora: rate limited")
 	ErrNotFound    = errors.New("esplora: not found")
@@ -40,15 +36,12 @@ type Client struct {
 // a page of 25 of the largest rows needs some 43 MB/s to arrive in 30 s.
 const StallTimeout = 30 * time.Second
 
-// baseURL "" means the public mainnet endpoint; rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
+// rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
 func NewClient(baseURL string, rps float64, base http.RoundTripper) *Client {
 	return newClient(baseURL, rps, base, StallTimeout)
 }
 
 func newClient(baseURL string, rps float64, base http.RoundTripper, stall time.Duration) *Client {
-	if strings.TrimSpace(baseURL) == "" {
-		baseURL = DefaultBaseURL
-	}
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		// Inside the limiter: a request waiting its turn has not stalled.

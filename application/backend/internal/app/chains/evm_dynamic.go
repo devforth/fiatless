@@ -437,7 +437,7 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 	if err := (seedSetting{
 		setting: resolved.Signer.MnemonicEnv, passphraseSetting: resolved.Signer.PassphraseEnv,
 		mnemonic: resolved.Signer.Mnemonic, passphrase: resolved.Signer.Passphrase,
-	}).refusal(c.cfg.Mode); err != nil {
+	}).refusal(); err != nil {
 		return dynamicEVMRuntime{}, err
 	}
 	// Every EVM lane assumes 18 native decimals; any other value would split money interpretation.

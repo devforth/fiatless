@@ -149,11 +149,11 @@ In summary:
   earlier payments are read and announced to merchants as payments to the new
   customer. Store it as its lower-case words separated by
   single spaces, with nothing around them, and write any passphrase in
-  printable ASCII: on mainnet, a seed in any other spelling, a public test
+  printable ASCII: on every network, a seed in any other spelling, a public test
   phrase, or a passphrase the rule refuses (not in Unicode NFKD form, anything
   around it, or a character the
   [launch checklist](mainnet-launch-checklist.md#seeds) lists) leaves its
-  network out, and `/readyz` names the setting. A mainnet dynamic EVM signer
+  network out, and `/readyz` names the setting. A dynamic EVM signer
   profile names its seed in a variable ending in `_MNEMONIC` and its
   passphrase in one ending in `_PASSPHRASE`, or every dynamic network is left
   out.
@@ -208,7 +208,11 @@ schema currency and lane availability, not merely for a listening socket. The
 anything else that waits for a healthy container, fails while `/readyz`
 answers `degraded`. One cause is a new environment that dropped a network the
 database scanned before ([A network nothing runs](#a-network-nothing-runs)).
-Read the `/readyz` body: it names the check that failed and the next step.
+Read the `/readyz` body with an API key that holds `admin:metrics`
+(`curl -H "Authorization: Bearer <key>" .../readyz`): it names the check that
+failed and the next step. Without such a key the body gives each check's name
+and status alone, since its detail can name a halted network's treasuries and a
+recovery hold.
 
 Page on `/readyz`, but route merchant traffic on `/livez`, never on `/readyz`
 or the container's health status. One network's lane waiting on its node takes

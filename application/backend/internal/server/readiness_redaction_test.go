@@ -88,7 +88,7 @@ func TestReadinessWithholdsTheDriverTextAndURLsARefusalQuotes(t *testing.T) {
 			{Chain: "Tron", Err: errors.New(`initialize: mainnet Tron endpoint "tron-user:tron-pass@grpc.example.com:50051" ` +
 				`requires TRON_NODE_TLS=true: signed transactions would otherwise be broadcast over plaintext gRPC`)},
 		},
-	}))
+	}), readsDetails)
 
 	body := reportBody(t, router)
 	for _, secret := range []string{

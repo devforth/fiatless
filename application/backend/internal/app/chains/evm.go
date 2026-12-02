@@ -142,15 +142,11 @@ func (c *evmChain) CoverageGaps() []string {
 	for chainID, manager := range c.registry.GetEVMManagers() {
 		chainIDs[manager.GetBlockchainID()] = chainID
 	}
-	consequence := "native value sent from contracts is not credited"
-	if c.cfg.Mode == config.ModeMainnet {
-		consequence = "its scanner credits nothing (" + chainevm.NodeNoTraceMethod + ")"
-	}
 	gaps := make([]string, 0, len(traceless))
 	for _, networkID := range traceless {
 		gaps = append(gaps, fmt.Sprintf(
-			"network eip155:%d answers neither debug_traceBlockByNumber nor trace_block: %s",
-			chainIDs[networkID], consequence))
+			"network eip155:%d answers neither debug_traceBlockByNumber nor trace_block: its scanner credits nothing (%s)",
+			chainIDs[networkID], chainevm.NodeNoTraceMethod))
 	}
 	sort.Strings(gaps)
 	return gaps
@@ -669,7 +665,7 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			State:               node,
 			PrefetchDepth:       prefetchDepth,
 			ScannerPollInterval: scannerPollInterval(chainID),
-			RequireTraces:       c.cfg.Mode == config.ModeMainnet,
+			RequireTraces:       true,
 			NodeCallBound:       scannerNodeCallBound(chainID),
 		})
 	}
@@ -930,7 +926,7 @@ func (c *evmChain) addBSC(d Deps) error {
 
 // Proves the node's chain id before any custody row is written.
 func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
-	if err := spec.seed.refusal(c.cfg.Mode); err != nil {
+	if err := spec.seed.refusal(); err != nil {
 		return err
 	}
 	if err := nodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL); err != nil {

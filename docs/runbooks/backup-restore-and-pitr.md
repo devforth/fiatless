@@ -115,8 +115,8 @@ take the backup once none is
 (`SELECT count(*) FROM withdrawals WHERE status = 'signing'` reads 0). While a
 due payout waits, each lane logs `a payout waits for an operator's hold on
 payout sends` at INFO every cycle, and the API shows it waiting as
-`network_unavailable`. Sweeps and gas top-ups wait too; Bitcoin's
-consolidation, which spends deposit coins alone, does not. A backup
+`network_unavailable`. Sweeps, gas top-ups and Bitcoin's consolidation runs
+wait too. A backup
 taken under the hold restores with it: once such a restore's recovery is
 accepted, payouts still wait for `release-payout-sends`. End the hold with:
 

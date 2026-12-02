@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 
-	"fiatless/internal/applog"
 	"fiatless/pkg/httpclient"
 )
 
@@ -115,13 +114,9 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON string, allowPrivate bool) 
 			if variable.name == "" || strings.HasSuffix(variable.name, variable.suffix) {
 				continue
 			}
-			err := fmt.Errorf("EVM dynamic signer profile %q: %s %s must end in %s, so the release contract treats it "+
-				"as a secret; rename the variable and set %s to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON",
+			return nil, fmt.Errorf("EVM dynamic signer profile %q: %s %s must end in %s, so the release contract "+
+				"treats it as a secret; rename the variable and set %s to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON",
 				profile.ID, variable.field, variable.name, variable.suffix, variable.field)
-			if profile.Environment == DynamicEnvironmentMainnet {
-				return nil, err
-			}
-			applog.L().Warn("mainnet refuses this signer profile's seed variable name", "reason", err.Error())
 		}
 		if _, duplicate := catalog.signers[profile.ID]; duplicate {
 			return nil, fmt.Errorf("EVM dynamic signer profile %q is duplicated", profile.ID)
@@ -143,13 +138,9 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON string, allowPrivate bool) 
 		}
 		// The release contract and the NAME_FILE form know an endpoint variable by its suffix.
 		if !strings.HasSuffix(profile.RPCURLEnv, "_URL") {
-			err := fmt.Errorf("EVM dynamic node profile %q: rpc_url_env %s must end in _URL, so the release contract "+
-				"checks it as an endpoint and %s_FILE can hold it; rename the variable and set rpc_url_env to the new "+
-				"name in EVM_DYNAMIC_NODE_PROFILES_JSON", profile.ID, profile.RPCURLEnv, profile.RPCURLEnv)
-			if profile.Environment == DynamicEnvironmentMainnet {
-				return nil, err
-			}
-			applog.L().Warn("mainnet refuses this node profile's endpoint variable name", "reason", err.Error())
+			return nil, fmt.Errorf("EVM dynamic node profile %q: rpc_url_env %s must end in _URL, so the release "+
+				"contract checks it as an endpoint and %s_FILE can hold it; rename the variable and set rpc_url_env to "+
+				"the new name in EVM_DYNAMIC_NODE_PROFILES_JSON", profile.ID, profile.RPCURLEnv, profile.RPCURLEnv)
 		}
 		if _, duplicate := catalog.nodes[profile.ID]; duplicate {
 			return nil, fmt.Errorf("EVM dynamic node profile %q is duplicated", profile.ID)

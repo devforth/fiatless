@@ -24,6 +24,8 @@ export type TreasuryAsset = {
     block_hash: string | null;
     read_at: string;
     source: string;
+    // amount moved by our addresses' confirmed movements above the reading, until a reading past them lands.
+    verifying?: string | null;
   } | null;
   counted: string | null;
   gap: string | null;
@@ -97,6 +99,12 @@ export function countOffer(adminUser: unknown, asset: TreasuryAsset): CountOffer
   if (!can(adminUser, COUNT_DOOR) || asset.custody === null) return null;
   if (asset.gap_state === "countable") return validateAmount(asset.gap).ok ? "count" : null;
   return asset.gap_state === "none" && asset.funding?.reason === "needs_count" ? "start" : null;
+}
+
+/** On chain as shown: past the reading by its confirmed movements while they wait for a reading (verifying). */
+export function shownOnChain(asset: TreasuryAsset): { amount: string | null; verifying: boolean } {
+  const verifying = asset.custody?.verifying ?? null;
+  return { amount: verifying ?? asset.custody?.amount ?? null, verifying: verifying !== null };
 }
 
 export function stakedText(asset: TreasuryAsset): { text: string; title: string } | null {

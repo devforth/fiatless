@@ -100,7 +100,7 @@ type tronChain struct {
 	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
 	halt *provisioning.TreasuryHalt
 
-	// Named on /readyz: a node flag left unconfirmed, or on testnet one the node lacks.
+	// Named on /readyz: a node flag left unconfirmed.
 	nodeGaps []string
 	// Why the history lane was left out, named on /readyz; empty when it is composed.
 	historyGap string
@@ -137,7 +137,7 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
-	if err := c.seed().refusal(c.cfg.Mode); err != nil {
+	if err := c.seed().refusal(); err != nil {
 		return false, err
 	}
 	c.deps = d
@@ -641,13 +641,8 @@ func (c *tronChain) checkNodeFlags(ctx context.Context) error {
 	if info.GetConfigNodeInfo().GetSupportConstant() {
 		return nil
 	}
-	missing := "the Tron node at TRON_NODE_ADDRESS runs with vm.supportConstant = false, so it answers no " +
-		"constant call and payout and sweep fee estimates and token reads fail; set it to true and restart the node"
-	if c.cfg.Mode == config.ModeMainnet {
-		return errors.New(missing)
-	}
-	c.nodeGaps = []string{missing}
-	return nil
+	return errors.New("the Tron node at TRON_NODE_ADDRESS runs with vm.supportConstant = false, so it answers no " +
+		"constant call and payout and sweep fee estimates and token reads fail; set it to true and restart the node")
 }
 
 func (c *tronChain) SkippedSweeps() []string {

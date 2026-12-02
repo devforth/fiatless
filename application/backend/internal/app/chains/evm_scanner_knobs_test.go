@@ -87,8 +87,8 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 	depths := map[int64]int{}
 	for _, network := range networks {
 		depths[network.ChainID] = network.PrefetchDepth
-		if network.RequireTraces {
-			t.Fatalf("testnet network eip155:%d requires traces", network.ChainID)
+		if !network.RequireTraces {
+			t.Fatalf("testnet network eip155:%d does not require traces", network.ChainID)
 		}
 		// Only BSC's scanner polls faster than the schedule's 10 s.
 		if want := map[int64]time.Duration{97: 3 * time.Second}[network.ChainID]; network.ScannerPollInterval != want {
@@ -171,8 +171,8 @@ func TestATestnetNodeWithoutTracesComposesAndIsNamedAsAGap(t *testing.T) {
 	}
 	gaps := chain.CoverageGaps()
 	if len(gaps) != 1 || !strings.Contains(gaps[0], fmt.Sprintf("eip155:%d", isolatedHealthyChainID)) ||
-		!strings.Contains(gaps[0], "not credited") {
-		t.Fatalf("coverage gaps = %q, want the traceless network named", gaps)
+		!strings.Contains(gaps[0], "its scanner credits nothing") {
+		t.Fatalf("coverage gaps = %q, want the traceless network named as crediting nothing", gaps)
 	}
 }
 

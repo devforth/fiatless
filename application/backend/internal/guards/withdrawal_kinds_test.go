@@ -66,6 +66,7 @@ var (
 		"internal/sweeps/planner.go":                        3,
 		"internal/tronoutbound/sweep.go":                    1,
 		"internal/tronoutbound/treasury.go":                 4,
+		"internal/treasurycustody/overview.go":              1, // the holds the treasury pays, by payer (treasuryPaysHold)
 		"internal/xrploutbound/sweep_lane.go":               1, // a due sweep of the instance's own kinds
 
 		// Every kind its lane signs, by its lease, intent or case: recovery, reconciliation, adoption, settlement.

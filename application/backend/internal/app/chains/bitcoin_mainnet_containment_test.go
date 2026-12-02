@@ -1,9 +1,7 @@
 package chains
 
 import (
-	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
@@ -116,42 +113,37 @@ func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
 	}
 }
 
-// Empty, wallet history would ask Blockstream's public Esplora about every deposit address this install owns.
-func TestMainnetBitcoinRefusesAnEmptyHistoryIndex(t *testing.T) {
+// An index on the node's own network is the only history source: empty, every wallet's history could never complete.
+func TestBitcoinRefusesAnEmptyHistoryIndexOnEveryNetwork(t *testing.T) {
 	t.Parallel()
 	for name, lanes := range map[string]map[string]string{
 		"empty": {"BITCOIN_HISTORY_INDEX_URL": ""}, "blank": {"BITCOIN_HISTORY_INDEX_URL": "  "},
 	} {
-		t.Run(name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			seedBuiltinBindingNetworks(t, db)
-			node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
-			chain := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL, lanes)
-			seedBitcoinSignerBinding(t, db, chain)
+		for mode, reference := range map[config.Mode]string{
+			config.ModeMainnet: bitcoinruntime.MainnetReference, config.ModeTestnet: bitcoinruntime.SignetReference,
+		} {
+			t.Run(name+" on "+string(mode), func(t *testing.T) {
+				db := testutil.NewPostgresDB(t)
+				seedBuiltinBindingNetworks(t, db)
+				node := newBitcoinNodeServer(t, reference)
+				chain := newBitcoinContainmentChain(t, db, mode, node.URL, lanes)
+				seedBitcoinSignerBinding(t, db, chain)
 
-			err := chain.Provision(context.Background())
-			for _, want := range []string{"BITCOIN_HISTORY_INDEX_URL", "Blockstream",
-				"recreate the api with the new environment"} {
-				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Fatalf("mainnet Bitcoin with no history index = %v, want a refusal naming %q", err, want)
+				err := chain.Provision(context.Background())
+				for _, want := range []string{"BITCOIN_HISTORY_INDEX_URL", "Esplora",
+					"recreate the api with the new environment"} {
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("%s Bitcoin with no history index = %v, want a refusal naming %q", mode, err, want)
+					}
 				}
-			}
-			if chain.bundle != nil || chain.esplora != nil || len(chain.Tasks()) != 0 {
-				t.Fatal("a refused mainnet chain composed part of the runtime")
-			}
-			if calls := node.calls(); len(calls) != 0 {
-				t.Fatalf("a refused mainnet chain called the node: %v", calls)
-			}
-		})
-	}
-	// Testnet keeps its fallback.
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
-	if err := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL,
-		map[string]string{"BITCOIN_HISTORY_INDEX_URL": ""}).Provision(
-		context.Background()); err != nil {
-		t.Fatalf("testnet Bitcoin with no history index was refused: %v", err)
+				if chain.bundle != nil || chain.esplora != nil || len(chain.Tasks()) != 0 {
+					t.Fatal("a refused chain composed part of the runtime")
+				}
+				if calls := node.calls(); len(calls) != 0 {
+					t.Fatalf("a refused chain called the node: %v", calls)
+				}
+			})
+		}
 	}
 }
 
@@ -265,7 +257,7 @@ func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string
 	env := map[string]string{
 		"BITCOIN_WALLET_MNEMONIC": mainnetTestMnemonic,
 		"BITCOIN_NODE_URL":        nodeURL,
-		// Mainnet refuses an empty one; a closed local port, never a public index.
+		// Every network refuses an empty one; a closed local port, never a public index.
 		"BITCOIN_HISTORY_INDEX_URL": "http://127.0.0.1:1",
 	}
 	for key, value := range lanes {
@@ -318,28 +310,11 @@ type bitcoinNodeServer struct {
 	recorded chan string
 }
 
-const bitcoinNodeTip = 800000
+const bitcoinNodeTip = 2014 + 5
 
-// Mainnet proves the anchor it provisions on, so its tip sits the reorg depth (5) past its real checkpoint block, served
-// as Core does at verbosity 1: chainsync/bitcoin's checkpoint, 975,744.
-const (
-	mainnetCheckpointHeight = 975_744
-	mainnetCheckpointHeader = "00800820d8d0cab226457cc80a9c4fdc0aa45c33090948b566d001000000000000000000bf9072bf5d103441e0" +
-		"e44e084403b61cebd2303fbfa75b681273e699076b00a47aebf76a7316021700d87f1c"
-)
-
-func mainnetCheckpoint() (string, map[string]any) {
-	raw, err := hex.DecodeString(mainnetCheckpointHeader)
-	var header wire.BlockHeader
-	if err != nil || header.Deserialize(bytes.NewReader(raw)) != nil {
-		panic("the checkpoint header is not 80 bytes of header")
-	}
-	hash := header.BlockHash().String()
-	return hash, map[string]any{
-		"hash": hash, "height": mainnetCheckpointHeight, "version": header.Version, "time": header.Timestamp.Unix(),
-		"merkleroot": header.MerkleRoot.String(), "nonce": header.Nonce, "bits": fmt.Sprintf("%08x", header.Bits),
-		"previousblockhash": header.PrevBlock.String(), "tx": []any{},
-	}
+// The network's real anchor block, which every network proves before it provisions on it.
+func bitcoinNodeAnchor(genesis string) (uint64, string, map[string]any) {
+	return testutil.BitcoinAnchor(strings.HasPrefix(genesis, bitcoinruntime.MainnetReference))
 }
 
 func newBitcoinNodeServer(t *testing.T, genesisPrefix string) *bitcoinNodeServer {
@@ -385,14 +360,10 @@ func (s *bitcoinNodeServer) calls() []string {
 }
 
 func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
-	mainnet := strings.HasPrefix(genesis, bitcoinruntime.MainnetReference)
-	checkpoint, checkpointHeader := mainnetCheckpoint()
+	anchorHeight, _, anchorHeader := bitcoinNodeAnchor(genesis)
 	switch method {
 	case "getblockcount":
-		if mainnet {
-			return mainnetCheckpointHeight + 5, nil
-		}
-		return bitcoinNodeTip, nil
+		return anchorHeight + 5, nil
 	case "getnetworkinfo":
 		return map[string]any{"version": 250000}, nil
 	case "getblockchaininfo":
@@ -402,14 +373,11 @@ func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("getblockhash without a height")
 		}
-		if mainnet && height == mainnetCheckpointHeight {
-			return checkpoint, nil
-		}
 		return bitcoinNodeHash(genesis, uint64(height)), nil
 	case "getblock":
 		hash, _ := params[0].(string)
-		if mainnet && hash == checkpoint {
-			return checkpointHeader, nil
+		if hash == anchorHeader["hash"] {
+			return anchorHeader, nil
 		}
 		height, err := bitcoinNodeHeight(genesis, hash)
 		if err != nil {
@@ -425,6 +393,9 @@ func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
 }
 
 func bitcoinNodeHash(genesis string, height uint64) string {
+	if anchorHeight, anchor, _ := bitcoinNodeAnchor(genesis); height == anchorHeight {
+		return anchor
+	}
 	if height == 0 {
 		return genesis
 	}

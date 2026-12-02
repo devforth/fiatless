@@ -49,7 +49,7 @@ type bitcoinConfig struct {
 
 	Outbound bitcoinoutbound.TaskConfig
 
-	// Empty means Blockstream's public mainnet Esplora, which mainnet refuses; point it at an Esplora over the node.
+	// Required: an Esplora over the node, of the node's own network.
 	HistoryIndexURL string  `env:"BITCOIN_HISTORY_INDEX_URL"`
 	HistoryIndexRPS float64 `env:"BITCOIN_HISTORY_INDEX_RPS, default=2"`
 
@@ -93,7 +93,7 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
-	if err := c.seed().refusal(c.cfg.Mode); err != nil {
+	if err := c.seed().refusal(); err != nil {
 		return false, err
 	}
 	c.deps = d
@@ -236,15 +236,13 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if err := refuseMainnetBitcoinOutbound(c.cfg); err != nil {
 		return err
 	}
-	if c.cfg.Mode == config.ModeMainnet && strings.TrimSpace(c.cfg.HistoryIndexURL) == "" {
-		return errors.New("mainnet Bitcoin requires BITCOIN_HISTORY_INDEX_URL: left empty, wallet history would ask " +
-			"Blockstream's public Esplora about every deposit address this install owns. Set it to an " +
-			"Esplora-compatible endpoint you run over your own node, then recreate the api with the new environment")
+	if strings.TrimSpace(c.cfg.HistoryIndexURL) == "" {
+		return errors.New("Bitcoin requires BITCOIN_HISTORY_INDEX_URL: wallet history reads every deposit address " +
+			"from it. Set it to an Esplora-compatible endpoint of the node's own network that you run over your own " +
+			"node, then recreate the api with the new environment")
 	}
-	if strings.TrimSpace(c.cfg.HistoryIndexURL) != "" {
-		if err := nodeURLGate(c.cfg.Mode, "BITCOIN_HISTORY_INDEX_URL", c.cfg.HistoryIndexURL); err != nil {
-			return err
-		}
+	if err := nodeURLGate(c.cfg.Mode, "BITCOIN_HISTORY_INDEX_URL", c.cfg.HistoryIndexURL); err != nil {
+		return err
 	}
 	if err := nodeURLGate(c.cfg.Mode, "BITCOIN_NODE_URL", c.cfg.NodeUrl); err != nil {
 		return err

@@ -443,8 +443,8 @@ Holding payout sends for a planned backup or a drill.
                No lane claims a payout until release-payout-sends, while
                payout requests still queue (a payout lane switched off closes
                the request door too). A payout already claimed finishes its
-               send. Sweeps and gas top-ups wait too; Bitcoin's consolidation,
-               which spends deposit coins alone, does not.
+               send. Sweeps, gas top-ups and Bitcoin's consolidation runs wait
+               too.
                -operator <name>     who is accountable
                -reason <text>       which backup or drill
 

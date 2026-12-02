@@ -245,9 +245,9 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 			t.Fatalf("one halted chain took the whole API out of rotation: %d %+v", code, report)
 		}
 		detail := checkDetail(report, "money_lanes")
-		if !strings.Contains(detail, "halted") ||
+		if !strings.Contains(detail, "1 checkpoint(s) halted: metrics scrape test (reorg deeper than policy)") ||
 			!strings.Contains(detail, "halted-chain-recovery.md") {
-			t.Fatalf("money_lanes did not report the halt or its runbook: %q", detail)
+			t.Fatalf("money_lanes did not name the halted network, its reason and the runbook: %q", detail)
 		}
 		if !strings.Contains(detail, "oldest scanner checkpoint") {
 			t.Fatalf("money_lanes did not report scanner freshness: %q", detail)
@@ -259,7 +259,7 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		router := routes.NewRouter()
 		registerHealthRoutes(router, newReadinessProbe(&app.App{
 			Repositories: repositories.NewRepositories(runtimeDB),
-		}))
+		}), readsDetails)
 
 		report, code := getReadiness(t, router)
 		if code != http.StatusServiceUnavailable || report.Status != readinessDegraded {
@@ -398,7 +398,7 @@ func readinessFixture(t *testing.T, runtimeDB *gorm.DB, composed ...uuid.UUID) (
 		a.Chains = []chains.Chain{stubChain{networks: composed}}
 	}
 	router := routes.NewRouter()
-	registerHealthRoutes(router, newReadinessProbe(a))
+	registerHealthRoutes(router, newReadinessProbe(a), readsDetails)
 	return router, scheduler
 }
 

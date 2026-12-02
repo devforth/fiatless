@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"context"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
@@ -79,7 +78,7 @@ func TestAValuePastedIntoAnySettingIsNamedButNeverShown(t *testing.T) {
 				t.Setenv(setting.name, value)
 				application, processLog := app.RestartMainnet(t)
 				response := httptest.NewRecorder()
-				server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+				server.NewRouter(application).ServeHTTP(response, readyz(app.LeakCheckAPIKey))
 				for label, text := range map[string]string{"/readyz": response.Body.String(), "the log": processLog()} {
 					if shows(text) {
 						t.Errorf("%s shows the value pasted into %s: %s", label, setting.name, text)

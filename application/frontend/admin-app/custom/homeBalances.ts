@@ -8,7 +8,7 @@ import {
 } from "./exactDecimal.js";
 import { currentPrice, referenceState, type Rate } from "./rates.js";
 import { sweepMark } from "./sweeps.js";
-import { gapLine, refusalLine, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
+import { gapLine, refusalLine, shownOnChain, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
 import type { Shortfall } from "./treasuryReceive.js";
 
 /** A row of /overview/treasury: it names the network and the asset's coin. */
@@ -45,8 +45,10 @@ export type HomeRow = {
   single: boolean;
   /** What the deposit addresses hold at the treasury's reading. */
   deposits: string | null;
-  /** On chain at our addresses: the treasury's reading and what the deposit addresses hold at its block. */
+  /** On chain at our addresses: the treasury's reading and what the deposit addresses hold at its block, or past it. */
   onChain: string | null;
+  /** onChain counts confirmed movements a reading has not yet verified. */
+  verifying: boolean;
   /** A deposit address's history is still being read, so onChain may be off. */
   partial: boolean;
   usd: string | null;
@@ -103,7 +105,7 @@ export function homeBalanceRows(
   for (const network of networks) {
     for (const asset of network.assets) {
       seen.add(asset.asset_id);
-      const onChain = asset.custody?.amount ?? null;
+      const { amount: onChain, verifying } = shownOnChain(asset);
       rows.push({
         key: asset.asset_id,
         symbol: asset.symbol || catalog.get(asset.asset_id)?.symbol || "—",
@@ -115,6 +117,7 @@ export function homeBalanceRows(
         single: singleSource(rateOf(asset.asset_id), now),
         deposits: asset.custody?.deposits ?? null,
         onChain,
+        verifying,
         partial: asset.custody !== null && asset.custody.deposits_complete === false,
         usd: usdValue(onChain, rateOf(asset.asset_id), now),
         staked: stakedText(asset),
@@ -139,6 +142,7 @@ export function homeBalanceRows(
       single: false,
       deposits: null,
       onChain: null,
+      verifying: false,
       partial: false,
       usd: null,
       staked: null,
@@ -283,6 +287,7 @@ export function networkCards(rows: HomeRow[], checkpoints: Checkpoint[], shortfa
       if (row.staked) notes.push({ text: row.staked.text, tone: "neutral", title: row.staked.title });
       if (row.gap) notes.push({ text: row.symbol === "—" || row.onChain !== null ? row.gap.text : `${row.symbol}: ${row.gap.text}`, tone: row.gap.tone, title: row.gap.exact ?? undefined });
       if (row.refusal) notes.push({ text: row.refusal, tone: "warning" });
+      if (row.verifying) notes.push({ text: `${row.symbol}: verifying`, tone: "neutral" });
       if (row.partial) notes.push({ text: `${row.symbol}: deposit history still being read`, tone: "neutral" });
     }
     return {

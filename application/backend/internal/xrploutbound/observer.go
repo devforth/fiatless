@@ -55,14 +55,15 @@ func (o *ReserveObserver) Refresh(ctx context.Context) error {
 		return err
 	}
 	_, _, err = observeReserve(ctx, o.store, o.node, o.treasury, o.networkIDs)
-	if errors.Is(err, ErrAccountNotFound) {
-		return nil
+	absent := errors.Is(err, ErrAccountNotFound)
+	if absent {
+		err = recordAbsentCustody(ctx, o.store, o.treasury, o.networkIDs, AbsentAt(err))
 	}
 	if errors.Is(err, ErrLedgerAheadOfScanner) {
 		logScannerWait(o.networkIDs, err)
 		return nil
 	}
-	if err != nil {
+	if err != nil || absent {
 		return err
 	}
 	_, err = observeIssuedCustody(ctx, o.store, o.node, o.treasury, o.networkIDs)
@@ -112,22 +113,44 @@ func observeReserve(
 	return account, reserve, nil
 }
 
+// A treasury the validated ledger does not hold, never funded or deleted, has nothing of any asset there, so it reads 0
+// at once rather than not read (owner, 11-24). An answer that named no ledger records nothing.
+func recordAbsentCustody(
+	ctx context.Context, store *Store, treasury string, networkIDs []uuid.UUID, absentAt uint32,
+) error {
+	if absentAt == 0 {
+		return nil
+	}
+	read, err := issuedCurrencies(ctx, store, treasury, networkIDs)
+	if err != nil {
+		return err
+	}
+	for _, networkID := range networkIDs {
+		if _, err := WindowStart(store.db.WithContext(ctx), networkID, absentAt); err != nil {
+			return err
+		}
+		if err := treasuryreaders.RecordNative(ctx, store.db, networkID, treasury, int64(absentAt),
+			new(big.Int)); err != nil {
+			return fmt.Errorf("record the XRPL treasury's custody: %w", err)
+		}
+	}
+	for _, asset := range read {
+		absentLine := TrustLine{Balance: "0", ObservedLedger: absentAt}
+		if err := recordLineCustody(ctx, store, treasury, asset, absentLine); err != nil {
+			return fmt.Errorf("record the XRPL treasury's %s custody: %w", asset.Currency, err)
+		}
+	}
+	return nil
+}
+
 // An issued currency's custody is the treasury's own line, which the gate reads too; an issuer holds none of its own.
 // One line that cannot be read stops no other. Returns the lines read.
 func observeIssuedCustody(
 	ctx context.Context, store *Store, node ReserveReader, treasury string, networkIDs []uuid.UUID,
 ) (map[uuid.UUID]bool, error) {
-	var assets []dueIssuedAsset
-	if err := store.db.WithContext(ctx).Raw(`
-		SELECT asset.blockchain_id, asset.id AS chain_asset_id,
-		       asset.identity ->> 'currency' AS currency, asset.identity ->> 'issuer' AS issuer
-		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
-		 WHERE asset.blockchain_id IN ? AND asset.standard = 'xrpl_issued' AND state.state = 'active'
-		   AND asset.identity ->> 'currency' IS NOT NULL AND asset.identity ->> 'issuer' <> ?
-		 ORDER BY asset.blockchain_id, asset.id`, networkIDs, treasury).Scan(&assets).Error; err != nil {
-		return nil, fmt.Errorf("list the XRPL treasury's issued currencies: %w", err)
+	assets, err := issuedCurrencies(ctx, store, treasury, networkIDs)
+	if err != nil {
+		return nil, err
 	}
 	read := make(map[uuid.UUID]bool, len(assets))
 	var failed []error
@@ -143,6 +166,25 @@ func observeIssuedCustody(
 		}
 	}
 	return read, errors.Join(failed...)
+}
+
+// The treasury's active issued currencies, each but its own.
+func issuedCurrencies(
+	ctx context.Context, store *Store, treasury string, networkIDs []uuid.UUID,
+) ([]dueIssuedAsset, error) {
+	var assets []dueIssuedAsset
+	if err := store.db.WithContext(ctx).Raw(`
+		SELECT asset.blockchain_id, asset.id AS chain_asset_id,
+		       asset.identity ->> 'currency' AS currency, asset.identity ->> 'issuer' AS issuer
+		  FROM chain_assets AS asset
+		  JOIN chain_asset_states AS state
+		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
+		 WHERE asset.blockchain_id IN ? AND asset.standard = 'xrpl_issued' AND state.state = 'active'
+		   AND asset.identity ->> 'currency' IS NOT NULL AND asset.identity ->> 'issuer' <> ?
+		 ORDER BY asset.blockchain_id, asset.id`, networkIDs, treasury).Scan(&assets).Error; err != nil {
+		return nil, fmt.Errorf("list the XRPL treasury's issued currencies: %w", err)
+	}
+	return assets, nil
 }
 
 func recordLineCustody(

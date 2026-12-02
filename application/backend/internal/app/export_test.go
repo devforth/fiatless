@@ -11,12 +11,15 @@ import (
 	"fiatless/internal/models"
 )
 
+// An admin:metrics key every composition app holds: /readyz shows each check's detail to such a key alone.
+const ReadinessAPIKey = "composition-readiness-api-key"
+
 // For the readiness test in app_test: the server imports app, so only an external package can serve /readyz.
 func ComposeWithAChainAndANetworkLeftOut(t *testing.T) *App {
 	t.Helper()
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
-	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", misconfiguredEVMChainID), "")
+	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", misconfiguredEVMChainID), "")
 	t.Setenv("BITCOIN_WALLET_ADDRESS_TYPE", "bech32")
 	return composeApp(t)
 }

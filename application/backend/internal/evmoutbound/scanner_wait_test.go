@@ -126,7 +126,7 @@ func TestAPayoutHeldBackByTheTreasuryDoesNotWaitForAHealthyScanner(t *testing.T)
 func TestTheScannerGateNamesTheClauseThatHoldsTheLanes(t *testing.T) {
 	fixture := seedPreparationFixture(t)
 	second := seedPreparationNetwork(t, fixture.db, "8454")
-	network := fixture.blockchainID.String()
+	network, unprovisioned := fixture.blockchainID.String(), uuid.New()
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, tc := range []struct {
@@ -158,10 +158,12 @@ func TestTheScannerGateNamesTheClauseThatHoldsTheLanes(t *testing.T) {
 			nil},
 		{"one of two networks held", `scanner_lag = 1`, []uuid.UUID{fixture.blockchainID, second.blockchainID},
 			[]string{`network_id=` + network + ` gate=scanner_lag`, `!network_id=` + second.blockchainID.String()}, nil},
+		// Every line names its networks, so each network's lines can be told apart.
 		{"neither of two held", `scanner_lag = 0`, []uuid.UUID{fixture.blockchainID, second.blockchainID},
-			[]string{`msg=test gate=none step=test`}, nil},
-		{"no checkpoint", `scanner_lag = 0`, []uuid.UUID{uuid.New()}, []string{`msg=test gate=unprovisioned step=test`},
+			[]string{`msg=test network_ids="[` + network + ` ` + second.blockchainID.String() + `]" gate=none step=test`},
 			nil},
+		{"no checkpoint", `scanner_lag = 0`, []uuid.UUID{unprovisioned},
+			[]string{`msg=test network_ids=[` + unprovisioned.String() + `] gate=unprovisioned step=test`}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testutil.MustExec(t, fixture.db, `UPDATE chain_sync_checkpoints

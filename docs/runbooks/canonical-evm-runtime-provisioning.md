@@ -661,20 +661,15 @@ fails that block as `evm_node_trace_refused`, on mainnet and testnet alike,
 commits nothing, and asks again next cycle; so does a method that answered
 before and now answers missing or refused. `/readyz` names it under
 `money_lanes`, and `task_health.last_error` names the refused method. A node
-that answers neither:
+that answers neither composes, on every network, but the scanner fails every
+block with transactions as `evm_node_no_trace_method` and commits none of them;
+`/readyz` names it under `money_lanes`, and `chains` says `composed with gaps --
+network eip155:<id> answers neither debug_traceBlockByNumber nor trace_block:
+its scanner credits nothing (evm_node_no_trace_method)`. Both methods are asked
+again at every such block, so a node that starts answering one is read from the
+next cycle with no restart.
 
-- on mainnet composes, but the scanner fails every block with transactions as
-  `evm_node_no_trace_method` and commits none of them; `/readyz` names it under
-  `money_lanes` and `chains`. Both methods are asked again at every such
-  block, so a node that starts answering one is read from the next cycle with
-  no restart;
-- on testnet runs, and `/readyz` `chains` says `composed with gaps --
-  network eip155:<id> answers neither debug_traceBlockByNumber nor trace_block:
-  native value sent from contracts is not credited`. Deposits sent by a
-  contract (Safe, ERC-4337 wallets) are missed on that network until a restart
-  finds a trace method.
-
-Recovery is the same in both modes, and for a refusal that persists: point the
+Recovery is the same for a refusal that persists: point the
 network at a node that answers a trace method and recreate the `api` with
 `docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api` (a
 `restart` or a plain `up -d` can keep the old value, so the old node stays).
@@ -1010,8 +1005,8 @@ keeps trying may run out of memory each time.
    (`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps -e BSC_NODE_URL= -e BSC_NODE_URL_FILE=/run/secrets/fiatless_api/<file holding the other node's URL> api evm-untraceable-pass ...`,
    or `ETHEREUM_NODE_URL`, or for a dynamic network the variable its node
    profile names in `rpc_url_env`, whose `_FILE` form is read only for a name
-   ending in `_URL`, as the README's `BASE_EVM_RPC_URL`: mainnet refuses a
-   node profile with another name, testnet warns at start; a setting and its
+   ending in `_URL`, as the README's `BASE_EVM_RPC_URL`: a node profile with
+   another name is refused on every network; a setting and its
    `_FILE` both set is refused, and a URL on the command line shows its key in
    the process list), or stop the `api` while it runs and start it after.
 

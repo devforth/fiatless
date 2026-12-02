@@ -4,12 +4,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"fiatless/internal/config"
 )
 
-// Mainnet refuses a public seed or one a standard wallet would not restore; testnet only what derivation refuses.
-func TestASeedIsRefusedByNameOnlyWhereItMustBe(t *testing.T) {
+// Every network refuses a public seed, and one a standard wallet would not restore, by its setting's name.
+func TestASeedIsRefusedByNameOnEveryNetwork(t *testing.T) {
 	t.Parallel()
 	const public = "test test test test test test test test test test test junk"
 	words := strings.Fields(mainnetTestMnemonic)
@@ -24,30 +22,22 @@ func TestASeedIsRefusedByNameOnlyWhereItMustBe(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name                 string
-		mode                 config.Mode
 		mnemonic, passphrase string
-		slip10               bool
 		want                 string
 	}{
-		{"a private phrase", config.ModeMainnet, mainnetTestMnemonic, "", false, ""},
-		{"a public phrase, whatever the passphrase", config.ModeMainnet, public, "private-passphrase", false, published},
-		{"a public phrase on tabs", config.ModeMainnet, strings.ReplaceAll(public, " ", "\t"), "", false, published},
-		{"tabs", config.ModeMainnet, tabs, "", false, spacing},
-		{"tabs on SLIP-10", config.ModeMainnet, tabs, "", true, spacing},
-		{"a typo", config.ModeMainnet, typo, "", false, notBIP39},
-		{"a composed passphrase", config.ModeMainnet, mainnetTestMnemonic, "caf\u00e9", false, nfkd},
-		{"testnet keeps a public phrase", config.ModeTestnet, public, "", false, ""},
-		{"testnet derives tabs as before", config.ModeTestnet, tabs, "", false, ""},
-		{"testnet names a spacing BIP-32 never derived", config.ModeTestnet, doubleSpace, "", false, spacing},
-		{"testnet derives that spacing on SLIP-10 as before", config.ModeTestnet, doubleSpace, "", true, ""},
-		{"testnet names a typo", config.ModeTestnet, typo, "", false, notBIP39},
-		{"testnet derives a composed passphrase as before", config.ModeTestnet, mainnetTestMnemonic, "caf\u00e9", false, ""},
+		{"a private phrase", mainnetTestMnemonic, "", ""},
+		{"a public phrase, whatever the passphrase", public, "private-passphrase", published},
+		{"a public phrase on tabs", strings.ReplaceAll(public, " ", "\t"), "", published},
+		{"tabs", tabs, "", spacing},
+		{"a double space", doubleSpace, "", spacing},
+		{"a typo", typo, "", notBIP39},
+		{"a composed passphrase", mainnetTestMnemonic, "caf\u00e9", nfkd},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := seedSetting{
 				setting: "TRON_WALLET_MNEMONIC", passphraseSetting: "TRON_WALLET_PASSPHRASE",
-				mnemonic: tc.mnemonic, passphrase: tc.passphrase, slip10: tc.slip10,
-			}.refusal(tc.mode)
+				mnemonic: tc.mnemonic, passphrase: tc.passphrase,
+			}.refusal()
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("refused: %v", err)

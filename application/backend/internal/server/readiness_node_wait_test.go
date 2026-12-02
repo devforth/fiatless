@@ -83,7 +83,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 			Chains: []chains.Chain{stubChain{gaps: []string{gap}}},
 		}
 		router := routes.NewRouter()
-		registerHealthRoutes(router, newReadinessProbe(a))
+		registerHealthRoutes(router, newReadinessProbe(a), readsDetails)
 
 		report, code := getReadiness(t, router)
 		if code != http.StatusOK || report.Status != readinessReady {
@@ -95,7 +95,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 
 		a.ChainFailures = []app.ChainFailure{{Chain: "EVM", Err: errors.New("network eip155:56 left out")}}
 		router = routes.NewRouter()
-		registerHealthRoutes(router, newReadinessProbe(a))
+		registerHealthRoutes(router, newReadinessProbe(a), readsDetails)
 		report, _ = getReadiness(t, router)
 		if detail := checkDetail(report, "chains"); report.Status != readinessDegraded ||
 			!strings.Contains(detail, "left out") || !strings.Contains(detail, gap) {
@@ -113,7 +113,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 			Chains: []chains.Chain{stubChain{skips: []string{skip}}},
 		}
 		router := routes.NewRouter()
-		registerHealthRoutes(router, newReadinessProbe(a))
+		registerHealthRoutes(router, newReadinessProbe(a), readsDetails)
 
 		report, code := getReadiness(t, router)
 		if code != http.StatusOK || report.Status != readinessReady {

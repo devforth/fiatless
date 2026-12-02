@@ -77,9 +77,6 @@ type Config struct {
 	// FloorSlot bounds the node's BLOCK store only (the address index has no observable floor). Zero is
 	// genesis, the strictest setting, not "unset".
 	FloorSlot int64
-	// AddressIndexRetentionAttested is an operator attestation, never a proof: no RPC reports the
-	// per-address index floor. Only a pre-existing address needs it.
-	AddressIndexRetentionAttested bool
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -265,25 +262,17 @@ func (a *Adapter) fetchPage(
 }
 
 // A short getSignaturesForAddress page means "no older history" or "my index stops here", and the
-// RPC cannot say which: only an allocated address's floor or the operator's attestation certifies.
+// RPC cannot say which: only an allocated address's floor certifies, on every cluster.
 func (a *Adapter) requireTrustworthyFloor(job historybackfill.Job) error {
 	if job.HistoryFloorPosition != nil {
-		return nil
-	}
-	if a.config.AddressIndexRetentionAttested {
 		return nil
 	}
 	return historybackfill.PermanentFailure("history_solana_untrusted_floor", fmt.Errorf(
 		"deposit wallet %s has no recorded history floor, so a short "+
 			"getSignaturesForAddress page cannot be told apart from an address index "+
 			"that stops above this wallet's oldest activity; certifying it would "+
-			"claim coverage of a range nothing has read. Let this deployment allocate the "+
-			"address; or, on testnet only, set "+
-			"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true to record that your "+
-			"provider retains the per-address index far enough back. That attestation is "+
-			"refused on mainnet — a deployment carrying it will not start — because it "+
-			"certifies coverage nothing verified, and the wallet it certifies becomes "+
-			"sweepable",
+			"claim coverage of a range nothing has read, and a certified wallet becomes "+
+			"sweepable. Let this deployment allocate the address",
 		job.DepositWalletID))
 }
 

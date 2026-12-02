@@ -75,9 +75,10 @@ func TestAProcessBootedBeforeDNSExitsForARestartOnceItsChainComposes(t *testing.
 		"PORT=0",
 		"API_AUTH_KEYS_JSON=" + apiKeys(),
 		"WEBHOOK_SIGNING_KEY=" + strings.Repeat("A", 43),
-		"BITCOIN_WALLET_MNEMONIC=abandon abandon abandon abandon abandon abandon " +
-			"abandon abandon abandon abandon abandon about",
+		"BITCOIN_WALLET_MNEMONIC=" + testutil.PrivateMnemonic,
 		"BITCOIN_NODE_URL=http://bitcoind.fiatless.test:" + port,
+		// Every network requires one; a closed local port, never a public index.
+		"BITCOIN_HISTORY_INDEX_URL=http://127.0.0.1:1",
 	}
 	output := &lockedBuffer{}
 	child.Stdout, child.Stderr = output, output
@@ -213,9 +214,14 @@ func dnsAnswer(query []byte, resolving bool) []byte {
 // Enough of bitcoind for a signet chain to compose.
 func bitcoinNode() http.Handler {
 	genesis := "00000008819873e925422c1ff0f99f7c" + strings.Repeat("0", 32)
+	// Every network proves the header it anchors on: a real signet block there.
+	anchorHeight, anchor, anchorHeader := testutil.BitcoinAnchor(false)
 	hash := func(height uint64) string {
-		if height == 0 {
+		switch height {
+		case 0:
 			return genesis
+		case anchorHeight:
+			return anchor
 		}
 		return fmt.Sprintf("%064x", height)
 	}
@@ -229,7 +235,7 @@ func bitcoinNode() http.Handler {
 		var result any
 		switch request.Method {
 		case "getblockcount":
-			result = 2000
+			result = testutil.BitcoinAnchorTip(false)
 		case "getnetworkinfo":
 			result = map[string]any{"version": 250000}
 		case "getblockchaininfo":
@@ -239,6 +245,10 @@ func bitcoinNode() http.Handler {
 			result = hash(uint64(height))
 		case "getblock":
 			id, _ := request.Params[0].(string)
+			if id == anchor {
+				result = anchorHeader
+				break
+			}
 			height := uint64(0)
 			if id != genesis {
 				height, _ = strconv.ParseUint(strings.TrimLeft(id, "0"), 16, 64)

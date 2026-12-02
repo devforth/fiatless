@@ -88,7 +88,7 @@ type readinessCheck struct {
 func readinessChains(t *testing.T, application *app.App) (int, readinessCheck) {
 	t.Helper()
 	response := httptest.NewRecorder()
-	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	server.NewRouter(application).ServeHTTP(response, readyz(app.ReadinessAPIKey))
 	var report struct {
 		Checks []readinessCheck `json:"checks"`
 	}

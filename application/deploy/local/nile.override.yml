@@ -15,15 +15,15 @@ services:
       TRON_SWEEP_ENABLED: "true"
       # payouts:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
-      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","payouts:write"]}]'
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","webhooks:manage","admin:sweep","admin:chains","payouts:write"]}]'
       # Ethereum Sepolia: the same mnemonic as Tron and a public RPC.
       ETHEREUM_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
       ETHEREUM_NODE_URL: "https://rpc.sepolia.ethpandaops.io"
       EVM_OUTBOUND_ENABLED: "true"
       EVM_SWEEP_ENABLED: "true"
       # BSC testnet and two dynamic networks on the Ethereum mnemonic, so index 0
-      # is the same treasury address on every EVM chain. Each node traces: without
-      # a trace method, native value sent from contracts is never credited. The
+      # is the same treasury address on every EVM chain. Each node traces: a node
+      # without a trace method credits nothing on its network. The
       # dynamic networks are staged from the console's Add EVM Chain dialog with
       # slip44 60 and their fee limits, then admitted at the next restart.
       BSC_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
@@ -49,8 +49,9 @@ services:
       # Solana devnet, the same mnemonic as Tron. The endpoint is the switch: set
       # SOLANA_NODE_URL in .env and Solana runs; leave it out and Solana is absent
       # (compose's ${VAR:+...} tests set-and-non-empty, so the mnemonic follows the
-      # URL). Check a node first; the third argument is SOLANA_HISTORY_FLOOR_SLOT:
-      #   scripts/nodes/verify-solana-node.sh <url> devnet 116113408
+      # URL). Check a node first, its URL in a file only you can read; the third
+      # argument is SOLANA_HISTORY_FLOOR_SLOT:
+      #   SOLANA_NODE_URL_FILE=<file> scripts/nodes/verify-solana-node.sh - devnet 116113408
       # The public devnet endpoint cannot keep pace with devnet's ~6 blocks/s, so
       # use a keyed provider; every error shows its URL as scheme and host only.
       SOLANA_WALLET_MNEMONIC: ${SOLANA_NODE_URL:+${SOLANA_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}}
@@ -60,7 +61,7 @@ services:
       # The client's own ceiling: at 10 or less the scanner cannot keep up with devnet.
       SOLANA_RPS: ${SOLANA_RPS:-40}
       # The range the node must prove it searched (its getFirstAvailableBlock) for a
-      # treasury walk, which runs only on a node attested to keep its address index.
+      # treasury walk.
       SOLANA_HISTORY_FLOOR_SLOT: "116113408"
       # Bitcoin signet: the bitcoind service below for blocks, a public Esplora
       # for the address index Core does not keep, the same mnemonic as Tron.

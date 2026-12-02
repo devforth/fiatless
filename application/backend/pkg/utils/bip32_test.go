@@ -33,10 +33,6 @@ func TestOnlySingleSpacesSpellAPhraseAsStandardWalletsReadIt(t *testing.T) {
 		if err := CheckMnemonic(spelling); !errors.Is(err, ErrMnemonicSpacing) {
 			t.Errorf("%s: CheckMnemonic = %v, want %v", name, err, ErrMnemonicSpacing)
 		}
-		_, deriveErr := NewKeyFromMnemonic(spelling, "", 0x8000002C, 60, 0, 0, 0)
-		if DerivableMnemonic(spelling) != (deriveErr == nil) {
-			t.Errorf("%s: DerivableMnemonic = %v, but derivation says %v", name, DerivableMnemonic(spelling), deriveErr)
-		}
 	}
 	for name, invalid := range map[string]string{
 		"capitals":       strings.ToUpper(phrase),

@@ -10,12 +10,13 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 	"fiatless/pkg/registry"
 
 	"gorm.io/datatypes"
 )
 
-const dynamicTestMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+var dynamicTestMnemonic = testutil.PrivateMnemonic
 
 func TestDynamicEVMMetadataV1(t *testing.T) {
 	catalog := dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentMainnet, 137)
@@ -49,21 +50,27 @@ func TestDynamicEVMMetadataV1(t *testing.T) {
 }
 
 // The refusal names the variable the profile's mnemonic_env names, not the catalog that names it.
-func TestADynamicNetworkOnAPublicSeedIsLeftOutOnMainnet(t *testing.T) {
-	chain := &evmChain{
-		cfg: evmConfig{Mode: config.ModeMainnet},
-		deps: Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(
-			t, runtimeconfig.DynamicEnvironmentMainnet, 137)},
-		registry: registry.NewRegistry(),
-	}
-	t.Setenv("DYNAMIC_SIGNER_MNEMONIC", dynamicTestMnemonic)
-	blockchain := dynamicTestBlockchain(t, 137, validDynamicMeta(runtimeconfig.DynamicEnvironmentMainnet, 137))
-	specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain})
-	failures := chain.NetworkFailures()
-	if len(specs) != 0 || len(failures) != 1 || failures[0].Error() !=
-		"network eip155:137: DYNAMIC_SIGNER_MNEMONIC is a public test phrase; generate a fresh seed offline and "+
-			"recreate the api with the new environment" {
-		t.Fatalf("specs=%d failures=%v, want the network left out naming DYNAMIC_SIGNER_MNEMONIC", len(specs), failures)
+func TestADynamicNetworkOnAPublicSeedIsLeftOutOnEveryNetwork(t *testing.T) {
+	for mode, environment := range map[config.Mode]string{
+		config.ModeMainnet: runtimeconfig.DynamicEnvironmentMainnet,
+		config.ModeTestnet: runtimeconfig.DynamicEnvironmentTestnet,
+	} {
+		chain := &evmChain{
+			cfg:      evmConfig{Mode: mode},
+			deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, environment, 137)},
+			registry: registry.NewRegistry(),
+		}
+		t.Setenv("DYNAMIC_SIGNER_MNEMONIC", "abandon abandon abandon abandon abandon abandon abandon abandon abandon "+
+			"abandon abandon about")
+		blockchain := dynamicTestBlockchain(t, 137, validDynamicMeta(environment, 137))
+		specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain})
+		failures := chain.NetworkFailures()
+		if len(specs) != 0 || len(failures) != 1 || failures[0].Error() !=
+			"network eip155:137: DYNAMIC_SIGNER_MNEMONIC is a public test phrase; generate a fresh seed offline and "+
+				"recreate the api with the new environment" {
+			t.Fatalf("%s: specs=%d failures=%v, want the network left out naming DYNAMIC_SIGNER_MNEMONIC", mode,
+				len(specs), failures)
+		}
 	}
 }
 
@@ -219,11 +226,7 @@ func validDynamicMeta(environment string, chainID int64) runtimeconfig.DynamicEV
 
 func dynamicTestProfileCatalog(t *testing.T, environment string, chainID int64) *runtimeconfig.DynamicProfileCatalog {
 	t.Helper()
-	mnemonic := dynamicTestMnemonic
-	if environment == runtimeconfig.DynamicEnvironmentMainnet {
-		mnemonic = mainnetTestMnemonic
-	}
-	t.Setenv("DYNAMIC_SIGNER_MNEMONIC", mnemonic)
+	t.Setenv("DYNAMIC_SIGNER_MNEMONIC", dynamicTestMnemonic)
 	t.Setenv("DYNAMIC_RPC_URL", "https://rpc.example.com/credential")
 	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(
 		fmt.Sprintf(`[{"id":"evm-hot-a","environment":%q,"mnemonic_env":"DYNAMIC_SIGNER_MNEMONIC"}]`, environment),

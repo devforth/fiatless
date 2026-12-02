@@ -44,9 +44,9 @@ and how to check it.
 - **`vm.supportConstant = true`.** Without it java-tron answers no constant
   call, so every payout and sweep fee estimate and every token read fails.
   Startup asks the node (`GetNodeInfo`, `configNodeInfo.supportConstant`):
-  mainnet leaves Tron out when the node reports false, naming the flag; a node
-  that does not answer `GetNodeInfo` composes, and `/readyz`'s `chains` check
-  names the flag unconfirmed. Ask the node yourself before the deploy, over
+  every network leaves Tron out when the node reports false, naming the flag; a
+  node that does not answer `GetNodeInfo` composes, and `/readyz`'s `chains`
+  check names the flag unconfirmed. Ask the node yourself before the deploy, over
   its HTTP API: `curl -s -X POST <node-http>/wallet/getnodeinfo | jq
   .configNodeInfo.supportConstant` must print `true` (Nile TronGrid and
   mainnet TronGrid, `api.trongrid.io`, both did on 2026-10-13).
@@ -87,7 +87,7 @@ and how to check it.
   `evm_node_state_unavailable` until the node changes, and one past the
   node's receipt retention on `evm_node_history_unavailable`.
 - **A trace method,** `trace_block` or `debug_traceBlockByNumber` with
-  `callTracer`. On mainnet a node with neither commits no block with
+  `callTracer`. On every network a node with neither commits no block with
   transactions (`evm_node_no_trace_method`), named in `/readyz`.
 - **Rate for 0.45 s blocks.** Catching up at three times the chain needs
   `BSC_RPS` of at least 20; 25 read about 8 blocks a second on BSC testnet.
@@ -169,7 +169,7 @@ out pages someone.
   a networked machine. Store it as its lower-case words separated by single
   spaces, with nothing around them, and write any passphrase in printable
   ASCII without a single quote, rendered single-quoted as Keys below says.
-  Mainnet refuses a seed in any other spelling, any published test
+  Every network refuses a seed in any other spelling, any published test
   phrase whatever its passphrase, and a passphrase that is not in Unicode NFKD
   form, has anything around it, holds a character that is not a letter, mark,
   digit, punctuation, symbol or ASCII space, or holds one of the blanks the

@@ -13,12 +13,19 @@ import (
 	"fiatless/internal/server"
 )
 
+// /readyz as a holder of secret reads it: its details go to an admin:metrics key alone.
+func readyz(secret string) *http.Request {
+	request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	request.Header.Set("Authorization", "Bearer "+secret)
+	return request
+}
+
 // What is left out is not silent: /readyz degrades on it alone, names each one with why, and leaks no secret.
 func TestReadinessNamesWhatWasLeftOutAndWhy(t *testing.T) {
 	application := app.ComposeWithAChainAndANetworkLeftOut(t)
 
 	response := httptest.NewRecorder()
-	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	server.NewRouter(application).ServeHTTP(response, readyz(app.ReadinessAPIKey))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("/readyz = %d, want 503 while a chain and a network are left out: %s",
 			response.Code, response.Body.String())
@@ -85,7 +92,7 @@ func TestReadinessNamesTheNextCompositionAttempt(t *testing.T) {
 	}
 
 	response := httptest.NewRecorder()
-	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	server.NewRouter(application).ServeHTTP(response, readyz(app.ReadinessAPIKey))
 	var report struct {
 		Checks []struct {
 			Name   string `json:"name"`

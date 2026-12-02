@@ -38,7 +38,7 @@ func TestReadinessNamesAHaltedTreasuryWithoutWithholdingTraffic(t *testing.T) {
 		Chains: []chains.Chain{halted, stubChain{}},
 	}
 	router := routes.NewRouter()
-	registerHealthRoutes(router, newReadinessProbe(a))
+	registerHealthRoutes(router, newReadinessProbe(a), readsDetails)
 
 	report, code := getReadiness(t, router)
 	if code != http.StatusOK || report.Status != readinessReady {

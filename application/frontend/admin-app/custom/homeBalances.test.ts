@@ -107,6 +107,20 @@ test("a custody whose deposit history is still being read is flagged partial", (
   assert.equal(homeBalanceRows([network([partial])], named, [], [], NOW)[0].partial, true);
 });
 
+// TREASURY-LIVE-BALANCE: a deposit confirmed after the reading shows at once, marked, never the reading's older figure.
+test("a movement confirmed after the reading shows at once as verifying, valued and summed as on chain", () => {
+  const read = asset();
+  const moved = asset({ custody: { ...read.custody!, verifying: "105.5" } });
+  const [row] = homeBalanceRows([network([moved])], named, [], [rate()], NOW);
+  assert.deepEqual([row.onChain, row.verifying, row.usd], ["105.5", true, "211,000"]);
+  const [card] = networkCards([row], [], null);
+  assert.deepEqual([card.value, card.holds, card.notes], ["≈ $211,000", ["105.5 ETH"], [{ text: "ETH: verifying", tone: "neutral" }]]);
+  for (const settled of [read, asset({ custody: { ...read.custody!, verifying: null } })]) {
+    const [plain] = homeBalanceRows([network([settled])], named, [], [], NOW);
+    assert.deepEqual([plain.onChain, plain.verifying], ["5.5", false]);
+  }
+});
+
 test("the round-2 marker is gone: Home shows the gap line instead", () => {
   const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
   assert.doesNotMatch(page, /uncounted|Top-ups sent straight/);

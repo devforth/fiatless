@@ -50,7 +50,7 @@ func TestTronscanBaseURLByMode(t *testing.T) {
 	}
 }
 
-func TestSolanaNodeURLByMode(t *testing.T) {
+func TestSolanaNodeURLHasNoDefault(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name     string
@@ -58,8 +58,9 @@ func TestSolanaNodeURLByMode(t *testing.T) {
 		expected string
 	}{
 		{"mainnet has none", solanaConfig{Mode: config.ModeMainnet}, ""},
-		{"testnet default", solanaConfig{Mode: config.ModeTestnet}, "https://api.devnet.solana.com"},
+		{"testnet has none", solanaConfig{Mode: config.ModeTestnet}, ""},
 		{"override wins on mainnet", solanaConfig{Mode: config.ModeMainnet, NodeUrl: "http://localhost:8899"}, "http://localhost:8899"},
+		{"override wins on testnet", solanaConfig{Mode: config.ModeTestnet, NodeUrl: "http://localhost:8899"}, "http://localhost:8899"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

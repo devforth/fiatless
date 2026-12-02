@@ -68,7 +68,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	for name, value := range map[string]string{
 		"MODE":         string(config.ModeMainnet),
 		"DATABASE_DSN": testutil.PostgresVerifiedRoleDSN(t, admin, testutil.PostgresRuntimeRole),
-		"API_AUTH_KEYS_JSON": fmt.Sprintf(`[{"id":"launch-checklist","sha256":%q,"scopes":["ledger:read"]}]`,
+		"API_AUTH_KEYS_JSON": fmt.Sprintf(`[{"id":"launch-checklist","sha256":%q,"scopes":["ledger:read","admin:metrics"]}]`,
 			hex.EncodeToString(digest[:])),
 		"WEBHOOK_SIGNING_KEY":        strings.Repeat("A", 43),
 		"TRON_WALLET_MNEMONIC":       seeds[tronID],

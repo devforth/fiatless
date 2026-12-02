@@ -286,13 +286,15 @@ func LogScannerGate(ctx context.Context, db *gorm.DB, networkIDs []uuid.UUID, me
 		 ORDER BY checkpoint.blockchain_id
 	`, networkIDs).Scan(&gates).Error
 	held := slices.DeleteFunc(slices.Clone(gates), func(gate scannerGate) bool { return gate.Gate == "none" })
+	// Every line names its networks: a reader, a test's included, tells each network's lines apart.
 	switch {
 	case err != nil:
-		applog.L().Info(message, append([]any{"gate", "unread", "gate_error", err}, attrs...)...)
+		applog.L().Info(message, append([]any{"network_ids", networkIDs, "gate", "unread", "gate_error", err},
+			attrs...)...)
 	case len(gates) == 0:
-		applog.L().Info(message, append([]any{"gate", "unprovisioned"}, attrs...)...)
+		applog.L().Info(message, append([]any{"network_ids", networkIDs, "gate", "unprovisioned"}, attrs...)...)
 	case len(held) == 0 && len(gates) > 1:
-		applog.L().Info(message, append([]any{"gate", "none"}, attrs...)...)
+		applog.L().Info(message, append([]any{"network_ids", networkIDs, "gate", "none"}, attrs...)...)
 	case len(held) == 0:
 		held = gates
 	}

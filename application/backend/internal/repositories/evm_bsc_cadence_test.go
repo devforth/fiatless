@@ -233,7 +233,7 @@ func runBSCPayoutOnTheGrid(t *testing.T, firstCommit time.Duration) {
 	}
 	_, broadcastTick := tasks.Pace(bscPayoutPoll)
 	payout := f.queuePayout(t, "0.05")
-	logs := captureSweepLaneLog(t)
+	logs := captureNetworkLog(t, f.asset.BlockchainID)
 
 	cadence := startBSCCadence(f, firstCommit)
 	var lines []string

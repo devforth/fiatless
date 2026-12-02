@@ -124,8 +124,7 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	}
 
 	// The one line the file says to uncomment: a built-in chain is enabled by its mnemonic alone.
-	const mnemonic = "abandon abandon abandon abandon abandon abandon " +
-		"abandon abandon abandon abandon abandon about"
+	mnemonic := compositionMnemonic
 	if line, present := shipped["ETHEREUM_WALLET_MNEMONIC"]; !present || !line.Commented {
 		t.Fatal(".env.example no longer offers ETHEREUM_WALLET_MNEMONIC as a " +
 			"commented line to uncomment, which is how it says a built-in chain " +

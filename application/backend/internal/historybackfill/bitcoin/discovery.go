@@ -26,11 +26,11 @@ type EsploraDiscovery struct {
 	http    *http.Client
 }
 
-// baseURL "" means the public mainnet endpoint; rps <= 0 disables client-side rate limiting.
+// rps <= 0 disables client-side rate limiting. No default: a public index learns every address the install owns.
 func NewEsploraDiscovery(baseURL string, rps float64) (*EsploraDiscovery, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {
-		trimmed = esplora.DefaultBaseURL
+		return nil, errors.New("Bitcoin history discovery requires an Esplora URL")
 	}
 	return &EsploraDiscovery{
 		client:  esplora.NewClient(trimmed, rps, nil),

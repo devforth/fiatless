@@ -16,8 +16,9 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// java-tron answers no constant call without vm.supportConstant: every fee estimate and token read fails.
-func TestATronNodeWithoutConstantCallsIsRefusedOnMainnetAndNamedOnTestnet(t *testing.T) {
+// java-tron answers no constant call without vm.supportConstant: every fee estimate and token read fails, so such a node
+// is refused on every network.
+func TestATronNodeWithoutConstantCallsIsRefusedOnEveryNetwork(t *testing.T) {
 	t.Parallel()
 	unanswered := grpc.UnaryInterceptor(func(
 		ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler,
@@ -38,7 +39,7 @@ func TestATronNodeWithoutConstantCallsIsRefusedOnMainnetAndNamedOnTestnet(t *tes
 		}},
 		"supportConstant off": {start: func(t *testing.T, reference string) string {
 			return startTronNode(t, reference, true)
-		}, refused: off, gap: off},
+		}, refused: off},
 		// What cannot be read is named, never refused: a node silent at startup must still compose.
 		"GetNodeInfo unanswered": {start: func(t *testing.T, reference string) string {
 			return startTronNode(t, reference, false, unanswered)
@@ -67,10 +68,16 @@ func TestATronNodeWithoutConstantCallsIsRefusedOnMainnetAndNamedOnTestnet(t *tes
 			db := testutil.NewPostgresDB(t)
 			seedBuiltinBindingNetworks(t, db)
 			chain, err := provisionTronChain(t, db, node.start(t, tronruntime.NileReference), nil)
-			if err != nil {
-				t.Fatalf("testnet must compose over any node and name the gap: %v", err)
-			}
 			t.Cleanup(func() { _ = chain.Close() })
+			if node.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), node.refused) {
+					t.Fatalf("testnet Provision = %v, want a refusal naming %q", err, node.refused)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("testnet Provision = %v, want Tron composed", err)
+			}
 			requireGaps(t, chain, node.gap)
 		})
 	}

@@ -157,7 +157,7 @@ func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
 	mistyped := strings.TrimSuffix(app.LeakCheckSeed, last) + last[:len(last)-1]
 	application, _, processLog := app.ComposeMainnetHoldingSeeds(t, mistyped, app.LeakCheckPassphrase, true)
 	response := httptest.NewRecorder()
-	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	server.NewRouter(application).ServeHTTP(response, readyz(app.LeakCheckAPIKey))
 	outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
 	for _, failure := range application.ChainFailures {
 		outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
@@ -206,7 +206,7 @@ func TestATreasuryHaltNamesNoSecret(t *testing.T) {
 			application, owner, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, scenario.passphrase,
 				scenario.bound)
 			response := httptest.NewRecorder()
-			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			server.NewRouter(application).ServeHTTP(response, readyz(app.LeakCheckAPIKey))
 			readiness := response.Body.String()
 			outputs := map[string]string{"GET /readyz": readiness, "process log": processLog()}
 			for _, failure := range application.ChainFailures {
@@ -309,7 +309,7 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 			}
 			application, processLog := app.RestartMainnet(t)
 			response := httptest.NewRecorder()
-			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			server.NewRouter(application).ServeHTTP(response, readyz(app.LeakCheckAPIKey))
 			outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
 			refusals := map[uuid.UUID]string{}
 			for _, failure := range application.ChainFailures {
@@ -395,7 +395,7 @@ func TestAMainnetSeedAWalletWouldNotRestoreIsLeftOutByName(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			application, _, processLog := app.ComposeMainnetHoldingSeeds(t, tc.seed, app.LeakCheckPassphrase, true)
 			response := httptest.NewRecorder()
-			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			server.NewRouter(application).ServeHTTP(response, readyz(app.LeakCheckAPIKey))
 			readiness := response.Body.String()
 			if len(application.Chains) != 0 {
 				t.Fatalf("mainnet composed %d chains on that seed", len(application.Chains))

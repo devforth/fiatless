@@ -30,6 +30,7 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/wallet"
 )
 
 const untraceableDynamicPosition = 101
@@ -197,8 +198,14 @@ func seedUntraceableDynamicNetwork(t *testing.T, db *gorm.DB, nodeURL string) (u
 	return blockchainID, dynamicProvisionProfiles(t)
 }
 
-// The BIP-39 test vector's m/44'/60'/0'/0/0 address: the dynamic network's main wallet, which the scanner tracks.
-var dynamicMainWallet = common.HexToAddress("0x9858EfFD232B4033E47d90003D41EC34EcaEda94")
+// The configured seed's m/44'/60'/0'/0/0 address: the dynamic network's main wallet, which the scanner tracks.
+var dynamicMainWallet = func() common.Address {
+	key, err := wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, "").CreatePrivateKey(60, 0, 0, 0)
+	if err != nil {
+		panic(err)
+	}
+	return crypto.PubkeyToAddress(key.PublicKey)
+}()
 
 // The network composed and provisioned as a testnet process does with only it configured; returns its live task.
 func composeDynamicNetwork(
