@@ -190,11 +190,6 @@ export default {
       type: AdminForthDataTypes.STRING,
       ...sensitiveColumn("withdrawals", "destination_tag", { list: false, filter: false }),
     },
-    {
-      name: "destination_memo",
-      type: AdminForthDataTypes.STRING,
-      ...sensitiveColumn("withdrawals", "destination_memo", { list: false, filter: false }),
-    },
     // The detail page and the status cell read these; the list shows none of them.
     ...[
       "chain_asset_id", "chain_transaction_id", "tx_hash", "fee_policy", "requested_by",

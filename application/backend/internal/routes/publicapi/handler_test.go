@@ -29,6 +29,7 @@ import (
 const (
 	testBitcoinSignetP2WPKH = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
 	testSolanaPublicKey     = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	testEVMAddress          = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
 )
 
 type fakePublicAPIStore struct {
@@ -47,6 +48,8 @@ type fakePublicAPIStore struct {
 	wallet            *repositories.DepositWalletRecord
 	transaction       *repositories.ExternalTransactionRecord
 	withdrawal        *repositories.WithdrawalRecord
+	withdrawals       []repositories.WithdrawalRecord
+	withdrawalQuery   repositories.WithdrawalListQuery
 	stored            repositories.StoredCommandResponse
 	// What CreateDepositWallet answers when set; stored otherwise.
 	storedWallet            repositories.StoredCommandResponse
@@ -178,6 +181,12 @@ func (s *fakePublicAPIStore) GetWithdrawal(_ context.Context, id uuid.UUID) (*re
 	return s.withdrawal, s.err
 }
 
+func (s *fakePublicAPIStore) ListWithdrawals(_ context.Context, query repositories.WithdrawalListQuery) ([]repositories.WithdrawalRecord, error) {
+	s.record("ListWithdrawals")
+	s.withdrawalQuery = query
+	return s.withdrawals, s.err
+}
+
 func (s *fakePublicAPIStore) RegisterWebhookEndpoint(_ context.Context, params repositories.RegisterWebhookEndpointParams) (repositories.WebhookEndpointRecord, bool, error) {
 	s.record("RegisterWebhookEndpoint")
 	s.webhookParams = append(s.webhookParams, params)
@@ -252,6 +261,7 @@ func TestPublicAPIRegisterMountsOnlyApprovedSlice(t *testing.T) {
 		"GET /api/v1/transactions":      {},
 		"GET /api/v1/transactions/{id}": {},
 		"POST /api/v1/payouts":          {},
+		"GET /api/v1/payouts":           {},
 		"GET /api/v1/payouts/{id}":      {},
 
 		"POST /api/v1/webhook-endpoints":                    {},
@@ -305,10 +315,13 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 			return pathRequest(http.MethodGet, "/api/v1/transactions/"+resourceID.String(), resourceID)
 		}, wantStatus: http.StatusOK},
 		{name: "create withdrawal", operationID: "createPayout", methodName: "CreateQueuedWithdrawal", preMethod: "GetWithdrawalDestinationDescriptor", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1.25","destination":{"address":%q,"tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID, testBitcoinSignetP2WPKH), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1.25","destination":{"address":%q,"tag":null},"external_id":"payout-1"}`, assetID, testBitcoinSignetP2WPKH), true)
 		}, wantStatus: http.StatusAccepted},
 		{name: "get withdrawal", operationID: "getPayout", methodName: "GetWithdrawal", handler: func(h *Handler) apiHandler { return h.GetWithdrawal }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/payouts/"+resourceID.String(), resourceID)
+		}, wantStatus: http.StatusOK},
+		{name: "list withdrawals", operationID: "listPayouts", methodName: "ListWithdrawals", handler: func(h *Handler) apiHandler { return h.ListWithdrawals }, request: func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/api/v1/payouts?status=queued&external_id=payout-1", nil)
 		}, wantStatus: http.StatusOK},
 		{name: "register webhook endpoint", operationID: "registerWebhookEndpoint", methodName: "RegisterWebhookEndpoint", created: true, handler: func(h *Handler) apiHandler { return h.RegisterWebhookEndpoint }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/webhook-endpoints", `{"url":"https://example.com/hooks"}`, false)
@@ -389,10 +402,17 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 					Held: testutil.MustParseExactAmount("0.5"), Available: testutil.MustParseExactAmount("1.5"), Spendable: true,
 				}},
 				withdrawal: &repositories.WithdrawalRecord{
-					ID: resourceID, NetworkID: networkID, AssetID: assetID, Amount: testutil.MustParseExactAmount("1.25"),
-					Source: "treasury", DestinationAddress: testBitcoinSignetP2WPKH, DestinationType: "address",
-					FeePolicy: "normal", Status: models.WithdrawalStatusQueued, CreatedAt: now, UpdatedAt: now,
+					ID: resourceID, NetworkID: networkID, Network: "bitcoin", AssetID: assetID, Asset: "btc",
+					Amount:             testutil.MustParseExactAmount("1.25"),
+					DestinationAddress: testBitcoinSignetP2WPKH,
+					FeePolicy:          "normal", Status: models.WithdrawalStatusQueued, CreatedAt: now, UpdatedAt: now,
 				},
+				withdrawals: []repositories.WithdrawalRecord{{
+					ID: resourceID, NetworkID: networkID, Network: "bitcoin", AssetID: assetID, Asset: "btc",
+					Amount:             testutil.MustParseExactAmount("1.25"),
+					DestinationAddress: testBitcoinSignetP2WPKH,
+					FeePolicy:          "normal", Status: models.WithdrawalStatusQueued, CreatedAt: now, UpdatedAt: now,
+				}},
 				stored: queuedStoredResponse(resourceID, false),
 				storedWallet: repositories.StoredCommandResponse{
 					ResourceID: resourceID, StatusCode: http.StatusCreated, Body: walletBody,
@@ -401,7 +421,8 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 					},
 				},
 				withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{
-					ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet), AssetStandard: models.AssetStandardNative,
+					NetworkID: networkID, ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet),
+					AssetStandard: models.AssetStandardNative,
 				},
 				webhookEndpoint:   endpoint,
 				webhookEndpoints:  []repositories.WebhookEndpointRecord{endpoint},
@@ -621,9 +642,9 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 		}
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 			ID: uuid.New(), NetworkID: networkID, AssetID: uuid.New(), Amount: amount,
-			RawAmount: amount.String(), Source: "treasury", DestinationAddress: "destination", DestinationType: "address",
+			RawAmount: amount.String(), DestinationAddress: "destination",
 			FeePolicy: "normal", Status: models.WithdrawalStatus("confirming"), Transaction: &linked,
-			CreatedAt: now, UpdatedAt: now,
+			ChainTransactionID: &transactionID, CreatedAt: now, UpdatedAt: now,
 		}}
 		response := execute(t, newTestHandler(store).GetWithdrawal, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/payouts/"+store.withdrawal.ID.String(), store.withdrawal.ID)))
 		document := decodeJSONDocument(t, response)
@@ -631,8 +652,12 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 			t.Fatalf("withdrawal amount = %#v, want exact string %q", document["amount"], amount.String())
 		}
 		linkedDocument, ok := document["transaction"].(map[string]any)
-		if !ok || linkedDocument["tx_hash"] != "linked" {
+		if !ok || linkedDocument["tx_hash"] != "linked" || linkedDocument["id"] != transactionID.String() {
 			t.Fatalf("linked transaction = %#v", document["transaction"])
+		}
+		// transaction.id is the one id of the payout's transaction (PAYOUTS-14).
+		if _, present := document["chain_transaction_id"]; present {
+			t.Fatalf("chain_transaction_id is still published: %#v", document)
 		}
 	})
 }
@@ -647,13 +672,11 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 		completedAt := now.Add(time.Minute)
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 			ID: resourceID, NetworkID: networkID, AssetID: uuid.New(),
-			Amount: testutil.MustParseExactAmount("1"), Source: "treasury", DestinationAddress: "destination",
-			DestinationType: "address", FeePolicy: "normal", Status: models.WithdrawalStatusFailed,
+			Amount: testutil.MustParseExactAmount("1"), DestinationAddress: "destination",
+			FeePolicy: "normal", Status: models.WithdrawalStatusFailed,
 			FailureMessage: &rawFailure,
-			Failure: &repositories.ExternalFailure{
-				Code: "withdrawal_failed", Message: "withdrawal failed", Retryable: false,
-			},
-			CompletedAt: &completedAt, CreatedAt: now, UpdatedAt: now,
+			Failure:        &repositories.ExternalFailure{Code: "withdrawal_failed", Message: "withdrawal failed"},
+			CompletedAt:    &completedAt, CreatedAt: now, UpdatedAt: now,
 		}}
 		request := withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/payouts/"+resourceID.String(), resourceID))
 		response := execute(t, newTestHandler(store).GetWithdrawal, request)
@@ -662,14 +685,14 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 		}
 		document := decodeJSONDocument(t, response)
 		failure := document["failure"].(map[string]any)
-		if failure["code"] != "withdrawal_failed" || failure["retryable"] != false {
+		if _, retryable := failure["retryable"]; failure["code"] != "withdrawal_failed" || retryable {
 			t.Fatalf("withdrawal failure = %#v", failure)
 		}
 		if _, exists := document["raw_amount"]; exists {
 			t.Fatalf("internal raw_amount leaked into withdrawal: %#v", document)
 		}
 		destination := document["destination"].(map[string]any)
-		if destination["address"] != "destination" || destination["type"] != "address" {
+		if _, typed := destination["type"]; destination["address"] != "destination" || typed {
 			t.Fatalf("nested destination = %#v", destination)
 		}
 		if document["completed_at"] != completedAt.Format(time.RFC3339) {
@@ -729,7 +752,13 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 		t.Fatalf("wallet claim = %+v", store.walletClaims[0])
 	}
 
-	withdrawalBody := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"125.500000","destination":{"address":%q,"tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetA, testBitcoinSignetP2WPKH)
+	// A replay answers with the payout as it is now, never the first 202 re-told (PAYOUTS-10).
+	store.withdrawal = &repositories.WithdrawalRecord{
+		ID: resourceID, NetworkID: networkID, Network: "bitcoin", AssetID: assetA, Asset: "btc",
+		Amount: testutil.MustParseExactAmount("125.5"), DestinationAddress: testBitcoinSignetP2WPKH, FeePolicy: "normal",
+		Status: models.WithdrawalStatusConfirmed, CreatedAt: now, UpdatedAt: now.Add(time.Hour),
+	}
+	withdrawalBody := fmt.Sprintf(`{"asset":%q,"amount":"125.500000","destination":{"address":%q,"tag":null},"external_id":"payout-1"}`, assetA, testBitcoinSignetP2WPKH)
 	withdrawalRequest := jsonRequest(http.MethodPost, "/api/v1/payouts", withdrawalBody, true)
 	withdrawalRequest = withPublicAPIPrincipal(t, withdrawalRequest)
 	withdrawalResponse := execute(t, handler.CreateWithdrawal, withdrawalRequest)
@@ -739,23 +768,57 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 	if got := store.withdrawalParams[0].Amount.String(); got != "125.5" {
 		t.Fatalf("canonical withdrawal amount = %q, want 125.5", got)
 	}
-	store.withdrawalDescriptor = repositories.WithdrawalDestinationDescriptor{
-		ChainCode: "solana", Network: models.BlockchainNetwork(models.SolanaDevnet), AssetStandard: models.AssetStandardSolanaSPL,
+	assertMatchesSpec(t, "createPayout", withdrawalResponse.Code, withdrawalResponse.Body.Bytes())
+	body := withdrawalResponse.Body.String()
+	replayed := decodeJSONDocument(t, withdrawalResponse)
+	if replayed["status"] != "confirmed" || replayed["updated_at"] != now.Add(time.Hour).Format(time.RFC3339) ||
+		replayed["fee_policy"] != nil || withdrawalResponse.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("a replay answered %s, want the payout as it is now", body)
 	}
+}
+
+// fee_policy is the EVM lane's alone: its default is hashed, and slow or fast is refused on every other family.
+func TestPublicAPIPayoutFeePolicyIsEVMOnlyAndDefaultsBeforeTheHash(t *testing.T) {
+	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000001")
+	resourceID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
+	post := func(store *fakePublicAPIStore, address, feePolicy string) *httptest.ResponseRecorder {
+		fee := ""
+		if feePolicy != "" {
+			fee = fmt.Sprintf(`,"fee_policy":%q`, feePolicy)
+		}
+		body := fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":%q}%s,"external_id":"payout-1"}`,
+			assetID, address, fee)
+		return execute(t, newTestHandler(store).CreateWithdrawal,
+			withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/payouts", body, false)))
+	}
+	solana := &fakePublicAPIStore{stored: queuedStoredResponse(resourceID, false),
+		withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{ChainCode: "solana",
+			Network: models.BlockchainNetwork(models.SolanaDevnet), AssetStandard: models.AssetStandardSolanaSPL}}
 	for _, feePolicy := range []string{"slow", "fast"} {
-		body := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"type":"wallet_owner","tag":null,"memo":null},"fee_policy":%q,"external_id":%q}`, assetA, testSolanaPublicKey, feePolicy, "payout-"+feePolicy)
-		request := jsonRequest(http.MethodPost, "/api/v1/payouts", body, true)
-		request.Header.Set("Idempotency-Key", "withdrawal-"+feePolicy)
-		request = withPublicAPIPrincipal(t, request)
-		response := execute(t, handler.CreateWithdrawal, request)
-		if response.Code != http.StatusAccepted {
-			t.Fatalf("%s fee policy status=%d body=%s", feePolicy, response.Code, response.Body.String())
+		assertFieldError(t, "createPayout", post(solana, testSolanaPublicKey, feePolicy), http.StatusBadRequest,
+			"invalid_request", "fee_policy")
+	}
+	for _, feePolicy := range []string{"", "normal"} {
+		if response := post(solana, testSolanaPublicKey, feePolicy); response.Code != http.StatusAccepted {
+			t.Fatalf("a Solana payout with fee_policy %q = %d %s", feePolicy, response.Code, response.Body.String())
 		}
 	}
-	if len(store.withdrawalParams) != 3 ||
-		store.withdrawalParams[1].FeePolicy != "slow" ||
-		store.withdrawalParams[2].FeePolicy != "fast" {
-		t.Fatalf("withdrawal fee policies = %+v", store.withdrawalParams)
+	if len(solana.withdrawalParams) != 2 || solana.withdrawalParams[0].FeePolicy != "normal" ||
+		solana.withdrawalClaims[0].RequestHash != solana.withdrawalClaims[1].RequestHash {
+		t.Fatalf("an omitted fee_policy is not the normal one by the time it is hashed: %+v", solana.withdrawalParams)
+	}
+
+	evm := &fakePublicAPIStore{stored: queuedStoredResponse(resourceID, false),
+		withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{ChainCode: "ethereum",
+			Network: models.BlockchainNetwork(models.EthereumTestnetSepolia), AssetStandard: models.AssetStandardNative}}
+	for _, feePolicy := range []string{"slow", "fast"} {
+		if response := post(evm, testEVMAddress, feePolicy); response.Code != http.StatusAccepted {
+			t.Fatalf("an EVM payout with %s = %d %s", feePolicy, response.Code, response.Body.String())
+		}
+	}
+	if len(evm.withdrawalParams) != 2 || evm.withdrawalParams[0].FeePolicy != "slow" ||
+		evm.withdrawalParams[1].FeePolicy != "fast" {
+		t.Fatalf("EVM fee policies reached the store as %+v", evm.withdrawalParams)
 	}
 }
 
@@ -771,7 +834,7 @@ func TestPublicAPIWithdrawalCanonicalizesBeforeIdempotencyHash(t *testing.T) {
 	handler := newTestHandler(store)
 
 	for index, address := range []string{strings.ToUpper(testBitcoinSignetP2WPKH), testBitcoinSignetP2WPKH} {
-		body := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1.000","destination":{"address":%q,"tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID, address)
+		body := fmt.Sprintf(`{"asset":%q,"amount":"1.000","destination":{"address":%q,"tag":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID, address)
 		request := jsonRequest(http.MethodPost, "/api/v1/payouts", body, true)
 		request.Header.Set("Idempotency-Key", fmt.Sprintf("canonical-withdrawal-%d", index))
 		request = withPublicAPIPrincipal(t, request)
@@ -1003,25 +1066,25 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order","address_type":"p2pkh","asset_ids":[%q]}`, networkID, assetID), true)
 		}},
 		{name: "amount as JSON number", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":1.25,"destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":1.25,"destination":{"address":"destination","tag":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
 		}},
 		{name: "negative amount", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"-1","destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"-1","destination":{"address":"destination","tag":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
 		}},
 		{name: "exponent amount", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1e3","destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1e3","destination":{"address":"destination","tag":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
 		}},
 		{name: "leading plus amount", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"+1","destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"+1","destination":{"address":"destination","tag":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
 		}},
 		{name: "leading zero amount", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"01.25","destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"01.25","destination":{"address":"destination","tag":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
 		}},
 		{name: "unsupported destination type", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":"destination","type":"contract","tag":null,"memo":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":"destination","type":"contract","tag":null},"fee_policy":"normal","external_id":"payout-1"}`, assetID), true)
 		}},
 		{name: "unsupported fee policy", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
-			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":"destination","tag":null,"memo":null},"fee_policy":"priority"}`, assetID), true)
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":"destination","tag":null},"fee_policy":"priority"}`, assetID), true)
 		}},
 		{name: "unicode idempotency key", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
 			r := jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network":%q,"external_id":"order","asset_ids":[%q]}`, networkID, assetID), true)

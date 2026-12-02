@@ -17,9 +17,9 @@ func TestPublicAPIWithdrawalReorgOverlayReadsReorged(t *testing.T) {
 	withdrawalID := uuid.New()
 	now := time.Date(2026, time.July, 18, 10, 0, 0, 0, time.UTC)
 	store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
-		ID: withdrawalID, NetworkID: uuid.New(), AssetID: uuid.New(),
-		Amount: testutil.MustParseExactAmount("1"), Source: "treasury", DestinationAddress: testBitcoinSignetP2WPKH,
-		DestinationType: "address", FeePolicy: "normal", Status: models.WithdrawalStatusConfirmed,
+		ID: withdrawalID, NetworkID: uuid.New(), Network: "bitcoin", AssetID: uuid.New(), Asset: "btc",
+		Amount: testutil.MustParseExactAmount("1"), DestinationAddress: testBitcoinSignetP2WPKH,
+		FeePolicy: "normal", Status: models.WithdrawalStatusConfirmed,
 		EffectiveStatus: "reorged",
 		CreatedAt:       now, UpdatedAt: now,
 	}}

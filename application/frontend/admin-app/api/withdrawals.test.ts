@@ -27,7 +27,7 @@ const submission = () => ({
   submission_id: SUBMISSION_ID,
   asset_id: ASSET_ID,
   amount: "125.500000",
-  destination: { type: "address", address: ADDRESS, tag: "" },
+  destination: { address: ADDRESS, tag: "" },
   fee_policy: "normal",
   reason: "payout batch 7",
 });
@@ -40,7 +40,7 @@ type Sent = { url: string; method: string; headers: Record<string, string>; body
 function consoleWith(
   options: {
     audit?: { ok: boolean; error?: string };
-    backend?: () => Response;
+    backend?: (url: string) => Response;
     ownRows?: Array<Record<string, unknown>> | Error | ((sql: string) => Array<Record<string, unknown>>);
   } = {},
 ) {
@@ -82,7 +82,7 @@ function consoleWith(
       headers: { ...(init?.headers as Record<string, string>) },
       body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body,
     });
-    if (options.backend) return options.backend();
+    if (options.backend) return options.backend(String(url));
     return new Response(JSON.stringify(queued), {
       status: 202,
       headers: { "content-type": "application/json" },
@@ -147,6 +147,7 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
     [
       `GET ${CONSOLE_API_BASE}/withdrawals/:id/shortfall`,
       `GET ${CONSOLE_API_BASE}/withdrawals/destination-check`,
+      `GET ${CONSOLE_API_BASE}/withdrawals/fee-estimate`,
       `GET ${CONSOLE_API_BASE}/withdrawals/options`,
       `POST ${CONSOLE_API_BASE}/withdrawals`,
     ],
@@ -184,10 +185,9 @@ test("evidence is written before the backend is called and carries every field",
   assert.equal(row.actor_id, "ops@example.com");
   assert.deepEqual(row.after_state, {
     idempotency_key: SUBMISSION_ID,
-    source: "treasury",
     asset_id: ASSET_ID,
     amount: "125.500000",
-    destination: { type: "address", address: ADDRESS, tag: null },
+    destination: { address: ADDRESS, tag: null },
     fee_policy: "normal",
     reason: "payout batch 7",
   });
@@ -215,10 +215,9 @@ test("the backend receives exactly the contract's request, with the key in the h
   });
   // The amount stays the operator's string, the console's own fields stay behind, and an absent tag is omitted, not null.
   assert.deepEqual(request.body, {
-    source: "treasury",
-    asset_id: ASSET_ID,
+    asset: ASSET_ID,
     amount: "125.500000",
-    destination: { type: "address", address: ADDRESS },
+    destination: { address: ADDRESS },
     fee_policy: "normal",
     external_id: `console:${SUBMISSION_ID}`,
   });
@@ -226,10 +225,9 @@ test("the backend receives exactly the contract's request, with the key in the h
   const tagged = consoleWith();
   await post(tagged, {
     ...submission(),
-    destination: { type: "address", address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH", tag: "12345" },
+    destination: { address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH", tag: "12345" },
   });
   assert.deepEqual((tagged.requests[0].body as { destination: unknown }).destination, {
-    type: "address",
     address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
     tag: 12345,
   });
@@ -340,6 +338,7 @@ test("New payout lists what the backend pays out now, named and coded by the con
   assert.equal(c.rows.length, 0, "a read wrote evidence");
   const usdc = options.find((option) => option.value === "a-usdc")!;
   assert.deepEqual([usdc.coinCode, usdc.destinationType, usdc.usesTag, usdc.decimals], ["usdc", "wallet_owner", false, 6]);
+  assert.ok(options.every((option) => !option.takesFeePolicy), "a network that is not EVM offers a payout speed");
 
   // Every page, then nothing more.
   const paged = await payoutChoices([
@@ -448,15 +447,33 @@ test("a queued payout's own read names what its asset's queue is short, and who 
     const answer = await shortfallOf(c, who);
     assert.equal(answer.status, 200);
     assert.equal(answer.headers["cache-control"], "no-store");
-    assert.deepEqual(answer.body, { can_top_up: canTopUp, shortfalls: [{
+    assert.deepEqual(answer.body, { can_top_up: canTopUp, waiting_reason: null, shortfalls: [{
       network_id: NETWORK_ID, asset_id: ASSET_ID, symbol: "USDT", queued: "125.500000", queued_count: 1, payable: "100.25", shortfall: "25.25",
     }] });
   }
   // A payout past the queue, or an asset the treasury can fund, is short of nothing.
   assert.deepEqual((await shortfallOf(consoleWith({ ownRows: shortOf("broadcast"), backend: treasuryOverview("1") }), merchant)).body,
-    { shortfalls: [], can_top_up: true });
+    { shortfalls: [], can_top_up: true, waiting_reason: null });
   assert.deepEqual((await shortfallOf(consoleWith({ ownRows: shortOf("queued"), backend: treasuryOverview("125.5") }), merchant)).body,
-    { shortfalls: [], can_top_up: true });
+    { shortfalls: [], can_top_up: true, waiting_reason: null });
+});
+
+// PAYOUT-HOLD-VISIBLE: the page names a hold no lane wrote down, read from the merchant API's waiting_reason.
+test("a queued payout's own read says why it waits, as getPayout answers it", async () => {
+  const held = (url: string) => (new URL(url).pathname === `/api/v1/payouts/${PAYOUT_ID}`
+    ? Response.json({ id: PAYOUT_ID, status: "queued", waiting_reason: "needs_operator" })
+    : treasuryOverview("125.5")());
+  const reasonOf = async (c: ReturnType<typeof consoleWith>, who: unknown) =>
+    ((await shortfallOf(c, who)).body as { waiting_reason?: unknown }).waiting_reason;
+  for (const who of [session("merchant", ["withdrawals:show", "custom:balances.read"]), session("auditor", ["withdrawals:show"])]) {
+    const c = consoleWith({ ownRows: shortOf("queued"), backend: held });
+    assert.equal(await reasonOf(c, who), "needs_operator");
+    assert.ok(c.requests.some((request) => request.method === "GET" && new URL(request.url).pathname === `/api/v1/payouts/${PAYOUT_ID}`));
+  }
+  // Past the queue nothing holds it, and the backend is not asked.
+  const sent = consoleWith({ ownRows: shortOf("broadcast"), backend: held });
+  assert.equal(await reasonOf(sent, session("merchant", ["withdrawals:show"])), null);
+  assert.deepEqual(sent.requests, []);
 });
 
 test("the payout shortfall needs withdrawals:show, a payout id, and the balances key to read a balance", async () => {
@@ -464,10 +481,13 @@ test("the payout shortfall needs withdrawals:show, a payout id, and the balances
   const refused = await shortfallOf(c, session("merchant", ["custom:balances.read", "custom:treasury.receive", "withdrawals:list"]));
   assert.equal(refused.status, 403);
   assert.equal((await shortfallOf(c, session("operator", ["withdrawals:show"]), "not-a-uuid")).status, 400);
-  // Unknown, not none: without the balances key the payable is not this session's to read.
+  assert.deepEqual([c.queries, c.requests], [[], []], "a refused read reached the database or the backend");
+  // Unknown, not none: without the balances key the payable is not this session's to read; why it waits is.
   const blind = await shortfallOf(c, session("auditor", ["withdrawals:show", "custom:treasury.receive"]));
-  assert.deepEqual(blind.body, { shortfalls: null, can_top_up: true });
-  assert.deepEqual([c.queries, c.requests], [[], []], "a refused or blind read reached the database or the backend");
+  assert.deepEqual(blind.body, { shortfalls: null, can_top_up: true, waiting_reason: null });
+  assert.deepEqual(c.queries.map((query) => query.sql), [PAYOUT_SQL], "a blind read reached the balances");
+  assert.deepEqual(c.requests.map((request) => new URL(request.url).pathname), [`/api/v1/payouts/${PAYOUT_ID}`],
+    "a blind read reached the treasury overview");
 
   const missing = consoleWith({ ownRows: [], backend: treasuryOverview("1") });
   assert.equal((await shortfallOf(missing, session("operator", ["withdrawals:show", "custom:balances.read"]))).status, 404);
@@ -477,4 +497,38 @@ test("the payout shortfall needs withdrawals:show, a payout id, and the balances
   const failed = await shortfallOf(broken, session("operator", ["withdrawals:show", "custom:balances.read"])).finally(() => { console.error = realError; });
   assert.equal(failed.status, 503);
   assert.doesNotMatch(JSON.stringify(failed.body), /db\.internal/);
+});
+
+const estimateOf = (c: ReturnType<typeof consoleWith>, who: unknown, query: Record<string, unknown>) =>
+  call(c, c.routes.find((r) => r.path.endsWith("/withdrawals/fee-estimate"))!, { adminUser: who, query });
+const priced = () => Response.json({
+  network_id: NETWORK_ID, native_symbol: "TRX", fee: "0.345", reserve: "15.4", payable: "0", needs: "15.4", has: "10",
+});
+
+// PAYOUT-FEE-ESTIMATE: the form's fee line, priced by the payout lane's dry run, for whoever may send a payout.
+test("the fee estimate asks the backend for exactly the form's payout, and hides the treasury from a session without balances", async () => {
+  const sender = session("operator", [WITHDRAWALS_CREATE, "custom:balances.read"]);
+  const c = consoleWith({ backend: priced });
+  const answer = await estimateOf(c, sender, { asset_id: ASSET_ID, address: ` ${ADDRESS} `, amount: "25", fee_policy: "fast" });
+  assert.equal(answer.status, 200);
+  assert.equal(answer.headers["cache-control"], "no-store");
+  assert.deepEqual(answer.body, { native_symbol: "TRX", fee: "0.345", reserve: "15.4", payable: "0", needs: "15.4", has: "10" });
+  const url = new URL(c.requests[0].url);
+  assert.equal(url.pathname, "/api/v1/admin/payouts/fee-estimate");
+  assert.deepEqual(Object.fromEntries(url.searchParams), { asset: ASSET_ID, destination: ADDRESS, amount: "25", fee_policy: "fast" });
+  assert.equal(c.requests[0].method, "GET");
+  assert.equal(c.rows.length, 0, "a read wrote evidence");
+
+  const blind = await estimateOf(consoleWith({ backend: priced }), session("merchant", [WITHDRAWALS_CREATE]),
+    { asset_id: ASSET_ID, address: ADDRESS, amount: "25" });
+  assert.deepEqual(blind.body, { native_symbol: "TRX", fee: "0.345", reserve: "15.4", payable: null, needs: "15.4", has: null },
+    "a session that may not read balances learned the treasury's");
+
+  const refused = consoleWith({ backend: priced });
+  assert.equal((await estimateOf(refused, catalogReader, { asset_id: ASSET_ID, address: ADDRESS, amount: "25" })).status, 403);
+  for (const query of [{ address: ADDRESS, amount: "25" }, { asset_id: ASSET_ID, amount: "25" }, { asset_id: ASSET_ID, address: ADDRESS, amount: "1e3" },
+    { asset_id: ASSET_ID, address: ADDRESS, amount: "25", fee_policy: "turbo" }]) {
+    assert.equal((await estimateOf(refused, sender, query)).status, 400, JSON.stringify(query));
+  }
+  assert.deepEqual(refused.requests, [], "a refused or malformed estimate reached the backend");
 });

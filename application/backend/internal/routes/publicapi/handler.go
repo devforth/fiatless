@@ -2,6 +2,7 @@ package publicapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -49,6 +50,7 @@ type Store interface {
 	CreateQueuedWithdrawal(context.Context, repositories.IdempotencyClaim, repositories.CreateWithdrawalParams) (repositories.StoredCommandResponse, error)
 	GetWithdrawalDestinationDescriptor(context.Context, uuid.UUID) (repositories.WithdrawalDestinationDescriptor, error)
 	GetWithdrawal(context.Context, uuid.UUID) (*repositories.WithdrawalRecord, error)
+	ListWithdrawals(context.Context, repositories.WithdrawalListQuery) ([]repositories.WithdrawalRecord, error)
 	RegisterWebhookEndpoint(context.Context, repositories.RegisterWebhookEndpointParams) (repositories.WebhookEndpointRecord, bool, error)
 	ListWebhookEndpoints(context.Context, repositories.WebhookEndpointListQuery) ([]repositories.WebhookEndpointRecord, error)
 	UpdateWebhookEndpoint(context.Context, uuid.UUID, repositories.WebhookEndpointSettings, string) (repositories.WebhookEndpointRecord, error)
@@ -98,6 +100,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/transactions", adaptError(h.ListTransactions))
 	router.Handle("GET /api/v1/transactions/{id}", adaptError(h.GetTransaction))
 	router.Handle("POST /api/v1/payouts", adaptError(h.CreateWithdrawal))
+	router.Handle("GET /api/v1/payouts", adaptError(h.ListWithdrawals))
 	router.Handle("GET /api/v1/payouts/{id}", adaptError(h.GetWithdrawal))
 	router.Handle("POST /api/v1/webhook-endpoints", adaptError(h.RegisterWebhookEndpoint))
 	router.Handle("GET /api/v1/webhook-endpoints", adaptError(h.ListWebhookEndpoints))
@@ -352,24 +355,8 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 		}
 		query.TxHash = raw
 	}
-	if raw, ok := singleQueryValue(values, "created_from"); ok {
-		createdFrom, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			return invalidField("created_from", err)
-		}
-		createdFrom = createdFrom.UTC()
-		query.CreatedFrom = &createdFrom
-	}
-	if raw, ok := singleQueryValue(values, "created_to"); ok {
-		createdTo, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			return invalidField("created_to", err)
-		}
-		createdTo = createdTo.UTC()
-		query.CreatedTo = &createdTo
-	}
-	if query.CreatedFrom != nil && query.CreatedTo != nil && !query.CreatedFrom.Before(*query.CreatedTo) {
-		return invalidField("created_from", errors.New("must be before created_to"))
+	if query.CreatedFrom, query.CreatedTo, err = createdWindow(values); err != nil {
+		return err
 	}
 	records, err := h.store.ListTransactions(r.Context(), query)
 	if err != nil {
@@ -407,37 +394,54 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	descriptor, err := h.store.GetWithdrawalDestinationDescriptor(r.Context(), request.AssetID)
+	var networkID *uuid.UUID
+	if request.Network != "" {
+		resolved, err := h.resolveNetwork(r.Context(), "network", request.Network)
+		if err != nil {
+			return err
+		}
+		networkID = &resolved
+	}
+	assetID, err := h.store.ResolveAsset(r.Context(), "asset", request.Asset, networkID)
 	if err != nil {
 		return err
+	}
+	descriptor, err := h.store.GetWithdrawalDestinationDescriptor(r.Context(), assetID)
+	if err != nil {
+		return err
+	}
+	// An asset named by its id still pays on the network the request names, or on none.
+	if networkID != nil && *networkID != descriptor.NetworkID {
+		return invalidField("asset", errors.New("names no asset on the network the request names"))
+	}
+	if request.FeePolicy != string(models.WithdrawalFeePolicyNormal) && !withdrawaldestination.TakesFeePolicy(descriptor.ChainCode) {
+		return invalidField("fee_policy", errors.New("only an EVM network's payout takes slow or fast"))
 	}
 	validatedDestination, err := withdrawaldestination.Validate(withdrawaldestination.Config{
 		ChainCode:       descriptor.ChainCode,
 		Network:         descriptor.Network,
 		AssetStandard:   descriptor.AssetStandard,
-		DestinationType: models.WithdrawalDestinationType(request.Destination.Type),
+		DestinationType: withdrawaldestination.DestinationTypeFor(descriptor.AssetStandard),
 		Address:         request.Destination.Address,
 		Tag:             request.Destination.Tag,
-		Memo:            request.Destination.Memo,
 	})
 	if err != nil {
 		return invalidField(destinationField(err), err)
 	}
 	request.Destination.Address = validatedDestination.CanonicalAddress
 	request.Destination.Tag = validatedDestination.Tag
-	request.Destination.Memo = validatedDestination.Memo
+	// Hashed by the ids: naming the network and the asset by code, by id, or the network not at all is one request.
+	request.Network, request.Asset = descriptor.NetworkID.String(), assetID.String()
 	hash, err := canonicalRequestHash(request)
 	if err != nil {
 		return err
 	}
 	claim := newIdempotencyClaim(key, createWithdrawalOperation, hash)
 	stored, err := h.store.CreateQueuedWithdrawal(r.Context(), claim, repositories.CreateWithdrawalParams{
-		AssetID:            request.AssetID,
+		AssetID:            assetID,
 		Amount:             amount,
 		DestinationAddress: request.Destination.Address,
-		DestinationType:    request.Destination.Type,
 		DestinationTag:     request.Destination.Tag,
-		DestinationMemo:    request.Destination.Memo,
 		FeePolicy:          request.FeePolicy,
 		RequestedBy:        principal.KeyID(),
 		ExternalID:         &request.ExternalID,
@@ -445,11 +449,102 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	// A repeat, by its key or its external_id, answers with the payout as it is now, as getPayout does.
+	if stored.Replayed {
+		record, err := h.store.GetWithdrawal(r.Context(), stored.ResourceID)
+		if err != nil {
+			return err
+		}
+		if stored.Body, err = json.Marshal(toWithdrawalResponse(*record)); err != nil {
+			return err
+		}
+	}
 	return writeStoredCommand(w, stored)
 }
 
 func (h *Handler) GetWithdrawal(w http.ResponseWriter, r *http.Request) error {
 	return getByID(w, r, h.store.GetWithdrawal, toWithdrawalResponse)
+}
+
+func (h *Handler) ListWithdrawals(w http.ResponseWriter, r *http.Request) error {
+	if _, err := principalFromRequest(r); err != nil {
+		return err
+	}
+	values, err := queryValues(r)
+	if err != nil {
+		return err
+	}
+	if err := validateQuery(values, "external_id", "status", "network", "asset", "created_from", "created_to"); err != nil {
+		return err
+	}
+	page, err := parsePage(values)
+	if err != nil {
+		return err
+	}
+	query := repositories.WithdrawalListQuery{Cursor: page.Cursor, Limit: page.Limit + 1}
+	if raw, ok := singleQueryValue(values, "external_id"); ok {
+		if err := validatePlainValue(raw, 255); err != nil {
+			return invalidField("external_id", err)
+		}
+		query.ExternalID = raw
+	}
+	if raw, ok := singleQueryValue(values, "status"); ok {
+		switch raw {
+		case "queued", "signing", "broadcast", "confirming", "confirmed", "failed", "reorged":
+		default:
+			return invalidField("status", nil)
+		}
+		query.Status = raw
+	}
+	if query.NetworkID, err = h.networkFilter(r.Context(), values); err != nil {
+		return err
+	}
+	if raw, ok := singleQueryValue(values, "asset"); ok {
+		if err := validatePlainValue(raw, maximumCodeLength); err != nil {
+			return invalidField("asset", err)
+		}
+		assetID, err := h.store.ResolveAsset(r.Context(), "asset", raw, query.NetworkID)
+		if err != nil {
+			return err
+		}
+		query.AssetID = &assetID
+	}
+	if query.CreatedFrom, query.CreatedTo, err = createdWindow(values); err != nil {
+		return err
+	}
+	records, err := h.store.ListWithdrawals(r.Context(), query)
+	if err != nil {
+		return err
+	}
+	records, next := paginate(records, page.Limit, func(record repositories.WithdrawalRecord) (time.Time, uuid.UUID) {
+		return record.CreatedAt, record.ID
+	})
+	responses := make([]withdrawalResponse, 0, len(records))
+	for _, record := range records {
+		responses = append(responses, toWithdrawalResponse(record))
+	}
+	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, next))
+}
+
+// A list's created_from (inclusive) and created_to (exclusive), in UTC; the first must come before the second.
+func createdWindow(values url.Values) (from, to *time.Time, err error) {
+	for _, bound := range []struct {
+		field string
+		into  **time.Time
+	}{{"created_from", &from}, {"created_to", &to}} {
+		if raw, ok := singleQueryValue(values, bound.field); ok {
+			parsed, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return nil, nil, invalidField(bound.field, err)
+			}
+			parsed = parsed.UTC()
+			*bound.into = &parsed
+		}
+	}
+	if from != nil && to != nil && !from.Before(*to) {
+		return nil, nil, invalidField("created_from", errors.New("must be before created_to"))
+	}
+	return from, to, nil
 }
 
 func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
@@ -483,12 +578,15 @@ func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
 	return nil
 }
 
+// The default fee_policy is applied here, before the request hash and the external_id comparison read it.
 func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (ledger.ExactAmount, error) {
-	if request.AssetID == uuid.Nil {
-		return ledger.ExactAmount{}, invalidField("asset_id", nil)
+	if request.Network != "" {
+		if err := validatePlainValue(request.Network, maximumCodeLength); err != nil {
+			return ledger.ExactAmount{}, invalidField("network", err)
+		}
 	}
-	if request.Source != "treasury" {
-		return ledger.ExactAmount{}, invalidField("source", nil)
+	if err := validatePlainValue(request.Asset, maximumCodeLength); err != nil {
+		return ledger.ExactAmount{}, invalidField("asset", err)
 	}
 	if !httpAmountPattern.MatchString(request.Amount) {
 		return ledger.ExactAmount{}, invalidField("amount", errors.New("must be a plain unsigned decimal string"))
@@ -501,29 +599,13 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 	if err := validatePlainValue(request.Destination.Address, 512); err != nil {
 		return ledger.ExactAmount{}, invalidField("destination.address", err)
 	}
-	if request.Destination.Type == "" {
-		request.Destination.Type = "address"
-	}
-	switch request.Destination.Type {
-	// No token_account: outbound derives the token account, so one given here would be misread as an owner.
-	case "address", "wallet_owner":
-	default:
-		return ledger.ExactAmount{}, invalidField("destination.type", nil)
-	}
 	if request.Destination.Tag != nil && (*request.Destination.Tag < 0 || *request.Destination.Tag > 4_294_967_295) {
 		return ledger.ExactAmount{}, invalidField("destination.tag", nil)
 	}
-	if request.Destination.Memo != nil {
-		if *request.Destination.Memo == "" || len(*request.Destination.Memo) > 1024 || !utf8.ValidString(*request.Destination.Memo) {
-			return ledger.ExactAmount{}, invalidField("destination.memo", nil)
-		}
-		if strings.TrimSpace(*request.Destination.Memo) != *request.Destination.Memo {
-			return ledger.ExactAmount{}, invalidField("destination.memo", nil)
-		}
+	if request.FeePolicy == "" {
+		request.FeePolicy = string(models.WithdrawalFeePolicyNormal)
 	}
-	switch request.FeePolicy {
-	case "slow", "normal", "fast":
-	default:
+	if !models.WithdrawalFeePolicy(request.FeePolicy).Valid() {
 		return ledger.ExactAmount{}, invalidField("fee_policy", nil)
 	}
 	if err := validatePlainValue(request.ExternalID, 255); err != nil {
@@ -654,10 +736,6 @@ func destinationField(err error) string {
 	switch {
 	case errors.Is(err, withdrawaldestination.ErrTagNotAllowed), errors.Is(err, withdrawaldestination.ErrInvalidTag):
 		return "destination.tag"
-	case errors.Is(err, withdrawaldestination.ErrMemoNotAllowed):
-		return "destination.memo"
-	case errors.Is(err, withdrawaldestination.ErrDestinationType):
-		return "destination.type"
 	case errors.Is(err, withdrawaldestination.ErrInvalidAddress), errors.Is(err, withdrawaldestination.ErrWrongNetwork),
 		errors.Is(err, withdrawaldestination.ErrUnsupportedType), errors.Is(err, withdrawaldestination.ErrInvalidChecksum),
 		errors.Is(err, withdrawaldestination.ErrUnsafeDestination):

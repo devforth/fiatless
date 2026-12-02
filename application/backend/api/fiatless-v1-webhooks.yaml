@@ -777,9 +777,8 @@ components:
       type: object
       additionalProperties: false
       description: >-
-        Part of what getPayout returns, with the same meanings: payout_id is its id, transaction_id its
-        chain_transaction_id, and failure leaves out retryable. network and asset add the codes of network_id and
-        asset_id.
+        Part of what getPayout returns, with the same meanings: payout_id is its id, and transaction_id the id of
+        its transaction. network and asset are the codes of network_id and asset_id.
       required: [payout_id, network_id, network, asset_id, asset, amount, status]
       properties:
         payout_id:

@@ -89,8 +89,8 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if shown.WaitingReason == nil || *shown.WaitingReason != "set_aside" {
-			t.Fatalf("the API shows the fenced payout waiting for %+v, want set_aside", shown)
+		if shown.WaitingReason == nil || *shown.WaitingReason != "needs_operator" {
+			t.Fatalf("the API shows the fenced payout waiting for %+v, want needs_operator", shown)
 		}
 	})
 

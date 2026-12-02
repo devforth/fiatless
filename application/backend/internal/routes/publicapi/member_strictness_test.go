@@ -62,7 +62,7 @@ func TestABodyWithACaseVariantOrRepeatedMemberIsRefused(t *testing.T) {
 
 	payouts := &fakePublicAPIStore{}
 	response := post(newTestHandler(payouts).CreateWithdrawal, "/api/v1/payouts",
-		`{"source":"treasury","asset_id":"40000000-0000-0000-0000-000000000004","amount":"1","fee_policy":"normal",`+
+		`{"asset":"40000000-0000-0000-0000-000000000004","amount":"1",`+
 			`"destination":{"address":"tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx","address":"tb1qother"}}`)
 	if response.Code != http.StatusBadRequest || len(payouts.calls) != 0 {
 		t.Fatalf("a payout naming its destination address twice = %d with store calls %v, want 400 first",

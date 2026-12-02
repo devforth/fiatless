@@ -36,7 +36,6 @@ var (
 	ErrDestinationType      = errors.New("destination type is not allowed for this asset")
 	ErrTagNotAllowed        = errors.New("destination tag is not allowed for this chain")
 	ErrInvalidTag           = errors.New("invalid destination tag")
-	ErrMemoNotAllowed       = errors.New("destination memo is not supported")
 )
 
 func allZero(value []byte) bool {
@@ -48,7 +47,6 @@ func allZero(value []byte) bool {
 	return len(value) > 0
 }
 
-// Memo is carried only to be refused until a chain worker can encode it.
 type Config struct {
 	ChainCode       string
 	Network         models.BlockchainNetwork
@@ -56,14 +54,12 @@ type Config struct {
 	DestinationType models.WithdrawalDestinationType
 	Address         string
 	Tag             *int64
-	Memo            *string
 }
 
 type Result struct {
 	CanonicalAddress string
 	AddressType      AddressType
 	Tag              *int64
-	Memo             *string
 	// Bitcoin only: the output script, whose dust limit bounds the amount.
 	ScriptPubKey []byte
 }
@@ -86,9 +82,6 @@ func Validate(config Config) (Result, error) {
 	}
 	if config.Address == "" {
 		return Result{}, fmt.Errorf("%w: empty value", ErrInvalidAddress)
-	}
-	if config.Memo != nil {
-		return Result{}, ErrMemoNotAllowed
 	}
 	if err := validateDestinationType(chainFamily, config.AssetStandard, config.DestinationType); err != nil {
 		return Result{}, err
@@ -135,6 +128,21 @@ func Validate(config Config) (Result, error) {
 		result.Tag = &tag
 	}
 	return result, nil
+}
+
+// The one destination type an asset takes: a Solana token pays its owner's address, whose token account outbound
+// derives; every other asset pays the address itself.
+func DestinationTypeFor(standard models.AssetStandard) models.WithdrawalDestinationType {
+	if standard == models.AssetStandardSolanaSPL || standard == models.AssetStandardSolanaToken2022 {
+		return models.WithdrawalDestinationWalletOwner
+	}
+	return models.WithdrawalDestinationAddress
+}
+
+// Only the EVM lane prices a payout by its fee_policy; every other family pays its one fee.
+func TakesFeePolicy(chainCode string) bool {
+	chainFamily, err := resolveFamily(chainCode)
+	return err == nil && chainFamily == familyEVM
 }
 
 func validateConfig(config Config) (family, error) {

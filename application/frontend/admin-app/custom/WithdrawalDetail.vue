@@ -117,11 +117,14 @@ const now = ref(Date.now());
 const short = ref<Shortfall | null>(null);
 const canTopUp = ref(false);
 const coinId = ref("");
+// Why a queued payout waits, as the backend reads it (the same route); null while unread or nothing holds it.
+const waitingReason = ref<string | null>(null);
 
 const amount = computed(() => formatAssetAmount(record.value?.amount));
 const symbol = computed(() => (typeof record.value?._asset_symbol === "string" ? record.value._asset_symbol : ""));
 const row = computed(() => payoutRow(record.value ?? {}, { canReadDestination: canReadDestination.value, now: now.value }));
-const mark = computed(() => payoutMark(record.value ?? {}));
+const explained = computed(() => ({ ...(record.value ?? {}), _waiting_reason: waitingReason.value }));
+const mark = computed(() => payoutMark(explained.value));
 const dots = computed(() => payoutDots(record.value ?? {}));
 const toOnTop = computed(() => typeof record.value?.tx_hash === "string" && record.value.tx_hash !== "");
 const explorerUrl = computed(() => (typeof record.value?.[EXPLORER_TX_ANNOTATION] === "string" ? String(record.value[EXPLORER_TX_ANNOTATION]) : ""));
@@ -140,7 +143,7 @@ const topUpHref = computed(() => {
 const completed = computed(() => (typeof record.value?.completed_at === "string" ? record.value.completed_at : null));
 const lineDetail = computed(() => (record.value?.status === "confirmed" && mark.value.tone === "good" ? agoText(completed.value, now.value) : mark.value.reason));
 const lineTitle = computed(() => (record.value?.status === "confirmed" ? row.value.at : undefined));
-const details = computed(() => payoutDetails(record.value ?? {}, {
+const details = computed(() => payoutDetails(explained.value, {
   canReadDestination: canReadDestination.value, canReadTag: can(core.adminUser, "field:withdrawals.destination_tag"), now: now.value,
   inTreasury: shortfall.value && short.value ? holding(short.value.payable, short.value.symbol) : null,
 }));
@@ -151,6 +154,7 @@ const chainRecord = computed(() => (typeof record.value?.chain_transaction_id ==
 async function readShortfall(payout: Row) {
   if (payout.status !== "queued") {
     short.value = null;
+    waitingReason.value = null;
     return;
   }
   try {
@@ -158,8 +162,10 @@ async function readShortfall(payout: Row) {
     const body = response.ok ? await response.json() : null;
     short.value = Array.isArray(body?.shortfalls) ? body.shortfalls[0] ?? null : null;
     canTopUp.value = body?.can_top_up === true;
+    waitingReason.value = typeof body?.waiting_reason === "string" ? body.waiting_reason : null;
   } catch {
     short.value = null;
+    waitingReason.value = null;
   }
   if (short.value && canTopUp.value && !coinId.value && can(core.adminUser, "custom:reference.read")) {
     try {

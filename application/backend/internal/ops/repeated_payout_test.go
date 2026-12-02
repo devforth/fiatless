@@ -64,7 +64,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 }
 
 // C-06: an outflow an incident names, acknowledged or not, that pays a queued payout exactly holds it out of every
-// claim, set_aside, until release-repeated-payout states it paid something else: one audit row, one release row.
+// claim, needs_operator, until release-repeated-payout states it paid something else: one audit row, one release row.
 func TestAPayoutAnOutflowAlreadyPaidWaitsUntilAnOperatorReleasesIt(t *testing.T) {
 	for _, kind := range []string{"outside_outflow", "reserved_input_spent", "failed_payout_landed"} {
 		t.Run(kind, func(t *testing.T) {
@@ -81,8 +81,8 @@ func TestAPayoutAnOutflowAlreadyPaidWaitsUntilAnOperatorReleasesIt(t *testing.T)
 					f.payout); got != "queued/0" {
 					t.Fatalf("%s: the payout is %s, want queued with no attempt spent", stage, got)
 				}
-				if got := f.waitingReason(t, f.payout); got != "set_aside" {
-					t.Fatalf("%s: the merchant reads waiting_reason %q, want set_aside", stage, got)
+				if got := f.waitingReason(t, f.payout); got != "needs_operator" {
+					t.Fatalf("%s: the merchant reads waiting_reason %q, want needs_operator", stage, got)
 				}
 			}
 			held("unacknowledged")

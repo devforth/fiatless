@@ -499,6 +499,78 @@ paths:
           $ref: '#/components/responses/InternalError'
 
   /payouts:
+    get:
+      operationId: listPayouts
+      tags: [Payouts]
+      summary: List payouts
+      description: |
+        Returns your payouts, the newest first, each as `getPayout` returns it.
+        Filter by `external_id` to find the payout you sent with it, or by
+        `status` to reconcile after missed webhooks; a payout that has no
+        transaction yet is listed too.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: external_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PayoutStatus'
+        - $ref: '#/components/parameters/Network'
+        - name: asset
+          in: query
+          required: false
+          description: |
+            An asset's `id`, or its `code` in any case, read within `network`
+            when the request names one. A code that names no asset, or more than
+            one, answers `400` with `error.field`, the candidates' ids in its
+            message.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: usdt
+        - name: created_from
+          in: query
+          required: false
+          description: Inclusive RFC 3339 lower time boundary.
+          schema:
+            type: string
+            format: date-time
+        - name: created_to
+          in: query
+          required: false
+          description: Exclusive RFC 3339 upper time boundary.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: One page of payouts, the newest first.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
     post:
       operationId: createPayout
       tags: [Payouts]
@@ -564,10 +636,12 @@ paths:
 
         `external_id`, your own reference for the payout, makes a retry safe
         at any age: every payout keeps it for good, so a repeat with the same
-        `external_id` and body returns the first response, with
-        `Idempotent-Replayed`, however late it comes and whatever its key.
-        With another asset, amount, destination or `fee_policy` it answers
-        `409` with `resource_conflict`, and nothing is queued.
+        `external_id` and body queues nothing and answers with the payout as it
+        is now, with `Idempotent-Replayed`, however late it comes and whatever
+        its key. With another asset, amount, destination or `fee_policy` it
+        answers `409` with `resource_conflict`, and nothing is queued. A
+        payout's `external_id` names that one payout for good, unlike a
+        customer address's, which names a customer: give each payout its own.
       x-required-scopes: [payouts:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -597,19 +671,17 @@ paths:
                   value:
                     id: c17401b0-2256-438c-b9fd-4b860c9216a7
                     network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
-                    source: treasury
+                    network: tron
                     asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    asset: usdt
                     destination:
-                      type: address
                       address: TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA
                       tag: null
-                      memo: null
                     amount: '125.5'
-                    fee_policy: normal
+                    fee_policy: null
                     external_id: payout-48291
                     status: queued
                     waiting_reason: null
-                    chain_transaction_id: null
                     tx_hash: null
                     transaction: null
                     failure: null
@@ -1138,9 +1210,9 @@ components:
       required: false
       description: |
         Optional: the payout's `external_id` already makes a retry safe at any
-        age. A key sent works as on `createWallet`: the same key with the same
-        body returns the first response, another body answers `409` with
-        `idempotency_key_conflict`, and the install keeps it for 24 hours.
+        age. A key sent works as on `createWallet`, except that a repeat answers
+        with the payout as it is now: another body answers `409` with
+        `idempotency_key_conflict`, and the install keeps the key for 24 hours.
       schema:
         type: string
         minLength: 1
@@ -1202,8 +1274,9 @@ components:
         pattern: '^[A-Za-z0-9._-]+$'
     IdempotentReplayed:
       description: >-
-        `true` when the response is the first response to this key, or to this
-        payout's `external_id`.
+        `true` when the call repeats one already answered: by its key, or by a
+        payout's `external_id`. A wallet's repeat returns the first response, a
+        payout's the payout as it is now.
       required: false
       schema:
         type: boolean
@@ -2107,17 +2180,30 @@ components:
     CreatePayoutRequest:
       type: object
       additionalProperties: false
-      required: [source, asset_id, amount, destination, fee_policy, external_id]
+      required: [asset, amount, destination, external_id]
       properties:
-        source:
-          $ref: '#/components/schemas/PayoutSource'
-        asset_id:
+        network:
           type: string
-          format: uuid
+          minLength: 1
+          maxLength: 100
           description: |
-            The asset to pay, which also picks the network; there is no
-            `network_id`. One that is unknown or not active answers `422` with
-            `asset_unavailable`.
+            The network to pay on: its `code`, in any case, or its `id`, from
+            `listNetworks`. Optional: an asset's `id` already names its network.
+            One that names no network of this install answers `400` with
+            `error.field`.
+          example: tron
+        asset:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: |
+            The asset to pay: its `id`, or its `code` in any case, read within
+            `network` when the request names one. A code that names no asset,
+            or more than one (USDT on two networks, a token and its bridged
+            copy), answers `400` with `error.field` and the candidates' ids; it
+            is never guessed. An asset not on `network`, or not active, is
+            refused too.
+          example: usdt
         destination:
           $ref: '#/components/schemas/PayoutDestinationRequest'
         amount:
@@ -2135,28 +2221,22 @@ components:
             format (such as bidirectional or zero-width) and line separator
             characters are refused.
 
-    PayoutSource:
-      type: string
-      enum: [treasury]
-      description: Every payout leaves from your treasury.
-
     FeePolicy:
       type: string
       enum: [slow, normal, fast]
+      default: normal
+      description: |
+        How fast an EVM payout pays to land: `fast` pays a higher priority fee
+        and lands sooner, `slow` a lower one. Only EVM networks take a choice:
+        on Bitcoin, TRON, Solana and XRPL every payout pays its network's one
+        fee, so `slow` or `fast` answers `400` with `error.field`, and a payout
+        shows `null`. Leaving it out is the same request as `normal`.
 
     PayoutDestinationRequest:
       type: object
       additionalProperties: false
       required: [address]
       properties:
-        type:
-          type: string
-          enum: [address, wallet_owner]
-          default: address
-          description: |
-            `wallet_owner` for a Solana token payout, `address` for everything
-            else. Send an owner's address, never a token account: the token
-            account is derived from the owner.
         address:
           type: string
           minLength: 1
@@ -2168,37 +2248,28 @@ components:
             burn addresses are refused. Two spellings of one address are the
             same request.
 
-            For a Solana token payout, send the owner's address. Its token
-            account is derived and checked on chain before signing.
+            For a Solana token payout, send the owner's address, never a token
+            account: its token account is derived from the owner and checked
+            on chain before signing.
         tag:
           type: [integer, 'null']
           minimum: 0
           maximum: 4294967295
-          description: The XRPL destination tag, when the receiver needs one.
-        memo:
-          type: [string, 'null']
-          description: Refused unless null; no network takes a memo yet.
+          description: The XRPL destination tag, when the receiver needs one. Only XRPL takes one.
 
     PayoutDestination:
       type: object
       additionalProperties: false
-      required: [address, type, tag, memo]
+      required: [address, tag]
       properties:
         address:
           type: string
           minLength: 1
           maxLength: 512
-        type:
-          type: string
-          enum: [address, wallet_owner]
         tag:
           type: [integer, 'null']
           minimum: 0
           maximum: 4294967295
-        memo:
-          type: [string, 'null']
-          minLength: 1
-          maxLength: 1024
 
     PayoutStatus:
       type: string
@@ -2222,10 +2293,11 @@ components:
         - treasury_nonce_drift
         - network_unavailable
         - reorg_in_progress
-        - set_aside
+        - needs_operator
         - retry_scheduled
       description: >-
-        Why a `queued` payout waits; each ends without you, and only
+        Why a `queued` payout waits. Each ends without you, and only
+        `needs_operator` waits for a person, the install's operator; only
         `retry_scheduled` follows an attempt that counted.
         `treasury_underfunded`: your balance covers the payout, but the
         treasury cannot fund it yet. It stays `queued` until the treasury can.
@@ -2246,13 +2318,13 @@ components:
         signing short also leaves it here until its next attempt.
         `reorg_in_progress`: a reorg is being resolved on the network, and
         `spendable` is `false` meanwhile.
-        `set_aside`: the payout failed the same way several times and waits for
-        an operator, who returns it to the line or fails it with
-        `failed_by_operator`. It also waits so when a treasury transaction
-        the gateway did not send already moved the payout's amount of its
-        asset to its destination: the operator fails it, so it is not paid
-        twice, or releases it once that transaction proves to pay something
-        else.
+        `needs_operator`: the payout failed the same way several times, or
+        its last send waits for the operator's ruling, and an operator returns
+        it to the line or fails it with `failed_by_operator`. It also waits so
+        when a treasury transaction the gateway did not send already moved the
+        payout's amount of its asset to its destination: the operator fails
+        it, so it is not paid twice, or releases it once that transaction
+        proves to pay something else.
         `retry_scheduled`: an attempt ended without paying, and the payout is
         tried again shortly. Each such attempt counts, and when none is left it
         fails with `failure.code` `attempts_exhausted`.
@@ -2265,19 +2337,23 @@ components:
       additionalProperties: false
       description: >-
         A payout from your treasury. While it waits in `queued`,
-        `waiting_reason` says why.
+        `waiting_reason` says why. The network fee it paid is its
+        `transaction.fee`, in the network's native asset and charged on top of
+        `amount`; a payout whose transaction failed on chain, such as an EVM
+        revert, paid it too. `fee` is null with `raw_fee` set when the fee
+        cannot be read as an amount.
       required:
         - id
         - network_id
+        - network
         - asset_id
-        - source
+        - asset
         - amount
         - destination
         - fee_policy
         - external_id
         - status
         - waiting_reason
-        - chain_transaction_id
         - tx_hash
         - transaction
         - failure
@@ -2292,20 +2368,31 @@ components:
           type: string
           format: uuid
           description: The network of `asset_id`.
-        source:
-          $ref: '#/components/schemas/PayoutSource'
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, as `listNetworks` reports it, such as `tron`.
         asset_id:
           type: string
           format: uuid
+        asset:
+          type: string
+          minLength: 1
+          description: >-
+            The asset's `code`, as `listAssets` reports it, such as `usdt`. Two
+            assets of one network can share a code; `asset_id` names the one.
         destination:
           $ref: '#/components/schemas/PayoutDestination'
         amount:
           $ref: '#/components/schemas/ExactAmountString'
         fee_policy:
-          $ref: '#/components/schemas/FeePolicy'
+          oneOf:
+            - $ref: '#/components/schemas/FeePolicy'
+            - type: 'null'
+          description: The payout's `fee_policy` on an EVM network; null on every other, where it decides nothing.
         external_id:
           type: [string, 'null']
-          description: Your reference for the payout, as you sent it; null without one.
+          description: Your reference for the payout, as you sent it.
         status:
           $ref: '#/components/schemas/PayoutStatus'
         waiting_reason:
@@ -2314,11 +2401,7 @@ components:
             - type: 'null'
           description: >-
             Why a `queued` payout waits; null while nothing holds it, in any
-            other status, and in the `202` of `createPayout`.
-        chain_transaction_id:
-          type: [string, 'null']
-          format: uuid
-          description: The `id` of the payout's transaction, once linked.
+            other status, and in the `202` of a new payout.
         tx_hash:
           type: [string, 'null']
           description: The transaction hash, once sent.
@@ -2326,15 +2409,14 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Transaction'
             - type: 'null'
-          description: The linked transaction, as `getTransaction` returns it.
+          description: The linked transaction, as `getTransaction` returns it; its `id` is the transaction's id.
         failure:
           oneOf:
-            - $ref: '#/components/schemas/AsyncFailure'
+            - $ref: '#/components/schemas/PayoutFailure'
             - type: 'null'
           examples:
             - code: failed_by_operator
               message: An operator failed this payout because it could not be paid; nothing was sent, and its amount and fee are available again.
-              retryable: false
         created_at:
           type: string
           format: date-time
@@ -2344,6 +2426,19 @@ components:
         completed_at:
           type: [string, 'null']
           format: date-time
+
+    PayoutPage:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payout'
+        next_cursor:
+          type: [string, 'null']
+          description: Pass it back as `cursor` for the next page; null on the last page.
 
     ExactAmountString:
       type: string
@@ -2441,20 +2536,76 @@ components:
           scanner_stale: false
           scanner_lag: 0
 
-    AsyncFailure:
+    PayoutFailure:
       type: object
       additionalProperties: false
-      required: [code, message, retryable]
+      description: Why a payout failed. A failed payout is final; create a new one to try again.
+      required: [code, message]
       properties:
         code:
-          type: string
-          pattern: '^[a-z][a-z0-9_]*$'
+          $ref: '#/components/schemas/PayoutFailureCode'
         message:
           type: string
           minLength: 1
           description: A message for people; never a provider's response, a secret or a stack trace.
-        retryable:
-          type: boolean
+
+    PayoutFailureCode:
+      type: string
+      description: Why the payout failed; branch on it, not on `message`.
+      enum:
+        - insufficient_balance
+        - attempts_exhausted
+        - failed_by_operator
+        - protocol_execution_failed
+        - signing_failed
+        - network_not_wired
+        - nonce_consumed_elsewhere
+        - coins_spent_elsewhere
+        - amount_below_dust_limit
+        - token_refuses_the_transfer
+        - token_refuses_the_treasury
+        - node_refuses_the_transfer
+        - destination_account_below_reserve
+        - destination_account_not_found
+        - destination_tag_required
+        - destination_refuses_the_sender
+        - trust_line_is_frozen_by_the_issuer
+        - trust_line_is_frozen_by_this_deployment
+        - holder_is_not_authorized_by_the_issuer
+        - trust_line_limit_leaves_no_room
+        - issuer_is_not_approved
+        - asset_is_not_an_xrpl_issued_currency
+        - issuer_global_freeze
+        - issuer_transfer_fee_unsupported
+        - issuer_blocks_rippling
+        - payout_failed
+      x-enum-descriptions:
+        insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
+        attempts_exhausted: Every attempt was spent and no transaction of the payout reached the chain.
+        failed_by_operator: The operator failed a payout that could never be paid; nothing it signed can land, and its amount and fee are available again.
+        protocol_execution_failed: The transaction is on chain but moved nothing to the destination, such as an EVM revert; its fee was spent.
+        signing_failed: The install could not sign the transaction; nothing was sent.
+        network_not_wired: No payout sender runs for the network; nothing was signed or sent.
+        nonce_consumed_elsewhere: On EVM, another treasury transaction took the payout's nonce, so it can never land; the operator failed it on the chain's proof.
+        coins_spent_elsewhere: On Bitcoin, another transaction spent a coin the payout's transaction spends, so it can never land; the operator failed it.
+        amount_below_dust_limit: On Bitcoin, the amount is below the destination's dust limit, which no node relays.
+        token_refuses_the_transfer: On TRON or EVM, the token refuses this destination or amount, as under its issuer's blacklist; never signed, no fee paid.
+        token_refuses_the_treasury: On TRON or EVM, the token refuses every transfer from the treasury, as under its issuer's freeze or a pause; never signed, no fee paid.
+        node_refuses_the_transfer: On Solana or XRPL, the network's node would refuse the payout; never signed, no fee paid.
+        destination_account_below_reserve: On XRPL, the destination has no account and the payout is below the base reserve a payment that creates one must carry.
+        destination_account_not_found: On XRPL, the destination has no account, and only an XRP payment of at least the base reserve creates one.
+        destination_tag_required: On XRPL, the destination takes only payments that carry a destination tag.
+        destination_refuses_the_sender: On XRPL, the destination takes payments only from senders it authorized, and the treasury is not one.
+        trust_line_is_frozen_by_the_issuer: On XRPL, the issuer froze the treasury's trust line.
+        trust_line_is_frozen_by_this_deployment: On XRPL, the treasury froze its own trust line.
+        holder_is_not_authorized_by_the_issuer: On XRPL, the issuer has not authorized the treasury to hold the currency.
+        trust_line_limit_leaves_no_room: On XRPL, a trust line's limit leaves no room for the amount.
+        issuer_is_not_approved: On XRPL, the currency's issuer is not one this install pays.
+        asset_is_not_an_xrpl_issued_currency: On XRPL, the asset is not an issued currency the trust line can carry.
+        issuer_global_freeze: On XRPL, the issuer set Global Freeze on its currency.
+        issuer_transfer_fee_unsupported: On XRPL, the issuer charges a transfer fee, which this install does not pay.
+        issuer_blocks_rippling: On XRPL, the issuer set NoRipple on both trust lines, so the payment cannot pass through it.
+        payout_failed: The payout failed without a recorded reason.
 
     ErrorCode:
       type: string

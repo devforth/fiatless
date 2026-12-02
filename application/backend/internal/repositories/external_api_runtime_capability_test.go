@@ -92,8 +92,8 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 				ExternalID: testutil.NewExternalID(),
 				AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 				DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
-				DestinationType:    "address", FeePolicy: "normal",
-				RequestedBy: "runtime-capability-test",
+				FeePolicy:          "normal",
+				RequestedBy:        "runtime-capability-test",
 			},
 		)
 		if !errors.Is(err, repositories.ErrAssetUnavailable) {
@@ -152,8 +152,8 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		ExternalID: testutil.NewExternalID(),
 		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 		DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
-		DestinationType:    "address", FeePolicy: "normal",
-		RequestedBy: "runtime-capability-test",
+		FeePolicy:          "normal",
+		RequestedBy:        "runtime-capability-test",
 	}
 	withdrawal, err := enabled.CreateQueuedWithdrawal(
 		context.Background(), withdrawalClaim, withdrawalParams,
@@ -237,8 +237,8 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
-			DestinationType:    "address", FeePolicy: "normal",
-			RequestedBy: "revision-gate-test",
+			FeePolicy:          "normal",
+			RequestedBy:        "revision-gate-test",
 		})
 	if err != nil {
 		t.Fatalf("a withdrawal of an asset a later listing moved: %v", err)

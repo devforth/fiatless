@@ -347,8 +347,8 @@ func (api listingAPI) call(method, path, key string, body any) listingReply {
 
 func (api listingAPI) payout(key string, asset uuid.UUID, amount string) listingReply {
 	return api.call(http.MethodPost, "/api/v1/payouts", key, map[string]any{
-		"source": "treasury", "asset_id": asset, "amount": amount, "fee_policy": "normal", "external_id": key,
-		"destination": map[string]any{"type": "address", "address": listingDestination},
+		"asset": asset, "amount": amount, "external_id": key,
+		"destination": map[string]any{"address": listingDestination},
 	})
 }
 

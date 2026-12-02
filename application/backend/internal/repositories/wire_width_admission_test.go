@@ -77,7 +77,7 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 					repositories.CreateWithdrawalParams{
 						ExternalID: testutil.NewExternalID(),
 						AssetID:    asset, Amount: testutil.MustParseExactAmount(amount),
-						DestinationAddress: family.destination, DestinationType: "address", FeePolicy: "normal",
+						DestinationAddress: family.destination, FeePolicy: "normal",
 						RequestedBy: "wire-width-test",
 					})
 			}

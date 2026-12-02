@@ -64,11 +64,14 @@
                   <input id="payout-reason" v-model="reason" class="s-field" type="text" autocomplete="off" aria-required="true" />
                 </div>
 
-                <div class="payout-pick">
+                <!-- Only an EVM network's payouts take a speed; every other network pays its one fee. -->
+                <div v-if="asset?.takesFeePolicy" class="payout-pick">
                   <p class="s-label">Fee</p>
                   <Segmented label="Fee" :model-value="feePolicy" @update:model-value="chooseFee"
                     :options="FEE_POLICIES.map((policy) => ({ id: policy, label: feeLabel(policy) }))" />
                 </div>
+                <p v-if="fee" class="s-muted payout-hint">{{ fee }}</p>
+                <p v-if="blocked" class="s-warn payout-hint">{{ blocked }}</p>
               </div>
 
               <div v-if="asset && mayReadBalance" class="payout-available">
@@ -103,7 +106,7 @@
             <div><dt>To</dt><dd>{{ submission.destination.address }}</dd></div>
             <div><dt>Network</dt><dd><ChainDot :chain="network.chain" small /><span class="min-w-0">{{ network.title }}</span></dd></div>
             <div v-if="asset.usesTag"><dt>Tag</dt><dd>{{ submission.destination.tag ?? 'None' }}</dd></div>
-            <div><dt>Fee</dt><dd>{{ feeLabel(submission.fee_policy) }}</dd></div>
+            <div v-if="submission.fee_policy"><dt>Fee</dt><dd>{{ feeLabel(submission.fee_policy) }}</dd></div>
             <div><dt>Reason</dt><dd>{{ submission.reason }}</dd></div>
           </dl>
           <ul role="list" class="payout-warnings s-rule">
@@ -171,8 +174,9 @@ import { referenceText, usdOf } from "./payoutList";
 import type { Rate } from "./rates";
 import { payableOf } from "./treasuryCount";
 import {
-  FEE_POLICIES, errorMessageOf, formProblems, leftAfter, mintSubmissionId, notSpendableReason, payoutNetworks,
-  reviewWarnings, sendPayout, validateTag, type AssetOption, type FeePolicy, type OwnAddress, type WithdrawalSubmission,
+  FEE_POLICIES, errorMessageOf, feeLine, formProblems, leftAfter, mintSubmissionId, notSpendableReason, payoutNetworks,
+  reviewWarnings, sendPayout, treasuryBlock, validateTag, type AssetOption, type FeePolicy, type OwnAddress, type PayoutFee,
+  type WithdrawalSubmission,
 } from "./withdrawalForm";
 import { payoutDots } from "./withdrawalState";
 
@@ -204,8 +208,38 @@ const problems = computed(() => formProblems({
   amount: amount.value, decimals: asset.value?.decimals ?? null, address: address.value, tag: tag.value, tagged: Boolean(asset.value?.usesTag),
 }));
 const ownerHint = computed(() => (asset.value?.destinationType === "wallet_owner" ? "Wallet address, not token account" : ""));
+
+// The fee line and the treasury's verdict for what the form holds, read a moment after it changes; a late answer about
+// an earlier amount is dropped.
+const estimate = ref<PayoutFee | null>(null);
+let estimateTimer: ReturnType<typeof setTimeout> | undefined;
+let estimateRead = 0;
+function readEstimate() {
+  clearTimeout(estimateTimer);
+  estimate.value = null;
+  const read = ++estimateRead;
+  const option = asset.value;
+  const to = address.value.trim();
+  const sum = amount.value.trim();
+  if (!option || sum === "" || to === "" || problems.value.amount || problems.value.to) return;
+  estimateTimer = setTimeout(async () => {
+    const query = new URLSearchParams({ asset_id: option.value, address: to, amount: sum });
+    if (option.takesFeePolicy) query.set("fee_policy", feePolicy.value);
+    try {
+      const response = await fetch(`/admin/api/withdrawals/fee-estimate?${query}`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+      const body = response.ok ? ((await response.json()) as PayoutFee) : null;
+      if (read === estimateRead) estimate.value = body;
+    } catch {
+      // No line and no verdict: the backend still decides when the payout is sent.
+    }
+  }, 400);
+}
+watch([assetId, amount, address, feePolicy], readEstimate);
+const fee = computed(() => feeLine(estimate.value));
+const blocked = computed(() => treasuryBlock(estimate.value, amount.value.trim(), asset.value?.symbol ?? "", asset.value?.standard === "native"));
+
 const ready = computed(() => Boolean(asset.value) && amount.value.trim() !== "" && address.value.trim() !== "" && reason.value.trim() !== "" &&
-  !problems.value.amount && !problems.value.to && !problems.value.tag);
+  !problems.value.amount && !problems.value.to && !problems.value.tag && !blocked.value);
 
 // Available: the payout gates' own figure (fees and what the treasury keeps already off), and why a balance is held.
 const available = ref<string | null>(null);
@@ -318,8 +352,8 @@ function review() {
     submission_id: mintSubmissionId(),
     asset_id: option.value,
     amount: amount.value.trim(),
-    destination: { type: option.destinationType, address: address.value.trim(), tag: checkedTag.value },
-    fee_policy: feePolicy.value,
+    destination: { address: address.value.trim(), tag: checkedTag.value },
+    fee_policy: option.takesFeePolicy ? feePolicy.value : null,
     reason: reason.value.trim(),
   };
   failure.value = "";
@@ -355,7 +389,7 @@ async function send() {
 const live = computed(() => {
   if (step.value === "form") {
     const wrong = problems.value.amount || problems.value.to || problems.value.tag;
-    return wrong ? `Error: ${wrong}` : "";
+    return wrong ? `Error: ${wrong}` : blocked.value ? `Warning: ${blocked.value}` : "";
   }
   return { review: "Review the payout.", done: "Payout queued.", unknown: "The result is unknown." }[step.value];
 });

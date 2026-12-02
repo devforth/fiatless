@@ -48,10 +48,9 @@ type assetResponse struct {
 	Capabilities    assetCapabilitiesResponse `json:"capabilities"`
 }
 
-type asyncFailureResponse struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Retryable bool   `json:"retryable"`
+type payoutFailureResponse struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // The same members, in the same order, as the body createWallet stores for a replay.
@@ -132,30 +131,28 @@ type transactionResponse struct {
 }
 
 type withdrawalDestinationResponse struct {
-	Address string  `json:"address"`
-	Type    string  `json:"type"`
-	Tag     *int64  `json:"tag"`
-	Memo    *string `json:"memo"`
+	Address string `json:"address"`
+	Tag     *int64 `json:"tag"`
 }
 
 type withdrawalResponse struct {
-	ID                 uuid.UUID                       `json:"id"`
-	NetworkID          uuid.UUID                       `json:"network_id"`
-	AssetID            uuid.UUID                       `json:"asset_id"`
-	Source             string                          `json:"source"`
-	Amount             ledger.ExactAmount              `json:"amount"`
-	Destination        withdrawalDestinationResponse   `json:"destination"`
-	FeePolicy          string                          `json:"fee_policy"`
-	ExternalID         *string                         `json:"external_id"`
-	Status             string                          `json:"status"`
-	WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
-	ChainTransactionID *uuid.UUID                      `json:"chain_transaction_id"`
-	TxHash             *string                         `json:"tx_hash"`
-	Transaction        *transactionResponse            `json:"transaction"`
-	Failure            *asyncFailureResponse           `json:"failure"`
-	CreatedAt          time.Time                       `json:"created_at"`
-	UpdatedAt          time.Time                       `json:"updated_at"`
-	CompletedAt        *time.Time                      `json:"completed_at"`
+	ID            uuid.UUID                       `json:"id"`
+	NetworkID     uuid.UUID                       `json:"network_id"`
+	Network       string                          `json:"network"`
+	AssetID       uuid.UUID                       `json:"asset_id"`
+	Asset         string                          `json:"asset"`
+	Amount        ledger.ExactAmount              `json:"amount"`
+	Destination   withdrawalDestinationResponse   `json:"destination"`
+	FeePolicy     *string                         `json:"fee_policy"`
+	ExternalID    *string                         `json:"external_id"`
+	Status        string                          `json:"status"`
+	WaitingReason *models.WithdrawalWaitingReason `json:"waiting_reason"`
+	TxHash        *string                         `json:"tx_hash"`
+	Transaction   *transactionResponse            `json:"transaction"`
+	Failure       *payoutFailureResponse          `json:"failure"`
+	CreatedAt     time.Time                       `json:"created_at"`
+	UpdatedAt     time.Time                       `json:"updated_at"`
+	CompletedAt   *time.Time                      `json:"completed_at"`
 }
 
 type createWalletRequest struct {
@@ -166,18 +163,17 @@ type createWalletRequest struct {
 }
 
 type withdrawalDestinationRequest struct {
-	Address string  `json:"address"`
-	Type    string  `json:"type,omitempty"`
-	Tag     *int64  `json:"tag"`
-	Memo    *string `json:"memo"`
+	Address string `json:"address"`
+	Tag     *int64 `json:"tag"`
 }
 
+// network and asset are codes or ids; the handler hashes the ids they resolve to, and the default fee_policy.
 type createWithdrawalRequest struct {
-	Source      string                       `json:"source"`
-	AssetID     uuid.UUID                    `json:"asset_id"`
+	Network     string                       `json:"network,omitempty"`
+	Asset       string                       `json:"asset"`
 	Amount      string                       `json:"amount"`
 	Destination withdrawalDestinationRequest `json:"destination"`
-	FeePolicy   string                       `json:"fee_policy"`
+	FeePolicy   string                       `json:"fee_policy,omitempty"`
 	ExternalID  string                       `json:"external_id"`
 }
 
@@ -318,25 +314,23 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 	response := withdrawalResponse{
 		ID:        record.ID,
 		NetworkID: record.NetworkID,
+		Network:   record.Network,
 		AssetID:   record.AssetID,
-		Source:    record.Source,
+		Asset:     record.Asset,
 		Amount:    record.Amount,
 		Destination: withdrawalDestinationResponse{
 			Address: record.DestinationAddress,
-			Type:    record.DestinationType,
 			Tag:     record.DestinationTag,
-			Memo:    record.DestinationMemo,
 		},
-		FeePolicy:          record.FeePolicy,
-		ExternalID:         record.ExternalID,
-		Status:             effectiveStatus,
-		WaitingReason:      record.WaitingReason,
-		ChainTransactionID: record.ChainTransactionID,
-		TxHash:             record.TxHash,
-		Failure:            withdrawalFailure(record),
-		CreatedAt:          record.CreatedAt,
-		UpdatedAt:          record.UpdatedAt,
-		CompletedAt:        record.CompletedAt,
+		FeePolicy:     record.ShownFeePolicy(),
+		ExternalID:    record.ExternalID,
+		Status:        effectiveStatus,
+		WaitingReason: record.WaitingReason,
+		TxHash:        record.TxHash,
+		Failure:       withdrawalFailure(record),
+		CreatedAt:     record.CreatedAt,
+		UpdatedAt:     record.UpdatedAt,
+		CompletedAt:   record.CompletedAt,
 	}
 	if record.Transaction != nil {
 		transaction := toTransactionResponse(*record.Transaction)
@@ -345,27 +339,12 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 	return response
 }
 
-func withdrawalFailure(record repositories.WithdrawalRecord) *asyncFailureResponse {
-	if failure := toFailureResponse(record.Failure); failure != nil {
-		return failure
+func withdrawalFailure(record repositories.WithdrawalRecord) *payoutFailureResponse {
+	if failure := record.Failure; failure != nil {
+		return &payoutFailureResponse{Code: failure.Code, Message: failure.Message}
 	}
 	if record.Status != models.WithdrawalStatusFailed {
 		return nil
 	}
-	return &asyncFailureResponse{
-		Code:      "payout_failed",
-		Message:   "payout failed",
-		Retryable: false,
-	}
-}
-
-func toFailureResponse(failure *repositories.ExternalFailure) *asyncFailureResponse {
-	if failure == nil {
-		return nil
-	}
-	return &asyncFailureResponse{
-		Code:      failure.Code,
-		Message:   failure.Message,
-		Retryable: failure.Retryable,
-	}
+	return &payoutFailureResponse{Code: "payout_failed", Message: "payout failed"}
 }

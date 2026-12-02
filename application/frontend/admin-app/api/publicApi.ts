@@ -6,7 +6,7 @@ import { callFiatless } from "./fiatless.js";
 import type { Rate, RateStatus } from "../custom/rates.js";
 import type { CountSubmission, TreasuryAsset, TreasuryNetwork } from "../custom/treasuryCount.js";
 import type { PaymentArrivals } from "../custom/paymentArrivals.js";
-import type { WithdrawalSubmission } from "../custom/withdrawalForm.js";
+import type { PayoutFee, WithdrawalSubmission } from "../custom/withdrawalForm.js";
 import type { BindingState, LeftBehind, TreasuryBinding } from "../custom/treasuryBinding.js";
 
 type Body = Record<string, unknown>;
@@ -23,6 +23,8 @@ export const OPERATIONS = {
   setRateSourceState: { method: "POST", path: "/rates/sources" },
   listBalances: { method: "GET", path: "/balances" },
   createPayout: { method: "POST", path: "/payouts" },
+  getPayout: { method: "GET", path: "/payouts/{id}" },
+  estimatePayoutFee: { method: "GET", path: "/admin/payouts/fee-estimate" },
   getTreasury: { method: "GET", path: "/admin/treasury" },
   countTreasury: { method: "POST", path: "/treasury/counts", rule: true },
   failPayout: { method: "POST", path: "/admin/payouts/{id}/fail" },
@@ -136,6 +138,19 @@ export function payoutOf(body: Json): { id: string; status: string } {
   return { id: String(body?.id ?? ""), status: String(body?.status ?? "") };
 }
 
+/** A payout's expected network fee and what the treasury needs for it, in the native asset (PayoutFeeEstimate). */
+export function payoutFeeOf(body: Json): PayoutFee {
+  return {
+    native_symbol: String(body?.native_symbol ?? ""), fee: textOrNull(body?.fee), reserve: String(body?.reserve ?? "0"),
+    payable: String(body?.payable ?? "0"), needs: String(body?.needs ?? "0"), has: textOrNull(body?.has),
+  };
+}
+
+/** A payout's status and why it waits, as the backend's own fences read it; null while nothing holds it. */
+export function payoutWaitOf(body: Json): { status: string; waiting_reason: string | null } {
+  return { status: String(body?.status ?? ""), waiting_reason: textOrNull(body?.waiting_reason) };
+}
+
 export function arrivalsReviewOf(body: Json): { arrivals: PaymentArrivals[] } {
   if (!Array.isArray(body?.arrivals)) throw new Error("the backend sent no review");
   return {
@@ -183,6 +198,8 @@ export const READERS = {
   setRateSourceState: doneOf,
   listBalances: balancesOf,
   createPayout: payoutOf,
+  getPayout: payoutWaitOf,
+  estimatePayoutFee: payoutFeeOf,
   getTreasury: treasuryOf,
   countTreasury: countOf,
   failPayout: doneOf,
@@ -206,15 +223,15 @@ export function refusalOf(operation: Operation, status: number, body: Json): Bod
 
 // ---- What the console sends ----
 
-/** The backend's CreatePayoutRequest and nothing else: it has additionalProperties: false. */
+/** The backend's CreatePayoutRequest and nothing else: it has additionalProperties: false. The asset's id names its
+ * network, and the backend derives the destination's type from the asset. */
 export function createPayoutRequest(submission: WithdrawalSubmission) {
-  const { type, address, tag } = submission.destination;
+  const { address, tag } = submission.destination;
   return {
-    source: "treasury",
-    asset_id: submission.asset_id,
+    asset: submission.asset_id,
     amount: submission.amount,
-    destination: tag === null ? { type, address } : { type, address, tag },
-    fee_policy: submission.fee_policy,
+    destination: tag === null ? { address } : { address, tag },
+    ...(submission.fee_policy === null ? {} : { fee_policy: submission.fee_policy }),
     // console:<submission id>: the backend replays a reference at any age, the key for 24 hours only.
     external_id: `console:${submission.submission_id}`,
   };
@@ -280,6 +297,12 @@ export function assetPageQuery(cursor: string): URLSearchParams {
 
 export const balancesQuery = (networkId: string) => new URLSearchParams({ network: networkId });
 
+export function payoutFeeQuery(question: { asset_id: string; address: string; amount: string; fee_policy: string | null }) {
+  const query = new URLSearchParams({ asset: question.asset_id, destination: question.address, amount: question.amount });
+  if (question.fee_policy) query.set("fee_policy", question.fee_policy);
+  return query;
+}
+
 /** Every asset of every network running here, read to its last page. */
 export async function runningAssets(): Promise<RunningAsset[]> {
   const assets: RunningAsset[] = [];
@@ -309,6 +332,15 @@ export async function treasuryNetworks(): Promise<TreasuryNetwork[]> {
 // The Idempotency-Key is the submission's id, minted once in the dialog, so a retry of that submission replays it.
 export const createPayout = (submission: WithdrawalSubmission) =>
   call("createPayout", { body: createPayoutRequest(submission), headers: { "Idempotency-Key": submission.submission_id } });
+
+// Priced by the network's payout lane as a dry run: nothing is signed or held.
+export const estimatePayoutFee = (question: Parameters<typeof payoutFeeQuery>[0]) =>
+  call("estimatePayoutFee", { query: payoutFeeQuery(question) });
+
+/** Why a payout waits now, or null when nothing holds it; the backend answers it by its fences' own SQL. */
+export async function payoutWaitingReason(withdrawalId: string): Promise<string | null> {
+  return (await bodyOf<ReturnType<typeof payoutWaitOf>>(call("getPayout", { id: withdrawalId }))).waiting_reason;
+}
 
 export const countTreasury = (submission: CountSubmission, consoleAuditEventId: string) =>
   call("countTreasury", { body: countTreasuryRequest(submission, consoleAuditEventId) });

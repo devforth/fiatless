@@ -204,16 +204,16 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK" \
 
 ## 6. Send a payout
 
-Payouts leave from the treasury. A payout the treasury cannot fund yet waits in `queued`: see [When money is short](./payouts.md#when-money-is-short).
+Payouts leave from the treasury. Name the network and the asset by their codes, as for an address. A payout the treasury cannot fund yet waits in `queued`: see [When money is short](./payouts.md#when-money-is-short).
 
 <!-- run: createPayout 202 -->
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/payouts" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
   --json @- <<JSON
-{"source": "treasury", "asset_id": "$ASSET_ID", "amount": "0.1",
+{"network": "$NETWORK", "asset": "btc", "amount": "0.1",
  "destination": {"address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"},
- "fee_policy": "normal", "external_id": "payout-8842"}
+ "external_id": "payout-8842"}
 JSON
 ```
 
@@ -223,20 +223,18 @@ JSON
 {
   "id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
   "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
-  "source": "treasury",
+  "asset": "btc",
   "amount": "0.1",
   "destination": {
     "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
-    "type": "address",
-    "tag": null,
-    "memo": null
+    "tag": null
   },
-  "fee_policy": "normal",
+  "fee_policy": null,
   "external_id": "payout-8842",
   "status": "queued",
   "waiting_reason": null,
-  "chain_transaction_id": null,
   "tx_hash": null,
   "failure": null,
   "transaction": null,
@@ -252,6 +250,6 @@ JSON
 A payout cannot be cancelled. Check the `destination` before you send.
 :::
 
-Retry with the same `external_id`: a repeat answers with this payout, however late, and never queues a second one.
+Retry with the same `external_id`: a repeat answers with this payout as it is now, however late, and never queues a second one.
 
 **Done when** `payout.confirmed` arrives, or `getPayout` shows `status: "confirmed"`.

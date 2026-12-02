@@ -120,7 +120,7 @@ var (
 
 	// A merchant's readers: each names kind = 'payout'.
 	payoutReaders = []struct{ file, holder string }{
-		{"internal/repositories/external_api.go", "SQLExternalAPIStore.GetWithdrawal"},
+		{"internal/repositories/external_api.go", "payoutsQuery"},
 		{"internal/repositories/external_api.go", "SQLExternalAPIStore.loadTransactionAmounts"},
 		{"internal/confirmationworker/processor.go", "ownedTransactionAmounts"},
 		{"internal/server/metrics_money.go", "stalledLanes"},

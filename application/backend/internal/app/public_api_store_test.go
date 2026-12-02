@@ -93,7 +93,6 @@ func createWithdrawal(
 			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			// A valid signet address, so a wrong one cannot pass for a capability refusal.
 			DestinationAddress: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
-			DestinationType:    string(models.WithdrawalDestinationAddress),
 			FeePolicy:          string(models.WithdrawalFeePolicyNormal),
 			RequestedBy:        "public-api-store-test",
 		})

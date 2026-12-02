@@ -652,6 +652,93 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/payouts/fee-estimate:
+    get:
+      operationId: estimatePayoutFee
+      tags: [Payouts]
+      summary: Estimate payout fee
+      description: |
+        For the operator console's New payout form, before a payout is
+        created. `fee` is what a payout of `amount` of the asset to
+        `destination` would pay its network now, priced by the network's
+        payout lane as its send prices it, as a dry run: EVM asks the node to
+        run the transfer from the treasury and pays the base fee and the
+        policy's tip, Tron simulates a token's energy and adds the bandwidth,
+        Bitcoin multiplies the node's fee rate by the payout's size with one
+        treasury coin, XRPL and Solana take their fixed fee, and Solana adds
+        the rent of a token account the payout opens. Nothing is signed, held
+        or written. `fee` is `null` when the node did not price it now.
+
+        `reserve` is the most one such payout holds of the network's native
+        asset for its fee, with the balance the treasury must keep, and
+        `needs` is what the treasury needs of the native asset for the payout
+        now: `reserve`, plus the amount for a payout of the native asset.
+        `has` is what the treasury holds of the native asset at its latest
+        reading, less what payouts in flight hold of it; `null` until something
+        has read the treasury. `payable` is the asset's `payable` from
+        `getTreasury`. All but `payable` are in the native asset's units.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - name: asset
+          in: query
+          required: true
+          description: The asset's `id`.
+          schema:
+            type: string
+            format: uuid
+        - name: destination
+          in: query
+          required: true
+          description: The destination address, as a payout takes it.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+        - name: amount
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PositiveExactAmountString'
+        - name: fee_policy
+          in: query
+          required: false
+          description: An EVM payout's `fee_policy`; `normal` when left out.
+          schema:
+            type: string
+            enum: [slow, normal, fast]
+      responses:
+        '200':
+          description: The payout's expected fee and what the treasury needs for it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutFeeEstimate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          description: No payout lane runs the asset's network in this process. The code is `asset_unavailable`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/webhooks/private-addresses:
     get:
       operationId: getWebhookPrivateAddresses
@@ -1900,6 +1987,32 @@ components:
           description: |
             The request field the error is about, when one is: a body member's
             path, such as `destination.address`, or a parameter's name.
+
+    PayoutFeeEstimate:
+      type: object
+      additionalProperties: false
+      required: [network_id, native_symbol, fee, reserve, payable, needs, has]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        native_symbol:
+          type: string
+          description: The native asset's symbol, which `fee`, `reserve`, `needs` and `has` are in.
+        fee:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+        reserve:
+          $ref: '#/components/schemas/ExactAmountString'
+        payable:
+          $ref: '#/components/schemas/ExactAmountString'
+        needs:
+          $ref: '#/components/schemas/ExactAmountString'
+        has:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
 
     TreasuryOverview:
       type: object

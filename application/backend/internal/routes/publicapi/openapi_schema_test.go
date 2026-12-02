@@ -63,6 +63,7 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"getTransaction":   {responses: map[string]any{"200": transactionResponse{}}},
 	"createPayout":     {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
 	"getPayout":        {responses: map[string]any{"200": withdrawalResponse{}}},
+	"listPayouts":      {responses: map[string]any{"200": pageEnvelope[withdrawalResponse]{}}},
 	"registerWebhookEndpoint": {request: registerWebhookEndpointRequest{}, responses: map[string]any{
 		"200": webhookEndpointResponse{}, "201": webhookEndpointWithSecretResponse{},
 	}},
@@ -91,8 +92,9 @@ type doorRefusal struct {
 var operatorOperationBodies = map[string]openAPIBodies{
 	"setRateSourceState": {request: setRateSourceRequest{}, responses: map[string]any{"200": sourceStateResponse{}}},
 	// Prometheus text: no JSON body, but its errors are the envelope.
-	"getMetrics":  {},
-	"getTreasury": {responses: map[string]any{"200": treasuryOverviewResponse{}}},
+	"getMetrics":        {},
+	"getTreasury":       {responses: map[string]any{"200": treasuryOverviewResponse{}}},
+	"estimatePayoutFee": {responses: map[string]any{"200": payoutFeeEstimateResponse{}}},
 	// A refused Count names its rule, which the shared envelope has no field for.
 	"countTreasury": {request: countTreasuryRequest{}, responses: map[string]any{
 		"201": ops.TreasuryCount{}, "409": countConflict{},
@@ -277,8 +279,8 @@ func TestThePositiveAmountPatternMatchesTheHandler(t *testing.T) {
 	} {
 		documented := len(doc.Validate(amount, schema, "$")) == 0
 		request := createWithdrawalRequest{
-			Source: "treasury", AssetID: uuid.New(), Amount: amount,
-			Destination: withdrawalDestinationRequest{Address: "destination"}, FeePolicy: "normal", ExternalID: "payout-1",
+			Asset: uuid.NewString(), Amount: amount,
+			Destination: withdrawalDestinationRequest{Address: "destination"}, ExternalID: "payout-1",
 		}
 		_, err := normalizeAndValidateWithdrawalRequest(&request)
 		if documented != (err == nil) {

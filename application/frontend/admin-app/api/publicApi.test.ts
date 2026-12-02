@@ -4,8 +4,8 @@ import test from "node:test";
 import { parse } from "yaml";
 
 import {
-  OPERATIONS, READERS, assetPageQuery, balancesQuery, countTreasuryRequest, createPayoutRequest, rateSourceRequest, refusalOf,
-  type Operation,
+  OPERATIONS, READERS, assetPageQuery, balancesQuery, countTreasuryRequest, createPayoutRequest, payoutFeeQuery, rateSourceRequest,
+  refusalOf, type Operation,
 } from "./publicApi.js";
 import { toConsumedNonceRequest } from "../custom/consumedNonce.js";
 import { toDepositGapCreditRequest } from "../custom/depositGapCredit.js";
@@ -158,7 +158,7 @@ const AUDIT = "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d";
 const REQUESTS: Partial<Record<Operation, unknown>> = {
   setRateSourceState: rateSourceRequest({ coin_code: "btc", provider: "kraken", enabled: true, reason: "back in the band" }),
   createPayout: createPayoutRequest({
-    submission_id: ID, asset_id: ID, amount: "1.5", destination: { type: "address", address: "rTag", tag: 7 },
+    submission_id: ID, asset_id: ID, amount: "1.5", destination: { address: "rTag", tag: 7 },
     fee_policy: "normal", reason: "refund",
   }),
   countTreasury: countTreasuryRequest({ network_id: ID, chain_asset_id: ID, position: 5, expected_gap: "1", reason: "top up" }, AUDIT),
@@ -179,6 +179,7 @@ test("every field the adapter reads or sends is in fiatless-v1.yaml or fiatless-
 const QUERIES: Array<[Operation, URLSearchParams]> = [
   ["listAssets", assetPageQuery("next-page")],
   ["listBalances", balancesQuery(ID)],
+  ["estimatePayoutFee", payoutFeeQuery({ asset_id: ID, address: "TJm5pRSampleNileDestination8hV2cYz", amount: "1.5", fee_policy: "fast" })],
 ];
 
 function queryProblems(spec: Spec): string[] {
@@ -214,8 +215,8 @@ test("the contract check fails on a renamed field, a removed operation and a req
   assert.ok(contractProblems(moved).includes("countTreasury: no POST /treasury/counts in the spec"), "a moved path passes");
 
   const dropped = loadSpec();
-  delete dropped.components.schemas.CreatePayoutRequest.properties.source;
-  assert.ok(contractProblems(dropped).includes("createPayout: request.source is not in the spec"), "a dropped request field passes");
+  delete dropped.components.schemas.CreatePayoutRequest.properties.asset;
+  assert.ok(contractProblems(dropped).includes("createPayout: request.asset is not in the spec"), "a dropped request field passes");
 
   const handed = loadSpec();
   assert.ok(readsOutside(example(handed, handed.components.schemas.TreasuryOverview), (body) => body).length > 0,

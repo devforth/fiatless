@@ -56,8 +56,8 @@ func createListedPayout(store *repositories.SQLExternalAPIStore, assetID uuid.UU
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
-			DestinationAddress: destination, DestinationType: string(models.WithdrawalDestinationAddress),
-			FeePolicy: string(models.WithdrawalFeePolicyNormal), RequestedBy: "listing-while-running",
+			DestinationAddress: destination,
+			FeePolicy:          string(models.WithdrawalFeePolicyNormal), RequestedBy: "listing-while-running",
 		})
 	return err
 }

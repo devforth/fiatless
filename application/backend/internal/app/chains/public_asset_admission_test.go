@@ -647,7 +647,6 @@ func admitWithdrawal(
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: destination,
-			DestinationType:    string(models.WithdrawalDestinationAddress),
 			FeePolicy:          string(models.WithdrawalFeePolicyNormal),
 			RequestedBy:        "public-asset-admission-test",
 		})

@@ -86,7 +86,7 @@ func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 	requireFieldError(t, "a wallet for an unknown asset", err, "asset_ids", repositories.ErrAssetUnavailable)
 
 	_, err = store.GetWithdrawalDestinationDescriptor(ctx, uuid.New())
-	requireFieldError(t, "a payout of an unknown asset", err, "asset_id", repositories.ErrAssetUnavailable)
+	requireFieldError(t, "a payout of an unknown asset", err, "asset", repositories.ErrAssetUnavailable)
 	if errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("a payout of an unknown asset still reads as a missing resource: %v", err)
 	}

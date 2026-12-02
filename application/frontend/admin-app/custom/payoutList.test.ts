@@ -106,7 +106,8 @@ test("a row shows money leaving, the network as people say it, and a waiting pay
   assert.equal(row.idShort, "5c0e7f…9d0f58");
   assert.equal(row.ago, "2 h ago");
   assert.deepEqual([row.word, row.tone, row.icon, row.reason], ["Queued", "warn", "warning", "Waiting for treasury funds"]);
-  assert.equal(row.fee, "Normal");
+  // A Bitcoin payout pays its one fee: its stored "normal" is no choice to show.
+  assert.equal(row.fee, "—");
   assert.equal(row.href, `/resource/withdrawals/show/${waiting.id}`);
 });
 
@@ -119,7 +120,9 @@ test("a row the viewer may not read the destination of says Withheld and offers 
 
 test("a fee is what the chain charged in the network's coin, the policy while unsent, and none for a failure", () => {
   assert.equal(payoutFee({ status: "confirmed", _fee: "0.000042000000000000", _fee_symbol: "ETH", fee_policy: "normal" }), "0.000042 ETH");
-  assert.equal(payoutFee({ status: "queued", _fee: null, fee_policy: "fast" }), "Fast");
+  assert.equal(payoutFee({ status: "queued", _fee: null, fee_policy: "fast", _chain_code: "ethereum" }), "Fast");
+  // Only EVM prices a payout by its policy: a Tron payout's stored "normal" says nothing.
+  assert.equal(payoutFee({ status: "queued", _fee: null, fee_policy: "normal", _chain_code: "tron" }), "—");
   assert.equal(payoutFee({ status: "failed", _fee: null, fee_policy: "normal" }), "None");
   // A failure that spent its fee on chain shows the fee.
   assert.equal(payoutFee({ status: "failed", _fee: "13.84", _fee_symbol: "TRX", fee_policy: "normal" }), "13.84 TRX");

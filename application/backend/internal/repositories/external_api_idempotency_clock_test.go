@@ -41,8 +41,8 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
-			DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
-			FeePolicy: "normal", RequestedBy: "bootstrap-key",
+			DestinationAddress: externalBitcoinSignetP2WPKH,
+			FeePolicy:          "normal", RequestedBy: "bootstrap-key",
 		})
 	if err != nil {
 		t.Fatalf("create payout: %v", err)

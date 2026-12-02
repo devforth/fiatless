@@ -5,6 +5,7 @@ import { formatConsoleDateTime } from "./consoleDate.js";
 import { formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
 import { agoText, usdText } from "./homeBalances.js";
 import { referenceState, type Rate } from "./rates.js";
+import { takesFeePolicy } from "./withdrawalForm.js";
 import { attemptsView, payoutMark, withdrawalView, type PayoutMark } from "./withdrawalState.js";
 
 export const PAGE_SIZE = 10;
@@ -122,7 +123,8 @@ export function payoutFee(record: Record<string, unknown>): string {
     return `${amountText(record._fee)} ${typeof record._fee_symbol === "string" ? record._fee_symbol : ""}`.trim();
   }
   if (record.status === "failed") return "None";
-  const policy = typeof record.fee_policy === "string" ? record.fee_policy : "";
+  // Only an EVM payout's speed means anything; another network's stored "normal" decides nothing.
+  const policy = typeof record.fee_policy === "string" && takesFeePolicy(record._chain_code) ? record.fee_policy : "";
   return policy ? `${policy.charAt(0).toUpperCase()}${policy.slice(1)}` : "—";
 }
 

@@ -64,6 +64,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/transactions/" + id, status: 401, want: public401},
 		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/payouts", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/payouts", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/payouts/" + id, status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-endpoints", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/webhook-endpoints", status: 401, want: public401},
@@ -77,6 +78,7 @@ func TestRouteTable(t *testing.T) {
 
 		{method: "GET", path: "/api/v1/metrics", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/admin/treasury", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/admin/payouts/fee-estimate", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/treasury/counts", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/payouts/" + id + "/fail-consumed-nonce", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/payouts/" + id + "/fail", status: 401, want: public401},
@@ -127,6 +129,8 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/wallets", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "GET", path: "/api/v1/admin/treasury", secret: readOnly, status: 403, want: public403, echoesID: true},
+		// A merchant's read key never prices the treasury's payouts.
+		{method: "GET", path: "/api/v1/admin/payouts/fee-estimate", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/treasury/counts", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/treasury/counts", secret: allScopes, body: `{"network_id":"` + id + `"}`, status: 415,
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},

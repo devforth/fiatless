@@ -213,6 +213,18 @@ type TransactionListQuery struct {
 	Limit        int
 }
 
+// A page of payouts, the newest first; Status is the status the API shows, reorged included.
+type WithdrawalListQuery struct {
+	ExternalID  string
+	Status      string
+	NetworkID   *uuid.UUID
+	AssetID     *uuid.UUID
+	CreatedFrom *time.Time
+	CreatedTo   *time.Time
+	Cursor      *PageCursor
+	Limit       int
+}
+
 type ExternalNetworkRecord struct {
 	ID   uuid.UUID
 	Code string
@@ -269,10 +281,10 @@ type ExternalProjectBalanceRecord struct {
 	Spendable    bool
 }
 
+// A failed payout is final: a new payout is the retry, so nothing says whether this one may be retried.
 type ExternalFailure struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Retryable bool   `json:"retryable"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // Net across the project's custody: positive credits, negative debits; an internal sweep nets to zero.
@@ -325,16 +337,16 @@ type ExternalTransactionRecord struct {
 }
 
 type WithdrawalRecord struct {
-	ID                 uuid.UUID
-	NetworkID          uuid.UUID
+	ID        uuid.UUID
+	NetworkID uuid.UUID
+	// The codes of NetworkID and AssetID, as listNetworks and listAssets name them.
+	Network            string
 	AssetID            uuid.UUID
+	Asset              string
 	Amount             ledger.ExactAmount
 	RawAmount          string
-	Source             string
 	DestinationAddress string
-	DestinationType    string
 	DestinationTag     *int64
-	DestinationMemo    *string
 	FeePolicy          string
 	RequestedBy        string
 	ExternalID         *string
@@ -344,7 +356,6 @@ type WithdrawalRecord struct {
 	TxHash             *string
 	FailureCode        *string          `json:"-"`
 	FailureMessage     *string          `json:"-"`
-	FailureRetryable   *bool            `json:"-"`
 	Failure            *ExternalFailure `gorm:"-"`
 	WaitingReason      *models.WithdrawalWaitingReason
 	CompletedAt        *time.Time
@@ -355,6 +366,7 @@ type WithdrawalRecord struct {
 
 // Capability is rechecked in CreateQueuedWithdrawal, so a replay canonicalizes after a network is disabled.
 type WithdrawalDestinationDescriptor struct {
+	NetworkID     uuid.UUID
 	ChainCode     string
 	Network       models.BlockchainNetwork
 	AssetStandard models.AssetStandard
@@ -383,13 +395,12 @@ type CreateDepositWalletParams struct {
 	RequestedBy string
 }
 
+// The destination's type is the asset's own (withdrawaldestination.DestinationTypeFor), never the caller's.
 type CreateWithdrawalParams struct {
 	AssetID            uuid.UUID
 	Amount             ledger.ExactAmount
 	DestinationAddress string
-	DestinationType    string
 	DestinationTag     *int64
-	DestinationMemo    *string
 	FeePolicy          string
 	RequestedBy        string
 	// The merchant's reference, unique for good; nil for none.
@@ -1170,7 +1181,7 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	     WHERE parked.withdrawal_id = withdrawal.id AND parked.status NOT IN ('resolved', 'cancelled'))
 	  -- A treasury incident's transaction already paid it: fail-payout or release-repeated-payout ends the wait.
 	  OR NOT ` + sqlfrag.NoRepeatHold("withdrawal") + `
-	THEN 'set_aside'
+	THEN 'needs_operator'
 	WHEN EXISTS (SELECT 1 FROM withdrawals AS candidate WHERE candidate.id = withdrawal.id AND ` + outbound.AccountFrozen + `)
 	THEN 'reorg_in_progress'
 	-- An operator recovering the database after a restore, or holding payout sends: none goes out until it ends.
@@ -1206,32 +1217,26 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	WHEN withdrawal.last_error IS NOT NULL AND withdrawal.next_attempt_at > clock_timestamp() THEN 'retry_scheduled'
 END END`
 
-func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (*WithdrawalRecord, error) {
-	var record WithdrawalRecord
-	result := s.db.WithContext(ctx).Table("withdrawals AS withdrawal").
+// The payouts a merchant reads, as getPayout and listPayouts show them: never a sweep or a gas top-up.
+func payoutsQuery(db *gorm.DB) *gorm.DB {
+	return db.Table("withdrawals AS withdrawal").
 		Select(`
 			withdrawal.id,
 			withdrawal.blockchain_id AS network_id,
+			(SELECT chain.code FROM blockchains AS blockchain JOIN chains AS chain ON chain.id = blockchain.chain_id
+			  WHERE blockchain.id = withdrawal.blockchain_id) AS network,
 			withdrawal.chain_asset_id AS asset_id,
+			(SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
+			  WHERE asset.id = withdrawal.chain_asset_id) AS asset,
 			withdrawal.amount,
 			withdrawal.raw_amount,
-			'treasury' AS source,
 			withdrawal.destination_address,
-			withdrawal.destination_type,
 			withdrawal.destination_tag,
-			withdrawal.destination_memo,
 			withdrawal.fee_policy,
 			withdrawal.requested_by,
 			withdrawal.external_id,
 			withdrawal.status,
-			CASE WHEN EXISTS (
-				SELECT 1
-				  FROM outbound_canonical_reorg_cases reorg_case
-				 WHERE reorg_case.withdrawal_id = withdrawal.id
-				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
-				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
-				   AND reorg_case.status <> 'resolved'
-			) THEN 'reorged' ELSE withdrawal.status END AS effective_status,
+			CASE WHEN `+openReorgCase+` THEN 'reorged' ELSE withdrawal.status END AS effective_status,
 			-- A superseded case's transaction is dead: the payout's own columns name what pays it.
 			COALESCE((
 				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.chain_transaction_id END
@@ -1257,31 +1262,124 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			), withdrawal.tx_hash) AS tx_hash,
 			withdrawal.failure_code,
 			withdrawal.failure_message,
-			withdrawal.failure_retryable,
 			`+withdrawalWaitingReason+` AS waiting_reason,
 			withdrawal.completed_at,
 			withdrawal.created_at,
 			withdrawal.updated_at
-		`, heldBackCodes, backPressureCodes).Where("withdrawal.id = ? AND withdrawal.kind = 'payout'", id).
-		Limit(1).Scan(&record)
-	if result.Error != nil {
-		return nil, fmt.Errorf("get withdrawal: %w", result.Error)
+		`, heldBackCodes, backPressureCodes).Where("withdrawal.kind = 'payout'")
+}
+
+// A reorganisation case of the payout (alias withdrawal) still open: the payout reads reorged meanwhile.
+const openReorgCase = `EXISTS (
+				SELECT 1
+				  FROM outbound_canonical_reorg_cases reorg_case
+				 WHERE reorg_case.withdrawal_id = withdrawal.id
+				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
+				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
+				   AND reorg_case.status <> 'resolved')`
+
+func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (*WithdrawalRecord, error) {
+	var records []WithdrawalRecord
+	if err := payoutsQuery(s.db.WithContext(ctx)).Where("withdrawal.id = ?", id).Limit(1).Scan(&records).Error; err != nil {
+		return nil, fmt.Errorf("get withdrawal: %w", err)
 	}
-	if result.RowsAffected == 0 {
+	if len(records) == 0 {
 		return nil, fmt.Errorf("%w: withdrawal", ErrExternalAPINotFound)
 	}
-	if record.EffectiveStatus == "" {
-		record.EffectiveStatus = string(record.Status)
+	if err := s.completeWithdrawals(ctx, records); err != nil {
+		return nil, err
 	}
-	hydrateWithdrawalFailure(&record)
-	if record.ChainTransactionID != nil {
-		transaction, err := s.GetTransaction(ctx, *record.ChainTransactionID)
-		if err != nil {
-			return nil, fmt.Errorf("load withdrawal transaction: %w", err)
+	return &records[0], nil
+}
+
+func (s *SQLExternalAPIStore) ListWithdrawals(ctx context.Context, query WithdrawalListQuery) ([]WithdrawalRecord, error) {
+	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
+		return nil, err
+	}
+	if err := refuseUnknownFilters(ctx, s.db,
+		idFilter{"network", "blockchains", "network", query.NetworkID},
+		idFilter{"asset", "chain_assets", "asset", query.AssetID},
+	); err != nil {
+		return nil, err
+	}
+	dbQuery := payoutsQuery(s.db.WithContext(ctx))
+	if query.ExternalID != "" {
+		dbQuery = dbQuery.Where("withdrawal.external_id = ?", query.ExternalID)
+	}
+	switch query.Status {
+	case "":
+	case "reorged":
+		dbQuery = dbQuery.Where(openReorgCase)
+	default:
+		dbQuery = dbQuery.Where("withdrawal.status = ? AND NOT "+openReorgCase, query.Status)
+	}
+	if query.NetworkID != nil {
+		dbQuery = dbQuery.Where("withdrawal.blockchain_id = ?", *query.NetworkID)
+	}
+	if query.AssetID != nil {
+		dbQuery = dbQuery.Where("withdrawal.chain_asset_id = ?", *query.AssetID)
+	}
+	if query.CreatedFrom != nil {
+		dbQuery = dbQuery.Where("withdrawal.created_at >= ?", *query.CreatedFrom)
+	}
+	if query.CreatedTo != nil {
+		dbQuery = dbQuery.Where("withdrawal.created_at < ?", *query.CreatedTo)
+	}
+	if query.Cursor != nil {
+		dbQuery = dbQuery.Where("(withdrawal.created_at, withdrawal.id) < (?, ?)", query.Cursor.CreatedAt, query.Cursor.ID)
+	}
+	var records []WithdrawalRecord
+	if err := dbQuery.Order("withdrawal.created_at DESC, withdrawal.id DESC").Limit(query.Limit).
+		Scan(&records).Error; err != nil {
+		return nil, fmt.Errorf("list withdrawals: %w", err)
+	}
+	if err := s.completeWithdrawals(ctx, records); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+// Each payout's failure and its linked transaction, every transaction of the page read at once.
+func (s *SQLExternalAPIStore) completeWithdrawals(ctx context.Context, records []WithdrawalRecord) error {
+	linked := make([]uuid.UUID, 0, len(records))
+	for index := range records {
+		record := &records[index]
+		if record.EffectiveStatus == "" {
+			record.EffectiveStatus = string(record.Status)
 		}
-		record.Transaction = transaction
+		hydrateWithdrawalFailure(record)
+		if record.ChainTransactionID != nil {
+			linked = append(linked, *record.ChainTransactionID)
+		}
 	}
-	return &record, nil
+	if len(linked) == 0 {
+		return nil
+	}
+	var transactions []ExternalTransactionRecord
+	if err := externalTransactionQuery(s.db.WithContext(ctx)).Where("chain_tx.id IN ?", linked).
+		Scan(&transactions).Error; err != nil {
+		return fmt.Errorf("load withdrawal transactions: %w", err)
+	}
+	byID := make(map[uuid.UUID]*ExternalTransactionRecord, len(transactions))
+	pointers := make([]*ExternalTransactionRecord, 0, len(transactions))
+	for index := range transactions {
+		if err := transactions[index].hydrateSources(); err != nil {
+			return fmt.Errorf("load withdrawal transaction: %w", err)
+		}
+		byID[transactions[index].ID] = &transactions[index]
+		pointers = append(pointers, &transactions[index])
+	}
+	if err := s.loadTransactionAmounts(ctx, pointers); err != nil {
+		return fmt.Errorf("load withdrawal transactions: %w", err)
+	}
+	for index := range records {
+		if id := records[index].ChainTransactionID; id != nil {
+			if records[index].Transaction = byID[*id]; records[index].Transaction == nil {
+				return fmt.Errorf("load withdrawal transaction: %w: transaction", ErrExternalAPINotFound)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *SQLExternalAPIStore) GetWithdrawalDestinationDescriptor(ctx context.Context, assetID uuid.UUID) (WithdrawalDestinationDescriptor, error) {
@@ -1294,7 +1392,8 @@ func (s *SQLExternalAPIStore) GetWithdrawalDestinationDescriptor(ctx context.Con
 func withdrawalDestinationDescriptor(db *gorm.DB, assetID uuid.UUID) (WithdrawalDestinationDescriptor, error) {
 	var descriptor WithdrawalDestinationDescriptor
 	result := db.Table("chain_assets AS asset").
-		Select("chain.code AS chain_code, blockchain.network, asset.standard AS asset_standard").
+		Select("asset.blockchain_id AS network_id, chain.code AS chain_code, blockchain.network, "+
+			"asset.standard AS asset_standard").
 		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
 		Where("asset.id = ?", assetID).
@@ -1460,15 +1559,10 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 		}
 	}
 	params.DestinationAddress = strings.TrimSpace(params.DestinationAddress)
-	params.DestinationType = strings.TrimSpace(params.DestinationType)
 	params.FeePolicy = strings.TrimSpace(params.FeePolicy)
 	params.RequestedBy = strings.TrimSpace(params.RequestedBy)
 	if params.AssetID == uuid.Nil || params.DestinationAddress == "" || params.RequestedBy == "" {
 		return StoredCommandResponse{}, fmt.Errorf("%w: withdrawal fields are required", ErrExternalAPIInvalid)
-	}
-	destinationType := models.WithdrawalDestinationType(params.DestinationType)
-	if !destinationType.Valid() {
-		return StoredCommandResponse{}, fmt.Errorf("%w: invalid destination type", ErrExternalAPIInvalid)
 	}
 	feePolicy := models.WithdrawalFeePolicy(params.FeePolicy)
 	if !feePolicy.Valid() {
@@ -1479,13 +1573,6 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 	}
 	if params.DestinationTag != nil && (*params.DestinationTag < 0 || *params.DestinationTag > 4_294_967_295) {
 		return StoredCommandResponse{}, fmt.Errorf("%w: destination tag out of range", ErrExternalAPIInvalid)
-	}
-	if params.DestinationMemo != nil {
-		memo := strings.TrimSpace(*params.DestinationMemo)
-		if memo == "" {
-			return StoredCommandResponse{}, fmt.Errorf("%w: destination memo is empty", ErrExternalAPIInvalid)
-		}
-		params.DestinationMemo = &memo
 	}
 	if *params.ExternalID == "" || strings.TrimSpace(*params.ExternalID) != *params.ExternalID ||
 		utf8.RuneCountInString(*params.ExternalID) > 255 {
@@ -1546,7 +1633,6 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		}
 		params.DestinationAddress = validatedDestination.CanonicalAddress
 		params.DestinationTag = validatedDestination.Tag
-		params.DestinationMemo = validatedDestination.Memo
 		if keyed {
 			if err := createProcessingClaim(tx, claim); err != nil {
 				return err
@@ -1567,10 +1653,9 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			AllowlistRevision:  asset.AllowlistRevision,
 			Amount:             params.Amount,
 			RawAmount:          canonicalAmount,
-			DestinationType:    models.WithdrawalDestinationType(params.DestinationType),
+			DestinationType:    withdrawaldestination.DestinationTypeFor(asset.Standard),
 			DestinationAddress: params.DestinationAddress,
 			DestinationTag:     params.DestinationTag,
-			DestinationMemo:    params.DestinationMemo,
 			FeePolicy:          models.WithdrawalFeePolicy(params.FeePolicy),
 			Status:             models.WithdrawalStatusQueued,
 			MaxAttempts:        10,
@@ -1584,7 +1669,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 
-		response, err = queuedWithdrawalResponse(withdrawal)
+		response, err = queuedWithdrawalResponse(withdrawal, asset.ChainCode, asset.AssetCode)
 		if err != nil || !keyed {
 			return err
 		}
@@ -1594,20 +1679,19 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 	return response, err
 }
 
-// The 202 a payout's create answered: its creation re-told from the row it wrote.
-func queuedWithdrawalResponse(withdrawal models.Withdrawal) (StoredCommandResponse, error) {
+// The 202 a payout's create answered: its creation re-told from the row it wrote, with its network's and asset's codes.
+func queuedWithdrawalResponse(withdrawal models.Withdrawal, network, asset string) (StoredCommandResponse, error) {
 	createdAt := withdrawal.CreatedAt.UTC()
 	body, err := marshalWithdrawalRecord(WithdrawalRecord{
 		ID:                 withdrawal.ID,
 		NetworkID:          withdrawal.BlockchainID,
+		Network:            network,
 		AssetID:            withdrawal.ChainAssetID,
+		Asset:              asset,
 		Amount:             withdrawal.Amount,
 		RawAmount:          withdrawal.RawAmount,
-		Source:             "treasury",
 		DestinationAddress: withdrawal.DestinationAddress,
-		DestinationType:    string(withdrawal.DestinationType),
 		DestinationTag:     withdrawal.DestinationTag,
-		DestinationMemo:    withdrawal.DestinationMemo,
 		FeePolicy:          string(withdrawal.FeePolicy),
 		RequestedBy:        withdrawal.RequestedBy,
 		ExternalID:         withdrawal.ExternalID,
@@ -1642,19 +1726,25 @@ func loadWithdrawalReference(tx *gorm.DB, params CreateWithdrawalParams) (Stored
 		}
 		canonical, err := withdrawaldestination.Validate(withdrawaldestination.Config{
 			ChainCode: descriptor.ChainCode, Network: descriptor.Network, AssetStandard: descriptor.AssetStandard,
-			DestinationType: models.WithdrawalDestinationType(params.DestinationType),
-			Address:         params.DestinationAddress, Tag: params.DestinationTag, Memo: params.DestinationMemo,
+			DestinationType: withdrawaldestination.DestinationTypeFor(descriptor.AssetStandard),
+			Address:         params.DestinationAddress, Tag: params.DestinationTag,
 		})
 		sameDestination = err == nil && canonical.CanonicalAddress == withdrawal.DestinationAddress
 	}
 	if withdrawal.ChainAssetID != params.AssetID || withdrawal.RawAmount != params.Amount.String() ||
-		string(withdrawal.DestinationType) != params.DestinationType || !sameDestination ||
-		!equalPointers(withdrawal.DestinationTag, params.DestinationTag) ||
-		!equalPointers(withdrawal.DestinationMemo, params.DestinationMemo) ||
+		!sameDestination || !equalPointers(withdrawal.DestinationTag, params.DestinationTag) ||
 		string(withdrawal.FeePolicy) != params.FeePolicy {
 		return StoredCommandResponse{}, true, ErrWithdrawalExternalIDConflict
 	}
-	response, err := queuedWithdrawalResponse(withdrawal)
+	var codes struct{ Network, Asset string }
+	if err := tx.Table("chain_assets AS asset").Select("chain.code AS network, coin.code AS asset").
+		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
+		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
+		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
+		Where("asset.id = ?", withdrawal.ChainAssetID).Take(&codes).Error; err != nil {
+		return StoredCommandResponse{}, true, fmt.Errorf("read the payout's codes: %w", err)
+	}
+	response, err := queuedWithdrawalResponse(withdrawal, codes.Network, codes.Asset)
 	if err != nil {
 		return StoredCommandResponse{}, true, err
 	}
@@ -1753,13 +1843,14 @@ func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid
 	return revisions, nil
 }
 
-// An asset_id naming no asset, or one that is not active on a network this install runs: one answer for both.
-var unknownPayoutAsset = &FieldError{Field: "asset_id", Message: "asset_id names no active asset on this install",
+// An asset naming no asset, or one that is not active on a network this install runs: one answer for both.
+var unknownPayoutAsset = &FieldError{Field: "asset", Message: "asset names no active asset on this install",
 	Err: ErrAssetUnavailable}
 
 type withdrawalAsset struct {
 	NetworkID         uuid.UUID
 	ChainCode         string
+	AssetCode         string
 	Network           models.BlockchainNetwork
 	Standard          models.AssetStandard
 	AmountModel       ledger.AmountModel
@@ -1771,7 +1862,7 @@ type withdrawalAsset struct {
 func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uuid.UUID, runtimeCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability) (withdrawalAsset, error) {
 	var asset withdrawalAsset
 	result := tx.Table("chain_assets AS asset").
-		Select(`asset.blockchain_id AS network_id, chain.code AS chain_code,
+		Select(`asset.blockchain_id AS network_id, chain.code AS chain_code, coin.code AS asset_code,
 			blockchain.network, asset.standard, asset.amount_model, asset.decimals,
 			state.allowlist_revision, state.withdraw_enabled`).
 		Joins(`JOIN chain_asset_states AS state
@@ -1779,6 +1870,7 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 			AND state.blockchain_id = asset.blockchain_id`).
 		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
+		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
 		Where(`asset.id = ? AND asset.blockchain_id IN ? AND chain.is_active
 			AND state.state = 'active'`, assetID, enabledNetworkIDs).
 		Limit(1).Scan(&asset)
@@ -1806,10 +1898,9 @@ func validateWithdrawalDestination(asset withdrawalAsset, params CreateWithdrawa
 		ChainCode:       asset.ChainCode,
 		Network:         asset.Network,
 		AssetStandard:   asset.Standard,
-		DestinationType: models.WithdrawalDestinationType(params.DestinationType),
+		DestinationType: withdrawaldestination.DestinationTypeFor(asset.Standard),
 		Address:         params.DestinationAddress,
 		Tag:             params.DestinationTag,
-		Memo:            params.DestinationMemo,
 	})
 	if err != nil {
 		return withdrawaldestination.Result{}, fmt.Errorf("%w: invalid withdrawal destination: %v", ErrExternalAPIInvalid, err)
@@ -2003,61 +2094,53 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 	if effectiveStatus == "" {
 		effectiveStatus = string(record.Status)
 	}
+	type destination struct {
+		Address string `json:"address"`
+		Tag     *int64 `json:"tag"`
+	}
 	return json.Marshal(struct {
-		ID          uuid.UUID          `json:"id"`
-		NetworkID   uuid.UUID          `json:"network_id"`
-		AssetID     uuid.UUID          `json:"asset_id"`
-		Source      string             `json:"source"`
-		Amount      ledger.ExactAmount `json:"amount"`
-		Destination struct {
-			Address string  `json:"address"`
-			Type    string  `json:"type"`
-			Tag     *int64  `json:"tag"`
-			Memo    *string `json:"memo"`
-		} `json:"destination"`
-		FeePolicy          string                          `json:"fee_policy"`
-		ExternalID         *string                         `json:"external_id"`
-		Status             string                          `json:"status"`
-		WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
-		ChainTransactionID *uuid.UUID                      `json:"chain_transaction_id"`
-		TxHash             *string                         `json:"tx_hash"`
-		Failure            *ExternalFailure                `json:"failure"`
-		Transaction        *ExternalTransactionRecord      `json:"transaction"`
-		CompletedAt        *time.Time                      `json:"completed_at"`
-		CreatedAt          time.Time                       `json:"created_at"`
-		UpdatedAt          time.Time                       `json:"updated_at"`
+		ID            uuid.UUID                       `json:"id"`
+		NetworkID     uuid.UUID                       `json:"network_id"`
+		Network       string                          `json:"network"`
+		AssetID       uuid.UUID                       `json:"asset_id"`
+		Asset         string                          `json:"asset"`
+		Amount        ledger.ExactAmount              `json:"amount"`
+		Destination   destination                     `json:"destination"`
+		FeePolicy     *string                         `json:"fee_policy"`
+		ExternalID    *string                         `json:"external_id"`
+		Status        string                          `json:"status"`
+		WaitingReason *models.WithdrawalWaitingReason `json:"waiting_reason"`
+		TxHash        *string                         `json:"tx_hash"`
+		Failure       *ExternalFailure                `json:"failure"`
+		Transaction   *ExternalTransactionRecord      `json:"transaction"`
+		CompletedAt   *time.Time                      `json:"completed_at"`
+		CreatedAt     time.Time                       `json:"created_at"`
+		UpdatedAt     time.Time                       `json:"updated_at"`
 	}{
-		ID: record.ID, NetworkID: record.NetworkID, AssetID: record.AssetID,
-		Source: record.Source, Amount: record.Amount,
-		Destination: struct {
-			Address string  `json:"address"`
-			Type    string  `json:"type"`
-			Tag     *int64  `json:"tag"`
-			Memo    *string `json:"memo"`
-		}{
-			Address: record.DestinationAddress, Type: record.DestinationType,
-			Tag: record.DestinationTag, Memo: record.DestinationMemo,
-		},
-		FeePolicy: record.FeePolicy, ExternalID: record.ExternalID, Status: effectiveStatus,
-		WaitingReason:      record.WaitingReason,
-		ChainTransactionID: record.ChainTransactionID, TxHash: record.TxHash,
+		ID: record.ID, NetworkID: record.NetworkID, Network: record.Network, AssetID: record.AssetID,
+		Asset: record.Asset, Amount: record.Amount,
+		Destination: destination{Address: record.DestinationAddress, Tag: record.DestinationTag},
+		FeePolicy:   record.ShownFeePolicy(), ExternalID: record.ExternalID, Status: effectiveStatus,
+		WaitingReason: record.WaitingReason, TxHash: record.TxHash,
 		Failure: record.Failure, Transaction: record.Transaction, CompletedAt: record.CompletedAt,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
 	})
 }
 
-func hydrateWithdrawalFailure(record *WithdrawalRecord) {
-	if record == nil {
-		return
-	}
-	record.Failure = externalFailure(record.FailureCode, record.FailureMessage, record.FailureRetryable)
-}
-
-func externalFailure(code, message *string, retryable *bool) *ExternalFailure {
-	if code == nil || message == nil || retryable == nil {
+// The payout's fee_policy as the API shows it: null on a network whose lane prices no payout by it.
+func (record WithdrawalRecord) ShownFeePolicy() *string {
+	if !withdrawaldestination.TakesFeePolicy(record.Network) {
 		return nil
 	}
-	return &ExternalFailure{Code: *code, Message: *message, Retryable: *retryable}
+	policy := record.FeePolicy
+	return &policy
+}
+
+func hydrateWithdrawalFailure(record *WithdrawalRecord) {
+	if record == nil || record.FailureCode == nil || record.FailureMessage == nil {
+		return
+	}
+	record.Failure = &ExternalFailure{Code: *record.FailureCode, Message: *record.FailureMessage}
 }
 
 func externalTransactionQuery(db *gorm.DB) *gorm.DB {

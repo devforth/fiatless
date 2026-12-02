@@ -113,7 +113,7 @@ func TestDocsExamples(t *testing.T) {
 			new:  "<!-- run: getPayout 200 -->\n<!-- run: getPayout 200 -->",
 			want: "getPayout 200: the marker has no sh block and json response"},
 		{name: "a marker the parser skips", old: "<!-- run: getPayout 200 -->", new: "Read it back. <!-- run: getPayout 200 -->",
-			want: "docs_example_fixture.md: 7 run markers, but 6 stand on their own line outside a code block"},
+			want: "docs_example_fixture.md: 8 run markers, but 7 stand on their own line outside a code block"},
 		{name: "a block in another language", old: "```sh\n" + networks, new: "```bash\n" + networks,
 			want: `listNetworks 200: the marker takes a sh block, then its json response; found a "bash" block`},
 		{name: "a response block that is not JSON", old: `"spendable": true`, new: `"spendable": true,`,

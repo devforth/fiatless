@@ -21,8 +21,8 @@ const otherSignetAddress = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpys
 func referencedPayout(asset uuid.UUID, reference string) repositories.CreateWithdrawalParams {
 	return repositories.CreateWithdrawalParams{
 		AssetID: asset, Amount: testutil.MustParseExactAmount("1.5"),
-		DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
-		FeePolicy: "normal", RequestedBy: "reference-test", ExternalID: &reference,
+		DestinationAddress: externalBitcoinSignetP2WPKH,
+		FeePolicy:          "normal", RequestedBy: "reference-test", ExternalID: &reference,
 	}
 }
 
@@ -83,14 +83,12 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	testutil.MustExec(t, db, `UPDATE chain_asset_states SET withdraw_enabled = true WHERE chain_asset_id = ?`,
 		fixture.AssetID)
 
-	tag, memo, wrongAsset := int64(5), "memo", uuid.New()
+	tag, wrongAsset := int64(5), uuid.New()
 	for name, change := range map[string]func(*repositories.CreateWithdrawalParams){
 		"asset":       func(p *repositories.CreateWithdrawalParams) { p.AssetID = wrongAsset },
 		"amount":      func(p *repositories.CreateWithdrawalParams) { p.Amount = testutil.MustParseExactAmount("1.6") },
 		"destination": func(p *repositories.CreateWithdrawalParams) { p.DestinationAddress = otherSignetAddress },
-		"type":        func(p *repositories.CreateWithdrawalParams) { p.DestinationType = "wallet_owner" },
 		"tag":         func(p *repositories.CreateWithdrawalParams) { p.DestinationTag = &tag },
-		"memo":        func(p *repositories.CreateWithdrawalParams) { p.DestinationMemo = &memo },
 		"fee policy":  func(p *repositories.CreateWithdrawalParams) { p.FeePolicy = "fast" },
 	} {
 		params := referencedPayout(fixture.AssetID, "order-77")

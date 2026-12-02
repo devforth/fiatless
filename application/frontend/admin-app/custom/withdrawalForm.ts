@@ -1,6 +1,6 @@
 // Shared by the route (the trust boundary) and the New payout page. Chain rules stay in the backend, whose refusal is shown verbatim.
 import { networkTitle } from "./chainHue.js";
-import { addExactDecimals, canonicalExactDecimal, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
+import { addExactDecimals, canonicalExactDecimal, formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
 
 export const FEE_POLICIES = ["slow", "normal", "fast"] as const;
 export type FeePolicy = (typeof FEE_POLICIES)[number];
@@ -21,12 +21,17 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
-// Mirrors internal/withdrawaldestination: only XRPL takes a tag, and no chain takes a memo.
+// Mirrors internal/withdrawaldestination: only XRPL takes a tag.
 export function usesDestinationTag(chainCode: unknown): boolean {
   return chainCode === "xrpl";
 }
 
-// Solana token withdrawals name the wallet owner; the lane derives the token account.
+// Mirrors withdrawaldestination.TakesFeePolicy: only an EVM network's payout lane prices by fee_policy.
+export function takesFeePolicy(chainCode: unknown): boolean {
+  return chainCode === "ethereum" || chainCode === "bsc" || (typeof chainCode === "string" && /^evm-[1-9][0-9]*$/.test(chainCode));
+}
+
+// Solana token withdrawals name the wallet owner; the lane derives the token account. The backend derives the same.
 export function destinationTypeFor(standard: unknown): DestinationType {
   return standard === "solana_spl" || standard === "solana_token_2022" ? "wallet_owner" : "address";
 }
@@ -67,8 +72,9 @@ export interface WithdrawalSubmission {
   submission_id: string;
   asset_id: string;
   amount: string;
-  destination: { type: DestinationType; address: string; tag: number | null };
-  fee_policy: FeePolicy;
+  destination: { address: string; tag: number | null };
+  /** An EVM payout's speed; null on every other network, whose payouts pay their one fee. */
+  fee_policy: FeePolicy | null;
   /** The operator's words. Audit only; never sent to the backend. */
   reason: string;
 }
@@ -87,19 +93,12 @@ export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalS
   const destination = (
     typeof fields.destination === "object" && fields.destination !== null ? fields.destination : {}
   ) as Record<string, unknown>;
-  const type = destination.type;
-  if (type !== "address" && type !== "wallet_owner") {
-    return { ok: false, error: "Destination type must be address or wallet_owner" };
-  }
   const address = validateAddress(destination.address);
   if (!address.ok) return address;
   const tag = validateTag(destination.tag);
   if (!tag.ok) return tag;
-  if (destination.memo !== undefined && destination.memo !== null) {
-    return { ok: false, error: "Destination memo is not supported" };
-  }
-  const feePolicy = fields.fee_policy;
-  if (!(FEE_POLICIES as readonly unknown[]).includes(feePolicy)) {
+  const feePolicy = fields.fee_policy ?? null;
+  if (feePolicy !== null && !(FEE_POLICIES as readonly unknown[]).includes(feePolicy)) {
     return { ok: false, error: "Fee policy must be slow, normal or fast" };
   }
   const reason = typeof fields.reason === "string" ? fields.reason.trim() : "";
@@ -110,8 +109,8 @@ export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalS
       submission_id: submissionId,
       asset_id: assetId,
       amount: amount.value,
-      destination: { type, address: address.value, tag: tag.value },
-      fee_policy: feePolicy as FeePolicy,
+      destination: { address: address.value, tag: tag.value },
+      fee_policy: feePolicy as FeePolicy | null,
       reason,
     },
   };
@@ -144,6 +143,8 @@ export interface AssetOption {
   decimals: number | null;
   usesTag: boolean;
   destinationType: DestinationType;
+  /** Whether its network's payouts take a fee_policy: EVM's alone. */
+  takesFeePolicy: boolean;
 }
 
 export type PayoutNetwork = { id: string; title: string; chain: string; assets: AssetOption[] };
@@ -184,6 +185,35 @@ export function leftAfter(available: string | null, amount: string): { short: bo
     return left.startsWith("-") ? { short: true, value: left.slice(1) } : { short: false, value: left };
   } catch {
     return null;
+  }
+}
+
+/** A payout's expected network fee and what the treasury needs for it, in the native asset; null figures are unknown. */
+export type PayoutFee = {
+  native_symbol: string; fee: string | null; reserve: string; payable: string | null; needs: string; has: string | null;
+};
+
+/** The form's one fee line; "" while the node has not priced it. */
+export function feeLine(estimate: PayoutFee | null): string {
+  if (!estimate?.fee) return "";
+  return `Network fee ≈ ${formatAssetAmount(estimate.fee).text} ${estimate.native_symbol}`.trim();
+}
+
+/** Why the treasury cannot take this payout now, which blocks the review; "" when it can, or when that is unknown.
+ * The same rule as the backend's payable, so the form never sends what would only sit in the queue. */
+export function treasuryBlock(estimate: PayoutFee | null, amount: string, symbol: string, native: boolean): string {
+  if (!estimate || estimate.payable === null) return "";
+  try {
+    if (!addExactDecimals(estimate.payable, multiplyExactDecimals(amount, "-1")).startsWith("-")) return "";
+    const unit = estimate.native_symbol;
+    const has = estimate.has;
+    if (has !== null && addExactDecimals(has, multiplyExactDecimals(estimate.needs, "-1")).startsWith("-")) {
+      const what = native ? "this payout and its fees" : "fees";
+      return `The treasury needs ${formatAssetAmount(estimate.needs).text} ${unit} for ${what}, it has ${formatAssetAmount(has).text} ${unit}. Top up first.`;
+    }
+    return `The treasury can send ${formatAssetAmount(estimate.payable).text} ${symbol} now. Top up first.`;
+  } catch {
+    return "";
   }
 }
 

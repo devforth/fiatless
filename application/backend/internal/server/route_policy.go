@@ -34,6 +34,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	// Operator read across treasury and projects: never the merchant read scope.
 	{http.MethodGet, "/api/v1/transactions/{id}/bitcoin-flow", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/payouts", []apiauth.Scope{apiauth.ScopePayoutsWrite}},
+	{http.MethodGet, "/api/v1/payouts", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/payouts/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodPost, "/api/v1/webhook-endpoints", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodGet, "/api/v1/webhook-endpoints", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
@@ -60,6 +61,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodGet, "/api/v1/admin/treasury", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodGet, "/api/v1/admin/payouts/fee-estimate", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/treasury/counts", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/fail-consumed-nonce", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/fail", []apiauth.Scope{apiauth.ScopeAdminChains}},

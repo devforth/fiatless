@@ -2519,7 +2519,14 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
 5. The newest sweep `failed`, and the planner plans its wallet again after the
    quiet period. `failure_code`: `sweep_stale` (the address no longer holds the
    amount and fee the planner fixed, or the fee rose past its ceiling; nothing
-   was signed or charged), `token_refused` or `token_refuses_the_transfer` (the
+   was signed or charged), `sweep_not_admitted` (since the planner queued it,
+   the asset's sweep policy was removed, its sweeping was switched off, or the
+   network's treasury was bound to another address; nothing was signed or
+   charged, and the log says "a sweep that no longer loads ended unsigned and
+   uncharged". Nothing to do: the next pass plans the wallet under the current
+   policy and treasury, or not at all while the policy is gone or **Auto sweep**
+   is off; a row that keeps coming back for one wallet is a defect to report),
+   `token_refused` or `token_refuses_the_transfer` (the
    token refuses that address's own transfer, such as the issuer's blacklist:
    settle it with the issuer and the merchant), `token_refuses_the_treasury`
    (item 6), `source_refuses_the_sweep` (a Solana node would refuse it),

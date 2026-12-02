@@ -18,7 +18,7 @@ A network's `family` names its row in this table. `listAssets` lists only the as
 
 A request that takes a `network` takes its `code` or its `id`. The codes are `tron`, `ethereum`, `bsc`, `bitcoin`, `solana`, `xrpl`, and `evm-<chain id>` for an EVM network the operator added. An install runs one network of each code, so a code is the same on a testnet install and a mainnet one, while the ids differ; `testnet` is true on a network whose coins have no value. A code the install does not run answers `400` with `error.field`.
 
-An asset's `code` is its coin's code, the same on every network that carries it: `usdt` is USDT on TRON, Ethereum and BSC. Codes compare without regard to case. `listAssets` with `network=tron&code=usdt` finds USDT on TRON. One network can list two assets of one code, such as a token and its bridged copy: the asset's `id` is its identity, and a request that takes one asset, such as `listTransactions` with `asset`, refuses a code that names more than one and lists their ids. `createPayout` takes the `asset_id` and no network, because the asset names its network.
+An asset's `code` is its coin's code, the same on every network that carries it: `usdt` is USDT on TRON, Ethereum and BSC. Codes compare without regard to case. `listAssets` with `network=tron&code=usdt` finds USDT on TRON. One network can list two assets of one code, such as a token and its bridged copy: the asset's `id` is its identity, and a request that takes one asset, such as `listTransactions` with `asset`, refuses a code that names more than one and lists their ids. `createPayout` takes its `asset` the same way, read within its `network` when it names one; an asset's `id` needs no `network`, because the asset names its network.
 
 ## Amounts
 

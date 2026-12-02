@@ -625,8 +625,8 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	response, err := store.CreateQueuedWithdrawal(context.Background(), claim, repositories.CreateWithdrawalParams{
 		ExternalID: testutil.NewExternalID(),
 		AssetID:    fixture.AssetID, Amount: amount,
-		DestinationAddress: strings.ToUpper(externalBitcoinSignetP2WPKH), DestinationType: "address",
-		FeePolicy: "normal", RequestedBy: "bootstrap-key",
+		DestinationAddress: strings.ToUpper(externalBitcoinSignetP2WPKH),
+		FeePolicy:          "normal", RequestedBy: "bootstrap-key",
 	})
 	if err != nil {
 		t.Fatalf("create queued withdrawal: %v", err)
@@ -657,8 +657,8 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	if _, err := store.CreateQueuedWithdrawal(context.Background(), precisionClaim, repositories.CreateWithdrawalParams{
 		ExternalID: testutil.NewExternalID(),
 		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.000000001"),
-		DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
-		FeePolicy: "normal", RequestedBy: "bootstrap-key",
+		DestinationAddress: externalBitcoinSignetP2WPKH,
+		FeePolicy:          "normal", RequestedBy: "bootstrap-key",
 	}); !errors.Is(err, repositories.ErrAmountPrecision) {
 		t.Fatalf("excess precision error = %v", err)
 	}
@@ -686,8 +686,8 @@ func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testin
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
-			DestinationAddress: "bc1p-not-a-valid-address", DestinationType: "address",
-			FeePolicy: "normal", RequestedBy: "bootstrap-key",
+			DestinationAddress: "bc1p-not-a-valid-address",
+			FeePolicy:          "normal", RequestedBy: "bootstrap-key",
 		},
 	)
 	if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
@@ -734,7 +734,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 		t.Fatalf("get failed withdrawal: %v", err)
 	}
 	if withdrawal.Failure == nil || withdrawal.Failure.Code != withdrawalCode ||
-		withdrawal.Failure.Message != withdrawalMessage || !withdrawal.Failure.Retryable {
+		withdrawal.Failure.Message != withdrawalMessage {
 		t.Fatalf("safe withdrawal failure projection = %#v", withdrawal)
 	}
 }
@@ -1031,8 +1031,8 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    disabled.AssetID, Amount: testutil.MustParseExactAmount("1"),
-			DestinationAddress: "TDisabledRuntimeAddress", DestinationType: "address",
-			FeePolicy: "normal", RequestedBy: "boundary-test",
+			DestinationAddress: "TDisabledRuntimeAddress",
+			FeePolicy:          "normal", RequestedBy: "boundary-test",
 		},
 	); !errors.Is(err, repositories.ErrAssetUnavailable) {
 		t.Fatalf("disabled withdrawal command error = %v", err)

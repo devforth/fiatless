@@ -131,11 +131,9 @@ curl -sS "$FIATLESS_URL/api/v1/payouts" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
   -H "Idempotency-Key: payout-5521" \
   --json @- <<JSON
-{"source": "treasury",
- "asset_id": "$ASSET_ID",
+{"asset": "$ASSET_ID",
  "amount": "0.1",
  "destination": {"address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"},
- "fee_policy": "normal",
  "external_id": "payout-5521"}
 JSON
 ```
@@ -144,20 +142,18 @@ JSON
 {
   "id": "aea673d8-a1b8-4950-ac84-920776fe8254",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
   "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
-  "source": "treasury",
+  "asset": "btc",
   "amount": "0.1",
   "destination": {
     "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
-    "type": "address",
-    "tag": null,
-    "memo": null
+    "tag": null
   },
-  "fee_policy": "normal",
+  "fee_policy": null,
   "external_id": "payout-5521",
   "status": "queued",
   "waiting_reason": null,
-  "chain_transaction_id": null,
   "tx_hash": null,
   "failure": null,
   "transaction": null,
@@ -177,25 +173,59 @@ curl -sS "$FIATLESS_URL/api/v1/payouts/$PAYOUT_ID" \
 {
   "id": "aea673d8-a1b8-4950-ac84-920776fe8254",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
   "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
-  "source": "treasury",
+  "asset": "btc",
   "amount": "0.1",
   "destination": {
     "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
-    "type": "address",
-    "tag": null,
-    "memo": null
+    "tag": null
   },
-  "fee_policy": "normal",
+  "fee_policy": null,
   "external_id": "payout-5521",
   "status": "queued",
   "waiting_reason": null,
-  "chain_transaction_id": null,
   "tx_hash": null,
   "transaction": null,
   "failure": null,
   "created_at": "2026-09-24T09:00:02Z",
   "updated_at": "2026-09-24T09:00:02Z",
   "completed_at": null
+}
+```
+
+<!-- run: listPayouts 200 -->
+```sh
+curl -sS "$FIATLESS_URL/api/v1/payouts?external_id=payout-5521" \
+  -H "Authorization: Bearer $FIATLESS_KEY"
+```
+
+```json
+{
+  "data": [
+    {
+      "id": "aea673d8-a1b8-4950-ac84-920776fe8254",
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "network": "bitcoin",
+      "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset": "btc",
+      "amount": "0.1",
+      "destination": {
+        "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+        "tag": null
+      },
+      "fee_policy": null,
+      "external_id": "payout-5521",
+      "status": "queued",
+      "waiting_reason": null,
+      "tx_hash": null,
+      "transaction": null,
+      "failure": null,
+      "created_at": "2026-09-24T09:00:02Z",
+      "updated_at": "2026-09-24T09:00:02Z",
+      "completed_at": null
+    }
+  ],
+  "next_cursor": null
 }
 ```

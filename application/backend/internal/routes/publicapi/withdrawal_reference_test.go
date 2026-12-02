@@ -44,16 +44,17 @@ func TestACustomerReferenceIsCountedInCharacters(t *testing.T) {
 // A payout needs its reference, which makes a retry safe at any age; the key is optional and a sent one is checked.
 func TestAPayoutNeedsItsReferenceAndTakesAKeyOptionally(t *testing.T) {
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000001")
+	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	store := &fakePublicAPIStore{
 		stored: queuedStoredResponse(uuid.MustParse("20000000-0000-0000-0000-000000000002"), false),
 		withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{
-			ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet),
+			NetworkID: networkID, ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet),
 			AssetStandard: models.AssetStandardNative,
 		},
 	}
 	handler := newTestHandler(store)
 	send := func(key, reference string) int {
-		body := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},`+
+		body := fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":%q},`+
 			`"fee_policy":"normal"%s}`, assetID, testBitcoinSignetP2WPKH, reference)
 		request := jsonRequest(http.MethodPost, "/api/v1/payouts", body, false)
 		if key != "" {
@@ -75,9 +76,10 @@ func TestAPayoutNeedsItsReferenceAndTakesAKeyOptionally(t *testing.T) {
 	if code := send("payout key", `,"external_id":"order-3"`); code != http.StatusBadRequest {
 		t.Fatalf("a malformed key answered %d, want 400", code)
 	}
-	withHash, err := json.Marshal(createWithdrawalRequest{Source: "treasury", AssetID: assetID, Amount: "1",
-		Destination: withdrawalDestinationRequest{Address: testBitcoinSignetP2WPKH, Type: "address"},
-		FeePolicy:   "normal", ExternalID: "order-1"})
+	// Hashed by the ids the request resolves to, with the default fee_policy it did not send.
+	withHash, err := json.Marshal(createWithdrawalRequest{Network: networkID.String(), Asset: assetID.String(),
+		Amount: "1", Destination: withdrawalDestinationRequest{Address: testBitcoinSignetP2WPKH},
+		FeePolicy: "normal", ExternalID: "order-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +110,7 @@ func TestAPayoutNeedsItsReferenceAndTakesAKeyOptionally(t *testing.T) {
 	}
 
 	store.err = repositories.ErrWithdrawalExternalIDConflict
-	request := jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"source":"treasury","asset_id":%q,`+
+	request := jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,`+
 		`"amount":"2","destination":{"address":%q},"fee_policy":"normal","external_id":"order-1"}`, assetID,
 		testBitcoinSignetP2WPKH), true)
 	request.Header.Set("Idempotency-Key", "reference-conflict")

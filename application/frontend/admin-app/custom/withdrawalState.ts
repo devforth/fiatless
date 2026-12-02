@@ -187,6 +187,20 @@ const WAITING: Record<string, { reason: string; why: string }> = {
 
 export const PAYOUT_WAITING_CODES = Object.keys(WAITING);
 
+// Why a queued payout waits as the merchant API's waiting_reason says it (PayoutWaitingReason in fiatless-v1.yaml): the
+// backend reads it live from its fences, so a hold no lane wrote down, such as an outside payment, is named too.
+const WAITING_REASONS: Record<string, { reason: string; why: string }> = {
+  treasury_underfunded: { reason: TREASURY_WAIT, why: "The balance covers it, but the treasury cannot fund it yet. It goes out once the treasury holds enough." },
+  treasury_busy: { reason: "Waiting for the treasury's turn", why: "An EVM treasury sends one transaction at a time, and an earlier payout or a sweep's gas top-up goes first. It goes out once that one confirms." },
+  treasury_nonce_drift: { reason: "Waiting for the treasury's nonce", why: "The node reports a treasury transaction this gateway did not send. It goes out once that transaction is final, or once the node reports the treasury correctly again." },
+  network_unavailable: { reason: "Waiting for the network", why: "The network cannot be used now: its scanner is behind or stopped, its node did not answer, its fee is above the limit, a restored database waits for its recovery, or payout sends are on hold. It goes out once that ends." },
+  reorg_in_progress: { reason: "Waiting for a reorg to resolve", why: "A reorganisation is being resolved on the network. Nothing was sent. It continues once the reorg is resolved." },
+  needs_operator: { reason: "Waiting for an operator", why: "A transaction sent outside Fiatless already paid this amount to this address, or the payout failed the same way several times, or its last send waits for a ruling. An operator fails it, so it is not paid twice, or sends it on once that is checked." },
+  retry_scheduled: { reason: "Trying again shortly", why: "An attempt ended without paying, and the next one starts shortly. Each attempt counts; when none is left, the payout fails." },
+};
+
+export const PAYOUT_WAITING_REASONS = Object.keys(WAITING_REASONS);
+
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
   const status = text(record?.status);
   const shown = text(record?._display_status) || status;
@@ -198,8 +212,11 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   const hash = text(record?.tx_hash);
   const lastError = text(record?.last_error);
   // A claim keeps last_error, so past the queue a waiting code is stale and says nothing. A held token's hold is read
-  // live, so it outranks a code its payout recorded earlier (resources/withdrawals.ts).
-  const waiting = record?._fee_limit_held === true ? WAITING.network_fee_above_limit
+  // live, so it outranks a code its payout recorded earlier (resources/withdrawals.ts), and the backend's own reason,
+  // where the page read one (_waiting_reason), outranks both.
+  const answered = text(record?._waiting_reason);
+  const waiting = Object.hasOwn(WAITING_REASONS, answered) ? WAITING_REASONS[answered]
+    : record?._fee_limit_held === true ? WAITING.network_fee_above_limit
     : Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : undefined;
 
   let chainProof = status === "failed" ? "No chain outcome recorded" : "";

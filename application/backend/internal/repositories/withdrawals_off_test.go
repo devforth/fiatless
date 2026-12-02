@@ -24,8 +24,8 @@ func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 			repositories.CreateWithdrawalParams{
 				ExternalID: testutil.NewExternalID(),
 				AssetID:    asset, Amount: testutil.MustParseExactAmount("1"),
-				DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
-				FeePolicy: "normal", RequestedBy: "payouts-off-test",
+				DestinationAddress: externalBitcoinSignetP2WPKH,
+				FeePolicy:          "normal", RequestedBy: "payouts-off-test",
 			})
 		return err
 	}

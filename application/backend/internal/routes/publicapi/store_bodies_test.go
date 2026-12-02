@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/chainsync/bitcoin"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
@@ -87,13 +90,19 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		t.Fatalf("getWallet answers %v, createWallet answered %v: a replay and a read must agree", got, wallet)
 	}
 	payout := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8842",
-		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.1","destination":{"address":%q},"fee_policy":"normal",`+
+		fmt.Sprintf(`{"asset":%q,"amount":"0.1","destination":{"address":%q},"fee_policy":"normal",`+
 			`"external_id":"payout-8842"}`,
 			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
 	if payout["waiting_reason"] != nil {
 		t.Fatalf("a new payout waits for %v", payout["waiting_reason"])
 	}
 	payoutID := uuid.MustParse(payout["id"].(string))
+	// The default fee_policy is the one hashed: a retry under the same key that leaves it out replays, never a 409.
+	if again := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8842",
+		fmt.Sprintf(`{"network":"bitcoin","asset":"btc","amount":"0.100","destination":{"address":%q},`+
+			`"external_id":"payout-8842"}`, testBitcoinSignetP2WPKH), http.StatusAccepted); again["id"] != payout["id"] {
+		t.Fatalf("a retry without the default fee_policy answered %v, want the first payout %v", again["id"], payout["id"])
+	}
 
 	waitingReason := func() any {
 		t.Helper()
@@ -151,7 +160,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		) VALUES (?, 'local', 'bip86', 1, 'tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7',
 		          'm/86h/1h/0h/0/0', now(), 'test', 'fixture')`, network)
 	other := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8843",
-		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.2","destination":{"address":%q},"fee_policy":"normal",`+
+		fmt.Sprintf(`{"asset":%q,"amount":"0.2","destination":{"address":%q},"fee_policy":"normal",`+
 			`"external_id":"payout-8843"}`,
 			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
 	testutil.MustExec(t, owner, `
@@ -162,6 +171,62 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE id = ?`, other["id"])
 	requireWaiting("beside another payout signing", nil)
+
+	// A payout names its network and asset by code too, and a Bitcoin payout shows no fee_policy.
+	if other["network"] != "bitcoin" || other["asset"] != "btc" || other["fee_policy"] != nil {
+		t.Fatalf("the payout's codes and fee_policy = %v, %v, %v", other["network"], other["asset"], other["fee_policy"])
+	}
+	// A repeat by its external_id, with no key, answers with the payout as it is now: signing, not queued.
+	repeat := jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"network":"bitcoin","asset":"btc",`+
+		`"amount":"0.2","destination":{"address":%q},"external_id":"payout-8843"}`, testBitcoinSignetP2WPKH), false)
+	repeated := execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, repeat))
+	assertMatchesSpec(t, "createPayout", repeated.Code, repeated.Body.Bytes())
+	if now := decodeJSONDocument(t, repeated); repeated.Code != http.StatusAccepted || now["id"] != other["id"] ||
+		now["status"] != "signing" || repeated.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("a repeat by external_id answered %d %s, want the payout signing as it is now", repeated.Code,
+			repeated.Body.String())
+	}
+	// Both payouts are listed, the newest first, by page, and a filter finds the one an external_id names.
+	list := func(query string) map[string]any {
+		t.Helper()
+		response := execute(t, handler.ListWithdrawals, withPublicAPIPrincipal(t,
+			httptest.NewRequest(http.MethodGet, "/api/v1/payouts"+query, nil)))
+		if response.Code != http.StatusOK {
+			t.Fatalf("listPayouts%s: status=%d body=%s", query, response.Code, response.Body.String())
+		}
+		assertMatchesSpec(t, "listPayouts", response.Code, response.Body.Bytes())
+		return decodeJSONDocument(t, response)
+	}
+	first := list("?limit=1")
+	cursor, _ := first["next_cursor"].(string)
+	second := list("?limit=1&cursor=" + url.QueryEscape(cursor))
+	ids := func(page map[string]any) []any {
+		var found []any
+		for _, row := range page["data"].([]any) {
+			found = append(found, row.(map[string]any)["id"])
+		}
+		return found
+	}
+	if fmt.Sprint(ids(first), ids(second)) != fmt.Sprint([]any{other["id"]}, []any{payout["id"]}) ||
+		second["next_cursor"] != nil {
+		t.Fatalf("the pages list %v then %v (next %v), want the newer payout then the older", ids(first), ids(second),
+			second["next_cursor"])
+	}
+	hourAgo, hourOn := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	for query, want := range map[string][]any{
+		"?external_id=payout-8843":                           {other["id"]},
+		"?status=signing&network=bitcoin":                    {other["id"]},
+		"?status=queued&asset=btc":                           {payout["id"]},
+		"?status=confirmed":                                  nil,
+		"?external_id=payout-8843&status=queued":             nil,
+		"?created_from=" + hourAgo + "&created_to=" + hourOn: {other["id"], payout["id"]},
+		"?created_from=" + hourOn:                            nil,
+		"?created_to=" + hourAgo:                             nil,
+	} {
+		if got := ids(list(query)); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("listPayouts%s lists %v, want %v", query, got, want)
+		}
+	}
 
 	for _, code := range []string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt, models.WithdrawalHeldBackFunds} {
 		handBack(code, "0 seconds")
@@ -235,5 +300,5 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	requireWaiting("a payout its lane set aside", "set_aside")
+	requireWaiting("a payout its lane set aside", "needs_operator")
 }

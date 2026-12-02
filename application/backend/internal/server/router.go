@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/confirmationworker"
+	"fiatless/internal/outbound"
 	"fiatless/internal/routes"
 	asset_routes "fiatless/internal/routes/assets"
 	blockchain_routes "fiatless/internal/routes/blockchains"
@@ -74,6 +75,12 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewLiveTreasuryHandler(appDatabase(a), func() map[uuid.UUID]treasurycustody.PayoutCeiling {
 		return chains.CollectPayoutCeilings(a.Chains)
 	}, confirmationworker.PostingPaths()).Register(router)
+	// So is pricing a payout before it is sent: each lane's own dry run, which signs and holds nothing.
+	publicapi.NewPayoutFeeHandler(appDatabase(a), func() map[uuid.UUID]treasurycustody.PayoutCeiling {
+		return chains.CollectPayoutCeilings(a.Chains)
+	}, func() map[uuid.UUID]outbound.FeeEstimator {
+		return chains.CollectPayoutFeeEstimators(a.Chains)
+	}).Register(router)
 	// So is ending a payout whose nonce another transaction took.
 	publicapi.NewConsumedPayoutHandler(appDatabase(a)).Register(router)
 	// And one that can never be paid.

@@ -24,8 +24,8 @@ func TestABitcoinPayoutBelowItsDestinationsDustLimitIsRefusedAtCreation(t *testi
 			repositories.CreateWithdrawalParams{
 				ExternalID: testutil.NewExternalID(),
 				AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount(fmt.Sprintf("0.%08d", sats)),
-				DestinationAddress: destination, DestinationType: "address",
-				FeePolicy: "normal", RequestedBy: "bootstrap-key",
+				DestinationAddress: destination,
+				FeePolicy:          "normal", RequestedBy: "bootstrap-key",
 			})
 		return err
 	}

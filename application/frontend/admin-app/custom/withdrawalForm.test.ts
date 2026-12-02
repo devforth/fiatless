@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   destinationTypeFor,
   errorMessageOf,
+  feeLine,
   FEE_POLICIES,
   formProblems,
   leftAfter,
@@ -14,6 +15,8 @@ import {
   payoutNetworks,
   reviewWarnings,
   sendPayout,
+  takesFeePolicy,
+  treasuryBlock,
   usesDestinationTag,
   validateAmount,
   validateTag,
@@ -69,11 +72,38 @@ test("a Solana token names the wallet owner; everything else is an address", () 
   }
 });
 
+// PAYOUT-FEE-ESTIMATE (owner, 11-26): one fee line, and the worst-case reserve only as a warning that blocks the review.
+test("the form shows the expected fee in one line and blocks a payout the treasury cannot hold with its fee", () => {
+  const tron = { native_symbol: "TRX", fee: "0.345", reserve: "15.4", payable: "0", needs: "15.4", has: "10" };
+  assert.equal(feeLine(tron), "Network fee ≈ 0.345 TRX");
+  assert.equal(feeLine({ ...tron, fee: null }), "", "an unpriced fee shows as zero");
+  assert.equal(feeLine(null), "");
+  // A USDT payout the TRX for its fees cannot hold: the owner's words.
+  assert.equal(treasuryBlock(tron, "25", "USDT", false), "The treasury needs 15.4 TRX for fees, it has 10 TRX. Top up first.");
+  // A TRX payout: the amount and its fees.
+  assert.equal(treasuryBlock({ ...tron, payable: "84.6", needs: "115.4", has: "100" }, "100", "TRX", true),
+    "The treasury needs 115.4 TRX for this payout and its fees, it has 100 TRX. Top up first.");
+  // Short of the asset itself, the fees covered.
+  assert.equal(treasuryBlock({ ...tron, payable: "12.5", has: "40" }, "25", "USDT", false),
+    "The treasury can send 12.5 USDT now. Top up first.");
+  // What the treasury can pay, or an unknown figure, blocks nothing: the backend still decides.
+  assert.equal(treasuryBlock({ ...tron, payable: "25" }, "25", "USDT", false), "");
+  assert.equal(treasuryBlock({ ...tron, payable: null, has: null }, "25", "USDT", false), "");
+  assert.equal(treasuryBlock(null, "25", "USDT", false), "");
+});
+
+test("only an EVM network's payout takes a fee policy", () => {
+  for (const chainCode of ["ethereum", "bsc", "evm-8453"]) assert.equal(takesFeePolicy(chainCode), true, chainCode);
+  for (const chainCode of ["tron", "bitcoin", "solana", "xrpl", "evm-", "evm-0", "evm-base", undefined]) {
+    assert.equal(takesFeePolicy(chainCode), false, String(chainCode));
+  }
+});
+
 const submission = {
   submission_id: "5e2d1f8a-3c4b-4d6e-8f90-1a2b3c4d5e6f",
   asset_id: "311d52dc-f56b-40b3-b77d-b68fab806e29",
   amount: "125.500000",
-  destination: { type: "address", address: " TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA ", tag: "" },
+  destination: { address: " TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA ", tag: "" },
   fee_policy: "normal",
   reason: "  payout batch 7 ",
 };
@@ -85,15 +115,14 @@ test("a submission is re-validated at the boundary and becomes exactly the contr
     submission_id: submission.submission_id,
     asset_id: submission.asset_id,
     amount: "125.500000",
-    destination: { type: "address", address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA", tag: null },
+    destination: { address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA", tag: null },
     fee_policy: "normal",
     reason: "payout batch 7",
   });
   assert.deepEqual(toCreateWithdrawalRequest(parsed.value), {
-    source: "treasury",
-    asset_id: submission.asset_id,
+    asset: submission.asset_id,
     amount: "125.500000",
-    destination: { type: "address", address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA" },
+    destination: { address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA" },
     fee_policy: "normal",
     // Codex F02: the backend replays a reference at any age, so a Retry past the key's 24 hours cannot pay twice.
     external_id: `console:${submission.submission_id}`,
@@ -101,21 +130,21 @@ test("a submission is re-validated at the boundary and becomes exactly the contr
 
   const tagged = parseWithdrawalSubmission({
     ...submission,
-    destination: { type: "address", address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH", tag: "12345" },
+    destination: { address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH", tag: "12345" },
   });
   assert.ok(tagged.ok);
   assert.deepEqual(toCreateWithdrawalRequest(tagged.value).destination, {
-    type: "address",
     address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
     tag: 12345,
   });
 
-  const owner = parseWithdrawalSubmission({
-    ...submission,
-    destination: { type: "wallet_owner", address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" },
-  });
-  assert.ok(owner.ok);
-  assert.equal(toCreateWithdrawalRequest(owner.value).destination.type, "wallet_owner");
+  // A network that prices no payout by it sends none: the backend refuses slow or fast there.
+  for (const feePolicy of [null, undefined]) {
+    const plain = parseWithdrawalSubmission({ ...submission, fee_policy: feePolicy });
+    assert.ok(plain.ok);
+    assert.equal(plain.value.fee_policy, null);
+    assert.equal("fee_policy" in toCreateWithdrawalRequest(plain.value), false);
+  }
 });
 
 test("every bad field is refused by name", () => {
@@ -129,16 +158,12 @@ test("every bad field is refused by name", () => {
   refused({ asset_id: "42" }, /Asset id/);
   refused({ amount: 125.5 }, /Amount/);
   refused({ amount: "1e3" }, /Amount/);
-  refused({ destination: { type: "token_account", address: "x" } }, /Destination type/);
-  refused({ destination: { address: "x" } }, /Destination type/);
-  refused({ destination: { type: "address", address: "" } }, /address is required/);
-  refused({ destination: { type: "address", address: "a b" } }, /single address/);
-  refused({ destination: { type: "address", address: "x".repeat(513) } }, /single address/);
-  refused({ destination: { type: "address", address: "x", tag: "-1" } }, /Destination tag/);
-  refused({ destination: { type: "address", address: "x", memo: "hello" } }, /memo/);
-  refused({ destination: undefined }, /Destination type/);
+  refused({ destination: { address: "" } }, /address is required/);
+  refused({ destination: { address: "a b" } }, /single address/);
+  refused({ destination: { address: "x".repeat(513) } }, /single address/);
+  refused({ destination: { address: "x", tag: "-1" } }, /Destination tag/);
+  refused({ destination: undefined }, /address is required/);
   refused({ fee_policy: "cheap" }, /Fee policy/);
-  refused({ fee_policy: undefined }, /Fee policy/);
   refused({ reason: "   " }, /reason/);
   refused({ reason: undefined }, /reason/);
   assert.equal(parseWithdrawalSubmission(null).ok, false);
@@ -190,7 +215,7 @@ test("the payout page mints its submission id once per review, and Retry sends t
 
 const sent = {
   submission_id: "5e2d1f8a-3c4b-4d6e-8f90-1a2b3c4d5e6f", asset_id: "311d52dc-f56b-40b3-b77d-b68fab806e29", amount: "40.00",
-  destination: { type: "address" as const, address: "TJm5pRSampleNileDestination8hV2cYz", tag: null }, fee_policy: "normal" as const,
+  destination: { address: "TJm5pRSampleNileDestination8hV2cYz", tag: null }, fee_policy: null,
   reason: "refund for order 2292",
 };
 
@@ -252,7 +277,7 @@ test("a Retry after an unknown result reaches the backend under the first send's
 test("the network and asset pickers group the payable assets by network, native first", () => {
   const option = (value: string, symbol: string, standard: string, networkId: string, networkTitle: string, chain: string): AssetOption => ({
     value, label: `${symbol} · ${chain}`, symbol, coinCode: symbol.toLowerCase(), network: chain, networkTitle, chain, networkId,
-    chainCode: chain.toLowerCase(), standard, decimals: 6, usesTag: false, destinationType: "address",
+    chainCode: chain.toLowerCase(), standard, decimals: 6, usesTag: false, destinationType: "address", takesFeePolicy: false,
   });
   const grouped = payoutNetworks([
     option("a-usdt", "USDT", "tron_trc20", "n-tron", "Tron Nile", "Tron"),

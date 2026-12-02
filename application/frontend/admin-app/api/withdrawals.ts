@@ -4,16 +4,20 @@ import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { networkTitle } from "../custom/chainHue.js";
 import {
   destinationTypeFor,
+  FEE_POLICIES,
   ownAddressOf,
   parseWithdrawalSubmission,
+  takesFeePolicy,
   usesDestinationTag,
+  validateAddress,
+  validateAmount,
   type AssetOption,
   type WithdrawalSubmission,
 } from "../custom/withdrawalForm.js";
 // The import cycle with fiatless.ts is inert: neither side runs anything at load time.
 import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
 import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
-import { createPayout, runningAssets, send, type RunningAsset } from "./publicApi.js";
+import { createPayout, estimatePayoutFee, payoutWaitingReason, runningAssets, send, type RunningAsset } from "./publicApi.js";
 import { RECEIVE_KEY } from "../custom/treasuryReceive.js";
 import { sessionCan } from "../permissions.js";
 import { readShortfalls } from "./overview.js";
@@ -30,7 +34,6 @@ export function withdrawalAudit(
     targetId: submission.submission_id,
     after: {
       idempotency_key: submission.submission_id,
-      source: "treasury",
       asset_id: submission.asset_id,
       amount: submission.amount,
       destination: { ...submission.destination },
@@ -59,6 +62,7 @@ export function payoutOptions(networks: Row[], assets: Row[], running: RunningAs
       networkTitle: networkTitle(name, network.network), chain: name, networkId: String(network.id), chainCode,
       standard: String(asset.standard), decimals: typeof asset.decimals === "number" ? asset.decimals : null,
       usesTag: usesDestinationTag(chainCode), destinationType: destinationTypeFor(asset.standard),
+      takesFeePolicy: takesFeePolicy(chainCode),
     });
   }
   return options.sort((a, b) => a.network.localeCompare(b.network) || a.symbol.localeCompare(b.symbol));
@@ -85,7 +89,8 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
 
-  // A queued payout's own page says what its asset's queue is short, as Home does; unknown (null) without the balances key.
+  // A queued payout's own page says why it waits, as the merchant API reads it, and what its asset's queue is short, as
+  // Home does; the shortfall is unknown (null) without the balances key, and so is a reason the backend did not answer.
   app.get(
     `${CONSOLE_API_BASE}/withdrawals/:id/shortfall`,
     admin.express.authorize(
@@ -97,19 +102,23 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
         }
         res.setHeader("Cache-Control", "no-store");
         const canTopUp = sessionCan(req.adminUser, RECEIVE_KEY);
-        if (!sessionCan(req.adminUser, "custom:balances.read")) {
-          res.json({ shortfalls: null, can_top_up: canTopUp });
-          return;
-        }
         try {
           const [payout] = await query(PAYOUT_SQL, [id]);
           if (!payout) {
             res.status(404).json({ error: "No such payout" });
             return;
           }
+          const waiting = payout.status !== "queued" ? null : await payoutWaitingReason(id).catch((error: unknown) => {
+            console.error(`payout waiting reason failed: ${error instanceof Error ? error.message : String(error)}`);
+            return null;
+          });
+          if (!sessionCan(req.adminUser, "custom:balances.read")) {
+            res.json({ shortfalls: null, can_top_up: canTopUp, waiting_reason: waiting });
+            return;
+          }
           const shortfalls = payout.status !== "queued" ? [] : (await readShortfalls(query)).filter((item) =>
             item.network_id === payout.blockchain_id && item.asset_id === payout.chain_asset_id);
-          res.json({ shortfalls, can_top_up: canTopUp });
+          res.json({ shortfalls, can_top_up: canTopUp, waiting_reason: waiting });
         } catch (error: unknown) {
           // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
           console.error(`payout shortfall failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -134,6 +143,31 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
           console.error(`payout options failed: ${error instanceof Error ? error.message : String(error)}`);
           res.status(503).json({ error: "The assets a payout can use are unavailable" });
         }
+      }),
+    ),
+  );
+
+  // The New payout form's fee line and whether the treasury can take the payout now, priced by the network's payout
+  // lane as a dry run; the treasury's own figures only for a session that may read balances.
+  app.get(
+    `${CONSOLE_API_BASE}/withdrawals/fee-estimate`,
+    admin.express.authorize(
+      requireAction("custom:withdrawals.create", async (req, res) => {
+        const query = queryOf(req);
+        const amount = validateAmount(query.amount);
+        const address = validateAddress(query.address);
+        const feePolicy = typeof query.fee_policy === "string" && query.fee_policy !== "" ? query.fee_policy : null;
+        if (!isUuid(query.asset_id) || !amount.ok || !address.ok ||
+          (feePolicy !== null && !(FEE_POLICIES as readonly string[]).includes(feePolicy))) {
+          res.status(400).json({ error: "An asset id, an address and an amount are required" });
+          return;
+        }
+        res.setHeader("Cache-Control", "no-store");
+        const answer = await estimatePayoutFee({ asset_id: query.asset_id, address: address.value, amount: amount.value, fee_policy: feePolicy });
+        if (answer.status === 200 && !sessionCan(req.adminUser, "custom:balances.read")) {
+          answer.body = { ...answer.body, payable: null, has: null };
+        }
+        send(res, answer);
       }),
     ),
   );

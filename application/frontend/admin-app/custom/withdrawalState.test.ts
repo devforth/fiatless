@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
-  PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES, attemptsView, displayStatus, payoutDots, payoutMark, payoutSteps, withdrawalView,
+  PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES, PAYOUT_WAITING_REASONS, attemptsView, displayStatus, payoutDots, payoutMark, payoutSteps,
+  withdrawalView,
 } from "./withdrawalState.js";
 
 test("exhausted attempts report the lane's absence proof without denying broadcasts", () => {
@@ -281,6 +282,26 @@ test("every code the backend says a queued payout waits on has a waiting line", 
     const view = withdrawalView({ status: "queued", last_error: code });
     assert.ok(view.reason && view.why && !view.reason.includes(code), `${code} reads as ${view.reason}`);
   }
+});
+
+// The spec's PayoutWaitingReason is what getPayout can answer: each value reads in plain words on the payout page.
+test("every reason the merchant API gives a queued payout has plain words, and outranks the lane's last code", () => {
+  const spec = readFileSync(new URL("../../../backend/api/fiatless-v1.yaml", import.meta.url), "utf8");
+  const block = spec.slice(spec.indexOf("    PayoutWaitingReason:"), spec.indexOf("    Payout:\n"));
+  const reasons = [...block.matchAll(/^        - ([a-z_]+)$/gm)].map((match) => match[1]);
+  assert.ok(reasons.length >= 7, `read ${reasons.length} waiting reasons from the spec`);
+  assert.deepEqual([...PAYOUT_WAITING_REASONS].sort(), [...reasons].sort());
+  for (const reason of reasons) {
+    const view = withdrawalView({ status: "queued", _waiting_reason: reason, last_error: "rpc_estimate_failed" });
+    assert.ok(view.reason && view.why && !view.reason.includes(reason), `${reason} reads as ${view.reason}`);
+    assert.equal(payoutMark({ status: "queued", _waiting_reason: reason }).reason, view.reason);
+  }
+  // Owner, 11-25: a payout an outside send already paid sat as "Queued" with no word why.
+  const held = withdrawalView({ status: "queued", _waiting_reason: "needs_operator" });
+  assert.equal(held.reason, "Waiting for an operator");
+  assert.match(held.why, /sent outside Fiatless already paid this amount to this address/);
+  // Read once the payout moved on, a stale reason says nothing.
+  assert.equal(withdrawalView({ status: "signing", _waiting_reason: "needs_operator" }).reason, "");
 });
 
 test("a row with nothing wrong says nothing", () => {

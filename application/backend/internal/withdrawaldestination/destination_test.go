@@ -72,8 +72,8 @@ func TestValidateBitcoinGoldenAddressTypes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Validate() error = %v", err)
 			}
-			if got.CanonicalAddress != test.canonical || got.AddressType != test.kind || got.Tag != nil || got.Memo != nil {
-				t.Fatalf("Validate() = %#v, want address=%q type=%q tag/memo=nil", got, test.canonical, test.kind)
+			if got.CanonicalAddress != test.canonical || got.AddressType != test.kind || got.Tag != nil {
+				t.Fatalf("Validate() = %#v, want address=%q type=%q tag=nil", got, test.canonical, test.kind)
 			}
 		})
 	}
@@ -339,7 +339,7 @@ func TestValidateAssetAndDestinationTypeCompatibility(t *testing.T) {
 	}
 }
 
-func TestValidateTagAndMemoFailClosed(t *testing.T) {
+func TestValidateTagFailsClosed(t *testing.T) {
 	tag := int64(0)
 	configs := []Config{
 		bitcoinConfig(models.BitcoinMainnet, bitcoinMainnetP2PKH),
@@ -354,15 +354,33 @@ func TestValidateTagAndMemoFailClosed(t *testing.T) {
 			t.Fatalf("Validate(%s with tag) error = %v, want ErrTagNotAllowed", config.ChainCode, err)
 		}
 	}
+}
 
-	memo := "invoice-42"
-	configs = append(configs, baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, xrplAccount))
-	for _, config := range configs {
-		config.Tag = nil
-		config.Memo = &memo
-		_, err := Validate(config)
-		if !errors.Is(err, ErrMemoNotAllowed) {
-			t.Fatalf("Validate(%s with memo) error = %v, want ErrMemoNotAllowed", config.ChainCode, err)
+// The type an asset takes is the one Validate admits for it, so a payout derives it and never asks for it.
+func TestEachAssetTakesTheTypeItsStandardDerives(t *testing.T) {
+	for _, config := range []Config{
+		bitcoinConfig(models.BitcoinMainnet, bitcoinMainnetP2PKH),
+		baseConfig("ethereum", models.EthereumMainnet, models.AssetStandardEVMERC20, "", evmChecksummed),
+		baseConfig("tron", models.TronMainnet, models.AssetStandardTronTRC20, "", tronUSDT),
+		baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardXRPLIssued, "", xrplAccount),
+		baseConfig("solana", models.SolanaMainnet, models.AssetStandardNative, "", solanaUSDC),
+		baseConfig("solana", models.SolanaMainnet, models.AssetStandardSolanaSPL, "", solanaUSDC),
+		baseConfig("solana", models.SolanaMainnet, models.AssetStandardSolanaToken2022, "", solanaUSDC),
+	} {
+		config.DestinationType = DestinationTypeFor(config.AssetStandard)
+		if _, err := Validate(config); err != nil {
+			t.Fatalf("%s %s with its derived type %q: %v", config.ChainCode, config.AssetStandard, config.DestinationType, err)
+		}
+	}
+}
+
+func TestOnlyAnEVMNetworkTakesAFeePolicy(t *testing.T) {
+	for chainCode, want := range map[string]bool{
+		"ethereum": true, "bsc": true, "evm-8453": true,
+		"tron": false, "bitcoin": false, "solana": false, "xrpl": false, "evm-": false, "cosmos": false,
+	} {
+		if got := TakesFeePolicy(chainCode); got != want {
+			t.Fatalf("TakesFeePolicy(%q) = %v, want %v", chainCode, got, want)
 		}
 	}
 }
