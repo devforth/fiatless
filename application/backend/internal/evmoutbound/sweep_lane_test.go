@@ -68,17 +68,21 @@ func TestASweepClaimInFlightHoldsBackNoOtherAddress(t *testing.T) {
 	testutil.MustExec(t, inFlight, `SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE`, firstID)
 	testutil.MustExec(t, inFlight, `SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`,
 		"evm-outbound-lane:"+f.blockchainID.String()+":"+first.lower())
+	var inFlightPID int
+	if err := inFlight.Raw(`SELECT pg_backend_pid()`).Scan(&inFlightPID).Error; err != nil {
+		t.Fatal(err)
+	}
 	networks := []uuid.UUID{f.blockchainID}
 	claim := func(sweeps bool) func() (*Execution, error) {
 		return func() (*Execution, error) {
 			return f.store.claim(context.Background(), "evm-in-flight-test", time.Minute, networks, sweeps, "")
 		}
 	}
-	if got := claimNeverWaiting(t, f.db, claim(true)); got.Lease.WithdrawalID != secondID {
+	if got := claimNeverWaiting(t, f.db, inFlightPID, claim(true)); got.Lease.WithdrawalID != secondID {
 		t.Fatalf("beside the claim in flight the sweep instance took %s, want the next address's %s",
 			got.Lease.WithdrawalID, secondID)
 	}
-	if got := claimNeverWaiting(t, f.db, claim(false)); got.Lease.WithdrawalID != payoutID {
+	if got := claimNeverWaiting(t, f.db, inFlightPID, claim(false)); got.Lease.WithdrawalID != payoutID {
 		t.Fatalf("beside the claim in flight the treasury took %s, want its payout %s", got.Lease.WithdrawalID,
 			payoutID)
 	}
@@ -125,8 +129,9 @@ func TestHeldSendsAndAnOpenRecoveryHoldEVMSweeps(t *testing.T) {
 	}
 }
 
-// Runs claim while polling for a session of the test's database that waits on a lock: the claim answers without one.
-func claimNeverWaiting(t *testing.T, db *gorm.DB, claim func() (*Execution, error)) *Execution {
+// Runs claim while polling for a session of the test's database that the claim in flight blocks: the claim answers
+// without one.
+func claimNeverWaiting(t *testing.T, db *gorm.DB, inFlight int, claim func() (*Execution, error)) *Execution {
 	t.Helper()
 	type answer struct {
 		execution *Execution
@@ -147,8 +152,10 @@ func claimNeverWaiting(t *testing.T, db *gorm.DB, claim func() (*Execution, erro
 		default:
 		}
 		var waiting int64
+		// Blocked by the claim in flight alone: a commit's NOTIFY waits on a lock every test database shares.
 		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting).Error; err != nil {
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			  AND ? = ANY(pg_blocking_pids(pid))`, inFlight).Scan(&waiting).Error; err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 || time.Now().After(deadline) {

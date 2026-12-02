@@ -210,18 +210,23 @@ func TestAClaimInFlightHoldsBackNoOtherClaim(t *testing.T) {
 	inFlight := f.db.Begin()
 	defer inFlight.Rollback()
 	testutil.MustExec(t, inFlight, `SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE`, first)
+	var inFlightPID int
+	if err := inFlight.Raw(`SELECT pg_backend_pid()`).Scan(&inFlightPID).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []struct {
 		sweeps bool
 		id     uuid.UUID
 	}{{true, second}, {false, payout}} {
-		if got := f.claimNeverWaiting(t, want.sweeps); got.WithdrawalID != want.id {
+		if got := f.claimNeverWaiting(t, want.sweeps, inFlightPID); got.WithdrawalID != want.id {
 			t.Fatalf("beside the claim in flight (sweeps %t) took %s, want %s", want.sweeps, got.WithdrawalID, want.id)
 		}
 	}
 }
 
-// Claims while polling for a session of the test's database that waits on a lock: the claim answers without one.
-func (f *kindsFixture) claimNeverWaiting(t *testing.T, sweeps bool) Lease {
+// Claims while polling for a session of the test's database that the claim in flight blocks: the claim answers without
+// one. A commit's NOTIFY waits on a lock every test database shares, so a wait on anything else is no wait on it.
+func (f *kindsFixture) claimNeverWaiting(t *testing.T, sweeps bool, inFlight int) Lease {
 	t.Helper()
 	type answer struct {
 		lease Lease
@@ -242,7 +247,8 @@ func (f *kindsFixture) claimNeverWaiting(t *testing.T, sweeps bool) Lease {
 		default:
 		}
 		if waiting := f.count(t, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`); waiting > 0 || time.Now().After(deadline) {
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND ? = ANY(pg_blocking_pids(pid))`,
+			inFlight); waiting > 0 || time.Now().After(deadline) {
 			t.Fatalf("the claim (sweeps %t) waited on the claim in flight (%d waiting)", sweeps, waiting)
 		}
 	}
