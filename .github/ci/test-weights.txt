@@ -1,17 +1,16 @@
 252 fiatless/internal/app
 200 fiatless/internal/ops
-179 fiatless/internal/treasurycustody
 176 fiatless/internal/confirmationworker
-135 fiatless/internal/solanaoutbound
 132 fiatless/internal/evmoutbound
 115 fiatless/internal/server
 96 fiatless/internal/tronoutbound
-88 fiatless/internal/repositories
 87 fiatless/internal/depositrecon
+87 fiatless/internal/solanaoutbound
 78 fiatless/internal/bitcoinoutbound
 76 fiatless/internal/schemaupgrade
 71 fiatless/internal/chainsync/scan
 66 fiatless/internal/treasuryreaders
+63 fiatless/internal/repositories
 55 fiatless/internal/app/chains
 53 fiatless/internal/routes/assets
 52 fiatless/internal/bitcoinutxo
@@ -20,6 +19,7 @@
 40 fiatless/internal/historybackfill
 36 fiatless/pkg/httpclient
 35 fiatless/internal/historybackfill/tron
+34 fiatless/internal/treasurycustody
 33 fiatless/pkg/blockchains/tron/client/grpc
 29 fiatless/internal/rates
 28 fiatless/pkg/blockchains/ethereum/utils/client
@@ -29,7 +29,9 @@
 17 fiatless/internal/routes/coins
 17 fiatless/internal/chainsync/runtime
 16 fiatless/internal/chainsync/solana
+16 fiatless/cmd/fiatless
 15 fiatless/internal/guards
+13 fiatless/internal/routes/sweeps
 12 fiatless/internal/routes/publicapi
 11 fiatless/internal/tasks
 11 fiatless/internal/chainsync/evm/runtimeconfig
@@ -37,7 +39,6 @@
 10 fiatless/internal/chainsync/tron/runtime
 9 fiatless/internal/testutil
 9 fiatless/internal/historybackfill/xrpl
-9 fiatless/cmd/fiatless
 8 fiatless/internal/depositrecon/readers
 8 fiatless/internal/chainsync/bitcoin/runtime
 7 fiatless/internal/wallets/core
@@ -60,7 +61,6 @@
 4 fiatless/internal/outbound
 3 fiatless/pkg/services/esplora
 3 fiatless/internal/wallets/walletmgr
-3 fiatless/internal/routes/sweeps
 3 fiatless/internal/constants
 2 fiatless/pkg/services/tronscan
 2 fiatless/pkg/grpcclient
