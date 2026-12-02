@@ -57,7 +57,7 @@ var (
 		"internal/sqlfrag/sqlfrag.go":                   2,  // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
 		"internal/sweeps/profile.go":                    13, // the sweep families by namespace: namespace, stream, token key prefix, evm- chain code
 		"internal/treasurycustody/evaluate.go":          2,
-		"internal/treasurycustody/overview.go":          16,
+		"internal/treasurycustody/overview.go":          17, // treasuryPaysHold: Solana's treasury pays its sweeps' fees
 		"internal/treasurycustody/payable.go":           5,
 		"internal/treasuryreaders/record.go":            1,
 		"internal/withdrawaldestination/destination.go": 13,
