@@ -2,7 +2,6 @@ package bitcoinoutbound
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strconv"
@@ -338,8 +337,8 @@ func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T)
 }
 
 // A scanner back from downtime reaches a consolidation past the count, so the cursor confirms it before its lane
-// links it: the confirming step links it, as the runtime role. transaction.confirmed says the fee left, as
-// getTransaction does, the treasury's credit is the link's, once, and the treasury branch raises nothing.
+// links it: the confirming step links it, as the runtime role. getTransaction says the fee left at once, no
+// transaction.* event names it, the treasury's credit is the link's, once, and the treasury branch raises nothing.
 func TestAConsolidationTheCursorConfirmsBeforeItsLaneLinksItIsLinkedInThatStep(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -347,8 +346,8 @@ func TestAConsolidationTheCursorConfirmsBeforeItsLaneLinksItIsLinkedInThatStep(t
 	worker, settings, consolidation, feeSat := f.landConsolidation(t)
 	f.confirmAsRuntime(t, consolidation)
 	fee := []map[string]string{{"asset_id": f.assetID.String(), "amount": "-" + btcText(feeSat)}}
-	if got := confirmedAmounts(t, f.db, consolidation); len(got) != 1 || !reflect.DeepEqual(got[0], fee) {
-		t.Fatalf("transaction.confirmed amounts = %v, want one event saying the fee %v left", got, fee)
+	if got := unannouncedAmounts(t, f.db, consolidation); !reflect.DeepEqual(got, fee) {
+		t.Fatalf("getTransaction amounts = %v at confirmation, want the fee %v", got, fee)
 	}
 	if err := worker.LinkSweeps(context.Background(), settings); err != nil {
 		t.Fatalf("the lane's link task, a backstop now: %v", err)
@@ -365,17 +364,8 @@ func TestAConsolidationTheCursorConfirmsBeforeItsLaneLinksItIsLinkedInThatStep(t
 	if incidents := f.treasuryIncidents(t); len(incidents) != 0 {
 		t.Fatalf("the consolidation raised %+v, want nothing: it spends coins our own sweep reserved", incidents)
 	}
-	store, err := repositories.NewSQLExternalAPIStore(f.db, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record, err := store.GetTransaction(context.Background(), consolidation)
-	if err != nil || len(record.Amounts) != 1 || record.Amounts[0].Amount.String() != fee[0]["amount"] ||
-		record.Amounts[0].ChainAssetID != f.assetID {
-		t.Fatalf("getTransaction amounts = %+v (err %v), want the fee %v", record.Amounts, err, fee)
-	}
-	if got := confirmedAmounts(t, f.db, consolidation); len(got) != 1 {
-		t.Fatalf("%d transaction.confirmed events after the backstop, want the one", len(got))
+	if got := unannouncedAmounts(t, f.db, consolidation); !reflect.DeepEqual(got, fee) {
+		t.Fatalf("getTransaction amounts = %v after the backstop, want the fee %v", got, fee)
 	}
 }
 
@@ -473,27 +463,27 @@ func (f *outboundFixture) confirmAsRuntime(t *testing.T, transactionID uuid.UUID
 	}
 }
 
-// Each transaction.confirmed's amounts, oldest first.
-func confirmedAmounts(t *testing.T, db *gorm.DB, transactionID uuid.UUID) [][]map[string]string {
+// getTransaction's amounts of a transaction no transaction.* event names, as a consolidation pays no customer.
+func unannouncedAmounts(t *testing.T, db *gorm.DB, transactionID uuid.UUID) []map[string]string {
 	t.Helper()
-	var payloads []string
-	if err := db.Raw(`
-		SELECT payload::text FROM outbox_events
-		 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = 'transaction.confirmed'
-		 ORDER BY occurred_at, id`, transactionID.String()).Scan(&payloads).Error; err != nil {
+	var told int64
+	if err := db.Raw(`SELECT count(*) FROM outbox_events WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ?`,
+		transactionID.String()).Scan(&told).Error; err != nil || told != 0 {
+		t.Fatalf("the transaction has %d transaction.* events (err %v), want none", told, err)
+	}
+	store, err := repositories.NewSQLExternalAPIStore(db, nil, nil, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var events [][]map[string]string
-	for _, payload := range payloads {
-		var decoded struct {
-			Amounts []map[string]string `json:"amounts"`
-		}
-		if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
-			t.Fatalf("decode transaction.confirmed %s: %v", payload, err)
-		}
-		events = append(events, decoded.Amounts)
+	record, err := store.GetTransaction(t.Context(), transactionID)
+	if err != nil {
+		t.Fatalf("getTransaction: %v", err)
 	}
-	return events
+	amounts := []map[string]string{}
+	for _, amount := range record.Amounts {
+		amounts = append(amounts, map[string]string{"asset_id": amount.ChainAssetID.String(), "amount": amount.Amount.String()})
+	}
+	return amounts
 }
 
 // Linked after it landed, and with the chain's hash spelled differently from its intent: only the link excludes it.

@@ -1,6 +1,7 @@
 package confirmationworker
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,19 +50,30 @@ func getTransactionRecord(t *testing.T, fixture lateLinkFixture) *repositories.E
 	return record
 }
 
-// getTransaction's wallets in the event's shape.
-func restWallets(record *repositories.ExternalTransactionRecord) []statusOutboxWallet {
-	var wallets []statusOutboxWallet
-	for _, wallet := range record.Wallets {
-		named := statusOutboxWallet{WalletID: wallet.WalletID.String(), ExternalID: wallet.ExternalID}
-		for _, amount := range wallet.Amounts {
-			named.Amounts = append(named.Amounts, map[string]string{
-				"asset_id": amount.ChainAssetID.String(), "amount": amount.Amount.String(),
-			})
-		}
-		wallets = append(wallets, named)
+// A credit as transaction.* events and getTransaction name it, without the asset's code both carry beside its id.
+type namedCredit struct {
+	WalletID   string `json:"wallet_id"`
+	ExternalID string `json:"external_id"`
+	AssetID    string `json:"asset_id"`
+	Amount     string `json:"amount"`
+}
+
+// Credits in the order events and getTransaction list them: by wallet_id, then asset_id.
+func sortedCredits(credits ...namedCredit) []namedCredit {
+	slices.SortFunc(credits, func(a, b namedCredit) int {
+		return cmp.Or(strings.Compare(a.WalletID, b.WalletID), strings.Compare(a.AssetID, b.AssetID))
+	})
+	return credits
+}
+
+// getTransaction's credits in the event's shape; nil when it names none.
+func restWallets(record *repositories.ExternalTransactionRecord) []namedCredit {
+	var credits []namedCredit
+	for _, credit := range record.Credits {
+		credits = append(credits, namedCredit{WalletID: credit.WalletID.String(), ExternalID: credit.ExternalID,
+			AssetID: credit.ChainAssetID.String(), Amount: credit.Amount.String()})
 	}
-	return wallets
+	return credits
 }
 
 // Two customer addresses paid by an outside counterparty: each address gets its own amount.
@@ -105,21 +117,33 @@ func TestAConfirmationNamesEachCustomerAddressWithItsOwnAmounts(t *testing.T) {
 	confirmThroughTheLateClaim(t, fixture)
 
 	asset := fixture.assetID.String()
-	want := []statusOutboxWallet{
-		{WalletID: secondID.String(), ExternalID: secondReference, Amounts: []map[string]string{{"asset_id": asset, "amount": "7"}}},
-		{WalletID: first.ID.String(), ExternalID: first.ExternalID, Amounts: []map[string]string{{"asset_id": asset, "amount": "12.5"}}},
+	want := []namedCredit{
+		{WalletID: secondID.String(), ExternalID: secondReference, AssetID: asset, Amount: "7"},
+		{WalletID: first.ID.String(), ExternalID: first.ExternalID, AssetID: asset, Amount: "12.5"},
 	}
 	payload := confirmedEventPayload(t, fixture)
-	var wallets []statusOutboxWallet
-	if err := json.Unmarshal(payload["wallets"], &wallets); err != nil || !reflect.DeepEqual(wallets, want) {
-		t.Fatalf("transaction.confirmed wallets = %s (err %v), want %+v", payload["wallets"], err, want)
+	var credits []namedCredit
+	if err := json.Unmarshal(payload["credits"], &credits); err != nil || !reflect.DeepEqual(credits, want) {
+		t.Fatalf("transaction.confirmed credits = %s (err %v), want %+v", payload["credits"], err, want)
 	}
-	if got := restWallets(getTransactionRecord(t, fixture)); !reflect.DeepEqual(got, want) {
-		t.Fatalf("getTransaction wallets = %+v, want the event's %+v", got, want)
+	record := getTransactionRecord(t, fixture)
+	if got := restWallets(record); !reflect.DeepEqual(got, want) {
+		t.Fatalf("getTransaction credits = %+v, want the event's %+v", got, want)
+	}
+	// Codes beside the ids, the same in the event and in getTransaction.
+	var coded []statusOutboxCredit
+	var network string
+	if err := json.Unmarshal(payload["credits"], &coded); err != nil || json.Unmarshal(payload["network"], &network) != nil {
+		t.Fatalf("transaction.confirmed codes: %s on %s (err %v)", payload["credits"], payload["network"], err)
+	}
+	if code := record.Credits[0].Asset; code == "" || coded[0].Asset != code || coded[1].Asset != code ||
+		record.Network == "" || network != record.Network {
+		t.Fatalf("transaction.confirmed names %s on %q, getTransaction %s on %q", payload["credits"], network,
+			code, record.Network)
 	}
 	// The install's total is unchanged by naming its addresses.
-	if got := confirmedEventAmounts(t, fixture); !reflect.DeepEqual(got, []map[string]string{{"asset_id": asset, "amount": "19.5"}}) {
-		t.Fatalf("transaction.confirmed amounts = %v, want 19.5", got)
+	if got := getTransactionAmounts(t, fixture); !reflect.DeepEqual(got, []map[string]string{{"asset_id": asset, "amount": "19.5"}}) {
+		t.Fatalf("getTransaction amounts = %v, want 19.5", got)
 	}
 }
 
@@ -171,30 +195,27 @@ func TestARevertRepeatsOnlyTheConfirmationItUndoes(t *testing.T) {
 	revertThroughTheScanner(t, fixture)
 
 	lists := func(eventType string) []string {
-		var wallets []string
+		var credits []string
 		if err := fixture.db.Raw(`
-			SELECT COALESCE(payload->'wallets', 'null')::text FROM outbox_events
+			SELECT (payload->'credits')::text FROM outbox_events
 			 WHERE aggregate_id = ? AND event_type = ? ORDER BY occurred_at, id`,
-			fixture.transactionID.String(), eventType).Scan(&wallets).Error; err != nil {
+			fixture.transactionID.String(), eventType).Scan(&credits).Error; err != nil {
 			t.Fatal(err)
 		}
-		return wallets
+		return credits
 	}
 	confirmed := lists("transaction.confirmed")
-	if len(confirmed) != 1 || confirmed[0] == "null" {
-		t.Fatalf("transaction.confirmed wallets = %q, want one list", confirmed)
+	if len(confirmed) != 1 || confirmed[0] == "[]" {
+		t.Fatalf("transaction.confirmed credits = %q, want one list", confirmed)
 	}
-	if got, want := lists("transaction.reverted"), []string{confirmed[0], "null"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("transaction.reverted wallets = %q, want the confirmation's list, then none", got)
-	}
-	stated := transactionEvents(t, fixture, "transaction.confirmed")[0].Amounts
-	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 2 || len(stated) == 0 ||
-		!reflect.DeepEqual(reverted[0].Amounts, stated) || reverted[1].Amounts != nil {
-		t.Fatalf("transaction.reverted = %+v, want the confirmation's amounts %v, then none", reverted, stated)
+	// The second revert ends a generation no confirmation was sent for: the payment's events came before, so it is sent.
+	if got, want := lists("transaction.reverted"), []string{confirmed[0], "[]"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("transaction.reverted credits = %q, want the confirmation's list, then none", got)
 	}
 }
 
-// A payout to an outside address moved nothing at a customer address, so neither read names one.
+// A payout to an outside address moved nothing at a customer address, so no read names one and no
+// transaction.confirmed announces it: it is no payment, and its payout.* events say what it did.
 func TestAPayoutsConfirmationNamesNoCustomerAddress(t *testing.T) {
 	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
@@ -220,22 +241,21 @@ func TestAPayoutsConfirmationNamesNoCustomerAddress(t *testing.T) {
 		t.Fatalf("announce the payout: %v", err)
 	}
 
-	payload := confirmedEventPayload(t, fixture)
-	if wallets, named := payload["wallets"]; named {
-		t.Fatalf("the payout's transaction.confirmed names customer addresses %s, want none", wallets)
+	if events := transactionEvents(t, fixture, ""); len(events) != 0 {
+		t.Fatalf("the payout's transaction sent %+v, want no transaction.* event", events)
 	}
-	if got, want := confirmedEventAmounts(t, fixture), []map[string]string{
+	if got, want := getTransactionAmounts(t, fixture), []map[string]string{
 		{"asset_id": fixture.assetID.String(), "amount": "-2.5"},
 	}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("transaction.confirmed amounts = %v, want the payout's %v", got, want)
+		t.Fatalf("getTransaction amounts = %v, want the payout's %v", got, want)
 	}
-	if record := getTransactionRecord(t, fixture); len(record.Wallets) != 0 {
-		t.Fatalf("getTransaction wallets = %+v, want none", record.Wallets)
+	if record := getTransactionRecord(t, fixture); len(record.Credits) != 0 || slices.Contains(record.Types, "payment") {
+		t.Fatalf("getTransaction credits %+v as %v, want none, and no payment", record.Credits, record.Types)
 	}
 }
 
 // The console's customer_payments rows for the fixture's transaction, in the event's shape.
-func consolePayments(t *testing.T, fixture lateLinkFixture) []statusOutboxWallet {
+func consolePayments(t *testing.T, fixture lateLinkFixture) []namedCredit {
 	t.Helper()
 	var rows []struct {
 		WalletID   string `gorm:"column:deposit_wallet_id"`
@@ -250,15 +270,12 @@ func consolePayments(t *testing.T, fixture lateLinkFixture) []statusOutboxWallet
 		 ORDER BY deposit_wallet_id, chain_asset_id`, fixture.transactionID).Scan(&rows).Error; err != nil {
 		t.Fatalf("read customer_payments: %v", err)
 	}
-	var wallets []statusOutboxWallet
+	var credits []namedCredit
 	for _, row := range rows {
-		if last := len(wallets) - 1; last < 0 || wallets[last].WalletID != row.WalletID {
-			wallets = append(wallets, statusOutboxWallet{WalletID: row.WalletID, ExternalID: row.ExternalID})
-		}
-		wallet := &wallets[len(wallets)-1]
-		wallet.Amounts = append(wallet.Amounts, map[string]string{"asset_id": row.AssetID, "amount": row.Amount})
+		credits = append(credits, namedCredit{WalletID: row.WalletID, ExternalID: row.ExternalID, AssetID: row.AssetID,
+			Amount: row.Amount})
 	}
-	return wallets
+	return credits
 }
 
 // Writes transaction at its block as the scanner does, as the runtime role; returns its id.
@@ -293,19 +310,20 @@ func writeAsScanner(
 func confirmAndName(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, transaction canonical.Transaction,
 	options ...canonical.Option,
-) (uuid.UUID, map[string][]statusOutboxWallet) {
+) (uuid.UUID, map[string][]namedCredit) {
 	t.Helper()
 	transactionID := writeAsScanner(t, db, blockchainID, transaction, options...)
 	return transactionID, confirmNamed(t, db, blockchainID, stream, transactionID, transaction.Block)
 }
 
-// Moves the stream's checkpoint to block and confirms; the event read is the newest transaction.confirmed.
+// Moves the stream's checkpoint to block and confirms; the event read is the newest transaction.confirmed, none when
+// the transaction names no customer and so sent none.
 func confirmNamed(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, transactionID uuid.UUID,
 	block canonical.BlockReference,
-) map[string][]statusOutboxWallet {
+) map[string][]namedCredit {
 	t.Helper()
-	var rest []statusOutboxWallet
+	var rest []namedCredit
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		mustExec(t, runtime, `
 			INSERT INTO chain_sync_checkpoints (
@@ -336,13 +354,24 @@ func confirmNamed(
 		rest = restWallets(record)
 	})
 
-	fixture := lateLinkFixture{db: db, transactionID: transactionID}
-	confirmed := transactionEvents(t, fixture, "transaction.confirmed")
-	if len(confirmed) == 0 {
-		t.Fatal("the confirmation sent no transaction.confirmed")
+	var current struct {
+		State      string `gorm:"column:state"`
+		Generation int64  `gorm:"column:canonicality_generation"`
 	}
-	return map[string][]statusOutboxWallet{
-		"transaction.confirmed": confirmed[len(confirmed)-1].Wallets,
+	if err := db.Raw(`SELECT state, canonicality_generation FROM chain_transactions WHERE id = ?`, transactionID).
+		Scan(&current).Error; err != nil || current.State != "confirmed" {
+		t.Fatalf("premise: the transaction is %+v after the confirmation (err %v)", current, err)
+	}
+	// The newest of this generation: an earlier generation's says nothing of this one.
+	fixture := lateLinkFixture{db: db, transactionID: transactionID}
+	var event []namedCredit
+	for _, confirmed := range transactionEvents(t, fixture, "transaction.confirmed") {
+		if confirmed.Generation == current.Generation {
+			event = confirmed.Credits
+		}
+	}
+	return map[string][]namedCredit{
+		"transaction.confirmed": event,
 		"getTransaction":        rest,
 		"customer_payments":     consolePayments(t, fixture),
 	}
@@ -445,7 +474,7 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 				})
 			}
 			linkTransactionToProject(t, fixture)
-			var rest []statusOutboxWallet
+			var rest []namedCredit
 			// Confirmed and read as the role that does both in production.
 			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 				processor, err := NewProcessor(runtime, "customer-payments-test")
@@ -466,18 +495,21 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 				rest = restWallets(record)
 			})
 
-			var want []statusOutboxWallet
+			var want []namedCredit
 			if tc.paid {
-				want = []statusOutboxWallet{{WalletID: customer.ID, ExternalID: customer.ExternalID,
-					Amounts: []map[string]string{{"asset_id": fixture.assetID.String(), "amount": "12.5"}}}}
+				want = []namedCredit{{WalletID: customer.ID, ExternalID: customer.ExternalID,
+					AssetID: fixture.assetID.String(), Amount: "12.5"}}
 			}
-			var event []statusOutboxWallet
-			if raw, named := confirmedEventPayload(t, fixture)["wallets"]; named {
-				if err := json.Unmarshal(raw, &event); err != nil {
-					t.Fatalf("transaction.confirmed wallets %s: %v", raw, err)
-				}
+			// Only a payment is announced: a confirmation naming no customer sends no transaction.confirmed.
+			confirmed := transactionEvents(t, fixture, "transaction.confirmed")
+			if len(confirmed) != len(want) {
+				t.Fatalf("transaction.confirmed %+v, want %d", confirmed, len(want))
 			}
-			for read, got := range map[string][]statusOutboxWallet{
+			var event []namedCredit
+			if len(confirmed) > 0 {
+				event = confirmed[0].Credits
+			}
+			for read, got := range map[string][]namedCredit{
 				"transaction.confirmed": event,
 				"getTransaction":        rest,
 				"customer_payments":     consolePayments(t, fixture),
@@ -486,9 +518,9 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 					t.Errorf("%s names %+v, want %+v", read, got, want)
 				}
 			}
-			if got := confirmedEventAmounts(t, fixture); !reflect.DeepEqual(got,
+			if got := getTransactionAmounts(t, fixture); !reflect.DeepEqual(got,
 				[]map[string]string{{"asset_id": fixture.assetID.String(), "amount": tc.total}}) {
-				t.Errorf("transaction.confirmed amounts = %v, want the install's %s", got, tc.total)
+				t.Errorf("getTransaction amounts = %v, want the install's %s", got, tc.total)
 			}
 			// The confirmation stores the verdict it named the customer by, for the readers that ask it by key.
 			var stored []bool
@@ -509,12 +541,12 @@ func ptr(value string) *string { return &value }
 
 type creditKey struct{ wallet, asset string }
 
+// Credits is nil where the event lists none.
 type deliveredEvent struct {
 	Type       string
 	Generation int64
 	OccurredAt time.Time
-	Wallets    []statusOutboxWallet
-	Amounts    []map[string]string
+	Credits    []namedCredit
 }
 
 // The transaction's events of eventType, or of every type when it is empty, oldest first.
@@ -534,15 +566,17 @@ func transactionEvents(t *testing.T, fixture lateLinkFixture, eventType string) 
 	var events []deliveredEvent
 	for _, row := range rows {
 		var payload struct {
-			Generation int64                `json:"canonicality_generation"`
-			Wallets    []statusOutboxWallet `json:"wallets"`
-			Amounts    []map[string]string  `json:"amounts"`
+			Generation int64         `json:"generation"`
+			Credits    []namedCredit `json:"credits"`
 		}
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			t.Fatal(err)
 		}
+		if len(payload.Credits) == 0 {
+			payload.Credits = nil
+		}
 		events = append(events, deliveredEvent{Type: row.EventType, Generation: payload.Generation,
-			OccurredAt: row.OccurredAt, Wallets: payload.Wallets, Amounts: payload.Amounts})
+			OccurredAt: row.OccurredAt, Credits: payload.Credits})
 	}
 	return events
 }
@@ -651,8 +685,8 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 		t.Fatalf("the late-event claim: %v", err)
 	}
 	rest := restWallets(getTransactionRecord(t, fixture))
-	if len(first) != 1 || len(rest) != 2 || !slices.ContainsFunc(rest, func(wallet statusOutboxWallet) bool {
-		return wallet.WalletID == first[0].WalletID && wallet.Amounts[0]["amount"] == "14.5"
+	if len(first) != 1 || len(rest) != 2 || !slices.ContainsFunc(rest, func(credit namedCredit) bool {
+		return credit.WalletID == first[0].WalletID && credit.Amount == "14.5"
 	}) {
 		t.Fatalf("getTransaction names %+v then %+v, want one customer, then two with the first at 14.5", first, rest)
 	}
@@ -660,9 +694,9 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 	if len(confirmed) != 2 || confirmed[0].Generation != confirmed[1].Generation {
 		t.Fatalf("transaction.confirmed events = %+v, want the first and one repeat of its generation", confirmed)
 	}
-	if !reflect.DeepEqual(confirmed[0].Wallets, first) || !reflect.DeepEqual(confirmed[1].Wallets, rest) {
+	if !reflect.DeepEqual(confirmed[0].Credits, first) || !reflect.DeepEqual(confirmed[1].Credits, rest) {
 		t.Fatalf("confirmations name %+v then %+v, want getTransaction's %+v then %+v",
-			confirmed[0].Wallets, confirmed[1].Wallets, first, rest)
+			confirmed[0].Credits, confirmed[1].Credits, first, rest)
 	}
 
 	if err := processNext(t, fixture); !errors.Is(err, ErrNoTransaction) {
@@ -674,12 +708,10 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 	}
 
 	revertThroughTheScanner(t, fixture)
-	// The two confirmations differ, so only the newest one's amounts pass.
+	// The two confirmations credit the first customer differently, so only the newest amount passes.
 	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
-		!reflect.DeepEqual(reverted[0].Wallets, rest) || reflect.DeepEqual(confirmed[0].Amounts, confirmed[1].Amounts) ||
-		!reflect.DeepEqual(reverted[0].Amounts, confirmed[1].Amounts) {
-		t.Fatalf("transaction.reverted = %+v, want one naming %+v and stating the newest confirmation's amounts %v",
-			reverted, rest, confirmed[1].Amounts)
+		!reflect.DeepEqual(reverted[0].Credits, rest) {
+		t.Fatalf("transaction.reverted = %+v, want one restating the newest confirmation's %+v", reverted, rest)
 	}
 }
 
@@ -694,17 +726,25 @@ func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
 	if err := processNext(t, fixture); err != nil {
 		t.Fatalf("the late-event claim: %v", err)
 	}
-	if rest := getTransactionRecord(t, fixture).Wallets; len(first) != 1 || len(rest) != 0 {
+	if rest := getTransactionRecord(t, fixture).Credits; len(first) != 1 || len(rest) != 0 {
 		t.Fatalf("getTransaction names %+v then %+v, want one customer then none", first, rest)
 	}
+	// The repeat that empties the list still goes: a merchant sets the credit it took back to 0 on it.
 	confirmed := transactionEvents(t, fixture, "transaction.confirmed")
-	if len(confirmed) != 2 || !reflect.DeepEqual(confirmed[0].Wallets, first) || confirmed[1].Wallets != nil {
+	if len(confirmed) != 2 || !reflect.DeepEqual(confirmed[0].Credits, first) || confirmed[1].Credits != nil {
 		t.Fatalf("transaction.confirmed events = %+v, want %+v then a repeat naming no one", confirmed, first)
+	}
+	// Announced, it stays a payment, though it now names no one.
+	payments, err := repositoriesStore(t, fixture.db).ListTransactions(t.Context(),
+		repositories.TransactionListQuery{Type: "payment", Limit: 10})
+	if types := getTransactionRecord(t, fixture).Types; err != nil || len(payments) != 1 ||
+		payments[0].ID != fixture.transactionID || !slices.Equal(types, []string{"payment"}) {
+		t.Fatalf("listed as a payment: %d (err %v), its types %v; want it, a payment", len(payments), err, types)
 	}
 
 	revertThroughTheScanner(t, fixture)
 	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
-		!reflect.DeepEqual(reverted[0].Wallets, first) {
+		!reflect.DeepEqual(reverted[0].Credits, first) {
 		t.Fatalf("transaction.reverted = %+v, want one naming %+v", reverted, first)
 	}
 }
@@ -721,7 +761,7 @@ func TestALateEventThatEndsEveryCreditRestatesTheStoredVerdict(t *testing.T) {
 		fixture.depositAddress).Row().Scan(&walletID); err != nil || len(first) != 1 {
 		t.Fatalf("the first confirmation names %+v (err %v), want one customer", first, err)
 	}
-	addLateEffect(t, fixture, &walletID, fixture.depositAddress, "-"+first[0].Amounts[0]["amount"])
+	addLateEffect(t, fixture, &walletID, fixture.depositAddress, "-"+first[0].Amount)
 	addLateEffect(t, fixture, nil, fixture.treasuryAddress, "-13")
 	if err := processNext(t, fixture); err != nil {
 		t.Fatalf("the late-event claim: %v", err)
@@ -736,8 +776,8 @@ func TestALateEventThatEndsEveryCreditRestatesTheStoredVerdict(t *testing.T) {
 	}
 }
 
-// payments.md, "Credit a customer": apply an event newer than the last applied, by canonicality_generation and then
-// occurred_at, and set each credit from it; never add.
+// payments.md, "Credit a customer": apply an event newer than the last applied, by generation and then occurred_at,
+// and set each credit from it; never add.
 func creditsAfter(events []deliveredEvent) map[creditKey]string {
 	credited := map[creditKey]string{}
 	var applied *deliveredEvent
@@ -751,10 +791,8 @@ func creditsAfter(events []deliveredEvent) map[creditKey]string {
 			credited[key] = "0"
 		}
 		if event.Type == "transaction.confirmed" {
-			for _, wallet := range event.Wallets {
-				for _, amount := range wallet.Amounts {
-					credited[creditKey{wallet.WalletID, amount["asset_id"]}] = amount["amount"]
-				}
+			for _, credit := range event.Credits {
+				credited[creditKey{credit.WalletID, credit.AssetID}] = credit.Amount
 			}
 		}
 	}
@@ -769,10 +807,8 @@ func creditsAfter(events []deliveredEvent) map[creditKey]string {
 func restCredits(t *testing.T, fixture lateLinkFixture) map[creditKey]string {
 	t.Helper()
 	credits := map[creditKey]string{}
-	for _, wallet := range restWallets(getTransactionRecord(t, fixture)) {
-		for _, amount := range wallet.Amounts {
-			credits[creditKey{wallet.WalletID, amount["asset_id"]}] = amount["amount"]
-		}
+	for _, credit := range restWallets(getTransactionRecord(t, fixture)) {
+		credits[creditKey{credit.WalletID, credit.AssetID}] = credit.Amount
 	}
 	return credits
 }

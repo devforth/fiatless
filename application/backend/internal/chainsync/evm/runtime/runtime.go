@@ -205,7 +205,6 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 	if err != nil {
 		return nil, fmt.Errorf("%w: confirmation processor: %v", ErrInvalidConfiguration, err)
 	}
-	processor.AnnounceEveryPayout()
 	assetLoader, err := historyevm.NewSQLAssetLoader(db)
 	if err != nil {
 		return nil, fmt.Errorf("%w: history asset loader: %v", ErrInvalidConfiguration, err)

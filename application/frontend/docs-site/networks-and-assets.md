@@ -26,7 +26,8 @@ An asset's `code` is its coin's code, the same on every network that carries it:
 |---|---|
 | Requests | A positive decimal string. JSON numbers, signs and exponents are refused. |
 | Responses | A decimal string with no exponent and no trailing zeros |
-| `amounts` in payments and `transaction.*` events | Signed: negative is money leaving the install |
+| `amounts` in `getTransaction` and `listTransactions` | Signed: negative is money leaving the install |
+| `amount` in a payment's `credits` | What a customer was paid, always above zero |
 | `amount` in `payout.*` events | The payout's positive amount, as `getPayout` shows it |
 
 `"0.5"` of ETH is half an ether, not a count of wei. An `amount` finer than the asset allows gets `422` with `invalid_amount_precision`. An asset's `decimals` is the finest it allows; it is null only for an XRPL issued currency, whose amounts are decimals of their own.

@@ -16,9 +16,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// Late work: a link, a naming, a late event or a gate can give a confirmed transaction something to post, and a payout's
-// settling or link something to announce; nothing else revisits it. Each writing transaction queues what it touched
-// (migrations 120 and 141), so the late claims read the queue, oldest first, never the network's history.
+// Late work: a link, a naming, a late event or a gate can give a confirmed transaction something to post; nothing else
+// revisits it. Each writing transaction queues what it touched (migrations 120 and 141), so the late claims read the
+// queue, oldest first, never the network's history.
 
 const (
 	// A chunk is sized to finish in about this long, whatever its transactions hold.
@@ -48,7 +48,6 @@ type lateWorkRow struct {
 	Event    bool      `gorm:"column:event"`
 	Treasury bool      `gorm:"column:treasury"`
 	Hold     bool      `gorm:"column:hold"`
-	Announce bool      `gorm:"column:announce"`
 }
 
 // A queued row and its transaction, looked up by key alone: joined on the network too, statistics from a young network
@@ -91,7 +90,7 @@ const lateWorkLockSQL = `
 
 // Each locked transaction's late work, by the claims' own predicates: an owned effect nobody posted (the owned arms
 // materialisation shares), an observed event at its inclusion block, an outside treasury movement nobody posted (the
-// branch materialisation shares), a payout's announcement. The others read each transaction alone, stopping at the
+// branch materialisation shares). The others read each transaction alone, stopping at the
 // first hit; the branch reads the chunk at once, transaction first, so an address's tracking is looked up once, not
 // once per transaction.
 // The branch's posting check is a probe by key: OFFSET 0 keeps it one where fresh statistics hashed every posting.
@@ -114,7 +113,7 @@ var lateWorkSQL = fmt.Sprintf(`
 	     WHERE EXISTS (SELECT 1 FROM treasury_funding_gates AS open WHERE open.blockchain_id = ?))
 	SELECT picked.id, link.found IS NOT NULL AS link, late_event.found IS NOT NULL AS event,
 	       picked.id IN (SELECT outside.id FROM outside) AS treasury,
-	       (SELECT public.recovery_hold_open()) AS hold, announce.found IS NOT NULL AS announce
+	       (SELECT public.recovery_hold_open()) AS hold
 	  FROM picked
 	  LEFT JOIN LATERAL (
 	      SELECT true AS found
@@ -131,14 +130,12 @@ var lateWorkSQL = fmt.Sprintf(`
 	         AND event.block_position = late.inclusion_position AND event.block_hash = late.inclusion_block_hash
 	       WHERE picked.confirmed AND late.id = picked.id AND event.status = 'observed'
 	       LIMIT 1) AS late_event ON true
-	  LEFT JOIN LATERAL (%[3]s) AS announce ON true
 	 ORDER BY picked.place`,
 	ownedConfirmedEffectsQuery("event.chain_transaction_id = picked.id"),
 	// An array, not IN: an index lookup per transaction, never a join against the chunk.
 	treasuryEffectsOfTransactions(`transaction.id = ANY (ARRAY(SELECT picked.id FROM picked WHERE picked.confirmed))`,
 		treasuryGateOpen+`
-	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`),
-	latePayoutAnnouncement)
+	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`))
 
 // Claims the oldest queued transaction with late work past where the walk stopped, dropping those before it with none
 // and setting aside treasury work a recovery holds. ErrNoTransaction once the walk reaches the queue's end, and starts
@@ -208,8 +205,7 @@ func (p *Processor) lateWorkChunk(
 		var rows []lateWorkRow
 		chunk, window, err := lockLateWork(tx.WithContext(read), blockchainID, from, *passed, size)
 		if err == nil && len(chunk) > 0 {
-			err = tx.WithContext(read).Raw(lateWorkSQL, blockchainID, skipArray(chunk), blockchainID, p.everyPayout).
-				Scan(&rows).Error
+			err = tx.WithContext(read).Raw(lateWorkSQL, blockchainID, skipArray(chunk), blockchainID).Scan(&rows).Error
 		}
 		if err != nil {
 			// Never a failure, or a chunk too big for the lease would fail every run at the same size.
@@ -232,7 +228,7 @@ func (p *Processor) lateWorkChunk(
 		var done, held, work []uuid.UUID
 		for _, row := range rows {
 			switch {
-			case row.Link || row.Event || row.Announce || (row.Treasury && !row.Hold):
+			case row.Link || row.Event || (row.Treasury && !row.Hold):
 				work = append(work, row.ID)
 			case row.Treasury:
 				held = append(held, row.ID)

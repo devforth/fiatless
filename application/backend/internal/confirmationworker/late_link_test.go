@@ -444,23 +444,18 @@ func TestTheConfirmationEventCarriesWhatMoved(t *testing.T) {
 		t.Fatal("no confirmation event was emitted")
 	}
 	var decoded struct {
-		Amounts []struct {
-			ChainAssetID string `json:"asset_id"`
-			Amount       string `json:"amount"`
-		} `json:"amounts"`
+		Credits []namedCredit `json:"credits"`
 	}
 	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
 		t.Fatalf("payload is not decodable: %v (%s)", err, payload)
 	}
-	if len(decoded.Amounts) != 1 {
-		t.Fatalf("payload carries %d amounts, want the one owned effect: %s",
-			len(decoded.Amounts), payload)
+	if len(decoded.Credits) != 1 {
+		t.Fatalf("payload carries %d credits, want the one owned effect's: %s", len(decoded.Credits), payload)
 	}
-	if decoded.Amounts[0].ChainAssetID != fixture.assetID.String() {
-		t.Fatalf("payload names asset %s, want %s",
-			decoded.Amounts[0].ChainAssetID, fixture.assetID)
+	if decoded.Credits[0].AssetID != fixture.assetID.String() {
+		t.Fatalf("payload names asset %s, want %s", decoded.Credits[0].AssetID, fixture.assetID)
 	}
-	if decoded.Amounts[0].Amount == "" || decoded.Amounts[0].Amount == "0" {
-		t.Fatalf("payload amount is %q, want the effect's amount", decoded.Amounts[0].Amount)
+	if decoded.Credits[0].Amount == "" || decoded.Credits[0].Amount == "0" {
+		t.Fatalf("payload amount is %q, want the effect's amount", decoded.Credits[0].Amount)
 	}
 }

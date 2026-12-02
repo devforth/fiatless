@@ -1167,17 +1167,17 @@ took 8 s, inside the lease. Autovacuum takes statistics within minutes; running
 
 With nothing to confirm, the lane reads its late work: what a write after
 confirmation gave a transaction to post (a sweep link, a naming, a late event,
-a treasury gate, a posting at another address of ours) or to announce (a
-payout that settled or was linked after its transaction confirmed, whose
-`transaction.confirmed` waited for that). It also gets a turn ahead of the
-transactions still confirming once a second, for about half a second of
-reading, and opens a treasury gate that is due once its reading reaches the
-end of the queue (a long queue takes a few turns): each scanner step makes
-every confirming transaction due again, so a stream of them (an outsider's
-dust to a customer address, a busy merchant) would otherwise never leave the
-lane with nothing to confirm. Behind 3,000 confirming transactions and head
-readings every 450 ms, a late credit posted within a second and a gate opened
-within a second (2026-11-19), where before neither did in 60 s behind 400.
+a treasury gate, a posting at another address of ours), and the
+`transaction.confirmed` that repeats a payment whose credits such a write
+changed. It also gets a turn ahead of the transactions still confirming once a
+second, for about half a second of reading, and opens a treasury gate that is
+due once its reading reaches the end of the queue (a long queue takes a few
+turns): each scanner step makes every confirming transaction due again, so a
+stream of them (an outsider's dust to a customer address, a busy merchant)
+would otherwise never leave the lane with nothing to confirm. Behind 3,000
+confirming transactions and head readings every 450 ms, a late credit posted
+within a second and a gate opened within a second (2026-11-19), where before
+neither did in 60 s behind 400.
 Each such write queues its
 transaction in `late_work_transactions`, and the lane reads only that queue,
 oldest first, in chunks sized to take about half a second; the network's
@@ -1198,15 +1198,6 @@ than that mean the reads do not fit:
 ```sql
 SELECT blockchain_id, count(*), min(queued_at) FROM late_work_transactions GROUP BY blockchain_id;
 ```
-
-A payout whose transaction confirmed and that settled, yet whose transaction
-never got the `transaction.confirmed` the merchant docs promise (every EVM
-payout's; on other networks one paying a customer address, or one a reorg
-reported reverted), was not queued.
-Queue every such transaction again: as `fiatless_schema_owner`, run the
-statement that follows `-- What the late payout claim could still announce` in
-migration 141 (`141_a_payouts_announcement_waits_in_the_late_work_queue.up.sql`).
-The lane's next idle run announces them; run again, it changes nothing.
 
 ## 6. Dry-run on a disposable database and testnet
 

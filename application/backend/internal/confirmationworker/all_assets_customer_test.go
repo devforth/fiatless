@@ -46,12 +46,10 @@ func TestAnAllAssetsCustomerIsPaidInEveryAssetItsNetworkTakes(t *testing.T) {
 		named != 2 {
 		t.Fatalf("the writer named %d of D's effects (%v), want the token's and the ether's", named, err)
 	}
-	amounts := []map[string]string{{"asset_id": f.native.String(), "amount": "0.5"},
-		{"asset_id": f.token.String(), "amount": "10"}}
-	if f.token.String() < f.native.String() {
-		amounts[0], amounts[1] = amounts[1], amounts[0]
-	}
-	want := []statusOutboxWallet{{WalletID: depositD.String(), ExternalID: "customer-d4", Amounts: amounts}}
+	want := sortedCredits(
+		namedCredit{WalletID: depositD.String(), ExternalID: "customer-d4", AssetID: f.native.String(), Amount: "0.5"},
+		namedCredit{WalletID: depositD.String(), ExternalID: "customer-d4", AssetID: f.token.String(), Amount: "10"},
+	)
 	for read, got := range confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, transaction.Block) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s names %+v, want %+v", read, got, want)

@@ -347,11 +347,11 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 	if err := validateQuery(
 		values,
 		"wallet_id",
+		"external_id",
 		"network",
 		"asset",
 		"status",
-		"source",
-		"scanner_stale",
+		"type",
 		"tx_hash",
 		"created_from",
 		"created_to",
@@ -370,6 +370,12 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 		}
 		query.WalletID = &walletID
 	}
+	if raw, ok := singleQueryValue(values, "external_id"); ok {
+		if err := validatePlainValue(raw, 255); err != nil {
+			return invalidField("external_id", err)
+		}
+		query.ExternalID = raw
+	}
 	if query.NetworkID, err = h.networkFilter(r.Context(), values); err != nil {
 		return err
 	}
@@ -384,26 +390,16 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 		query.AssetID = &assetID
 	}
 	if raw, ok := singleQueryValue(values, "status"); ok {
-		if !validTransactionState(raw) {
+		if raw != "pending" && raw != "confirmed" && raw != "reverted" {
 			return invalidField("status", nil)
 		}
-		state := models.ChainTransactionState(raw)
-		query.State = &state
+		query.Status = raw
 	}
-	if raw, ok := singleQueryValue(values, "source"); ok {
-		switch raw {
-		case "deposit", "withdrawal", "sweep", "manual":
-		default:
-			return invalidField("source", nil)
+	if raw, ok := singleQueryValue(values, "type"); ok {
+		if !slices.Contains(repositories.TransactionTypes, raw) {
+			return invalidField("type", nil)
 		}
-		query.Source = raw
-	}
-	if raw, ok := singleQueryValue(values, "scanner_stale"); ok {
-		if raw != "true" && raw != "false" {
-			return invalidField("scanner_stale", nil)
-		}
-		stale, _ := strconv.ParseBool(raw)
-		query.ScannerStale = &stale
+		query.Type = raw
 	}
 	if raw, ok := singleQueryValue(values, "tx_hash"); ok {
 		if err := validatePlainValue(raw, 512); err != nil {
@@ -808,16 +804,4 @@ func validatePlainValue(value string, maxLength int) error {
 		}
 	}
 	return nil
-}
-
-func validTransactionState(value string) bool {
-	switch models.ChainTransactionState(value) {
-	case models.ChainTransactionStateDetected,
-		models.ChainTransactionStateConfirming,
-		models.ChainTransactionStateConfirmed,
-		models.ChainTransactionStateReverted:
-		return true
-	default:
-		return false
-	}
 }

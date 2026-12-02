@@ -122,10 +122,10 @@ func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
 					nets, premise, got)
 			}
 
-			var want []statusOutboxWallet
+			var want []namedCredit
 			if tc.paid {
-				want = []statusOutboxWallet{{WalletID: depositID.String(), ExternalID: "customer-btc",
-					Amounts: []map[string]string{{"asset_id": native.String(), "amount": "0.07"}}}}
+				want = []namedCredit{{WalletID: depositID.String(), ExternalID: "customer-btc",
+					AssetID: native.String(), Amount: "0.07"}}
 			}
 			for read, got := range reads {
 				if !reflect.DeepEqual(got, want) {

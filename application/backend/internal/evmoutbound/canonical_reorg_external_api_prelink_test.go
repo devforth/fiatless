@@ -79,15 +79,12 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 		*persisted.ChainTransactionID != fixture.transaction.ID {
 		t.Fatalf("resolved prelink persisted withdrawal = status:%s transaction:%v", persisted.Status, persisted.ChainTransactionID)
 	}
-	var announced []string
-	if err := fixture.broadcast.db.Raw(`
-		SELECT payload->'amounts'->0->>'asset_id' || ' ' || (payload->'amounts'->0->>'amount')
-		  FROM outbox_events WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'`,
-		fixture.transaction.ID.String()).Scan(&announced).Error; err != nil {
-		t.Fatal(err)
-	}
-	if paid := persisted.ChainAssetID.String() + " -" + persisted.RawAmount; len(announced) != 1 || announced[0] != paid {
-		t.Fatalf("the re-inclusion's transaction.confirmed amounts = %v, want one carrying the payout's %s", announced, paid)
+	// A payout's transaction pays no customer: its payout.* events say what it did, and no transaction.* event.
+	var announced int64
+	if err := fixture.broadcast.db.Raw(`SELECT count(*) FROM outbox_events
+		WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ?`, fixture.transaction.ID.String()).
+		Scan(&announced).Error; err != nil || announced != 0 {
+		t.Fatalf("the re-inclusion sent %d transaction.* events (err %v), want none", announced, err)
 	}
 	withdrawal, err = store.GetWithdrawal(t.Context(), persisted.ID)
 	if err != nil {
@@ -98,5 +95,9 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 		withdrawal.TxHash == nil || *withdrawal.TxHash != fixture.transaction.TxHash ||
 		withdrawal.Transaction == nil || withdrawal.Transaction.ID != fixture.transaction.ID {
 		t.Fatalf("resolved prelink external reorg withdrawal = %#v", withdrawal)
+	}
+	if amounts := withdrawal.Transaction.Amounts; len(amounts) != 1 || amounts[0].ChainAssetID != persisted.ChainAssetID ||
+		amounts[0].Amount.String() != "-"+persisted.RawAmount {
+		t.Fatalf("the re-inclusion's amounts = %+v, want the payout's -%s", amounts, persisted.RawAmount)
 	}
 }

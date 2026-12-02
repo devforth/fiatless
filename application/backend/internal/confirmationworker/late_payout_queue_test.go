@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -20,9 +18,8 @@ import (
 
 // Round 28's R28-SCALE-LATE-CLAIM: with nothing pending, every confirmation run read each payout of the network for
 // one to announce, so past about half a million settled payouts on stale statistics an EVM run had no time left for
-// the late work and the treasury gate. A payout's announcement is now late work like any other: an idle run reads no
-// payout, and one queued for its announcement reads its own rows, on statistics from before the payouts, none, and
-// fresh ones.
+// the late work and the treasury gate. A payout is never announced now, and an idle run reads no payout, on statistics
+// from before the payouts, none, and fresh ones.
 func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 	t.Parallel()
 	const payouts = 6000
@@ -93,7 +90,7 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 		err := processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream)
 		return intentsRead() - before, err
 	}
-	for index, stats := range []struct{ name, sql string }{
+	for _, stats := range []struct{ name, sql string }{
 		{"from before the payouts", `SELECT 1`},
 		{"absent", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
 		             WHERE relnamespace = 'public'::regnamespace AND relname IN ('` + strings.Join(tables, "', '") + `')`},
@@ -104,112 +101,12 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 			t.Fatalf("statistics %s: an idle pass over %d settled payouts read %d of their intents (%v), want none",
 				stats.name, payouts, read, err)
 		}
-		// A customer address made at a settled payout's destination: the naming gives its transaction a deposit role.
-		announced := clonedTransaction(t, db, index+1)
-		mustExec(t, db, `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
-			VALUES (?, ?, 'deposit')`, announced, fixture.blockchainID)
-		read, err := pass()
-		if err != nil || read > 16 {
-			t.Fatalf("statistics %s: the pass announcing one payout read %d intents (%v), want its own few",
-				stats.name, read, err)
-		}
-		t.Logf("statistics %s: the pass announcing one payout read %d intents", stats.name, read)
-		if read, err := pass(); !errors.Is(err, ErrNoTransaction) || read > 16 {
-			t.Fatalf("statistics %s: the pass after it read %d intents (%v), want nothing left", stats.name, read, err)
-		}
-		if events := transactionEvents(t, lateLinkFixture{db: db, transactionID: announced}, ""); len(events) != 1 ||
-			events[0].Type != "transaction.confirmed" {
-			t.Fatalf("statistics %s: the payout's transaction events %+v, want one transaction.confirmed",
-				stats.name, events)
-		}
-	}
-}
-
-// M29-141: a payout's status move queues its transactions, found by network and hash. On statistics of the one-payout
-// network that probe went through an index that leads with the network and read its transactions up to the match, all
-// of them for a payout whose transaction has not landed (48,622 buffers, 91-349 ms at 1,000,000). By hash alone it
-// reads the payout's own, on statistics from before the payouts, none and fresh ones.
-func TestAPayoutsStatusMoveReadsOnlyItsOwnTransaction(t *testing.T) {
-	t.Parallel()
-	const payouts = 6000
-	fixture := settledOutsideTronPayout(t)
-	db := fixture.db
-	mustExec(t, db, `ANALYZE`)
-	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents", "late_work_transactions"}
-	for _, table := range tables {
-		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
-	cloneSettledPayouts(t, db, fixture, payouts)
-	// The transaction rows one copy's status move reads, its transaction landed or not; rolled back. Only the queueing
-	// trigger fires, as the lifecycle's guards would refuse the move.
-	moved := func(copy int, landed bool) (read int64, queued int64) {
-		t.Helper()
-		rolledBack := errors.New("rolled back")
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			for _, statement := range []string{
-				`ALTER TABLE withdrawals DISABLE TRIGGER USER`,
-				`ALTER TABLE withdrawals ENABLE TRIGGER withdrawals_queue_late_work`,
-				`ALTER TABLE signed_transaction_intents DISABLE TRIGGER USER`,
-			} {
-				if err := tx.Exec(statement).Error; err != nil {
-					return err
-				}
-			}
-			if !landed {
-				if err := tx.Exec(`UPDATE signed_transaction_intents SET tx_hash = 'e' || lpad(to_hex(?::int), 63, '0')
-					WHERE withdrawal_id = md5('late-payout-w' || ?::int)::uuid`, copy, copy).Error; err != nil {
-					return err
-				}
-			}
-			counted := func() (rows int64, err error) {
-				err = tx.Raw(`SELECT seq_tup_read + COALESCE(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables
-					WHERE relid = 'public.chain_transactions'::regclass`).Row().Scan(&rows)
-				return rows, err
-			}
-			before, err := counted()
-			if err != nil {
-				return err
-			}
-			if err := tx.Exec(`UPDATE withdrawals SET status = 'confirming', completed_at = NULL
-				WHERE id = md5('late-payout-w' || ?::int)::uuid`, copy).Error; err != nil {
-				return err
-			}
-			after, err := counted()
-			if err != nil {
-				return err
-			}
-			read = after - before
-			if err := tx.Raw(`SELECT count(*) FROM late_work_transactions WHERE chain_transaction_id = ?`,
-				clonedTransaction(t, db, copy)).Row().Scan(&queued); err != nil {
-				return err
-			}
-			return rolledBack
-		}); !errors.Is(err, rolledBack) {
-			t.Fatalf("move copy %d's status: %v", copy, err)
-		}
-		return read, queued
-	}
-	for _, stats := range []struct{ name, sql string }{
-		{"from before the payouts", `SELECT 1`},
-		{"absent", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
-		             WHERE relnamespace = 'public'::regnamespace AND relname IN ('` + strings.Join(tables, "', '") + `')`},
-		{"fresh", `ANALYZE ` + strings.Join(tables, ", ")},
-	} {
-		mustExec(t, db, stats.sql)
-		for _, landed := range []bool{true, false} {
-			read, queued := moved(payouts-7, landed)
-			if read > 2 || (queued == 1) != landed {
-				t.Fatalf("statistics %s, transaction landed %t: the status move read %d transaction rows and queued "+
-					"%d, want at most its own and it queued only once landed", stats.name, landed, read, queued)
-			}
-		}
 	}
 }
 
 // A chunk of queued payouts reads its own rows, on statistics from before the payouts, none and fresh ones: never the
-// queue again (a lookup of each locked row walked the queue's whole index), no payout through the index of the signed
-// bytes (by network and hash, every payout of the network was read for each), and no announcement probe reads every
-// announcement (an EXISTS without OFFSET 0 was hashed over its whole table once per chunk).
+// queue again (a lookup of each locked row walked the queue's whole index), and no payout, intent or announcement
+// beyond its own (each was once read through an index of the whole network, or hashed over its whole table).
 func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 	t.Parallel()
 	const payouts, announcements, chunk = 6000, 20000, 256
@@ -248,7 +145,7 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 		var plan string
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, fixture.blockchainID,
-				lockedLateWork(t, tx, fixture.blockchainID, chunk), fixture.blockchainID, false).Scan(&plan).Error
+				lockedLateWork(t, tx, fixture.blockchainID, chunk), fixture.blockchainID).Scan(&plan).Error
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -281,27 +178,6 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 	}
 }
 
-// A role given to a settled payout's transaction after its late work was read makes it announced: the history walk of
-// a customer address made at its destination names the credit there.
-func TestARoleAddedAfterTheLateWorkWasReadQueuesTheAnnouncement(t *testing.T) {
-	t.Parallel()
-	fixture := settledOutsideTronPayout(t)
-	read := lateLinkFixture{db: fixture.db, transactionID: fixture.transactionID}
-	if events := transactionEvents(t, read, ""); len(events) != 0 || lateWorkQueued(t, fixture.db, fixture.transactionID) {
-		t.Fatalf("premise: events %+v and queued %t, want neither", events,
-			lateWorkQueued(t, fixture.db, fixture.transactionID))
-	}
-	mustExec(t, fixture.db, `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
-		VALUES (?, ?, 'deposit')`, fixture.transactionID, fixture.blockchainID)
-	if result, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, lateLinkStream); err != nil ||
-		result.Processed != 1 {
-		t.Fatalf("the drain after the role = %+v, %v; want the announcement claimed once", result, err)
-	}
-	if events := transactionEvents(t, read, ""); len(events) != 1 || events[0].Type != "transaction.confirmed" {
-		t.Fatalf("events %+v, want one transaction.confirmed", events)
-	}
-}
-
 // A transaction's roles are its only visibility rows: each role queues its transaction, a sweep role takes an internal
 // move's landing off its list, and no mirror table is left.
 func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
@@ -325,73 +201,6 @@ func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
 	}
 }
 
-// Migration 141 queues what the late payout claim could still announce on the day it applies, or it would never be
-// announced: a settled payout to a customer address whose confirmation was held; not one still held, which its status
-// move queues, nor one to an outside address, nor one announced already.
-func TestTheMigrationQueuesThePayoutsItCouldStillAnnounce(t *testing.T) {
-	t.Parallel()
-	backfill := latePayoutBackfill(t)
-	for _, customer := range []bool{true, false} {
-		t.Run(map[bool]string{true: "customer address", false: "outside address"}[customer], func(t *testing.T) {
-			fixture := seedTronNetwork(t)
-			landTronPayout(t, &fixture, customer)
-			processor, err := NewProcessor(fixture.db, "late-payout-backfill")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream); err != nil {
-				t.Fatalf("confirm the payout's transaction: %v", err)
-			}
-			mustExec(t, fixture.db, `DELETE FROM late_work_transactions`)
-			mustExec(t, fixture.db, backfill)
-			if lateWorkQueued(t, fixture.db, fixture.transactionID) {
-				t.Fatal("the backfill queued a transaction its payout still holds")
-			}
-			if err := fixture.store.SettleNext(context.Background(), "tron-settler"); err != nil {
-				t.Fatalf("settle the Tron payout: %v", err)
-			}
-			// The day the migration applies: settled, unannounced, and nothing queued.
-			mustExec(t, fixture.db, `DELETE FROM late_work_transactions`)
-			mustExec(t, fixture.db, backfill)
-			if queued := lateWorkQueued(t, fixture.db, fixture.transactionID); queued != customer {
-				t.Fatalf("the backfill queued the payout's transaction: %t, want %t", queued, customer)
-			}
-			if result, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, lateLinkStream); err != nil ||
-				result.Disposition != DrainCaughtUp {
-				t.Fatalf("drain = %+v, %v", result, err)
-			}
-			events := transactionEvents(t, lateLinkFixture{db: fixture.db, transactionID: fixture.transactionID}, "")
-			if customer != (len(events) == 1) || len(events) > 1 {
-				t.Fatalf("events %+v, want one transaction.confirmed only to a customer address", events)
-			}
-			mustExec(t, fixture.db, backfill)
-			if lateWorkQueued(t, fixture.db, fixture.transactionID) {
-				t.Fatal("the backfill queued a transaction announced already, or one never to be announced")
-			}
-		})
-	}
-}
-
-// Migration 141's backfill statement, by the file's name whatever its version.
-func latePayoutBackfill(t *testing.T) string {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t),
-		"*_a_payouts_announcement_waits_in_the_late_work_queue.up.sql"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("the late payout migration: %v (%v)", files, err)
-	}
-	raw, err := os.ReadFile(files[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, backfill, found := strings.Cut(string(raw), "-- What the late payout claim could still announce")
-	backfill, _, cut := strings.Cut(backfill, "\nCOMMIT;")
-	if !found || !cut || !strings.Contains(backfill, "INSERT INTO public.late_work_transactions") {
-		t.Fatalf("the late payout backfill not found:\n%s", backfill)
-	}
-	return backfill[strings.Index(backfill, "INSERT INTO"):]
-}
-
 // A Tron payout to an outside address, confirmed, settled and its late work read: nothing announced, nothing queued.
 func settledOutsideTronPayout(t *testing.T) tronReorgFixture {
 	t.Helper()
@@ -409,16 +218,6 @@ func settledOutsideTronPayout(t *testing.T) tronReorgFixture {
 		t.Fatalf("read the settled payout's late work = %+v, %v", result, err)
 	}
 	return fixture
-}
-
-// The i-th copy's transaction.
-func clonedTransaction(t *testing.T, db *gorm.DB, i int) uuid.UUID {
-	t.Helper()
-	var id uuid.UUID
-	if err := db.Raw(`SELECT md5('late-payout-' || ?::int)::uuid`, i).Row().Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
 }
 
 // Copies of the settled payout's transaction, payout, intent and role, read long ago: none queued.

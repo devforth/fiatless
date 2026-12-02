@@ -438,7 +438,7 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 		return Drain(ctx, confirmation, f.blockchainID, chaintron.Stream, 200)
 	}, 1, func() bool { return posted() == fmt.Sprintf("%d credits of %d", n*payments, n*payments) })
 	confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: payment}, "transaction.confirmed")
-	if len(confirmed) != 1 || len(confirmed[0].Wallets) != n {
+	if len(confirmed) != 1 || len(confirmed[0].Credits) != n {
 		t.Fatalf("transaction.confirmed = %d events, want one naming the %d customers", len(confirmed), n)
 	}
 	// Idle, the late work reads only its queue: the five payments queued again, as a later link queues them, are read

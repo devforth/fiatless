@@ -29,7 +29,7 @@ type delivered struct {
 	OccurredAt time.Time `json:"occurred_at"`
 	Data       struct {
 		Status     string `json:"status"`
-		Generation int64  `json:"canonicality_generation"`
+		Generation int64  `json:"generation"`
 	} `json:"data"`
 }
 
@@ -46,7 +46,7 @@ func deliveredAs(row storedEvent) (delivered, error) {
 	return event, err
 }
 
-// The "type/status" ends of payments.md's rule (canonicality_generation, then occurred_at; payouts carry no generation,
+// The "type/status" ends of payments.md's rule (generation, then occurred_at; payouts carry no generation,
 // so payouts.md's) over every delivery order, redeliveries included: an order ends at the first it delivers of the
 // events nothing is newer than, so exactly at those.
 func merchantEnds(events []delivered) []string {

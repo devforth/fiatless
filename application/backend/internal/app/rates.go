@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fiatless/internal/config"
+	"fiatless/internal/confirmationworker"
 	"fiatless/internal/rates"
 	"fiatless/internal/tasks"
 	"fiatless/pkg/httpclient"
@@ -22,6 +23,14 @@ func buildRatesTasks(store *rates.Store, cfg config.RatesConfig) []tasks.Task {
 		rates.NewGeminiProvider(rateHTTPClient(rates.RequestsPerSecond("gemini"))),
 		rates.NewBTSEProvider(rateHTTPClient(rates.RequestsPerSecond("btse"))),
 	})
+}
+
+// What a confirmed transaction keeps as its USD rates: GET /rates' figures, none while rates are off.
+func usdRateReader(store *rates.Store, cfg config.RatesConfig) confirmationworker.USDRateReader {
+	if !cfg.Enabled {
+		return nil
+	}
+	return func(ctx context.Context) ([]rates.Rate, error) { return store.List(ctx, nil, cfg.Policy()) }
 }
 
 // One task per provider, each asking every tick whether its provider is due: a slow or failing venue holds only itself.

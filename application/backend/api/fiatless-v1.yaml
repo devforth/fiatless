@@ -409,7 +409,7 @@ paths:
         recorded first (`created_at`): payments, payouts and sweeps.
         Transactions found by history sync and by the live scanner form one
         list, so a history read records older transactions after newer ones;
-        `inclusion.position` gives their order on chain. Confirmation progress
+        `block_number` gives their order on chain. Confirmation progress
         matches `getTransaction`.
       x-required-scopes: [ledger:read]
       parameters:
@@ -423,6 +423,17 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: external_id
+          in: query
+          required: false
+          description: |
+            Your reference for a customer, as you sent it to `createWallet`:
+            the transactions of its addresses, on every network unless
+            `network` names one. One that names no address lists none.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
         - $ref: '#/components/parameters/Network'
         - name: asset
           in: query
@@ -437,14 +448,14 @@ paths:
             minLength: 1
             maxLength: 100
           example: usdt
-        - name: source
+        - name: type
           in: query
           required: false
           description: |
-            `deposit` matches every transaction that moved money at a customer
-            address, sweeps included.
+            A type the transaction has, as `types` lists it. `payment` lists
+            the payments `transaction.*` events announce.
           schema:
-            $ref: '#/components/schemas/TransactionSource'
+            $ref: '#/components/schemas/TransactionType'
         - name: status
           in: query
           required: false
@@ -475,11 +486,6 @@ paths:
           schema:
             type: string
             format: date-time
-        - name: scanner_stale
-          in: query
-          required: false
-          schema:
-            type: boolean
       responses:
         '200':
           description: One page of transactions, the most recently recorded first.
@@ -2036,12 +2042,16 @@ components:
     TransactionAmount:
       type: object
       additionalProperties: false
-      required: [asset_id, amount]
+      required: [asset_id, asset, amount, usd_rate]
       properties:
         asset_id:
           type: string
           format: uuid
           description: The asset, within the transaction's `network_id`.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's `code`, such as `usdt`; two assets of one network can share it.
         amount:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
@@ -2057,11 +2067,23 @@ components:
             A network fee recorded on its own is not in `amount`; it is `fee`.
             Summed over a page, `amount` moves `confirmed` by the same total,
             less the fees your install paid. `fee` does not say who paid it.
+        usd_rate:
+          $ref: '#/components/schemas/TransactionUSDRate'
 
-    TransactionWallet:
+    TransactionUSDRate:
+      oneOf:
+        - $ref: '#/components/schemas/ExactAmountString'
+        - type: 'null'
+      description: >-
+        The asset's USD reference rate, as `listRates` reported it, read once the
+        transaction confirmed: a reference only, never a quote, and never what
+        was credited. Null until it confirms, or when no fresh rate existed
+        then, as while rates are off. The same in every row of the asset.
+
+    TransactionCredit:
       type: object
       additionalProperties: false
-      required: [wallet_id, external_id, amounts]
+      required: [wallet_id, external_id, asset_id, asset, amount, usd_rate]
       properties:
         wallet_id:
           type: string
@@ -2070,33 +2092,37 @@ components:
         external_id:
           type: string
           description: Your reference for the customer, as you sent it to `createWallet`.
-        amounts:
-          type: array
-          description: >-
-            What the customer was paid at this address, one row per asset,
-            sorted by `asset_id`. Always above zero. The network fee is not
-            included.
-          items:
-            type: object
-            additionalProperties: false
-            required: [asset_id, amount]
-            properties:
-              asset_id:
-                type: string
-                format: uuid
-                description: The asset, within the transaction's `network_id`.
-              amount:
-                allOf:
-                  - $ref: '#/components/schemas/ExactAmountString'
-                description: What this address received in this asset.
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset, within the transaction's `network_id`.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's `code`, such as `usdt`; two assets of one network can share it.
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What this address received in this asset, always above zero; the network fee is not included.
+        usd_rate:
+          $ref: '#/components/schemas/TransactionUSDRate'
 
-    TransactionSource:
+    TransactionType:
       type: string
-      enum: [deposit, withdrawal, sweep, manual]
+      enum: [payment, payout, sweep]
+      description: >-
+        `payment`: the transaction pays one of your customers, as `credits` says
+        and `transaction.*` events announce; it stays one once reverted.
+        `payout`: a payout's transaction. `sweep`: a sweep's or a gas top-up's.
 
     TransactionStatus:
       type: string
-      enum: [detected, confirming, confirmed, reverted]
+      enum: [pending, confirmed, reverted]
+      description: >-
+        `pending` until the transaction meets its network's confirmation
+        policy, as `confirmations` counts; `confirmed` once it does;
+        `reverted` once a reorganisation removed it, until it is on chain
+        again, when it is `pending` again.
 
     Transaction:
       type: object
@@ -2104,17 +2130,17 @@ components:
       required:
         - id
         - network_id
+        - network
         - tx_hash
         - amounts
-        - wallets
-        - sources
+        - credits
+        - types
         - status
-        - inclusion
+        - block_number
+        - block_hash
         - confirmations
         - fee
-        - raw_fee
         - sender_address
-        - recipient_address
         - confirmed_at
         - reverted_at
         - created_at
@@ -2126,6 +2152,10 @@ components:
         network_id:
           type: string
           format: uuid
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, such as `tron`.
         tx_hash:
           type: string
           minLength: 1
@@ -2148,51 +2178,52 @@ components:
             Empty when nothing your install owns moved.
           items:
             $ref: '#/components/schemas/TransactionAmount'
-        wallets:
+        credits:
           type: array
           description: >-
-            The customers this transaction paid: one entry per customer address
-            that received money from outside your install, sorted by
-            `wallet_id`. A transaction sent by one of your own addresses pays
-            no customer, even where it credits a customer address: a sweep, a
-            gas top-up, or a payout from your treasury. A Bitcoin transaction
-            names no sender, so one that spends from any of your own addresses
-            pays no customer. A transaction anyone else sends pays no customer
-            in an asset it takes, on balance, from one of your own addresses,
-            such as a token issuer's transfer out of your treasury. Empty when
-            the transaction paid no customer, and once it is reverted.
+            The customers this transaction paid: one row per customer address
+            that received money from outside your install and asset, sorted by
+            `wallet_id`, then `asset_id`. A transaction sent by one of your own
+            addresses pays no customer, even where it credits a customer
+            address: a sweep, a gas top-up, or a payout from your treasury. A
+            Bitcoin transaction names no sender, so one that spends from any of
+            your own addresses pays no customer. A transaction anyone else
+            sends pays no customer in an asset it takes, on balance, from one
+            of your own addresses, such as a token issuer's transfer out of
+            your treasury. Empty when the transaction paid no customer, and
+            once it is reverted.
           items:
-            $ref: '#/components/schemas/TransactionWallet'
-        sources:
+            $ref: '#/components/schemas/TransactionCredit'
+        types:
           type: array
-          minItems: 1
           uniqueItems: true
           description: >-
-            Every role this transaction plays for your install, in the order
-            deposit, withdrawal, sweep, manual. A payout into one of your own
-            customer addresses has two.
+            What the transaction is to your install, in the order payment,
+            payout, sweep. Empty for any other transaction at your addresses,
+            such as a token issuer's transfer out of one.
           items:
-            $ref: '#/components/schemas/TransactionSource'
+            $ref: '#/components/schemas/TransactionType'
         status:
           $ref: '#/components/schemas/TransactionStatus'
-        inclusion:
-          oneOf:
-            - $ref: '#/components/schemas/TransactionInclusion'
-            - type: 'null'
+        block_number:
+          type: [integer, 'null']
+          minimum: 0
+          description: >-
+            The block that holds the transaction: the block height, the slot on
+            Solana, the ledger index on XRPL. Null while none is known.
+        block_hash:
+          type: [string, 'null']
+          description: The hash of that block or ledger; null while none is known.
         confirmations:
           $ref: '#/components/schemas/Confirmation'
         fee:
           oneOf:
             - $ref: '#/components/schemas/ExactAmountString'
             - type: 'null'
-          description: The transaction's network fee, when it can be read as an amount.
-        raw_fee:
-          type: [string, 'null']
-          description: The fee as the chain reports it, when it cannot be read as an amount.
+          description: The transaction's network fee, in the network's native asset; null when the install could read none.
         sender_address:
           type: [string, 'null']
-        recipient_address:
-          type: [string, 'null']
+          description: The address that sent the transaction, where the chain names one; null on Bitcoin.
         confirmed_at:
           type: [string, 'null']
           format: date-time
@@ -2218,19 +2249,6 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Pass it back as `cursor` for the next page; null on the last page.
-
-    TransactionInclusion:
-      type: object
-      additionalProperties: false
-      required: [position, hash]
-      properties:
-        position:
-          type: [integer, 'null']
-          minimum: 0
-          description: Block height, Solana slot, or XRPL ledger index.
-        hash:
-          type: [string, 'null']
-          description: The hash of the block or ledger that holds the transaction, when known.
 
     CreatePayoutRequest:
       type: object
@@ -2395,8 +2413,7 @@ components:
         `waiting_reason` says why. The network fee it paid is its
         `transaction.fee`, in the network's native asset and charged on top of
         `amount`; a payout whose transaction failed on chain, such as an EVM
-        revert, paid it too. `fee` is null with `raw_fee` set when the fee
-        cannot be read as an amount.
+        revert, paid it too.
       required:
         - id
         - network_id
@@ -2527,69 +2544,21 @@ components:
     Confirmation:
       type: object
       additionalProperties: false
-      required:
-        - current
-        - required
-        - remaining
-        - progress_percent
-        - inclusion_position
-        - processed_position
-        - required_position
-        - policy_id
-        - policy_version
-        - calculated_at
-        - scanner_stale
-        - scanner_lag
+      required: [current, required]
       properties:
         current:
           type: [integer, 'null']
           minimum: 0
+          description: >-
+            The blocks that hold the transaction or follow its block, as last
+            counted; null before the first count.
         required:
           type: [integer, 'null']
           minimum: 1
-        remaining:
-          type: [integer, 'null']
-          minimum: 0
-        progress_percent:
-          type: [integer, 'null']
-          minimum: 0
-          maximum: 100
-        inclusion_position:
-          type: [integer, 'null']
-          minimum: 0
-        processed_position:
-          type: [integer, 'null']
-          minimum: 0
-        required_position:
-          type: [integer, 'null']
-          minimum: 0
-        policy_id:
-          type: string
-          format: uuid
-        policy_version:
-          type: integer
-          minimum: 1
-        calculated_at:
-          type: string
-          format: date-time
-        scanner_stale:
-          type: boolean
-        scanner_lag:
-          type: [integer, 'null']
-          minimum: 0
+          description: The count the transaction's confirmation policy asks for.
       examples:
         - current: 5
           required: 19
-          remaining: 14
-          progress_percent: 26
-          inclusion_position: 67123450
-          processed_position: 67123454
-          required_position: 67123468
-          policy_id: 8295bd60-2dba-4a52-a48a-7cd8a7c3ed7b
-          policy_version: 3
-          calculated_at: '2026-07-11T20:10:00Z'
-          scanner_stale: false
-          scanner_lag: 0
 
     PayoutFailure:
       type: object

@@ -25,6 +25,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/rates"
+	"fiatless/internal/repositories"
 	"fiatless/internal/routes/assets"
 	"fiatless/internal/routes/blockchains"
 	"fiatless/internal/routes/coins"
@@ -223,14 +224,23 @@ func TestTheErrorCodesWrittenAreTheSpecsEnum(t *testing.T) {
 // Constants are read from source, so the rule runs on the real models package.
 func TestOpenAPIEnumRuleComparesConstants(t *testing.T) {
 	checker := &openAPIChecker{doc: loadOpenAPISpec(t), constants: map[string][]string{}}
+	feePolicy := map[string]any{"$ref": "#/components/schemas/FeePolicy"}
 	transactionStatus := map[string]any{"$ref": "#/components/schemas/TransactionStatus"}
-	checker.compare(reflect.TypeFor[models.ChainTransactionState](), transactionStatus, "matching", true)
-	checker.compare(reflect.TypeFor[string](), transactionStatus, "plain", true)
-	checker.compare(reflect.TypeFor[models.WithdrawalStatus](), transactionStatus, "other", true)
+	checker.compare(reflect.TypeFor[models.WithdrawalFeePolicy](), feePolicy, "matching", true)
+	checker.compare(reflect.TypeFor[string](), feePolicy, "plain", true)
+	checker.compare(reflect.TypeFor[models.ChainTransactionState](), transactionStatus, "other", true)
 	if len(checker.problems) != 1 ||
-		!strings.HasPrefix(checker.problems[0], "other: fiatless/internal/models.WithdrawalStatus constants [") ||
-		!strings.HasSuffix(checker.problems[0], "the spec's enum [confirmed confirming detected reverted]") {
-		t.Fatalf("problems = %q, want exactly the WithdrawalStatus constants against the TransactionStatus enum", checker.problems)
+		!strings.HasPrefix(checker.problems[0], "other: fiatless/internal/models.ChainTransactionState constants [") ||
+		!strings.HasSuffix(checker.problems[0], "the spec's enum [confirmed pending reverted]") {
+		t.Fatalf("problems = %q, want exactly the chain states against the TransactionStatus enum", checker.problems)
+	}
+	// The API shows each chain state as one of the enum's statuses: detected and confirming are both pending.
+	enum := checker.shape(transactionStatus).enum
+	for _, state := range []models.ChainTransactionState{models.ChainTransactionStateDetected,
+		models.ChainTransactionStateConfirming, models.ChainTransactionStateConfirmed, models.ChainTransactionStateReverted} {
+		if status := repositories.TransactionStatus(state); !slices.Contains(enum, status) {
+			t.Errorf("the chain state %s shows as %q, outside the TransactionStatus enum %v", state, status, enum)
+		}
 	}
 }
 

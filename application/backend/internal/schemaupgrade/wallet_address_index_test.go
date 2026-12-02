@@ -38,7 +38,7 @@ func TestAnEIP155PaymentsPageProbesTheWalletsByIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := store.ListTransactions(t.Context(), repositories.TransactionListQuery{Limit: 100})
-	if err != nil || len(page) != 100 || len(page[0].Wallets) != 1 {
+	if err != nil || len(page) != 100 || len(page[0].Credits) != 1 {
 		t.Fatalf("listTransactions = %d records (err %v), want 100 payments that each name the customer", len(page), err)
 	}
 	var customers []string

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -930,34 +931,61 @@ func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 	if len(records) != 1 || records[0].ID != transaction.ID {
 		t.Fatalf("duplicate or missing transaction records = %#v", records)
 	}
-	wantSources := []models.ProjectTransactionSource{
-		models.ProjectTransactionSourceDeposit,
-		models.ProjectTransactionSourceWithdrawal,
-	}
-	if !reflect.DeepEqual(records[0].Sources, wantSources) {
-		t.Fatalf("transaction sources = %#v, want %#v", records[0].Sources, wantSources)
+	// A deposit role alone is no type: only a transaction that pays a customer is a payment, and this one credits none.
+	wantTypes := []string{"payout"}
+	if !reflect.DeepEqual(records[0].Types, wantTypes) {
+		t.Fatalf("transaction types = %#v, want %#v", records[0].Types, wantTypes)
 	}
 	loaded, err := store.GetTransaction(context.Background(), transaction.ID)
 	if err != nil {
 		t.Fatalf("get multi-role transaction: %v", err)
 	}
-	if !reflect.DeepEqual(loaded.Sources, wantSources) {
-		t.Fatalf("get transaction sources = %#v, want %#v", loaded.Sources, wantSources)
+	if !reflect.DeepEqual(loaded.Types, wantTypes) {
+		t.Fatalf("get transaction types = %#v, want %#v", loaded.Types, wantTypes)
 	}
 
-	for _, source := range []string{"deposit", "withdrawal"} {
+	for kind, want := range map[string]int{"payout": 1, "payment": 0, "sweep": 0} {
 		filtered, filterErr := store.ListTransactions(context.Background(), repositories.TransactionListQuery{
-			Source: source, Limit: 10,
+			Type: kind, Limit: 10,
 		})
-		if filterErr != nil || len(filtered) != 1 || filtered[0].ID != transaction.ID {
-			t.Fatalf("filter %q = %#v, %v", source, filtered, filterErr)
+		if filterErr != nil || len(filtered) != want {
+			t.Fatalf("filter %q = %#v, %v; want %d rows", kind, filtered, filterErr, want)
 		}
 	}
-	manual, err := store.ListTransactions(context.Background(), repositories.TransactionListQuery{
-		Source: "manual", Limit: 10,
-	})
-	if err != nil || len(manual) != 0 {
-		t.Fatalf("unheld role filter returned rows = %#v, %v", manual, err)
+	// No writer ever wrote the role manual: no type names it, and the schema refuses it.
+	if _, err := store.ListTransactions(context.Background(), repositories.TransactionListQuery{
+		Type: "manual", Limit: 10,
+	}); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
+		t.Fatalf("filter manual = %v, want it refused as invalid", err)
+	}
+	err = db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+		ChainTransactionID: transaction.ID, BlockchainID: fixture.NetworkID, Role: "manual", CreatedAt: transaction.CreatedAt,
+	}).Error
+	testutil.RequireRefusal(t, err, "23514", "project_chain_transaction_roles_role_check", "add the role manual")
+
+	// Only an event that named a credit makes it a payment: an earlier release announced payouts too, naming none.
+	for _, step := range []struct {
+		credits string
+		want    []string
+	}{
+		{`[]`, []string{"payout"}},
+		{`[{"wallet_id": "a customer address", "amount": "1"}]`, []string{"payment", "payout"}},
+	} {
+		testutil.MustExec(t, db, `
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
+			    payload, occurred_at, available_at, created_at)
+			VALUES (gen_random_uuid(), 'test:' || gen_random_uuid(), 'transaction.confirmed', 'chain_transaction', ?, 1,
+			        jsonb_build_object('fixture', true, 'credits', ?::jsonb), now(), now(), now())`,
+			transaction.ID.String(), step.credits)
+		loaded, err := store.GetTransaction(context.Background(), transaction.ID)
+		payments, listErr := store.ListTransactions(context.Background(), repositories.TransactionListQuery{
+			Type: "payment", Limit: 10,
+		})
+		if err != nil || listErr != nil || !reflect.DeepEqual(loaded.Types, step.want) ||
+			len(payments) != map[bool]int{false: 0, true: 1}[slices.Contains(step.want, "payment")] {
+			t.Fatalf("after an event naming %s: types %v and %d payments listed (err %v, %v), want %v",
+				step.credits, loaded.Types, len(payments), err, listErr, step.want)
+		}
 	}
 }
 

@@ -71,7 +71,6 @@ var (
 
 		// Every kind its lane signs, by its lease, intent or case: recovery, reconciliation, adoption, settlement.
 		"internal/confirmationworker/outbound_reorg_outcome.go": 2, // announced again only once announced
-		"internal/confirmationworker/processor.go":              3, // and the amounts: a payout's (payoutReaders)
 		"internal/evmoutbound/broadcast.go":                     2,
 		"internal/evmoutbound/consumed_payout.go":               1,
 		"internal/evmoutbound/evicted_broadcast.go":             2,
@@ -122,7 +121,6 @@ var (
 	payoutReaders = []struct{ file, holder string }{
 		{"internal/repositories/external_api.go", "payoutsQuery"},
 		{"internal/repositories/external_api.go", "SQLExternalAPIStore.loadTransactionAmounts"},
-		{"internal/confirmationworker/processor.go", "ownedTransactionAmounts"},
 		{"internal/server/metrics_money.go", "stalledLanes"},
 	}
 
@@ -138,7 +136,7 @@ var (
 	outboxWriters = map[string]int{
 		"internal/confirmationworker/outbound_reorg.go":         2, // payout.reorg_*: the caller returns first
 		"internal/confirmationworker/outbound_reorg_outcome.go": 1, // payout.*: the caller returns first
-		"internal/confirmationworker/processor.go":              2, // transaction.*
+		"internal/confirmationworker/processor.go":              1, // transaction.*: a payment's alone, by its credits
 		"internal/depositrecon/recon.go":                        1, // wallet.deposit_credited and wallet.deposit_credit_reversed
 		"internal/ops/reorg_case.go":                            1, // payout.failed again only once announced
 		"internal/repositories/webhook_deliveries.go":           1, // an endpoint's test event

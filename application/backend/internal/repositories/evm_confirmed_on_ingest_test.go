@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,9 +27,9 @@ import (
 
 // A scanner can reach a transaction already as deep as its network's policy, and the confirmation worker then
 // confirms it on its next tick, before the lane's 30-second link task: BSC's scanner trails its node, Ethereum's is
-// back from downtime. The payout's transaction.confirmed says what it paid, once, and what getTransaction does after
-// the link task, and a customer's payment in the same blocks is credited as before.
-func TestAPayoutConfirmedOnTheTickItIsIngestedCarriesItsLinkedAmount(t *testing.T) {
+// back from downtime. getTransaction says what the payout paid, before the link task and after it, while no
+// transaction.* event names the payout's transaction, and a customer's payment in the same blocks is announced once.
+func TestAPayoutConfirmedOnTheTickItIsIngestedReadsItsLinkedAmount(t *testing.T) {
 	t.Parallel()
 	for _, network := range []struct {
 		name string
@@ -57,8 +55,8 @@ func TestAPayoutConfirmedOnTheTickItIsIngestedCarriesItsLinkedAmount(t *testing.
 				t.Fatalf("premise: %d sends, want the payout and a payment:\n%s", len(sent), f.payoutReport(t, payout.ID))
 			}
 			f.confirmOnIngest(t, scanner, network.depth)
-			f.assertConfirmedOnce(t, f.payoutHash(t, payout.ID), f.asset.NativeAssetID, "-0.05")
-			f.assertConfirmedOnce(t, payment, f.asset.NativeAssetID, "0.07")
+			f.assertConfirmedOnce(t, f.payoutHash(t, payout.ID), f.asset.NativeAssetID, "-0.05", 0)
+			f.assertConfirmedOnce(t, payment, f.asset.NativeAssetID, "0.07", 1)
 			// The link task, a backstop now: it settles what confirmed.
 			f.settleAll(t, payouts)
 
@@ -67,32 +65,30 @@ func TestAPayoutConfirmedOnTheTickItIsIngestedCarriesItsLinkedAmount(t *testing.
 			}
 			for _, hash := range sent {
 				id := f.transactionID(t, hash)
+				if hash != payment {
+					// Our own wallet sent it, so it pays no customer: its payout.* events say what it did.
+					f.assertNotAnnounced(t, id)
+					if reported, want := reportedAmounts(t, f, id), []map[string]string{{
+						"asset_id": f.asset.NativeAssetID.String(), "amount": "-0.05"}}; !reflect.DeepEqual(reported, want) {
+						t.Fatalf("the payout's getTransaction amounts %v after the backstop, want %v", reported, want)
+					}
+					continue
+				}
 				events := f.confirmedEvents(t, id)
 				if len(events) != 1 {
-					t.Fatalf("transaction %s has %d transaction.confirmed events after the backstop, want 1", hash, len(events))
-				}
-				if reported := reportedAmounts(t, f, id); !reflect.DeepEqual(events[0].Amounts, reported) {
-					t.Fatalf("transaction %s: transaction.confirmed amounts %v, getTransaction %v",
-						hash, events[0].Amounts, reported)
+					t.Fatalf("the payment has %d transaction.confirmed events after the backstop, want 1", len(events))
 				}
 				if ends := testutil.MerchantEndStates(t, f.db, "chain_transaction", id.String()); !reflect.DeepEqual(
 					ends, []string{"transaction.confirmed/confirmed"}) {
-					t.Fatalf("transaction %s: a merchant ends at %v", hash, ends)
+					t.Fatalf("the payment: a merchant ends at %v", ends)
 				}
-				if hash == payment {
-					credit := customerWallet(t, f.db, *f.nativeWallet.WalletID, f.asset.NativeAssetID, "0.07")
-					var named []namedWallet
-					if err := json.Unmarshal(events[0].Wallets, &named); err != nil ||
-						!reflect.DeepEqual(named, []namedWallet{credit}) {
-						t.Fatalf("the payment's transaction.confirmed credits %s (err %v), want %+v",
-							events[0].Wallets, err, credit)
-					}
-					assertTransactionWallets(t, f.db, id, credit)
-					continue
+				credit := customerWallet(t, f.db, *f.nativeWallet.WalletID, f.asset.NativeAssetID, "0.07")
+				var named []namedCredit
+				if err := json.Unmarshal(events[0].Credits, &named); err != nil ||
+					!reflect.DeepEqual(named, []namedCredit{credit}) {
+					t.Fatalf("the payment's transaction.confirmed credits %s (err %v), want %+v", events[0].Credits, err, credit)
 				}
-				if events[0].Wallets != nil {
-					t.Fatalf("transaction %s credits customers %s, but our own wallets sent it", hash, events[0].Wallets)
-				}
+				assertTransactionWallets(t, f.db, id, credit)
 			}
 			if ends := testutil.MerchantEndStates(t, f.db, "withdrawal", payout.ID.String()); !reflect.DeepEqual(
 				ends, []string{"payout.confirmed/confirmed"}) {
@@ -125,9 +121,9 @@ func TestAPayoutConfirmedOnTheTickItIsIngestedCarriesItsLinkedAmount(t *testing.
 	}
 }
 
-// An ERC-20 call that succeeded and moved nothing fails the payout: from the confirming step on, neither
-// transaction.confirmed nor getTransaction says it paid.
-func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
+// An ERC-20 call that succeeded and moved nothing fails the payout: from the confirming step on, getTransaction never
+// says it paid, and no transaction.* event names it, delivered or not.
+func TestATokenPayoutThatMovedNothingIsNotReadAsPaid(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []struct {
 		name                 string
@@ -185,10 +181,7 @@ func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
 						t.Fatalf("premise: the payout settled %s, want %s", got, settled)
 					}
 				}
-				events := f.confirmedEvents(t, id)
-				if len(events) != 1 || !reflect.DeepEqual(events[0].Amounts, want) {
-					t.Fatalf("%s: transaction.confirmed %+v, want one carrying %v", moment, events, want)
-				}
+				f.assertNotAnnounced(t, id)
 				if reported := reportedAmounts(t, f, id); !reflect.DeepEqual(reported, want) {
 					t.Fatalf("%s: getTransaction amounts %v, want %v", moment, reported, want)
 				}
@@ -197,9 +190,9 @@ func TestATokenPayoutThatMovedNothingIsNotAnnouncedAsPaid(t *testing.T) {
 	}
 }
 
-// A payout whose send answer was lost confirms before its lane adopts it: its confirmation is sent then, and says what
-// getTransaction does.
-func TestASendWhoseAnswerWasLostIsAnnouncedAsItsLaneAdoptsIt(t *testing.T) {
+// A payout whose send answer was lost confirms before its lane adopts it: getTransaction says what it paid once its
+// lane adopts it, and no transaction.* event names it before or after.
+func TestASendWhoseAnswerWasLostReadsAsPaidOnceItsLaneAdoptsIt(t *testing.T) {
 	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	ctx := context.Background()
@@ -222,7 +215,7 @@ func TestASendWhoseAnswerWasLostIsAnnouncedAsItsLaneAdoptsIt(t *testing.T) {
 	}
 	f.confirmOnIngest(t, scanner, drainRequired)
 	id := f.transactionID(t, sent[0])
-	first := f.confirmedEvents(t, id)
+	f.assertNotAnnounced(t, id)
 	for range 4 {
 		for _, step := range []func(context.Context) error{payouts.ReconcileNext, payouts.SettleNext} {
 			if err := step(ctx); err != nil {
@@ -234,16 +227,11 @@ func TestASendWhoseAnswerWasLostIsAnnouncedAsItsLaneAdoptsIt(t *testing.T) {
 	if got := status(); got != "confirmed" {
 		t.Fatalf("premise: the lane left the payout %s:\n%s", got, f.payoutReport(t, payout.ID))
 	}
-	reported := reportedAmounts(t, f, id)
-	events := f.confirmedEvents(t, id)
-	if len(first) != 0 || len(events) != 1 || !reflect.DeepEqual(events[0].Amounts, reported) {
-		t.Fatalf("transaction.confirmed %+v at confirmation, then %+v; want none, then one carrying %v",
-			first, events, reported)
+	if reported, want := reportedAmounts(t, f, id), []map[string]string{{
+		"asset_id": f.asset.NativeAssetID.String(), "amount": "-0.05"}}; !reflect.DeepEqual(reported, want) {
+		t.Fatalf("getTransaction amounts %v once the lane adopted the payout, want %v", reported, want)
 	}
-	if ends := testutil.MerchantEndStates(t, f.db, "chain_transaction", id.String()); !reflect.DeepEqual(
-		ends, []string{"transaction.confirmed/confirmed"}) {
-		t.Fatalf("a merchant ends at %v", ends)
-	}
+	f.assertNotAnnounced(t, id)
 }
 
 // No lane writes it, but a claim on a payout the install cannot see would announce nothing and come back every pass.
@@ -281,9 +269,9 @@ func TestAPayoutLinkedWhereTheInstallCannotSeeItIsNotClaimedLate(t *testing.T) {
 	}
 }
 
-// A payout to one of the install's own customer addresses: while its lane has not adopted it, its customer side alone
-// would read as money in, so its confirmation waits, and the customer address's credit posts at confirmation anyway.
-func TestAPayoutToACustomerAddressIsAnnouncedOnceItsLaneAdoptsIt(t *testing.T) {
+// A payout to one of the install's own customer addresses pays no customer, since the treasury sent it: no
+// transaction.* event names it, adopted by its lane or not, and the customer address's credit posts at confirmation.
+func TestAPayoutToACustomerAddressIsNoPayment(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []struct {
 		name            string
@@ -318,9 +306,7 @@ func TestAPayoutToACustomerAddressIsAnnouncedOnceItsLaneAdoptsIt(t *testing.T) {
 				 WHERE event.chain_transaction_id = ? AND effect.wallet_id = ?`, id, *f.tokenWallet.WalletID); credits != 1 {
 				t.Fatalf("the customer address's credit posted %d times at confirmation, want once", credits)
 			}
-			if first := f.confirmedEvents(t, id); len(first) != map[bool]int{false: 0, true: 1}[variant.answered] {
-				t.Fatalf("transaction.confirmed %+v at confirmation, want one only for a payout its lane adopted", first)
-			}
+			f.assertNotAnnounced(t, id)
 			for range 4 {
 				for _, step := range []func(context.Context) error{payouts.ReconcileNext, payouts.SettleNext} {
 					if err := step(ctx); err != nil {
@@ -333,23 +319,18 @@ func TestAPayoutToACustomerAddressIsAnnouncedOnceItsLaneAdoptsIt(t *testing.T) {
 				t.Fatalf("premise: the lane left the payout %s", f.payoutReport(t, payout.ID))
 			}
 			want := []map[string]string{{"asset_id": asset.String(), "amount": "0"}}
-			if events := f.confirmedEvents(t, id); len(events) != 1 || !reflect.DeepEqual(events[0].Amounts, want) {
-				t.Fatalf("transaction.confirmed %+v, want one carrying %v", events, want)
-			}
 			if reported := reportedAmounts(t, f, id); !reflect.DeepEqual(reported, want) {
 				t.Fatalf("getTransaction amounts %v, want %v", reported, want)
 			}
-			if ends := testutil.MerchantEndStates(t, f.db, "chain_transaction", id.String()); !reflect.DeepEqual(
-				ends, []string{"transaction.confirmed/confirmed"}) {
-				t.Fatalf("a merchant ends at %v", ends)
-			}
+			f.assertNotAnnounced(t, id)
 		})
 	}
 }
 
-// An ERC-20 payout the chain leaves undecided, credited elsewhere (unclear) or skimmed in transit (short), is announced
-// once its outcome is decided: by an operator's ruling, or as the short transfer settles beside its incident.
-func TestAnUndecidedPayoutIsAnnouncedOnceItsOutcomeIsDecided(t *testing.T) {
+// An ERC-20 payout the chain leaves undecided, credited elsewhere (unclear) or skimmed in transit (short), reads as
+// paid once its outcome is decided: by an operator's ruling, or as the short transfer settles beside its incident. No
+// transaction.* event names it at any point.
+func TestAnUndecidedPayoutReadsItsOutcomeOnceDecided(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []struct {
 		name, ruling, settled string
@@ -392,9 +373,7 @@ func TestAnUndecidedPayoutIsAnnouncedOnceItsOutcomeIsDecided(t *testing.T) {
 			if movement != map[bool]string{false: "unclear", true: "short"}[variant.skim] {
 				t.Fatalf("premise: the transfer's movement is %s", movement)
 			}
-			if first := f.confirmedEvents(t, id); len(first) != 0 {
-				t.Fatalf("transaction.confirmed %+v before the payout's outcome is decided, want none", first)
-			}
+			f.assertNotAnnounced(t, id)
 			if variant.ruling != "" {
 				if err := payouts.SettleNext(ctx); err == nil {
 					t.Fatalf("premise: the unclear payout settled unruled: %s", f.payoutReport(t, payout.ID))
@@ -417,112 +396,18 @@ func TestAnUndecidedPayoutIsAnnouncedOnceItsOutcomeIsDecided(t *testing.T) {
 			if variant.paid {
 				want = []map[string]string{{"asset_id": f.asset.TokenAssetID.String(), "amount": "-1"}}
 			}
-			if events := f.confirmedEvents(t, id); len(events) != 1 || !reflect.DeepEqual(events[0].Amounts, want) {
-				t.Fatalf("transaction.confirmed %+v, want one carrying %v", events, want)
-			}
 			if reported := reportedAmounts(t, f, id); !reflect.DeepEqual(reported, want) {
 				t.Fatalf("getTransaction amounts %v, want %v", reported, want)
 			}
+			f.assertNotAnnounced(t, id)
 		})
 	}
 }
 
-// Older writers spelled the generation as a JSON string, and earlier still put the project in the key; a release whose
-// late payout claim ran out of time never announced. None keeps the late payout claim busy once the upgrade's
-// migration queued what it could still announce: the drain returns at once, or after announcing the transaction once
-// in today's key.
-func TestAnEarlierVersionsConfirmationDoesNotSpinTheLatePayoutClaim(t *testing.T) {
-	t.Parallel()
-	for _, variant := range []struct {
-		name, rewrite string
-		announced     int64
-	}{
-		{"generation as a string", `UPDATE outbox_events
-			SET payload = jsonb_set(payload, '{canonicality_generation}', to_jsonb(payload->>'canonicality_generation'))
-			              || '{"fixture": true}'`, 0},
-		{"key with the project", `UPDATE outbox_events
-			SET deduplication_key = deduplication_key || ':' || gen_random_uuid()::text`, 1},
-		{"never announced", `DELETE FROM outbox_events`, 1},
-	} {
-		t.Run(variant.name, func(t *testing.T) {
-			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
-			payouts := f.payoutWorker(t)
-			payout := f.queuePayout(t, "0.05")
-			scanner := f.canonicalScanner(t)
-			if err := payouts.ProcessNext(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			// Linked at detection, as the lane's link task does long before a finalized tag.
-			f.confirmOnIngest(t, scanner, 1)
-			f.settleAll(t, payouts)
-			f.confirmOnIngest(t, scanner, drainRequired)
-			f.settleAll(t, payouts)
-			id := f.transactionID(t, f.payoutHash(t, payout.ID))
-			if events := f.confirmedEvents(t, id); len(events) != 1 || !f.payoutConfirmed(t, payout.ID) {
-				t.Fatalf("premise: %+v, %s", events, f.payoutReport(t, payout.ID))
-			}
-			testutil.WithTriggersDisabled(t, f.db, "outbox_events", func(tx *gorm.DB) {
-				testutil.MustExec(t, tx, variant.rewrite+`
-					 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = 'transaction.confirmed'`,
-					id.String())
-			})
-			// The upgrade past that release: its migration queues what the late payout claim could still announce.
-			testutil.MustExec(t, f.db, latePayoutBackfill(t))
-			before := f.scalar(t, `SELECT count(*) FROM outbox_events`)
-			// The EVM schedule's budget of 128 claims; a spin spends it long before the timeout.
-			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				processor, err := confirmationworker.NewProcessor(runtime, "drain-runtime-confirmations")
-				if err != nil {
-					t.Fatal(err)
-				}
-				processor.AnnounceEveryPayout()
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				result, err := confirmationworker.Drain(ctx, processor, f.asset.BlockchainID, confirmationTestStream, 128)
-				if err != nil || result.Disposition != confirmationworker.DrainCaughtUp ||
-					int64(result.Processed) != variant.announced {
-					t.Fatalf("an idle network's drain: %+v (err %v), want caught_up after %d claims",
-						result, err, variant.announced)
-				}
-			})
-			if written := f.scalar(t, `SELECT count(*) FROM outbox_events`) - before; written != variant.announced {
-				t.Fatalf("the drain wrote %d events, want %d", written, variant.announced)
-			}
-			if variant.announced == 0 {
-				return
-			}
-			if reported, events := reportedAmounts(t, f, id), f.confirmedEvents(t, id); !reflect.DeepEqual(
-				events[len(events)-1].Amounts, reported) {
-				t.Fatalf("the last transaction.confirmed says %v, getTransaction %v", events[len(events)-1].Amounts, reported)
-			}
-		})
-	}
-}
-
-// The late payout migration's backfill statement, by the file's name whatever its version.
-func latePayoutBackfill(t *testing.T) string {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t),
-		"*_a_payouts_announcement_waits_in_the_late_work_queue.up.sql"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("the late payout migration: %v (%v)", files, err)
-	}
-	raw, err := os.ReadFile(files[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, backfill, found := strings.Cut(string(raw), "-- What the late payout claim could still announce")
-	backfill, _, cut := strings.Cut(backfill, "\nCOMMIT;")
-	if !found || !cut || !strings.Contains(backfill, "INSERT INTO public.late_work_transactions") {
-		t.Fatalf("the late payout backfill not found:\n%s", backfill)
-	}
-	return backfill[strings.Index(backfill, "INSERT INTO"):]
-}
-
-// A reorganisation reverts a payout's transaction: the revert takes back what that transaction was announced as, and
-// nothing when it was not announced, and once it confirms again its last transaction.confirmed says what getTransaction
-// does. Held until its lane adopts it, answered and settled, or reorganised out while only detected.
-func TestARevertTakesBackWhatThePayoutsTransactionWasAnnouncedAs(t *testing.T) {
+// A reorganisation reverts a payout's transaction, which pays no customer: no transaction.* event names it before the
+// reorganisation, at its revert or once it confirms again, and getTransaction then says what it paid. Held until its
+// lane adopts it, answered and settled, or reorganised out while only detected.
+func TestAPayoutsTransactionStaysUnannouncedThroughAReorg(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []struct {
 		name                       string
@@ -567,17 +452,15 @@ func TestARevertTakesBackWhatThePayoutsTransactionWasAnnouncedAs(t *testing.T) {
 				backstops()
 			}
 			id := f.transactionID(t, f.sentHashes()[0])
-			taken := confirmedEvent{Amounts: []map[string]string{}}
-			if announced := f.confirmedEvents(t, id); len(announced) > 0 {
-				taken = announced[len(announced)-1]
-			}
+			f.assertNotAnnounced(t, id)
+			generation := `SELECT canonicality_generation FROM chain_transactions WHERE id = ?`
+			before := f.scalar(t, generation, id)
 			f.world.fork(tip)
 			f.confirmOnIngest(t, scanner, 1)
-			reverted := f.transactionEvents(t, id, "transaction.reverted")
-			if len(reverted) != 1 || !reflect.DeepEqual(reverted[0].Amounts, taken.Amounts) ||
-				string(reverted[0].Wallets) != string(taken.Wallets) {
-				t.Fatalf("transaction.reverted %+v, want one taking back %+v", reverted, taken)
+			if after := f.scalar(t, generation, id); after <= before {
+				t.Fatalf("premise: the fork left the payout's transaction at generation %d", after)
 			}
+			f.assertNotAnnounced(t, id)
 			f.confirmOnIngest(t, scanner, drainRequired)
 			backstops()
 			if !f.payoutConfirmed(t, payout.ID) {
@@ -586,18 +469,9 @@ func TestARevertTakesBackWhatThePayoutsTransactionWasAnnouncedAs(t *testing.T) {
 			reported := reportedAmounts(t, f, id)
 			if want := []map[string]string{{"asset_id": f.asset.NativeAssetID.String(), "amount": variant.paid}}; !reflect.DeepEqual(
 				reported, want) {
-				t.Fatalf("premise: getTransaction amounts %v, want %v", reported, want)
+				t.Fatalf("getTransaction amounts %v, want %v", reported, want)
 			}
-			events := f.confirmedEvents(t, id)
-			generation := f.scalar(t, `SELECT canonicality_generation FROM chain_transactions WHERE id = ?`, id)
-			if len(events) == 0 || events[len(events)-1].Generation != generation ||
-				!reflect.DeepEqual(events[len(events)-1].Amounts, reported) {
-				t.Fatalf("transaction.confirmed %+v, want the newest of generation %d carrying %v", events, generation, reported)
-			}
-			if ends := testutil.MerchantEndStates(t, f.db, "chain_transaction", id.String()); !reflect.DeepEqual(
-				ends, []string{"transaction.confirmed/confirmed"}) {
-				t.Fatalf("a merchant ends at %v", ends)
-			}
+			f.assertNotAnnounced(t, id)
 		})
 	}
 }
@@ -652,7 +526,6 @@ func (f *drainFixture) confirmAll(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		processor.AnnounceEveryPayout()
 		for range 256 {
 			err := processor.ProcessNext(context.Background(), f.asset.BlockchainID, confirmationTestStream)
 			if errors.Is(err, confirmationworker.ErrNoTransaction) {
@@ -711,51 +584,52 @@ func (f *drainFixture) sentHashes() []string {
 }
 
 type confirmedEvent struct {
-	Amounts    []map[string]string `json:"amounts"`
-	Wallets    json.RawMessage     `json:"wallets"`
-	Generation int64               `json:"canonicality_generation"`
+	Credits    json.RawMessage `json:"credits"`
+	Generation int64           `json:"generation"`
 }
 
 func (f *drainFixture) confirmedEvents(t *testing.T, transactionID uuid.UUID) []confirmedEvent {
 	t.Helper()
-	return f.transactionEvents(t, transactionID, "transaction.confirmed")
-}
-
-// Absent amounts read as getTransaction's empty list.
-func (f *drainFixture) transactionEvents(t *testing.T, transactionID uuid.UUID, eventType string) []confirmedEvent {
-	t.Helper()
 	var payloads []string
 	if err := f.db.Raw(`
 		SELECT payload::text FROM outbox_events
-		 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = ?
-		 ORDER BY occurred_at, id`, transactionID.String(), eventType).Scan(&payloads).Error; err != nil {
+		 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = 'transaction.confirmed'
+		 ORDER BY occurred_at, id`, transactionID.String()).Scan(&payloads).Error; err != nil {
 		t.Fatal(err)
 	}
 	events := make([]confirmedEvent, 0, len(payloads))
 	for _, payload := range payloads {
-		event := confirmedEvent{Amounts: []map[string]string{}}
+		var event confirmedEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			t.Fatalf("decode %s %s: %v", eventType, payload, err)
+			t.Fatalf("decode transaction.confirmed %s: %v", payload, err)
 		}
 		events = append(events, event)
 	}
 	return events
 }
 
-// Confirmed, with exactly one transaction.confirmed, which carries one amount of one asset.
-func (f *drainFixture) assertConfirmedOnce(t *testing.T, hash string, asset uuid.UUID, amount string) {
+// A transaction that pays no customer, as a payout's: no transaction.* event names it.
+func (f *drainFixture) assertNotAnnounced(t *testing.T, transactionID uuid.UUID) {
+	t.Helper()
+	if told := f.scalar(t, `SELECT count(*) FROM outbox_events WHERE aggregate_type = 'chain_transaction'
+		AND aggregate_id = ?`, transactionID.String()); told != 0 {
+		t.Fatalf("transaction %s has %d transaction.* events, want none: it pays no customer", transactionID, told)
+	}
+}
+
+// Confirmed on the worker's first visit, getTransaction reading one amount of one asset, with announced
+// transaction.confirmed events.
+func (f *drainFixture) assertConfirmedOnce(t *testing.T, hash string, asset uuid.UUID, amount string, announced int) {
 	t.Helper()
 	id := f.transactionID(t, hash)
 	if state := sweepScalarText(t, f.db, `SELECT state FROM chain_transactions WHERE id = ?`, id); state != "confirmed" {
 		t.Fatalf("premise: transaction %s is %s, want confirmed on the confirmation worker's first visit", hash, state)
 	}
-	events := f.confirmedEvents(t, id)
-	if len(events) != 1 {
-		t.Fatalf("transaction %s sent %d transaction.confirmed events, want 1", hash, len(events))
+	if events := f.confirmedEvents(t, id); len(events) != announced {
+		t.Fatalf("transaction %s sent %d transaction.confirmed events, want %d", hash, len(events), announced)
 	}
-	want := []map[string]string{{"asset_id": asset.String(), "amount": amount}}
-	if !reflect.DeepEqual(events[0].Amounts, want) {
-		t.Fatalf("transaction %s: transaction.confirmed amounts %v, want %v", hash, events[0].Amounts, want)
+	if reported, want := reportedAmounts(t, f, id), []map[string]string{{"asset_id": asset.String(), "amount": amount}}; !reflect.DeepEqual(reported, want) {
+		t.Fatalf("transaction %s: getTransaction amounts %v, want %v", hash, reported, want)
 	}
 }
 

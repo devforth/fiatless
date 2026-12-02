@@ -375,9 +375,9 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	extra := exampleData(t, catalog, "payout.broadcast")
 	extra["broadcast_attempt_id"] = uuid.NewString()
 	missing := exampleData(t, catalog, "transaction.confirmed")
-	delete(missing, "canonicality_generation")
+	delete(missing, "generation")
 	mistyped := exampleData(t, catalog, "transaction.reverted")
-	mistyped["canonicality_generation"] = "2"
+	mistyped["generation"] = "2"
 	renamed := exampleData(t, catalog, "payout.queued")
 	renamed["chain_asset_id"] = renamed["asset_id"]
 	delete(renamed, "asset_id")
@@ -398,8 +398,8 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	testutil.CheckWebhookEvents(recorder, db)
 	want := []string{
 		`webhook event payout.broadcast (key check:extra) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "broadcast_attempt_id"`,
-		`webhook event transaction.confirmed (key check:missing) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "canonicality_generation"`,
-		`webhook event transaction.reverted (key check:mistyped) breaks api/fiatless-v1-webhooks.yaml: $.data.canonicality_generation: type: "2" is not integer`,
+		`webhook event transaction.confirmed (key check:missing) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "generation"`,
+		`webhook event transaction.reverted (key check:mistyped) breaks api/fiatless-v1-webhooks.yaml: $.data.generation: type: "2" is not integer`,
 		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "asset_id"`,
 		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "chain_asset_id"`,
 		`webhook event payout.reorg_detected (key check:amountless) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "amount"`,
@@ -522,7 +522,7 @@ func TestCoverageGapsNameWhatNoTestEmitted(t *testing.T) {
 
 	delete(observed, "payout.reorg_resolved")
 	for line := range observed {
-		if strings.HasSuffix(line, " amounts[].asset_id") && family(line) == "transaction" {
+		if strings.HasSuffix(line, " credits[].asset_id") && family(line) == "transaction" {
 			delete(observed, line)
 		}
 	}
@@ -532,7 +532,7 @@ func TestCoverageGapsNameWhatNoTestEmitted(t *testing.T) {
 	}
 	want := []string{
 		"no test emitted payout.reorg_resolved",
-		"no test emitted transaction.* data property amounts[].asset_id",
+		"no test emitted transaction.* data property credits[].asset_id",
 	}
 	if strings.Join(gaps, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("gaps = %q, want %q", gaps, want)

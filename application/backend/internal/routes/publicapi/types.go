@@ -80,56 +80,47 @@ type balancesResponse struct {
 	Data []projectBalanceResponse `json:"data"`
 }
 
-type transactionInclusionResponse struct {
-	Position *int64  `json:"position"`
-	Hash     *string `json:"hash"`
-}
-
 type transactionConfirmationResponse struct {
-	Current           *int64    `json:"current"`
-	Required          *int64    `json:"required"`
-	Remaining         *int64    `json:"remaining"`
-	ProgressPercent   *int16    `json:"progress_percent"`
-	InclusionPosition *int64    `json:"inclusion_position"`
-	ProcessedPosition *int64    `json:"processed_position"`
-	RequiredPosition  *int64    `json:"required_position"`
-	PolicyID          uuid.UUID `json:"policy_id"`
-	PolicyVersion     int64     `json:"policy_version"`
-	CalculatedAt      time.Time `json:"calculated_at"`
-	ScannerStale      bool      `json:"scanner_stale"`
-	ScannerLag        *int64    `json:"scanner_lag"`
+	Current  *int64 `json:"current"`
+	Required *int64 `json:"required"`
 }
 
 // One row per asset; the amount is signed, positive credits the project.
 type transactionAmountResponse struct {
-	AssetID uuid.UUID          `json:"asset_id"`
-	Amount  ledger.ExactAmount `json:"amount"`
+	AssetID uuid.UUID           `json:"asset_id"`
+	Asset   string              `json:"asset"`
+	Amount  ledger.ExactAmount  `json:"amount"`
+	USDRate *ledger.ExactAmount `json:"usd_rate"`
 }
 
-type transactionWalletResponse struct {
-	WalletID   uuid.UUID                   `json:"wallet_id"`
-	ExternalID string                      `json:"external_id"`
-	Amounts    []transactionAmountResponse `json:"amounts"`
+// What one customer address received in one asset.
+type transactionCreditResponse struct {
+	WalletID   uuid.UUID           `json:"wallet_id"`
+	ExternalID string              `json:"external_id"`
+	AssetID    uuid.UUID           `json:"asset_id"`
+	Asset      string              `json:"asset"`
+	Amount     ledger.ExactAmount  `json:"amount"`
+	USDRate    *ledger.ExactAmount `json:"usd_rate"`
 }
 
 type transactionResponse struct {
-	ID               uuid.UUID                         `json:"id"`
-	NetworkID        uuid.UUID                         `json:"network_id"`
-	TxHash           string                            `json:"tx_hash"`
-	Amounts          []transactionAmountResponse       `json:"amounts"`
-	Wallets          []transactionWalletResponse       `json:"wallets"`
-	Sources          []models.ProjectTransactionSource `json:"sources"`
-	Status           models.ChainTransactionState      `json:"status"`
-	Inclusion        *transactionInclusionResponse     `json:"inclusion"`
-	Confirmations    transactionConfirmationResponse   `json:"confirmations"`
-	Fee              *ledger.ExactAmount               `json:"fee"`
-	RawFee           *string                           `json:"raw_fee"`
-	SenderAddress    *string                           `json:"sender_address"`
-	RecipientAddress *string                           `json:"recipient_address"`
-	ConfirmedAt      *time.Time                        `json:"confirmed_at"`
-	RevertedAt       *time.Time                        `json:"reverted_at"`
-	CreatedAt        time.Time                         `json:"created_at"`
-	UpdatedAt        time.Time                         `json:"updated_at"`
+	ID            uuid.UUID                       `json:"id"`
+	NetworkID     uuid.UUID                       `json:"network_id"`
+	Network       string                          `json:"network"`
+	TxHash        string                          `json:"tx_hash"`
+	Amounts       []transactionAmountResponse     `json:"amounts"`
+	Credits       []transactionCreditResponse     `json:"credits"`
+	Types         []string                        `json:"types"`
+	Status        string                          `json:"status"`
+	BlockNumber   *int64                          `json:"block_number"`
+	BlockHash     *string                         `json:"block_hash"`
+	Confirmations transactionConfirmationResponse `json:"confirmations"`
+	Fee           *ledger.ExactAmount             `json:"fee"`
+	SenderAddress *string                         `json:"sender_address"`
+	ConfirmedAt   *time.Time                      `json:"confirmed_at"`
+	RevertedAt    *time.Time                      `json:"reverted_at"`
+	CreatedAt     time.Time                       `json:"created_at"`
+	UpdatedAt     time.Time                       `json:"updated_at"`
 }
 
 type withdrawalDestinationResponse struct {
@@ -253,62 +244,38 @@ func toProjectBalanceResponse(record repositories.ExternalProjectBalanceRecord) 
 }
 
 func toTransactionResponse(record repositories.ExternalTransactionRecord) transactionResponse {
-	var inclusion *transactionInclusionResponse
-	if record.InclusionPosition != nil || record.InclusionBlockHash != nil {
-		inclusion = &transactionInclusionResponse{
-			Position: record.InclusionPosition,
-			Hash:     record.InclusionBlockHash,
-		}
+	amounts := make([]transactionAmountResponse, 0, len(record.Amounts))
+	for _, amount := range record.Amounts {
+		amounts = append(amounts, transactionAmountResponse{
+			AssetID: amount.ChainAssetID, Asset: amount.Asset, Amount: amount.Amount, USDRate: amount.USDRate,
+		})
 	}
-	sources := append([]models.ProjectTransactionSource{}, record.Sources...)
-	wallets := make([]transactionWalletResponse, 0, len(record.Wallets))
-	for _, wallet := range record.Wallets {
-		wallets = append(wallets, transactionWalletResponse{
-			WalletID:   wallet.WalletID,
-			ExternalID: wallet.ExternalID,
-			Amounts:    toTransactionAmountResponses(wallet.Amounts),
+	credits := make([]transactionCreditResponse, 0, len(record.Credits))
+	for _, credit := range record.Credits {
+		credits = append(credits, transactionCreditResponse{
+			WalletID: credit.WalletID, ExternalID: credit.ExternalID, AssetID: credit.ChainAssetID, Asset: credit.Asset,
+			Amount: credit.Amount, USDRate: credit.USDRate,
 		})
 	}
 	return transactionResponse{
-		ID:        record.ID,
-		NetworkID: record.NetworkID,
-		TxHash:    record.TxHash,
-		Amounts:   toTransactionAmountResponses(record.Amounts),
-		Wallets:   wallets,
-		Sources:   sources,
-		Status:    record.State,
-		Inclusion: inclusion,
-		Confirmations: transactionConfirmationResponse{
-			Current:           record.CurrentConfirmationCount,
-			Required:          record.RequiredConfirmationCount,
-			Remaining:         record.RemainingConfirmationCount,
-			ProgressPercent:   record.ProgressPercent,
-			InclusionPosition: record.InclusionPosition,
-			ProcessedPosition: record.ProcessedPosition,
-			RequiredPosition:  record.RequiredPosition,
-			PolicyID:          record.EffectivePolicyID,
-			PolicyVersion:     record.EffectivePolicyVersion,
-			CalculatedAt:      record.ConfirmationCalculatedAt,
-			ScannerStale:      record.ScannerStale,
-			ScannerLag:        record.ScannerLag,
-		},
-		Fee:              record.Fee,
-		RawFee:           record.RawFee,
-		SenderAddress:    record.SenderAddress,
-		RecipientAddress: record.RecipientAddress,
-		ConfirmedAt:      record.ConfirmedAt,
-		RevertedAt:       record.RevertedAt,
-		CreatedAt:        record.CreatedAt,
-		UpdatedAt:        record.UpdatedAt,
+		ID:            record.ID,
+		NetworkID:     record.NetworkID,
+		Network:       record.Network,
+		TxHash:        record.TxHash,
+		Amounts:       amounts,
+		Credits:       credits,
+		Types:         append([]string{}, record.Types...),
+		Status:        repositories.TransactionStatus(record.State),
+		BlockNumber:   record.InclusionPosition,
+		BlockHash:     record.InclusionBlockHash,
+		Confirmations: transactionConfirmationResponse{Current: record.CurrentConfirmationCount, Required: record.RequiredConfirmationCount},
+		Fee:           record.Fee,
+		SenderAddress: record.SenderAddress,
+		ConfirmedAt:   record.ConfirmedAt,
+		RevertedAt:    record.RevertedAt,
+		CreatedAt:     record.CreatedAt,
+		UpdatedAt:     record.UpdatedAt,
 	}
-}
-
-func toTransactionAmountResponses(records []repositories.ExternalTransactionAmountRecord) []transactionAmountResponse {
-	amounts := make([]transactionAmountResponse, 0, len(records))
-	for _, amount := range records {
-		amounts = append(amounts, transactionAmountResponse{AssetID: amount.ChainAssetID, Amount: amount.Amount})
-	}
-	return amounts
 }
 
 func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalResponse {

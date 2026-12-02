@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"fiatless/internal/chainsync/canonical"
@@ -76,20 +78,20 @@ func landedHolds(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	return line
 }
 
-// The amounts the newest transaction.confirmed of a transaction announces.
+// getTransaction's amounts of a payout's transaction, which no transaction.* event names: it pays no customer.
 func confirmedAmounts(t *testing.T, db *gorm.DB, transactionID uuid.UUID) string {
 	t.Helper()
-	var amounts string
-	if err := db.Raw(`
-		SELECT COALESCE((SELECT string_agg(amount->>'amount', ',' ORDER BY amount->>'amount')
-		                   FROM jsonb_array_elements(COALESCE(event.payload->'amounts', '[]'::jsonb)) AS amount), '')
-		  FROM outbox_events AS event
-		 WHERE event.aggregate_id = ? AND event.event_type = 'transaction.confirmed'
-		 ORDER BY event.created_at DESC, event.id DESC
-		 LIMIT 1`, transactionID.String()).Row().Scan(&amounts); err != nil {
-		t.Fatal(err)
+	var told int64
+	if err := db.Raw(`SELECT count(*) FROM outbox_events WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ?`,
+		transactionID.String()).Scan(&told).Error; err != nil || told != 0 {
+		t.Fatalf("the payout's transaction has %d transaction.* events (err %v), want none", told, err)
 	}
-	return amounts
+	var amounts []string
+	for _, amount := range getTransactionAmounts(t, lateLinkFixture{db: db, transactionID: transactionID}) {
+		amounts = append(amounts, amount["amount"])
+	}
+	slices.Sort(amounts)
+	return strings.Join(amounts, ",")
 }
 
 func settleTronPayout(t *testing.T, f *tronReorgFixture, position, feeSun int64, succeeded bool) canonical.Transaction {
@@ -159,13 +161,13 @@ func TestATronPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 			if holds := landedHolds(t, f.db, f.withdrawalID); holds != test.holdsAfter {
 				t.Fatalf("the payout's holds are %q, want %q", holds, test.holdsAfter)
 			}
-			// The re-inclusion's transaction.confirmed says what the payout moved there.
+			// getTransaction says what the payout moved at its re-inclusion.
 			moved := ""
 			if !test.succeeded {
 				moved = "-2.5"
 			}
 			if amounts := confirmedAmounts(t, f.db, f.transactionID); amounts != moved {
-				t.Fatalf("the re-inclusion's transaction.confirmed announces %q, want %q", amounts, moved)
+				t.Fatalf("the re-inclusion's getTransaction amounts are %q, want %q", amounts, moved)
 			}
 		})
 	}

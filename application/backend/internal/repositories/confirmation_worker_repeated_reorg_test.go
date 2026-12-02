@@ -100,9 +100,9 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 		if len(events) != 2 {
 			t.Fatalf("%s events = %d, want 2", eventType, len(events))
 		}
-		for index, wallets := range events {
-			if !reflect.DeepEqual(wallets, []namedWallet{customer}) {
-				t.Fatalf("%s #%d wallets = %+v, want the one customer address %+v", eventType, index+1, wallets, customer)
+		for index, credits := range events {
+			if !reflect.DeepEqual(credits, []namedCredit{customer}) {
+				t.Fatalf("%s #%d credits = %+v, want the one customer address %+v", eventType, index+1, credits, customer)
 			}
 		}
 	}
@@ -360,10 +360,8 @@ func assertRepeatedReorgOutbox(
 	for index, event := range events {
 		generation := index + 1
 		status := "confirmed"
-		coordinateKey := "inclusion_block_hash"
 		if generation%2 == 0 {
 			status = "reverted"
-			coordinateKey = "former_inclusion_block_hash"
 		}
 		wantKey := fmt.Sprintf(
 			"chain-transaction:%s:%s:%s:canonicality-generation:%d",
@@ -374,22 +372,22 @@ func assertRepeatedReorgOutbox(
 			t.Fatal(err)
 		}
 		if event.EventType != "transaction."+status || event.DeduplicationKey != wantKey ||
-			payload["canonicality_generation"] != float64(generation) ||
-			payload[coordinateKey] != blockHash {
+			payload["generation"] != float64(generation) || payload["block_hash"] != blockHash {
 			t.Fatalf("repeated-reorg status event %d = event:%#v payload:%#v", generation, event, payload)
 		}
 	}
 }
 
-// A customer address as transaction.* events and getTransaction name it.
-type namedWallet struct {
-	WalletID   string              `json:"wallet_id"`
-	ExternalID string              `json:"external_id"`
-	Amounts    []map[string]string `json:"amounts"`
+// A credit as transaction.* events and getTransaction name it.
+type namedCredit struct {
+	WalletID   string `json:"wallet_id"`
+	ExternalID string `json:"external_id"`
+	AssetID    string `json:"asset_id"`
+	Amount     string `json:"amount"`
 }
 
-// The customer address over an internal wallet row, moved by one amount of one asset.
-func customerWallet(t *testing.T, db *gorm.DB, walletID, assetID uuid.UUID, amount string) namedWallet {
+// The customer address over an internal wallet row, credited one amount of one asset.
+func customerWallet(t *testing.T, db *gorm.DB, walletID, assetID uuid.UUID, amount string) namedCredit {
 	t.Helper()
 	var deposit struct {
 		ID         uuid.UUID `gorm:"column:id"`
@@ -399,13 +397,10 @@ func customerWallet(t *testing.T, db *gorm.DB, walletID, assetID uuid.UUID, amou
 		Scan(&deposit).Error; err != nil || deposit.ID == uuid.Nil {
 		t.Fatalf("load the customer address of wallet %s: %+v (err %v)", walletID, deposit, err)
 	}
-	return namedWallet{
-		WalletID: deposit.ID.String(), ExternalID: deposit.ExternalID,
-		Amounts: []map[string]string{{"asset_id": assetID.String(), "amount": amount}},
-	}
+	return namedCredit{WalletID: deposit.ID.String(), ExternalID: deposit.ExternalID, AssetID: assetID.String(), Amount: amount}
 }
 
-func assertTransactionWallets(t *testing.T, db *gorm.DB, transactionID uuid.UUID, want ...namedWallet) {
+func assertTransactionWallets(t *testing.T, db *gorm.DB, transactionID uuid.UUID, want ...namedCredit) {
 	t.Helper()
 	store, err := repositories.NewSQLExternalAPIStore(db, nil, nil, nil)
 	if err != nil {
@@ -415,35 +410,33 @@ func assertTransactionWallets(t *testing.T, db *gorm.DB, transactionID uuid.UUID
 	if err != nil {
 		t.Fatalf("getTransaction: %v", err)
 	}
-	var got []namedWallet
-	for _, wallet := range record.Wallets {
-		named := namedWallet{WalletID: wallet.WalletID.String(), ExternalID: wallet.ExternalID}
-		for _, amount := range wallet.Amounts {
-			named.Amounts = append(named.Amounts, map[string]string{
-				"asset_id": amount.ChainAssetID.String(), "amount": amount.Amount.String(),
-			})
-		}
-		got = append(got, named)
+	got := []namedCredit{}
+	for _, credit := range record.Credits {
+		got = append(got, namedCredit{WalletID: credit.WalletID.String(), ExternalID: credit.ExternalID,
+			AssetID: credit.ChainAssetID.String(), Amount: credit.Amount.String()})
+	}
+	if want == nil {
+		want = []namedCredit{}
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("getTransaction wallets = %+v, want %+v", got, want)
+		t.Fatalf("getTransaction credits = %+v, want %+v", got, want)
 	}
 }
 
-// Each event's wallets, oldest first; nil where an event names none.
-func transactionEventWallets(t *testing.T, db *gorm.DB, transactionID uuid.UUID, eventType string) [][]namedWallet {
+// Each event's credits, oldest first.
+func transactionEventWallets(t *testing.T, db *gorm.DB, transactionID uuid.UUID, eventType string) [][]namedCredit {
 	t.Helper()
 	var payloads []string
 	if err := db.Raw(`
-		SELECT COALESCE(payload->'wallets', 'null')::text FROM outbox_events
+		SELECT (payload->'credits')::text FROM outbox_events
 		 WHERE aggregate_id = ? AND event_type = ?
 		 ORDER BY occurred_at, id`, transactionID.String(), eventType).Scan(&payloads).Error; err != nil {
 		t.Fatal(err)
 	}
-	lists := make([][]namedWallet, len(payloads))
+	lists := make([][]namedCredit, len(payloads))
 	for index, payload := range payloads {
 		if err := json.Unmarshal([]byte(payload), &lists[index]); err != nil {
-			t.Fatalf("%s wallets %q: %v", eventType, payload, err)
+			t.Fatalf("%s credits %q: %v", eventType, payload, err)
 		}
 	}
 	return lists

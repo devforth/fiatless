@@ -44,13 +44,13 @@ After the install's operator restores its database to an earlier point, the even
 
 ## Size
 
-A payment's `transaction.detected`, `transaction.confirmed` and `transaction.reverted` list in `data.wallets` every customer the payment paid, so they grow with it. Each customer paid in one asset adds about 200 bytes with a 36-character `external_id`, and up to about 1.7 KB with an `external_id` of 255 characters, since `<`, `>` and `&` arrive escaped in six bytes each; each further asset adds its amount. A payment to 16,000 customers is about 3 MB.
+A payment's `transaction.detected`, `transaction.confirmed` and `transaction.reverted` list in `data.credits` every customer the payment paid, one row per customer and asset, so they grow with it. Each row adds about 200 bytes with a 36-character `external_id`, and up to about 1.7 KB with an `external_id` of 255 characters, since `<`, `>` and `&` arrive escaped in six bytes each. A payment to 16,000 customers in one asset is about 3 MB.
 
 Only the chain limits how many customers one payment pays: thousands for a token multi-send, about 32,000 for a Bitcoin transaction as large as a block. Accept request bodies as large as your largest payment's event. A smaller limit, such as nginx's default 1 MB, refuses every attempt at a payment to about 5,000 customers, and the event is dead-lettered.
 
 ## Order events
 
-Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](../payments.md#handle-an-event) has the whole rule. A payout's go by `occurred_at` alone: see [Payouts](../payouts.md#handle-an-event).
+Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `generation` first: [Payments](../payments.md#handle-an-event) has the whole rule. A payout's go by `occurred_at` alone: see [Payouts](../payouts.md#handle-an-event).
 
 - Parse `occurred_at` and compare times, not text. It is UTC to the microsecond with trailing zeros dropped, so `10:00:01.8093Z` is earlier than `10:00:01.809308Z` though its text sorts after.
 - Milliseconds are enough. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to. So changes made together, such as `payout.confirming` and `payout.confirmed`, read in the order they were made.

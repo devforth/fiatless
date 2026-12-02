@@ -195,7 +195,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err := processor.ProcessNext(ctx, fixture.blockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("advance outbound lifecycle first confirmation: %v", err)
 	}
-	assertOutboundLifecycleWithdrawalAPI(t, router, principal, withdrawalID, "confirming", 1, 1)
+	assertOutboundLifecycleWithdrawalAPI(t, router, principal, withdrawalID, "confirming", 1)
 
 	rpc.head = outboundLifecycleAnchor + 2
 	if result, err := scanner.RunOnce(ctx); err != nil || result.Outcome != scan.OutcomeBlock ||
@@ -211,7 +211,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		t.Fatalf("settle outbound lifecycle withdrawal: result=%+v err=%v", settled, err)
 	}
 
-	assertOutboundLifecycleWithdrawalAPI(t, router, principal, withdrawalID, "confirmed", 2, 0)
+	assertOutboundLifecycleWithdrawalAPI(t, router, principal, withdrawalID, "confirmed", 2)
 	assertOutboundLifecycleBalanceAPI(
 		t, router, principal, fixture.blockchainID, fixture.nativeAssetID, "3.99997375",
 	)
@@ -446,7 +446,7 @@ func assertOutboundLifecycleWithdrawalAPI(
 	principal apiauth.Principal,
 	withdrawalID uuid.UUID,
 	status string,
-	current, remaining int64,
+	current int64,
 ) {
 	t.Helper()
 	response := outboundLifecycleRequest(
@@ -458,13 +458,12 @@ func assertOutboundLifecycleWithdrawalAPI(
 	document := outboundLifecycleDocument(t, response)
 	transaction, ok := document["transaction"].(map[string]any)
 	if document["id"] != withdrawalID.String() || document["status"] != status || !ok ||
-		transaction["status"] != map[string]string{"confirming": "confirming", "confirmed": "confirmed"}[status] {
+		transaction["status"] != map[string]string{"confirming": "pending", "confirmed": "confirmed"}[status] {
 		t.Fatalf("outbound lifecycle withdrawal read model = %#v", document)
 	}
 	confirmations, ok := transaction["confirmations"].(map[string]any)
-	if !ok || confirmations["current"] != json.Number(fmt.Sprint(current)) ||
-		confirmations["required"] != json.Number(fmt.Sprint(outboundLifecycleRequired)) ||
-		confirmations["remaining"] != json.Number(fmt.Sprint(remaining)) {
+	if !ok || len(confirmations) != 2 || confirmations["current"] != json.Number(fmt.Sprint(current)) ||
+		confirmations["required"] != json.Number(fmt.Sprint(outboundLifecycleRequired)) {
 		t.Fatalf("outbound lifecycle confirmations = %#v", transaction["confirmations"])
 	}
 }

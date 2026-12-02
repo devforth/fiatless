@@ -176,17 +176,14 @@ func TestTheMixedTransactionLeavesTheWebhookPayloadAndTransactionAmountsAsBefore
 		t.Fatal(err)
 	}
 	var decoded struct {
-		Amounts []struct {
-			ChainAssetID string `json:"asset_id"`
-			Amount       string `json:"amount"`
-		} `json:"amounts"`
+		Credits []namedCredit `json:"credits"`
 	}
 	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
 		t.Fatalf("decode the webhook payload %q: %v", payload, err)
 	}
-	if len(decoded.Amounts) != 1 || decoded.Amounts[0].ChainAssetID != f.assetID.String() ||
-		!decimal.RequireFromString(decoded.Amounts[0].Amount).Equal(decimal.RequireFromString("0.5")) {
-		t.Fatalf("webhook amounts = %+v, want the deposit's 0.5 alone", decoded.Amounts)
+	if len(decoded.Credits) != 1 || decoded.Credits[0].AssetID != f.assetID.String() ||
+		!decimal.RequireFromString(decoded.Credits[0].Amount).Equal(decimal.RequireFromString("0.5")) {
+		t.Fatalf("webhook credits = %+v, want the deposit's 0.5 alone", decoded.Credits)
 	}
 
 	store, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil, nil)
@@ -1169,7 +1166,7 @@ func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
 				var plan string
 				if err := f.db.Transaction(func(tx *gorm.DB) error {
 					return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, f.blockchainID,
-						lockedLateWork(t, tx, f.blockchainID, rows), f.blockchainID, false).Scan(&plan).Error
+						lockedLateWork(t, tx, f.blockchainID, rows), f.blockchainID).Scan(&plan).Error
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -1222,7 +1219,7 @@ func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 				return err
 			}
 			return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, f.blockchainID,
-				lockedLateWork(t, tx, f.blockchainID, 64), f.blockchainID, false).Scan(&plan).Error
+				lockedLateWork(t, tx, f.blockchainID, 64), f.blockchainID).Scan(&plan).Error
 		}); err != nil {
 			t.Fatal(err)
 		}

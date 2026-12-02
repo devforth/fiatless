@@ -127,7 +127,7 @@ func erc20TransferLog(index uint64, contract, from, to string, atomic int64) cha
 // A call from from, through the real decoder, then confirmAndName.
 func (f evmCustomers) confirm(
 	t *testing.T, from string, logs []chainevm.LogObservation, internal []chainevm.InternalTransfer,
-) (uuid.UUID, map[string][]statusOutboxWallet) {
+) (uuid.UUID, map[string][]namedCredit) {
 	t.Helper()
 	return confirmAndName(t, f.db, f.blockchainID, chainevm.Stream,
 		f.call(t, "0x"+strings.Repeat("ab", 32), from, logs, internal), f.addressMode())
@@ -217,17 +217,12 @@ func TestAStrangersCallThatMovesACustomersTokenNamesTheCustomersItPays(t *testin
 		t.Fatalf("the fixture is not a stranger's confirmed call with one debit at B: %+v", premise)
 	}
 
-	amounts := func(ether, tokens string) []map[string]string {
-		list := []map[string]string{
-			{"asset_id": f.native.String(), "amount": ether}, {"asset_id": f.token.String(), "amount": tokens},
-		}
-		slices.SortFunc(list, func(a, b map[string]string) int { return strings.Compare(a["asset_id"], b["asset_id"]) })
-		return list
-	}
-	want := []statusOutboxWallet{
-		{WalletID: f.depositA.String(), ExternalID: "customer-a1", Amounts: amounts("1.5", "12.5")},
-		{WalletID: f.depositB.String(), ExternalID: "customer-b2", Amounts: amounts("0.25", "4")},
-	}
+	want := sortedCredits(
+		namedCredit{WalletID: f.depositA.String(), ExternalID: "customer-a1", AssetID: f.native.String(), Amount: "1.5"},
+		namedCredit{WalletID: f.depositA.String(), ExternalID: "customer-a1", AssetID: f.token.String(), Amount: "12.5"},
+		namedCredit{WalletID: f.depositB.String(), ExternalID: "customer-b2", AssetID: f.native.String(), Amount: "0.25"},
+		namedCredit{WalletID: f.depositB.String(), ExternalID: "customer-b2", AssetID: f.token.String(), Amount: "4"},
+	)
 	for read, got := range reads {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s names %+v, want %+v", read, got, want)
@@ -245,7 +240,7 @@ func TestAStrangersCallThatTakesFromOurWalletsPaysNoCustomerInThatAsset(t *testi
 		internal func(f evmCustomers) []chainevm.InternalTransfer
 		// What each of our wallets nets, before any own-spend rule: "address asset amount".
 		nets func(f evmCustomers) []string
-		want func(f evmCustomers) []statusOutboxWallet
+		want func(f evmCustomers) []namedCredit
 	}{
 		{
 			name: "an issuer's forced transfer out of the treasury into customer B",
@@ -289,9 +284,9 @@ func TestAStrangersCallThatTakesFromOurWalletsPaysNoCustomerInThatAsset(t *testi
 			nets: func(f evmCustomers) []string {
 				return []string{f.customerA + " " + f.native.String() + " 0.5", f.treasury + " " + f.token.String() + " -3"}
 			},
-			want: func(f evmCustomers) []statusOutboxWallet {
-				return []statusOutboxWallet{{WalletID: f.depositA.String(), ExternalID: "customer-a1",
-					Amounts: []map[string]string{{"asset_id": f.native.String(), "amount": "0.5"}}}}
+			want: func(f evmCustomers) []namedCredit {
+				return []namedCredit{{WalletID: f.depositA.String(), ExternalID: "customer-a1",
+					AssetID: f.native.String(), Amount: "0.5"}}
 			},
 		},
 	} {
@@ -318,7 +313,7 @@ func TestAStrangersCallThatTakesFromOurWalletsPaysNoCustomerInThatAsset(t *testi
 				t.Fatalf("the fixture is not a stranger's confirmed call netting %v at our wallets: %+v, %v", want, premise, nets)
 			}
 
-			var named []statusOutboxWallet
+			var named []namedCredit
 			if tc.want != nil {
 				named = tc.want(f)
 			}
@@ -357,8 +352,8 @@ func TestAReincludedCallIsJudgedByItsLiveEventsOnly(t *testing.T) {
 	t.Parallel()
 	f := seedEVMCustomers(t)
 	orphanedBlock, liveBlock := "0x"+strings.Repeat("ab", 32), "0x"+strings.Repeat("ba", 32)
-	paidA := []statusOutboxWallet{{WalletID: f.depositA.String(), ExternalID: "customer-a1",
-		Amounts: []map[string]string{{"asset_id": f.token.String(), "amount": "2"}}}}
+	paidA := []namedCredit{{WalletID: f.depositA.String(), ExternalID: "customer-a1", AssetID: f.token.String(),
+		Amount: "2"}}
 	transactionID, reads := f.confirm(t, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(3, f.contract, f.stranger, f.treasury, 3_000_000),
 		erc20TransferLog(4, f.contract, f.stranger, f.customerA, 2_000_000),
@@ -382,7 +377,7 @@ func TestAReincludedCallIsJudgedByItsLiveEventsOnly(t *testing.T) {
 	}
 	// Pending again, it is judged by its live events, not by the verdict the first confirmation stored.
 	pending := lateLinkFixture{db: f.db, transactionID: transactionID}
-	if got, named := consolePayments(t, pending), getTransactionRecord(t, pending).Wallets; got != nil || named != nil {
+	if got, named := consolePayments(t, pending), restWallets(getTransactionRecord(t, pending)); got != nil || named != nil {
 		t.Errorf("the pending re-inclusion is listed as %+v and named as %+v, want no one", got, named)
 	}
 	for read, got := range confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, live.Block) {
@@ -441,8 +436,8 @@ func TestAReincludedTokenDepositIsCountedOnce(t *testing.T) {
 		"transaction.confirmed"); len(confirmed) != 2 {
 		t.Fatalf("transaction.confirmed events = %d, want one per inclusion", len(confirmed))
 	}
-	want := []statusOutboxWallet{{WalletID: f.depositA.String(), ExternalID: "customer-a1",
-		Amounts: []map[string]string{{"asset_id": f.token.String(), "amount": "10"}}}}
+	want := []namedCredit{{WalletID: f.depositA.String(), ExternalID: "customer-a1", AssetID: f.token.String(),
+		Amount: "10"}}
 	for read, got := range reads {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s names %+v, want %+v", read, got, want)

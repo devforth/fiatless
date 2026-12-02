@@ -199,7 +199,7 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 	for name, read := range map[string]func(tx *gorm.DB) error{
 		"the 1 wei's follow": func(tx *gorm.DB) error { return followUnrequestedArrivals(tx, dust) },
 		"the deposit's customers": func(tx *gorm.DB) error {
-			_, _, err := statusOutboxStatement(tx, deposited, "confirmed")
+			_, err := statusOutboxStatement(tx, deposited, "confirmed")
 			return err
 		},
 	} {

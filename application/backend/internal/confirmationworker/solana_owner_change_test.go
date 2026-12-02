@@ -230,7 +230,7 @@ func TestAStrangersOwnerChangeDebitsNoDepositWallet(t *testing.T) {
 		})
 	_, named := confirmAndName(t, f.db, f.blockchainID, chainsolana.Stream, deposit)
 	confirmed := named["transaction.confirmed"]
-	if len(confirmed) != 1 || len(confirmed[0].Amounts) != 1 || confirmed[0].Amounts[0]["amount"] != "100" {
+	if len(confirmed) != 1 || confirmed[0].Amount != "100" {
 		t.Fatalf("the honest deposit named %+v, want the customer's 100", confirmed)
 	}
 	if ledger, wallet := f.tokenBalances(t); ledger != "100" || wallet != "100" {

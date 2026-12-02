@@ -166,7 +166,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 		t.Fatalf("second token postings = %s", credits)
 	}
 	confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: paid}, "transaction.confirmed")
-	if len(confirmed) != 1 || len(confirmed[0].Wallets) != 4 {
+	if len(confirmed) != 1 || len(confirmed[0].Credits) != 4 {
 		t.Fatalf("transaction.confirmed = %+v, want one naming the four customers", confirmed)
 	}
 

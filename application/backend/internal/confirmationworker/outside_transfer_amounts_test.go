@@ -1,7 +1,6 @@
 package confirmationworker
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -64,25 +63,6 @@ func TestAnOutsideMoveFromACustomerToTheTreasuryReadsItsFeeAsASweepDoes(t *testi
 				VALUES (?, ?, 'deposit', now())`, moved, f.blockchainID)
 			f.drain(t)
 
-			var payload string
-			if err := f.db.Raw(`SELECT payload::text FROM outbox_events
-				 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'`, moved.String()).
-				Scan(&payload).Error; err != nil {
-				t.Fatal(err)
-			}
-			var confirmed struct {
-				Amounts []struct {
-					Amount string `json:"amount"`
-				} `json:"amounts"`
-			}
-			if err := json.Unmarshal([]byte(payload), &confirmed); err != nil {
-				t.Fatalf("decode the webhook payload %q: %v", payload, err)
-			}
-			if len(confirmed.Amounts) != 1 ||
-				!decimal.RequireFromString(confirmed.Amounts[0].Amount).Equal(decimal.RequireFromString(test.want)) {
-				t.Fatalf("transaction.confirmed amounts = %+v, want %s", confirmed.Amounts, test.want)
-			}
-
 			store, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -138,7 +118,7 @@ func TestAnOutsideMoveIsAskedOncePerTransactionWhateverItsTreasuryOutputs(t *tes
 	f.drain(t)
 	drained := time.Since(started)
 	var amount string
-	if err := f.db.Raw(`SELECT payload->'amounts'->0->>'amount' FROM outbox_events
+	if err := f.db.Raw(`SELECT payload->'credits'->0->>'amount' FROM outbox_events
 		 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'`, moved.String()).Row().Scan(&amount); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +133,7 @@ func TestAnOutsideMoveIsAskedOncePerTransactionWhateverItsTreasuryOutputs(t *tes
 	if err != nil || len(record.Amounts) != 1 ||
 		!decimal.RequireFromString(record.Amounts[0].Amount.String()).Equal(decimal.RequireFromString("0.5")) ||
 		!decimal.RequireFromString(amount).Equal(decimal.RequireFromString("0.5")) {
-		t.Fatalf("amounts = %v (%v) and %s, want the customer's 0.5 alone", record, err, amount)
+		t.Fatalf("amounts = %v (%v) and credit %s, want the customer's 0.5 alone", record, err, amount)
 	}
 	if drained > time.Second || read > time.Second {
 		t.Fatalf("the confirmation took %s and /transactions %s, want a second each", drained, read)

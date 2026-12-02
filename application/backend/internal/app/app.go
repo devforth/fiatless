@@ -18,6 +18,7 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
+	"fiatless/internal/confirmationworker"
 	"fiatless/internal/constants"
 	"fiatless/internal/db"
 	"fiatless/internal/ops"
@@ -140,6 +141,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, fmt.Errorf("compose rates store: %w", err)
 	}
 	a.RatesTasks = buildRatesTasks(a.Rates, cfg.Rates)
+	confirmationworker.ReadUSDRatesWith(usdRateReader(a.Rates, cfg.Rates))
 
 	return a, nil
 }

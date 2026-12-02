@@ -75,7 +75,7 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	if err := db.Model(&models.ProjectChainTransactionRole{}).
 		Where("chain_transaction_id = ? AND role = ?",
 			transaction.ID, models.ProjectTransactionSourceWithdrawal).
-		Update("role", models.ProjectTransactionSourceManual).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
+		Update("role", models.ProjectTransactionSourceSweep).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("role mutation error = %v, want append-only rejection", err)
 	}
 

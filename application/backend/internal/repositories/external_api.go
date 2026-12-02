@@ -204,17 +204,41 @@ type DepositWalletListQuery struct {
 }
 
 type TransactionListQuery struct {
-	WalletID     *uuid.UUID
-	NetworkID    *uuid.UUID
-	AssetID      *uuid.UUID
-	State        *models.ChainTransactionState
-	Source       string
-	ScannerStale *bool
-	TxHash       string
-	CreatedFrom  *time.Time
-	CreatedTo    *time.Time
-	Cursor       *PageCursor
-	Limit        int
+	WalletID *uuid.UUID
+	// A customer's reference: the transactions of each address it names, on NetworkID's alone when that is set.
+	ExternalID string
+	NetworkID  *uuid.UUID
+	AssetID    *uuid.UUID
+	// The status the API shows: pending (detected or confirming), confirmed or reverted.
+	Status string
+	// One of TransactionTypes.
+	Type        string
+	TxHash      string
+	CreatedFrom *time.Time
+	CreatedTo   *time.Time
+	Cursor      *PageCursor
+	Limit       int
+}
+
+// A transaction's types, in the order the API lists them: it paid a customer (transaction.* events announce it), it is
+// a payout's, or a sweep's or a gas top-up's.
+var TransactionTypes = []string{"payment", "payout", "sweep"}
+
+// The chain states each status the API shows stands for.
+var transactionStatusStates = map[string][]models.ChainTransactionState{
+	"pending":   {models.ChainTransactionStateDetected, models.ChainTransactionStateConfirming},
+	"confirmed": {models.ChainTransactionStateConfirmed},
+	"reverted":  {models.ChainTransactionStateReverted},
+}
+
+// The status the API shows for a chain state: detected and confirming are both pending.
+func TransactionStatus(state models.ChainTransactionState) string {
+	for status, states := range transactionStatusStates {
+		if slices.Contains(states, state) {
+			return status
+		}
+	}
+	return string(state)
 }
 
 // A page of payouts, the newest first; Status is the status the API shows, reorged included.
@@ -297,53 +321,47 @@ type ExternalFailure struct {
 	Message string `json:"message"`
 }
 
-// Net across the project's custody: positive credits, negative debits; an internal sweep nets to zero.
+// Net across the project's custody: positive credits, negative debits; an internal sweep nets to zero. Asset is the
+// asset's code; USDRate the asset's USD reference rate kept at the transaction's confirmation, nil without one.
 type ExternalTransactionAmountRecord struct {
-	ChainTransactionID uuid.UUID          `gorm:"column:chain_transaction_id"`
-	ChainAssetID       uuid.UUID          `gorm:"column:chain_asset_id"`
-	Amount             ledger.ExactAmount `gorm:"column:amount"`
+	ChainTransactionID uuid.UUID           `gorm:"column:chain_transaction_id"`
+	ChainAssetID       uuid.UUID           `gorm:"column:chain_asset_id"`
+	Asset              string              `gorm:"column:asset"`
+	Amount             ledger.ExactAmount  `gorm:"column:amount"`
+	USDRate            *ledger.ExactAmount `gorm:"column:usd_rate"`
 }
 
-// A customer address's part of Amounts: its own signed change per asset.
-type ExternalTransactionWalletRecord struct {
+// What one customer address received in one asset.
+type ExternalTransactionCreditRecord struct {
 	WalletID   uuid.UUID
 	ExternalID string
-	Amounts    []ExternalTransactionAmountRecord
+	ExternalTransactionAmountRecord
 }
 
 type ExternalTransactionRecord struct {
-	ID                         uuid.UUID
-	NetworkID                  uuid.UUID
-	TxHash                     string
-	Amounts                    []ExternalTransactionAmountRecord `gorm:"-"`
-	Wallets                    []ExternalTransactionWalletRecord `gorm:"-"`
-	Sources                    []models.ProjectTransactionSource `gorm:"-"`
-	SourcesCSV                 string                            `gorm:"column:sources_csv" json:"-"`
-	InclusionPosition          *int64
-	InclusionBlockHash         *string
-	State                      models.ChainTransactionState
-	ConfirmationMode           models.ConfirmationPolicyMode
-	EffectivePolicyID          uuid.UUID
-	EffectivePolicyVersion     int64
-	RequiredConfirmationCount  *int64
-	TargetPhase                *models.ConfirmationPhase
-	CurrentConfirmationCount   *int64
-	RemainingConfirmationCount *int64
-	ProgressPercent            *int16
-	RequiredPosition           *int64
-	ProcessedPosition          *int64
-	CurrentPhase               *models.ConfirmationPhase
-	ConfirmationCalculatedAt   time.Time
-	ScannerStale               bool
-	ScannerLag                 *int64
-	Fee                        *ledger.ExactAmount
-	RawFee                     *string
-	SenderAddress              *string
-	RecipientAddress           *string
-	ConfirmedAt                *time.Time
-	RevertedAt                 *time.Time
-	CreatedAt                  time.Time
-	UpdatedAt                  time.Time
+	ID        uuid.UUID
+	NetworkID uuid.UUID
+	// The code of NetworkID.
+	Network string
+	TxHash  string
+	Amounts []ExternalTransactionAmountRecord `gorm:"-"`
+	Credits []ExternalTransactionCreditRecord `gorm:"-"`
+	// TransactionTypes it is, in their order.
+	Types    []string `gorm:"-"`
+	RolesCSV string   `gorm:"column:roles_csv" json:"-"`
+	// A transaction.* event named a credit of it.
+	Announced                 bool `json:"-"`
+	InclusionPosition         *int64
+	InclusionBlockHash        *string
+	State                     models.ChainTransactionState
+	RequiredConfirmationCount *int64
+	CurrentConfirmationCount  *int64
+	Fee                       *ledger.ExactAmount
+	SenderAddress             *string
+	ConfirmedAt               *time.Time
+	RevertedAt                *time.Time
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
 }
 
 type WithdrawalRecord struct {
@@ -870,12 +888,12 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
 		return nil, err
 	}
-	if query.State != nil && !query.State.Valid() {
-		return nil, fmt.Errorf("%w: invalid transaction state", ErrExternalAPIInvalid)
+	states, known := transactionStatusStates[query.Status]
+	if query.Status != "" && !known {
+		return nil, fmt.Errorf("%w: invalid transaction status", ErrExternalAPIInvalid)
 	}
-	if query.Source != "" && query.Source != "deposit" && query.Source != "withdrawal" &&
-		query.Source != "sweep" && query.Source != "manual" {
-		return nil, fmt.Errorf("%w: invalid transaction source", ErrExternalAPIInvalid)
+	if query.Type != "" && !slices.Contains(TransactionTypes, query.Type) {
+		return nil, fmt.Errorf("%w: invalid transaction type", ErrExternalAPIInvalid)
 	}
 	if query.CreatedFrom != nil && query.CreatedTo != nil && query.CreatedFrom.After(*query.CreatedTo) {
 		return nil, fmt.Errorf("%w: created_from is after created_to", ErrExternalAPIInvalid)
@@ -898,8 +916,7 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("chain_tx.blockchain_id = ?", *query.NetworkID)
 	}
-	if query.WalletID != nil {
-		dbQuery = dbQuery.Where(`EXISTS (
+	customerFilter := `EXISTS (
 			SELECT 1
 			FROM deposit_wallets filtered_wallet
 			JOIN chain_events filtered_event
@@ -908,9 +925,15 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 			JOIN chain_effects filtered_effect
 			  ON filtered_effect.event_id = filtered_event.id
 			 AND filtered_effect.blockchain_id = filtered_event.blockchain_id
-			WHERE filtered_wallet.id = ?
+			WHERE %s
 			  AND filtered_effect.wallet_id = filtered_wallet.wallet_id
-		)`, *query.WalletID)
+		)`
+	if query.WalletID != nil {
+		dbQuery = dbQuery.Where(fmt.Sprintf(customerFilter, "filtered_wallet.id = ?"), *query.WalletID)
+	}
+	if query.ExternalID != "" {
+		dbQuery = dbQuery.Where(fmt.Sprintf(customerFilter,
+			"filtered_wallet.external_id = ? AND filtered_wallet.blockchain_id = chain_tx.blockchain_id"), query.ExternalID)
 	}
 	// Each transaction's events by key and each event's effects by event alone (OFFSET 0): joined by the network or the
 	// asset, stale statistics read every event of the network and the asset's whole history once per transaction.
@@ -929,11 +952,8 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 			   AND filtered_effect.chain_asset_id = ?
 		)`, *query.AssetID)
 	}
-	if query.State != nil {
-		dbQuery = dbQuery.Where("chain_tx.state = ?", *query.State)
-	}
-	if query.ScannerStale != nil {
-		dbQuery = dbQuery.Where("chain_tx.scanner_stale = ?", *query.ScannerStale)
+	if states != nil {
+		dbQuery = dbQuery.Where("chain_tx.state IN ?", states)
 	}
 	if query.TxHash != "" {
 		// As sent, or in rippled's spelling, which XRPL rows store: the query names no network.
@@ -943,14 +963,42 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 		}
 		dbQuery = dbQuery.Where("chain_tx.tx_hash IN ?", spellings)
 	}
-	if query.Source != "" {
+	switch query.Type {
+	case "payment":
+		// hydrateTypes' rule: one transaction.* events announced, or one whose credits (loadTransactionAmounts' first arm
+		// and own-spend rule) name a customer, which its confirmation announces.
+		dbQuery = dbQuery.Where(`(` + announcedTransaction + ` OR EXISTS (
+			SELECT 1
+			  FROM (SELECT event.id, event.blockchain_id FROM chain_events event
+			         WHERE event.chain_transaction_id = chain_tx.id AND event.status <> 'orphaned'
+			        OFFSET 0) AS event
+			 CROSS JOIN LATERAL (
+			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind
+			         FROM chain_effects effect
+			        WHERE effect.event_id = event.id
+			       OFFSET 0) AS effect
+			 CROSS JOIN LATERAL (
+			       SELECT wallet.id, wallet.blockchain_id, wallet.status
+			         FROM deposit_wallets wallet
+			        WHERE wallet.wallet_id = effect.wallet_id
+			       OFFSET 0) AS wallet
+			 WHERE effect.blockchain_id = event.blockchain_id
+			   AND wallet.blockchain_id = effect.blockchain_id
+			   AND wallet.status = 'active'
+			   AND effect.kind <> 'fee'
+			 GROUP BY wallet.id, effect.chain_asset_id
+			HAVING SUM(effect.amount) > 0 AND NOT ` + sqlfrag.OwnSpend("chain_tx", "effect.chain_asset_id") + `))`)
+	case "payout", "sweep":
+		role := map[string]models.ProjectTransactionSource{
+			"payout": models.ProjectTransactionSourceWithdrawal, "sweep": models.ProjectTransactionSourceSweep,
+		}[query.Type]
 		dbQuery = dbQuery.Where(`EXISTS (
 			SELECT 1
-			FROM project_chain_transaction_roles AS source_visibility
-			WHERE source_visibility.chain_transaction_id = chain_tx.id
-			  AND source_visibility.blockchain_id = chain_tx.blockchain_id
-			  AND source_visibility.role = ?
-		)`, query.Source)
+			FROM project_chain_transaction_roles AS type_visibility
+			WHERE type_visibility.chain_transaction_id = chain_tx.id
+			  AND type_visibility.blockchain_id = chain_tx.blockchain_id
+			  AND type_visibility.role = ?
+		)`, role)
 	}
 	if query.CreatedFrom != nil {
 		dbQuery = dbQuery.Where("chain_tx.created_at >= ?", *query.CreatedFrom)
@@ -971,9 +1019,6 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	}
 	pointers := make([]*ExternalTransactionRecord, 0, len(records))
 	for index := range records {
-		if err := records[index].hydrateSources(); err != nil {
-			return nil, fmt.Errorf("list external transactions: %w", err)
-		}
 		pointers = append(pointers, &records[index])
 	}
 	if err := s.loadTransactionAmounts(ctx, pointers); err != nil {
@@ -1135,18 +1180,26 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		      GROUP BY chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id
 		     HAVING SUM(amount) > 0
 		)
-		SELECT 'moved' AS part, chain_transaction_id, chain_asset_id, SUM(amount) AS amount, NULL::uuid AS wallet_id,
-		       NULL AS external_id
-		  FROM project_movement
-		 GROUP BY chain_transaction_id, chain_asset_id
-		UNION ALL
-		SELECT 'credited', chain_transaction_id, chain_asset_id, amount, deposit_wallet_id, external_id FROM credited
-		UNION ALL
-		SELECT 'own', paid.chain_transaction_id, paid.chain_asset_id, 0, NULL, NULL
-		  FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM credited) AS paid
-		  JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
-		 WHERE `+sqlfrag.OwnSpend("payment", "paid.chain_asset_id")+`
-		 ORDER BY 2, 5 NULLS FIRST, 3
+		SELECT listed_row.*,
+		       (SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
+		         WHERE asset.id = listed_row.chain_asset_id) AS asset,
+		       (SELECT stamp.usd_rate FROM transaction_usd_rates AS stamp
+		         WHERE stamp.chain_transaction_id = listed_row.chain_transaction_id
+		           AND stamp.chain_asset_id = listed_row.chain_asset_id) AS usd_rate
+		  FROM (
+		       SELECT 'moved' AS part, chain_transaction_id, chain_asset_id, SUM(amount) AS amount,
+		              NULL::uuid AS wallet_id, NULL AS external_id
+		         FROM project_movement
+		        GROUP BY chain_transaction_id, chain_asset_id
+		       UNION ALL
+		       SELECT 'credited', chain_transaction_id, chain_asset_id, amount, deposit_wallet_id, external_id FROM credited
+		       UNION ALL
+		       SELECT 'own', paid.chain_transaction_id, paid.chain_asset_id, 0, NULL, NULL
+		         FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM credited) AS paid
+		         JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
+		        WHERE `+sqlfrag.OwnSpend("payment", "paid.chain_asset_id")+`
+		       ) AS listed_row
+		 ORDER BY listed_row.chain_transaction_id, listed_row.wallet_id NULLS FIRST, listed_row.chain_asset_id
 	`, arguments...).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load external transaction amounts: %w", err)
 	}
@@ -1156,30 +1209,40 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			own[[2]uuid.UUID{row.ChainTransactionID, row.ChainAssetID}] = true
 		}
 	}
+	// A rate is kept at each confirmation; one from an earlier confirmation says nothing of a pending transaction.
+	confirmed := make(map[uuid.UUID]bool, len(records))
+	for _, record := range records {
+		confirmed[record.ID] = record.State == models.ChainTransactionStateConfirmed
+	}
 	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(records))
-	walletsByTransaction := make(map[uuid.UUID][]ExternalTransactionWalletRecord, len(records))
+	creditsByTransaction := make(map[uuid.UUID][]ExternalTransactionCreditRecord, len(records))
 	for _, row := range rows {
+		if !confirmed[row.ChainTransactionID] {
+			row.USDRate = nil
+		}
 		switch {
 		case row.Part == "moved":
 			byTransaction[row.ChainTransactionID] = append(byTransaction[row.ChainTransactionID],
 				row.ExternalTransactionAmountRecord)
 		case row.Part == "credited" && !own[[2]uuid.UUID{row.ChainTransactionID, row.ChainAssetID}]:
-			wallets := walletsByTransaction[row.ChainTransactionID]
-			if last := len(wallets) - 1; last < 0 || wallets[last].WalletID != *row.WalletID {
-				wallets = append(wallets, ExternalTransactionWalletRecord{WalletID: *row.WalletID, ExternalID: *row.ExternalID})
-			}
-			wallet := &wallets[len(wallets)-1]
-			wallet.Amounts = append(wallet.Amounts, row.ExternalTransactionAmountRecord)
-			walletsByTransaction[row.ChainTransactionID] = wallets
+			creditsByTransaction[row.ChainTransactionID] = append(creditsByTransaction[row.ChainTransactionID],
+				ExternalTransactionCreditRecord{
+					WalletID: *row.WalletID, ExternalID: *row.ExternalID, ExternalTransactionAmountRecord: row.ExternalTransactionAmountRecord,
+				})
 		}
 	}
 	for _, record := range records {
-		amounts := byTransaction[record.ID]
-		if amounts == nil {
-			amounts = make([]ExternalTransactionAmountRecord, 0)
+		record.Amounts = byTransaction[record.ID]
+		if record.Amounts == nil {
+			record.Amounts = make([]ExternalTransactionAmountRecord, 0)
 		}
-		record.Amounts = amounts
-		record.Wallets = walletsByTransaction[record.ID]
+		record.Credits = creditsByTransaction[record.ID]
+		if record.Credits == nil {
+			record.Credits = make([]ExternalTransactionCreditRecord, 0)
+		}
+		if err := record.hydrateTypes(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1199,9 +1262,6 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 	}
 	if result.RowsAffected == 0 {
 		return nil, fmt.Errorf("%w: transaction", ErrExternalAPINotFound)
-	}
-	if err := record.hydrateSources(); err != nil {
-		return nil, fmt.Errorf("get external transaction: %w", err)
 	}
 	if err := s.loadTransactionAmounts(ctx, []*ExternalTransactionRecord{&record}); err != nil {
 		return nil, fmt.Errorf("get external transaction: %w", err)
@@ -1413,9 +1473,6 @@ func (s *SQLExternalAPIStore) completeWithdrawals(ctx context.Context, records [
 	byID := make(map[uuid.UUID]*ExternalTransactionRecord, len(transactions))
 	pointers := make([]*ExternalTransactionRecord, 0, len(transactions))
 	for index := range transactions {
-		if err := transactions[index].hydrateSources(); err != nil {
-			return fmt.Errorf("load withdrawal transaction: %w", err)
-		}
 		byID[transactions[index].ID] = &transactions[index]
 		pointers = append(pointers, &transactions[index])
 	}
@@ -2272,45 +2329,34 @@ func hydrateWithdrawalFailure(record *WithdrawalRecord) {
 	record.Failure = &ExternalFailure{Code: *record.FailureCode, Message: *record.FailureMessage}
 }
 
+// A transaction.* event named a credit of the transaction (alias chain_tx), by the aggregate's key: an earlier release
+// announced payouts and sweeps too, naming none.
+const announcedTransaction = `EXISTS (
+			SELECT 1 FROM outbox_events AS told
+			 WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = chain_tx.id::text
+			   AND told.payload->'credits' <> '[]'::jsonb)`
+
 func externalTransactionQuery(db *gorm.DB) *gorm.DB {
 	return db.Table("chain_transactions AS chain_tx").Select(`
 		chain_tx.id,
 		chain_tx.blockchain_id AS network_id,
+		(SELECT chain.code FROM blockchains AS blockchain JOIN chains AS chain ON chain.id = blockchain.chain_id
+		  WHERE blockchain.id = chain_tx.blockchain_id) AS network,
 		chain_tx.tx_hash,
 		COALESCE((
-			SELECT string_agg(role_visibility.role::text, ',' ORDER BY
-				CASE role_visibility.role
-					WHEN 'deposit' THEN 1
-					WHEN 'withdrawal' THEN 2
-					WHEN 'sweep' THEN 3
-					WHEN 'manual' THEN 4
-					ELSE 5
-				END)
+			SELECT string_agg(role_visibility.role::text, ',')
 			FROM project_chain_transaction_roles AS role_visibility
 			WHERE role_visibility.chain_transaction_id = chain_tx.id
 			  AND role_visibility.blockchain_id = chain_tx.blockchain_id
-		), '') AS sources_csv,
+		), '') AS roles_csv,
+		` + announcedTransaction + ` AS announced,
 		chain_tx.inclusion_position,
 		chain_tx.inclusion_block_hash,
 		chain_tx.state,
-		chain_tx.confirmation_mode,
-		chain_tx.effective_policy_id,
-		chain_tx.effective_policy_version,
 		chain_tx.required_confirmation_count,
-		chain_tx.target_phase,
 		chain_tx.current_confirmation_count,
-		chain_tx.remaining_confirmation_count,
-		chain_tx.progress_percent,
-		chain_tx.required_position,
-		chain_tx.processed_position,
-		chain_tx.current_phase,
-		chain_tx.confirmation_calculated_at,
-		chain_tx.scanner_stale,
-		chain_tx.scanner_lag,
 		chain_tx.fee,
-		chain_tx.raw_fee,
 		chain_tx.sender_address,
-		chain_tx.recipient_address,
 		chain_tx.confirmed_at,
 		chain_tx.reverted_at,
 		chain_tx.created_at,
@@ -2318,18 +2364,26 @@ func externalTransactionQuery(db *gorm.DB) *gorm.DB {
 	`)
 }
 
-func (record *ExternalTransactionRecord) hydrateSources() error {
-	if record == nil || record.SourcesCSV == "" {
-		return errors.New("transaction visibility has no role")
-	}
-	parts := strings.Split(record.SourcesCSV, ",")
-	record.Sources = make([]models.ProjectTransactionSource, 0, len(parts))
-	for _, part := range parts {
-		source := models.ProjectTransactionSource(part)
-		if !source.Valid() {
+// The TransactionTypes a record is, from its roles: a payment once an event named its credits, or while they name a
+// customer.
+func (record *ExternalTransactionRecord) hydrateTypes() error {
+	roles := map[models.ProjectTransactionSource]bool{}
+	for part := range strings.SplitSeq(record.RolesCSV, ",") {
+		if role := models.ProjectTransactionSource(part); role.Valid() {
+			roles[role] = true
+		} else if part != "" {
 			return fmt.Errorf("transaction visibility has invalid role %q", part)
 		}
-		record.Sources = append(record.Sources, source)
+	}
+	record.Types = make([]string, 0, len(TransactionTypes))
+	for index, is := range []bool{
+		record.Announced || len(record.Credits) > 0,
+		roles[models.ProjectTransactionSourceWithdrawal],
+		roles[models.ProjectTransactionSourceSweep],
+	} {
+		if is {
+			record.Types = append(record.Types, TransactionTypes[index])
+		}
 	}
 	return nil
 }

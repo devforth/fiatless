@@ -241,8 +241,8 @@ func TestATronAddressPaidAnAssetItDidNotRequestOpensAnIncident(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: paidT1}, "transaction.confirmed")
-	if credited != "2" || len(confirmed) != 1 || len(confirmed[0].Wallets) != 1 ||
-		confirmed[0].Wallets[0].ExternalID != "customer-t1" {
+	if credited != "2" || len(confirmed) != 1 || len(confirmed[0].Credits) != 1 ||
+		confirmed[0].Credits[0].ExternalID != "customer-t1" {
 		t.Fatalf("after the accept, TRX credited %s and transaction.confirmed = %+v; want 2 for customer-t1", credited,
 			confirmed)
 	}
@@ -307,7 +307,7 @@ func TestAcceptingAnUnrequestedNativeArrivalLeavesOurOwnTransfersOut(t *testing.
 		return ids
 	}
 	byWallet, asDeposits := listed(repositories.TransactionListQuery{WalletID: &deposit}),
-		listed(repositories.TransactionListQuery{Source: "deposit"})
+		listed(repositories.TransactionListQuery{Type: "payment"})
 
 	resolved, decided, err := f.resolve(t, "t1", ops.ArrivalAccept)
 	if err != nil || !decided || resolved.Amount != "2" || resolved.Transactions != 1 {
@@ -324,9 +324,8 @@ func TestAcceptingAnUnrequestedNativeArrivalLeavesOurOwnTransfersOut(t *testing.
 		t.Fatalf("TRX credited %s for a 2 TRX arrival", credited)
 	}
 	confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: paid}, "transaction.confirmed")
-	want := []statusOutboxWallet{{WalletID: deposit.String(), ExternalID: "customer-t1",
-		Amounts: []map[string]string{{"asset_id": f.native.String(), "amount": "2"}}}}
-	if len(confirmed) != 1 || !reflect.DeepEqual(confirmed[0].Wallets, want) {
+	want := []namedCredit{{WalletID: deposit.String(), ExternalID: "customer-t1", AssetID: f.native.String(), Amount: "2"}}
+	if len(confirmed) != 1 || !reflect.DeepEqual(confirmed[0].Credits, want) {
 		t.Fatalf("transaction.confirmed = %+v, want one naming customer-t1 with 2", confirmed)
 	}
 	// Only the stranger's payment joins the customer's transactions and the deposits.
@@ -334,8 +333,8 @@ func TestAcceptingAnUnrequestedNativeArrivalLeavesOurOwnTransfersOut(t *testing.
 		before []uuid.UUID
 		query  repositories.TransactionListQuery
 	}{
-		"?wallet_id=":     {byWallet, repositories.TransactionListQuery{WalletID: &deposit}},
-		"?source=deposit": {asDeposits, repositories.TransactionListQuery{Source: "deposit"}},
+		"?wallet_id=":   {byWallet, repositories.TransactionListQuery{WalletID: &deposit}},
+		"?type=payment": {asDeposits, repositories.TransactionListQuery{Type: "payment"}},
 	} {
 		after := listed(read.query)
 		added := slices.DeleteFunc(slices.Clone(after), func(id uuid.UUID) bool { return slices.Contains(read.before, id) })

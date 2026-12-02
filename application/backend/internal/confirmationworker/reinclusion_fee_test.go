@@ -166,7 +166,7 @@ func TestAReincludedDepositAtAnotherFeeIsCreditedAgain(t *testing.T) {
 	named := confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, again.Block)
 
 	confirmed := named["transaction.confirmed"]
-	if len(confirmed) != 1 || confirmed[0].ExternalID != "customer-a1" || confirmed[0].Amounts[0]["amount"] != "1" {
+	if len(confirmed) != 1 || confirmed[0].ExternalID != "customer-a1" || confirmed[0].Amount != "1" {
 		t.Fatalf("the re-confirmation named %+v, want customer-a1's 1", confirmed)
 	}
 	if credited := f.ledger(t, f.native); credited != "1" {

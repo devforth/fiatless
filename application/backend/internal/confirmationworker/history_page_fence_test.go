@@ -205,15 +205,6 @@ func fencedRestAmounts(record *repositories.ExternalTransactionRecord) map[strin
 	return amounts
 }
 
-// As transaction.confirmed lists them.
-func fencedAmountList(record *repositories.ExternalTransactionRecord) []map[string]string {
-	list := make([]map[string]string, 0, len(record.Amounts))
-	for _, amount := range record.Amounts {
-		list = append(list, map[string]string{"asset_id": amount.ChainAssetID.String(), "amount": amount.Amount.String()})
-	}
-	return list
-}
-
 // W1-C1: a token re-walk page at a block the scanner no longer keeps used to leave its credit observed at those
 // coordinates, shown by getTransaction and never posted or announced. Now the page waits for the canonical block.
 func TestAStaleTokenPageIsRefusedAndTheCreditPostsFromTheCanonicalBlock(t *testing.T) {
@@ -275,8 +266,8 @@ func TestAStaleTokenPageIsRefusedAndTheCreditPostsFromTheCanonicalBlock(t *testi
 			}
 			confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: transactionID}, "transaction.confirmed")
 			newest := confirmed[len(confirmed)-1]
-			if !reflect.DeepEqual(newest.Amounts, fencedAmountList(record)) {
-				t.Errorf("the newest transaction.confirmed states %v, getTransaction %v", newest.Amounts, fencedAmountList(record))
+			if credits := restWallets(record); len(credits) == 0 || !reflect.DeepEqual(newest.Credits, credits) {
+				t.Errorf("the newest transaction.confirmed credits %v, getTransaction %v", newest.Credits, credits)
 			}
 			if roots, net := f.tokenRoots(t, transactionID); roots != 1 || net != "5" {
 				t.Errorf("the 5-token credit has %d posting root(s) and nets %s, want 1 and 5", roots, net)

@@ -238,13 +238,6 @@ func TestConfirmedOutboundReappearanceResolvesAndRepeatedReorgStartsNextGenerati
 		t.Fatalf("same-block repeated reorg cases = second %#v third %#v", secondCase, thirdCase)
 	}
 	assertCanonicalReorgOutbox(t, fixture, thirdCase)
-	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "outbox_events",
-		"aggregate_id = ? AND event_type = 'transaction.reverted'",
-		fixture.transaction.ID.String(),
-	); got != 3 {
-		t.Fatalf("same-block canonical transaction reverted generations = %d, want 3", got)
-	}
 }
 
 const canonicalReorgStream = "live:evm:canonical:v1"
@@ -535,46 +528,17 @@ func assertResolvedCanonicalReorg(
 	if newBlock.BlockHash == nil {
 		t.Fatal("reappearance block has no hash")
 	}
-	oldConfirmedKey := fmt.Sprintf(
-		"chain-transaction:%s:confirmed:%s:canonicality-generation:1",
-		fixture.transaction.ID, *fixture.block.BlockHash,
-	)
-	newConfirmedKey := fmt.Sprintf(
-		"chain-transaction:%s:confirmed:%s:canonicality-generation:%d",
-		fixture.transaction.ID, *newBlock.BlockHash, 2*caseRow.Generation+1,
-	)
 	resolvedKey := fmt.Sprintf(
 		"withdrawal:%s:reorg_resolved:%d:%s",
 		fixture.broadcast.prepared.WithdrawalID, caseRow.Generation, *newBlock.BlockHash,
 	)
-	for eventType, key := range map[string]string{
-		"original transaction.confirmed":   oldConfirmedKey,
-		"reincluded transaction.confirmed": newConfirmedKey,
-		"payout.reorg_resolved":            resolvedKey,
-	} {
-		queryType := "transaction.confirmed"
-		if eventType == "payout.reorg_resolved" {
-			queryType = eventType
-		}
-		if got := canonicalReorgCount(
-			t, fixture.broadcast.db, "outbox_events",
-			"event_type = ? AND deduplication_key = ?",
-			queryType, key,
-		); got != 1 {
-			t.Fatalf("%s exact outbox rows = %d, want 1 (key %q)", eventType, got, key)
-		}
-	}
-	assertCanonicalityOutboxPayload(
-		t, fixture.broadcast.db, newConfirmedKey,
-		2*caseRow.Generation+1, caseRow.Generation, "inclusion_block_hash", *newBlock.BlockHash,
-	)
 	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "outbox_events",
-		"aggregate_id = ? AND event_type = 'transaction.confirmed'",
-		fixture.transaction.ID.String(),
-	); got != caseRow.Generation+1 {
-		t.Fatalf("canonical transaction confirmed generations = %d, want %d", got, caseRow.Generation+1)
+		t, fixture.broadcast.db, "outbox_events", "event_type = 'payout.reorg_resolved' AND deduplication_key = ?",
+		resolvedKey,
+	); got != 1 {
+		t.Fatalf("payout.reorg_resolved exact outbox rows = %d, want 1 (key %q)", got, resolvedKey)
 	}
+	assertPayoutTransactionUnannounced(t, fixture)
 	if got := canonicalReorgCount(
 		t, fixture.broadcast.db, "audit_events",
 		"action = 'withdrawal.canonical_reorg_resolved' AND target_id = ?",
@@ -618,25 +582,17 @@ func assertRepeatedCanonicalReorg(
 	); got != 2 {
 		t.Fatalf("first-generation reappearance re-debits = %d, want 2", got)
 	}
-	transactionKey := fmt.Sprintf(
-		"chain-transaction:%s:reverted:%s:canonicality-generation:%d",
-		fixture.transaction.ID, *newBlock.BlockHash, 2*second.Generation,
-	)
 	withdrawalKey := fmt.Sprintf(
 		"withdrawal:%s:reorg_detected:2:%s",
 		fixture.broadcast.prepared.WithdrawalID, *newBlock.BlockHash,
 	)
-	for eventType, key := range map[string]string{
-		"transaction.reverted": transactionKey, "payout.reorg_detected": withdrawalKey,
-	} {
-		if got := canonicalReorgCount(
-			t, fixture.broadcast.db, "outbox_events",
-			"event_type = ? AND deduplication_key = ?",
-			eventType, key,
-		); got != 1 {
-			t.Fatalf("second-generation %s rows = %d, want 1", eventType, got)
-		}
+	if got := canonicalReorgCount(
+		t, fixture.broadcast.db, "outbox_events", "event_type = 'payout.reorg_detected' AND deduplication_key = ?",
+		withdrawalKey,
+	); got != 1 {
+		t.Fatalf("second-generation payout.reorg_detected rows = %d, want 1", got)
 	}
+	assertPayoutTransactionUnannounced(t, fixture)
 	assertCanonicalReorgReservationState(
 		t, fixture, models.WithdrawalStatusConfirmed,
 		models.WithdrawalReservationStatusConsumed,
@@ -775,73 +731,32 @@ func assertCanonicalReorgCase(
 	return row
 }
 
+// A payout's transaction pays no customer: its reorganisation is announced by payout.reorg_detected alone, and no
+// transaction.* event names the transaction.
 func assertCanonicalReorgOutbox(t *testing.T, fixture canonicalSettlementFixture, caseRow canonicalReorgCaseRow) {
 	t.Helper()
-	var transaction models.ChainTransaction
-	if err := fixture.broadcast.db.Select("canonicality_generation").
-		First(&transaction, "id = ?", fixture.transaction.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if transaction.CanonicalityGeneration <= 0 {
-		t.Fatalf("reverted transaction canonicality generation = %d", transaction.CanonicalityGeneration)
-	}
-	transactionKey := fmt.Sprintf(
-		"chain-transaction:%s:reverted:%s:canonicality-generation:%d",
-		fixture.transaction.ID, *caseRow.FormerInclusionBlockHash,
-		transaction.CanonicalityGeneration,
-	)
 	withdrawalKey := fmt.Sprintf(
 		"withdrawal:%s:reorg_detected:%d:%s",
 		fixture.broadcast.prepared.WithdrawalID, caseRow.Generation, *caseRow.FormerInclusionBlockHash,
 	)
-	for eventType, key := range map[string]string{
-		"transaction.reverted":  transactionKey,
-		"payout.reorg_detected": withdrawalKey,
-	} {
-		if got := canonicalReorgCount(
-			t, fixture.broadcast.db, "outbox_events",
-			"event_type = ? AND deduplication_key = ?",
-			eventType, key,
-		); got != 1 {
-			t.Fatalf("%s exact outbox rows = %d, want 1 (key %q)", eventType, got, key)
-		}
+	if got := canonicalReorgCount(
+		t, fixture.broadcast.db, "outbox_events", "event_type = 'payout.reorg_detected' AND deduplication_key = ?",
+		withdrawalKey,
+	); got != 1 {
+		t.Fatalf("payout.reorg_detected exact outbox rows = %d, want 1 (key %q)", got, withdrawalKey)
 	}
-	assertCanonicalityOutboxPayload(
-		t, fixture.broadcast.db, transactionKey,
-		transaction.CanonicalityGeneration, caseRow.Generation,
-		"former_inclusion_block_hash", *caseRow.FormerInclusionBlockHash,
-	)
+	assertPayoutTransactionUnannounced(t, fixture)
 }
 
-func assertCanonicalityOutboxPayload(
-	t *testing.T,
-	db *gorm.DB,
-	key string,
-	canonicalityGeneration, reorgGeneration int64,
-	coordinateField, coordinate string,
-) {
+func assertPayoutTransactionUnannounced(t *testing.T, fixture canonicalSettlementFixture) {
 	t.Helper()
-	var payload struct {
-		CanonicalityGeneration string `gorm:"column:canonicality_generation"`
-		ReorgGeneration        string `gorm:"column:reorg_generation"`
-		Coordinate             string `gorm:"column:coordinate"`
-	}
-	result := db.Raw(`
-		SELECT payload->>'canonicality_generation' AS canonicality_generation,
-		       payload->>'reorg_generation' AS reorg_generation,
-		       payload->>? AS coordinate
-		  FROM outbox_events
-		 WHERE deduplication_key = ?
-	`, coordinateField, key).Scan(&payload)
-	if result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("load canonicality outbox payload %q: rows=%d err=%v", key, result.RowsAffected, result.Error)
-	}
-	if payload.CanonicalityGeneration != fmt.Sprintf("%d", canonicalityGeneration) ||
-		payload.ReorgGeneration != fmt.Sprintf("%d", reorgGeneration) || payload.Coordinate != coordinate {
-		t.Fatalf("canonicality outbox payload %q = %#v", key, payload)
+	if got := canonicalReorgCount(
+		t, fixture.broadcast.db, "outbox_events", "aggregate_type = 'chain_transaction' AND aggregate_id = ?",
+		fixture.transaction.ID.String(),
+	); got != 0 {
+		t.Fatalf("the payout's transaction has %d transaction.* events, want none", got)
 	}
 }
-
 func assertCanonicalReorgReservationState(
 	t *testing.T,
 	fixture canonicalSettlementFixture,

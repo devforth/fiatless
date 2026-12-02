@@ -657,7 +657,7 @@ func assertLifecyclePublicReadModel(
 		"network":   {network.blockchainID.String()},
 		"asset":     {network.assetID.String()},
 		"status":    {string(models.ChainTransactionStateConfirmed)},
-		"source":    {"deposit"},
+		"type":      {"payment"},
 		"tx_hash":   {txHash},
 		"limit":     {"10"},
 	}
@@ -681,16 +681,18 @@ func assertLifecyclePublicReadModel(
 		record["tx_hash"] != txHash || record["status"] != "confirmed" {
 		t.Fatalf("lifecycle transaction API record = %#v", data[0])
 	}
-	sources, ok := record["sources"].([]any)
-	if !ok || len(sources) != 1 || sources[0] != "deposit" {
-		t.Fatalf("lifecycle transaction API sources = %#v", record["sources"])
+	types, ok := record["types"].([]any)
+	if !ok || len(types) != 1 || types[0] != "payment" {
+		t.Fatalf("lifecycle transaction API types = %#v", record["types"])
+	}
+	credits, _ := record["credits"].([]any)
+	if len(credits) != 1 || credits[0].(map[string]any)["wallet_id"] != walletID.String() ||
+		credits[0].(map[string]any)["asset_id"] != network.assetID.String() || credits[0].(map[string]any)["amount"] != "2" {
+		t.Fatalf("lifecycle transaction API credits = %#v", record["credits"])
 	}
 	confirmations, ok := record["confirmations"].(map[string]any)
-	if !ok || lifecycleJSONNumber(confirmations["current"]) != "14" ||
-		lifecycleJSONNumber(confirmations["required"]) != "14" ||
-		lifecycleJSONNumber(confirmations["remaining"]) != "0" ||
-		lifecycleJSONNumber(confirmations["progress_percent"]) != "100" ||
-		lifecycleJSONNumber(confirmations["processed_position"]) != "114" {
+	if !ok || len(confirmations) != 2 || lifecycleJSONNumber(confirmations["current"]) != "14" ||
+		lifecycleJSONNumber(confirmations["required"]) != "14" {
 		t.Fatalf("lifecycle transaction API confirmations = %#v", confirmations)
 	}
 }

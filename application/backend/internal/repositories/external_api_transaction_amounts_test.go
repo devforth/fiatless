@@ -114,6 +114,79 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 			t.Fatalf("transactions listed by asset %s = %v, want %v", asset, got, want)
 		}
 	}
+
+	// What each is to the merchant, picked by it, by the customer's reference and by the status the API shows.
+	listedBy := func(query repositories.TransactionListQuery) []uuid.UUID {
+		query.Limit = 10
+		records, err := store.ListTransactions(t.Context(), query)
+		if err != nil {
+			t.Fatalf("list transactions by %+v: %v", query, err)
+		}
+		got := []uuid.UUID{}
+		for _, record := range records {
+			got = append(got, record.ID)
+		}
+		slices.SortFunc(got, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+		return got
+	}
+	sorted := func(ids ...uuid.UUID) []uuid.UUID {
+		slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+		return ids
+	}
+	var externalID string
+	if err := db.Raw(`SELECT external_id FROM deposit_wallets WHERE wallet_id = ?`, walletID).Scan(&externalID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		query repositories.TransactionListQuery
+		want  []uuid.UUID
+	}{
+		{repositories.TransactionListQuery{Type: "payment"}, []uuid.UUID{depositTx}},
+		{repositories.TransactionListQuery{Type: "payout"}, sorted(withdrawalTx, selfTx)},
+		{repositories.TransactionListQuery{Type: "sweep"}, []uuid.UUID{}},
+		{repositories.TransactionListQuery{ExternalID: externalID}, sorted(depositTx, selfTx)},
+		{repositories.TransactionListQuery{ExternalID: externalID + "-other"}, []uuid.UUID{}},
+		{repositories.TransactionListQuery{ExternalID: externalID, Type: "payment"}, []uuid.UUID{depositTx}},
+		{repositories.TransactionListQuery{Status: "confirmed"}, sorted(depositTx, withdrawalTx, selfTx)},
+		{repositories.TransactionListQuery{Status: "pending"}, []uuid.UUID{}},
+	} {
+		if got := listedBy(check.query); !slices.Equal(got, check.want) {
+			t.Fatalf("transactions listed by %+v = %v, want %v", check.query, got, check.want)
+		}
+	}
+	// Codes beside the ids, and the USD rate kept at confirmation beside each amount of its asset.
+	testutil.MustExec(t, db, `INSERT INTO transaction_usd_rates (chain_transaction_id, chain_asset_id, usd_rate)
+		VALUES (?, ?, 1.0002)`, depositTx, fixture.TokenAssetID)
+	var codes struct{ Network, Asset string }
+	if err := db.Raw(`SELECT chain.code AS network, coin.code AS asset FROM chain_assets AS asset
+		JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id JOIN chains AS chain ON chain.id = blockchain.chain_id
+		JOIN coins AS coin ON coin.id = asset.coin_id WHERE asset.id = ?`, fixture.TokenAssetID).Scan(&codes).Error; err != nil ||
+		codes.Network == "" || codes.Asset == "" {
+		t.Fatalf("the token's codes %+v (err %v)", codes, err)
+	}
+	for id, want := range map[uuid.UUID]struct {
+		types []string
+		rate  string
+	}{depositTx: {[]string{"payment"}, "1.0002"}, withdrawalTx: {[]string{"payout"}, ""}, selfTx: {[]string{"payout"}, ""}} {
+		record, err := store.GetTransaction(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rate := ""
+		if record.Amounts[0].USDRate != nil {
+			rate = record.Amounts[0].USDRate.String()
+		}
+		if !slices.Equal(record.Types, want.types) || record.Network != codes.Network ||
+			record.Amounts[0].Asset != codes.Asset || rate != want.rate {
+			t.Fatalf("transaction %s: types %v on %s, amounts %+v; want %v on %s, %s at %q", id, record.Types,
+				record.Network, record.Amounts, want.types, codes.Network, codes.Asset, want.rate)
+		}
+		for _, credit := range record.Credits {
+			if credit.Asset != codes.Asset || credit.USDRate == nil || credit.USDRate.String() != want.rate {
+				t.Fatalf("transaction %s credit %+v, want %s at %s", id, credit, codes.Asset, want.rate)
+			}
+		}
+	}
 }
 
 // Attacker-sized: one stranger's transaction pays 10,000 customers, on statistics from before them. Whether the
@@ -177,9 +250,9 @@ func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get the airdrop after %s: %v", time.Since(started), err)
 	}
-	t.Logf("the merchant API read the airdrop's %d customers in %s", len(record.Wallets), time.Since(started))
-	if len(record.Wallets) != customers {
-		t.Fatalf("the airdrop names %d customers, want %d", len(record.Wallets), customers)
+	t.Logf("the merchant API read the airdrop's %d customers in %s", len(record.Credits), time.Since(started))
+	if len(record.Credits) != customers {
+		t.Fatalf("the airdrop names %d customers, want %d", len(record.Credits), customers)
 	}
 }
 

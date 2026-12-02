@@ -133,8 +133,8 @@ func TestAPaymentNamesOnlyTheAssetsTheCustomerAskedFor(t *testing.T) {
 	}
 
 	reads := confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, transaction.Block)
-	want := []statusOutboxWallet{{WalletID: depositC.String(), ExternalID: "customer-c3",
-		Amounts: []map[string]string{{"asset_id": f.native.String(), "amount": "0.5"}}}}
+	want := []namedCredit{{WalletID: depositC.String(), ExternalID: "customer-c3", AssetID: f.native.String(),
+		Amount: "0.5"}}
 	for read, got := range reads {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s names %+v, want %+v", read, got, want)

@@ -99,7 +99,7 @@ Each status sends its event at most once per payout, except after a reorg as des
 
 An event's `data` holds part of what `getPayout` returns, with the same meanings: `payout_id` (its `id`), `external_id`, `network_id`, `network`, `asset_id`, `asset`, `amount`, `status`, `transaction_id` (its transaction's `id`), `tx_hash`, and `failure`. `network` and `asset` are the codes `listNetworks` and `listAssets` report; two assets of one network can share a code, so `asset_id` is the asset's identity.
 
-The network fee a payout paid is its `transaction.fee`, in the network's native asset and charged on top of `amount`. A payout whose transaction failed on chain, such as an EVM revert, paid it too. `fee` is `null`, with `raw_fee` set, when the fee cannot be read as an amount.
+The network fee a payout paid is its `transaction.fee`, in the network's native asset and charged on top of `amount`. A payout whose transaction failed on chain, such as an EVM revert, paid it too. `fee` is `null` when the install could read no fee.
 
 Missed some webhooks? `listPayouts` lists your payouts, the newest first, filtered by `status`, `network`, `asset` or creation time; a payout with no transaction yet is listed too.
 
@@ -107,7 +107,7 @@ After a reorg, `getPayout` shows `reorged` until the payout's reorg case ends: i
 
 ## Handle an event
 
-Store each event once by its `id`. Events can arrive twice, late and out of order, so apply a payout's events by `occurred_at` alone, never by arrival: skip an event unless its `occurred_at` is later than that of the last event you applied for the payout. Payout events carry no `canonicality_generation`. Compare `occurred_at` as a time, as [Order events](./webhooks/index.md#order-events) explains: applied this way, every delivery order, repeats included, ends at the payout's newest event, apart from the ties that section names.
+Store each event once by its `id`. Events can arrive twice, late and out of order, so apply a payout's events by `occurred_at` alone, never by arrival: skip an event unless its `occurred_at` is later than that of the last event you applied for the payout. Payout events carry no `generation`. Compare `occurred_at` as a time, as [Order events](./webhooks/index.md#order-events) explains: applied this way, every delivery order, repeats included, ends at the payout's newest event, apart from the ties that section names.
 
 The `status` of the last event you applied is the payout's status as that event left it. Some moves send no event, so `getPayout` can show another:
 

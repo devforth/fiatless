@@ -373,11 +373,8 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 				t.Fatal(err)
 			}
 			transaction := repositories.ExternalTransactionRecord{
-				ID: resourceID, NetworkID: networkID, TxHash: "hash",
-				Sources: []models.ProjectTransactionSource{models.ProjectTransactionSourceDeposit},
-				State:   models.ChainTransactionStateDetected, ConfirmationMode: models.ConfirmationPolicyModeCount,
-				EffectivePolicyID: uuid.New(), EffectivePolicyVersion: 1, ConfirmationCalculatedAt: now,
-				CreatedAt: now, UpdatedAt: now,
+				ID: resourceID, NetworkID: networkID, Network: "bitcoin", TxHash: "hash", Types: []string{"payment"},
+				State: models.ChainTransactionStateDetected, CreatedAt: now, UpdatedAt: now,
 			}
 			endpoint := repositories.WebhookEndpointRecord{
 				ID: resourceID, URL: "https://example.com/hooks", Status: "active", SecretVersion: 1, CreatedAt: now, UpdatedAt: now,
@@ -606,60 +603,50 @@ func TestAWalletTakesAKeyOptionally(t *testing.T) {
 func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	transactionID := uuid.MustParse("50000000-0000-0000-0000-000000000005")
-	policyID := uuid.MustParse("60000000-0000-0000-0000-000000000006")
 	now := time.Date(2026, time.July, 12, 10, 0, 0, 0, time.UTC)
 	fee := testutil.MustParseExactAmount("12345678901234567890.12345678901234567890123456789")
 
 	t.Run("count snapshot", func(t *testing.T) {
-		current, required, remaining := int64(5), int64(19), int64(14)
-		progress := int16(26)
-		inclusion, processed, requiredPosition := int64(100), int64(104), int64(118)
+		current, required, inclusion := int64(5), int64(19), int64(100)
 		store := &fakePublicAPIStore{transaction: &repositories.ExternalTransactionRecord{
-			ID: transactionID, NetworkID: networkID, TxHash: "tron-hash",
-			Sources: []models.ProjectTransactionSource{
-				models.ProjectTransactionSourceDeposit,
-				models.ProjectTransactionSourceWithdrawal,
-			},
-			State:             models.ChainTransactionStateConfirming,
-			InclusionPosition: &inclusion, ConfirmationMode: models.ConfirmationPolicyModeCount,
-			EffectivePolicyID: policyID, EffectivePolicyVersion: 3, RequiredConfirmationCount: &required,
-			CurrentConfirmationCount: &current, RemainingConfirmationCount: &remaining, ProgressPercent: &progress,
-			RequiredPosition: &requiredPosition, ProcessedPosition: &processed, ConfirmationCalculatedAt: now,
+			ID: transactionID, NetworkID: networkID, Network: "tron", TxHash: "tron-hash", Types: []string{"payment", "payout"},
+			State: models.ChainTransactionStateConfirming, InclusionPosition: &inclusion,
+			RequiredConfirmationCount: &required, CurrentConfirmationCount: &current,
 			Fee: &fee, CreatedAt: now, UpdatedAt: now,
 		}}
 		response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID)))
 		if response.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 		}
+		assertMatchesSpec(t, "getTransaction", response.Code, response.Body.Bytes())
 		document := decodeJSONDocument(t, response)
 		if document["fee"] != fee.String() {
 			t.Fatalf("fee JSON = %#v, want exact string %q", document["fee"], fee.String())
 		}
-		sources, ok := document["sources"].([]any)
-		if !ok || len(sources) != 2 || sources[0] != "deposit" || sources[1] != "withdrawal" {
-			t.Fatalf("transaction sources = %#v", document["sources"])
+		types, ok := document["types"].([]any)
+		if !ok || len(types) != 2 || types[0] != "payment" || types[1] != "payout" {
+			t.Fatalf("transaction types = %#v", document["types"])
 		}
+		// Confirming is pending, as detected is; the block is its number, and the count is current and required alone.
+		if document["status"] != "pending" || document["network"] != "tron" {
+			t.Fatalf("status %v network %v, want pending on tron", document["status"], document["network"])
+		}
+		assertJSONNumber(t, document["block_number"], "100")
 		confirmations := document["confirmations"].(map[string]any)
 		assertJSONNumber(t, confirmations["current"], "5")
 		assertJSONNumber(t, confirmations["required"], "19")
-		assertJSONNumber(t, confirmations["remaining"], "14")
-		assertJSONNumber(t, confirmations["progress_percent"], "26")
-		// Count is the only mode: no mode and no phase is published.
-		for _, gone := range []string{"mode", "current_phase", "target_phase"} {
-			if _, present := confirmations[gone]; present {
-				t.Fatalf("confirmations.%s is published: %v", gone, confirmations)
-			}
+		if len(confirmations) != 2 {
+			t.Fatalf("confirmations = %v, want current and required alone", confirmations)
 		}
 	})
 
 	t.Run("withdrawal amount and linked confirmation", func(t *testing.T) {
 		amount := testutil.MustParseExactAmount("99999999999999999999.00000000000000000001")
 		linked := repositories.ExternalTransactionRecord{
-			ID: transactionID, NetworkID: networkID, TxHash: "linked", State: models.ChainTransactionStateDetected,
-			ConfirmationMode: models.ConfirmationPolicyModeCount, EffectivePolicyID: policyID,
+			ID: transactionID, NetworkID: networkID, Network: "tron", TxHash: "linked",
+			State:                     models.ChainTransactionStateDetected,
 			RequiredConfirmationCount: publicAPIPtr(int64(19)), CurrentConfirmationCount: publicAPIPtr(int64(0)),
-			RemainingConfirmationCount: publicAPIPtr(int64(19)), ProgressPercent: publicAPIPtr(int16(0)),
-			ConfirmationCalculatedAt: now, CreatedAt: now, UpdatedAt: now,
+			CreatedAt: now, UpdatedAt: now,
 		}
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 			ID: uuid.New(), NetworkID: networkID, AssetID: uuid.New(), Amount: amount,
@@ -922,16 +909,16 @@ func TestPublicAPITransactionFiltersAndBoundReachTheStore(t *testing.T) {
 	handler := newTestHandler(store)
 	handler.now = func() time.Time { return from }
 	values := url.Values{
-		"wallet_id":     {walletID.String()},
-		"network":       {networkID.String()},
-		"asset":         {assetID.String()},
-		"status":        {"confirming"},
-		"source":        {"deposit"},
-		"tx_hash":       {"canonical-hash"},
-		"scanner_stale": {"true"},
-		"created_from":  {from.Format(time.RFC3339)},
-		"created_to":    {to.Format(time.RFC3339)},
-		"limit":         {"2"},
+		"wallet_id":    {walletID.String()},
+		"network":      {networkID.String()},
+		"asset":        {assetID.String()},
+		"external_id":  {"customer-7"},
+		"status":       {"pending"},
+		"type":         {"payment"},
+		"tx_hash":      {"canonical-hash"},
+		"created_from": {from.Format(time.RFC3339)},
+		"created_to":   {to.Format(time.RFC3339)},
+		"limit":        {"2"},
 	}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/transactions?"+values.Encode(), nil)
 	request = withPublicAPIPrincipal(t, request)
@@ -944,9 +931,8 @@ func TestPublicAPITransactionFiltersAndBoundReachTheStore(t *testing.T) {
 		query.WalletID == nil || *query.WalletID != walletID ||
 		query.NetworkID == nil || *query.NetworkID != networkID ||
 		query.AssetID == nil || *query.AssetID != assetID ||
-		query.State == nil || *query.State != models.ChainTransactionStateConfirming ||
-		query.Source != "deposit" || query.TxHash != "canonical-hash" ||
-		query.ScannerStale == nil || !*query.ScannerStale ||
+		query.ExternalID != "customer-7" || query.Status != "pending" || query.Type != "payment" ||
+		query.TxHash != "canonical-hash" ||
 		query.CreatedFrom == nil || !query.CreatedFrom.Equal(from) ||
 		query.CreatedTo == nil || !query.CreatedTo.Equal(to) {
 		t.Fatalf("transaction query was not preserved: %+v", query)
@@ -1122,8 +1108,11 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 		{name: "invalid cursor", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/api/v1/transactions?cursor=not-base64", nil)
 		}},
-		{name: "invalid source", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request {
-			return httptest.NewRequest(http.MethodGet, "/api/v1/transactions?source=credit", nil)
+		{name: "the type nothing writes", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/api/v1/transactions?type=manual", nil)
+		}},
+		{name: "a chain state for a status", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/api/v1/transactions?status=confirming", nil)
 		}},
 		{name: "reversed time range", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/api/v1/transactions?created_from=2026-07-12T00%3A00%3A00Z&created_to=2026-07-11T00%3A00%3A00Z", nil)

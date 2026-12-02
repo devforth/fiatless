@@ -118,12 +118,11 @@ const (
 	ProjectTransactionSourceDeposit    ProjectTransactionSource = "deposit"
 	ProjectTransactionSourceWithdrawal ProjectTransactionSource = "withdrawal"
 	ProjectTransactionSourceSweep      ProjectTransactionSource = "sweep"
-	ProjectTransactionSourceManual     ProjectTransactionSource = "manual"
 )
 
 func (s ProjectTransactionSource) Valid() bool {
 	return s == ProjectTransactionSourceDeposit || s == ProjectTransactionSourceWithdrawal ||
-		s == ProjectTransactionSourceSweep || s == ProjectTransactionSourceManual
+		s == ProjectTransactionSourceSweep
 }
 
 // Maps chain_assets; Decimals is nil for an XRPL issued asset (xrpl_decimal).

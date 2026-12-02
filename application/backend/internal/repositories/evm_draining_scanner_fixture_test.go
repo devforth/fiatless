@@ -85,7 +85,6 @@ func newDrainFixture(t *testing.T, period time.Duration, lock string) *drainFixt
 	if f.confirmations, err = confirmationworker.NewProcessor(db, "drain-confirmations"); err != nil {
 		t.Fatal(err)
 	}
-	f.confirmations.AnnounceEveryPayout()
 	return f
 }
 

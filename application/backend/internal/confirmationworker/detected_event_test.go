@@ -190,12 +190,11 @@ func (n *detectedNetwork) check(t *testing.T, through int64) {
 }
 
 type detectedPayload struct {
-	Status        string               `json:"status"`
-	Generation    int64                `json:"canonicality_generation"`
-	Inclusion     string               `json:"inclusion_block_hash"`
-	Wallets       []statusOutboxWallet `json:"wallets"`
-	Amounts       []map[string]string  `json:"amounts"`
-	Confirmations map[string]*int64    `json:"confirmations"`
+	Status        string            `json:"status"`
+	Generation    int64             `json:"generation"`
+	Inclusion     string            `json:"block_hash"`
+	Credits       []namedCredit     `json:"credits"`
+	Confirmations map[string]*int64 `json:"confirmations"`
 }
 
 // Every transaction.detected of the transaction, oldest first.
@@ -246,12 +245,11 @@ func TestADetectedPaymentIsAnnouncedOnceBeforeItConfirms(t *testing.T) {
 				return
 			}
 			_, blockHash := n.block(t, 100)
-			customer := []statusOutboxWallet{{WalletID: n.deposit.String(), ExternalID: "customer-42",
-				Amounts: []map[string]string{{"asset_id": n.native.String(), "amount": "2.5"}}}}
-			want := detectedPayload{Status: "confirming", Generation: 1, Inclusion: blockHash, Wallets: customer,
-				Amounts: []map[string]string{{"asset_id": n.native.String(), "amount": "2.5"}},
-				Confirmations: map[string]*int64{"current": new(int64(1)), "required": new(family.required),
-					"remaining": new(family.required - 1), "progress_percent": new(100 / family.required)}}
+			customer := []namedCredit{{WalletID: n.deposit.String(), ExternalID: "customer-42",
+				AssetID: n.native.String(), Amount: "2.5"}}
+			// Confirming shows as pending, as detected does.
+			want := detectedPayload{Status: "pending", Generation: 1, Inclusion: blockHash, Credits: customer,
+				Confirmations: map[string]*int64{"current": new(int64(1)), "required": new(family.required)}}
 			if len(detected) != 1 || !reflect.DeepEqual(detected[0], want) {
 				t.Fatalf("transaction.detected = %+v, want one %+v", detected, want)
 			}
@@ -269,9 +267,9 @@ func TestADetectedPaymentIsAnnouncedOnceBeforeItConfirms(t *testing.T) {
 				"transaction.confirmed")
 			if got := eventSequence(t, n.db, transactionID); !reflect.DeepEqual(got,
 				[]string{"transaction.detected:1", "transaction.confirmed:1"}) ||
-				!reflect.DeepEqual(confirmed[0].Wallets, customer) {
+				!reflect.DeepEqual(confirmed[0].Credits, customer) {
 				t.Fatalf("events = %v with confirmed customers %+v, want detected then confirmed at generation 1",
-					got, confirmed[0].Wallets)
+					got, confirmed[0].Credits)
 			}
 		})
 	}
@@ -312,8 +310,7 @@ func TestAPaymentThatLeavesTheChainBeforeItConfirmsIsRevertedAtItsDetectionsGene
 
 			reverted := transactionEvents(t, lateLinkFixture{db: n.db, transactionID: transactionID},
 				"transaction.reverted")
-			if len(reverted) != 1 || reverted[0].Generation != 1 || reverted[0].Wallets != nil ||
-				reverted[0].Amounts != nil {
+			if len(reverted) != 1 || reverted[0].Generation != 1 || reverted[0].Credits != nil {
 				t.Fatalf("transaction.reverted = %+v, want one at generation 1 naming nothing", reverted)
 			}
 
@@ -376,10 +373,10 @@ func TestADetectionOfAPaymentToThousandsOfCustomersIsWrittenInsideTheEVMRuns(t *
 			confirmWithin(t, evmConfirmation(processor, f.blockchainID), 2, func() bool {
 				return len(detectedEvents(t, f.db, transactionID)) == 1
 			})
-			if detected := detectedEvents(t, f.db, transactionID)[0]; len(detected.Wallets) != n ||
-				detected.Status != "confirming" {
-				t.Fatalf("transaction.detected is %s naming %d customers, want confirming with all %d", detected.Status,
-					len(detected.Wallets), n)
+			if detected := detectedEvents(t, f.db, transactionID)[0]; len(detected.Credits) != n ||
+				detected.Status != "pending" {
+				t.Fatalf("transaction.detected is %s naming %d customers, want pending with all %d", detected.Status,
+					len(detected.Credits), n)
 			}
 		})
 	}
@@ -445,7 +442,7 @@ func TestTheLiveScannersReorgEndsADetectionAndTheNextForkDetectsItAgain(t *testi
 	}
 	detected := detectedEvents(t, f.db, transactionID)
 	if detected[0].Inclusion != forkA || detected[1].Inclusion != node.hash(13) ||
-		*detected[1].Confirmations["current"] != 2 || detected[1].Status != "confirming" {
+		*detected[1].Confirmations["current"] != 2 || detected[1].Status != "pending" {
 		t.Fatalf("transaction.detected = %+v at %d confirmations, want fork a's block 12, then fork b's 13 at two of 12",
 			detected, *detected[1].Confirmations["current"])
 	}

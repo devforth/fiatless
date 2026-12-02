@@ -126,6 +126,7 @@ var runtimeWithheld = map[string]map[string]string{
 		// Migration 169: the door and a built-in network's first start write the next revision; none changes.
 		"evm_fee_policies":               "a fee policy revision is immutable; the next one replaces it",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
+		"transaction_usd_rates":          "each confirmation deletes the rates it found and inserts its own; nothing edits one",
 	},
 	"DELETE": deleteWithheld(),
 }

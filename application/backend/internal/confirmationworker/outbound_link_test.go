@@ -92,8 +92,8 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 }
 
 // A Tron payout to one of the install's own customer addresses is linked as it settles, after its transaction
-// confirmed: the confirmation waits until then and says what getTransaction does, and the credit posts at once.
-func TestATronPayoutToACustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
+// confirmed: the credit posts at once, and the treasury sent it, so no transaction.* event names it before or after.
+func TestATronPayoutToACustomerAddressIsNoPayment(t *testing.T) {
 	t.Parallel()
 	fixture := seedTronNetwork(t)
 	walletID := landTronPayout(t, &fixture, true)
@@ -107,7 +107,7 @@ func TestATronPayoutToACustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
 	announced := func() {
 		t.Helper()
 		if err := fixture.db.Raw(`
-			SELECT COALESCE(payload->'amounts', '[]')::text FROM outbox_events
+			SELECT payload::text FROM outbox_events
 			 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? ORDER BY occurred_at, id`,
 			transactionID.String()).Scan(&amounts).Error; err != nil {
 			t.Fatal(err)
@@ -130,10 +130,9 @@ func TestATronPayoutToACustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
 	if err := fixture.store.SettleNext(context.Background(), "tron-settler"); err != nil {
 		t.Fatalf("settle the Tron payout: %v", err)
 	}
-	for _, want := range []error{nil, ErrNoTransaction} {
-		if err := processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream); !errors.Is(err, want) {
-			t.Fatalf("a pass after its lane settled it = %v, want %v", err, want)
-		}
+	// Nothing left to announce: the settled link posts nothing the confirmation did not.
+	if err := processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream); !errors.Is(err, ErrNoTransaction) {
+		t.Fatalf("a pass after its lane settled it = %v, want ErrNoTransaction", err)
 	}
 	announced()
 	store, err := repositories.NewSQLExternalAPIStore(fixture.db, nil, nil, nil)
@@ -144,16 +143,14 @@ func TestATronPayoutToACustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getTransaction: %v", err)
 	}
-	if len(record.Amounts) != 1 || !record.Amounts[0].Amount.IsZero() || len(amounts) != 1 ||
-		amounts[0] != `[{"amount": "0", "asset_id": "`+fixture.assetID.String()+`"}]` {
-		t.Fatalf("transaction events %v and getTransaction %+v, want one transaction.confirmed and both at 0",
-			amounts, record.Amounts)
+	if len(record.Amounts) != 1 || !record.Amounts[0].Amount.IsZero() || len(amounts) != 0 {
+		t.Fatalf("transaction events %v and getTransaction %+v, want none and 0", amounts, record.Amounts)
 	}
 }
 
-// A Tron payout to one of the install's customer addresses whose transfer missed it credits no one, so nothing makes its
-// transaction a deposit: it is still announced, once, after the payout settles, as getTransaction reports it.
-func TestATronPayoutThatMissedItsCustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
+// A Tron payout to one of the install's customer addresses whose transfer missed it credits no one: getTransaction
+// reports it once the payout settles, and no transaction.* event names it.
+func TestATronPayoutThatMissedItsCustomerAddressIsNeverAnnounced(t *testing.T) {
 	t.Parallel()
 	treasuryOnly := func(t *testing.T, db *gorm.DB, id uuid.UUID) { testutil.RecordShortPayoutTransfer(t, db, id, "0") }
 	for _, cell := range []struct {
@@ -218,11 +215,8 @@ func TestATronPayoutThatMissedItsCustomerAddressIsAnnouncedOnceItSettles(t *test
 			if status != cell.payout || !reflect.DeepEqual(reported, want) {
 				t.Fatalf("premise: the payout is %s and getTransaction %v, want %s and %v", status, reported, cell.payout, want)
 			}
-			events := transactionEvents(t, read, "")
-			if len(events) != 1 || events[0].Type != "transaction.confirmed" || events[0].Generation != 1 ||
-				events[0].Wallets != nil || len(events[0].Amounts) != len(want) ||
-				(len(want) > 0 && !reflect.DeepEqual(events[0].Amounts, want)) {
-				t.Fatalf("events %+v, want one transaction.confirmed of generation 1 carrying %v and no customer", events, want)
+			if events := transactionEvents(t, read, ""); len(events) != 0 {
+				t.Fatalf("events %+v, want none: the payout pays no customer", events)
 			}
 			if idle := drain(); idle.Processed != 0 {
 				t.Fatalf("an idle drain processed %d, want nothing left to claim", idle.Processed)
@@ -232,9 +226,9 @@ func TestATronPayoutThatMissedItsCustomerAddressIsAnnouncedOnceItSettles(t *test
 }
 
 // A Tron payout's transaction a reorganisation reverts, while detected, once confirmed or once settled, and that is
-// included again. Nothing was announced, so the revert takes nothing back; once it confirms again and the payout has
-// settled, it is announced as getTransaction reports it, to an outside address too, and then nothing is left to claim.
-func TestARevertedTronPayoutTransactionIsAnnouncedAgainOnceSettled(t *testing.T) {
+// included again: getTransaction reports it once it confirms again and the payout has settled, and no transaction.*
+// event names it at any point, its revert included.
+func TestARevertedTronPayoutTransactionStaysUnannounced(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []struct {
 		name                                string
@@ -303,19 +297,8 @@ func TestARevertedTronPayoutTransactionIsAnnouncedAgainOnceSettled(t *testing.T)
 			if state.Payout != "confirmed" || !reflect.DeepEqual(reported, paid) {
 				t.Fatalf("premise: the payout is %s and getTransaction %v, want confirmed and %v", state.Payout, reported, paid)
 			}
-			events := transactionEvents(t, read, "")
-			if len(events) != 2 || events[0].Type != "transaction.reverted" || events[0].Amounts != nil ||
-				events[0].Wallets != nil {
-				t.Fatalf("events %+v, want a revert that takes nothing back, then a confirmation", events)
-			}
-			if last := events[1]; last.Type != "transaction.confirmed" || last.Generation != state.Generation ||
-				!reflect.DeepEqual(last.Amounts, reported) {
-				t.Fatalf("the last event %+v, want a transaction.confirmed of generation %d carrying %v",
-					last, state.Generation, reported)
-			}
-			ends := testutil.MerchantEndStates(t, fixture.db, "chain_transaction", fixture.transactionID.String())
-			if !reflect.DeepEqual(ends, []string{"transaction.confirmed/confirmed"}) {
-				t.Fatalf("a merchant ends at %v", ends)
+			if events := transactionEvents(t, read, ""); len(events) != 0 || state.Generation < 2 {
+				t.Fatalf("events %+v at generation %d, want none past a revert", events, state.Generation)
 			}
 		})
 	}

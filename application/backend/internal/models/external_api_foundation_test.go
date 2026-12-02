@@ -43,10 +43,13 @@ func TestExternalAPIFoundationEnums(t *testing.T) {
 		ProjectTransactionSourceDeposit,
 		ProjectTransactionSourceWithdrawal,
 		ProjectTransactionSourceSweep,
-		ProjectTransactionSourceManual,
 	} {
 		if !source.Valid() {
 			t.Fatalf("transaction source %q reported invalid", source)
 		}
+	}
+	// No writer ever wrote it, and the schema refuses it.
+	if ProjectTransactionSource("manual").Valid() {
+		t.Fatal("transaction source manual reported valid")
 	}
 }

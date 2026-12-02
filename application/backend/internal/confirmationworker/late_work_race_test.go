@@ -435,7 +435,7 @@ func TestTheIdleTailReadsEachQueuedTransactionOnceOnStatisticsFromAOneTransactio
 				}
 				locked = len(chunked)
 				var rows []lateWorkRow
-				return tx.Raw(lateWorkSQL, f.blockchainID, skipArray(chunked), f.blockchainID, false).Scan(&rows).Error
+				return tx.Raw(lateWorkSQL, f.blockchainID, skipArray(chunked), f.blockchainID).Scan(&rows).Error
 			}, "chain_transactions", "late_work_transactions")
 			windows, total, most, from = windows+1, total+read, max(most, read), window.last()
 			if locked == 0 && (window.Rows < lateWorkWindow || windows > pending/lateWorkWindow) {

@@ -166,9 +166,9 @@ func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 		t.Fatalf("token postings = %q, want %q", got, want)
 	}
 	confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: paidC}, "transaction.confirmed")
-	want := []statusOutboxWallet{{WalletID: f.depositC.String(), ExternalID: "customer-c3",
-		Amounts: []map[string]string{{"asset_id": f.token.String(), "amount": "250"}}}}
-	if len(confirmed) != 1 || !reflect.DeepEqual(confirmed[0].Wallets, want) {
+	want := []namedCredit{{WalletID: f.depositC.String(), ExternalID: "customer-c3", AssetID: f.token.String(),
+		Amount: "250"}}
+	if len(confirmed) != 1 || !reflect.DeepEqual(confirmed[0].Credits, want) {
 		t.Fatalf("transaction.confirmed = %+v, want one naming C with 250", confirmed)
 	}
 	store, err := repositories.NewSQLExternalAPIStore(f.db, nil, nil, nil)
@@ -755,7 +755,7 @@ func TestAcceptingUnrequestedEtherLeavesOurOwnTransfersOut(t *testing.T) {
 				t.Helper()
 				var ids []uuid.UUID
 				for _, query := range []repositories.TransactionListQuery{{WalletID: &f.depositD, Limit: 50},
-					{Source: "deposit", Limit: 50}} {
+					{Type: "payment", Limit: 50}} {
 					records, err := store.ListTransactions(t.Context(), query)
 					if err != nil {
 						t.Fatal(err)

@@ -50,24 +50,6 @@ func confirmThroughTheLateClaim(t *testing.T, fixture lateLinkFixture) {
 	}
 }
 
-func confirmedEventAmounts(t *testing.T, fixture lateLinkFixture) []map[string]string {
-	t.Helper()
-	var payload string
-	if err := fixture.db.Raw(`
-		SELECT payload::text FROM outbox_events
-		 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'
-	`, fixture.transactionID.String()).Scan(&payload).Error; err != nil {
-		t.Fatal(err)
-	}
-	var decoded struct {
-		Amounts []map[string]string `json:"amounts"`
-	}
-	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
-		t.Fatalf("no decodable transaction.confirmed event: %v (%q)", err, payload)
-	}
-	return decoded.Amounts
-}
-
 func getTransactionAmounts(t *testing.T, fixture lateLinkFixture) []map[string]string {
 	t.Helper()
 	store, err := repositories.NewSQLExternalAPIStore(fixture.db, nil, nil, nil)
@@ -87,7 +69,8 @@ func getTransactionAmounts(t *testing.T, fixture lateLinkFixture) []map[string]s
 	return amounts
 }
 
-// 12.5 reached a customer address and 2.5 left as a payout, in one transaction.
+// 12.5 reached a customer address and 2.5 left as a payout, in one transaction: the install moved 10, while the
+// customer's credit stays 12.5.
 func TestAPayoutsConfirmationCarriesWhatGetTransactionReports(t *testing.T) {
 	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
@@ -95,11 +78,13 @@ func TestAPayoutsConfirmationCarriesWhatGetTransactionReports(t *testing.T) {
 	confirmThroughTheLateClaim(t, fixture)
 
 	want := []map[string]string{{"asset_id": fixture.assetID.String(), "amount": "10"}}
-	if got := confirmedEventAmounts(t, fixture); !reflect.DeepEqual(got, want) {
-		t.Fatalf("transaction.confirmed amounts = %v, want %v", got, want)
-	}
 	if got := getTransactionAmounts(t, fixture); !reflect.DeepEqual(got, want) {
 		t.Fatalf("getTransaction amounts = %v, want %v", got, want)
+	}
+	confirmed := transactionEvents(t, fixture, "transaction.confirmed")
+	if len(confirmed) != 1 || len(confirmed[0].Credits) != 1 || confirmed[0].Credits[0].Amount != "12.5" ||
+		!reflect.DeepEqual(confirmed[0].Credits, restWallets(getTransactionRecord(t, fixture))) {
+		t.Fatalf("transaction.confirmed %+v, want one crediting the customer 12.5 as getTransaction does", confirmed)
 	}
 }
 
@@ -115,8 +100,8 @@ func TestAFailedPayoutExecutionMovesNoPrincipalInItsConfirmation(t *testing.T) {
 	confirmThroughTheLateClaim(t, fixture)
 
 	want := []map[string]string{{"asset_id": fixture.assetID.String(), "amount": "12.5"}}
-	if got := confirmedEventAmounts(t, fixture); !reflect.DeepEqual(got, want) {
-		t.Fatalf("transaction.confirmed amounts = %v, want %v", got, want)
+	if got := getTransactionAmounts(t, fixture); !reflect.DeepEqual(got, want) {
+		t.Fatalf("getTransaction amounts at confirmation = %v, want %v", got, want)
 	}
 	testutil.MustExec(t, fixture.db, `
 		UPDATE withdrawals
@@ -129,42 +114,23 @@ func TestAFailedPayoutExecutionMovesNoPrincipalInItsConfirmation(t *testing.T) {
 	}
 }
 
-// Each late change of the amounts alone repeats the confirmation once, saying what getTransaction says then.
-func TestAConfirmationRepeatsEachTimeItsAmountsChange(t *testing.T) {
+// A late change of the install's amounts that leaves every credit as it was repeats no confirmation: the event states
+// credits alone, and getTransaction the amounts.
+func TestAConfirmationRepeatsOnlyWhenItsCreditsChange(t *testing.T) {
 	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
-	want := [][]map[string]string{getTransactionAmounts(t, fixture)}
+	amounts := []string{getTransactionAmounts(t, fixture)[0]["amount"]}
 	for _, amount := range []string{"2.5", "1.5"} {
 		seedLinkedPayout(t, fixture, amount)
 		announceAgain(t, fixture)
-		want = append(want, getTransactionAmounts(t, fixture))
+		amounts = append(amounts, getTransactionAmounts(t, fixture)[0]["amount"])
 	}
-	announceAgain(t, fixture)
-
-	var payloads []string
-	if err := fixture.db.Raw(`
-		SELECT COALESCE(payload->'amounts', '[]')::text FROM outbox_events
-		 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed' ORDER BY occurred_at, id`,
-		fixture.transactionID.String()).Scan(&payloads).Error; err != nil {
-		t.Fatal(err)
+	if want := []string{"12.5", "10", "8.5"}; !reflect.DeepEqual(amounts, want) {
+		t.Fatalf("premise: getTransaction amounts %v, want %v", amounts, want)
 	}
-	var got [][]map[string]string
-	for _, payload := range payloads {
-		var amounts []map[string]string
-		if err := json.Unmarshal([]byte(payload), &amounts); err != nil {
-			t.Fatal(err)
-		}
-		got = append(got, amounts)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("transaction.confirmed amounts %v, want %v", got, want)
-	}
-	events := transactionEvents(t, fixture, "transaction.confirmed")
-	for _, event := range events[1:] {
-		if event.Generation != events[0].Generation || !reflect.DeepEqual(event.Wallets, events[0].Wallets) {
-			t.Fatalf("premise: the confirmations %+v differ in more than their amounts", events)
-		}
+	if events := transactionEvents(t, fixture, "transaction.confirmed"); len(events) != 1 {
+		t.Fatalf("transaction.confirmed %+v, want the first alone: no credit changed", events)
 	}
 }
 

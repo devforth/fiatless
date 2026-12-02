@@ -129,7 +129,7 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 				return err
 			}
 			return tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkSQL, f.blockchainID,
-				lockedLateWork(t, tx, f.blockchainID, len(small)), f.blockchainID, false).Row().Scan(&plans[2])
+				lockedLateWork(t, tx, f.blockchainID, len(small)), f.blockchainID).Row().Scan(&plans[2])
 		}); err != nil {
 			t.Fatalf("%s: read the small payments' late work: %v", phase, err)
 		}

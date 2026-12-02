@@ -1,6 +1,7 @@
 package confirmationworker
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -274,20 +275,13 @@ func requireAmount(t *testing.T, what string, got decimal.Decimal, want string) 
 	}
 }
 
-// What a merchant reads of the transaction: the amounts transaction.confirmed states and getTransaction's.
+// What a merchant reads of the transaction: getTransaction's amounts, and no transaction.* event, since a move between
+// the install's own addresses pays no customer.
 func (m *moveFixture) requireMerchantAmounts(t *testing.T, transactionID uuid.UUID, want map[uuid.UUID]string) {
 	t.Helper()
-	stated, err := ownedTransactionAmounts(m.db, transactionID, "event.chain_transaction_id = ?"+settledEvents)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(stated) != len(want) {
-		t.Fatalf("transaction.confirmed amounts = %v, want %v", stated, want)
-	}
-	for _, amount := range stated {
-		if want[uuid.MustParse(amount["asset_id"])] != amount["amount"] {
-			t.Fatalf("transaction.confirmed amounts = %v, want %v", stated, want)
-		}
+	if told := m.count(t, `SELECT count(*) FROM outbox_events WHERE aggregate_type = 'chain_transaction'
+		AND aggregate_id = ?`, transactionID.String()); told != 0 {
+		t.Fatalf("the move sent %d transaction.* events, want none", told)
 	}
 	store, err := repositories.NewSQLExternalAPIStore(m.db, nil, nil, nil)
 	if err != nil {
@@ -558,13 +552,17 @@ func TestAGasTopUpToANativeDepositAnnouncesNoCustomerPayment(t *testing.T) {
 			// What a transaction.* event says was paid, whether or not the move's own state holds it back yet, and
 			// what was announced so far.
 			named := func(transaction uuid.UUID) string {
-				stated, _, err := paymentStatement(m.db, transaction, "event.chain_transaction_id = ?"+settledEvents,
+				credits, err := paymentStatement(m.db, transaction, "event.chain_transaction_id = ?"+settledEvents,
 					false)
 				if err != nil {
 					t.Fatal(err)
 				}
+				stated, err := json.Marshal(credits)
+				if err != nil {
+					t.Fatal(err)
+				}
 				var announced []string
-				if err := m.db.Raw(`SELECT COALESCE(payload->'wallets', '[]')::text FROM outbox_events
+				if err := m.db.Raw(`SELECT (payload->'credits')::text FROM outbox_events
 					WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ?`, transaction.String()).
 					Scan(&announced).Error; err != nil {
 					t.Fatal(err)
