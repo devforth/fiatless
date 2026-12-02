@@ -159,7 +159,6 @@ const user = computed(() => core.adminUser);
 const mayRead = computed(() => can(user.value, "coins:list"));
 const mayPrices = computed(() => can(user.value, "custom:reference.read"));
 const mayOpenNetwork = computed(() => can(user.value, "blockchains:show"));
-// Mainnet mounts no coin or listing route: its note names the CLI instead.
 const mayAddToken = computed(() => can(user.value, "custom:blockchains.configure") && mayPrices.value);
 
 const state = ref<"loading" | "error" | "ready">("loading");
